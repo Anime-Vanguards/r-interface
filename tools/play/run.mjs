@@ -6,9 +6,10 @@
 //       [--roblox-content <Studio's content folder>] [--r-object <r-object>] [--keep <dir>] [--online]
 //
 // Each scenario is an `r-interface play <place> --headless --session` of its own at 60 frames a second, offline unless
-// --online. Frame 0 is the first frame after which Probe.ready() holds; then each frame's events go in with its step and
-// each step's probe is read after its frame (the session's eval on the client), as the capture's job (scenarios.mjs clientJob) reads them on a client;
-// both logs are marked read after frame 0's steps.
+// --online. Frame 0 is the first frame after which Probe.ready() holds and the character stands at rest (firstFrame);
+// then each frame's events go in with its step and each step's probe is read after its frame (the session's eval on
+// the client), as the capture's job (scenarios.mjs clientJob) reads them on a client; both logs are marked read after
+// frame 0's steps.
 // A scenario that needs what this run lacks (Roblox's player scripts without --roblox-content, r-object's video without
 // --r-object, a feature r-interface play does not have yet) gets a note, or its first step says what is missing.
 import { spawn, spawnSync } from 'node:child_process';
@@ -24,7 +25,7 @@ const READY_FRAMES = 1800;
 const TIMEOUT_MS = 240_000;
 
 // One r-interface play session: send(command) resolves with its reply
-function session(engine, argv, env) {
+export function session(engine, argv, env) {
 	const child = spawn(engine, ['play', ...argv], { cwd: ROOT, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 	let buffer = '', stderr = '';
 	const waiting = [];
@@ -74,7 +75,7 @@ export function hasPlay(engine) {
 	return !result.error && /\brur play\b/.test(`${result.stdout}\n${result.stderr}`);
 }
 
-async function evalClient(play, source) {
+export async function evalClient(play, source) {
 	const reply = await play.send({ cmd: 'eval', side: 'client', source });
 	if (reply.type === 'error') throw new Error(reply.message);
 	if (reply.status !== 'ok') return { error: reply.message ?? reply.status };
@@ -82,6 +83,19 @@ async function evalClient(play, source) {
 }
 
 const short = (text) => String(text).replace(/\s+/g, ' ').slice(0, 240);
+
+// Steps a session to frame 0: the first frame after which Probe.ready() holds and the character stands at rest
+// (Probe.settled(): the client's frame 0 waits for its top bar, by when the character has long stood, where r-interface play
+// has the bar from the start). `probe(call)` reads a probe on the client. Returns the frames it stepped, or the error
+// that stopped it.
+export async function firstFrame(game, probe) {
+	for (let frames = 0; ; frames++) {
+		const ready = await probe('Probe.ready() and Probe.settled()');
+		if (ready.value === true) return { frames };
+		if (frames >= READY_FRAMES) return { error: `never ready: ${ready.error ? short(ready.error) : 'no character at rest, log or controls'} after ${READY_FRAMES} frames` };
+		await game.send({ cmd: 'step', frames: 1 });
+	}
+}
 
 // Plays one scenario; returns its steps' lines (null for a step never reached) or { note } / { error }
 async function play(s, opts, probes) {
@@ -105,13 +119,8 @@ async function play(s, opts, probes) {
 			return { lines };
 		}
 		const probe = async (call) => evalClient(game, `${probes}\nreturn ${call}`);
-		let frames = 0;
-		for (;; frames++) {
-			const ready = await probe('Probe.ready()');
-			if (ready.value === true) break;
-			if (frames >= READY_FRAMES) return { lines: [stepLine(s.steps[0], `never ready: ${ready.error ? short(ready.error) : 'no character, log or controls'} after ${READY_FRAMES} frames`), ...lines.slice(1)] };
-			await game.send({ cmd: 'step', frames: 1 });
-		}
+		const first = await firstFrame(game, probe);
+		if (first.error) return { lines: [stepLine(s.steps[0], first.error), ...lines.slice(1)] };
 		if (s.needs === 'r-object') await game.send({ cmd: 'record', action: 'start' });
 		const shots = [];
 		const read = async (frame) => {

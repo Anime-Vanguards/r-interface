@@ -40,7 +40,10 @@ everything left for play without counting anything twice.
 
 Frame 0 is the first frame after which `Probe.ready()` holds: the character is in the world, the place's log is
 listening, and its controls are loaded. On the client it also waits for the top bar, which the client's core scripts
-build a second or two after it joins. The client's and the server's logs are marked read after frame 0's steps. A
+build a second or two after it joins; by then the character has long stood where it spawned. r-interface play has the top bar
+from the start, so there frame 0 waits instead for the character to stand at rest (`Probe.settled()`): a character
+moves for a few frames after it spawns (on the playground's spawn its Humanoid lifts it 0.49 studs over about 15
+frames). The client's and the server's logs are marked read after frame 0's steps. A
 frame's events go in before that frame, and its steps are read after it: in r-interface play as the session's `eval` between
 frames, and on the client in a render step bound after every other one. A step's line is its label, a colon and what
 its probe returned. Two lines match when their words are the same and each number is within the step's tolerance.

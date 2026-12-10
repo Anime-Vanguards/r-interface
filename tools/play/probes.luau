@@ -44,6 +44,15 @@ function Probe.ready()
 	return Me:GetAttribute("PlayControls") == true or (Scripts ~= nil and Scripts:FindFirstChild("PlayerModule") ~= nil)
 end
 
+-- r-interface play's frame 0 also waits for this (run.mjs): the character stands at rest, its root slower than 0.1 studs a second.
+-- A character moves for a few frames after it spawns (on the playground's spawn its root starts 0.49 below where it
+-- stands, and its Humanoid lifts it over about 15 frames); on the client frame 0 waits for the top bar, built a second
+-- or two after the join, so the character has long stood by then.
+function Probe.settled()
+	local _, _, Root = Character()
+	return Root ~= nil and Root.AssemblyLinearVelocity.Magnitude < 0.1
+end
+
 -- The place's own parts in the Workspace
 function Probe.place()
 	local Names = {}
