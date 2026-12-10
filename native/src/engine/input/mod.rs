@@ -395,6 +395,9 @@ pub struct Input {
     /// The gamepad's buttons and sticks since the last input step, one slot per input object in the order each first came:
     /// a client takes them at its input step, after the keyboard and the mouse (`queue_pad`, `take_pad`)
     pad: RefCell<Vec<(String, Vec<Json>)>>,
+    /// A playing client's keyboard keys and typed text of a frame, in the order they came: a client takes them at its input
+    /// step, before the mouse's movement and the gamepad (`dispatch_frame`, `take_movement`)
+    keyboard: RefCell<Vec<Json>>,
     /// A playing client's wheel PointerActions (notches, processed), waiting for the frame's point after the render-step bindings
     /// (`wheel`, `fire_pointer_actions`)
     pointer_actions: RefCell<Vec<(f64, bool)>>,
@@ -716,6 +719,7 @@ impl Input {
             clicked_this_frame: Cell::new(false),
             sticks: Cell::new([(0.0, 0.0, true); 2]),
             pad: RefCell::default(),
+            keyboard: RefCell::default(),
             pointer_actions: RefCell::default(),
             watch: Cell::new(None),
             check: Cell::new(None),
@@ -2899,6 +2903,25 @@ fn settle_presentation(lua: &Lua, engine: &Rc<Engine>) -> LuaResult<()> {
 }
 
 impl Input {
+    /// A session frame's input event ([`super::session::Session`]): on a playing client a keyboard's key (a gamepad's button
+    /// waits in `queue_pad`) and typed or pasted text wait for the frame's input step (`take_movement`), after the frame's
+    /// simulation and Heartbeat and before the render-step bindings, where a client takes them; the rest is dispatched now
+    /// ([`Input::dispatch`]). Measured on a 0.747 client (the play scenario Character/jump, data/studio/play/character/jump.json):
+    /// Space sent before frame 10 sets Humanoid.Jump in a ContextActionService handler, and the root reads 10.18 at frame 20, ten
+    /// frames of flight; dispatched before the frame's simulation, the jump launched in that frame and read 10.49.
+    pub fn dispatch_frame(self: &Rc<Self>, lua: &Lua, engine: &Rc<Engine>, event: &Json) -> LuaResult<()> {
+        let keyboard = match event.get("type").and_then(Json::as_str) {
+            Some("key") => key_code_of(engine, event.get("key")).is_some_and(|code| key_input_type(&engine.reflection.enum_item_info(code).name) == "Keyboard"),
+            Some("text" | "paste") => true,
+            _ => false,
+        };
+        if keyboard && !engine.options.edit_mode() && !engine.options.server() {
+            self.keyboard.borrow_mut().push(event.clone());
+            return Ok(());
+        }
+        self.dispatch(lua, engine, event)
+    }
+
     /// Input.Dispatch: one input event, then the deferred queue is flushed.
     pub fn dispatch(self: &Rc<Self>, lua: &Lua, engine: &Rc<Engine>, event: &Json) -> LuaResult<()> {
         if !event.is_object() {
@@ -2983,12 +3006,17 @@ impl Input {
     }
 
     /// Per frame at the engine's input phase (`Phase::Input`: after the frame's style pass, before the render-step bindings):
-    /// the mouse's pending move, as a client takes the frame's input there, then the gamepad's ([`take_pad`]). Measured in a
+    /// a playing client's keyboard keys and text ([`Input::dispatch_frame`]), the mouse's pending move, as a client takes the
+    /// frame's input there, then the gamepad's ([`take_pad`]). Measured in a
     /// 0.747 client with native mouse input (two sessions; r-engine notes/engine.md "ST4b"): MouseEnter, InputChanged and Changed
     /// "GuiState" run before the bindings, which and RenderStepped still read the styled values of before; the state stored
     /// here restyles at the engine's state pass, after the PreRender handlers, in this frame. A touch screen's fingers stay in
     /// the PreRender step.
     fn take_movement(self: &Rc<Self>, lua: &Lua, engine: &Rc<Engine>) -> LuaResult<()> {
+        let keyboard = std::mem::take(&mut *self.keyboard.borrow_mut());
+        for event in &keyboard {
+            self.dispatch(lua, engine, event)?;
+        }
         let cx = Cx { lua, engine, i: self };
         settle_selection(&cx)?;
         if !cx.touch_device() {

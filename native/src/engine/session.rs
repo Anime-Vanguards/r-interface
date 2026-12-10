@@ -340,7 +340,7 @@ impl Session {
             last_nodes: 0,
             patches,
             input: super::input::get(engine).map(|input| {
-                Box::new(move |lua: &Lua, engine: &Rc<Engine>, event: &Json| input.dispatch(lua, engine, event)) as InputHandler
+                Box::new(move |lua: &Lua, engine: &Rc<Engine>, event: &Json| input.dispatch_frame(lua, engine, event)) as InputHandler
             }),
             presentation: false,
             layout_time: 0.0,
