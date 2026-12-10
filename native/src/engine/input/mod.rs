@@ -941,7 +941,14 @@ impl Cx<'_> {
 
     fn set_last_input_type(&self, type_name: &str) {
         let Some(item) = self.engine.reflection.enum_item("UserInputType", type_name) else { return };
-        if self.i.last_input_type.get() == Some(item) {
+        // Before any input the type is the device's own (GetLastInputType's fallback): a first input of that type is no
+        // change, so a touch client's first tap fires no LastInputTypeChanged (0.747 client, play recording Input/touch)
+        let options = &self.engine.options;
+        let current = self.i.last_input_type.get().or_else(|| {
+            self.engine.reflection.enum_item("UserInputType", options.profile.device.last_input_type(options.edit_mode()))
+        });
+        if current == Some(item) {
+            self.i.last_input_type.set(Some(item));
             return;
         }
         self.i.last_input_type.set(Some(item));

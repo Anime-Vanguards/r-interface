@@ -5413,7 +5413,8 @@ CAS:UnbindAllActions()
 /// parity-backlog probe U14 cases in4c, in4d). The first key turns PreferredInput KeyboardAndMouse right after
 /// LastInputTypeChanged and before UserInputService.InputBegan; the core script's frame hides with it and stays hidden:
 /// later touches leave PreferredInput (and so the buttons) as they are, as do writes of TouchControlsEnabled. A tap, mouse
-/// button 2 and the wheel before the key change nothing. A gamepad device's key turns it KeyboardAndMouse too.
+/// button 2 and the wheel before the key change nothing. A gamepad device's key turns it KeyboardAndMouse too. The first
+/// tap fires no LastInputTypeChanged, as the device already starts on Touch (play recording Input/touch, two takes).
 #[test]
 fn touch_buttons_hide_for_good_at_a_key_like_a_client() {
     let body = r##"
@@ -5437,7 +5438,7 @@ local function step(label, events, expected, preferred, visible)
 	assert(frame.Visible == visible, label .. ": Visible " .. tostring(frame.Visible))
 end
 assert(UIS.PreferredInput == Enum.PreferredInput.Touch and frame.Visible, "a touch device starts with Touch and the buttons shown")
-step("a tap", { { type = "down", x = 50, y = 50, button = 1 }, { type = "up", x = 50, y = 50, button = 1 } }, "last Touch, began Touch", "Touch", true)
+step("a tap", { { type = "down", x = 50, y = 50, button = 1 }, { type = "up", x = 50, y = 50, button = 1 } }, "began Touch", "Touch", true)
 step("button 2", { { type = "down", x = 60, y = 60, button = 2 }, { type = "up", x = 60, y = 60, button = 2 } }, "last MouseButton2, began MouseButton2", "Touch", true)
 step("the wheel", { { type = "wheel", x = 60, y = 60, notches = -1 } }, "last MouseWheel", "Touch", true)
 step("a key", { { type = "key", key = "Q", down = true }, { type = "key", key = "Q", down = false } }, "last Keyboard, preferred KeyboardAndMouse, visible false, began Keyboard", "KeyboardAndMouse", false)
@@ -5469,6 +5470,53 @@ StepDisplay(1 / 60)
 Flush()
 assert(table.concat(Changes, ",") == "KeyboardAndMouse" and UIS.PreferredInput == Enum.PreferredInput.KeyboardAndMouse, "a key: " .. table.concat(Changes, ","))
 "##,
+    );
+}
+
+/// A client starts on its device's last input type, so a first input of that type is no change: a touch client's first
+/// tap fires UserInputService.InputBegan with no LastInputTypeChanged before it (0.747 client, data/studio/play/input/
+/// touch.json, two takes), as does a desktop play client's first mouse move. A second type still fires it.
+#[test]
+fn a_first_input_of_the_devices_type_fires_no_last_input_type_change() {
+    let body = r##"
+local UIS = game:GetService("UserInputService")
+local Events = {}
+UIS.LastInputTypeChanged:Connect(function(t) table.insert(Events, "last " .. t.Name) end)
+UIS.InputBegan:Connect(function(io) table.insert(Events, "began " .. io.UserInputType.Name) end)
+local function step(label, events, expected)
+	for _, e in events do
+		Dispatch(e)
+		StepDisplay(1 / 60)
+		Flush()
+	end
+	local got = table.concat(Events, ", ")
+	table.clear(Events)
+	assert(got == expected, label .. ": " .. got)
+end
+"##;
+    let (lua, engine) = touch_client(800.0, 600.0);
+    run(
+        &lua,
+        &engine,
+        &format!(
+            r##"{body}
+assert(UIS:GetLastInputType() == Enum.UserInputType.Touch, "a touch client starts on Touch")
+step("a tap", {{ {{ type = "down", x = 50, y = 50, button = 1 }}, {{ type = "up", x = 50, y = 50, button = 1 }} }}, "began Touch")
+assert(UIS:GetLastInputType() == Enum.UserInputType.Touch, "still Touch")
+step("a key", {{ {{ type = "key", key = "Q", down = true }}, {{ type = "key", key = "Q", down = false }} }}, "last Keyboard, began Keyboard")
+"##
+        ),
+    );
+    let (lua, engine) = start_with(800.0, 600.0, "play", None);
+    run(
+        &lua,
+        &engine,
+        &format!(
+            r##"{body}
+assert(UIS:GetLastInputType() == Enum.UserInputType.MouseMovement, "a desktop client starts on MouseMovement")
+step("a move", {{ {{ type = "move", x = 50, y = 50 }} }}, "began MouseMovement")
+"##
+        ),
     );
 }
 
