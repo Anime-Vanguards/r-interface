@@ -329,7 +329,9 @@ R_OBJECT_NO_GUIS=screen r-object video <out>/scene.rbxm --playback <out>/playbac
 
 compared with `{"cmd":"screenshot","layer":"world"}` at those frames. `R_OBJECT_NO_GUIS=screen` leaves out the PlayerGui and
 Roblox's own GUI, which play draws with r-interface (the `"layer":"gui"` screenshot is `r-interface render`'s frame), and
-`--keep-default-camera` keeps a new Camera's first key, which play draws too. SurfaceGuis and BillboardGuis can differ
+`--keep-default-camera` keeps a new Camera's first key, which play draws too. Give `r-object video` the network the
+session had (`--offline` when play ran `--offline`): online, it downloads assets the live world never loaded, such as
+the avatar's meshes on a cold cache, and draws them. SurfaceGuis and BillboardGuis can differ
 by a few levels here and there: r-object draws the world GUIs a frame lacks together, and a GUI's pixels depend on what it
 was drawn with, which differs between a frame drawn live and a video of several moments. With `R_OBJECT_NO_GUIS=1` on both sides
 the two are the same pixel for pixel.

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine, clientJob } from '../play/scenarios.mjs';
+import { playsOffline, videoArgs } from '../play/run.mjs';
 import { causeLink, playCategory } from './collect.mjs';
 import { renderSite, validate, validateResults } from './render.mjs';
 
@@ -177,6 +178,18 @@ test('events go to r-interface play in its session\'s shapes and to a client thr
 	assert.match(job, /^function Probe\.ready\(\)/m);
 	// (the capture's frame clock goes on before the first event and off before the lines are returned)
 	assert.ok(job.indexOf('-- clock on') >= 0 && job.indexOf('-- clock on') < job.indexOf('local EVENTS') && job.indexOf('Beat:Disconnect()\n-- clock off') > 0, 'the clock Lua sits around the scenario');
+});
+
+test('a frame step\'s r-object video has the network its session had, so both draw the same assets', () => {
+	const frame = loadScenarios().scenarios.find((s) => s.needs === 'r-object');
+	assert.ok(frame, 'a scenario compares with r-object video');
+	const args = (opts) => videoArgs('rec', [1, 2], '1280x720', 'video', playsOffline(frame, opts));
+	// (offline, a cold asset cache would give r-object video the meshes the live world never loaded)
+	assert.ok(args({}).includes('--offline'));
+	assert.ok(!args({ online: true }).includes('--offline'));
+	assert.ok(!playsOffline({ needs: 'studio' }, {}));
+	assert.deepEqual(args({}).slice(-2), ['--out', 'video']);
+	assert.equal(args({})[args({}).indexOf('--times') + 1], '1,2');
 });
 
 test('the CLI writes the data and the results apart', () => {

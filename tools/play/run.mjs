@@ -83,6 +83,16 @@ async function evalClient(play, source) {
 
 const short = (text) => String(text).replace(/\s+/g, ' ').slice(0, 240);
 
+// Whether a scenario's session plays offline: unless --online, all but those that need Studio's player scripts
+export const playsOffline = (s, opts) => !opts.online && s.needs !== 'studio';
+
+// `r-object video`'s arguments for a frame step's clip: the recording at the moments play drew, with the network the session
+// had (offline, r-object loads only the assets the live world could load, so the two draw the same world)
+export function videoArgs(recording, times, viewport, video, offline) {
+	return ['video', join(recording, 'scene.rbxm'), '--playback', join(recording, 'playback.json'), '--camera-track', join(recording, 'camera.json'),
+		'--keep-default-camera', '--times', times.join(','), '--size', viewport, '--format', 'png', '--no-service', ...(offline ? ['--offline'] : []), '--out', video];
+}
+
 // Plays one scenario; returns its steps' lines (null for a step never reached) or { note } / { error }
 async function play(s, opts, probes) {
 	if (s.needs === 'studio' && !opts.robloxContent) return { note: NEEDS.studio };
@@ -91,7 +101,7 @@ async function play(s, opts, probes) {
 	const out = mkdtempSync(join(opts.keep ?? tmpdir(), 'play-'));
 	const argv = [PLACES[s.place ?? 'playground'], '--headless', '--session', '--fps', '60', '--viewport', viewport, '--out', out];
 	if (s.device === 'touch') argv.push('--device', 'touch');
-	if (!opts.online && s.needs !== 'studio') argv.push('--offline');
+	if (playsOffline(s, opts)) argv.push('--offline');
 	const env = { ...process.env };
 	if (opts.robloxContent) env.R_INTERFACE_ROBLOX_CONTENT = opts.robloxContent;
 	const lines = s.steps.map(() => null);
@@ -158,9 +168,8 @@ async function compareFrames(game, shots, s, lines, out, opts) {
 	const viewport = (s.viewport ?? [1280, 720]).join('x');
 	const video = join(out, 'video');
 	mkdirSync(video, { recursive: true });
-	const result = spawnSync(opts.rObject, ['video', join(recording, 'scene.rbxm'), '--playback', join(recording, 'playback.json'), '--camera-track', join(recording, 'camera.json'),
-		'--keep-default-camera', '--times', shots.map((shot) => shot.time).join(','), '--size', viewport, '--format', 'png', '--no-service', '--out', video],
-	{ env: { ...process.env, R_OBJECT_NO_GUIS: 'screen' }, encoding: 'utf8', timeout: 600_000, windowsHide: true });
+	const result = spawnSync(opts.rObject, videoArgs(recording, shots.map((shot) => shot.time), viewport, video, playsOffline(s, opts)),
+		{ env: { ...process.env, R_OBJECT_NO_GUIS: 'screen' }, encoding: 'utf8', timeout: 600_000, windowsHide: true });
 	const frames = result.status === 0 ? listPngs(join(video, 'frames')) : [];
 	for (const [k, shot] of shots.entries()) {
 		const step = s.steps[shot.index];

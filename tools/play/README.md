@@ -65,5 +65,6 @@ built".
 - **Features r-interface play doesn't have yet** fail at their first step: sound (a scenario that `needs` `sound`) and several
   players (`players`). r-interface play says it has one by listing it in its `ready` reply's `features`; the scenario then
   plays like any other.
-- **The Frame group** compares the world r-interface play draws with `r-object video`'s frame of the same run's recording. It needs
+- **The Frame group** compares the world r-interface play draws with `r-object video`'s frame of the same run's recording, drawn with
+  the session's network (`--offline` unless `--online`) so both sides draw the same assets. It needs
   r-object (`--r-object <r-object>`), which public CI doesn't build here, so it shows "needs r-object" there.
