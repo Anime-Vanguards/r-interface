@@ -2517,7 +2517,8 @@ fn modifiers(cx: &Cx, event: &Json) -> Modifiers {
 }
 
 /// Measured: a key press reaches the objects under the cursor (InputBegan / InputEnded with the
-/// key's InputObject, Position = mouse position; one InputObject per KeyCode, reused).
+/// key's InputObject, Position = mouse position; one InputObject per KeyCode, reused). Before a pointer event
+/// placed the mouse, the Position is (0, 0, 0), not the top-bar inset above it (a 0.747 client: play/input/keyboard).
 fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
     let Some(code) = key_code_of(cx.engine, event.get("key")) else { return Ok(()) };
     let n = &cx.i.n;
@@ -2526,7 +2527,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
     let object = cx.input_object(&format!("Key:{code_name}"), input_type);
     cx.set(object, n.KeyCode, Value::EnumItem(code));
     let mouse = cx.i.mouse.get();
-    let position = vector3(mouse.x, mouse.y - cx.inset(), 0.0);
+    let position = if mouse.positioned { vector3(mouse.x, mouse.y - cx.inset(), 0.0) } else { vector3(0.0, 0.0, 0.0) };
     cx.set_last_input_type(input_type);
     if input_type == "Keyboard" {
         cx.keyboard_used()?;

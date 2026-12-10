@@ -2077,6 +2077,50 @@ assert(string.find(Joined, "Gamepad1 ButtonA Begin 0, 0, 1 0, 0, 1; Gamepad1 But
     );
 }
 
+/// A keyboard key in a 0.747 client with the 58 px top bar (data/studio/play/input/keyboard.json): before any pointer
+/// input placed the mouse, the key's Position is (0, 0, 0), not the inset above it; once the mouse is placed it is the
+/// mouse's in GUI space (as mouse-buttons' (400, 300) reads (400, 242)). After the pointer left the viewport it is its last
+/// position still, as GetMouseLocation reads (r-interface's own rule: not measured in a client).
+#[test]
+fn keys_before_the_mouse_is_placed_sit_at_the_origin() {
+    let mut options = crate::engine::options();
+    options.profile.device.viewport = Some((800.0, 600.0));
+    options.profile.device.topbar_inset = Some(58.0);
+    options.mode = "play".into();
+    let engine = crate::engine::new_engine(options).expect("engine");
+    let lua = Lua::new();
+    engine_lua::start(&lua, &engine).expect("start");
+    engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
+    run(
+        &lua,
+        &engine,
+        r##"
+local UIS = game:GetService("UserInputService")
+local Log = {}
+local function Fmt(Input) return `{Input.UserInputType.Name} {Input.KeyCode.Name} {Input.UserInputState.Name} {Input.Position}` end
+UIS.InputBegan:Connect(function(Input) if Input.UserInputType == Enum.UserInputType.Keyboard then table.insert(Log, Fmt(Input)) end end)
+UIS.InputEnded:Connect(function(Input) if Input.UserInputType == Enum.UserInputType.Keyboard then table.insert(Log, Fmt(Input)) end end)
+Dispatch({ type = "key", key = "Q", down = true })
+Dispatch({ type = "key", key = "Q", down = false })
+TakeInput()
+Flush()
+Dispatch({ type = "move", x = 200, y = 150 })
+TakeInput()
+Dispatch({ type = "key", key = "K", down = true })
+TakeInput()
+Flush()
+Dispatch({ type = "key", key = "K", down = false })
+TakeInput()
+Dispatch({ type = "leave" })
+Dispatch({ type = "key", key = "P", down = true })
+TakeInput()
+Flush()
+local Joined = table.concat(Log, "; ")
+assert(Joined == "Keyboard Q Begin 0, 0, 0; Keyboard Q End 0, 0, 0; Keyboard K Begin 200, 92, 0; Keyboard K End 200, 92, 0; Keyboard P Begin 200, 92, 0", Joined)
+"##,
+    );
+}
+
 /// A left click in a 0.747 client with the 58 px top bar (data/studio/play/input/mouse-buttons.json): the first press's Delta
 /// counts from the screen's corner, so a press at (400, 300) reads Position (400, 242) and Delta (400, 300); its release at
 /// the same point reads Delta 0. The second press checks r-interface's own rule, not client parity (a client's later press
