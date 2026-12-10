@@ -5408,6 +5408,35 @@ CAS:UnbindAllActions()
     );
 }
 
+/// A desktop client's first mouse move is a UserInputService.InputChanged in state Change, and fires no LastInputTypeChanged:
+/// GetLastInputType already reads MouseMovement (0.747 clients, data/studio/play/input/mouse-buttons.json and wheel.json).
+/// Edit mode (unmeasured here) is left as it was: it starts at Focus, so its first move still changes the type, and begins.
+#[test]
+fn a_first_mouse_move_is_a_change_like_a_client() {
+    let body = r##"
+local UIS = game:GetService("UserInputService")
+local Log = {}
+UIS.InputBegan:Connect(function(io) table.insert(Log, `began {io.UserInputType.Name} {io.UserInputState.Name}`) end)
+UIS.InputChanged:Connect(function(io) table.insert(Log, `changed {io.UserInputType.Name} {io.UserInputState.Name}`) end)
+UIS.LastInputTypeChanged:Connect(function(t) table.insert(Log, `last {t.Name}`) end)
+Dispatch({ type = "move", x = 400, y = 300 })
+StepDisplay(1 / 60)
+Flush()
+local Joined = table.concat(Log, ", ")
+assert(Joined == Expected, Joined)
+table.clear(Log)
+Dispatch({ type = "wheel", x = 400, y = 300, notches = 1 })
+StepDisplay(1 / 60)
+Flush()
+Joined = table.concat(Log, ", ")
+assert(Joined == "last MouseWheel, changed MouseWheel Change", Joined)
+"##;
+    let (lua, engine) = start_with(1280.0, 720.0, "play", None);
+    run(&lua, &engine, &format!("local Expected = \"changed MouseMovement Change\"\n{body}"));
+    let (lua, engine) = start(1280.0, 720.0);
+    run(&lua, &engine, &format!("local Expected = \"last MouseMovement, began MouseMovement Begin\"\n{body}"));
+}
+
 /// UserInputService.PreferredInput and the touch buttons after a keyboard key, as 0.747 clients show them (U14, IN4b;
 /// VirtualInputManager input in touch, touch-and-keyboard and desktop sim clients, each finding in two sessions or more:
 /// parity-backlog probe U14 cases in4c, in4d). The first key turns PreferredInput KeyboardAndMouse right after

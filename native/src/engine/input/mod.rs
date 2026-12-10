@@ -957,6 +957,16 @@ impl Cx<'_> {
         }
     }
 
+    /// Takes `type_name` as the last input type without LastInputTypeChanged when nothing came before and GetLastInputType
+    /// already reads it: a 0.747 desktop client starts at MouseMovement and its first move fires no change
+    /// (data/studio/play/input/mouse-buttons.json, wheel.json)
+    fn adopt_last_input_type(&self, type_name: &str) {
+        let device = &self.engine.options.profile.device;
+        if self.i.last_input_type.get().is_none() && device.last_input_type(self.engine.options.edit_mode()) == type_name {
+            self.i.last_input_type.set(self.engine.reflection.enum_item("UserInputType", type_name));
+        }
+    }
+
     fn fire_uis(&self, event: NameId, args: Vec<Value>) {
         if let Some(uis) = self.service("UserInputService") {
             self.fire(uis, event, args);
@@ -1227,7 +1237,10 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
     // (a move takes hidden objects' hover again: visibility_changed)
     cx.i.hidden_idle.borrow_mut().clear();
     cx.update_legacy_mouse()?;
-    cx.set_input(movement, if first { "Begin" } else { "Change" }, vector3(x, y - cx.inset(), 0.0), Some(vector3(dx, dy, 0.0)));
+    // (a client's first move is a Change like every other: no client recording has a MouseMovement Begin; edit mode keeps its
+    // Begin, unmeasured)
+    let begins = first && cx.engine.options.edit_mode();
+    cx.set_input(movement, if begins { "Begin" } else { "Change" }, vector3(x, y - cx.inset(), 0.0), Some(vector3(dx, dy, 0.0)));
     let primary = cx.i.presses.borrow().iter().any(|(key, _)| *key == 1.0);
     drag::settle(cx, x, y);
     let ranks = walk::Ranks::new(cx);
@@ -1259,12 +1272,13 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
         textbox::drag(cx, x, y)?;
     }
 
+    cx.adopt_last_input_type("MouseMovement");
     cx.set_last_input_type("MouseMovement");
     // A move the GUI did not take goes to the bindings; the legacy Mouse.Move comes before UserInputService's event, sunk or
     // not (measured, r-engine issue 74's kit and U01)
     let processed = processed || context_actions::deliver(cx, movement)?;
     cx.fire_legacy("Move", Vec::new())?;
-    cx.fire_uis(if first { n.InputBegan } else { n.InputChanged }, vec![Value::Instance(movement), Value::Bool(processed)]);
+    cx.fire_uis(if begins { n.InputBegan } else { n.InputChanged }, vec![Value::Instance(movement), Value::Bool(processed)]);
     Ok(())
 }
 
