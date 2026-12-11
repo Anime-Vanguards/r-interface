@@ -2948,7 +2948,7 @@ pub(crate) mod tests {
     /// every store has the same state dir, and stand-ins kept by it went with any other test's (the
     /// store then looked for r-object, which failed_or_hung_worker_restarts_after_scene_reload met in full runs)
     #[test]
-    fn a_stand_in_worker_stays_when_another_tests_goes() {
+    fn a_stand_in_worker_stays_when_another_test_drops_its_own() {
         let directory = unique_directory("own-stand-in");
         let other = unique_directory("other-stand-in");
         let png = directory.join("image.png");
