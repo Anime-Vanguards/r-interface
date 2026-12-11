@@ -364,9 +364,12 @@ if (isMain(import.meta.url)) {
 		console.error("usage: node cli/studio-images.mjs store [<id>...]  (more ids on stdin)");
 		process.exitCode = 2;
 	} else {
-		store(process.argv.slice(3)).then(() => process.exit(0), error => {
+		// It ends on its own, with no process.exit: on Windows, Node 23 and later can abort in exit (libuv's
+		// "!(handle->flags & UV_HANDLE_CLOSING)", status 0xC0000409, nodejs/node#56645) when it comes right
+		// after a few fetches, as here, and the answer is then lost. Nothing it opens keeps it running.
+		store(process.argv.slice(3)).catch(error => {
 			console.error(`cli/studio-images.mjs: ${String(error?.message || error)}`);
-			process.exit(1);
+			process.exitCode = 1;
 		});
 	}
 }
