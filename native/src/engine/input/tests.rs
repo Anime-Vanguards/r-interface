@@ -5475,7 +5475,9 @@ assert(table.concat(Changes, ",") == "KeyboardAndMouse" and UIS.PreferredInput =
 
 /// A client starts on its device's last input type, so a first input of that type is no change: a touch client's first
 /// tap fires UserInputService.InputBegan with no LastInputTypeChanged before it (0.747 client, data/studio/play/input/
-/// touch.json, two takes), as does a desktop play client's first mouse move. A second type still fires it.
+/// touch.json, two takes), and a desktop play client's first mouse move fires none (data/studio/play/input/
+/// mouse-buttons.json). A second type still fires it. (Only LastInputTypeChanged is checked for the move, so the test
+/// holds whichever UserInputService event a first move fires.)
 #[test]
 fn a_first_input_of_the_devices_type_fires_no_last_input_type_change() {
     let body = r##"
@@ -5511,12 +5513,25 @@ step("a key", {{ {{ type = "key", key = "Q", down = true }}, {{ type = "key", ke
     run(
         &lua,
         &engine,
-        &format!(
-            r##"{body}
+        r##"
+local UIS = game:GetService("UserInputService")
+local Last = {}
+UIS.LastInputTypeChanged:Connect(function(t) table.insert(Last, t.Name) end)
+local function step(label, events, expected)
+	for _, e in events do
+		Dispatch(e)
+		StepDisplay(1 / 60)
+		Flush()
+	end
+	local got = table.concat(Last, ", ")
+	table.clear(Last)
+	assert(got == expected, label .. ": last " .. got)
+end
 assert(UIS:GetLastInputType() == Enum.UserInputType.MouseMovement, "a desktop client starts on MouseMovement")
-step("a move", {{ {{ type = "move", x = 50, y = 50 }} }}, "began MouseMovement")
-"##
-        ),
+step("a move", { { type = "move", x = 50, y = 50 } }, "")
+assert(UIS:GetLastInputType() == Enum.UserInputType.MouseMovement, "still MouseMovement")
+step("a key", { { type = "key", key = "Q", down = true }, { type = "key", key = "Q", down = false } }, "Keyboard")
+"##,
     );
 }
 
