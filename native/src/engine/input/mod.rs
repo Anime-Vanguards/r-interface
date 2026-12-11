@@ -2603,7 +2603,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         // (a number key equips or unequips a hotbar slot's tool, as a client's Backpack core script binds them from the key's
         // InputBegan: the tool's events after the game's handlers of the key, which get it unprocessed; neither measured)
         if !used && !chrome && input_type == "Keyboard" {
-            crate::engine::chrome::hotbar_key(cx.lua, cx.engine, &code_name)?;
+            crate::engine::chrome::hotbar_key(cx.lua, cx.engine, &code_name);
         }
         if !used && !chrome {
             deliver_to_actions(cx, Some(code), true);

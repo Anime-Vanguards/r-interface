@@ -8889,6 +8889,109 @@ assert(Joined == Expected, Joined)
     );
 }
 
+/// The hotbar's slots follow the tools as a client's Backpack core script places them (its ChildAdded and ChildRemoved of the
+/// Backpack and the character, and CharacterAdded): a tool equipped before any key keeps the slot it came to, a tool that leaves
+/// empties its slot while the others keep theirs, the next tool to come fills the first empty slot, and a new character fills
+/// the slots again with its own tools first, then the Backpack's in child order
+#[test]
+fn hotbar_slots_fill_in_the_order_tools_come_and_keep_gaps() {
+    let (lua, engine) = start_with(800.0, 600.0, "play", None);
+    run(
+        &lua,
+        &engine,
+        r##"
+local Player = game:GetService("Players").LocalPlayer
+local Backpack = Player:FindFirstChildOfClass("Backpack")
+if not Backpack then
+	Backpack = Instance.new("Backpack")
+	Backpack.Parent = Player
+end
+local function NewCharacter()
+	local Character = Instance.new("Model")
+	Instance.new("Humanoid").Parent = Character
+	local Root = Instance.new("Part")
+	Root.Name = "HumanoidRootPart"
+	Root.Anchored = true
+	Root.Parent = Character
+	Character.Parent = workspace
+	return Character
+end
+local Character = NewCharacter()
+Player.Character = Character
+local Log = {}
+local Tools = {}
+local function NewTool(Name, Parent)
+	local Tool = Instance.new("Tool")
+	Tool.Name = Name
+	Tool.RequiresHandle = false
+	Tool.Equipped:Connect(function() table.insert(Log, "Equipped " .. Name) end)
+	Tool.Unequipped:Connect(function() table.insert(Log, "Unequipped " .. Name) end)
+	Tool.Parent = Parent
+	Tools[Name] = Tool
+	return Tool
+end
+Dispatch({ type = "move", x = 400, y = 500 })
+local function Take(Label)
+	StepDisplay(1 / 60)
+	Flush()
+	local Held = Player.Character:FindFirstChildOfClass("Tool")
+	local Line = `{Label}: {if Held then Held.Name else "nothing"} | {table.concat(Log, ", ")}`
+	table.clear(Log)
+	return Line
+end
+local function Press(Key)
+	Dispatch({ type = "key", key = Key, down = true })
+	Dispatch({ type = "key", key = Key, down = false })
+	return Take(Key)
+end
+local Lines = {}
+-- A on 1 and B on 2; a script equips A before any key is pressed, and A keeps slot 1
+NewTool("A", Backpack)
+NewTool("B", Backpack)
+Character:FindFirstChildOfClass("Humanoid"):EquipTool(Tools.A)
+table.insert(Lines, Take("equip A"))
+table.insert(Lines, Press("Two"))
+table.insert(Lines, Press("Two"))
+-- C comes to 3; A leaves, and 1 stays empty while B and C keep 2 and 3
+NewTool("C", Backpack)
+Tools.A:Destroy()
+table.insert(Lines, Take("C in, A gone"))
+table.insert(Lines, Press("One"))
+table.insert(Lines, Press("Two"))
+table.insert(Lines, Press("Three"))
+-- the next tool to come fills the empty slot 1
+NewTool("D", Backpack)
+table.insert(Lines, Press("One"))
+table.insert(Lines, Press("Four"))
+-- a new character holding E: E on 1, then the Backpack's B and C in child order (D stays with the old character)
+local Next = NewCharacter()
+NewTool("E", Next)
+Player.Character = Next
+table.insert(Lines, Take("new character"))
+table.insert(Lines, Press("Three"))
+table.insert(Lines, Press("Two"))
+table.insert(Lines, Press("One"))
+local Joined = table.concat(Lines, "\n")
+local Expected = table.concat({
+	"equip A: A | Equipped A",
+	"Two: B | Unequipped A, Equipped B",
+	"Two: nothing | Unequipped B",
+	"C in, A gone: nothing | ",
+	"One: nothing | ",
+	"Two: B | Equipped B",
+	"Three: C | Unequipped B, Equipped C",
+	"One: D | Unequipped C, Equipped D",
+	"Four: D | ",
+	"new character: E | Equipped E",
+	"Three: C | Unequipped E, Equipped C",
+	"Two: B | Unequipped C, Equipped B",
+	"One: E | Unequipped B, Equipped E",
+}, "\n")
+assert(Joined == Expected, Joined)
+"##,
+    );
+}
+
 /// The U04 kit's prelude (parity-backlog probe U04-nav/prelude.luau) with r-interface's Dispatch standing in for VirtualInputManager
 /// and the test stepping the frames itself; the kit's cases (data/studio/selection/*.luau) run after it unchanged
 const SELECTION_PRELUDE: &str = r##"
