@@ -52,12 +52,14 @@
 //!     the list off shows in the call's frame either way.
 //!   - The menu button and the Unibar stay whatever a script turns off (All included); SetCore("TopbarEnabled", false)
 //!     hides the player list alone.
+//!   - The backpack's hotbar is not drawn; its number keys work ([`hotbar_key`]).
 
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
 
+use mlua::ObjectLike;
 use rbx_dom_weak::types as dom;
 use rustc_hash::FxHashMap;
 
@@ -66,7 +68,7 @@ use super::{
     client_profile::DeviceKind,
     dom::flags,
     instance as core,
-    lua::{Args, Flow, Ret, enum_item_value},
+    lua::{Args, Flow, Ret, enum_item_value, instance_value},
     scheduler::Phase,
     services::Method,
     value::{FontValue, Str, Value},
@@ -258,6 +260,10 @@ pub struct Chrome {
     player_list: Cell<Switch>,
     health: Cell<Switch>,
     topbar: Cell<Switch>,
+    /// SetCoreGuiEnabled Backpack: the hotbar's keys ([`hotbar_key`])
+    backpack: Cell<Switch>,
+    /// The local player's tools in their hotbar slots ([`hotbar_tool`])
+    hotbar: RefCell<Vec<InstanceId>>,
     /// Whether this frame is past its simulation step: its task.wait resumptions and Heartbeat handlers run (a call there
     /// shows a frame later)
     late: Cell<bool>,
@@ -609,7 +615,7 @@ pub fn install(engine: &Rc<Engine>) {
                 if !engine.options.server() {
                     let frame = engine.state.borrow().sched.frame;
                     let chrome = &engine.gui().chrome;
-                    for (name, switch) in [("Chat", &chrome.chat), ("PlayerList", &chrome.player_list), ("Health", &chrome.health)] {
+                    for (name, switch) in [("Chat", &chrome.chat), ("PlayerList", &chrome.player_list), ("Health", &chrome.health), ("Backpack", &chrome.backpack)] {
                         let Some(item) = engine.reflection.enum_item("CoreGuiType", name) else { continue };
                         let this = args.0.front().cloned().unwrap_or(mlua::Value::Nil);
                         let asked = Args::new(mlua::MultiValue::from_vec(vec![this, enum_item_value(lua, engine, item)?]));
@@ -818,6 +824,73 @@ fn toggle_list(engine: &Engine, on: bool) {
     let mut switch = engine.gui().chrome.user_list.get();
     switch.set(on, frame, frame);
     engine.gui().chrome.user_list.set(switch);
+}
+
+/// The keys of the hotbar's slots, the first slot's first
+const HOTBAR_KEYS: [&str; 10] = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Zero"];
+
+/// A keyboard's number key that nothing took: the local player's tool in that hotbar slot is equipped with Humanoid:EquipTool, or
+/// unequipped with UnequipTools when it is the one held, as a 0.747 client's Backpack core script binds the keys (World
+/// input/tool: One equips the StarterPack's tool, which a click then activates on the client and its server; two sessions).
+/// Every playing client has them (one without a top bar too: unmeasured); edit mode, a server, SetCoreGuiEnabled Backpack (or
+/// All) false and a dead or missing Humanoid none. The hotbar is not drawn.
+pub fn hotbar_key(lua: &mlua::Lua, engine: &Rc<Engine>, key: &str) -> mlua::Result<()> {
+    let Some(slot) = HOTBAR_KEYS.iter().position(|name| *name == key) else { return Ok(()) };
+    let chrome = &engine.gui().chrome;
+    if engine.options.edit_mode() || engine.options.server() || !chrome.backpack.get().on {
+        return Ok(());
+    }
+    let (humanoid, tool, held) = {
+        let state = engine.state.borrow();
+        let reflection = &engine.reflection;
+        let (Some(player), Some(character), Some(health), Some(backpack_class), Some(humanoid_class), Some(tool_class)) = (
+            engine.world().local_player,
+            reflection.name_id("Character"),
+            reflection.name_id("Health"),
+            reflection.class_id("Backpack"),
+            reflection.class_id("Humanoid"),
+            reflection.class_id("Tool"),
+        ) else {
+            return Ok(());
+        };
+        let character = match state.dom.raw_get(player, character) {
+            Some(Value::Instance(id)) if state.dom.get(*id).is_some() => *id,
+            _ => return Ok(()),
+        };
+        // (a dead Humanoid's keys do nothing: unmeasured)
+        let Some(humanoid) = state.dom.find_child_of_class(character, humanoid_class) else { return Ok(()) };
+        if state.dom.raw_get(humanoid, health).and_then(Value::as_number).is_some_and(|health| health <= 0.0) {
+            return Ok(());
+        }
+        let Some(backpack) = state.dom.find_child_of_class(player, backpack_class) else { return Ok(()) };
+        let Some(tool) = hotbar_tool(chrome, &state, backpack, character, tool_class, slot) else { return Ok(()) };
+        (humanoid, tool, state.dom.at(tool).parent == Some(character))
+    };
+    // (a client's own call, as the core script's: the tool moves, is gripped and reaches the server as a script's EquipTool does)
+    let mlua::Value::UserData(object) = instance_value(lua, engine, humanoid)? else { return Ok(()) };
+    if held {
+        object.call_method::<()>("UnequipTools", ())
+    } else {
+        object.call_method::<()>("EquipTool", instance_value(lua, engine, tool)?)
+    }
+}
+
+/// The tool in hotbar slot `slot`, the slots brought up to the local player's tools now: a tool that left both its Backpack and
+/// its character leaves its slot (those after it move up one), and one new to them takes the first free slot, the Backpack's in
+/// child order before the character's; a tool keeps its slot as it is equipped and unequipped. Unmeasured beyond one tool: the
+/// client's order for tools that come and go between two presses may differ.
+fn hotbar_tool(chrome: &Chrome, state: &State, backpack: InstanceId, character: InstanceId, tool_class: ClassId, slot: usize) -> Option<InstanceId> {
+    let mut slots = chrome.hotbar.borrow_mut();
+    let has = |id: InstanceId| state.dom.get(id).is_some_and(|instance| instance.class == tool_class && (instance.parent == Some(backpack) || instance.parent == Some(character)));
+    slots.retain(|&id| has(id));
+    for holder in [backpack, character] {
+        for &child in state.dom.at(holder).children.iter() {
+            if state.dom.at(child).class == tool_class && !slots.contains(&child) {
+                slots.push(child);
+            }
+        }
+    }
+    slots.get(slot).copied()
 }
 
 /// Whether the GUI may have moved on its own since it was last drawn (the Unibar or the player list moving, a switch turned,

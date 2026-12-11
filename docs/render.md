@@ -172,8 +172,8 @@ and draws none; so does a play run with `--topbar-inset 0` (a client without the
 A game changes them the way it does in a client:
 
 - `StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, false)` takes chat's button out of the Unibar, `PlayerList` hides
-  the player list, `Health` the health bar and the flash, and `All` all three. The menu button and the Unibar always
-  stay, as in a client. Health lost while `Health` is off flashes as it comes back. Of several chat calls in one frame the
+  the player list, `Health` the health bar and the flash, `Backpack` the hotbar's keys (below), and `All` all of them. The
+  menu button and the Unibar always stay, as in a client. Health lost while `Health` is off flashes as it comes back. Of several chat calls in one frame the
   first that changes it shows, as in a client.
 - `StarterGui:SetCore("TopbarEnabled", false)` hides the player list and nothing else: a current client keeps its top
   bar, and `GuiService:GetGuiInset()` still reads 58.
@@ -201,12 +201,17 @@ items, the player list's rows and x button) take the mouse as a client's do: the
 press or click, `UserInputService` reports a press there as processed, and the button lights up. The menu and Unibar
 buttons are round. The x button and Tab hide the player list, and Tab shows it again. What else a click there opens
 (Roblox's menu, the chat window, a player's menu) is not drawn.
+The keyboard's number keys work Roblox's backpack hotbar, as in a client: `1` to `9` and `0` equip the local player's tool
+in that slot (`Humanoid:EquipTool`, which reaches the server as a script's call does) and unequip it when it is the one
+held. Slots fill in the order tools come into the `Backpack` and the character, and a tool keeps its slot while it is
+held. The key still reaches the game unprocessed. A dead character, a focused `TextBox` and `Backpack` turned off take
+the keys away. The hotbar itself is not drawn.
 The icons are `r-interface`'s own, so pictures and recordings of a play window carry neither Roblox's logo nor its icons.
 `r-interface compare` covers the icons' boxes in both pictures. Names are text in Roblox's
 BuilderSans font, and the health bar and the flash are images, all read from your Roblox install at run time (as other
 `rbxasset://` content is); `r-interface` ships none of them. Without an install the dark shapes and the icons are drawn and
 the names and images are not. Not drawn either: a touch
-device's thumbstick and jump button, Roblox's chat window, and the menu a click on the menu button opens.
+device's thumbstick and jump button, Roblox's chat window, the backpack's hotbar, and the menu a click on the menu button opens.
 
 ## The Sky backdrop (`--background sky`)
 

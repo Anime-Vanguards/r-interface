@@ -8808,6 +8808,87 @@ fn bound_keys_and_the_mouse_activate_the_tool_as_in_a_client() {
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
 }
 
+/// The number keys equip and unequip the local player's tools by hotbar slot, as a 0.747 client's Backpack core script binds them
+/// (tools/play World input/tool: One equips the StarterPack's tool, a click then activates it): a tool keeps its slot while it is
+/// held, its key again unequips it, a slot with no tool and a key with Backpack turned off do nothing, and the game's events get the
+/// key unprocessed
+#[test]
+fn number_keys_equip_the_hotbar_tools_as_in_a_client() {
+    let (lua, engine) = start_with(800.0, 600.0, "play", None);
+    run(
+        &lua,
+        &engine,
+        r##"
+local Player = game:GetService("Players").LocalPlayer
+local Backpack = Player:FindFirstChildOfClass("Backpack")
+if not Backpack then
+	Backpack = Instance.new("Backpack")
+	Backpack.Parent = Player
+end
+local Character = Instance.new("Model")
+Instance.new("Humanoid").Parent = Character
+local Root = Instance.new("Part")
+Root.Name = "HumanoidRootPart"
+Root.Anchored = true
+Root.Parent = Character
+Character.Parent = workspace
+Player.Character = Character
+local Log = {}
+for _, Name in { "A", "B" } do
+	local Tool = Instance.new("Tool")
+	Tool.Name = Name
+	Tool.RequiresHandle = false
+	Tool.Equipped:Connect(function() table.insert(Log, "Equipped " .. Name) end)
+	Tool.Unequipped:Connect(function() table.insert(Log, "Unequipped " .. Name) end)
+	Tool.Activated:Connect(function() table.insert(Log, "Activated " .. Name) end)
+	Tool.Parent = Backpack
+end
+game:GetService("UserInputService").InputBegan:Connect(function(Input, Processed)
+	if Input.UserInputType == Enum.UserInputType.Keyboard then
+		table.insert(Log, `{Input.KeyCode.Name} {Processed}`)
+	end
+end)
+Dispatch({ type = "move", x = 400, y = 500 })
+StepDisplay(1 / 60)
+Flush()
+local function Take(Label)
+	StepDisplay(1 / 60)
+	Flush()
+	local Held = Character:FindFirstChildOfClass("Tool")
+	local Line = `{Label}: {if Held then Held.Name else "nothing"} | {table.concat(Log, ", ")}`
+	table.clear(Log)
+	return Line
+end
+local function Press(Key)
+	Dispatch({ type = "key", key = Key, down = true })
+	Dispatch({ type = "key", key = Key, down = false })
+	return Take(Key)
+end
+local Lines = {}
+for _, Key in { "One", "Two", "One", "One", "Three", "Two" } do
+	table.insert(Lines, Press(Key))
+end
+Dispatch({ type = "down", x = 400, y = 500, button = 1 })
+Dispatch({ type = "up", x = 400, y = 500, button = 1 })
+table.insert(Lines, Take("click"))
+game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+table.insert(Lines, Press("Two"))
+local Joined = table.concat(Lines, "\n")
+local Expected = table.concat({
+	"One: A | One false, Equipped A",
+	"Two: B | Two false, Unequipped A, Equipped B",
+	"One: A | One false, Unequipped B, Equipped A",
+	"One: nothing | One false, Unequipped A",
+	"Three: nothing | Three false",
+	"Two: B | Two false, Equipped B",
+	"click: B | Activated B",
+	"Two: B | Two false",
+}, "\n")
+assert(Joined == Expected, Joined)
+"##,
+    );
+}
+
 /// The U04 kit's prelude (parity-backlog probe U04-nav/prelude.luau) with r-interface's Dispatch standing in for VirtualInputManager
 /// and the test stepping the frames itself; the kit's cases (data/studio/selection/*.luau) run after it unchanged
 const SELECTION_PRELUDE: &str = r##"
