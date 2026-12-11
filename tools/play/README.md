@@ -62,8 +62,8 @@ built".
   source is never committed or downloaded here. Public CI has no Studio, so the scenarios that need them show
   "needs Studio" in their group and count as not matching. `--roblox-content <Studio's content folder>` plays them
   where Studio is installed. The playground's own controls exercise the same engine calls in every run.
-- **Features r-interface play doesn't have yet** fail at their first step: sound (a scenario that `needs` `sound`) and several
-  players (`players`). r-interface play says it has one by listing it in its `ready` reply's `features`; the scenario then
-  plays like any other.
+- **Features r-interface play doesn't have yet** fail at their first step: several players (a scenario that `needs`
+  `players`), and sound (`sound`) with an r-interface from before it had it. r-interface play says it has one by listing it in its
+  `ready` reply's `features`; the scenario then plays like any other.
 - **The Frame group** compares the world r-interface play draws with `r-object video`'s frame of the same run's recording. It needs
   r-object (`--r-object <r-object>`), which public CI doesn't build here, so it shows "needs r-object" there.

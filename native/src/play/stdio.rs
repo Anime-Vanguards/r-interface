@@ -220,6 +220,12 @@ pub fn window_command(play: &mut Play, command: &Value, out: &Path, stats: &Stat
     }
 }
 
+/// What a headless session's `ready` says it has, for programs that need one (tools/play runs a scenario that `needs` one
+/// only where it is listed): `flag` and `replay` (flag.rs), and `sound`: Sounds play on the engine's clock as a 0.747
+/// client's do (the engine's world/sound.rs: IsPlaying, TimePosition, loops, Ended) and a recording's sound log carries them
+/// to `r-object video`'s sound track. Nothing is heard while the session plays.
+pub const FEATURES: [&str; 3] = ["flag", "replay", "sound"];
+
 /// `r-interface play --headless`: the session's commands drive the frames, `1 / --fps` of the engine's clock each.
 pub fn run(options: &Options) -> Result<()> {
     let mut play = Play::open_parallel(options)?;
@@ -231,7 +237,7 @@ pub fn run(options: &Options) -> Result<()> {
 pub fn serve(play: &mut Play, options: &Options, first: Option<Value>) -> Result<()> {
     let stats = Stats::default();
     let step = 1.0 / options.fps;
-    let mut ready = json!({"type": "ready", "viewport": play.viewport(), "scale": play.scale(), "time": play.time(), "features": ["flag", "replay"]});
+    let mut ready = json!({"type": "ready", "viewport": play.viewport(), "scale": play.scale(), "time": play.time(), "features": FEATURES});
     if let Some(Value::Object(first)) = first {
         for (key, value) in first {
             if key != "type" {
@@ -296,4 +302,80 @@ pub fn serve(play: &mut Play, options: &Options, first: Option<Value>) -> Result
         reply(&result.unwrap_or_else(|error| json!({"type": "error", "message": format!("{error:#}")})));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// A headless session says it plays sounds (tools/play's "Sound/plays" ran only once it did), and in r-interface play's engine
+    /// (a playing loopback client and its server) they play: two Sounds of a 0.332 s asset the server plays reach the
+    /// client playing, and 30 frames on the looped one has gone round and the other has ended, at rest at 0.
+    #[test]
+    fn a_session_says_sounds_play_and_a_server_sound_plays_on_the_client() {
+        assert!(super::FEATURES.contains(&"sound"), "{:?}", super::FEATURES);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let dir = std::env::temp_dir().join(format!("r-interface-play-sound-test-{}-{nanos}", std::process::id()));
+        let server_dir = dir.join("src").join("ServerScriptService");
+        std::fs::create_dir_all(&server_dir).unwrap();
+        std::fs::write(
+            dir.join("default.project.json"),
+            r#"{"name":"SoundTest","tree":{"$className":"DataModel","ServerScriptService":{"$className":"ServerScriptService","$path":"src/ServerScriptService"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            server_dir.join("Sounds.server.luau"),
+            r#"
+for _, Looped in { true, false } do
+	local Sound = Instance.new("Sound")
+	Sound.Name = if Looped then "Looped" else "Once"
+	Sound.SoundId = "rbxasset://sounds/uuhhh.mp3"
+	Sound.Looped = Looped
+	Sound.Parent = workspace
+	Sound:Play()
+end
+"#,
+        )
+        .unwrap();
+        let repo_dir = dir.join("repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let options = super::Options::parse(&[dir.to_string_lossy().into_owned(), "--offline".into()]).unwrap();
+        let mut args = crate::engine::cli::parse_command(&crate::engine::cli::with_rojo_project(&options.engine).unwrap()).unwrap();
+        args.play = true;
+        args.engine.repo = Some(repo_dir.to_string_lossy().into_owned());
+        args.engine.client_profiles.push(r#"{"playerScripts":false}"#.into());
+        let mut host = crate::engine::cli::Host::start_with(&args, None).unwrap();
+        let _ = host.mount(&args).unwrap();
+        let read = |host: &crate::engine::cli::Host| {
+            let source = r#"
+local function Read(Name)
+	local Sound = workspace:FindFirstChild(Name)
+	return if Sound then string.format("%s %s %.3f", Name, if Sound.IsPlaying then "playing" else "stopped", Sound.TimePosition) else Name .. " none"
+end
+return Read("Looped") .. ", " .. Read("Once")
+"#;
+            let result = super::super::eval_on(&host.lua, &host.engine, source).unwrap();
+            result["values"][0].as_str().unwrap_or_default().to_string()
+        };
+        let step = |host: &mut crate::engine::cli::Host, frames: usize| {
+            for _ in 0..frames {
+                host.handle(&json!({"cmd": "frame", "dt": 1.0 / 60.0, "events": []})).unwrap();
+            }
+        };
+        step(&mut host, 6);
+        let early = read(&host);
+        let time = |line: &str, name: &str| -> f64 {
+            let part = line.split(", ").find(|part| part.starts_with(name)).unwrap_or_default();
+            part.rsplit(' ').next().and_then(|time| time.parse().ok()).unwrap_or(f64::NAN)
+        };
+        assert!(early.contains("Looped playing") && early.contains("Once playing"), "{early}");
+        assert!(time(&early, "Once") > 0.05, "the playhead moves on the client: {early}");
+        step(&mut host, 30);
+        let late = read(&host);
+        // (30 frames are 0.5 s: once round the asset's 0.3323 s)
+        let round = time(&early, "Looped") + 0.5 - 0.3322902494331066;
+        assert!(late.contains("Looped playing") && (time(&late, "Looped") - round).abs() < 0.002, "the looped one went round: {late}");
+        assert!(late.contains("Once stopped 0.000"), "the other ended: {late}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
