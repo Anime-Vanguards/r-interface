@@ -1745,10 +1745,20 @@ fn button_type(button: f64) -> &'static str {
     }
 }
 
+/// `object`'s Position at (x, y) and its Delta from the last one. An InputObject that has had no input yet counts from
+/// the screen's top-left corner, above the top-bar inset: a 0.747 client's first left click at (400, 300) reads Position
+/// (400, 242) and Delta (400, 300) with the 58 px inset (data/studio/play/input/mouse-buttons.json).
 fn position_delta(cx: &Cx, object: InstanceId, x: f64, y: f64) -> (Value, Value) {
-    let previous = match cx.get(object, cx.i.n.Position) {
-        Some(Value::Vector3(v)) => v,
-        _ => dom::Vector3::new(0.0, 0.0, 0.0),
+    // An InputObject's state is None only from its creation to its first input: nothing sets it back to None.
+    let fresh = cx.enum_name(object, cx.i.n.UserInputState) == "None";
+    let corner = dom::Vector3::new(0.0, -cx.inset() as f32, 0.0);
+    let previous = if fresh {
+        corner
+    } else {
+        match cx.get(object, cx.i.n.Position) {
+            Some(Value::Vector3(v)) => v,
+            _ => dom::Vector3::new(0.0, 0.0, 0.0),
+        }
     };
     let position = dom::Vector3::new(x as f32, (y - cx.inset()) as f32, 0.0);
     let delta = dom::Vector3::new(position.x - previous.x, position.y - previous.y, position.z - previous.z);

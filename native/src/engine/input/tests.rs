@@ -2077,6 +2077,44 @@ assert(string.find(Joined, "Gamepad1 ButtonA Begin 0, 0, 1 0, 0, 1; Gamepad1 But
     );
 }
 
+/// A left click in a 0.747 client with the 58 px top bar (data/studio/play/input/mouse-buttons.json): the first press's Delta
+/// counts from the screen's corner, so a press at (400, 300) reads Position (400, 242) and Delta (400, 300); its release at
+/// the same point reads Delta 0. The second press checks r-interface's own rule, not client parity (a client's later press
+/// was not measured): it counts from the last point.
+#[test]
+fn a_first_click_counts_its_delta_from_the_screens_corner() {
+    let mut options = crate::engine::options();
+    options.profile.device.viewport = Some((800.0, 600.0));
+    options.profile.device.topbar_inset = Some(58.0);
+    options.mode = "play".into();
+    let engine = crate::engine::new_engine(options).expect("engine");
+    let lua = Lua::new();
+    engine_lua::start(&lua, &engine).expect("start");
+    engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
+    run(
+        &lua,
+        &engine,
+        r##"
+local UIS = game:GetService("UserInputService")
+local Log = {}
+local function Fmt(Input) return `{Input.UserInputState.Name} {Input.Position} {Input.Delta}` end
+UIS.InputBegan:Connect(function(Input) if Input.UserInputType == Enum.UserInputType.MouseButton1 then table.insert(Log, Fmt(Input)) end end)
+UIS.InputEnded:Connect(function(Input) if Input.UserInputType == Enum.UserInputType.MouseButton1 then table.insert(Log, Fmt(Input)) end end)
+Dispatch({ type = "move", x = 400, y = 300 })
+Dispatch({ type = "down", x = 400, y = 300 })
+Dispatch({ type = "up", x = 400, y = 300 })
+TakeInput()
+Flush()
+Dispatch({ type = "move", x = 450, y = 320 })
+Dispatch({ type = "down", x = 450, y = 320 })
+TakeInput()
+Flush()
+local Joined = table.concat(Log, "; ")
+assert(Joined == "Begin 400, 242, 0 400, 300, 0; End 400, 242, 0 0, 0, 0; Begin 450, 262, 0 50, 20, 0", Joined)
+"##,
+    );
+}
+
 /// Gamepad navigation as a 0.747 client moves the selection (a keyboard-and-mouse client with a gamepad connected
 /// by VirtualInputManager; notes/interaction.md "Gamepad selection"): the D-pad, arrow keys and WASD walk a 3 x 3
 /// grid of buttons, a press with nothing beyond stays, SelectionLost / SelectionGained carry the direction,
