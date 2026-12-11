@@ -340,7 +340,7 @@ impl Session {
             last_nodes: 0,
             patches,
             input: super::input::get(engine).map(|input| {
-                Box::new(move |lua: &Lua, engine: &Rc<Engine>, event: &Json| input.dispatch_frame(lua, engine, event)) as InputHandler
+                Box::new(move |lua: &Lua, engine: &Rc<Engine>, event: &Json| input.dispatch(lua, engine, event)) as InputHandler
             }),
             presentation: false,
             layout_time: 0.0,
@@ -771,7 +771,9 @@ impl Session {
             }
             profile::enter("dispatch");
             profile::count("events", 1);
-            if event.get("type").and_then(Json::as_str) == Some("control") {
+            if input.as_ref().is_some_and(|input| input.hold(&self.engine, event)) {
+                // (a playing client's: taken at the frame's input step, input::Input::hold)
+            } else if event.get("type").and_then(Json::as_str) == Some("control") {
                 let path = event.get("path").cloned().unwrap_or(Json::Array(Vec::new()));
                 let value = event.get("value").cloned().unwrap_or(Json::Null);
                 self.set_control(lua, &path, &value, false)?;
