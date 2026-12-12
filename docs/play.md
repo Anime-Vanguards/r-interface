@@ -262,6 +262,12 @@ checkpoint and screenshot matched, 3 with the first frame that differs (`replay.
 it took is in its `checkpoints.jsonl`, so two replays compare in full. A replay is the evaluator for a fix: replay the same profile with build A and build B (`--exe`, `--time`), `profile compare` the
 two by stage, and the pixels stay identical unless the fix should change them.
 
+Headless profile replay releases recording data after handing each sample to the
+live scene. The scene can discard past changes once later frames no longer need
+them. To compare with the original memory behavior, set `R_INTERFACE_REPLAY_HISTORY`
+to `"1"` in the `env` section of a copy of `play-profile.json`. Interactive play,
+F8 captures and recording exports still keep their history.
+
 The window acquires a surface image before it presents. Headless replay has no surface, so it allows
 two frames of GPU work in flight and waits for the older frame before it samples the next input.
 The wait counts toward frame time. Replay also waits for the last submitted frame before reporting

@@ -356,6 +356,7 @@ fn replay(args: &Args) -> Result<Value> {
     }
     let bundle = json!({"options": first.options});
     let mut options = flag::options_from(&bundle, out.clone())?;
+    options.forward_only = std::env::var("R_INTERFACE_REPLAY_HISTORY").as_deref() != Ok("1");
     // the clocks the run's scripts read, given back where it read them (R_INTERFACE_PROFILE_CLOCKS=0: the replay's own; a profile
     // made before they were kept has none)
     let feed = std::env::var("R_INTERFACE_PROFILE_CLOCKS").as_deref() != Ok("0") && (profile.segments.iter().any(|segment| !clock_tape::is_empty(&segment.open_clocks)) || profile.inputs.iter().any(|input| !clock_tape::is_empty(&input.frame.clocks)));

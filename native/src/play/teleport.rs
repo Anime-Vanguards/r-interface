@@ -279,6 +279,9 @@ mod tests {
         let parsed = options(&["--project", "p", "--place", "lobby", "--place-id", "5", "--snapshot", "lobby=l.rbxl", "--snapshot", "game=m.rbxl", "--snapshot", "plain.rbxl", "--requests", "r.luau"]);
         let teleport = Teleport { place_id: 2.0, place: "game".into(), members: vec![1.0, 7.0], private_server_id: "id".into(), teleport_data: Some(json!({ "Stage": "S" })) };
         let next = parsed.teleported(&teleport, 5.0, 0.0);
+        assert!(!next.forward_only, "an interactive session can still export a recording");
+        let replay = Options { forward_only: true, ..parsed.clone() };
+        assert!(replay.teleported(&teleport, 5.0, 0.0).forward_only);
         let words = next.engine.join(" ");
         assert!(words.contains("--place game") && !words.contains("--place lobby") && !words.contains("--place-id"), "{words}");
         assert!(words.contains("--snapshot m.rbxl") && !words.contains("l.rbxl") && !words.contains("plain.rbxl"), "{words}");

@@ -113,6 +113,9 @@ pub struct Options {
     /// A profile's replay: the module files the run's opening prefetched (the list the run before it left), prefetched
     /// again and no list saved; none, the list in the repo's state is read and the opening's own saved for the next run
     pub prefetch: Option<Vec<String>>,
+    /// A headless profile replay visits frames in order and never exports a recording.
+    /// Interactive play and recording exports need their history for later reads.
+    pub forward_only: bool,
 }
 
 /// The engine options a play run takes unless its command line gives them.
@@ -1534,6 +1537,9 @@ impl Play {
         presentation.update(&scene, None);
         let recorder = engine::record::Recorder::install(&host.engine, options.fps);
         recorder.stream_with(engine::record::StreamOptions { skip_screen_gui: typed_delta_active() });
+        if options.forward_only {
+            recorder.keep_no_history();
+        }
         recorder.sample(&host.engine, 0);
         let mut frames: u32 = 1;
         let scene_assets_ms = ms(t_scene);
@@ -2165,6 +2171,9 @@ impl Play {
         let started = Instant::now();
         let world = self.world.as_mut().expect(BACK);
         taken.push(&mut world.live, &mut self.delta_scratch)?;
+        if self.options.forward_only {
+            world.live.forget_before(world.live.time());
+        }
         if profile_enabled() {
             let pushed = ms(started);
             eprintln!("profile: bridge {:.3} ms: sample {sampled:.3}, take {took:.3}, push {pushed:.3}", sampled + took + pushed);
