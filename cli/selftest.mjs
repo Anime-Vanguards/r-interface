@@ -50,7 +50,8 @@ export async function selftest() {
 		let output = "";
 		child.stdout.on("data", chunk => { output += chunk; });
 		child.stderr.on("data", chunk => { output += chunk; });
-		const timer = setTimeout(() => child.kill(), 120000);
+		// Only ends a check that hangs: on a PC shared with builds or a game a passing one can take several minutes
+		const timer = setTimeout(() => child.kill(), 600000);
 		child.on("error", error => { clearTimeout(timer); resolve({ output, error }); });
 		child.on("close", (status, signal) => { clearTimeout(timer); resolve({ output, status, signal }); });
 	});
