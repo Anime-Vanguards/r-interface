@@ -1,7 +1,7 @@
 //! Offline text measurement against frozen Studio datasets (data/studio/*.json), ported from the Luau
 //! reference tests runtime/tests/text_truncate.luau, text_bounds.luau and text_wrap.luau. Needs the
-//! installed Roblox Studio fonts, like the Luau tests, and text_wrap the cloud CJK fallback, downloaded
-//! when the asset cache lacks it.
+//! installed Roblox Studio fonts, like the Luau tests, and text_wrap the cloud CJK fallback and the line gap
+//! sets their cloud faces, downloaded when the asset cache lacks them.
 //!
 //! text_bounds / text_wrap only reported hit rates in Luau; here the hit counts (and the known misses)
 //! are pinned. The datasets were re-measured in Studio 0.746 (2026-11-09) with the same probes
@@ -217,19 +217,7 @@ fn text_bounds_dataset() {
 /// Poppins, a cloud family with a larger one: Studio 0.746 TextBounds at DPI 1.5 and at DPI 1.
 #[test]
 fn line_gap_faces() {
-    let rows = read_json("data/studio/text-bounds-linegap-1x.json");
-    let weight = |name: &Value| match name.as_str().unwrap() {
-        "Regular" => 400.0,
-        "Medium" => 500.0,
-        "SemiBold" => 600.0,
-        _ => 700.0,
-    };
-    let mut engine = engine_with(|engine| {
-        for row in rows["rows"].as_array().unwrap() {
-            let family = row.get("family").and_then(Value::as_str).map_or_else(|| family(row["font"].as_str().unwrap()), str::to_string);
-            engine.layout(&LayoutParams::new(b"a", &family, weight(&row["weight"]), "normal", 20.0, 1.5), false);
-        }
-    });
+    let mut engine = line_gap_engine();
     // Known miss: one Permanent Marker string at DPI 1.5 (1 px). (The 1x file's 13 Guru "Hello  " values that Studio
     // measured narrower were a first TextBounds read after a Text change, re-measured with two reads.)
     for (file, scale, known) in [
@@ -243,6 +231,24 @@ fn line_gap_faces() {
             assert_eq!((hit, count), (expected, 255), "{file} {key}: {misses:#?}");
         }
     }
+}
+
+/// An engine that has the cloud faces of the line gap datasets (Ubuntu Medium and Bold, and the Poppins family a
+/// row names); the sets of data/studio/whole have the same rows. Without them a layout falls back to another face.
+fn line_gap_engine() -> TextEngine {
+    let rows = read_json("data/studio/text-bounds-linegap-1x.json");
+    let weight = |name: &Value| match name.as_str().unwrap() {
+        "Regular" => 400.0,
+        "Medium" => 500.0,
+        "SemiBold" => 600.0,
+        _ => 700.0,
+    };
+    engine_with(|engine| {
+        for row in rows["rows"].as_array().unwrap() {
+            let family = row.get("family").and_then(Value::as_str).map_or_else(|| family(row["font"].as_str().unwrap()), str::to_string);
+            engine.layout(&LayoutParams::new(b"a", &family, weight(&row["weight"]), "normal", 20.0, 1.5), false);
+        }
+    })
 }
 
 #[test]
@@ -366,7 +372,8 @@ fn emoji_sequences() {
 /// the flag-on dataset.
 #[test]
 fn whole_pixel_datasets() {
-    let mut engine = whole_engine();
+    let mut engine = line_gap_engine();
+    engine.set_subpixel(false);
     for (file, expected) in [
         ("data/studio/whole/text-bounds-1.5x.json", (3570, 3570)),
         ("data/studio/whole/sweep-1.5x.json", (4785, 4785)),
@@ -391,7 +398,8 @@ fn whole_pixel_datasets() {
 #[test]
 fn whole_pixel_datasets_at_device_scales() {
     for scale in [1.0, 2.0, 3.0] {
-        let mut engine = whole_engine();
+        let mut engine = line_gap_engine();
+        engine.set_subpixel(false);
         for (name, count) in [("text-bounds", 3570), ("sweep", 4785), ("text-bounds-linegap", 3060)] {
             let file = format!("data/studio/whole/{name}-{scale}x.json");
             let (hits, total, _, misses) = text_bounds_at(&mut engine, &file, scale);
