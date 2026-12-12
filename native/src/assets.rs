@@ -2831,14 +2831,13 @@ pub(crate) mod tests {
         struct Registered(PathBuf);
         impl Drop for Registered {
             fn drop(&mut self) {
-                crate::viewports::STAND_INS.lock().unwrap().retain(|(state, ..)| *state != self.0);
+                crate::viewports::STAND_INS.lock().unwrap().retain(|(repo, ..)| *repo != self.0);
             }
         }
-        let state = crate::state_dir(directory);
         let node = std::env::var_os("R_INTERFACE_NODE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("node"));
         // `--` ends Node's options: what follows (the worker's `--offline`) goes to the script
-        crate::viewports::STAND_INS.lock().unwrap().push((state.clone(), node, vec!["-e".into(), script, "--".into()]));
-        Registered(state)
+        crate::viewports::STAND_INS.lock().unwrap().push((directory.to_path_buf(), node, vec!["-e".into(), script, "--".into()]));
+        Registered(directory.to_path_buf())
     }
 
     fn unique_directory(name: &str) -> PathBuf {
@@ -2943,6 +2942,41 @@ pub(crate) mod tests {
         drop(assets);
         drop(registered);
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    /// A store keeps its stand-in 3D worker when another test drops its own: with `R_INTERFACE_STATE_DIR` set
+    /// every store has the same state dir, and stand-ins kept by it went with any other test's (the
+    /// store then looked for r-object, which failed_or_hung_worker_restarts_after_scene_reload met in full runs)
+    #[test]
+    fn a_stand_in_worker_stays_when_another_tests_goes() {
+        let directory = unique_directory("own-stand-in");
+        let other = unique_directory("other-stand-in");
+        let png = directory.join("image.png");
+        image::RgbaImage::from_raw(1, 1, vec![4, 5, 6, 255]).unwrap().save(&png).unwrap();
+        let script = format!(
+            "require('readline').createInterface({{input:process.stdin}}).on('line',line=>{{const r=JSON.parse(line);\
+             require('fs').copyFileSync({png},r.out);process.stdout.write(JSON.stringify({{file:r.out,background:true}})+'\\n');}});",
+            png = serde_json::to_string(&png).unwrap()
+        );
+        let registered = stand_in_worker(&directory, script);
+        drop(stand_in_worker(&other, "process.exit(3);".into()));
+        let timeout = Duration::from_secs(10);
+        let mut assets = AssetStore::with_timeout(&directory, true, 1024 * 1024, timeout);
+        let mut scene = SceneStore::default();
+        scene.apply(&json!({"viewport":{},"nodes":[{"id":1,"image":{"uri":VIEWPORT},"viewport":{"version":1}}],"fonts":[],"images":[VIEWPORT],"layers":[]})).unwrap();
+        assets.begin_scene(&scene);
+        assert_eq!(assets.request_missing(&scene), 1);
+        let deadline = Instant::now() + timeout * 3;
+        while assets.pending_count() > 0 && Instant::now() < deadline {
+            assets.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let image = assets.image(VIEWPORT).unwrap_or_else(|| panic!("no picture: {:?}", assets.diagnostics()));
+        assert_eq!(&*image.rgba, &[4, 5, 6, 255]);
+        drop(assets);
+        drop(registered);
+        let _ = std::fs::remove_dir_all(directory);
+        let _ = std::fs::remove_dir_all(other);
     }
 
     /// A 3D worker that exits, or hangs past the store's timeout, fails that request only: the next
