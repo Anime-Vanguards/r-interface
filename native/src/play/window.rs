@@ -470,15 +470,17 @@ impl PlayApp {
         }
     }
 
-    /// The flag's note box (Enter saves the note, Esc leaves it empty), the last notice, and the mark of a profile
-    /// recording.
+    /// The flag's note box (Enter saves the note, Esc leaves it empty), the last notice, the mark of a profile recording,
+    /// and a development build's frame rate.
     fn note(&mut self, ctx: &egui::Context) {
+        // (a development build's frame rate has the corner; the recording's mark goes to its left)
+        let right = if overlay::dev_build() { overlay::draw_fps(ctx, self.shown, self.play.history().frames()).left() } else { self.shown.right() };
         if let Some(recorder) = &self.profile {
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("r-interface-play-profile")));
             let seconds = recorder.elapsed().as_secs();
             let text = format!("REC {}:{:02}", seconds / 60, seconds % 60);
             let galley = painter.layout_no_wrap(text, egui::FontId::monospace(13.0), egui::Color32::WHITE);
-            let at = self.shown.right_top() + egui::vec2(-galley.size().x - 30.0, 8.0);
+            let at = egui::pos2(right - galley.size().x - 30.0, self.shown.top() + 8.0);
             let rect = egui::Rect::from_min_size(at, galley.size() + egui::vec2(26.0, 8.0));
             painter.rect_filled(rect, 4.0, egui::Color32::from_rgba_premultiplied(15, 15, 15, 200));
             painter.circle_filled(rect.left_center() + egui::vec2(9.0, 0.0), 4.5, egui::Color32::from_rgb(230, 40, 40));

@@ -170,6 +170,9 @@ draw` rows are the world's whole times. The numbers are each frame's own; nothin
 the overlay costs nothing: it reads no counts and draws nothing, and the MicroProfiler records only while it is open.
 The engine steps the server and the client together, so the step is one number for both.
 
+A development build also shows its FPS all the time, at the top right of the game's view. Compile r-interface with
+`R_INTERFACE_DEV_BUILD=1` in the environment to get one; the published builds never show it.
+
 ### On a desktop of its own
 
 A check that must not disturb someone working at the PC can run the window on a Windows desktop of its own (made with

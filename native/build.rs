@@ -11,6 +11,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=R_INTERFACE_FREETYPE_SRC");
     // src/paths.rs reads R_INTERFACE_RELEASE_BUILD at compile time; rebuild when it changes
     println!("cargo:rerun-if-env-changed=R_INTERFACE_RELEASE_BUILD");
+    // src/play/overlay.rs reads R_INTERFACE_DEV_BUILD the same way
+    println!("cargo:rerun-if-env-changed=R_INTERFACE_DEV_BUILD");
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let source = std::env::var_os("R_INTERFACE_FREETYPE_SRC")
         .map(PathBuf::from)

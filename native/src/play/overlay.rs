@@ -138,6 +138,24 @@ pub fn fps(frames: &VecDeque<FrameRecord>) -> f64 {
     if total <= 0.0 { 0.0 } else { count as f64 * 1000.0 / total }
 }
 
+/// Whether this is a development build: one marked `R_INTERFACE_DEV_BUILD=1` when it was compiled. Its play window shows
+/// the frame rate ([`draw_fps`]); every other build, the published ones among them, leaves the game's view alone.
+pub fn dev_build() -> bool {
+    option_env!("R_INTERFACE_DEV_BUILD") == Some("1")
+}
+
+/// A development build's frame rate, at the top right of the game's view (`frame`): the summary's FPS as a whole
+/// number. Returns where it was drawn.
+pub fn draw_fps(ctx: &egui::Context, frame: Rect, history: &VecDeque<FrameRecord>) -> Rect {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("r-interface-play-fps")));
+    let galley = painter.layout_no_wrap(format!("{:.0} FPS", fps(history)), egui::FontId::monospace(13.0), Color32::WHITE);
+    let size = galley.size() + vec2(14.0, 8.0);
+    let rect = Rect::from_min_size(frame.right_top() + vec2(-size.x - 8.0, 8.0), size);
+    painter.rect_filled(rect, 4.0, Color32::from_rgba_premultiplied(15, 15, 15, 200));
+    painter.galley(rect.min + vec2(7.0, 4.0), galley, Color32::WHITE);
+    rect
+}
+
 /// Which of `intervals` are spikes: twice the median or more, and at least 8 ms over it.
 pub fn spikes(intervals: &[f64]) -> Vec<bool> {
     let (median, _, _) = spread(intervals.iter().copied());
@@ -576,6 +594,26 @@ mod tests {
         let slow: VecDeque<FrameRecord> = (0..10).map(|frame| record(frame, 200.0)).collect();
         assert!((fps(&slow) - 5.0).abs() < 0.01);
         assert_eq!(fps(&VecDeque::new()), 0.0);
+    }
+
+    #[test]
+    fn a_development_build_draws_its_fps_inside_the_views_top_right_corner() {
+        assert_eq!(dev_build(), option_env!("R_INTERFACE_DEV_BUILD") == Some("1"));
+        let history: VecDeque<FrameRecord> = (0..120).map(|frame| record(frame, 16.7)).collect();
+        let view = Rect::from_min_size(Pos2::new(40.0, 20.0), vec2(1600.0, 900.0));
+        let ctx = egui::Context::default();
+        let mut drawn = Rect::NOTHING;
+        let output = ctx.run(egui::RawInput::default(), |ctx| drawn = draw_fps(ctx, view, &history));
+        assert!(view.contains_rect(drawn) && (view.right() - drawn.right() - 8.0).abs() < 0.01 && (drawn.top() - view.top() - 8.0).abs() < 0.01, "{drawn:?}");
+        let texts: Vec<&str> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["60 FPS"]);
     }
 
     #[test]
