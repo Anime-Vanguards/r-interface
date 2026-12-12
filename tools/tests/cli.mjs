@@ -552,7 +552,7 @@ styleLinks: {
 end
 `);
 	const out = path.join(dir, "out");
-	const result = spawnSync(process.execPath, ["cli/r-interface.mjs", "render", "--fixture", path.join(dir, "bar.luau"), "--viewport", "400x200", "--offline", "--json", "--out", out],
+	const result = spawnSync(process.execPath, ["cli/r-interface.mjs", "render", "--fixture", path.join(dir, "bar.luau"), "--no-snapshots", "--viewport", "400x200", "--offline", "--json", "--out", out],
 		{ cwd: root, encoding: "utf8", windowsHide: true, env: { ...process.env, R_INTERFACE_STATE_DIR: path.join(dir, "state"), R_INTERFACE_NO_SERVICE: "1" } });
 	assert.equal(result.status, 0, result.stderr);
 	const summary = JSON.parse(result.stdout);
