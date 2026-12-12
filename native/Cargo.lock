@@ -3241,7 +3241,7 @@ dependencies = [
 [[package]]
 name = "r-object"
 version = "0.25.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=2ab3bc6e2f514b60b9f2ed04746a340fcada06f5#2ab3bc6e2f514b60b9f2ed04746a340fcada06f5"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=b6574be958cfd82a700917b185fa5c9f2ea2da1c#b6574be958cfd82a700917b185fa5c9f2ea2da1c"
 dependencies = [
  "anyhow",
  "ash",
@@ -3292,7 +3292,7 @@ dependencies = [
 [[package]]
 name = "r-object-archive"
 version = "0.25.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=2ab3bc6e2f514b60b9f2ed04746a340fcada06f5#2ab3bc6e2f514b60b9f2ed04746a340fcada06f5"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=b6574be958cfd82a700917b185fa5c9f2ea2da1c#b6574be958cfd82a700917b185fa5c9f2ea2da1c"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -3306,7 +3306,7 @@ dependencies = [
 [[package]]
 name = "r-object-assets"
 version = "0.25.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=2ab3bc6e2f514b60b9f2ed04746a340fcada06f5#2ab3bc6e2f514b60b9f2ed04746a340fcada06f5"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=b6574be958cfd82a700917b185fa5c9f2ea2da1c#b6574be958cfd82a700917b185fa5c9f2ea2da1c"
 dependencies = [
  "blake3",
  "flate2",
@@ -3321,7 +3321,7 @@ dependencies = [
 [[package]]
 name = "r-object-image"
 version = "0.25.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=2ab3bc6e2f514b60b9f2ed04746a340fcada06f5#2ab3bc6e2f514b60b9f2ed04746a340fcada06f5"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=b6574be958cfd82a700917b185fa5c9f2ea2da1c#b6574be958cfd82a700917b185fa5c9f2ea2da1c"
 dependencies = [
  "flate2",
  "image",
@@ -3344,7 +3344,7 @@ dependencies = [
 [[package]]
 name = "r-object-mesh"
 version = "0.25.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=2ab3bc6e2f514b60b9f2ed04746a340fcada06f5#2ab3bc6e2f514b60b9f2ed04746a340fcada06f5"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=b6574be958cfd82a700917b185fa5c9f2ea2da1c#b6574be958cfd82a700917b185fa5c9f2ea2da1c"
 dependencies = [
  "draco-core",
  "lz4_flex 0.13.2",
