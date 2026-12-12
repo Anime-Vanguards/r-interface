@@ -505,6 +505,7 @@ replays it exactly.
                                                    checkpoint and screenshot, names the first frame that differs
   r-interface profile replay <this folder> --frames 1200,3400 --out <dir>    also writes those frames as PNGs
   r-interface profile replay <this folder> --time --out <dir>                times each replayed frame (an A/B's arm)
+  r-interface profile replay <this folder> --assets window --time --out <dir>    streams assets when timing window draws
   r-interface profile replay <this folder> --exe <other r-interface.exe> --time --out <dir>   the same with another build
   r-interface profile compare <a> <b>                      two runs' frame times by stage (a profile or a replay's --out)
 

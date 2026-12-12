@@ -15,9 +15,10 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::{Input, MANIFEST, Segment, VERSION, frame_line, full_checkpoint, read_lines};
-use crate::play::{Options, Play, clock_tape, flag};
+use crate::play::{DrawAssets, Options, Play, clock_tape, flag};
 
-const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--exe <r-interface.exe>]
+const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--assets complete|window] [--exe <r-interface.exe>]
+  frames wait for complete assets by default. Window mode streams them during play. Screenshots still wait.
   a frame is a place's (0 the first, a teleport the next) and its number there; a bare number is in the place the profile started in";
 
 /// A replay draws into textures without acquiring the window's next surface
@@ -100,6 +101,7 @@ struct Args {
     frames: Vec<String>,
     to: Option<String>,
     time: bool,
+    assets: DrawAssets,
     exe: Option<PathBuf>,
 }
 
@@ -119,6 +121,13 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--to" => args.to = Some(value()?),
             "--exe" => args.exe = Some(PathBuf::from(value()?)),
             "--time" => args.time = true,
+            "--assets" => {
+                args.assets = match value()?.as_str() {
+                    "complete" => DrawAssets::Complete,
+                    "window" => DrawAssets::Window,
+                    other => return Err(format!("--assets needs complete or window (got {other})")),
+                };
+            }
             _ if arg.starts_with("--") => return Err(format!("unknown option {arg}")),
             _ if profile.is_none() => profile = Some(PathBuf::from(arg)),
             _ => return Err(format!("one profile at a time ({arg})")),
@@ -335,6 +344,8 @@ fn replay(args: &Args) -> Result<Value> {
     if first.seg != 0 || first.options.is_null() {
         bail!("the profile does not start at the run's first place");
     }
+    // Honour the streaming rollback both on this machine and in the recorded settings.
+    let requested = args.assets.effective();
     let changed = apply_env(&profile.manifest["env"]);
     if !changed.is_empty() {
         eprintln!("r-interface profile replay: the run's engine settings: {}", changed.join(" "));
@@ -392,6 +403,8 @@ fn replay(args: &Args) -> Result<Value> {
     // (the window drew each frame while it stepped the next, unless the run had R_INTERFACE_PLAY_PIPELINE=0)
     let pipelined = profile.manifest["window"]["pipelined"].as_bool().unwrap_or(true);
     let mut play = Play::open_parallel(&options)?;
+    play.draw_assets = requested.effective();
+    eprintln!("r-interface profile replay: {} assets", play.draw_assets.name());
     let mut queue = ReplayQueue::new();
     let mut replayed = 0usize;
     // the frames the opening stepped itself: the run's fast boot, checked to have stopped where the run's did
@@ -477,6 +490,7 @@ fn replay(args: &Args) -> Result<Value> {
     let unreached = profile.checkpoints.iter().filter_map(at_of).filter(|at| *at > end).count();
     let summary = json!({
         "type": "profileReplayed",
+        "assetMode": play.draw_assets.name(),
         "profile": profile.dir,
         "same": check.first_difference.is_none(),
         "frames": replayed,
@@ -614,9 +628,10 @@ fn verdict(summary: &Value) -> String {
     let checkpoints = &summary["checkpoints"];
     let shots = &summary["shots"];
     let counts = format!(
-        "{} frames in {} s; checkpoints {}/{} matched, screenshots {}/{} pixel-identical{}",
+        "{} frames in {} s ({} assets), checkpoints {}/{} matched, screenshots {}/{} pixel-identical{}",
         summary["frames"],
         summary["seconds"],
+        summary["assetMode"].as_str().unwrap_or("unknown"),
         checkpoints["checked"].as_u64().unwrap_or(0) - checkpoints["differing"].as_u64().unwrap_or(0),
         checkpoints["checked"],
         shots["same"],
@@ -672,6 +687,20 @@ mod tests {
 
     fn strings(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn replay_waits_for_assets_unless_asked_to_draw_as_a_window() {
+        let options = |args: &[&str]| parse(&strings(args)).map(|args| args.assets);
+        assert_eq!(options(&["p", "--time"]).unwrap(), DrawAssets::Complete);
+        assert_eq!(options(&["p", "--assets", "complete"]).unwrap(), DrawAssets::Complete);
+        assert_eq!(options(&["p", "--assets", "window"]).unwrap(), DrawAssets::Window);
+        assert!(options(&["p", "--assets", "other"]).is_err());
+        assert!(options(&["p", "--assets"]).is_err());
+        for assets in [DrawAssets::Complete, DrawAssets::Window] {
+            let summary = json!({"assetMode": assets.name()});
+            assert!(verdict(&summary).contains(&format!("{} assets", assets.name())));
+        }
     }
 
     #[test]

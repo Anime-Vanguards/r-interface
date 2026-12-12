@@ -297,6 +297,12 @@ fn frames_of(dir: &Path) -> Result<BTreeMap<(u64, u64), Value>> {
     Ok(frames.into_iter().map(|frame| ((frame["seg"].as_u64().unwrap_or(0), frame["frame"].as_u64().unwrap_or(0)), frame)).collect())
 }
 
+fn replay_assets(path: &Path) -> Option<String> {
+    let dir = if path.is_file() { path.parent()? } else { path };
+    let summary: Value = serde_json::from_slice(&std::fs::read(dir.join("replay.json")).ok()?).ok()?;
+    Some(summary["assetMode"].as_str()?.to_owned())
+}
+
 /// Two runs' frame times by stage over the frames both have.
 pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
     let a_frames = frames_of(a).with_context(|| format!("{}", a.display()))?;
@@ -304,6 +310,10 @@ pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
     let (a_both, b_both): (Vec<Value>, Vec<Value>) = a_frames.iter().filter_map(|(at, frame)| Some((frame.clone(), b_frames.get(at)?.clone()))).unzip();
     let mut text = String::new();
     let _ = writeln!(text, "A {} ({} frames)\nB {} ({} frames)\n{} frames in both", a.display(), a_frames.len(), b.display(), b_frames.len(), a_both.len());
+    let modes = [replay_assets(a), replay_assets(b)];
+    if modes.iter().any(Option::is_some) {
+        let _ = writeln!(text, "A uses {} assets and B uses {} assets", modes[0].as_deref().unwrap_or("unknown"), modes[1].as_deref().unwrap_or("unknown"));
+    }
     let (a_used, b_used): (Vec<Value>, Vec<Value>) = if a_both.is_empty() {
         let _ = writeln!(text, "(no frame in both: all of each)");
         (a_frames.values().cloned().collect(), b_frames.values().cloned().collect())
@@ -337,7 +347,7 @@ pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
         );
         rows.insert(key.to_string(), json!({"a": a_stats, "b": b_stats}));
     }
-    Ok((text, json!({"frames": a_used.len(), "stages": rows})))
+    Ok((text, json!({"frames": a_used.len(), "stages": rows, "assetModes": modes})))
 }
 
 /// `r-interface profile compare <a> <b> [--json]`

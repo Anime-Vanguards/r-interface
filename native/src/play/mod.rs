@@ -360,8 +360,8 @@ pub struct Play {
     /// What draws the world, and the GUI: each here between frames, on its thread while a frame draws
     /// ([`Play::draw_beside`])
     world: Option<WorldDraw>,
-    /// Only a live window can show material maps as they arrive. A replay always resolves them.
-    stream_maps: bool,
+    /// The window can draw without pending assets. Headless frames wait unless explicitly profiling the window.
+    draw_assets: DrawAssets,
     image_history: PathBuf,
     gui: Option<GuiDraw>,
     /// What the frames left out so far, by reason ([`left_out`])
@@ -465,7 +465,7 @@ impl Drop for Play {
         if remember_after_play() && !std::thread::panicking() {
             remember_bundles(&self.host.engine);
         }
-        if self.stream_maps && warm_world_enabled()
+        if self.draw_assets == DrawAssets::Window && warm_world_enabled()
             && let Some(world) = &self.world
         {
             let images = world.kept.streamed_images();
@@ -500,6 +500,30 @@ fn server_frame(gathered: &mut f64, dt: f64) -> f64 {
     if *gathered < SERVER_FRAME - 1e-9 { 0.0 } else { std::mem::take(gathered) }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DrawAssets {
+    #[default]
+    Complete,
+    Window,
+}
+
+impl DrawAssets {
+    fn effective(self) -> Self {
+        if std::env::var("R_INTERFACE_PLAY_STREAM_MAPS").as_deref() == Ok("0") || std::env::var("R_OBJECT_STREAM_MAPS").as_deref() == Ok("0") {
+            Self::Complete
+        } else {
+            self
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Window => "window",
+        }
+    }
+}
+
 /// r-object: what draws the world.
 struct WorldDraw {
     live: r_object::scene::live::Live,
@@ -515,7 +539,7 @@ struct WorldDraw {
 impl WorldDraw {
     /// The live scene's frame (the one last sampled) drawn into a texture kept on the GPU, the ms of its live scene and
     /// of its draw.
-    fn draw(&mut self, view: r_object::render::ViewRequest, stream_maps: bool) -> (Result<()>, f64, f64) {
+    fn draw(&mut self, view: r_object::render::ViewRequest, assets: DrawAssets) -> (Result<()>, f64, f64) {
         let Self { live, renderer, kept, texture, left } = self;
         let started = Instant::now();
         // r-object's live scene, kept from frame to frame: without the ScreenGuis and Roblox's own GUI, which r-interface draws
@@ -527,10 +551,9 @@ impl WorldDraw {
         let drawing = Instant::now();
         let drawn = live_scene.and_then(|live_scene| {
             let _scope = crate::microprofile::scope("r-object draw");
-            let (mut images, stats) = if stream_maps {
-                renderer.render_interactive(live_scene, &[view], kept)?
-            } else {
-                renderer.render_kept(live_scene, &[view], kept)?
+            let (mut images, stats) = match assets {
+                DrawAssets::Window => renderer.render_interactive(live_scene, &[view], kept)?,
+                DrawAssets::Complete => renderer.render_kept(live_scene, &[view], kept)?,
             };
             left_of(&stats, left);
             let drawn = images.pop().and_then(|image| image.texture).context("r-object drew no texture")?;
@@ -1717,7 +1740,7 @@ impl Play {
             host,
             recorder,
             frames,
-            stream_maps: false,
+            draw_assets: DrawAssets::Complete,
             image_history: prefetch_path.with_extension("images"),
             world: Some(WorldDraw { live, renderer, kept, texture: None, left: Vec::new() }),
             gui: Some(GuiDraw { assets, preparer: DrawPreparer::new().skipping_failed_text(text_skip_enabled()), renderer: gui, last: None, text_error: None }),
@@ -2000,7 +2023,7 @@ impl Play {
         carried.extend(self.output());
         self._profile = None;
         let mut next = Play::open(&options, self.gpu.clone()).with_context(|| format!("the teleport to {} (place {})", teleport.place, teleport.place_id))?;
-        next.stream_maps = self.stream_maps;
+        next.draw_assets = self.draw_assets;
         next.carried = carried;
         next.segment = self.segment + 1;
         next.earlier = std::mem::take(&mut self.earlier);
@@ -2227,9 +2250,9 @@ impl Play {
         // neither draw reads what the other writes (r-object its world texture, r-interface its frame), and the window composites both
         // once both are drawn
         let mut world = self.world.take().expect(BACK);
-        let stream_maps = self.stream_maps;
+        let assets = self.draw_assets;
         let world_drawn = self.world_thread.run(move || {
-            let drawn = world.draw(view, stream_maps);
+            let drawn = world.draw(view, assets);
             (world, drawn)
         });
         let mut gui = self.gui.take().expect(BACK);
