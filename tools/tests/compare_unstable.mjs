@@ -2,7 +2,7 @@
 // comparison counts, with the reason.
 import assert from "node:assert/strict";
 import { PNG } from "pngjs";
-import { comparePngs, pixelLine, unstableOf } from "../../cli/compare.mjs";
+import { comparePngs, coverIcons, pixelLine, unstableOf } from "../../cli/compare.mjs";
 import { totals } from "../analysis/compare_total.mjs";
 
 const whole = unstableOf("-- A fixture\n-- compare-unstable: the order changes\n-- compare: --viewport 4x4\nreturn nil\n");
@@ -44,4 +44,11 @@ assert.equal(sum.total, 5);
 assert.equal(sum.excluded, 7);
 assert.equal(sum.lines.at(-1), "total: 5 px over 2 levels in 3 comparisons (7 px not counted: unstable in Studio)");
 assert.equal(sum.lines[1], "two: 0 px over 2 levels counted; not counted: 4 px in the whole fixture (the order changes)");
+// A play comparison covers Roblox's icons in both pictures: the logo's box (1, 2) to (2, 4) is device (2..3, 4..7)
+const logo = { path: "CoreGui.TopBarApp.TopBarApp.MenuIcon.Icon", name: "Icon", rect: [1, 2, 1, 2] };
+const covering = { nodes: [logo, { ...logo, visible: false, rect: [0, 0, 4, 4] }, { path: "Story.Icon", name: "Icon", rect: [0, 0, 4, 4] }] };
+const ours = image([]), client = image([[0, 0], [2, 4], [3, 5], [7, 7]]);
+assert.deepEqual(coverIcons(covering, 2, ours, client), [[1, 2, 1, 2]]);
+assert.deepEqual([...client.data.subarray((5 * 8 + 3) * 4, (5 * 8 + 3) * 4 + 4)], [18, 18, 21, 255]);
+assert.equal(comparePngs(ours, client, null).over2, 2);
 console.log("compare-unstable: ok");

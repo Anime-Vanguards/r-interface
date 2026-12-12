@@ -162,7 +162,7 @@ and draws none; so does a play run with `--topbar-inset 0` (a client without the
 
 | Piece | Where (GUI pixels) | Shown |
 |---|---|---|
-| Menu button | a dark disc 44 x 44 at (16, 12) with the Roblox logo | always, but not on a gamepad (`--device gamepad`) |
+| Menu button | a dark disc 44 x 44 at (16, 12) with r-interface's own mark, where a client has the Roblox logo | always, but not on a gamepad (`--device gamepad`) |
 | Unibar | a dark pill at (68, 12), 44 tall: 96 wide with the menu and chat buttons, 52 with the menu button alone | always, but not on a gamepad; chat's button while chat is enabled |
 | Player list | 62 px down at the right edge less 170: every player's `DisplayName` (a run has others when a loopback run's `--server-harness` joins them), their teams' headers, and with leaderstats a title row and up to four stat columns; at most 304 px of rows show, the rest scrolls | desktop only (`--device desktop`, the default), until Tab or its x button hides it |
 | Health bar | 125 x 20 at the right edge less 141, 24 px down, filled to the local character's health share in green, yellow or red | while the `Humanoid` of `Players.LocalPlayer.Character` (the last one's while `Character` is nil) is below its `MaxHealth` |
@@ -201,9 +201,11 @@ items, the player list's rows and x button) take the mouse as a client's do: the
 press or click, `UserInputService` reports a press there as processed, and the button lights up. The menu and Unibar
 buttons are round. The x button and Tab hide the player list, and Tab shows it again. What else a click there opens
 (Roblox's menu, the chat window, a player's menu) is not drawn.
-Their icons and names are text in Roblox's BuilderIcons and BuilderSans fonts, and the health bar and the flash are
-images, all read from your Roblox install at run time (as other `rbxasset://` content is); `r-interface` ships none of them.
-Without an install the dark shapes are drawn and the icons, names and images are not. Not drawn either: a touch
+The icons are `r-interface`'s own, so pictures and recordings of a play window carry neither Roblox's logo nor its icons.
+`r-interface compare` covers the icons' boxes in both pictures. Names are text in Roblox's
+BuilderSans font, and the health bar and the flash are images, all read from your Roblox install at run time (as other
+`rbxasset://` content is); `r-interface` ships none of them. Without an install the dark shapes and the icons are drawn and
+the names and images are not. Not drawn either: a touch
 device's thumbstick and jump button, Roblox's chat window, and the menu a click on the menu button opens.
 
 ## The Sky backdrop (`--background sky`)

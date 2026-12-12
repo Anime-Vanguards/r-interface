@@ -9,12 +9,16 @@
 //! `PlayerList` (DisplayOrder 1). They are laid out like any GUI, at no price to the game's scripts, and exported after
 //! the run's own layers, in the CoreGui pass: over every PlayerGui ScreenGui whatever its DisplayOrder. Their
 //! buttons take the mouse as a client's do (input/hit.rs puts them over every other ScreenGui, the round ones round): the
-//! game's GUI under them gets no hover, press or click; what a click there opens is not drawn. Their icons and names are text in the BuilderIcons and BuilderSans fonts and the health
+//! game's GUI under them gets no hover, press or click; what a click there opens is not drawn. Their names are text in the BuilderSans font and the health
 //! bar and the flash are the install's textures: without a Roblox install the shapes are drawn and those are not.
+//!
+//! Their icons are r-interface's own ([`Builder::own_icon`]), made of shapes, so no picture or recording of it carries Roblox's
+//! logo or icon font. Nothing draws the client's glyphs listed below: a comparison with a client covers their boxes on both
+//! sides (cli/compare.mjs `coverIcons`).
 //!
 //! What a client draws (GUI pixels, the same at every device scale):
 //!   - The menu button (not on a gamepad): a disc of (18, 18, 21) at BackgroundTransparency 0.08, 44 x 44 at (16, 12),
-//!     the 24 px BuilderIcons glyph "tilt" in (247, 247, 248) in its middle.
+//!     the 24 px BuilderIcons glyph "tilt" (the Roblox logo) in (247, 247, 248) in its middle.
 //!   - The Unibar (not on a gamepad): a pill of the same colour at (68, 12), 44 tall, 96 wide holding the
 //!     "three-bars-horizontal" glyph (a 36 x 36 box at x 8) and chat's "speech-bubble-align-center" (at x 52: bold while
 //!     chat's window shows, regular where it starts closed, a touch screen under 700 x 500); with
@@ -97,7 +101,6 @@ const BAR: (f32, f32, f32) = (18.0 / 255.0, 18.0 / 255.0, 21.0 / 255.0);
 const GLYPH: (f32, f32, f32) = (247.0 / 255.0, 247.0 / 255.0, 248.0 / 255.0);
 const HEADER: (f32, f32, f32) = (188.0 / 255.0, 190.0 / 255.0, 200.0 / 255.0);
 const HURT: (f32, f32, f32) = (187.0 / 255.0, 0.0, 4.0 / 255.0);
-const ICONS: &str = "rbxasset://LuaPackages/Packages/_Index/BuilderIcons/BuilderIcons/BuilderIcons.json";
 const SANS: &str = "rbxasset://fonts/families/BuilderSans.json";
 const HEALTH_BASE: &str = "rbxasset://textures/ui/TopBar/HealthBarBaseTV.png";
 const HEALTH_FILL: &str = "rbxasset://textures/ui/TopBar/HealthBarTV.png";
@@ -884,10 +887,6 @@ fn update(engine: &Engine, chrome: &Chrome, tree: &Tree) {
     }
     let dismiss = chrome.late_layer(tree.dismiss, frame);
     w.set(tree.dismiss_hover, "BackgroundTransparency", Value::Number(if dismiss == "Hover" { 0.92 } else { 1.0 }));
-    // (chat's glyph is bold while its window shows: closed from the start on a touch screen under 700 x 500)
-    let (width, height) = engine.profile().device.viewport();
-    let closed = touch && (width < 700.0 || height < 500.0);
-    w.set(tree.chat_icon, "FontFace", Builder { engine }.font(ICONS, if closed { "Regular" } else { "Bold" }));
     // The player list
     let (list, topbar) = (chrome.player_list.get(), chrome.topbar.get());
     // (shown the frame after a switch turned it on; SetCoreGuiEnabled and the dismiss button's or Tab's toggle slide it in, the
@@ -1645,6 +1644,15 @@ fn colour((r, g, b): (f32, f32, f32)) -> Value {
     Value::Color3(dom::Color3::new(r, g, b))
 }
 
+/// r-interface's own icons ([`Builder::own_icon`])
+#[derive(Clone, Copy)]
+enum OwnIcon {
+    Mark,
+    Menu,
+    Chat,
+    Close,
+}
+
 struct Builder<'a> {
     engine: &'a Engine,
 }
@@ -1727,6 +1735,55 @@ impl Builder<'_> {
         ])
     }
 
+    /// A line of an own icon: a filled frame, `[x, y, width, height]`, turned by `turn` degrees
+    fn line(&self, name: &str, parent: InstanceId, [x, y, width, height]: [f64; 4], turn: f64) -> Option<InstanceId> {
+        let line = self.panel(name, parent, udim2(0.0, x, 0.0, y), udim2(0.0, width, 0.0, height), 0.0)?;
+        self.set_now(line, "BackgroundColor3", colour(GLYPH));
+        self.set_now(line, "Rotation", Value::Number(turn));
+        Some(line)
+    }
+
+    /// An outline of an own icon: a 2 px stroke with rounded corners round `[x, y, width, height]`
+    fn outline(&self, name: &str, parent: InstanceId, [x, y, width, height]: [f64; 4]) -> Option<InstanceId> {
+        let outline = self.panel(name, parent, udim2(0.0, x, 0.0, y), udim2(0.0, width, 0.0, height), 1.0)?;
+        self.corner(outline, 0.0, 3.0)?;
+        self.make("UIStroke", "UIStroke", Some(outline), vec![("Thickness", Value::Number(2.0)), ("Color", colour(GLYPH))])?;
+        Some(outline)
+    }
+
+    /// `icon` of r-interface's own, where a client draws a glyph of Roblox's icon font, in a box of `position` and `size`:
+    /// shapes alone, so no picture of r-interface carries Roblox's logo or icons, and none needs a Roblox install
+    fn own_icon(&self, icon: OwnIcon, name: &str, parent: InstanceId, position: Value, size: Value) -> Option<InstanceId> {
+        let holder = self.panel(name, parent, position, size, 1.0)?;
+        match icon {
+            // (a window with a title line and a side column, 20 x 18 in 24)
+            OwnIcon::Mark => {
+                let window = self.outline("Window", holder, [4.0, 5.0, 16.0, 14.0])?;
+                self.line("Title", window, [0.0, 4.0, 16.0, 2.0], 0.0)?;
+                self.line("Column", window, [5.0, 6.0, 2.0, 8.0], 0.0)?;
+            }
+            // (three lines, in 36)
+            OwnIcon::Menu => {
+                for (index, y) in [11.0, 17.0, 23.0].into_iter().enumerate() {
+                    self.line(&format!("Line{index}"), holder, [9.0, y, 18.0, 2.0], 0.0)?;
+                }
+            }
+            // (a speech bubble with two lines and a tail, in 36)
+            OwnIcon::Chat => {
+                let bubble = self.outline("Bubble", holder, [10.0, 10.0, 16.0, 12.0])?;
+                self.line("Line0", bubble, [3.0, 3.0, 10.0, 2.0], 0.0)?;
+                self.line("Line1", bubble, [3.0, 7.0, 6.0, 2.0], 0.0)?;
+                self.line("Tail", holder, [13.0, 22.6, 3.6, 3.6], 45.0)?;
+            }
+            // (a cross, in 16)
+            OwnIcon::Close => {
+                self.line("Down", holder, [2.0, 7.0, 12.0, 2.0], 45.0)?;
+                self.line("Up", holder, [2.0, 7.0, 12.0, 2.0], -45.0)?;
+            }
+        }
+        Some(holder)
+    }
+
     /// An image over its box, sliced (8, 8, 9, 9) when `sliced`
     fn image(&self, name: &str, parent: InstanceId, position: Value, size: Value, image: &str, sliced: bool) -> Option<InstanceId> {
         self.make("ImageLabel", name, Some(parent), vec![
@@ -1794,21 +1851,22 @@ impl Builder<'_> {
 impl Tree {
     fn build(engine: &Engine) -> Option<Tree> {
         let b = Builder { engine };
-        let icons = |weight| b.font(ICONS, weight);
         let sans = || b.font(SANS, "Medium");
         // The top bar, the health bar, the flash (last: over the rest)
         let bar = b.screen("TopBarApp", 6.0)?;
         let menu = b.button("MenuIcon", bar, udim2(0.0, 16.0, 0.0, 12.0), udim2(0.0, 44.0, 0.0, 44.0), BAR, 0.08)?;
         b.corner(menu, 1.0, 0.0)?;
-        b.label("Icon", menu, udim2(0.0, 10.0, 0.0, 10.0), udim2(0.0, 24.0, 0.0, 24.0), "tilt", icons("Regular"), 24.0, GLYPH, false)?;
+        // (an icon in its box: x, y and side)
+        let icon = |icon: OwnIcon, name: &str, parent: InstanceId, [x, y, side]: [f64; 3]| b.own_icon(icon, name, parent, udim2(0.0, x, 0.0, y), udim2(0.0, side, 0.0, side));
+        icon(OwnIcon::Mark, "Icon", menu, [10.0, 10.0, 24.0])?;
         b.set_now(menu, "AutoButtonColor", Value::Bool(true));
         let menu_hover = b.panel("StateOverlayRound", menu, udim2(0.0, 0.0, 0.0, 0.0), udim2(1.0, 0.0, 1.0, 0.0), 1.0)?;
         b.set_now(menu_hover, "BackgroundColor3", colour(STATE_LAYER));
         b.corner(menu_hover, 1.0, 0.0)?;
         let unibar = b.panel("Unibar", bar, udim2(0.0, 68.0, 0.0, 12.0), udim2(0.0, 96.0, 0.0, 44.0), 0.08)?;
         b.corner(unibar, 1.0, 0.0)?;
-        b.label("Menu", unibar, udim2(0.0, 8.0, 0.0, 4.0), udim2(0.0, 36.0, 0.0, 36.0), "three-bars-horizontal", icons("Regular"), 24.0, GLYPH, false)?;
-        let chat_icon = b.label("Chat", unibar, udim2(0.0, 52.0, 0.0, 4.0), udim2(0.0, 36.0, 0.0, 36.0), "speech-bubble-align-center", icons("Bold"), 24.0, GLYPH, false)?;
+        icon(OwnIcon::Menu, "Menu", unibar, [8.0, 4.0, 36.0])?;
+        let chat_icon = icon(OwnIcon::Chat, "Chat", unibar, [52.0, 4.0, 36.0])?;
         // (the Unibar's items' hit areas, with the disc a hover shows)
         let mut items = Vec::new();
         for (name, x) in [("IconHitArea_nine_dot", 8.0), ("IconHitArea_chat", 52.0)] {
@@ -1849,7 +1907,7 @@ impl Tree {
         let dismiss_hover = b.panel("Hover", dismiss, udim2(0.0, 0.0, 0.0, 0.0), udim2(1.0, 0.0, 1.0, 0.0), 1.0)?;
         b.set_now(dismiss_hover, "BackgroundColor3", colour(STATE_LAYER));
         b.corner(dismiss_hover, 0.0, 8.0)?;
-        b.label("imageLabel", dismiss, udim2(0.0, 2.0, 0.0, 2.0), udim2(0.0, 16.0, 0.0, 16.0), "x", icons("Regular"), 16.0, GLYPH, false)?;
+        icon(OwnIcon::Close, "imageLabel", dismiss, [2.0, 2.0, 16.0])?;
         let title = b.panel("TitleBar", holder, udim2(0.0, 0.0, 0.0, 18.0), udim2(1.0, 0.0, 0.0, 20.0), 0.3)?;
         let people = b.label("playersHeader", title, udim2(0.0, 0.0, 0.0, -2.0), udim2(0.0, 161.0, 1.0, 0.0), "People", sans(), 12.0, HEADER, true)?;
         b.make("UIPadding", "Padding", Some(people), vec![("PaddingLeft", Value::UDim(dom::UDim::new(0.0, 15)))])?;
@@ -2258,6 +2316,18 @@ mod run_tests {
         }
     }
 
+    /// The top bar and the player list hold r-interface's own icons, never Roblox's logo or a glyph of Roblox's icon font
+    #[test]
+    fn no_icon_is_robloxs() {
+        let play = scene("chrome-topbar.luau", &["--mode", "play"]);
+        let drawn = serde_json::to_string(&play).unwrap();
+        for of_roblox in ["BuilderIcons", "\"tilt\"", "three-bars-horizontal", "speech-bubble-align-center"] {
+            assert!(!drawn.contains(of_roblox), "{of_roblox} in a play run's scene");
+        }
+        assert_eq!(rect(&play, "TopBarApp.MenuIcon.Icon.Window"), [30.0, 27.0, 16.0, 14.0]);
+        assert!(visible(&play, "TopBarApp.Unibar.Chat.Bubble") && visible(&play, "TopBarApp.Unibar.Menu.Line0"));
+    }
+
     /// A play run of `body` (a fixture's, run once; `at(n, f)` calls f in the n-th `signal` of the run, frame n - 1) at frame
     /// `frame`, 1280 x 720
     fn played(name: &str, signal: &str, body: &str, frame: u32) -> Json {
@@ -2605,7 +2675,7 @@ end
         assert_eq!(at("PlayerList.Children.TopRoundedRect.DismissIconFrame.DismissButton.Hover", 741.0, 73.0, false), [1.0, 1.0, 0.92], "the x button");
     }
 
-    /// A touch device shows no player list (and closes chat's window on a small screen: chat's glyph regular); a gamepad
+    /// A touch device shows no player list; a gamepad
     /// neither the menu button nor the Unibar
     #[test]
     fn devices_show_their_pieces() {

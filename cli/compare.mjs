@@ -646,6 +646,26 @@ export function comparePngs(a, b, diffFile, unstable = null, dpi = 1) {
 	};
 }
 
+// The icons of Roblox's own GUI in a play run's scene (native/src/engine/chrome.rs `own_icon`): a client has Roblox's logo
+// and glyphs of Roblox's icon font there, r-interface its own.
+const CLIENT_ICONS = ["TopBarApp.MenuIcon.Icon", "TopBarApp.Unibar.Menu", "TopBarApp.Unibar.Chat"];
+const isClientIcon = node => CLIENT_ICONS.some(name => String(node.path).endsWith(name)) || (String(node.path).includes("PlayerList.") && node.name === "imageLabel");
+
+// Covers those icons' boxes alike in every picture of `pngs`, so no comparison shows Roblox's logo and none counts a
+// difference there. Returns the covered boxes (GUI pixels).
+export function coverIcons(scene, dpi, ...pngs) {
+	const boxes = scene.nodes.filter(node => isClientIcon(node) && node.visible !== false).map(node => node.rect);
+	for (const png of pngs) {
+		for (const [x, y, w, h] of boxes) {
+			const right = Math.min(png.width, Math.ceil((x + w) * dpi)), bottom = Math.min(png.height, Math.ceil((y + h) * dpi));
+			for (let row = Math.max(0, Math.floor(y * dpi)); row < bottom; row++) {
+				for (let column = Math.max(0, Math.floor(x * dpi)); column < right; column++) png.data.set([18, 18, 21, 255], (row * png.width + column) * 4);
+			}
+		}
+	}
+	return boxes;
+}
+
 function sideBySide(a, b, file) {
 	const gap = 8;
 	const out = new PNG({ width: a.width + b.width + gap, height: Math.max(a.height, b.height) });
@@ -1297,12 +1317,15 @@ export async function compare(args) {
 	// A render that drew no picture (summary.failure: a GPU limit at a high device scale, say) has nothing to compare
 	if (!summary.png) throw new Error(`r-interface drew no picture of ${name}: ${summary.failure || (summary.renderErrors || []).join("; ") || "no png"} (${path.join(outDir, "r-interface", "summary.json")})`);
 	const ours = readPng(summary.png);
+	const scene = readScene(path.join(outDir, "r-interface", "scene.json"));
+	const covered = args.mode === "play" ? coverIcons(scene, dpi, ours, studioPng) : [];
+	// (the kept capture too: no file of a comparison holds Roblox's logo)
+	if (covered.length) writePng(studioFile, studioPng);
 	const unstable = unstableOf(fixtureSource);
 	const pixels = comparePngs(ours, studioPng, path.join(outDir, "diff.png"), unstable, dpi);
 	process.stderr.write(`r-interface compare: ${name}: ${pixelLine(pixels)}\n`);
 	sideBySide(ours, studioPng, path.join(outDir, "side-by-side.png"));
 
-	const scene = readScene(path.join(outDir, "r-interface", "scene.json"));
 	const layout = compareLayout(studioResult.nodes, scene, dpi, [studioResult.target[0], studioResult.target[1]]);
 
 	// --ideal: the same capture against an offline run on the ideal clock (r-interface-ideal/), i.e. what the
@@ -1312,8 +1335,10 @@ export async function compare(args) {
 		const idealSummary = await asCaptured(null, { ...renderArgs, out: path.join(outDir, "r-interface-ideal") });
 		const idealScene = readScene(path.join(outDir, "r-interface-ideal", "scene.json"));
 		const idealLayout = compareLayout(studioResult.nodes, idealScene, dpi, [studioResult.target[0], studioResult.target[1]]);
+		const idealPng = readPng(idealSummary.png);
+		if (args.mode === "play") coverIcons(scene, dpi, idealPng);
 		ideal = {
-			pixels: comparePngs(readPng(idealSummary.png), studioPng, null, unstable, dpi),
+			pixels: comparePngs(idealPng, studioPng, null, unstable, dpi),
 			layout: { matched: idealLayout.matched, exact: idealLayout.exact, within1: idealLayout.within1, propMismatches: idealLayout.propMismatches },
 		};
 	}
@@ -1329,7 +1354,7 @@ export async function compare(args) {
 		options: { viewport: `${width}x${height}`, scale: dpi, time, background, camera, placeId, place: args.place, controls: args.controls, clock: clockFile || undefined, player: player || undefined, order: orderFile || undefined, snapshotDir, rotationClipping, viewportQuality: quality.level },
 		// The recorded frame clock (null: ideal clock) and whether Studio's target was frozen for the capture
 		clock: { ...(clockSummary(clockFile) || { replayed: false }), frozen: Boolean(studioResult.frozen), ideal },
-		pixels,
+		pixels: covered.length ? { ...pixels, covered } : pixels,
 		layout: { ...layout, rows: layout.rows.slice(0, 60) },
 		files: { studio: studioFile, ours: summary.png, diff: path.join(outDir, "diff.png"), sideBySide: path.join(outDir, "side-by-side.png") },
 	};
