@@ -2331,11 +2331,7 @@ impl Play {
         Ok(Drawn { world, gui: gui.view, gui_generation: gui.generation })
     }
 
-    /// The frame as the window shows it, read back: straight-alpha RGBA rows of its device pixels, the GUI over the world
-    /// (its images and glyphs waited for).
-    /// Whether the GUI's images are all in (drawn or failed), its ViewportFrames' renders aside, and no glyph job is in
-    /// flight: a screenshot drawn now waits for nothing to download (profile/mod.rs `deferred_shot`). Asks for what the
-    /// scene misses, as a frame does, and takes in what has come; waits for nothing.
+    /// The original readiness check allows ViewportFrames to show an older pose.
     pub fn gui_images_settled(&mut self) -> bool {
         let Some(gui) = self.gui.as_mut() else { return false };
         gui.assets.request_missing(&self.scene);
@@ -2343,6 +2339,28 @@ impl Play {
         gui.assets.images_settled()
     }
 
+    /// A pending world or viewport image defers this profiler shot without
+    /// entering either of the normal screenshot's waiting paths.
+    fn try_profile_shot(&mut self) -> Result<Option<profile::ReadShot>> {
+        if !self.gui.as_mut().expect(BACK).assets.profile_images_ready(&self.scene) {
+            return Ok(None);
+        }
+        let view = self.view(false);
+        let world = self.world.as_mut().expect(BACK);
+        let Some((read_world, stats)) = world.renderer.try_capture_interactive(world.live.frame()?, view, &mut world.kept)? else {
+            return Ok(None);
+        };
+        self.mark_drawn();
+        let mut left = Vec::new();
+        left_of(&stats, &mut left);
+        self.note_left(&left);
+        self.note_world_drawn();
+        self.draw_gui(false)?;
+        let gui = self.gui.as_ref().expect(BACK).renderer.begin_readback(None)?;
+        Ok(Some(Box::new(move || Self::blend_screenshot(read_world()?, gui.finish()?))))
+    }
+
+    /// The frame as the window shows it, read back with its images and glyphs waited for.
     pub fn screenshot(&mut self) -> Result<(u32, u32, Vec<u8>)> {
         let started = Instant::now();
         self.mark_drawn();

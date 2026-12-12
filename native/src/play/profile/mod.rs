@@ -88,6 +88,14 @@ enum ShotStep {
     Drop,
 }
 
+/// Take the first complete view without waiting for any pending window assets.
+fn window_shot(waited: Duration, try_capture: impl FnOnce() -> bool) -> ShotStep {
+    if waited >= SHOT_WAIT {
+        return ShotStep::Drop;
+    }
+    deferred_shot(try_capture(), waited)
+}
+
 /// A due screenshot is taken in the first frame whose GUI images are all in, never by holding a frame until they are.
 /// The screenshot's draw waits for every image the GUI shows (`present_gui` with `settle`, up to 120 s), so a shot after
 /// a hitch, as the login rewards closed and the lobby asked for its images, held that frame until they had downloaded:
@@ -668,20 +676,24 @@ impl Recorder {
     }
 
     /// The frame as shown, into `shots/`, named in `shots.jsonl` with why it was taken and what it cost.
-    fn shot(&mut self, play: &mut Play, why: &str) {
+    /// Returns false only when the requested view still needs an asset.
+    fn shot(&mut self, play: &mut Play, why: &str, window: bool) -> bool {
         if !switch("R_INTERFACE_PROFILE_SHOTS") {
-            return;
+            return true;
         }
         let started = Instant::now();
         let times = play.times;
-        let taken = if switch("R_INTERFACE_PROFILE_ASYNC_SHOTS") {
-            play.begin_screenshot()
+        let taken = if window {
+            play.try_profile_shot()
+        } else if why != "end" && switch("R_INTERFACE_PROFILE_ASYNC_SHOTS") {
+            play.begin_screenshot().map(Some)
         } else {
-            play.screenshot().map(|pixels| Box::new(move || Ok(pixels)) as ReadShot)
+            play.screenshot().map(|pixels| Some(Box::new(move || Ok(pixels)) as ReadShot))
         };
         play.times = times;
         match taken {
-            Ok(read) => {
+            Ok(None) => return false,
+            Ok(Some(read)) => {
                 let name = format!("s{}-f{}.png", play.segment, play.frame());
                 let line = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "file": format!("shots/{name}"), "why": why, "ms": round2(started.elapsed().as_secs_f64() * 1000.0), "w": round2(self.started.elapsed().as_secs_f64())});
                 let _ = self.send.send(Message::Shot(self.dir.join("shots").join(&name), read, line));
@@ -689,6 +701,7 @@ impl Recorder {
             }
             Err(error) => eprintln!("r-interface play: the profile's screenshot: {error:#}"),
         }
+        true
     }
 
     /// The frame `record` just closed (the window's last, its state the play's now): its record, the log since, a
@@ -727,20 +740,23 @@ impl Recorder {
             if switch("R_INTERFACE_PROFILE_SHOT_DEFER") {
                 self.due_shot.get_or_insert((why, Instant::now()));
             } else {
-                self.shot(play, why);
+                self.shot(play, why, false);
             }
         }
         if let Some((why, since)) = self.due_shot {
-            match deferred_shot(play.gui_images_settled(), since.elapsed()) {
-                ShotStep::Take => {
-                    self.due_shot = None;
-                    self.shot(play, why);
-                }
+            let window = play.draw_assets == super::DrawAssets::Window && switch("R_INTERFACE_PROFILE_STREAM_SHOTS");
+            let step = if window {
+                window_shot(since.elapsed(), || self.shot(play, why, true))
+            } else {
+                deferred_shot(play.gui_images_settled() && self.shot(play, why, false), since.elapsed())
+            };
+            match step {
+                ShotStep::Take => self.due_shot = None,
                 ShotStep::Wait => {}
                 ShotStep::Drop => {
                     self.due_shot = None;
                     self.last_shot = Instant::now();
-                    let line = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "why": why, "dropped": "the GUI's images were still loading", "w": round2(self.started.elapsed().as_secs_f64())});
+                    let line = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "why": why, "dropped": "window assets were still loading", "w": round2(self.started.elapsed().as_secs_f64())});
                     let _ = self.send.send(Message::Line(Stream::Shots, line.to_string()));
                 }
             }
@@ -760,7 +776,7 @@ impl Recorder {
     pub fn finish(mut self, play: &mut Play, ended: &str) -> Result<PathBuf> {
         self.catch_up(play);
         self.checkpoint(play);
-        self.shot(play, "end");
+        self.shot(play, "end", false);
         let mut unemulated: Vec<Value> = Vec::new();
         for closed in play.earlier().iter().skip(self.manifest["start"]["seg"].as_u64().unwrap_or(0) as usize) {
             unemulated.extend(closed.unemulated.iter().map(|entry| with_seg(entry, closed.segment.seg)));
@@ -841,6 +857,9 @@ mod tests {
     /// waits while they load and is dropped after SHOT_WAIT (the login rewards' close held a recording's frame 30.1 s)
     #[test]
     fn a_due_screenshot_waits_for_the_guis_images_without_holding_a_frame() {
+        assert_eq!(window_shot(Duration::ZERO, || false), ShotStep::Wait);
+        assert_eq!(window_shot(SHOT_WAIT - Duration::from_millis(1), || true), ShotStep::Take);
+        assert_eq!(window_shot(SHOT_WAIT, || panic!("a skipped shot must not draw")), ShotStep::Drop);
         use std::time::Duration;
         assert_eq!(deferred_shot(true, Duration::ZERO), ShotStep::Take);
         assert_eq!(deferred_shot(false, Duration::ZERO), ShotStep::Wait);

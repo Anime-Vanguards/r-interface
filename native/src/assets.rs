@@ -1265,6 +1265,20 @@ impl AssetStore {
             && self.active_images.iter().all(|uri| viewport_slot(uri).is_some() || self.failed_images.contains(uri) || self.textures.contains_key(&AssetId(uri.clone())))
     }
 
+    /// A profile shot needs this exact ViewportFrame pose, even when an older
+    /// pose is still drawable. Ask for the newest pose if finishing its predecessor
+    /// freed the worker slot.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn profile_images_ready(&mut self, scene: &SceneStore) -> bool {
+        self.request_missing(scene);
+        self.poll();
+        self.request_missing(scene);
+        self.pending_count() == 0 && self.images_settled()
+            && self.active_images.iter().filter(|uri| viewport_slot(uri).is_some()).all(|uri| {
+                self.failed_images.contains(uri) || (!self.stale_viewports.contains(uri) && self.textures.contains_key(&AssetId(uri.clone())))
+            })
+    }
+
     pub fn pending_count(&self) -> usize {
         self.jobs
     }
@@ -2320,6 +2334,36 @@ fn decode_bytes(id: AssetId, file: &Path, bytes: Vec<u8>, byte_limit: usize) -> 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn profile_frames_never_wait_for_a_held_viewport_image() {
+        let (drawn, frames) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-helper"), true);
+            let (sender, receiver) = mpsc::sync_channel(2);
+            assets.requests = Some(sender);
+            let mut scene = SceneStore::default();
+            scene.apply(&viewport_scene(1.0)).unwrap();
+            assets.begin_scene(&scene);
+            assert!(!assets.profile_images_ready(&scene));
+            let held = receiver.try_recv().unwrap();
+            // The worker's answer comes only after twenty frames have run.
+            for _ in 0..20 {
+                assert!(!assets.profile_images_ready(&scene));
+                drawn.send(()).unwrap();
+            }
+            assert!(receiver.try_recv().is_err(), "the pending pose was queued twice");
+            let mut events = Vec::new();
+            assets.handle(Completion::Texture(TextureAsset { id: AssetId(VIEWPORT.into()), width: 1, height: 1, rgba: Arc::from([255,0,0,255]), coverage: false }, "viewport.png".into(), held.generation), &mut events);
+            assets.handle(Completion::Done { id: held.id, images: held.images, signatures: vec![], success: true, generation: held.generation, manifest: false, font_request: None }, &mut events);
+            assert!(assets.profile_images_ready(&scene));
+        });
+        for _ in 0..20 {
+            frames.recv_timeout(Duration::from_secs(5)).expect("the frame waited on its ViewportFrame");
+        }
+        worker.join().unwrap();
+    }
 
     #[test]
     fn moving_viewports_keep_completed_pixels_and_coalesce_requests() {
