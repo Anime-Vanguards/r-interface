@@ -315,14 +315,15 @@ fn run_standby(_options: Options, _original_argv: Vec<String>, _fast_exit: bool)
     Ok(())
 }
 
-#[cfg(windows)]
 /// Boots `options`' place parked for a window to wake: it downloads as a window's does, beside its frames from the wake on
 /// (r-engine readies that before the place's scripts start, so here and not at the wake)
+#[cfg(any(windows, test))]
 fn park(options: &mut Options) -> Result<super::ParkedPlay> {
     options.fetches = super::fetch_log::window_plan();
     super::Play::open_standby(options)
 }
 
+#[cfg(windows)]
 fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool) -> Result<()> {
     let app_dir = resolve_app_dir(&options);
     let min_free = min_free_mb();
