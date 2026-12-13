@@ -130,6 +130,8 @@ struct Mouse {
     inside: bool,
     /// True once any pointer event positioned the cursor inside the viewport, until `leave`.
     positioned: bool,
+    /// True once any pointer event positioned the cursor, after `leave` too (a key's Position: `key`)
+    placed: bool,
     processed_x: f64,
     processed_y: f64,
     pending: bool,
@@ -1108,6 +1110,7 @@ fn set_position(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
     mouse.x = x;
     mouse.y = y;
     mouse.positioned = true;
+    mouse.placed = true;
     mouse.pending = true;
     cx.i.mouse.set(mouse);
     cx.update_legacy_mouse()
@@ -1216,6 +1219,7 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
     mouse.pending = false;
     mouse.inside = true;
     mouse.positioned = true;
+    mouse.placed = true;
     cx.i.mouse.set(mouse);
     // (a move takes hidden objects' hover again: visibility_changed)
     cx.i.hidden_idle.borrow_mut().clear();
@@ -1561,6 +1565,7 @@ fn ensure_at(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
         mouse.x = x;
         mouse.y = y;
         mouse.positioned = true;
+        mouse.placed = true;
         cx.i.mouse.set(mouse);
         if changed {
             cx.update_legacy_mouse()?;
@@ -2527,7 +2532,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
     let object = cx.input_object(&format!("Key:{code_name}"), input_type);
     cx.set(object, n.KeyCode, Value::EnumItem(code));
     let mouse = cx.i.mouse.get();
-    let position = if mouse.positioned { vector3(mouse.x, mouse.y - cx.inset(), 0.0) } else { vector3(0.0, 0.0, 0.0) };
+    let position = if mouse.placed { vector3(mouse.x, mouse.y - cx.inset(), 0.0) } else { vector3(0.0, 0.0, 0.0) };
     cx.set_last_input_type(input_type);
     if input_type == "Keyboard" {
         cx.keyboard_used()?;

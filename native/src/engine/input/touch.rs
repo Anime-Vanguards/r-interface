@@ -394,6 +394,7 @@ impl Cx<'_> {
         mouse.processed_y = y;
         mouse.pending = false;
         mouse.positioned = true;
+        mouse.placed = true;
         self.i.mouse.set(mouse);
         self.update_legacy_mouse()
     }
@@ -451,6 +452,7 @@ pub(crate) fn moved(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
     mouse.x = x;
     mouse.y = y;
     mouse.positioned = true;
+    mouse.placed = true;
     cx.i.mouse.set(mouse);
     cx.update_legacy_mouse()
 }
