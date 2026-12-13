@@ -403,6 +403,7 @@ fn replay(args: &Args) -> Result<Value> {
     pin_clock(first);
     // (the window drew each frame while it stepped the next, unless the run had R_INTERFACE_PLAY_PIPELINE=0)
     let pipelined = profile.manifest["window"]["pipelined"].as_bool().unwrap_or(true);
+    options.download_ahead = requested.effective() == DrawAssets::Window;
     let mut play = Play::open_parallel(&options)?;
     play.draw_assets = requested.effective();
     eprintln!("r-interface profile replay: {} assets", play.draw_assets.name());

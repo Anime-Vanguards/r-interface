@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 use super::{Options, Play, console, flag, keys, overlay, profile, stdio};
 
 /// Opens the window and plays `options`' place in it until the window closes.
-pub fn run(options: Options) -> Result<()> {
+pub fn run(mut options: Options) -> Result<()> {
+    options.download_ahead = super::DrawAssets::Window.effective() == super::DrawAssets::Window;
     let mut play = Play::open_parallel(&options)?;
     play.draw_assets = super::DrawAssets::Window.effective();
     let gpu = play.gpu().clone();

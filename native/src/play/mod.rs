@@ -21,6 +21,7 @@
 //!
 //! [`Play`] is the library's way in: open a place, give it input, step it, draw it.
 
+mod ahead;
 pub mod clock_tape;
 pub mod console;
 pub mod desktop;
@@ -113,6 +114,9 @@ pub struct Options {
     /// A profile's replay: the module files the run's opening prefetched (the list the run before it left), prefetched
     /// again and no list saved; none, the list in the repo's state is read and the opening's own saved for the next run
     pub prefetch: Option<Vec<String>>,
+    /// Downloads ahead what earlier windows drew from before the place opens, then what its models name ([`ahead`]): set by
+    /// a run that draws in a window
+    pub download_ahead: bool,
     /// A headless profile replay visits frames in order and never exports a recording.
     /// Interactive play and recording exports need their history for later reads.
     pub forward_only: bool,
@@ -443,8 +447,15 @@ pub struct Play {
     open_clocks: clock_tape::Sides,
     /// A replay's first difference between the clocks given back and those read ([`Play::clock_difference`])
     clock_difference: Option<String>,
+    /// What is downloaded ahead of the window ([`ahead`])
+    wanted: ahead::Wanted,
+    /// Where the window's draws are written down for the next run's [`ahead`], and when the place began to open
+    drawn_log: PathBuf,
+    opened: Instant,
     /// The module files the opening prefetched ([`Options::prefetch`])
     prefetched: Vec<String>,
+    /// Downloads what the game's models draw while nothing on screen waits for a download
+    _ahead: Option<ahead::Ahead>,
 }
 
 /// The next run decodes cached bundles in the background. Save the list once,
@@ -475,6 +486,14 @@ impl Drop for Play {
             if !images.is_empty() {
                 let older = load_prefetch_list(&self.image_history).unwrap_or_default();
                 save_prefetch_list(&self.image_history, &recent_images(images, older));
+            }
+        }
+        if self.draw_assets == DrawAssets::Window && ahead::enabled()
+            && let Some(world) = &self.world
+        {
+            let drew = world.kept.streamed_downloads().into_iter().map(|(download, at)| (at.saturating_duration_since(self.opened), download)).collect();
+            if let Err(error) = ahead::remember(&self.drawn_log, drew) {
+                eprintln!("r-interface play: what the window drew was not written down for the next run ({}): {error}", self.drawn_log.display());
             }
         }
         if let Some(handle) = self.pipeline_save.take() {
@@ -796,6 +815,16 @@ impl Drop for FrozenBatchGuard {
             engine::lua::modules::set_batch_frozen(false);
         }
     }
+}
+
+/// The place files (`.rbxl`, `.rbxlx`) among the run's `--snapshot`s.
+fn place_files(engine_args: &[String]) -> Vec<PathBuf> {
+    engine_args
+        .windows(2)
+        .filter(|pair| pair[0] == "--snapshot")
+        .map(|pair| PathBuf::from(&pair[1]))
+        .filter(|file| file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("rbxl") || extension.eq_ignore_ascii_case("rbxlx")))
+        .collect()
 }
 
 /// Deterministic cache file path storing the `.luau`/`.lua`/`.json` files read during a place's boot.
@@ -1444,6 +1473,15 @@ impl Play {
         configure_r_object_state_dir(&repo);
 
         let prefetch_path = prefetch_list_path(&repo, &options.engine);
+        let places = place_files(&options.engine);
+        let drawn_log = prefetch_path.with_extension("drawn");
+        let logs = std::iter::once(drawn_log.clone()).chain(places.iter().map(|place| ahead::shipped(place))).collect();
+        let wanted = ahead::Wanted { logs, places, models: engine::state_dir(&repo).join("model-bundles") };
+        let opening_ahead = if options.download_ahead {
+            ahead::opening(&r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), args.offline)), &wanted)
+        } else {
+            None
+        };
         // (which modules a run prefetches moves what its VMs hold, and so when their collectors run: a replay takes the
         // run's list, play::profile)
         let prefetch_list = if play_prefetch_enabled() && boot_pack_guard.is_none() {
@@ -1790,7 +1828,11 @@ impl Play {
             earlier: Vec::new(),
             open_clocks: clock_tape::Sides::default(),
             clock_difference: None,
+            wanted,
+            drawn_log,
+            opened: t_open,
             prefetched: prefetch_list.unwrap_or_default(),
+            _ahead: opening_ahead,
         };
         play.boot_frames = play.log.len();
         let t_bridge = Instant::now();
@@ -1833,6 +1875,11 @@ impl Play {
         self.drawn_world_frames += 1;
         if self.drawn_world_frames == 1 {
             self.warmup_kept = None;
+            if self.draw_assets == DrawAssets::Window
+                && let Some(world) = &self.world
+            {
+                self._ahead = ahead::playing(&world.renderer.assets, &self.wanted);
+            }
         }
         if self.drawn_world_frames == 1 || self.drawn_world_frames == 10 {
             if let Some(prev) = self.pipeline_save.take() {
@@ -3062,6 +3109,12 @@ mod tests {
         let error = super::validate_arguments(&[String::new()]).unwrap_err();
         assert!(error.starts_with("r-interface play: "), "{error}");
         assert!(super::validate_arguments(&["game.project.json".to_string(), "--device".to_string(), "touch".to_string()]).is_ok());
+    }
+
+    #[test]
+    fn only_place_files_among_the_snapshots_are_downloaded_ahead() {
+        let args: Vec<String> = ["--place", "lobby", "--snapshot", "C:/a/lobby.rbxl", "--snapshot", "C:/a/ServerStorage.rbxm", "--snapshot", "other.RBXLX"].map(String::from).to_vec();
+        assert_eq!(super::place_files(&args), [std::path::PathBuf::from("C:/a/lobby.rbxl"), std::path::PathBuf::from("other.RBXLX")]);
     }
 
     #[test]
