@@ -1399,7 +1399,7 @@ fn a_loopback_clients_display_frames_step_its_server() {
     let _ = std::fs::remove_file(fixture);
 }
 
-/// A play session's keys and text are the frame's input step's (input::Input::dispatch_frame): a key a frame brings reaches
+/// A play session's keys and text are the frame's input step's (input::Input::hold, take_movement): a key a frame brings reaches
 /// UserInputService after that frame's Heartbeat and before its RenderStepped, as on a 0.747 client, where a jump it asks for
 /// launches in the next frame's physics (the play scenario Character/jump). Taken before the frame, the key came before the
 /// Heartbeat and the jump launched a frame early.
