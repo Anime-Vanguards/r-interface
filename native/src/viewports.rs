@@ -121,8 +121,9 @@ pub struct ViewportWorker {
     warnings: Vec<String>,
 }
 
-/// Stand-in workers for tests, by the state dir they serve: `ViewportWorker::new` for that dir starts
-/// the stand-in instead of the found executable
+/// Stand-in workers for tests, by the repo they serve: `ViewportWorker::new` for that repo starts the
+/// stand-in instead of the found executable. Not by its state dir: with `R_INTERFACE_STATE_DIR` set every repo
+/// has the same one, and one test's stand-in (or its removal) took the place of another's
 #[cfg(test)]
 pub(crate) static STAND_INS: std::sync::Mutex<Vec<(PathBuf, PathBuf, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
 
@@ -154,7 +155,7 @@ impl ViewportWorker {
     pub fn new(repo: &Path, offline: bool) -> Self {
         let state = crate::state_dir(repo);
         #[cfg(test)]
-        let command = STAND_INS.lock().unwrap().iter().find(|(dir, ..)| *dir == state).map(|(_, program, args)| (program.clone(), args.clone()));
+        let command = STAND_INS.lock().unwrap().iter().find(|(dir, ..)| dir == repo).map(|(_, program, args)| (program.clone(), args.clone()));
         #[cfg(not(test))]
         let command = None;
         Self { repo: repo.to_path_buf(), state, offline, command, running: None, snapshots: HashMap::new(), directory: None, stamp: None, timeout: REQUEST_TIMEOUT, warnings: Vec::new() }
