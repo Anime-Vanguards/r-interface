@@ -1459,6 +1459,12 @@ struct WarmWorld {
     warm_gpu_ms: f64,
 }
 
+/// The download of what earlier windows drew, started as a window's place opens (cold, or woken from standby):
+/// `options.download_ahead`, set for a window by `window::for_window`.
+fn opening_ahead(options: &Options, assets: &r_object::r_object_assets::Assets, wanted: &ahead::Wanted) -> Option<ahead::Ahead> {
+    if options.download_ahead { ahead::opening(assets, wanted) } else { None }
+}
+
 /// Zero-VRAM pre-booted place held by `r-interface play-standby` until woken.
 ///
 /// Holds the booted loopback `Host` paused at `N_boot`, pure-CPU `Live`, `GpuAdapter` (no
@@ -1518,6 +1524,7 @@ struct ParkedPlayRest {
     presentation: ScrollPresentation,
     image_history: PathBuf,
     wanted: ahead::Wanted,
+    ahead: Option<ahead::Ahead>,
     drawn_log: PathBuf,
     viewport: [f64; 2],
     scale: f64,
@@ -1590,6 +1597,8 @@ impl ParkedPlay {
             delta_scratch,
         } = self;
         let cached_time = f64::from(live.time());
+        // (a window woken from standby starts on what earlier windows drew as a cold open does, play/window.rs)
+        let ahead = opening_ahead(&options, &r_object_assets, &wanted);
         let predraw_view = do_predraw.map(|_| world_view(px, live.camera(), true, quality, scale));
         let predraw_presented = do_predraw.map(|_| present_gui(&mut assets, &scene, &mut presentation, false, false));
         let (gpu_tx, gpu_rx) = std::sync::mpsc::sync_channel(1);
@@ -1657,6 +1666,7 @@ impl ParkedPlay {
                 presentation,
                 image_history,
                 wanted,
+                ahead,
                 drawn_log,
                 viewport,
                 scale,
@@ -1791,7 +1801,7 @@ impl ParkedPlayRest {
             drawn_log: self.drawn_log,
             opened: started,
             prefetched: self.prefetched,
-            _ahead: None,
+            _ahead: self.ahead,
             cached_time: self.cached_time,
             pending_wake_draw,
         })
@@ -2104,11 +2114,7 @@ impl Play {
         let drawn_log = prefetch_path.with_extension("drawn");
         let logs = std::iter::once(drawn_log.clone()).chain(places.iter().map(|place| ahead::shipped(place))).collect();
         let wanted = ahead::Wanted { logs, places, models: engine::state_dir(&repo).join("model-bundles") };
-        let opening_ahead = if options.download_ahead {
-            ahead::opening(&r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), args.offline)), &wanted)
-        } else {
-            None
-        };
+        let opening_ahead = opening_ahead(options, &r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), args.offline)), &wanted);
         // (which modules a run prefetches moves what its VMs hold, and so when their collectors run: a replay takes the
         // run's list, play::profile)
         let prefetch_list = if play_prefetch_enabled() && boot_pack_guard.is_none() {

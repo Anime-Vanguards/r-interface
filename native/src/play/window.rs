@@ -22,9 +22,15 @@ use serde_json::{Value, json};
 
 use super::{Options, Play, console, flag, keys, overlay, profile, stdio};
 
+/// What a window asks of its place, opened cold or woken from standby: that it downloads ahead (play/ahead.rs) when the
+/// window draws only what it sees.
+pub(super) fn for_window(options: &mut Options) {
+    options.download_ahead = super::DrawAssets::Window.effective() == super::DrawAssets::Window;
+}
+
 /// Opens the window and plays `options`' place in it until the window closes.
 pub fn run(mut options: Options) -> Result<()> {
-    options.download_ahead = super::DrawAssets::Window.effective() == super::DrawAssets::Window;
+    for_window(&mut options);
     let mut play = Play::open_parallel(&options)?;
     play.draw_assets = super::DrawAssets::Window.effective();
     let gpu = play.gpu().clone();
@@ -95,7 +101,8 @@ pub fn run(mut options: Options) -> Result<()> {
 
 /// Wakes a parked zero-VRAM standby directly into the live window, overlapping Win32 window creation
 /// with `Gpu::on_adapter_with_cache` and `Renderer::new_with_prewarm` + `GpuRenderer::new_with_cache`.
-pub(super) fn run_from_standby(parked: super::ParkedPlay, session: Option<mpsc::Receiver<Value>>) -> Result<()> {
+pub(super) fn run_from_standby(mut parked: super::ParkedPlay, session: Option<mpsc::Receiver<Value>>) -> Result<()> {
+    for_window(&mut parked.options);
     let options = parked.options.clone();
     let [width, height] = parked.pixels();
     let mut viewport = egui::ViewportBuilder::default()

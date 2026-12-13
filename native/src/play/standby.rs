@@ -1735,4 +1735,39 @@ end)
         assert_eq!((ww, wh), (cw, ch), "screenshot dimensions must match");
         assert_eq!(woke_rgba, cold_rgba, "standby wake screenshot must be 0 px diff against cold boot");
     }
+
+    #[test]
+    fn a_window_woken_from_standby_downloads_ahead_as_a_cold_window_does() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::test_dirs::unique("standby-wake-ahead");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("default.project.json"),
+            r#"{"name":"StandbyAhead","tree":{"$className":"DataModel","Workspace":{"$className":"Workspace","Floor":{"$className":"Part","Size":[16,1,16],"Position":[0,-2,0],"Anchored":true}}}}"#,
+        )
+        .unwrap();
+        // (not --offline, which never downloads ahead; nothing downloads all the same: no window has drawn this place, so
+        // its drawn log is empty, and the opening download takes only what the logs name)
+        let argv = [dir.to_string_lossy().into_owned(), "--viewport".into(), "64x64".into(), "--boot-frames".into(), "2".into()];
+        let opts = Options::parse(&argv).expect("parse options");
+        let previous = std::env::var_os("R_INTERFACE_PLAY_AHEAD");
+        let woken = |switch: &str, window: bool| {
+            // SAFETY: serialized via ENV_LOCK; restored below.
+            unsafe { std::env::set_var("R_INTERFACE_PLAY_AHEAD", switch) };
+            let mut parked = super::super::Play::open_standby(&opts).expect("standby open");
+            if window {
+                super::super::window::for_window(&mut parked.options);
+            }
+            let play = parked.wake_headless().expect("standby wake");
+            play._ahead.is_some()
+        };
+        let started = [woken("1", true), woken("1", false), woken("0", true)];
+        // SAFETY: serialized via ENV_LOCK.
+        match previous {
+            Some(value) => unsafe { std::env::set_var("R_INTERFACE_PLAY_AHEAD", value) },
+            None => unsafe { std::env::remove_var("R_INTERFACE_PLAY_AHEAD") },
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(started, [true, false, false], "[window, switch on] [headless, switch on] [window, switch off]: only a window with the switch on downloads ahead");
+    }
 }
