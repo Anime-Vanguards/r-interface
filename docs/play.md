@@ -238,7 +238,7 @@ frame (its `play-profile.json` then has no `ended`). An hour costs about 300 MB 
 | `output.jsonl` | every output line of the span, with its place |
 | `checkpoints.jsonl` | a checkpoint each second of game time and at each screenshot: instance counts, heaps and Luau work of both sides, the output count, the camera and the GUI scene's hash |
 | `scenes/` | the GUI's scene whole at the first two checkpoints: where a replay that differs usually differs first; the replay writes its own there into its `--out` (`scene-s<place>-f<frame>.json`) to compare node by node |
-| `shots.jsonl`, `shots/` | the frame as shown every 60 s (`R_INTERFACE_PROFILE_SHOT_SECONDS`), after up to 10 hitches and at the end; each costs a frame drawn again (100-300 ms), so they are few, and a replay writes any frame's (`--frames`) |
+| `shots.jsonl`, `shots/` | the frame as shown every 60 s (`R_INTERFACE_PROFILE_SHOT_SECONDS`), after up to 10 hitches and at the end; each costs a frame drawn again (100-300 ms), so they are few, and a replay writes any frame's (`--frames`). A window takes one only when everything it shows has loaded; else its line says `dropped` and no frame waits for it |
 | `pc.jsonl` | the PC every 250 ms: CPU load, the heaviest other processes, free RAM, the GPU's clock, the GPU memory the window uses and the budget the system gives it (`vram`: past 90 % of it the world's assets are left out), and `--play-profile-pc-status`'s file |
 | `unemulated.json` | the members the engine does not emulate that the run touched |
 | `recording/` | with `R_INTERFACE_PROFILE_RECORDING=1`, the last place's recording ([Recordings](#recordings)): about 2 MB a second |

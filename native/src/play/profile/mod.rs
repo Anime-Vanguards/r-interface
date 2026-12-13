@@ -744,7 +744,7 @@ impl Recorder {
             }
         }
         if let Some((why, since)) = self.due_shot {
-            let window = play.draw_assets == super::DrawAssets::Window && switch("R_INTERFACE_PROFILE_STREAM_SHOTS");
+            let window = streams_shots(play);
             let step = if window {
                 window_shot(since.elapsed(), || self.shot(play, why, true))
             } else {
@@ -756,12 +756,17 @@ impl Recorder {
                 ShotStep::Drop => {
                     self.due_shot = None;
                     self.last_shot = Instant::now();
-                    let line = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "why": why, "dropped": "window assets were still loading", "w": round2(self.started.elapsed().as_secs_f64())});
-                    let _ = self.send.send(Message::Line(Stream::Shots, line.to_string()));
+                    self.dropped(play, why);
                 }
             }
         }
         self.profiler_ms = started.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    /// A screenshot left out because the view still needed an asset: its line in `shots.jsonl` says so.
+    fn dropped(&self, play: &Play, why: &str) {
+        let line = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "why": why, "dropped": "window assets were still loading", "w": round2(self.started.elapsed().as_secs_f64())});
+        let _ = self.send.send(Message::Line(Stream::Shots, line.to_string()));
     }
 
     /// Output lines the window took from the place (`seg`).
@@ -772,17 +777,24 @@ impl Recorder {
     }
 
     /// Ends the profile (`ended`: `key`, `closed`): the rest of the log, a last checkpoint and screenshot, the unemulated
-    /// members, the recording, and `play-profile.json`'s end. Returns its folder.
-    pub fn finish(mut self, play: &mut Play, ended: &str) -> Result<PathBuf> {
+    /// members and the recording are taken here; the files are written on a thread of their own ([`Saving`]).
+    ///
+    /// A window's last screenshot never waits for an asset: it is the complete view or, with one still loading, left
+    /// out with a line that says so. It waited for every missing one, and a recording's F7 held the window 38.1 s.
+    /// `R_INTERFACE_PROFILE_STOP_STREAM=0`: the screenshot waits and the caller writes the files, as before.
+    pub fn finish(mut self, play: &mut Play, ended: &str) -> Result<Saving> {
+        let stream = switch("R_INTERFACE_PROFILE_STOP_STREAM");
         self.catch_up(play);
         self.checkpoint(play);
-        self.shot(play, "end", false);
+        let window = stream && streams_shots(play);
+        if !self.shot(play, "end", window) {
+            self.dropped(play, "end");
+        }
         let mut unemulated: Vec<Value> = Vec::new();
         for closed in play.earlier().iter().skip(self.manifest["start"]["seg"].as_u64().unwrap_or(0) as usize) {
             unemulated.extend(closed.unemulated.iter().map(|entry| with_seg(entry, closed.segment.seg)));
         }
         unemulated.extend(play.unemulated().iter().map(|entry| with_seg(entry, play.segment)));
-        std::fs::write(self.dir.join("unemulated.json"), serde_json::to_string_pretty(&unemulated)?)?;
         if std::env::var("R_INTERFACE_PROFILE_RECORDING").as_deref() == Ok("1") {
             let mut extra = Map::new();
             extra.insert("seg".into(), json!(play.segment));
@@ -790,14 +802,27 @@ impl Recorder {
                 eprintln!("r-interface play: the profile's recording: {error}");
             }
         }
+        self.manifest["ended"] = json!(ended);
+        self.manifest["end"] = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "seconds": self.started.elapsed().as_secs_f64()});
+        if stream { self.save_beside(unemulated) } else { Ok(Saving::done(self.save(unemulated))) }
+    }
+
+    /// [`Recorder::save`] on a thread of its own.
+    fn save_beside(self, unemulated: Vec<Value>) -> Result<Saving> {
+        let thread = std::thread::Builder::new().name("r-interface-profile-save".into()).spawn(move || self.save(unemulated))?;
+        Ok(Saving(Some(SavingState::Writing(thread))))
+    }
+
+    /// Waits for the writer (the last screenshot's pixels and PNG) and the PC sampler, then writes what is left:
+    /// `unemulated.json` and `play-profile.json`'s end. Returns the profile's folder.
+    fn save(mut self, unemulated: Vec<Value>) -> Result<PathBuf> {
+        std::fs::write(self.dir.join("unemulated.json"), serde_json::to_string_pretty(&unemulated)?)?;
         if let Some(pc) = self.pc.take() {
             pc.stop();
         }
         self.finished = true;
         let _ = self.send.send(Message::Finish);
         let shots = self.writer.take().and_then(|writer| writer.join().ok()).context("profile writer stopped")?;
-        self.manifest["ended"] = json!(ended);
-        self.manifest["end"] = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "seconds": self.started.elapsed().as_secs_f64()});
         self.manifest["frames"] = json!(self.frames);
         self.manifest["checkpoints"] = json!(self.checkpoints);
         self.manifest["shots"] = json!(shots);
@@ -806,6 +831,50 @@ impl Recorder {
         eprintln!("r-interface play: the profile is saved in {}", self.dir.display());
         Ok(self.dir.clone())
     }
+}
+
+enum SavingState {
+    Writing(JoinHandle<Result<PathBuf>>),
+    Done(Result<PathBuf>),
+}
+
+/// An ended profile whose files are being written. Dropping it waits for them, so a window that closes right after F7
+/// leaves a whole profile.
+pub struct Saving(Option<SavingState>);
+
+impl Saving {
+    fn done(result: Result<PathBuf>) -> Saving {
+        Saving(Some(SavingState::Done(result)))
+    }
+
+    /// Whether [`Saving::wait`] returns at once.
+    pub fn is_done(&self) -> bool {
+        match &self.0 {
+            Some(SavingState::Writing(thread)) => thread.is_finished(),
+            _ => true,
+        }
+    }
+
+    /// The profile's folder, once its files are written.
+    pub fn wait(mut self) -> Result<PathBuf> {
+        match self.0.take().expect("taken only here and by the drop") {
+            SavingState::Writing(thread) => thread.join().map_err(|_| anyhow::anyhow!("the thread writing the profile panicked"))?,
+            SavingState::Done(result) => result,
+        }
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        if let Some(SavingState::Writing(thread)) = self.0.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Whether `play` draws a window, whose screenshots are taken only when nothing they show is still loading.
+fn streams_shots(play: &Play) -> bool {
+    play.draw_assets == super::DrawAssets::Window && switch("R_INTERFACE_PROFILE_STREAM_SHOTS")
 }
 
 fn with_seg(entry: &Value, seg: u32) -> Value {
@@ -901,6 +970,61 @@ mod tests {
         let checkpoints: Vec<Value> = read_lines(&dir.join("checkpoints.jsonl"));
         assert_eq!(checkpoints[0]["gui"], json!(scene_hash(&SceneStore::default())));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F7 held the window while the last screenshot's pixels were read and its PNG written: the profile now ends at
+    /// once, its files written beside, whole even when it is dropped right away (the window closing after F7).
+    #[test]
+    fn a_profile_ends_without_waiting_for_its_files() {
+        for wait in [true, false] {
+            let dir = std::env::temp_dir().join(format!("r-interface-profile-saving-{}-{wait}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (send, messages) = channel();
+            let writer_dir = dir.clone();
+            let writer = std::thread::spawn(move || write_loop(writer_dir, messages));
+            let (release, held) = channel::<()>();
+            let read = Box::new(move || {
+                held.recv().unwrap();
+                Ok((1, 1, vec![120, 45, 80, 255]))
+            });
+            send.send(Message::Shot(dir.join("end.png"), read, json!({"file": "end.png"}))).unwrap();
+            let recorder = Recorder {
+                dir: dir.clone(),
+                send,
+                writer: Some(writer),
+                started: Instant::now(),
+                manifest: json!({"ended": "key"}),
+                pc: None,
+                segment: 0,
+                sent: 0,
+                frames: 3,
+                checkpoints: 1,
+                last_checkpoint: None,
+                next_checkpoint: 0.0,
+                hitch_shots: 0,
+                last_shot: Instant::now(),
+                due_shot: None,
+                last_hitch: None,
+                shot_seconds: 60.0,
+                recent: VecDeque::new(),
+                profiler_ms: 0.0,
+                finished: false,
+            };
+            let saving = recorder.save_beside(Vec::new()).unwrap();
+            assert!(!saving.is_done(), "the screenshot is still being read");
+            assert!(!dir.join(MANIFEST).exists());
+            release.send(()).unwrap();
+            if wait {
+                assert_eq!(saving.wait().unwrap(), dir);
+            } else {
+                drop(saving);
+            }
+            let manifest: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(MANIFEST)).unwrap()).unwrap();
+            assert_eq!((&manifest["shots"], &manifest["frames"], &manifest["ended"]), (&json!(1), &json!(3), &json!("key")));
+            assert!(dir.join("end.png").is_file());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

@@ -181,6 +181,8 @@ pub(super) struct PlayApp {
     pipelined: bool,
     /// The profile recording (F7, `--play-profile`), where profiles go and the PC status file copied into them
     profile: Option<profile::Recorder>,
+    /// Ended profiles whose files are still being written
+    saving: Vec<profile::Saving>,
     profiles: std::path::PathBuf,
     profile_pc: Option<std::path::PathBuf>,
     /// The window runs on a desktop of its own (play/desktop.rs): it never grabs or moves the cursor, which the desktop
@@ -220,6 +222,7 @@ impl PlayApp {
             fullscreen: false,
             pipelined: std::env::var("R_INTERFACE_PLAY_PIPELINE").as_deref() != Ok("0"),
             profile: None,
+            saving: Vec::new(),
             profiles: std::path::PathBuf::from("play/profiles"),
             profile_pc: None,
             own_desktop: false,
@@ -458,21 +461,39 @@ impl PlayApp {
         }
     }
 
-    /// F7 again or the window closing (`ended`: `key`, `closed`): the profile recording ends and is saved.
+    /// F7 again or the window closing (`ended`: `key`, `closed`): the profile recording ends. Its files are written
+    /// beside the frames that follow ([`Self::saved_profiles`]).
     pub(super) fn stop_profile(&mut self, ended: &str) {
         let Some(recorder) = self.profile.take() else { return };
+        let dir = recorder.dir().to_path_buf();
         match recorder.finish(&mut self.play, ended) {
-            Ok(dir) => self.notice = Some((format!("Profile saved: {}", dir.display()), Instant::now())),
-            Err(error) => {
-                eprintln!("r-interface play: the profile failed to save: {error:#}");
-                self.notice = Some((format!("the profile failed to save: {error:#}"), Instant::now()));
+            Ok(saving) => {
+                self.notice = Some((format!("Saving the profile: {}", dir.display()), Instant::now()));
+                self.saving.push(saving);
+            }
+            Err(error) => self.profile_failed(&error),
+        }
+    }
+
+    /// Says which ended profiles are saved by now.
+    fn saved_profiles(&mut self) {
+        while let Some(at) = self.saving.iter().position(profile::Saving::is_done) {
+            match self.saving.remove(at).wait() {
+                Ok(dir) => self.notice = Some((format!("Profile saved: {}", dir.display()), Instant::now())),
+                Err(error) => self.profile_failed(&error),
             }
         }
+    }
+
+    fn profile_failed(&mut self, error: &anyhow::Error) {
+        eprintln!("r-interface play: the profile failed to save: {error:#}");
+        self.notice = Some((format!("the profile failed to save: {error:#}"), Instant::now()));
     }
 
     /// The flag's note box (Enter saves the note, Esc leaves it empty), the last notice, the mark of a profile recording,
     /// and a development build's frame rate.
     fn note(&mut self, ctx: &egui::Context) {
+        self.saved_profiles();
         // (a development build's frame rate has the corner; the recording's mark goes to its left)
         let right = if overlay::dev_build() { overlay::draw_fps(ctx, self.shown, self.play.history().frames()).left() } else { self.shown.right() };
         if let Some(recorder) = &self.profile {
@@ -569,6 +590,11 @@ impl PlayApp {
     /// The frame times of the run, once its window closed; a profile recording ends and is saved.
     pub(super) fn exit(&mut self) {
         self.stop_profile("closed");
+        for saving in std::mem::take(&mut self.saving) {
+            if let Err(error) = saving.wait() {
+                self.profile_failed(&error);
+            }
+        }
         if let Some(mut summary) = self.stats.summary() {
             if let (Some(object), Some(left)) = (summary.as_object_mut(), self.play.left_out().summary()) {
                 object.insert("notDrawn".into(), left);
