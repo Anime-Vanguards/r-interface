@@ -172,9 +172,9 @@ and draws none; so does a play run with `--topbar-inset 0` (a client without the
 A game changes them the way it does in a client:
 
 - `StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Chat, false)` takes chat's button out of the Unibar, `PlayerList` hides
-  the player list, `Health` the health bar and the flash, and `All` all three. The menu button and the Unibar always
-  stay, as in a client. Health lost while `Health` is off flashes as it comes back. Of several chat calls in one frame the
-  first that changes it shows, as in a client.
+  the player list, `Health` the health bar and the flash, `Backpack` the hotbar's keys (below), and `All` all of them.
+  The menu button and the Unibar always stay, as in a client. Health lost while `Health` is off flashes as it comes back.
+  Of several chat calls in one frame the first that changes it shows, as in a client.
 - `StarterGui:SetCore("TopbarEnabled", false)` hides the player list and nothing else: a current client keeps its top
   bar, and `GuiService:GetGuiInset()` still reads 58.
 - Leaderstats are the `IntValue`, `NumberValue`, `IntConstrainedValue`, `DoubleConstrainedValue`, `StringValue` and
@@ -206,7 +206,27 @@ The icons are `r-interface`'s own, so pictures and recordings of a play window c
 BuilderSans font, and the health bar and the flash are images, all read from your Roblox install at run time (as other
 `rbxasset://` content is); `r-interface` ships none of them. Without an install the dark shapes and the icons are drawn and
 the names and images are not. Not drawn either: a touch
-device's thumbstick and jump button, Roblox's chat window, and the menu a click on the menu button opens.
+device's thumbstick and jump button, Roblox's chat window, the backpack's hotbar, and the menu a click on the menu
+button opens.
+
+The keyboard's number keys work Roblox's backpack hotbar, as in a client: `1` to `9` and `0` equip the local player's
+tool in that slot (`Humanoid:EquipTool`, which reaches the server as a script's call does) and unequip it when it is the
+one held. The tool moves after the legacy `Mouse.KeyDown` and before `UserInputService.InputBegan`, which gets the key unprocessed.
+A key that a `ContextActionService` binding sinks or a focused `TextBox` takes equips nothing, and neither does any key
+while `Backpack` is turned off; a binding that returns `Pass`, a selected button and a dead character leave the keys
+working. The slots, as measured in a Studio 0.750 Play session:
+
+- A tool that comes into the local player's `Backpack` or character takes the first empty slot, so the slots fill in the
+  order the tools come. Past the ten slots a tool goes to the inventory, which no key reaches.
+- A tool keeps its slot while it moves between the `Backpack` and the character (equipped or not).
+- A tool that leaves both empties its slot and the others keep theirs: with tools on `1`, `2` and `3`, losing the first
+  leaves `2` and `3` where they were, and the next tool to come takes `1`.
+- A new character empties every slot and fills them again with the tools already in it, then the `Backpack`'s, in child
+  order. A `StarterGear` tool equipped on spawn keeps its place in that order.
+- A slot that empties stays empty while the inventory has tools: they do not move up.
+
+Not done: the hotbar's other keys (Backspace drops a `CanBeDropped` tool, the backquote key opens the inventory) and the
+fewer slots a small or touch screen has.
 
 ## The Sky backdrop (`--background sky`)
 
