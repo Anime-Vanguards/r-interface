@@ -474,6 +474,8 @@ pub struct Play {
     /// ([`Play::fetch_difference`])
     given_fetches: Option<fetch_log::Frame>,
     fetch_difference: Option<String>,
+    /// Whether the run writes down what it used, for the next run to start on ([`remembers`])
+    remembers: bool,
     /// The module files the opening prefetched ([`Options::prefetch`])
     prefetched: Vec<String>,
     /// Downloads what the game's models draw while nothing on screen waits for a download
@@ -515,6 +517,23 @@ fn remember_after_play() -> bool {
     *ON.get_or_init(|| std::env::var("R_INTERFACE_PLAY_BUNDLE_HISTORY").as_deref() != Ok("0"))
 }
 
+/// Whether a run writes down what it used for the next run to start on: the model bundles it imported, the boot prefetch
+/// list, the image history and what the window drew. A place the player opens does; a headless run, a session a program
+/// drives (`--session`: the update's checks) and a profile replay read them and leave them as they were, so neither an
+/// update's checks nor a replay replace the lists the player's last visit left. `R_INTERFACE_PLAY_REMEMBER=0`: no run
+/// writes them; `=1`: every run does.
+fn remembers(options: &Options) -> bool {
+    remembers_with(options, std::env::var("R_INTERFACE_PLAY_REMEMBER").ok().as_deref())
+}
+
+fn remembers_with(options: &Options, switch: Option<&str>) -> bool {
+    match switch {
+        Some("0") => false,
+        Some("1") => true,
+        _ => !options.headless && !options.session && !options.forward_only,
+    }
+}
+
 fn remember_bundles(engine: &Engine) {
     engine::project::model_assets::remember(engine);
     if let Some((_, server)) = engine.peer_server() {
@@ -525,10 +544,10 @@ fn remember_bundles(engine: &Engine) {
 impl Drop for Play {
     fn drop(&mut self) {
         self.finish_pending_wake_draw();
-        if remember_after_play() && !std::thread::panicking() {
+        if self.remembers && remember_after_play() && !std::thread::panicking() {
             remember_bundles(&self.host.engine);
         }
-        if self.draw_assets == DrawAssets::Window && warm_world_enabled()
+        if self.remembers && self.draw_assets == DrawAssets::Window && warm_world_enabled()
             && let Some(world) = &self.world
         {
             let images = world.kept.streamed_images();
@@ -537,7 +556,7 @@ impl Drop for Play {
                 save_prefetch_list(&self.image_history, &recent_images(images, older));
             }
         }
-        if self.draw_assets == DrawAssets::Window && ahead::enabled()
+        if self.remembers && self.draw_assets == DrawAssets::Window && ahead::enabled()
             && let Some(world) = &self.world
         {
             let drew = world.kept.streamed_downloads().into_iter().map(|(download, at)| (at.saturating_duration_since(self.opened), download)).collect();
@@ -1765,6 +1784,7 @@ impl ParkedPlayRest {
             recorder: self.recorder,
             frames: self.frames,
             draw_assets: DrawAssets::Complete,
+            remembers: remembers(&self.options),
             image_history: self.image_history,
             world,
             gui,
@@ -2409,10 +2429,10 @@ impl Play {
             }
         }
 
-        if !remember_after_play() {
+        if remembers(options) && !remember_after_play() {
             remember_bundles(&host.engine);
         }
-        if play_prefetch_enabled() && boot_pack_guard.is_none() && options.prefetch.is_none() {
+        if remembers(options) && play_prefetch_enabled() && boot_pack_guard.is_none() && options.prefetch.is_none() {
             let boot_sources = collect_boot_sources(&host.engine);
             save_prefetch_list(&prefetch_path, &boot_sources);
         }
@@ -2436,6 +2456,7 @@ impl Play {
             recorder,
             frames,
             draw_assets: DrawAssets::Complete,
+            remembers: remembers(options),
             image_history: prefetch_path.with_extension("images"),
             world: Some(WorldDraw { live, renderer, kept, texture: None, left: Vec::new() }),
             gui: Some(GuiDraw { assets, preparer: DrawPreparer::new().skipping_failed_text(text_skip_enabled()), renderer: gui, last: None, text_error: None }),
@@ -3607,8 +3628,10 @@ fn warm_assets(options: &Options) -> Result<()> {
     {
         eprintln!("r-interface play: warming world assets: {error:#}");
     }
-    remember_bundles(&host.engine);
-    if play_prefetch_enabled() && _boot_pack.is_none() {
+    if remembers(options) {
+        remember_bundles(&host.engine);
+    }
+    if remembers(options) && play_prefetch_enabled() && _boot_pack.is_none() {
         let boot_sources = collect_boot_sources(&host.engine);
         save_prefetch_list(&prefetch_path, &boot_sources);
     }

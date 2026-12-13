@@ -1821,4 +1821,44 @@ end)
         assert!(live[1].0.iter().all(|&on| !on), "R_INTERFACE_PLAY_LIVE_FETCHES=0: they download at the call: {live:?}");
         assert!(live[0].1 && live[1].1, "either way the woken window downloads ahead what earlier windows drew (play/ahead.rs): {live:?}");
     }
+
+    /// An update's checks (`--headless`, and `--session` for the window check) ran with the player's own project and wrote
+    /// the bundles they imported over the list the player's last visit left, so the next visit decoded ahead what a
+    /// 10 s check had used. Only a place the player opens, cold or woken from standby, writes down what it used now.
+    #[test]
+    fn only_a_place_the_player_opens_writes_down_what_it_used() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::test_dirs::unique("remembers");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("default.project.json"),
+            r#"{"name":"Remembers","tree":{"$className":"DataModel","Workspace":{"$className":"Workspace","Floor":{"$className":"Part","Size":[16,1,16],"Position":[0,-2,0],"Anchored":true}}}}"#,
+        )
+        .unwrap();
+        let opts = |extra: &[&str]| {
+            let mut argv = vec![dir.to_string_lossy().into_owned(), "--viewport".into(), "64x64".into(), "--boot-frames".into(), "2".into(), "--offline".into(), "--repo".into(), dir.join("repo").to_string_lossy().into_owned()];
+            argv.extend(extra.iter().map(|word| word.to_string()));
+            Options::parse(&argv).expect("parse options")
+        };
+        let previous = std::env::var_os("R_INTERFACE_PLAY_REMEMBER");
+        let set = |switch: Option<&str>| match switch {
+            // SAFETY: serialized via ENV_LOCK; restored below.
+            Some(value) => unsafe { std::env::set_var("R_INTERFACE_PLAY_REMEMBER", value) },
+            None => unsafe { std::env::remove_var("R_INTERFACE_PLAY_REMEMBER") },
+        };
+        let cold = |options: &Options| super::super::Play::open_parallel(options).expect("cold open").remembers;
+        let woken = || super::super::Play::open_standby(&opts(&[])).expect("standby open").wake_headless().expect("standby wake").remembers;
+        let replay = Options { forward_only: true, ..opts(&[]) };
+        set(None);
+        let by_default = [cold(&opts(&[])), woken(), cold(&opts(&["--headless"])), cold(&opts(&["--session"])), cold(&replay)];
+        set(Some("0"));
+        let off = [cold(&opts(&[])), woken()];
+        set(Some("1"));
+        let on = [cold(&opts(&["--headless"])), cold(&replay)];
+        set(previous.as_ref().map(|value| value.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(by_default, [true, true, false, false, false], "[window, standby wake, --headless, --session, replay]: only the player's places write");
+        assert_eq!(off, [false, false], "R_INTERFACE_PLAY_REMEMBER=0: none writes");
+        assert_eq!(on, [true, true], "R_INTERFACE_PLAY_REMEMBER=1: every run writes");
+    }
 }
