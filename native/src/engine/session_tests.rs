@@ -1399,6 +1399,117 @@ fn a_loopback_clients_display_frames_step_its_server() {
     let _ = std::fs::remove_file(fixture);
 }
 
+/// A play session's keys and text are the frame's input step's (input::Input::hold, take_movement): a key a frame brings reaches
+/// UserInputService after that frame's Heartbeat and before its RenderStepped, as on a 0.747 client, where a jump it asks for
+/// launches in the next frame's physics (the play scenario Character/jump). Taken before the frame, the key came before the
+/// Heartbeat and the jump launched a frame early.
+#[test]
+fn a_play_sessions_keys_wait_for_the_frames_input_step() {
+    let fixture = std::env::temp_dir().join(format!("r-interface-play-key-step-{}.luau", std::process::id()));
+    std::fs::write(
+        &fixture,
+        r#"
+        return function(Target)
+            local RunService = game:GetService("RunService")
+            _G.Order = ""
+            local function Mark(Name)
+                _G.Order ..= Name .. " "
+            end
+            RunService.Heartbeat:Connect(function() Mark("Heartbeat") end)
+            RunService.RenderStepped:Connect(function() Mark("RenderStepped") end)
+            game:GetService("UserInputService").InputBegan:Connect(function(Input) Mark(Input.KeyCode.Name) end)
+        end
+        "#,
+    )
+    .unwrap();
+    let repo = crate::engine::default_repo();
+    let argv: Vec<String> = ["--repo", &repo.to_string_lossy(), "--fixture", &fixture.to_string_lossy(), "--viewport", "400x200", "--no-snapshots", "--mode", "play", "--session", "1"]
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect();
+    let args = crate::engine::cli::parse(&argv).unwrap();
+    let mut host = crate::engine::cli::Host::start(&args).unwrap();
+    host.mount(&args).unwrap();
+    let frame = |host: &mut crate::engine::cli::Host, events: serde_json::Value| {
+        let reply = host.handle(&json!({"cmd": "frame", "dt": 1.0 / 60.0, "events": events})).unwrap();
+        assert_ne!(reply["type"], "error", "{reply}");
+    };
+    frame(&mut host, json!([]));
+    let shared = host.engine.lua.borrow().shared.clone().unwrap().get::<LuaTable>("_G").unwrap();
+    shared.set("Order", "").unwrap();
+    frame(&mut host, json!([{"type": "key", "key": "Space", "down": true}]));
+    assert_eq!(shared.get::<String>("Order").unwrap(), "Heartbeat Space RenderStepped ");
+    drop(host);
+    let _ = std::fs::remove_file(fixture);
+}
+
+/// A play session's frame keeps its events in the order they came (input::Input::hold): the events after a key wait with it
+/// for the frame's input step, so in [LeftShift down, wheel] the wheel sees Shift held (Shift+wheel scrolls sideways) and in
+/// [LeftShift up, click] the click sees it released, as on a 0.747 client, which takes a frame's input at its input step in
+/// order. Holding only the key ran the wheel and the click first, before the frame, with Shift's old state.
+#[test]
+fn a_play_sessions_frame_keeps_its_events_in_order() {
+    let fixture = std::env::temp_dir().join(format!("r-interface-play-event-order-{}.luau", std::process::id()));
+    std::fs::write(
+        &fixture,
+        r#"
+        return function(Target)
+            local RunService = game:GetService("RunService")
+            local UserInputService = game:GetService("UserInputService")
+            _G.Order = ""
+            local function Mark(Name)
+                _G.Order ..= Name .. " "
+            end
+            local function Shift()
+                return if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then "+Shift" else ""
+            end
+            RunService.Heartbeat:Connect(function() Mark("Heartbeat") end)
+            RunService.RenderStepped:Connect(function() Mark("RenderStepped") end)
+            UserInputService.InputBegan:Connect(function(Input)
+                if Input.UserInputType == Enum.UserInputType.Keyboard then
+                    Mark(Input.KeyCode.Name)
+                else
+                    Mark(Input.UserInputType.Name .. Shift())
+                end
+            end)
+            UserInputService.InputEnded:Connect(function(Input)
+                if Input.UserInputType == Enum.UserInputType.Keyboard then
+                    Mark(Input.KeyCode.Name .. "Up")
+                end
+            end)
+            UserInputService.InputChanged:Connect(function(Input)
+                if Input.UserInputType == Enum.UserInputType.MouseWheel then
+                    Mark("MouseWheel" .. Shift())
+                end
+            end)
+        end
+        "#,
+    )
+    .unwrap();
+    let repo = crate::engine::default_repo();
+    let argv: Vec<String> = ["--repo", &repo.to_string_lossy(), "--fixture", &fixture.to_string_lossy(), "--viewport", "400x200", "--no-snapshots", "--mode", "play", "--session", "1"]
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect();
+    let args = crate::engine::cli::parse(&argv).unwrap();
+    let mut host = crate::engine::cli::Host::start(&args).unwrap();
+    host.mount(&args).unwrap();
+    let frame = |host: &mut crate::engine::cli::Host, events: serde_json::Value| {
+        let reply = host.handle(&json!({"cmd": "frame", "dt": 1.0 / 60.0, "events": events})).unwrap();
+        assert_ne!(reply["type"], "error", "{reply}");
+    };
+    frame(&mut host, json!([{"type": "move", "x": 100, "y": 100}]));
+    let shared = host.engine.lua.borrow().shared.clone().unwrap().get::<LuaTable>("_G").unwrap();
+    shared.set("Order", "").unwrap();
+    frame(&mut host, json!([{"type": "key", "key": "LeftShift", "down": true}, {"type": "wheel", "x": 100, "y": 100, "notches": -1}]));
+    assert_eq!(shared.get::<String>("Order").unwrap(), "Heartbeat LeftShift MouseWheel+Shift RenderStepped ");
+    shared.set("Order", "").unwrap();
+    frame(&mut host, json!([{"type": "key", "key": "LeftShift", "down": false}, {"type": "down", "x": 100, "y": 100, "button": 1}]));
+    assert_eq!(shared.get::<String>("Order").unwrap(), "Heartbeat LeftShiftUp MouseButton1 RenderStepped ");
+    drop(host);
+    let _ = std::fs::remove_file(fixture);
+}
+
 /// A display frame's `server` step (r-interface play's window keeping a live server's 60 Hz): 0 leaves the loopback server standing
 /// while its client steps, a duration steps it by that, and a frame without one steps both as before.
 #[test]

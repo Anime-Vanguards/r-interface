@@ -399,6 +399,10 @@ pub struct Input {
     /// The gamepad's buttons and sticks since the last input step, one slot per input object in the order each first came:
     /// a client takes them at its input step, after the keyboard and the mouse (`queue_pad`, `take_pad`)
     pad: RefCell<Vec<(String, Vec<Json>)>>,
+    /// A playing client's frame events waiting for its input step, in the order they came: the frame's keyboard keys and
+    /// typed text, which a client takes at its input step, and every event that came after one of them, so a frame's events
+    /// keep their order (`hold`, `take_movement`)
+    held: RefCell<std::collections::VecDeque<Json>>,
     /// A playing client's wheel PointerActions (notches, processed), waiting for the frame's point after the render-step bindings
     /// (`wheel`, `fire_pointer_actions`)
     pointer_actions: RefCell<Vec<(f64, bool)>>,
@@ -720,6 +724,7 @@ impl Input {
             clicked_this_frame: Cell::new(false),
             sticks: Cell::new([(0.0, 0.0, true); 2]),
             pad: RefCell::default(),
+            held: RefCell::default(),
             pointer_actions: RefCell::default(),
             watch: Cell::new(None),
             check: Cell::new(None),
@@ -2936,6 +2941,34 @@ fn settle_presentation(lua: &Lua, engine: &Rc<Engine>) -> LuaResult<()> {
 }
 
 impl Input {
+    /// A session frame's event ([`super::session::Session`]) on a playing client: true when it waits for the frame's input
+    /// step (`take_movement`), after the frame's simulation and Heartbeat and before the render-step bindings, where a client
+    /// takes it. A keyboard's key (a gamepad's button waits in `queue_pad`) and typed or pasted text wait; so does every event
+    /// after one of them (a mouse button, the wheel, a move, a touch, a resize), so a frame's events run in the order they
+    /// came, as on a client: in [LeftShift down, wheel] the wheel sees Shift held. Events of frames that step no scheduler
+    /// frame (dt 0) wait for the next frame that steps one, as the gamepad's do. A story's `control` is never held (a play
+    /// run has none). Measured on a 0.747 client (the play scenario Character/jump, data/studio/play/character/jump.json):
+    /// Space sent before frame 10 sets Humanoid.Jump in a ContextActionService handler, and the root reads 10.18 at frame
+    /// 20, ten frames of flight; dispatched before the frame's simulation, the jump launched in that frame and read 10.49.
+    pub fn hold(&self, engine: &Engine, event: &Json) -> bool {
+        if engine.options.edit_mode() || engine.options.server() {
+            return false;
+        }
+        let kind = event.get("type").and_then(Json::as_str);
+        let mut held = self.held.borrow_mut();
+        let hold = match kind {
+            Some("control") => false,
+            _ if !held.is_empty() => true,
+            Some("key") => key_code_of(engine, event.get("key")).is_some_and(|code| key_input_type(&engine.reflection.enum_item_info(code).name) == "Keyboard"),
+            Some("text" | "paste") => true,
+            _ => false,
+        };
+        if hold {
+            held.push_back(event.clone());
+        }
+        hold
+    }
+
     /// Input.Dispatch: one input event, then the deferred queue is flushed.
     pub fn dispatch(self: &Rc<Self>, lua: &Lua, engine: &Rc<Engine>, event: &Json) -> LuaResult<()> {
         if !event.is_object() {
@@ -3020,12 +3053,24 @@ impl Input {
     }
 
     /// Per frame at the engine's input phase (`Phase::Input`: after the frame's style pass, before the render-step bindings):
-    /// the mouse's pending move, as a client takes the frame's input there, then the gamepad's ([`take_pad`]). Measured in a
+    /// a playing client's held events in the order they came ([`Input::hold`]), the mouse's pending move, as a client takes the
+    /// frame's input there, then the gamepad's ([`take_pad`]). Measured in a
     /// 0.747 client with native mouse input (two sessions; r-engine notes/engine.md "ST4b"): MouseEnter, InputChanged and Changed
     /// "GuiState" run before the bindings, which and RenderStepped still read the styled values of before; the state stored
     /// here restyles at the engine's state pass, after the PreRender handlers, in this frame. A touch screen's fingers stay in
     /// the PreRender step.
     fn take_movement(self: &Rc<Self>, lua: &Lua, engine: &Rc<Engine>) -> LuaResult<()> {
+        // (one at a time: an event whose dispatch fails leaves the ones after it waiting for the next input step)
+        loop {
+            let event = self.held.borrow_mut().pop_front();
+            let Some(event) = event else { break };
+            if event.get("type").and_then(Json::as_str) == Some("resize") {
+                let size = |key: &str| event.get(key).and_then(Json::as_f64).unwrap_or(0.0);
+                super::layout::resize_screen(engine, size("width"), size("height"));
+            } else {
+                self.dispatch(lua, engine, &event)?;
+            }
+        }
         let cx = Cx { lua, engine, i: self };
         settle_selection(&cx)?;
         if !cx.touch_device() {
