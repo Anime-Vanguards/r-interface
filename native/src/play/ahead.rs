@@ -4,7 +4,9 @@
 //! game can bring such a log beside its place file ([`shipped`]). What the logs name is downloaded first, the
 //! soonest drawn first, from before the place opens ([`opening`]). Then comes what else the place and every
 //! model the engine has imported (`<state>/model-bundles`) name, the place's own first, while nothing on
-//! screen waits for a download. All of it goes into r-object's disk cache, compressed as Roblox serves it (it
+//! screen waits for a download. A visit that no log names anything for downloads nothing ahead ([`downloads`]):
+//! there, downloading what the place and models name beside the window made the files the window read from disk
+//! slower (p95 135 to 168-356 ms in the owner's lobby), and the window's own log serves the next visit. All of it goes into r-object's disk cache, compressed as Roblox serves it (it
 //! is decoded when drawn).
 //! A run stops at [`MOST`] bytes, and before a drive it writes to goes under its free space ([`room`]).
 //! `R_INTERFACE_PLAY_AHEAD=0` turns it off.
@@ -42,9 +44,10 @@ impl Drop for Ahead {
     }
 }
 
-/// `R_INTERFACE_PLAY_AHEAD=1` turns it on: off until its memory and load runs are approved.
+/// On unless `R_INTERFACE_PLAY_AHEAD=0`: in the owner's lobby, from the second visit, a file a window had to download
+/// was drawn 0.19 s after it was asked for (p50), against 1.2 s without it.
 pub fn enabled() -> bool {
-    std::env::var("R_INTERFACE_PLAY_AHEAD").as_deref() == Ok("1")
+    std::env::var("R_INTERFACE_PLAY_AHEAD").as_deref() != Ok("0")
 }
 
 /// What to download, in this order: what `logs` name, then what `places` and the models kept in `models` draw.
@@ -83,10 +86,9 @@ fn run(assets: &Assets, wanted: &Wanted, threads: usize, stop: &AtomicBool) {
     let fetcher = Fetcher::background(assets, r_object::render::transcode_packs, threads, move |()| _ = done.send(()));
     let mut seen = HashSet::new();
     let mut outstanding = 0;
-    let drawn = drawn(&wanted.logs);
-    let logged = drawn.len();
-    let files: Vec<PathBuf> = wanted.places.iter().cloned().chain(models(&wanted.models)).collect();
-    let downloads = drawn.into_iter().map(|(_, download)| download).chain(files.iter().flat_map(|file| named(file)));
+    let Some((logged, downloads)) = downloads(wanted, named) else {
+        return;
+    };
     for download in downloads {
         if !seen.insert(download.clone()) {
             continue;
@@ -112,7 +114,7 @@ fn run(assets: &Assets, wanted: &Wanted, threads: usize, stop: &AtomicBool) {
     let report = fetcher.report();
     if report.downloaded > 0 {
         let (megabytes, seconds) = (report.bytes as f64 / 1e6, started.elapsed().as_secs_f64());
-        eprintln!("r-interface play: downloaded {} files ({megabytes:.1} MB) ahead in {seconds:.1} s, of the {logged} earlier windows drew and what {} place and model files name", report.downloaded, files.len());
+        eprintln!("r-interface play: downloaded {} files ({megabytes:.1} MB) ahead in {seconds:.1} s, of the {logged} earlier windows drew and what the place and model files name", report.downloaded);
     }
 }
 
@@ -147,6 +149,19 @@ pub fn remember(log: &Path, drew: Vec<(Duration, Download)>) -> std::io::Result<
 }
 
 /// What `logs` name, the soonest drawn first, each once. A log that is missing, or a line not understood, names nothing.
+/// What a run downloads, in order: what the logs name, the soonest drawn first, then what the place files and the
+/// models kept in `wanted.models` name (`named` reads one file's), read as the run goes. `None` when no log names
+/// anything: a first visit downloads nothing ahead, and reads no place or model for it.
+fn downloads<'a>(wanted: &'a Wanted, named: impl Fn(&Path) -> Vec<Download> + 'a) -> Option<(usize, impl Iterator<Item = Download> + 'a)> {
+    let drawn = drawn(&wanted.logs);
+    if drawn.is_empty() {
+        return None;
+    }
+    let logged = drawn.len();
+    let files = wanted.places.iter().cloned().chain(models(&wanted.models));
+    Some((logged, drawn.into_iter().map(|(_, download)| download).chain(files.flat_map(move |file| named(&file)))))
+}
+
 fn drawn(logs: &[PathBuf]) -> Vec<(Duration, Download)> {
     let mut lines: Vec<(Duration, Download)> = Vec::new();
     for text in logs.iter().filter_map(|log| std::fs::read_to_string(log).ok()) {
@@ -266,4 +281,34 @@ mod tests {
         assert_eq!(parsed("12 something rbxassetid://1"), None);
         assert_eq!(shipped(Path::new("C:/a/lobby.rbxl")), Path::new("C:/a/lobby.rbxl.drawn"));
     }
+
+    #[test]
+    fn a_visit_no_log_names_anything_for_downloads_nothing_ahead() {
+        let folder = std::env::temp_dir().join(format!("r-interface-ahead-first-{}", std::process::id()));
+        let models = folder.join("model-bundles");
+        std::fs::create_dir_all(&models).unwrap();
+        let (place, model) = (folder.join("place.rbxl"), models.join("asset-1-v1.rbxm"));
+        std::fs::write(&place, b"").unwrap();
+        std::fs::write(&model, b"").unwrap();
+        let (log, empty) = (folder.join("visit.drawn"), folder.join("empty.drawn"));
+        std::fs::write(&empty, b"").unwrap();
+        let read = std::cell::RefCell::new(Vec::new());
+        let named = |file: &Path| {
+            read.borrow_mut().push(file.to_path_buf());
+            vec![Download::Asset(format!("rbxassetid://{}", read.borrow().len() + 100))]
+        };
+        // no log yet (missing, or empty): nothing, and no place or model is read for it
+        let first = Wanted { logs: vec![log.clone(), empty.clone()], places: vec![place.clone()], models: models.clone() };
+        assert!(downloads(&first, named).is_none());
+        assert!(read.borrow().is_empty(), "a first visit read {:?}", read.borrow());
+        // once a window has drawn: what it drew first, then what the place and the models name
+        remember(&log, vec![(Duration::from_millis(5), Download::Mesh("rbxassetid://7".into()))]).unwrap();
+        let (logged, next) = downloads(&first, named).expect("a logged visit downloads ahead");
+        assert_eq!(logged, 1);
+        let next: Vec<Download> = next.collect();
+        assert_eq!(next, [Download::Mesh("rbxassetid://7".into()), Download::Asset("rbxassetid://101".into()), Download::Asset("rbxassetid://102".into())]);
+        assert_eq!(*read.borrow(), [place, model]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
 }
