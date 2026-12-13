@@ -26,6 +26,7 @@ pub mod clock_tape;
 pub mod console;
 pub mod desktop;
 mod direct;
+pub mod fetch_log;
 pub mod flag;
 pub mod guis;
 pub mod keys;
@@ -113,6 +114,9 @@ pub struct Options {
     /// A profile's replay: the opening's clock reads given back to the place's engines ([`clock_tape`]); none, a run keeps
     /// its own
     pub clocks: Option<clock_tape::Sides>,
+    /// How the place downloads assets once it is open ([`fetch_log`]): a window's beside its frames, its replay's where the run's
+    /// arrived; none, a headless run's at the call that needs them
+    pub fetches: Option<fetch_log::Plan>,
     /// A profile's replay: the module files the run's opening prefetched (the list the run before it left), prefetched
     /// again and no list saved; none, the list in the repo's state is read and the opening's own saved for the next run
     pub prefetch: Option<Vec<String>>,
@@ -367,6 +371,9 @@ pub struct LoggedFrame {
     /// The work its clocks took in, the client's and the server's ([`clock_tape`]): what a profile's replay gives back
     #[serde(default, skip_serializing_if = "clock_tape::is_empty")]
     pub clocks: clock_tape::Sides,
+    /// The asset files that arrived before it and those it asked for that were not there ([`fetch_log`])
+    #[serde(default, skip_serializing_if = "fetch_log::Frame::is_empty")]
+    pub fetches: fetch_log::Frame,
 }
 
 /// A place played live (module docs).
@@ -463,6 +470,10 @@ pub struct Play {
     /// Where the window's draws are written down for the next run's [`ahead`], and when the place began to open
     drawn_log: PathBuf,
     opened: Instant,
+    /// A replay's next frame's fetches ([`Play::give_fetches`]), and its first difference from the run's
+    /// ([`Play::fetch_difference`])
+    given_fetches: Option<fetch_log::Frame>,
+    fetch_difference: Option<String>,
     /// The module files the opening prefetched ([`Options::prefetch`])
     prefetched: Vec<String>,
     /// Downloads what the game's models draw while nothing on screen waits for a download
@@ -1749,7 +1760,7 @@ impl ParkedPlayRest {
             }
             (Some(world_out.world), Some(gui_out.gui), None, wake_ms)
         };
-        Ok(Play {
+        let play = Play {
             host: self.host,
             recorder: self.recorder,
             frames: self.frames,
@@ -1800,11 +1811,16 @@ impl ParkedPlayRest {
             wanted: self.wanted,
             drawn_log: self.drawn_log,
             opened: started,
+            given_fetches: None,
+            fetch_difference: None,
             prefetched: self.prefetched,
             _ahead: self.ahead,
             cached_time: self.cached_time,
             pending_wake_draw,
-        })
+        };
+        // (the woken place is open to the player: its downloads run beside its frames from here, as an opened one's)
+        play.begin_fetches();
+        Ok(play)
     }
 }
 
@@ -1874,6 +1890,7 @@ impl Play {
         let mut args = engine::cli::parse_command(&engine::cli::with_rojo_project(&options.engine).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
         args.play = true;
         args.clock_tape = clock_tape::start(options.clocks.as_ref());
+        args.live_fetches = options.fetches.is_some();
         let (width, height) = args.engine.viewport.context("a viewport")?;
         let scale = args.engine.scale.unwrap_or(1.0);
         let repo = args.repo.as_ref().map(PathBuf::from).unwrap_or_else(engine::default_repo);
@@ -1945,7 +1962,7 @@ impl Play {
             for step_idx in 1..=max_frames {
                 let pres = presentation.snapshot();
                 host.step_no_export(dt, None, None, &[], Some(&pres)).map_err(anyhow::Error::msg)?;
-                log.push(LoggedFrame { dt, display: false, server: None, events: Vec::new(), evals: Vec::new(), drawn: false, clocks: Default::default() });
+                log.push(LoggedFrame { dt, display: false, server: None, events: Vec::new(), evals: Vec::new(), drawn: false, clocks: Default::default(), fetches: Default::default() });
                 recorder.sample(&host.engine, frames);
                 frames += 1;
                 fast_boot_frames = step_idx;
@@ -2102,6 +2119,7 @@ impl Play {
         let mut args = engine::cli::parse_command(&engine::cli::with_rojo_project(&options.engine).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
         args.play = true;
         args.clock_tape = clock_tape::start(options.clocks.as_ref());
+        args.live_fetches = options.fetches.is_some();
         let parse_args_ms = ms(t_parse);
         let (width, height) = args.engine.viewport.context("a viewport")?;
         let scale = args.engine.scale.unwrap_or(1.0);
@@ -2350,7 +2368,7 @@ impl Play {
             for step_idx in 1..=max_frames {
                 let pres = presentation.snapshot();
                 host.step_no_export(dt, None, None, &[], Some(&pres)).map_err(anyhow::Error::msg)?;
-                log.push(LoggedFrame { dt, display: false, server: None, events: Vec::new(), evals: Vec::new(), drawn: false, clocks: Default::default() });
+                log.push(LoggedFrame { dt, ..Default::default() });
                 engine::timing::time("fast_boot: sample", || recorder.sample(&host.engine, frames));
                 frames += 1;
                 fast_boot_frames = step_idx;
@@ -2464,6 +2482,8 @@ impl Play {
             wanted,
             drawn_log,
             opened: t_open,
+            given_fetches: None,
+            fetch_difference: None,
             prefetched: prefetch_list.unwrap_or_default(),
             _ahead: opening_ahead,
             cached_time: 0.0,
@@ -2501,6 +2521,7 @@ impl Play {
         play.open_ms = started.elapsed().as_secs_f64() * 1000.0;
         // (the clocks the opening read, kept with the place; a replay's checked against the run's)
         play.open_clocks = play.take_clocks();
+        play.begin_fetches();
         Ok(play)
     }
 
@@ -2634,9 +2655,10 @@ impl Play {
     /// its reply, not taken in yet ([`Play::take_reply`]).
     fn step_engine(&mut self, dt: f64, display: bool, presentation: Value) -> Result<Value> {
         let _scope = crate::microprofile::scope("r-engine");
+        let fetches = self.take_fetches();
         let events = self.take_events();
         let server = self.server_step(dt, display);
-        self.log.push(LoggedFrame { dt, display, server, events: events.clone(), evals: std::mem::take(&mut self.evals), drawn: false, clocks: Default::default() });
+        self.log.push(LoggedFrame { dt, display, server, events: events.clone(), evals: std::mem::take(&mut self.evals), drawn: false, clocks: Default::default(), fetches });
         let mut command = json!({"cmd": "frame", "dt": dt, "events": events, "presentation": presentation});
         if display {
             command["cadence"] = json!("display");
@@ -2672,13 +2694,14 @@ impl Play {
         Some(server_frame(gathered, dt))
     }
 
-    /// The clocks the frame just stepped read, kept with its logged frame ([`clock_tape`]); taken before a teleport replaces
+    /// The clocks the frame just stepped read and the files it asked for, kept with its logged frame ([`clock_tape`], [`fetch_log`]); taken before a teleport replaces
     /// the place's engines
     fn log_clocks(&mut self) {
         let clocks = self.take_clocks();
         if let Some(frame) = self.log.last_mut() {
             frame.clocks = clocks;
         }
+        self.log_fetches();
     }
 
     /// Takes in the engine's reply to a frame of `dt` stepped in `spent` ms: the GUI's scene and its scrolling, the
@@ -2738,9 +2761,10 @@ impl Play {
     /// when the frame is not clean.
     fn step_typed(&mut self, dt: f64, presentation: Value) -> Result<Reply> {
         let _scope = crate::microprofile::scope("r-engine");
+        let fetches = self.take_fetches();
         let events = self.take_events();
         let server = self.server_step(dt, true);
-        self.log.push(LoggedFrame { dt, display: true, server, events, evals: std::mem::take(&mut self.evals), drawn: false, clocks: Default::default() });
+        self.log.push(LoggedFrame { dt, display: true, server, events, evals: std::mem::take(&mut self.evals), drawn: false, clocks: Default::default(), fetches });
         let events = &self.log.last().expect("pushed above").events;
         let typed = self.host.frame_typed(dt, Some("display"), server, events, Some(&presentation)).map_err(|message| anyhow!("{message}"))?;
         Ok(match typed.reply {

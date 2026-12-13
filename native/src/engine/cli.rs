@@ -117,6 +117,9 @@ pub struct Args {
     /// How the engines' clock tapes start (the emulator's `ClockTapeStart`: a play window keeps its clocks, a profile's replay
     /// gives them back, play/clock_tape.rs); not an option of the command line
     pub clock_tape: super::ClockTapeStart,
+    /// The engines will download assets beside their frames once the place is open (the emulator's `fetches`: a play window, and
+    /// a replay of one, play/fetch_log.rs); not an option of the command line
+    pub live_fetches: bool,
     /// The first argument [`parse`] did not know (a misspelt option, or a value with no option); the
     /// commands people type refuse it ([`parse_command`]), the service and batch requests the CLI
     /// builds skip it
@@ -1068,6 +1071,9 @@ impl Host {
         // (a play run's client loads what a client loads, as the server above)
         if args.play && !args.offline {
             super::animation::enable(&engine, super::animation::Loading { directories: Vec::new(), download: true });
+            if args.live_fetches {
+                super::fetches::prepare(&engine);
+            }
         }
         let lua = Lua::new();
         interpret(&lua, &engine);
@@ -1629,6 +1635,9 @@ fn loopback_server_with_prefetch(
         }
         if downloads {
             super::animation::enable(engine, super::animation::Loading { directories: Vec::new(), download: true });
+            if args.live_fetches {
+                super::fetches::prepare(engine);
+            }
         }
     })?;
     if args.play && args.server_harness.is_none() {

@@ -232,7 +232,7 @@ frame (its `play-profile.json` then has no `ended`). An hour costs about 300 MB 
 | File | |
 |---|---|
 | `play-profile.json` | when and why it started (`key`, `launch`), how it ended (`key`, `closed`; none: cut short), the run's arguments, options, environment and build, the input files' identity, the window's size and scale |
-| `inputs.jsonl` | every frame from the run's first, in every place the run was in (`seg`), even when the profile started later, with the work each side's clock took in (`clocks`): what a replay plays |
+| `inputs.jsonl` | every frame from the run's first, in every place the run was in (`seg`), even when the profile started later, with the work each side's clock took in (`clocks`) and the asset files that arrived before it and those it asked for that were not there (`fetches`): what a replay plays |
 | `segments.jsonl` | each place: its options, the wall clock, zone and random seed its engines started with, its fast-boot frames, the work its opening's clocks took in and the modules it prefetched |
 | `frames.jsonl` | every frame of the span: its time, its split (r-engine, step, r-object, r-interface, present) and counts, and the profiler's own cost |
 | `output.jsonl` | every output line of the span, with its place |
@@ -287,7 +287,7 @@ of its own. A screenshot the GPU cannot draw during a replay (out of memory: ano
 counted as a difference.
 
 Kill switches: `R_INTERFACE_PROFILE=0` (no profiles, and the places a run left keep no logs), `R_INTERFACE_PROFILE_PC=0`,
-`R_INTERFACE_PROFILE_SHOTS=0`; `R_INTERFACE_PROFILE_RECORDING=1` adds the recording. `R_INTERFACE_PLAY_CLOCKS=0`: a window keeps no clock work;
+`R_INTERFACE_PROFILE_SHOTS=0`; `R_INTERFACE_PROFILE_RECORDING=1` adds the recording. `R_INTERFACE_PLAY_LIVE_FETCHES=0`: a window's scripts wait for an animation, image, mesh or sound while it downloads (else the file arrives between two later frames, and a replay gets it before the same frame); `R_INTERFACE_PLAY_CLOCKS=0`: a window keeps no clock work;
 `R_INTERFACE_PROFILE_CLOCKS=0`: a replay reads its own clocks.
 
 ## Programs: `--session`

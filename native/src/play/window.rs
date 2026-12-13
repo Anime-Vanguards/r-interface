@@ -31,6 +31,7 @@ pub(super) fn for_window(options: &mut Options) {
 /// Opens the window and plays `options`' place in it until the window closes.
 pub fn run(mut options: Options) -> Result<()> {
     for_window(&mut options);
+    options.fetches = super::fetch_log::window_plan();
     let mut play = Play::open_parallel(&options)?;
     play.draw_assets = super::DrawAssets::Window.effective();
     let gpu = play.gpu().clone();

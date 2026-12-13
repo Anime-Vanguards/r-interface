@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::{Input, MANIFEST, Segment, VERSION, frame_line, full_checkpoint, read_lines};
-use crate::play::{DrawAssets, Options, Play, clock_tape, flag};
+use crate::play::{DrawAssets, Options, Play, clock_tape, fetch_log, flag};
 
 const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--assets complete|window] [--exe <r-interface.exe>]
   frames wait for complete assets by default. Window mode streams them during play. Screenshots still wait.
@@ -363,6 +363,7 @@ fn replay(args: &Args) -> Result<Value> {
     if feed {
         options.clocks = Some(first.open_clocks.clone());
     }
+    options.fetches = fetches_of(&profile, first);
     // (the modules the run's opening prefetched, prefetched again; the app's own list left as it is)
     options.prefetch = Some(first.prefetch.clone().unwrap_or_default());
     // the run's fast boot (its first frames stepped without the GUI's export, the GUI captured once at its end): the
@@ -443,12 +444,20 @@ fn replay(args: &Args) -> Result<Value> {
                 play.options.clocks = Some(next.open_clocks.clone());
             }
             play.options.prefetch = Some(next.prefetch.clone().unwrap_or_default());
+            play.options.fetches = fetches_of(&profile, next);
         }
         let frame_started = Instant::now();
         queue.wait(&play, false)?;
         let seg_before = play.segment;
         window_frame(&mut play, &input.frame, pipelined, feed).with_context(|| format!("place {} frame {}", input.seg, play.frame() + 1))?;
         queue.submitted(&play.gpu().queue);
+        if let Some(what) = play.fetch_difference() {
+            let difference = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "fetches": what});
+            if check.first_difference.is_none() {
+                eprintln!("r-interface profile replay: place {} frame {}: {what}", play.segment, play.frame());
+            }
+            check.first_difference.get_or_insert(difference);
+        }
         if let Some(what) = play.clock_difference() {
             let difference = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "clocks": what});
             if check.first_difference.is_none() {
@@ -517,6 +526,12 @@ fn replay(args: &Args) -> Result<Value> {
     Ok(summary)
 }
 
+/// How the replay of the run's place `segment` fetches assets ([`fetch_log`]).
+fn fetches_of(profile: &Profile, segment: &Segment) -> Option<fetch_log::Plan> {
+    let live = segment.options["liveFetches"].as_bool().unwrap_or(false);
+    fetch_log::replay_plan(live, profile.inputs.iter().filter(|input| input.seg == segment.seg).map(|input| &input.frame.fetches))
+}
+
 /// A logged frame played as the window played it: the clocks its scripts read given back (`feed`), its Luau and input given in, the server stepped as it stepped, then
 /// (pipelined) the frame before drawn while this one steps, as [`Play::step_drawing`] does in the window once a place
 /// has a frame, or else stepped and drawn. The window's way matters: it takes the GUI's reply in another way than a
@@ -525,6 +540,7 @@ fn window_frame(play: &mut Play, frame: &crate::play::LoggedFrame, pipelined: bo
     if feed {
         play.give_clocks(&frame.clocks);
     }
+    play.give_fetches(&frame.fetches);
     for (side, source) in &frame.evals {
         play.eval(side, source)?;
     }

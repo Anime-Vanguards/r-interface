@@ -69,17 +69,17 @@ image = { version = "0.25.8", default-features = false, features = ["png", "jpeg
 # 3D world, the recorder) with its patched Luau VM: r-engine at a pinned commit (`package` names its crate as that
 # commit does). Its features follow ours (native: Luau native code, manifest bundles, meshes). Building against a
 # local checkout instead: `node tools/emulator.mjs link` (docs/how-it-works.md "The engine: r-engine").
-r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "30069311ca276a7cd868d67ddf05a82be2703fd2", default-features = false }
+r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "8defed72ccc5e8b5da79fb7ebbaf81ecc1598174", default-features = false }
 # The emulator's profile viewer (`r-interface profile view|render`, the native build): its crate in the same
 # repository, at the same commit (tools/emulator.mjs pins and links both)
-r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "30069311ca276a7cd868d67ddf05a82be2703fd2", optional = true }
+r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "8defed72ccc5e8b5da79fb7ebbaf81ecc1598174", optional = true }
 # `r-interface play`'s world (src/play/): r-object's renderer and its live scene, drawing on the window's device
 # (both on wgpu 27), at a commit of its private repository that the public one holds; none of its default features (the
 # team's x264 and collision view)
-r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "9f9c3831a351932bf6abfc50edac23e3d5bcb9ad", default-features = false, optional = true }
+r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "fa266613c8e5d06c1843f80059db35e1d9dc344e", default-features = false, optional = true }
 # The pace of the downloads from Roblox, one for the process and the same as r-object's
 # (RateLimit::shared): always at r-object's rev
-r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "9f9c3831a351932bf6abfc50edac23e3d5bcb9ad", optional = true }
+r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "fa266613c8e5d06c1843f80059db35e1d9dc344e", optional = true }
 # `r-interface play`'s gamepads (src/play/window.rs): buttons and sticks on Windows, macOS and Linux (MIT OR Apache-2.0)
 gilrs = { version = "0.11.0", optional = true }
 rbx_binary = "2.0.1"
@@ -144,8 +144,8 @@ flate2 = "1.1.10"
 # (vendor/mlua-sys), at the same commit as the dependency above (only the workspace root's [patch] applies;
 # tools/emulator.mjs pin moves them all)
 [patch.crates-io]
-luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "30069311ca276a7cd868d67ddf05a82be2703fd2" }
-mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "30069311ca276a7cd868d67ddf05a82be2703fd2" }
+luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "8defed72ccc5e8b5da79fb7ebbaf81ecc1598174" }
+mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "8defed72ccc5e8b5da79fb7ebbaf81ecc1598174" }
 
 # `--release` is the everyday build (the app, agents, tests): full optimisation, incremental, many codegen
 # units, so an edit rebuilds in seconds. `lto = false` keeps cargo's ThinLTO across each crate's own codegen

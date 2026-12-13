@@ -316,7 +316,14 @@ fn run_standby(_options: Options, _original_argv: Vec<String>, _fast_exit: bool)
 }
 
 #[cfg(windows)]
-fn run_standby(options: Options, original_argv: Vec<String>, fast_exit: bool) -> Result<()> {
+/// Boots `options`' place parked for a window to wake: it downloads as a window's does, beside its frames from the wake on
+/// (r-engine readies that before the place's scripts start, so here and not at the wake)
+fn park(options: &mut Options) -> Result<super::ParkedPlay> {
+    options.fetches = super::fetch_log::window_plan();
+    super::Play::open_standby(options)
+}
+
+fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool) -> Result<()> {
     let app_dir = resolve_app_dir(&options);
     let min_free = min_free_mb();
     let min_commit = min_commit_free_mb();
@@ -347,7 +354,7 @@ fn run_standby(options: Options, original_argv: Vec<String>, fast_exit: bool) ->
     // Drop CPU + I/O priority while warming in the background so the owner never feels it.
     let bg_io = win::enter_background_warmup();
     let t_warm = Instant::now();
-    let mut parked = super::Play::open_standby(&options)?;
+    let mut parked = park(&mut options)?;
     if bg_io {
         win::leave_background_io();
     }
@@ -1769,5 +1776,48 @@ end)
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(started, [true, false, false], "[window, switch on] [headless, switch on] [window, switch off]: only a window with the switch on downloads ahead");
+    }
+
+    #[test]
+    fn a_window_woken_from_standby_downloads_beside_its_frames() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::test_dirs::unique("standby-wake-fetches");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("default.project.json"),
+            r#"{"name":"StandbyFetches","tree":{"$className":"DataModel","Workspace":{"$className":"Workspace","Floor":{"$className":"Part","Size":[16,1,16],"Position":[0,-2,0],"Anchored":true}}}}"#,
+        )
+        .unwrap();
+        // (not --offline: an offline place downloads nothing, so it never readies live fetches)
+        let argv = [dir.to_string_lossy().into_owned(), "--viewport".into(), "64x64".into(), "--boot-frames".into(), "2".into()];
+        let previous = [std::env::var_os("R_INTERFACE_PLAY_LIVE_FETCHES"), std::env::var_os("R_INTERFACE_PLAY_AHEAD")];
+        // SAFETY: serialized via ENV_LOCK; restored below.
+        unsafe { std::env::set_var("R_INTERFACE_PLAY_AHEAD", "1") };
+        let woken = |switch: Option<&str>| {
+            // SAFETY: serialized via ENV_LOCK; restored below.
+            match switch {
+                Some(value) => unsafe { std::env::set_var("R_INTERFACE_PLAY_LIVE_FETCHES", value) },
+                None => unsafe { std::env::remove_var("R_INTERFACE_PLAY_LIVE_FETCHES") },
+            }
+            let mut opts = Options::parse(&argv).expect("parse options");
+            // (as run_from_standby wakes it: the window's own asks, then the wake)
+            let mut parked = park(&mut opts).expect("standby open");
+            super::super::window::for_window(&mut parked.options);
+            let play = parked.wake_headless().expect("standby wake");
+            let engines = [Some(play.host.engine.clone()), play.host.engine.peer_server().map(|(_, engine)| engine)];
+            (engines.into_iter().flatten().map(|engine| crate::engine::fetches::live(&engine)).collect::<Vec<_>>(), play._ahead.is_some())
+        };
+        let live = [woken(None), woken(Some("0"))];
+        // SAFETY: serialized via ENV_LOCK.
+        for (name, value) in ["R_INTERFACE_PLAY_LIVE_FETCHES", "R_INTERFACE_PLAY_AHEAD"].into_iter().zip(previous) {
+            match value {
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                None => unsafe { std::env::remove_var(name) },
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!live[0].0.is_empty() && live[0].0.iter().all(|&on| on), "a woken window's engines download beside its frames: {live:?}");
+        assert!(live[1].0.iter().all(|&on| !on), "R_INTERFACE_PLAY_LIVE_FETCHES=0: they download at the call: {live:?}");
+        assert!(live[0].1 && live[1].1, "either way the woken window downloads ahead what earlier windows drew (play/ahead.rs): {live:?}");
     }
 }

@@ -1038,7 +1038,7 @@ mod tests {
 
     #[test]
     fn an_input_line_is_a_logged_frame_with_its_place() {
-        let input = Input { seg: 2, frame: LoggedFrame { dt: 0.25, display: true, server: Some(0.0), events: vec![json!({"type": "key"})], evals: Vec::new(), drawn: true, clocks: [vec![4_607_182_418_800_017_408], vec![]] } };
+        let input = Input { seg: 2, frame: LoggedFrame { dt: 0.25, display: true, server: Some(0.0), events: vec![json!({"type": "key"})], evals: Vec::new(), drawn: true, fetches: Default::default(), clocks: [vec![4_607_182_418_800_017_408], vec![]] } };
         let text = serde_json::to_string(&input).unwrap();
         assert_eq!(text, r#"{"seg":2,"dt":0.25,"display":true,"server":0.0,"events":[{"type":"key"}],"drawn":true,"clocks":[[4607182418800017408],[]]}"#);
         assert_eq!(serde_json::from_str::<Input>(&text).unwrap(), input);

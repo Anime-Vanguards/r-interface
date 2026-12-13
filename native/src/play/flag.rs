@@ -138,6 +138,7 @@ pub(super) fn options_json(options: &Options) -> Value {
         "requests": options.requests,
         "placeSnapshots": options.place_snapshots,
         "arrived": options.arrived,
+        "liveFetches": options.fetches.is_some(),
         "cwd": std::env::current_dir().ok().map(|dir| dir.to_string_lossy().into_owned()),
     })
 }
@@ -275,6 +276,7 @@ pub fn play_log(play: &mut Play, log: &[LoggedFrame], mut progress: impl FnMut(u
 
 /// One logged frame played as it was ([`play_log`]).
 pub fn play_frame(play: &mut Play, frame: &LoggedFrame) -> Result<()> {
+    play.give_fetches(&frame.fetches);
     for (side, source) in &frame.evals {
         play.eval(side, source)?;
     }
@@ -312,6 +314,8 @@ pub fn replay(options: &Options) -> Result<()> {
     if moment > log.len() {
         bail!("the bundle's moment is frame {moment} and its input log has {} frames", log.len());
     }
+    let live = bundle["options"]["liveFetches"].as_bool().unwrap_or(false);
+    replay_options.fetches = super::fetch_log::replay_plan(live, log[..moment].iter().map(|frame| &frame.fetches));
     let mut play = Play::open_parallel(&replay_options)?;
     let started = std::time::Instant::now();
     play_log(&mut play, &log[..moment], |done| {
@@ -410,7 +414,7 @@ mod tests {
 
     #[test]
     fn a_logged_frame_keeps_its_input_and_leaves_out_what_it_lacks() {
-        let frame = LoggedFrame { dt: 0.016, display: true, server: None, events: vec![json!({"type": "key", "key": "W", "down": true})], evals: Vec::new(), drawn: false, clocks: Default::default() };
+        let frame = LoggedFrame { dt: 0.016, display: true, server: None, events: vec![json!({"type": "key", "key": "W", "down": true})], evals: Vec::new(), drawn: false, clocks: Default::default(), fetches: Default::default() };
         let text = serde_json::to_string(&frame).unwrap();
         assert!(!text.contains("evals") && !text.contains("drawn") && !text.contains("server"), "{text}");
         assert_eq!(serde_json::from_str::<LoggedFrame>(&text).unwrap(), frame);
