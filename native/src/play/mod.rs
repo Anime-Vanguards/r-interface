@@ -32,6 +32,8 @@ pub mod keys;
 pub mod left_out;
 pub mod overlay;
 pub mod profile;
+pub mod standby;
+pub mod standby_key;
 pub mod stdio;
 pub mod teleport;
 pub mod window;
@@ -120,6 +122,12 @@ pub struct Options {
     /// A headless profile replay visits frames in order and never exports a recording.
     /// Interactive play and recording exports need their history for later reads.
     pub forward_only: bool,
+    /// `--no-standby`: disables standby wake lookup and post-close standby replenishment
+    pub no_standby: bool,
+    /// `--standby-app <dir>`: app folder identity for `r-interface play-standby` pipe/mutex naming
+    pub standby_app: Option<PathBuf>,
+    /// `--standby-boot-key <hex>`: explicit `boot_key` override for `r-interface play-standby`
+    pub standby_boot_key: Option<String>,
 }
 
 /// The engine options a play run takes unless its command line gives them.
@@ -178,6 +186,9 @@ impl Options {
                 "--play-profile" => options.play_profile = true,
                 "--play-profile-dir" => options.play_profile_dir = Some(PathBuf::from(value("--play-profile-dir")?)),
                 "--play-profile-pc-status" => options.play_profile_pc_status = Some(PathBuf::from(value("--play-profile-pc-status")?)),
+                "--no-standby" => options.no_standby = true,
+                "--standby-app" => options.standby_app = Some(PathBuf::from(value("--standby-app")?)),
+                "--standby-boot-key" => options.standby_boot_key = Some(value("--standby-boot-key")?),
                 "--snapshot" => {
                     let file = value("--snapshot")?;
                     match teleport::place_snapshot(&file) {
@@ -239,7 +250,7 @@ pub(crate) fn validate_arguments(argv: &[String]) -> Result<(), String> {
 
 /// Whether an engine option takes a value (so a word after it is the value, not the place).
 fn takes_value(option: &str) -> bool {
-    !matches!(option, "--offline" | "--verbose" | "--no-snapshots" | "--headless" | "--session" | "--warm-assets" | "--play-profile") && option.starts_with("--") && !option.contains('=')
+    !matches!(option, "--offline" | "--verbose" | "--no-snapshots" | "--headless" | "--session" | "--warm-assets" | "--play-profile" | "--no-standby") && option.starts_with("--") && !option.contains('=')
 }
 
 /// Where a frame's time went, in milliseconds (the speed report's and the stats overlay's split). The five parts (`r-engine`,
@@ -456,6 +467,32 @@ pub struct Play {
     prefetched: Vec<String>,
     /// Downloads what the game's models draw while nothing on screen waits for a download
     _ahead: Option<ahead::Ahead>,
+    /// Cached scene time before `pending_wake_draw` returns `world` from its background thread
+    cached_time: f64,
+    /// In-flight Frame-`N_boot` world & GUI draws started during standby wake before `PlayApp::new`
+    pending_wake_draw: Option<PendingWakeDraw>,
+}
+
+struct WakeWorldOut {
+    world: WorldDraw,
+    pre_drawn: Option<(Result<()>, f64, f64)>,
+}
+
+struct WakeGuiOut {
+    gui: GuiDraw,
+    gui_renderer_ms: f64,
+    pre_drawn: Option<(Result<crate::render::gpu::RenderedFrame>, f64)>,
+}
+
+struct PendingWakeDraw {
+    world_rx: std::sync::mpsc::Receiver<std::thread::Result<Result<WakeWorldOut>>>,
+    gui_rx: std::sync::mpsc::Receiver<std::thread::Result<Result<WakeGuiOut>>>,
+    wake_started: Instant,
+}
+
+/// Overlaps Frame-`N_boot` world & GUI rendering with window creation on standby wake (`R_INTERFACE_STANDBY_PREDRAW=0` disables).
+fn standby_predraw_enabled() -> bool {
+    std::env::var("R_INTERFACE_STANDBY_PREDRAW").as_deref() != Ok("0")
 }
 
 /// The next run decodes cached bundles in the background. Save the list once,
@@ -476,6 +513,7 @@ fn remember_bundles(engine: &Engine) {
 
 impl Drop for Play {
     fn drop(&mut self) {
+        self.finish_pending_wake_draw();
         if remember_after_play() && !std::thread::panicking() {
             remember_bundles(&self.host.engine);
         }
@@ -1359,6 +1397,15 @@ pub fn log_launch_to_main() {
     }
     let Ok(raw) = std::env::var("R_INTERFACE_LAUNCH_QPC") else { return };
     let Ok(launch_qpc) = raw.trim().parse::<i64>() else { return };
+    log_launch_to_main_qpc(launch_qpc);
+}
+
+/// Logs elapsed ms from a launcher QPC tick `launch_qpc` to now when `R_INTERFACE_BOOT_TIMINGS=1`.
+#[cfg(windows)]
+pub(crate) fn log_launch_to_main_qpc(launch_qpc: i64) {
+    if !boot_timings_enabled() || launch_qpc <= 0 {
+        return;
+    }
     unsafe extern "system" {
         fn QueryPerformanceCounter(counter: *mut i64) -> i32;
         fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
@@ -1376,6 +1423,10 @@ pub fn log_launch_to_main() {
 
 #[cfg(not(windows))]
 pub fn log_launch_to_main() {}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub(crate) fn log_launch_to_main_qpc(_launch_qpc: i64) {}
 
 /// Configures `r-object`'s state directory beside `repo`'s cache before `Gpu::new()` so Vulkan's
 /// `gpu.json` and `pipelines/` lookup see the right directory from the start.
@@ -1406,6 +1457,345 @@ struct WarmWorld {
     kept: r_object::render::ClipKept,
     warmup_kept: Option<r_object::render::ClipKept>,
     warm_gpu_ms: f64,
+}
+
+/// Zero-VRAM pre-booted place held by `r-interface play-standby` until woken.
+///
+/// Holds the booted loopback `Host` paused at `N_boot`, pure-CPU `Live`, `GpuAdapter` (no
+/// `wgpu::Device`, <= 4 MiB VRAM), pre-read Vulkan `PipelineCache` bytes, and `CpuPrewarm`.
+pub struct ParkedPlay {
+    host: engine::cli::Host,
+    recorder: engine::record::Recorder,
+    frames: u32,
+    live: r_object::scene::live::Live,
+    adapter: r_object::render::gpu::GpuAdapter,
+    pipeline_cache_bytes: Option<Vec<u8>>,
+    cpu_prewarm: Option<r_object::render::CpuPrewarm>,
+    r_object_assets: r_object::r_object_assets::Assets,
+    assets: AssetStore,
+    preparer: DrawPreparer,
+    scene: SceneStore,
+    presentation: ScrollPresentation,
+    repo: PathBuf,
+    image_history: PathBuf,
+    wanted: ahead::Wanted,
+    drawn_log: PathBuf,
+    viewport: [f64; 2],
+    scale: f64,
+    quality: Option<u32>,
+    log: Vec<LoggedFrame>,
+    boot_frames: usize,
+    halted: Option<String>,
+    overruns: (u32, usize),
+    teleports: Rc<teleport::Teleports>,
+    profile: Option<crate::luau_profile::ProfileGuard>,
+    _frozen: FrozenBatchGuard,
+    _boot_pack: Option<engine::boot_pack::ActiveGuard>,
+    open_clocks: clock_tape::Sides,
+    prefetched: Vec<String>,
+    pub(crate) options: Options,
+    world_thread: Worker,
+    gui_thread: Worker,
+    delta_scratch: r_object::scene::typed_delta::TypedDeltaFrame,
+}
+
+/// Handle to the in-flight GPU + `r_object::Renderer` + `GpuRenderer` creation (and optional
+/// Frame-`N_boot` pre-draw) spawned during standby wake.
+struct PendingStandbyWake {
+    gpu_rx: std::sync::mpsc::Receiver<Result<Arc<r_object::render::gpu::Gpu>>>,
+    world_rx: std::sync::mpsc::Receiver<std::thread::Result<Result<WakeWorldOut>>>,
+    gui_rx: std::sync::mpsc::Receiver<std::thread::Result<Result<WakeGuiOut>>>,
+    predraw: bool,
+    rest: ParkedPlayRest,
+    started: Instant,
+}
+
+struct ParkedPlayRest {
+    host: engine::cli::Host,
+    recorder: engine::record::Recorder,
+    frames: u32,
+    scene: SceneStore,
+    presentation: ScrollPresentation,
+    image_history: PathBuf,
+    wanted: ahead::Wanted,
+    drawn_log: PathBuf,
+    viewport: [f64; 2],
+    scale: f64,
+    quality: Option<u32>,
+    log: Vec<LoggedFrame>,
+    boot_frames: usize,
+    halted: Option<String>,
+    overruns: (u32, usize),
+    teleports: Rc<teleport::Teleports>,
+    profile: Option<crate::luau_profile::ProfileGuard>,
+    _frozen: FrozenBatchGuard,
+    _boot_pack: Option<engine::boot_pack::ActiveGuard>,
+    open_clocks: clock_tape::Sides,
+    prefetched: Vec<String>,
+    options: Options,
+    world_thread: Worker,
+    gui_thread: Worker,
+    delta_scratch: r_object::scene::typed_delta::TypedDeltaFrame,
+    cached_time: f64,
+}
+
+impl ParkedPlay {
+    /// Pixel dimensions of the parked viewport (`[width * scale, height * scale]`).
+    pub fn pixels(&self) -> [u32; 2] {
+        [(self.viewport[0] * self.scale).round() as u32, (self.viewport[1] * self.scale).round() as u32]
+    }
+
+    /// Starts GPU device + `Renderer::new_with_prewarm` creation on `world_thread` and
+    /// `GpuRenderer::new_with_cache` on `gui_thread` in parallel with window creation. When
+    /// `predraw_assets` is `Some` (interactive window wake), both threads also pre-render Frame
+    /// `N_boot` immediately while `Screen::new`, `PlayApp::new`, and Frame `N_boot + 1` run on
+    /// the main thread.
+    fn start_wake(self, predraw_assets: Option<DrawAssets>) -> PendingStandbyWake {
+        let started = Instant::now();
+        let px = self.pixels();
+        let do_predraw = predraw_assets.filter(|_| standby_predraw_enabled());
+        let Self {
+            host,
+            recorder,
+            frames,
+            live,
+            adapter,
+            pipeline_cache_bytes,
+            cpu_prewarm,
+            r_object_assets,
+            mut assets,
+            preparer,
+            scene,
+            mut presentation,
+            repo,
+            image_history,
+            wanted,
+            drawn_log,
+            viewport,
+            scale,
+            quality,
+            log,
+            boot_frames,
+            halted,
+            overruns,
+            teleports,
+            profile,
+            _frozen,
+            _boot_pack,
+            open_clocks,
+            prefetched,
+            options,
+            world_thread,
+            gui_thread,
+            delta_scratch,
+        } = self;
+        let cached_time = f64::from(live.time());
+        let predraw_view = do_predraw.map(|_| world_view(px, live.camera(), true, quality, scale));
+        let predraw_presented = do_predraw.map(|_| present_gui(&mut assets, &scene, &mut presentation, false, false));
+        let (gpu_tx, gpu_rx) = std::sync::mpsc::sync_channel(1);
+        let (gpu_gui_tx, gpu_gui_rx) = std::sync::mpsc::sync_channel::<Result<Arc<r_object::render::gpu::Gpu>>>(1);
+        let world_rx = world_thread.run(move || -> Result<WakeWorldOut> {
+            let t_gpu = Instant::now();
+            let gpu = match r_object::render::gpu::Gpu::on_adapter_with_cache(&adapter, pipeline_cache_bytes.as_deref()) {
+                Ok(gpu) => Arc::new(gpu),
+                Err(err) => {
+                    let msg = format!("{err:#}");
+                    let _ = gpu_tx.send(Err(anyhow!("{msg}")));
+                    let _ = gpu_gui_tx.send(Err(anyhow!("{msg}")));
+                    return Err(err);
+                }
+            };
+            let gpu_ms = ms(t_gpu);
+            let _ = gpu_tx.send(Ok(gpu.clone()));
+            let _ = gpu_gui_tx.send(Ok(gpu.clone()));
+            let t_ren = Instant::now();
+            guis::install(&repo, gpu.clone());
+            let renderer = r_object::render::Renderer::new_with_prewarm(gpu.clone(), r_object_assets, cpu_prewarm)?;
+            let ren_ms = ms(t_ren);
+            let t_pw = Instant::now();
+            renderer.prewarm_live_pipelines(4);
+            let pw_ms = ms(t_pw);
+            if boot_timings_enabled() {
+                eprintln!(
+                    "[boot] {{\"phase\":\"standby_wake_world\",\"gpu_ms\":{gpu_ms:.2},\"renderer_ms\":{ren_ms:.2},\"prewarm_pipelines_ms\":{pw_ms:.2}}}"
+                );
+            }
+            let mut world = WorldDraw { live, renderer, kept: r_object::render::ClipKept::live(), texture: None, left: Vec::new() };
+            let pre_drawn = match (do_predraw, predraw_view) {
+                (Some(draw_assets), Some(view)) => Some(world.draw(view, draw_assets)),
+                _ => None,
+            };
+            Ok(WakeWorldOut { world, pre_drawn })
+        });
+        let gui_rx = gui_thread.run(move || -> Result<WakeGuiOut> {
+            let gpu = gpu_gui_rx.recv().context("standby GUI GPU channel closed")??;
+            let t_gui = Instant::now();
+            let renderer = GpuRenderer::new_with_cache(Arc::new(gpu.device.clone()), Arc::new(gpu.queue.clone()), gpu.pipeline_cache.as_ref())?;
+            if gpu.pipeline_cache.is_some() {
+                gpu.note_pipeline_made();
+            }
+            let gui_renderer_ms = ms(t_gui);
+            let mut gui = GuiDraw { assets, preparer, renderer, last: None, text_error: None };
+            let pre_drawn = predraw_presented.map(|presented| {
+                let t_draw = Instant::now();
+                let _scope = crate::microprofile::scope("r-interface GUI");
+                let frame = gui.draw(&presented);
+                (frame, ms(t_draw))
+            });
+            Ok(WakeGuiOut { gui, gui_renderer_ms, pre_drawn })
+        });
+        PendingStandbyWake {
+            gpu_rx,
+            world_rx,
+            gui_rx,
+            predraw: do_predraw.is_some(),
+            rest: ParkedPlayRest {
+                host,
+                recorder,
+                frames,
+                scene,
+                presentation,
+                image_history,
+                wanted,
+                drawn_log,
+                viewport,
+                scale,
+                quality,
+                log,
+                boot_frames,
+                halted,
+                overruns,
+                teleports,
+                profile,
+                _frozen,
+                _boot_pack,
+                open_clocks,
+                prefetched,
+                options,
+                world_thread,
+                gui_thread,
+                delta_scratch,
+                cached_time,
+            },
+            started,
+        }
+    }
+
+    /// Wakes a parked standby directly into a headless [`Play`] (used by tests and `--headless` wake).
+    pub fn wake_headless(self) -> Result<Play> {
+        let pending = self.start_wake(None);
+        let gpu = pending.gpu_rx.recv().context("standby GPU wake channel closed")??;
+        pending.rest.finish(gpu, pending.world_rx, pending.gui_rx, false, pending.started)
+    }
+}
+
+impl PendingStandbyWake {
+    /// Splits out the GPU receiver so `direct::run_deferred_gpu` can overlap window creation with `Gpu::on_adapter_with_cache`.
+    fn split(self) -> (std::sync::mpsc::Receiver<Result<Arc<r_object::render::gpu::Gpu>>>, PendingStandbyTail) {
+        (
+            self.gpu_rx,
+            PendingStandbyTail {
+                world_rx: self.world_rx,
+                gui_rx: self.gui_rx,
+                predraw: self.predraw,
+                rest: self.rest,
+                started: self.started,
+            },
+        )
+    }
+}
+
+struct PendingStandbyTail {
+    world_rx: std::sync::mpsc::Receiver<std::thread::Result<Result<WakeWorldOut>>>,
+    gui_rx: std::sync::mpsc::Receiver<std::thread::Result<Result<WakeGuiOut>>>,
+    predraw: bool,
+    rest: ParkedPlayRest,
+    started: Instant,
+}
+
+impl PendingStandbyTail {
+    fn finish(self, gpu: Arc<r_object::render::gpu::Gpu>) -> Result<Play> {
+        self.rest.finish(gpu, self.world_rx, self.gui_rx, self.predraw, self.started)
+    }
+}
+
+impl ParkedPlayRest {
+    fn finish(
+        self,
+        gpu: Arc<r_object::render::gpu::Gpu>,
+        world_rx: std::sync::mpsc::Receiver<std::thread::Result<Result<WakeWorldOut>>>,
+        gui_rx: std::sync::mpsc::Receiver<std::thread::Result<Result<WakeGuiOut>>>,
+        predraw: bool,
+        started: Instant,
+    ) -> Result<Play> {
+        let (world, gui, pending_wake_draw, wake_ms) = if predraw {
+            (None, None, Some(PendingWakeDraw { world_rx, gui_rx, wake_started: started }), ms(started))
+        } else {
+            let world_out = joined(&world_rx)?;
+            let gui_out = joined(&gui_rx)?;
+            let wake_ms = ms(started);
+            if boot_timings_enabled() {
+                eprintln!("[boot] {{\"phase\":\"standby_wake\",\"total_ms\":{wake_ms:.2},\"gui_renderer_ms\":{:.2}}}", gui_out.gui_renderer_ms);
+            }
+            (Some(world_out.world), Some(gui_out.gui), None, wake_ms)
+        };
+        Ok(Play {
+            host: self.host,
+            recorder: self.recorder,
+            frames: self.frames,
+            draw_assets: DrawAssets::Complete,
+            image_history: self.image_history,
+            world,
+            gui,
+            world_thread: self.world_thread,
+            gui_thread: self.gui_thread,
+            left_out: left_out::LeftOut::default(),
+            gpu,
+            scene: self.scene,
+            presentation: self.presentation,
+            pending: Vec::new(),
+            viewport: self.viewport,
+            asked_size: None,
+            scale: self.scale,
+            quality: self.quality,
+            times: FrameTimes::default(),
+            detail: FrameDetail::default(),
+            screen_clean: false,
+            gui_kept: false,
+            log: self.log,
+            server_time: None,
+            replayed_server: None,
+            evals: Vec::new(),
+            history: flag::History::default(),
+            options: self.options,
+            reported: 0,
+            recording: None,
+            _profile: self.profile,
+            halted: self.halted,
+            overruns: self.overruns,
+            teleports: self.teleports,
+            carried: Vec::new(),
+            drawn_world_frames: 0,
+            pipeline_save: None,
+            warmup_kept: None,
+            _frozen: self._frozen,
+            _boot_pack: self._boot_pack,
+            delta_scratch: self.delta_scratch,
+            segment: 0,
+            boot_frames: self.boot_frames,
+            open_ms: wake_ms,
+            earlier: Vec::new(),
+            open_clocks: self.open_clocks,
+            clock_difference: None,
+            wanted: self.wanted,
+            drawn_log: self.drawn_log,
+            opened: started,
+            prefetched: self.prefetched,
+            _ahead: None,
+            cached_time: self.cached_time,
+            pending_wake_draw,
+        })
+    }
 }
 
 /// Resolves the project directory for `--boot-pack` activation (`--project <dir>` or the parent of `--rojo <file>`).
@@ -1450,6 +1840,243 @@ impl Play {
     /// the player joins and the client's scripts start; the world's first frame is sampled.
     pub fn open(options: &Options, gpu: Arc<r_object::render::gpu::Gpu>) -> Result<Play> {
         Self::open_inner(options, GpuBoot::Existing(gpu))
+    }
+
+    /// Boots `options`' place through `fast_boot` without creating a `wgpu::Device` (0 VRAM),
+    /// pre-warming CPU meshes, packs, `.tex` page-cache handles, `LightGrid`, environment maps,
+    /// and pre-reading the driver `PipelineCache` bytes for sub-250 ms wake (`play::standby`).
+    pub fn open_standby(options: &Options) -> Result<ParkedPlay> {
+        let boot_t = boot_timings_enabled();
+        let log_mem = |stage: &str| {
+            if boot_t && let Some((priv_b, ws_b)) = crate::memtrace::process_bytes() {
+                eprintln!(
+                    "[boot] {{\"phase\":\"standby_mem\",\"stage\":\"{stage}\",\"private_mb\":{:.2},\"ws_mb\":{:.2}}}",
+                    priv_b as f64 / (1024.0 * 1024.0),
+                    ws_b as f64 / (1024.0 * 1024.0)
+                );
+            }
+        };
+        let t_open = Instant::now();
+        log_mem("start");
+        let _frozen = FrozenBatchGuard::acquire();
+        let boot_pack_guard = activate_boot_pack(options, boot_t);
+        log_mem("boot_pack");
+        let mut args = engine::cli::parse_command(&engine::cli::with_rojo_project(&options.engine).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
+        args.play = true;
+        args.clock_tape = clock_tape::start(options.clocks.as_ref());
+        let (width, height) = args.engine.viewport.context("a viewport")?;
+        let scale = args.engine.scale.unwrap_or(1.0);
+        let repo = args.repo.as_ref().map(PathBuf::from).unwrap_or_else(engine::default_repo);
+        configure_r_object_state_dir(&repo);
+
+        let prefetch_path = prefetch_list_path(&repo, &options.engine);
+        let places = place_files(&options.engine);
+        let drawn_log = prefetch_path.with_extension("drawn");
+        let logs = std::iter::once(drawn_log.clone()).chain(places.iter().map(|place| ahead::shipped(place))).collect();
+        let wanted = ahead::Wanted { logs, places, models: engine::state_dir(&repo).join("model-bundles") };
+        let prefetch_list = if play_prefetch_enabled() && boot_pack_guard.is_none() {
+            options.prefetch.clone().or_else(|| load_prefetch_list(&prefetch_path))
+        } else {
+            None
+        };
+        let prefetch = if play_prefetch_enabled() && boot_pack_guard.is_none() {
+            prefetch_list.clone().map(|paths| engine::lua::modules::Prefetch::start_in(&repo, paths))
+        } else {
+            None
+        };
+
+        // Discover GPU adapter & read pipeline cache bytes in parallel with engine boot (0 wgpu::Device, 0 VRAM!).
+        let offline_bg = args.offline;
+        let adapter_handle = std::thread::Builder::new().name("r-interface-standby-adapter".into()).spawn(move || -> Result<(r_object::render::gpu::GpuAdapter, Option<Vec<u8>>, r_object::r_object_assets::Assets)> {
+            let adapter = r_object::render::gpu::GpuAdapter::find()?;
+            let cache_bytes = r_object::render::gpu::Gpu::read_pipeline_cache(&adapter);
+            let r_object_assets = r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), offline_bg));
+            Ok((adapter, cache_bytes, r_object_assets))
+        })?;
+
+        let profile = crate::luau_profile::begin();
+        let teleports = teleport::Teleports::new(options);
+        let install: &engine::cli::ServerSetup = &|lua, server| teleports.install(lua, server);
+        let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install), prefetch).map_err(anyhow::Error::msg)?;
+        log_mem("host_start");
+        crate::luau_profile::install(&host.lua);
+        let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
+        log_mem("host_mount");
+        let mut assets = AssetStore::new(repo.clone(), args.offline);
+        if let Some(level) = options.quality {
+            assets.set_viewport_quality(level);
+        }
+        let mut scene = SceneStore::default();
+        scene.apply(&ready).map_err(anyhow::Error::msg)?;
+        if let Some(diagnostics) = ready.get("diagnostics") {
+            assets.request_fonts(diagnostics);
+        }
+        assets.begin_scene(&scene);
+        log_mem("scene_assets");
+        let mut presentation = ScrollPresentation::default();
+        presentation.update(&scene, None);
+        let recorder = engine::record::Recorder::install(&host.engine, options.fps);
+        recorder.stream_with(engine::record::StreamOptions { skip_screen_gui: typed_delta_active() });
+        if options.forward_only {
+            recorder.keep_no_history();
+        }
+        recorder.sample(&host.engine, 0);
+        let mut frames: u32 = 1;
+        let mut log: Vec<LoggedFrame> = Vec::new();
+        let mut halted: Option<String> = None;
+        let mut overruns: (u32, usize) = (0, 0);
+
+        let wants_fast_boot = fast_boot_enabled() && options.replay.is_none() && (options.boot_frames > 0 || options.boot_ready.is_some());
+        if wants_fast_boot {
+            let dt = 1.0 / options.fps;
+            let max_frames = options.boot_max_frames.max(options.boot_frames);
+            let pred = options.boot_ready.as_deref().map(|path| compile_boot_ready(&host.engine, path)).transpose()?;
+            let mut fast_boot_frames: u64 = 0;
+            for step_idx in 1..=max_frames {
+                let pres = presentation.snapshot();
+                host.step_no_export(dt, None, None, &[], Some(&pres)).map_err(anyhow::Error::msg)?;
+                log.push(LoggedFrame { dt, display: false, server: None, events: Vec::new(), evals: Vec::new(), drawn: false, clocks: Default::default() });
+                recorder.sample(&host.engine, frames);
+                frames += 1;
+                fast_boot_frames = step_idx;
+                watch_runaway_state(&host.engine, &mut overruns, &mut halted);
+                if halted.is_some() || teleports.ready().is_some() {
+                    break;
+                }
+                if step_idx >= options.boot_frames {
+                    match &pred {
+                        None => break,
+                        Some(func) => {
+                            if eval_boot_ready(func)? {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if fast_boot_frames > 0 {
+                let mut reply = host.capture_gui(1).map_err(anyhow::Error::msg)?;
+                if reply.get("type").and_then(Value::as_str) == Some("error") {
+                    bail!("{}", reply["message"].as_str().unwrap_or("fast boot capture failed"));
+                }
+                scene.apply_owned(&mut reply).map_err(anyhow::Error::msg)?;
+                presentation.update(&scene, reply.get("presentation"));
+                assets.request_missing(&scene);
+                // Settle Frame-N_boot GUI assets while parked so Frame 0 on wake has 0 disk I/O.
+                let settle_deadline = Instant::now() + Duration::from_secs(3);
+                assets.poll();
+                while assets.pending_count() > 0 && Instant::now() < settle_deadline {
+                    assets.poll();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+
+        let boot_frames = log.len();
+        if boot_t {
+            let client_luau_mb = host.lua.used_memory() as f64 / (1024.0 * 1024.0);
+            let server_luau_mb = host.engine.peer_server().map_or(0.0, |(lua, _)| lua.used_memory() as f64 / (1024.0 * 1024.0));
+            eprintln!("[boot] {{\"phase\":\"standby_fast_boot\",\"frames\":{boot_frames},\"ms\":{:.2},\"client_luau_mb\":{client_luau_mb:.2},\"server_luau_mb\":{server_luau_mb:.2}}}", ms(t_open));
+        }
+        log_mem("fast_boot");
+        let mut live = r_object::scene::live::Live::new().without_screen();
+        live.set_aspect((width / height) as f32);
+        let mut delta_scratch = r_object::scene::typed_delta::TypedDeltaFrame::default();
+        if let Some(taken) = take_recorder_sample(&recorder) {
+            taken.push(&mut live, &mut delta_scratch)?;
+        }
+        log_mem("live_push");
+
+        let (adapter, pipeline_cache_bytes, r_object_assets) = match adapter_handle.join() {
+            Ok(res) => res?,
+            Err(panic) => std::panic::resume_unwind(panic),
+        };
+
+        // Pre-warm CPU meshes, packs, `.tex` handles, LightGrid, and sky/environment with ZERO VRAM!
+        let px_w = (width * scale).round() as u32;
+        let px_h = (height * scale).round() as u32;
+        let camera = live.camera();
+        let cpu_prewarm = if let Ok(warm_scene) = live.frame() {
+            log_mem("live_frame");
+            let view = world_view([px_w, px_h], camera, true, options.quality, scale);
+            let prewarm = r_object::render::CpuPrewarm::build(warm_scene, &[view], &r_object_assets, adapter.supports_bc());
+            let released_assets = r_object_assets.release_memory();
+            if boot_t {
+                let st = prewarm.stats();
+                eprintln!(
+                    "[boot] {{\"phase\":\"standby_cpu_prewarm\",\"ms\":{:.2},\"meshes\":{},\"packs\":{},\"textures\":{},\"light_grid\":{},\"env\":{},\"pipeline_cache_bytes\":{},\"released_asset_mb\":{:.2}}}",
+                    st.build_ms,
+                    st.meshes,
+                    st.packs,
+                    st.textures,
+                    st.has_light_grid,
+                    st.has_environment,
+                    pipeline_cache_bytes.as_ref().map_or(0, Vec::len),
+                    released_assets as f64 / (1024.0 * 1024.0),
+                );
+            }
+            Some(prewarm)
+        } else {
+            None
+        };
+
+        // Pre-warm GUI text glyphs for Frame N_boot into `AssetStore` using a throwaway preparer
+        // so `ParkedPlay`'s live `DrawPreparer` stays in sync with the fresh `GpuRenderer` on wake.
+        log_mem("cpu_prewarm");
+        {
+            let mut warmup_preparer = DrawPreparer::new().skipping_failed_text(text_skip_enabled());
+            let presented = scene.clone();
+            let _ = warmup_preparer.prepare(&presented, &assets);
+            assets.wait_for_glyphs(Duration::from_millis(500));
+        }
+        log_mem("warmup_preparer");
+        let preparer = DrawPreparer::new().skipping_failed_text(text_skip_enabled());
+
+        // Capture opening clocks from both client & server engines (exact match to Play::open_inner).
+        let open_clocks = clock_tape::take_from_engine(&host.engine);
+
+        if boot_t {
+            eprintln!("[boot] {{\"phase\":\"standby_open\",\"total_ms\":{:.2},\"boot_frames\":{boot_frames}}}", ms(t_open));
+        }
+
+        let world_thread = Worker::new("r-object world")?;
+        let gui_thread = Worker::new("r-interface GUI")?;
+
+        Ok(ParkedPlay {
+            host,
+            recorder,
+            frames,
+            live,
+            adapter,
+            pipeline_cache_bytes,
+            cpu_prewarm,
+            r_object_assets,
+            assets,
+            preparer,
+            scene,
+            presentation,
+            repo,
+            image_history: prefetch_path.with_extension("images"),
+            wanted,
+            drawn_log,
+            viewport: [width, height],
+            scale,
+            quality: options.quality,
+            log,
+            boot_frames,
+            halted,
+            overruns,
+            teleports,
+            profile,
+            _frozen,
+            _boot_pack: boot_pack_guard,
+            open_clocks,
+            prefetched: prefetch_list.unwrap_or_default(),
+            options: options.clone(),
+            world_thread,
+            gui_thread,
+            delta_scratch,
+        })
     }
 
     fn open_inner(options: &Options, gpu_boot: GpuBoot) -> Result<Play> {
@@ -1833,6 +2460,8 @@ impl Play {
             opened: t_open,
             prefetched: prefetch_list.unwrap_or_default(),
             _ahead: opening_ahead,
+            cached_time: 0.0,
+            pending_wake_draw: None,
         };
         play.boot_frames = play.log.len();
         let t_bridge = Instant::now();
@@ -1926,7 +2555,19 @@ impl Play {
 
     /// The moment of the frame last stepped, seconds after the first.
     pub fn time(&self) -> f64 {
-        f64::from(self.world.as_ref().expect(BACK).live.time())
+        self.world.as_ref().map_or(self.cached_time, |w| f64::from(w.live.time()))
+    }
+
+    /// Joins any in-flight standby Frame-`N_boot` pre-draw so `self.world` and `self.gui` are back.
+    fn finish_pending_wake_draw(&mut self) {
+        if let Some(pending) = self.pending_wake_draw.take() {
+            if let Ok(world_out) = joined(&pending.world_rx) {
+                self.world = Some(world_out.world);
+            }
+            if let Ok(gui_out) = joined(&pending.gui_rx) {
+                self.gui = Some(gui_out.gui);
+            }
+        }
     }
 
     /// Input for the next frame: a live session's event (docs/live-preview.md "Input event shapes").
@@ -2215,6 +2856,7 @@ impl Play {
 
     /// A sample taken ([`Play::take_sample`]) handed to the live scene.
     fn push_sample(&mut self, taken: TakenSample, [sampled, took]: [f64; 2]) -> Result<()> {
+        self.finish_pending_wake_draw();
         let started = Instant::now();
         let world = self.world.as_mut().expect(BACK);
         taken.push(&mut world.live, &mut self.delta_scratch)?;
@@ -2300,6 +2942,54 @@ impl Play {
     /// Draws the frame last stepped ([`Play::draw`]): the world on its thread and the GUI on its, while `beside` runs here
     /// (what it gives back, with r-interface's frame).
     fn draw_beside<T>(&mut self, beside: impl FnOnce(&mut Play) -> T) -> (T, Result<crate::render::gpu::RenderedFrame>) {
+        if let Some(pending) = self.pending_wake_draw.take() {
+            self.mark_drawn();
+            let value = beside(self);
+            let waiting = Instant::now();
+            let world_res = joined(&pending.world_rx);
+            let (drawn, live, draw) = match world_res {
+                Ok(mut world_out) => {
+                    let left = std::mem::take(&mut world_out.world.left);
+                    self.world = Some(world_out.world);
+                    self.note_left(&left);
+                    self.note_world_drawn();
+                    world_out.pre_drawn.unwrap_or((Ok(()), 0.0, 0.0))
+                }
+                Err(err) => (Err(err), 0.0, 0.0),
+            };
+            self.times.r_object = ms(waiting);
+            let waiting = Instant::now();
+            self.gui_kept = false;
+            let (frame, gui_drawn, gui_renderer_ms) = match joined(&pending.gui_rx) {
+                Ok(gui_out) => {
+                    self.gui = Some(gui_out.gui);
+                    let (frame, draw_ms) = gui_out.pre_drawn.unwrap_or((Err(anyhow!("standby GUI pre-draw missing")), 0.0));
+                    (frame, draw_ms, gui_out.gui_renderer_ms)
+                }
+                Err(err) => (Err(err), 0.0, 0.0),
+            };
+            self.times.r_interface = ms(waiting);
+            (self.times.live, self.times.draw, self.times.gui_drawn) = (live, draw, gui_drawn);
+            let wake_ms = ms(pending.wake_started);
+            self.open_ms = wake_ms;
+            if boot_timings_enabled() {
+                eprintln!("[boot] {{\"phase\":\"standby_wake\",\"total_ms\":{wake_ms:.2},\"gui_renderer_ms\":{gui_renderer_ms:.2}}}");
+                eprintln!(
+                    "[boot] {{\"phase\":\"first_frame\",\"r_object_live_ms\":{live:.2},\"r_object_draw_ms\":{draw:.2},\"r_interface_gui_ms\":{gui_drawn:.2},\"r_object_wait_ms\":{:.2},\"r_interface_wait_ms\":{:.2}}}",
+                    self.times.r_object,
+                    self.times.r_interface,
+                );
+            }
+            if let Some(reason) = left_out::frame_failure(drawn.as_ref().err(), frame.as_ref().err())
+                && let Some(line) = self.left_out.note(left_out::Kind::Frame, &reason, None)
+            {
+                eprintln!("{line}");
+            }
+            for line in self.left_out.due(Instant::now()) {
+                eprintln!("{line}");
+            }
+            return (value, drawn.and(frame));
+        }
         let started = Instant::now();
         self.mark_drawn();
         let view = self.view(true);
@@ -2963,7 +3653,11 @@ pub fn cli(argv: &[String]) -> i32 {
         options.session = true;
         stdio::run(&options)
     } else {
-        window::run(options)
+        let res = window::run(options.clone());
+        if res.is_ok() {
+            standby::maybe_replenish(&options, argv);
+        }
+        res
     };
     match result {
         Ok(()) => 0,

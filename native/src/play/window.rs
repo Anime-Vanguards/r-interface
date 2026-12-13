@@ -93,6 +93,57 @@ pub fn run(mut options: Options) -> Result<()> {
     .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 
+/// Wakes a parked zero-VRAM standby directly into the live window, overlapping Win32 window creation
+/// with `Gpu::on_adapter_with_cache` and `Renderer::new_with_prewarm` + `GpuRenderer::new_with_cache`.
+pub(super) fn run_from_standby(parked: super::ParkedPlay, session: Option<mpsc::Receiver<Value>>) -> Result<()> {
+    let options = parked.options.clone();
+    let [width, height] = parked.pixels();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("r-interface play")
+        .with_inner_size([width as f32, height as f32])
+        .with_min_inner_size([320.0, 180.0])
+        .with_fullscreen(options.fullscreen);
+    let own_desktop = super::desktop::OwnDesktop::of_this_thread();
+    if let Some(desktop) = &own_desktop {
+        eprintln!("r-interface play: on desktop {}, not the one on the monitors: the window opens inactive, reads no gamepads and never grabs or moves the cursor", desktop.name);
+    }
+    if std::env::var("R_INTERFACE_NO_ACTIVATE").as_deref() == Ok("1") || own_desktop.is_some() {
+        viewport = viewport.with_active(false);
+    }
+    if std::env::var("R_INTERFACE_PLAY_OFFSCREEN").as_deref() == Ok("1") {
+        viewport = viewport.with_active(false).with_taskbar(false).with_position([-20000.0, 0.0]);
+    }
+    let out = options.out.clone();
+    let flags = stdio::flags_dir(&options, &options.out);
+    let fullscreen = options.fullscreen;
+    let profiles = options.play_profile_dir.clone().unwrap_or_else(|| options.out.join("profiles"));
+    let profile_pc = options.play_profile_pc_status.clone();
+    let profile_at_launch = options.play_profile;
+    let own = own_desktop.is_some();
+    let vsync = options.vsync;
+    let pipelined = std::env::var("R_INTERFACE_PLAY_PIPELINE").as_deref() != Ok("0");
+    let predraw = (session.is_none() && !profile_at_launch && pipelined).then(|| super::DrawAssets::Window.effective());
+    let (gpu_rx, tail) = parked.start_wake(predraw).split();
+    super::direct::run_deferred_gpu(gpu_rx, viewport, vsync, own_desktop, move |gpu| {
+        let mut play = tail.finish(gpu)?;
+        play.draw_assets = super::DrawAssets::Window.effective();
+        if std::env::var("R_INTERFACE_PLAY_FIXED_SERVER").as_deref() != Ok("0") {
+            play.keep_server_rate();
+        }
+        let gamepads = if own { Gamepads::None } else { Gamepads::threaded() };
+        let mut app = PlayApp::new(play, session, out, gamepads, true);
+        app.own_desktop = own;
+        app.flags = flags;
+        app.fullscreen = fullscreen;
+        app.profiles = profiles;
+        app.profile_pc = profile_pc;
+        if profile_at_launch {
+            app.start_profile("launch");
+        }
+        Ok(app)
+    })
+}
+
 /// A frame drawn ([`super::Drawn`]), the world's texture held.
 pub(super) struct FrameTextures {
     pub world: wgpu::Texture,

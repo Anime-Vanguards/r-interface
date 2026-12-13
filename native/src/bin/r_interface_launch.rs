@@ -25,6 +25,9 @@
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+#[path = "../play/standby_key.rs"]
+mod standby_key;
+
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -40,6 +43,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// An `options.txt` line for the launcher itself (never passed to the engine): no swaps
 const NO_AUTO_UPDATE: &str = "--no-auto-update";
+/// Disables standby wake lookup and post-exit standby replenishment (`options.txt` or CLI)
+const NO_STANDBY: &str = "--no-standby";
+/// Max wait (ms) for connecting to a running standby pipe before falling back to cold launch
+const STANDBY_CONNECT_TIMEOUT_MS: u32 = 15;
 /// A command-line flag for the launcher itself: start the version kept in `previous\`
 const PREVIOUS: &str = "--previous";
 /// How long a new version's first start may take to show its window
@@ -48,6 +55,16 @@ const FIRST_WINDOW: Duration = Duration::from_secs(60);
 const NOTE_FOR: Duration = Duration::from_secs(10);
 /// A swap lock older than this was left by a launcher that died
 const LOCK_STALE: Duration = Duration::from_secs(15 * 60);
+
+#[cfg(windows)]
+#[repr(C)]
+struct Overlapped {
+    internal: usize,
+    internal_high: usize,
+    offset: u32,
+    offset_high: u32,
+    event: isize,
+}
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -59,6 +76,18 @@ unsafe extern "system" {
     fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> isize;
     fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
     fn CloseHandle(handle: isize) -> i32;
+    fn GetLastError() -> u32;
+    fn GetCurrentProcess() -> isize;
+    fn DuplicateHandle(src_proc: isize, src: isize, dst_proc: isize, dst: *mut isize, access: u32, inherit: i32, opts: u32) -> i32;
+    fn CreateEventW(attrs: *const std::ffi::c_void, manual_reset: i32, initial_state: i32, name: *const u16) -> isize;
+    fn ResetEvent(handle: isize) -> i32;
+    fn CreateFileW(name: *const u16, access: u32, share: u32, attrs: *const std::ffi::c_void, creation: u32, flags: u32, template: isize) -> isize;
+    fn WaitNamedPipeW(name: *const u16, timeout: u32) -> i32;
+    fn ReadFile(handle: isize, buf: *mut u8, len: u32, read: *mut u32, overlapped: *mut Overlapped) -> i32;
+    fn WriteFile(handle: isize, buf: *const u8, len: u32, written: *mut u32, overlapped: *mut Overlapped) -> i32;
+    fn GetOverlappedResult(handle: isize, overlapped: *const Overlapped, transferred: *mut u32, wait: i32) -> i32;
+    fn WaitForSingleObject(handle: isize, ms: u32) -> u32;
+    fn GetExitCodeProcess(process: isize, exit_code: *mut u32) -> i32;
 }
 
 #[cfg(windows)]
@@ -951,6 +980,7 @@ struct Launch {
     engine_path: PathBuf,
     log_path: PathBuf,
     inherit_stdio: bool,
+    args: Vec<String>,
 }
 
 fn prepare(app_dir: &Path, version_dir: Option<&Path>, extra_cli: &[String], qpc: i64, show_dialog: bool) -> Result<Launch, i32> {
@@ -1021,7 +1051,342 @@ fn prepare(app_dir: &Path, version_dir: Option<&Path>, extra_cli: &[String], qpc
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    Ok(Launch { cfg, command: cmd, engine_path, log_path, inherit_stdio })
+    Ok(Launch { cfg, command: cmd, engine_path, log_path, inherit_stdio, args })
+}
+
+/// JSON string escaping helper (zero-dependency for `r-interface-launch`).
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Extracts `"key":"val"` or `"key":123` from a flat standby JSON reply line.
+fn reply_str_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\":\"");
+    let start = line.find(&needle)? + needle.len();
+    let rest = &line[start..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn reply_u32_field(line: &str, key: &str) -> Option<u32> {
+    let needle = format!("\"{key}\":");
+    let start = line.find(&needle)? + needle.len();
+    let rest = line[start..].trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// Whether standby wake is allowed for this launch's flags and environment.
+fn standby_wake_allowed(args: &[String], extra_cli: &[String]) -> bool {
+    if std::env::var("R_INTERFACE_PLAY_STANDBY").as_deref() == Ok("0") {
+        return false;
+    }
+    if args.iter().any(|a| a == NO_STANDBY || a == "--replay" || a == "--cook-boot-pack" || a == "--warm-assets") {
+        return false;
+    }
+    let session = extra_cli.iter().any(|a| a == "--session") || args.iter().any(|a| a == "--session");
+    let headless = extra_cli.iter().any(|a| a == "--headless") || args.iter().any(|a| a == "--headless");
+    let session_opt_in = std::env::var("R_INTERFACE_PLAY_STANDBY_SESSION").as_deref() == Ok("1");
+    if headless {
+        return session && session_opt_in;
+    }
+    if session && !session_opt_in {
+        return false;
+    }
+    true
+}
+
+#[cfg(windows)]
+fn open_standby_pipe(app_dir: &Path, overlapped: bool) -> Option<isize> {
+    const INVALID_HANDLE_VALUE: isize = -1;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+    const ERROR_FILE_NOT_FOUND: u32 = 2;
+    const ERROR_PIPE_BUSY: u32 = 231;
+
+    let name = standby_key::pipe_name(app_dir);
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let flags = if overlapped { FILE_FLAG_OVERLAPPED } else { 0 };
+    for attempt in 0..2 {
+        // SAFETY: opens existing local Named Pipe with bounded wait.
+        let handle = unsafe { CreateFileW(wide.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_EXISTING, flags, 0) };
+        if handle != INVALID_HANDLE_VALUE && handle != 0 {
+            return Some(handle);
+        }
+        let err = unsafe { GetLastError() };
+        if err == ERROR_FILE_NOT_FOUND {
+            return None;
+        }
+        if err == ERROR_PIPE_BUSY && attempt == 0 {
+            // SAFETY: waits at most STANDBY_CONNECT_TIMEOUT_MS (15 ms) for pipe readiness.
+            if unsafe { WaitNamedPipeW(wide.as_ptr(), STANDBY_CONNECT_TIMEOUT_MS) } == 0 {
+                return None;
+            }
+            continue;
+        }
+        return None;
+    }
+    None
+}
+
+#[cfg(windows)]
+fn pipe_write_all_ov(handle: isize, event: isize, data: &[u8]) -> bool {
+    const ERROR_IO_PENDING: u32 = 997;
+    let mut off = 0;
+    while off < data.len() {
+        // SAFETY: overlapped WriteFile on live pipe handle, waited synchronously before returning.
+        unsafe {
+            ResetEvent(event);
+            let mut ov = Overlapped { internal: 0, internal_high: 0, offset: 0, offset_high: 0, event };
+            let mut put = 0u32;
+            let ok = WriteFile(handle, data[off..].as_ptr(), (data.len() - off).min(u32::MAX as usize) as u32, &mut put, &mut ov);
+            if ok == 0 {
+                let err = GetLastError();
+                if err != ERROR_IO_PENDING {
+                    return false;
+                }
+                if GetOverlappedResult(handle, &ov, &mut put, 1) == 0 {
+                    return false;
+                }
+            }
+            if put == 0 {
+                return false;
+            }
+            off += put as usize;
+        }
+    }
+    true
+}
+
+#[cfg(windows)]
+fn pipe_read_some_ov(handle: isize, event: isize, buf: &mut [u8]) -> Option<usize> {
+    const ERROR_IO_PENDING: u32 = 997;
+    const ERROR_BROKEN_PIPE: u32 = 109;
+    const ERROR_NO_DATA: u32 = 232;
+    // SAFETY: overlapped ReadFile on live pipe handle, waited synchronously before returning.
+    unsafe {
+        ResetEvent(event);
+        let mut ov = Overlapped { internal: 0, internal_high: 0, offset: 0, offset_high: 0, event };
+        let mut got = 0u32;
+        let ok = ReadFile(handle, buf.as_mut_ptr(), buf.len().min(u32::MAX as usize) as u32, &mut got, &mut ov);
+        if ok != 0 {
+            return Some(got as usize);
+        }
+        let err = GetLastError();
+        if err == ERROR_BROKEN_PIPE || err == ERROR_NO_DATA {
+            return Some(0);
+        }
+        if err != ERROR_IO_PENDING {
+            return None;
+        }
+        if GetOverlappedResult(handle, &ov, &mut got, 1) == 0 {
+            let err2 = GetLastError();
+            if err2 == ERROR_BROKEN_PIPE || err2 == ERROR_NO_DATA {
+                return Some(0);
+            }
+            return None;
+        }
+        Some(got as usize)
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_pid_exit(pid: u32, timeout_ms: u32) -> Option<i32> {
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const WAIT_OBJECT_0: u32 = 0;
+    // SAFETY: opens process handle for wait + exit code query and closes it before returning.
+    unsafe {
+        let proc = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if proc == 0 {
+            return None;
+        }
+        let waited = WaitForSingleObject(proc, timeout_ms);
+        let code = if waited == WAIT_OBJECT_0 {
+            let mut exit = 0u32;
+            if GetExitCodeProcess(proc, &mut exit) != 0 { Some(exit as i32) } else { Some(0) }
+        } else {
+            None
+        };
+        CloseHandle(proc);
+        code
+    }
+}
+
+/// Stops any idle standby for `app_dir` and waits briefly for its process to exit so staged swaps never hit file locks.
+#[cfg(windows)]
+fn stop_standby_for_swap(app_dir: &Path) {
+    let Some(handle) = open_standby_pipe(app_dir, false) else { return };
+    let req = b"{\"cmd\":\"stop\"}\n";
+    let mut written = 0u32;
+    let mut buf = [0u8; 256];
+    let mut got = 0u32;
+    // SAFETY: synchronous WriteFile + ReadFile on live blocking pipe handle, closed immediately below.
+    unsafe {
+        let _ = WriteFile(handle, req.as_ptr(), req.len() as u32, &mut written, std::ptr::null_mut());
+        let _ = ReadFile(handle, buf.as_mut_ptr(), buf.len() as u32, &mut got, std::ptr::null_mut());
+        CloseHandle(handle);
+    }
+    let reply = String::from_utf8_lossy(&buf[..got as usize]);
+    if let Some(pid) = reply_u32_field(&reply, "pid") {
+        let _ = wait_for_pid_exit(pid, 1500);
+    }
+}
+
+#[cfg(not(windows))]
+fn stop_standby_for_swap(_app_dir: &Path) {}
+
+/// Attempts a fast Named Pipe wake of an already-booted `r-interface play-standby` host.
+/// Returns `Some(exit_code)` when standby took over; `None` falls through to cold launch immediately.
+#[cfg(windows)]
+fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: i64, show_dialog: bool) -> Option<i32> {
+    if !standby_wake_allowed(&launch.args, extra_cli) {
+        return None;
+    }
+    let session = extra_cli.iter().any(|a| a == "--session") || launch.args.iter().any(|a| a == "--session");
+    let headless = extra_cli.iter().any(|a| a == "--headless") || launch.args.iter().any(|a| a == "--headless");
+    let handle = open_standby_pipe(app_dir, true)?;
+    let read_evt = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    let write_evt = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    if read_evt == 0 || write_evt == 0 {
+        unsafe {
+            if read_evt != 0 { CloseHandle(read_evt); }
+            if write_evt != 0 { CloseHandle(write_evt); }
+            CloseHandle(handle);
+        }
+        return None;
+    }
+
+    let utc_date = standby_key::utc_date_ymd();
+    let boot_key = standby_key::compute_boot_key(app_dir, &launch.engine_path, &launch.args, &utc_date);
+    let log_str = launch.log_path.to_string_lossy();
+    let req = format!(
+        "{{\"cmd\":\"wake\",\"boot_key\":{},\"qpc\":{qpc},\"log\":{},\"session\":{session},\"headless\":{headless}}}\n",
+        json_escape(&boot_key),
+        json_escape(&log_str),
+    );
+    if !pipe_write_all_ov(handle, write_evt, req.as_bytes()) {
+        unsafe {
+            CloseHandle(read_evt);
+            CloseHandle(write_evt);
+            CloseHandle(handle);
+        }
+        return None;
+    }
+
+    let mut reply_buf = Vec::with_capacity(256);
+    let mut chunk = [0u8; 256];
+    let mut leftover = Vec::new();
+    loop {
+        let Some(n) = pipe_read_some_ov(handle, read_evt, &mut chunk) else { break };
+        if n == 0 {
+            break;
+        }
+        if let Some(pos) = chunk[..n].iter().position(|&b| b == b'\n') {
+            reply_buf.extend_from_slice(&chunk[..pos]);
+            leftover.extend_from_slice(&chunk[pos + 1..n]);
+            break;
+        }
+        reply_buf.extend_from_slice(&chunk[..n]);
+        if reply_buf.len() > 8192 {
+            break;
+        }
+    }
+    let reply = String::from_utf8_lossy(&reply_buf);
+    if reply_str_field(&reply, "status") != Some("awake") {
+        unsafe {
+            CloseHandle(read_evt);
+            CloseHandle(write_evt);
+            CloseHandle(handle);
+        }
+        return None;
+    }
+    let pid = reply_u32_field(&reply, "pid").unwrap_or(0);
+
+    if session {
+        // Bridge launcher stdin -> pipe and pipe -> launcher stdout concurrently until EOF.
+        const DUPLICATE_SAME_ACCESS: u32 = 0x0000_0002;
+        let mut write_handle = 0isize;
+        let dup_ok = unsafe {
+            let proc = GetCurrentProcess();
+            DuplicateHandle(proc, handle, proc, &mut write_handle, 0, 0, DUPLICATE_SAME_ACCESS) != 0
+        };
+        if dup_ok && write_handle != 0 {
+            if !leftover.is_empty() {
+                let mut stdout = std::io::stdout().lock();
+                let _ = stdout.write_all(&leftover);
+                let _ = stdout.flush();
+            }
+            let stdin_thread = std::thread::spawn(move || {
+                use std::io::Read as _;
+                let mut stdin = std::io::stdin().lock();
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = stdin.read(&mut buf) {
+                    if n == 0 || !pipe_write_all_ov(write_handle, write_evt, &buf[..n]) {
+                        break;
+                    }
+                }
+                unsafe {
+                    CloseHandle(write_evt);
+                    CloseHandle(write_handle);
+                }
+            });
+            let mut out_buf = [0u8; 4096];
+            while let Some(n) = pipe_read_some_ov(handle, read_evt, &mut out_buf) {
+                if n == 0 {
+                    break;
+                }
+                let mut stdout = std::io::stdout().lock();
+                if stdout.write_all(&out_buf[..n]).is_err() {
+                    break;
+                }
+                let _ = stdout.flush();
+            }
+            unsafe {
+                CloseHandle(read_evt);
+                CloseHandle(handle);
+            }
+            let _ = stdin_thread;
+        } else {
+            unsafe {
+                CloseHandle(read_evt);
+                CloseHandle(write_evt);
+                CloseHandle(handle);
+            }
+        }
+    } else {
+        unsafe {
+            CloseHandle(read_evt);
+            CloseHandle(write_evt);
+            CloseHandle(handle);
+        }
+    }
+
+    const INFINITE: u32 = 0xFFFF_FFFF;
+    let code = if pid != 0 { wait_for_pid_exit(pid, INFINITE).unwrap_or(0) } else { 0 };
+    exit_dialog(launch, code, show_dialog, "");
+    Some(code)
+}
+
+#[cfg(not(windows))]
+fn try_wake_standby(_app_dir: &Path, _launch: &Launch, _extra_cli: &[String], _qpc: i64, _show_dialog: bool) -> Option<i32> {
+    None
 }
 
 /// Starts the engine and watches it; the outcome, or the exit code when it could not start
@@ -1085,6 +1450,9 @@ fn run_in(app_dir: &Path, extra_cli: &[String], qpc: i64, show_dialog: bool) -> 
         recover(&layout);
         let options = app_dir.join(fs::read_to_string(app_dir.join("launch.json")).ok().and_then(|t| parse_launch_json(&t).ok()).unwrap_or_default().options_file);
         if !fs::read_to_string(options).is_ok_and(|text| auto_update_off(&text)) {
+            if layout.staging().join("READY").exists() || layout.first_start().exists() {
+                stop_standby_for_swap(app_dir);
+            }
             swap_in(&layout);
         }
         // (a second start while the new version runs is not its first start)
@@ -1096,6 +1464,9 @@ fn run_in(app_dir: &Path, extra_cli: &[String], qpc: i64, show_dialog: bool) -> 
         Err(code) => return code,
     };
     let Some(pending) = pending else {
+        if let Some(code) = try_wake_standby(app_dir, &launch, &extra_cli, qpc, show_dialog) {
+            return code;
+        }
         return match start(&mut launch, &Watch::default(), show_dialog) {
             Ok(Outcome::Exited { code, .. }) => {
                 exit_dialog(&launch, code, show_dialog, "");
@@ -1407,6 +1778,27 @@ mod tests {
         assert_eq!(run_in(&app, &[PREVIOUS.to_string()], 1, false), 3);
         let log = fs::read_to_string(app.join("logs").join("last-run.log")).unwrap();
         assert!(log.contains("from-previous"), "{log}");
+        let _ = fs::remove_dir_all(&app);
+    }
+
+    #[test]
+    fn r_interface_launch_honours_no_standby_and_falls_back_cold() {
+        let args_normal = vec!["play".to_string(), "--place".to_string(), "lobby".to_string()];
+        assert!(standby_wake_allowed(&args_normal, &[]));
+        let args_off = vec!["play".to_string(), NO_STANDBY.to_string()];
+        assert!(!standby_wake_allowed(&args_off, &[]));
+        let args_headless = vec!["play".to_string(), "--headless".to_string()];
+        assert!(!standby_wake_allowed(&args_headless, &[]));
+        // Without R_INTERFACE_PLAY_STANDBY_SESSION=1, --session bypasses standby
+        if std::env::var("R_INTERFACE_PLAY_STANDBY_SESSION").as_deref() != Ok("1") {
+            assert!(!standby_wake_allowed(&args_normal, &["--session".to_string()]));
+        }
+        // When no standby pipe is running, launcher seamlessly falls back to cold launch
+        let app = temp_app("standby-fallback");
+        fs::write(app.join("launch.json"), shell_launch_json("echo cold-ok & exit /B 0", "echo cold-ok; exit 0")).unwrap();
+        assert_eq!(run_in(&app, &[], 99, false), 0);
+        let log = fs::read_to_string(app.join("logs").join("last-run.log")).unwrap();
+        assert!(log.contains("cold-ok"), "{log}");
         let _ = fs::remove_dir_all(&app);
     }
 }

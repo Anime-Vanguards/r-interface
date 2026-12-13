@@ -230,6 +230,7 @@ const PATH_OPTIONS: &[&str] = &[
     "--cook-boot-pack",
     "--play-profile-dir",
     "--play-profile-pc-status",
+    "--standby-app",
     "--exe",
 ];
 
@@ -294,7 +295,25 @@ pub(crate) fn validate_arguments(argv: &[String]) -> Result<(), String> {
 }
 
 /// The commands `main` dispatches before the storybook's own parser (NativeOptions) sees the arguments
-const COMMANDS: &[&str] = &["engine", "engine-batch", "render", "rojo-mounts", "sequence", "serve", "record", "profile", "assets", "doctor", "debug-report", "sweep", "diff", "cost", "play", "git-ref"];
+const COMMANDS: &[&str] = &[
+    "engine",
+    "engine-batch",
+    "render",
+    "rojo-mounts",
+    "sequence",
+    "serve",
+    "record",
+    "profile",
+    "assets",
+    "doctor",
+    "debug-report",
+    "sweep",
+    "diff",
+    "cost",
+    "play",
+    "play-standby",
+    "git-ref",
+];
 
 /// Refuses an empty project folder given to the storybook without an option name (`r-interface ""`), which would
 /// otherwise open the current folder. A blank word can only be that positional: a blank value of a path option is
@@ -399,7 +418,9 @@ pub unsafe fn initialize() -> anyhow::Result<()> {
     }
     // `play`'s place has no option name either (a blank one would be the current folder)
     #[cfg(feature = "desktop")]
-    if argv.get(1).is_some_and(|arg| arg == "play") {
+    if argv.get(1).is_some_and(|arg| arg == "play" || arg == "play-standby")
+        && !argv[2..].iter().any(|arg| arg == "--standby-stop" || arg == "--stop")
+    {
         crate::play::validate_arguments(&argv[2..]).map_err(anyhow::Error::msg)?;
     }
     // The storybook's project folder is a positional path too (`r-interface <project folder>`)

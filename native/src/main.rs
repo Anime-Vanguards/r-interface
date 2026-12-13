@@ -211,6 +211,8 @@ fn main() -> anyhow::Result<()> {
         }
         // `r-interface play [<place>] ...`: a place played live in a window, or headless over a session (play/)
         Some("play") => std::process::exit(r_interface::play::cli(&argv[2..])),
+        // `r-interface play-standby [<place>] ...`: zero-VRAM pre-booted standby host for sub-250 ms wake (play/standby.rs)
+        Some("play-standby") => std::process::exit(r_interface::play::standby::cli(&argv[2..])),
         // `r-interface doctor [--json]`: what this install uses and is missing, with how to fix it (doctor.rs)
         Some("doctor") => std::process::exit(r_interface::doctor::cli(&argv[2..])),
         // `r-interface debug-report [<story>...]`: every story rendered on its own, written up to share (report.rs)

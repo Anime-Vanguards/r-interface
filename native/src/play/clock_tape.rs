@@ -67,6 +67,20 @@ pub fn start(given: Option<&Sides>) -> ClockTapeStart {
     }
 }
 
+/// Takes opening clock reads directly from a client `Engine` and its loopback peer server.
+pub(super) fn take_from_engine(engine: &Rc<Engine>) -> Sides {
+    let mut sides = Sides::default();
+    let engines = [Some(engine.clone()), engine.peer_server().map(|(_, server)| server)];
+    for (index, eng) in engines.into_iter().enumerate() {
+        let Some(eng) = eng else { continue };
+        let mut state = eng.state.borrow_mut();
+        if let ClockTape::Record(values) = &mut state.sched.clock_tape {
+            sides[index] = encode(&std::mem::take(values));
+        }
+    }
+    sides
+}
+
 impl Play {
     /// The client's engine and the loopback server's
     fn clock_engines(&self) -> [Option<Rc<Engine>>; 2] {

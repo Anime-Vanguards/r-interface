@@ -22,9 +22,9 @@
 //! `--headless` plays with no window: nothing steps but the session's commands, so the same commands give the same frames.
 
 use std::{
-    io::{BufRead, Write},
+    io::{BufRead, Read, Write},
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Mutex, mpsc},
 };
 
 use anyhow::{Context, Result};
@@ -32,8 +32,25 @@ use serde_json::{Value, json};
 
 use super::{FrameTimes, Options, Play};
 
-/// One reply line on stdout.
+/// Optional sink overriding stdout for `@@R-INTERFACE` replies (used when `play-standby` wakes over a duplex pipe).
+static REPLY_WRITER: Mutex<Option<Box<dyn Write + Send>>> = Mutex::new(None);
+
+/// Installs or clears an alternate writer for [`reply`]. Passing `None` restores stdout.
+pub fn set_reply_writer(writer: Option<Box<dyn Write + Send>>) {
+    if let Ok(mut guard) = REPLY_WRITER.lock() {
+        *guard = writer;
+    }
+}
+
+/// One reply line on stdout (or the active standby pipe sink).
 pub fn reply(value: &Value) {
+    if let Ok(mut guard) = REPLY_WRITER.lock()
+        && let Some(writer) = guard.as_mut()
+    {
+        let _ = writeln!(writer, "@@R-INTERFACE {value}");
+        let _ = writer.flush();
+        return;
+    }
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "@@R-INTERFACE {value}");
     let _ = out.flush();
@@ -50,9 +67,14 @@ fn with_output(reply: &mut Value, play: &mut Play) {
 
 /// stdin's commands, read on a thread of their own (a line that is no JSON object answered with an error).
 pub fn reader() -> mpsc::Receiver<Value> {
+    reader_from(std::io::stdin())
+}
+
+/// Session JSON commands read line-by-line from `input` on a background thread.
+pub fn reader_from(input: impl Read + Send + 'static) -> mpsc::Receiver<Value> {
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
+        for line in std::io::BufReader::new(input).lines() {
             let Ok(line) = line else { break };
             if line.trim().is_empty() {
                 continue;
@@ -229,6 +251,11 @@ pub fn run(options: &Options) -> Result<()> {
 /// A headless session on `play` (opened, or replayed to a bundle's moment): `ready` (with `first`'s fields), then the
 /// commands on stdin until `quit` or its end.
 pub fn serve(play: &mut Play, options: &Options, first: Option<Value>) -> Result<()> {
+    serve_with_reader(play, options, first, reader())
+}
+
+/// Like [`serve`], taking commands from a pre-constructed receiver (e.g. a standby wake pipe).
+pub fn serve_with_reader(play: &mut Play, options: &Options, first: Option<Value>, commands: mpsc::Receiver<Value>) -> Result<()> {
     let stats = Stats::default();
     let step = 1.0 / options.fps;
     let mut ready = json!({"type": "ready", "viewport": play.viewport(), "scale": play.scale(), "time": play.time(), "features": ["flag", "replay"]});
@@ -242,7 +269,6 @@ pub fn serve(play: &mut Play, options: &Options, first: Option<Value>) -> Result
     with_output(&mut ready, play);
     reply(&ready);
     let play = &mut *play;
-    let commands = reader();
     for command in commands {
         let name = command.get("cmd").and_then(Value::as_str).unwrap_or("").to_string();
         if name == "quit" {

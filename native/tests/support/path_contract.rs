@@ -219,7 +219,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/main.rs",
         "fn main()",
-        0xa6bec0bab8e1d539,
+        0xff6b4d9cf5b3915b,
     ),
     // `r-interface cost`: its positionals are `compare <before> <after>`, the two reports it reads, which
     // startup checks (`cost::validate_arguments`); any other word is collected and never read. Its other
@@ -236,20 +236,22 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         "fn run_cli(",
         0x33120dfd6618d9ab,
     ),
-    // `r-interface play`: its one positional is the place (a Rojo project file, a folder with a
-    // default.project.json, or a place file), read and never written, which startup checks
+    // `r-interface play` and `r-interface play-standby`: their one positional is the place (a Rojo project file, a folder
+    // with a default.project.json, or a place file), read and never written, which startup checks
     // (`assert_startup_checks_the_play_place`); `--out`, `--flags` (where flags' bundles are written), `--replay` (a
     // bundle, read), `--requests` (a Luau module, read), `--boot-ready` (a Luau predicate, read), `--boot-pack` (a
-    // cooked `.r-interface-boot` pack, read), `--cook-boot-pack` (a `.r-interface-boot` pack, written) and `--snapshot` (a file, or a
-    // place's `<place>=<file>`, read), `--play-profile-dir` (a folder profiles are written into, made if missing) and
-    // `--play-profile-pc-status` (a JSON file, read) are in PATH_OPTIONS; `--quality`, `--warm-assets`, `--warm-frames`,
-    // `--boot-frames`, `--boot-max-frames`, `--play-profile` are non-path flags/counts. `r-interface profile replay`'s
-    // `--exe` (another build, run) is in PATH_OPTIONS too; its `--out` is the shared one
+    // cooked `.r-interface-boot` pack, read), `--cook-boot-pack` (a `.r-interface-boot` pack, written), `--standby-app`
+    // (the app directory a standby serves, read) and `--snapshot` (a file, or a place's `<place>=<file>`, read),
+    // `--play-profile-dir` (a folder profiles are written into, made if missing) and `--play-profile-pc-status` (a JSON
+    // file, read) are in PATH_OPTIONS; `--quality`, `--warm-assets`, `--warm-frames`, `--boot-frames`,
+    // `--boot-max-frames`, `--play-profile`, `--no-standby`, `--standby-boot-key`, `--standby-stop`, `--stop` are
+    // non-path flags/keys/counts. `r-interface profile replay`'s `--exe` (another build, run) is in PATH_OPTIONS too;
+    // its `--out` is the shared one
     (
         Crate::Native,
         "src/play/mod.rs",
         "pub fn parse(",
-        0xb551ecc8ced97c49,
+        0xbe8aa8ae306d7017,
     ),
     // `r-interface assets`: its positionals are content URIs, read and never written; it writes only into
     // the state directory, and its one path option, `--repo`, is in PATH_OPTIONS
@@ -726,6 +728,8 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--no-png",
     "--no-service",
     "--no-snapshots",
+    // (`play` / `play-standby` / `r-interface-launch`: disable background standby)
+    "--no-standby",
     "--no-studio",
     "--no-video",
     "--offline",
@@ -764,7 +768,11 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--show-toplevel",
     "--size",
     "--source",
+    // (`play-standby`: opaque SHA-256 boot-key string and stop flags)
+    "--standby-boot-key",
+    "--standby-stop",
     "--stdin",
+    "--stop",
     "--streaming",
     "--strict-assets",
     "--studio",

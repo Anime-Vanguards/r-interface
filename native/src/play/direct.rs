@@ -18,7 +18,7 @@
 use std::{
     io::{Read as _, Seek as _, SeekFrom},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, mpsc},
     time::Instant,
 };
 
@@ -36,12 +36,37 @@ use super::{
     window::{FrameTextures, PlayApp, letterbox},
 };
 
+/// Whether Frame 0 uses `Mailbox`/`Immediate` present when VSync is on so the first visible frame
+/// does not wait for a VSync blanking interval (`R_INTERFACE_FRAME0_IMMEDIATE=0` restores strict VSync on Frame 0).
+fn frame0_immediate_enabled() -> bool {
+    std::env::var("R_INTERFACE_FRAME0_IMMEDIATE").as_deref() != Ok("0")
+}
+
 /// Opens the window `viewport` describes and plays `app` (made once the window is open) in it until it closes.
 /// `own_desktop`: the window runs on a desktop of its own (play/desktop.rs).
 pub(super) fn run(gpu: Arc<r_object::render::gpu::Gpu>, viewport: egui::ViewportBuilder, vsync: bool, own_desktop: Option<OwnDesktop>, app: impl FnOnce() -> PlayApp + 'static) -> Result<()> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let _ = tx.send(Ok(gpu));
+    run_deferred_gpu(rx, viewport, vsync, own_desktop, move |_gpu| Ok(app()))
+}
+
+/// Opens the window in parallel with GPU creation (`gpu_rx`), overlapping Win32 HWND setup with
+/// `Gpu::on_adapter_with_cache`, then builds `PlayApp` alongside `Screen::new` on wake.
+pub(super) fn run_deferred_gpu(
+    gpu_rx: mpsc::Receiver<Result<Arc<r_object::render::gpu::Gpu>>>,
+    viewport: egui::ViewportBuilder,
+    vsync: bool,
+    own_desktop: Option<OwnDesktop>,
+    app: impl FnOnce(Arc<r_object::render::gpu::Gpu>) -> Result<PlayApp> + 'static,
+) -> Result<()> {
     let event_loop = EventLoop::new().context("r-interface play's window")?;
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut window = DirectWindow { start: Some(Start { gpu, viewport, vsync, own_desktop, app: Box::new(app) }), running: None, failed: None, ended: false };
+    let mut window = DirectWindow {
+        start: Some(Start { gpu_rx, viewport, vsync, own_desktop, app: Box::new(app) }),
+        running: None,
+        failed: None,
+        ended: false,
+    };
     event_loop.run_app(&mut window).context("r-interface play's window")?;
     match window.failed {
         Some(error) => Err(error),
@@ -82,11 +107,11 @@ impl DirectWindow {
 }
 
 struct Start {
-    gpu: Arc<r_object::render::gpu::Gpu>,
+    gpu_rx: mpsc::Receiver<Result<Arc<r_object::render::gpu::Gpu>>>,
     viewport: egui::ViewportBuilder,
     vsync: bool,
     own_desktop: Option<OwnDesktop>,
-    app: Box<dyn FnOnce() -> PlayApp>,
+    app: Box<dyn FnOnce(Arc<r_object::render::gpu::Gpu>) -> Result<PlayApp>>,
 }
 
 impl ApplicationHandler for DirectWindow {
@@ -185,15 +210,16 @@ impl Running {
         ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::new(2).expect("two"));
         let attributes = egui_winit::create_winit_window_attributes(&ctx, start.viewport.with_visible(false));
         let window = Arc::new(event_loop.create_window(attributes).context("r-interface play's window")?);
-        let max_texture_side = start.gpu.device.limits().max_texture_dimension_2d as usize;
+        let gpu = start.gpu_rx.recv().context("r-interface play GPU init channel closed")??;
+        let max_texture_side = gpu.device.limits().max_texture_dimension_2d as usize;
         let input = egui_winit::State::new(ctx.clone(), egui::ViewportId::ROOT, event_loop, Some(window.scale_factor() as f32), event_loop.system_theme(), Some(max_texture_side));
         let mut info = egui::ViewportInfo::default();
         egui_winit::update_viewport_info(&mut info, &ctx, &window, true);
         let size = window.inner_size();
         let focused = window.has_focus();
         let pace = (start.vsync && start.own_desktop.is_some()).then(|| super::desktop::frame_period(window.current_monitor().and_then(|monitor| monitor.refresh_rate_millihertz())));
-        let screen = Screen::new(start.gpu, window.clone(), size.width, size.height, start.vsync)?;
-        let app = (start.app)();
+        let screen = Screen::new(gpu.clone(), window.clone(), size.width, size.height, start.vsync)?;
+        let app = (start.app)(gpu)?;
         Ok(Self {
             window,
             ctx,
@@ -274,6 +300,7 @@ impl Running {
                 let since_open_ms = self.started.elapsed().as_secs_f64() * 1000.0;
                 eprintln!("[boot] {{\"phase\":\"window_shown\",\"since_open_ms\":{since_open_ms:.2}}}");
             }
+            self.screen.restore_vsync_after_frame0();
         }
         let presented = Instant::now();
         // (eframe's order: what the last frame's commands asked, then this frame's commands, after the paint)
@@ -350,6 +377,8 @@ struct Screen {
     egui: Option<egui_wgpu::Renderer>,
     /// The window has no pixels (minimized): nothing is drawn until it has
     empty: bool,
+    /// Frame 0 used `Mailbox`/`Immediate` for instant first present; restore `AutoVsync` for Frame 1+
+    deferred_vsync: bool,
 }
 
 /// `R_INTERFACE_PLAY_INPUT_SCRIPT=<file>` (tests; off unless set): input no window message can carry, read from a file as lines
@@ -458,10 +487,21 @@ impl Screen {
             .find(|format| matches!(format, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm))
             .or_else(|| capabilities.formats.first().copied())
             .context("r-interface play's window surface has no format")?;
+        let fast_first = vsync && frame0_immediate_enabled();
+        let present_mode = if !vsync {
+            wgpu::PresentMode::AutoNoVsync
+        } else if fast_first && capabilities.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if fast_first && capabilities.present_modes.contains(&wgpu::PresentMode::Immediate) {
+            wgpu::PresentMode::Immediate
+        } else {
+            wgpu::PresentMode::AutoVsync
+        };
+        let deferred_vsync = vsync && present_mode != wgpu::PresentMode::AutoVsync;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
-            present_mode: if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync },
+            present_mode,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: vec![format],
             ..surface.get_default_config(&gpu.adapter, width.max(1), height.max(1)).context("r-interface play's window surface isn't supported by the adapter")?
@@ -511,7 +551,18 @@ impl Screen {
         }
         // (egui-wgpu's sampler for a native texture registered with FilterMode::Linear)
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("r-interface play frame"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        Ok(Self { gpu, surface, config, pipeline, layout, sampler, world: Vec::new(), gui: None, egui: None, empty })
+        Ok(Self { gpu, surface, config, pipeline, layout, sampler, world: Vec::new(), gui: None, egui: None, empty, deferred_vsync })
+    }
+
+    fn restore_vsync_after_frame0(&mut self) {
+        if !self.deferred_vsync {
+            return;
+        }
+        self.deferred_vsync = false;
+        self.config.present_mode = wgpu::PresentMode::AutoVsync;
+        if !self.empty {
+            self.surface.configure(&self.gpu.device, &self.config);
+        }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
