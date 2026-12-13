@@ -5410,7 +5410,8 @@ CAS:UnbindAllActions()
 
 /// A desktop client's first mouse move is a UserInputService.InputChanged in state Change, and fires no LastInputTypeChanged:
 /// GetLastInputType already reads MouseMovement (0.747 clients, data/studio/play/input/mouse-buttons.json and wheel.json).
-/// Edit mode (unmeasured here) is left as it was: it starts at Focus, so its first move still changes the type, and begins.
+/// Edit mode (unmeasured here) is left as it was: it starts at Focus, so its first move still changes the type, and begins. A move
+/// back in after the pointer left begins in both, as the leave ended it (unmeasured too).
 #[test]
 fn a_first_mouse_move_is_a_change_like_a_client() {
     let body = r##"
@@ -5430,6 +5431,18 @@ StepDisplay(1 / 60)
 Flush()
 Joined = table.concat(Log, ", ")
 assert(Joined == "last MouseWheel, changed MouseWheel Change", Joined)
+Dispatch({ type = "leave" })
+StepDisplay(1 / 60)
+Flush()
+table.clear(Log)
+Dispatch({ type = "move", x = 410, y = 300 })
+StepDisplay(1 / 60)
+Flush()
+Dispatch({ type = "move", x = 420, y = 300 })
+StepDisplay(1 / 60)
+Flush()
+Joined = table.concat(Log, ", ")
+assert(Joined == "last MouseMovement, began MouseMovement Begin, changed MouseMovement Change", Joined)
 "##;
     let (lua, engine) = start_with(1280.0, 720.0, "play", None);
     run(&lua, &engine, &format!("local Expected = \"changed MouseMovement Change\"\n{body}"));
