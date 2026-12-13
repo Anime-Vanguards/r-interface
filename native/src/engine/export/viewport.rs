@@ -27,6 +27,18 @@ fn value(ctx: &Ctx, value: &Value) -> Option<Variant> {
     })
 }
 
+/// One object of a snapshot, its maps moved in: `json!` copies an object it is given, and the snapshot of an animated world
+/// (each of its instances' properties, then the list of them) is made again every frame. `R_INTERFACE_VIEWPORT_MOVE=0`
+/// copies it as before (the same JSON, the slower way).
+fn snapshot_object(object: Map<String, Json>) -> Json {
+    static MOVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *MOVE.get_or_init(|| std::env::var("R_INTERFACE_VIEWPORT_MOVE").map_or(true, |value| value != "0")) {
+        Json::Object(object)
+    } else {
+        serde_json::to_value(&object).unwrap_or(Json::Null)
+    }
+}
+
 pub(super) fn export(ctx: &Ctx, _out: &Export, id: InstanceId, record: &Record, node: &mut Map<String, Json>) {
     let get = |id, name| ctx.get_opt(id, ctx.reflection.name_id(name));
     let camera = get(id, "CurrentCamera").and_then(Value::as_instance).filter(|id| ctx.state.dom.get(*id).is_some());
@@ -96,7 +108,14 @@ pub(super) fn export(ctx: &Ctx, _out: &Export, id: InstanceId, record: &Record, 
                 }
             }
         }
-        instances.push(json!({"id":instance.serial,"parent":parent,"class":ctx.class_name(current),"name":instance.name.to_string(),"properties":properties,"references":references}));
+        let mut entry = Map::new();
+        entry.insert("id".into(), Json::from(instance.serial));
+        entry.insert("parent".into(), Json::from(parent));
+        entry.insert("class".into(), Json::from(ctx.class_name(current)));
+        entry.insert("name".into(), Json::from(instance.name.to_string()));
+        entry.insert("properties".into(), Json::Object(properties));
+        entry.insert("references".into(), Json::Object(references));
+        instances.push(snapshot_object(entry));
         stack.extend(instance.children.iter().rev().map(|child| (*child, instance.serial)));
     }
     if service.is_none() {
@@ -108,16 +127,50 @@ pub(super) fn export(ctx: &Ctx, _out: &Export, id: InstanceId, record: &Record, 
     // stretches that picture over the frame like an image: at 1.5x a part's edge ramps over three device
     // pixels, the bilinear magnification of a one-texel edge (fixtures/viewport-probe-fade.luau, Studio 0.747).
     let dimension = |n: f64| n.ceil().clamp(1.0, 2048.0) as u32;
-    let descriptor = json!({
-        "version":1, "width":dimension(record.w), "height":dimension(record.h),
-        "camera":{"mode":"cFrame","components":components,"fov":camera.and_then(|c| get(c,"FieldOfView")).or_else(|| get(id,"CameraFieldOfView")).and_then(Value::as_number).unwrap_or(70.0)},
-        "instances":instances,
-        // The frame's fill, which the worker draws the world over: Studio draws it into a target cleared to it
-        // (viewports.rs; the renderer then draws only the frame's border)
-        "background":node.get("bg").cloned().unwrap_or(Json::Null),
-    });
+    let mut descriptor = Map::new();
+    descriptor.insert("version".into(), Json::from(1));
+    descriptor.insert("width".into(), Json::from(dimension(record.w)));
+    descriptor.insert("height".into(), Json::from(dimension(record.h)));
+    descriptor.insert(
+        "camera".into(),
+        json!({"mode":"cFrame","components":components,"fov":camera.and_then(|c| get(c,"FieldOfView")).or_else(|| get(id,"CameraFieldOfView")).and_then(Value::as_number).unwrap_or(70.0)}),
+    );
+    descriptor.insert("instances".into(), Json::Array(instances));
+    // The frame's fill, which the worker draws the world over: Studio draws it into a target cleared to it
+    // (viewports.rs; the renderer then draws only the frame's border)
+    descriptor.insert("background".into(), node.get("bg").cloned().unwrap_or(Json::Null));
+    let descriptor = snapshot_object(descriptor);
     let digest = Sha256::digest(serde_json::to_vec(&descriptor).unwrap());
     let uri = format!("r-interface-viewport://{}/{digest:x}", ctx.state.dom.at(id).serial);
     node.insert("image".into(), json!({"uri":uri,"color":ctx.color(get(id,"ImageColor3")),"transparency":get(id,"ImageTransparency").and_then(Value::as_number).unwrap_or(0.0),"scaleType":"Stretch","rectOffset":[0,0],"rectSize":[0,0]}));
     node.insert("viewport".into(), descriptor);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A snapshot object made of moved maps is the JSON `json!` made of the same values, byte for byte (the digest, and
+    /// so the picture's URI, are the same).
+    #[test]
+    fn moved_objects_serialize_as_copied_ones() {
+        let properties = json!({"CFrame": {"CFrame": {"position": [1.5, -0.0, 2.0], "orientation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]}}, "Transparency": {"Float64": 0.25}});
+        let references = json!({"PrimaryPart": 7u32});
+        let copied = json!({"id": 12u32, "parent": 3u32, "class": "Part", "name": "Arm".to_string(), "properties": properties, "references": references});
+        let mut entry = Map::new();
+        entry.insert("id".into(), Json::from(12u32));
+        entry.insert("parent".into(), Json::from(3u32));
+        entry.insert("class".into(), Json::from("Part"));
+        entry.insert("name".into(), Json::from("Arm".to_string()));
+        entry.insert("properties".into(), properties.clone());
+        entry.insert("references".into(), references.clone());
+        let moved = snapshot_object(entry);
+        assert_eq!(serde_json::to_vec(&moved).unwrap(), serde_json::to_vec(&copied).unwrap());
+        let mut descriptor = Map::new();
+        descriptor.insert("version".into(), Json::from(1));
+        descriptor.insert("width".into(), Json::from(320u32));
+        descriptor.insert("instances".into(), Json::Array(vec![moved.clone()]));
+        let copied = json!({"version": 1, "width": 320u32, "instances": vec![copied]});
+        assert_eq!(serde_json::to_vec(&snapshot_object(descriptor)).unwrap(), serde_json::to_vec(&copied).unwrap());
+    }
 }

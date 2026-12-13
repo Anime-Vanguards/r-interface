@@ -460,6 +460,37 @@ assert(image() ~= beforeCameraRemoval)
 "#, &[]);
 }
 
+/// A retained session's ViewportFrame world exports what a one-shot export does while its parts move and the frame
+/// resizes, and the same state gives the same picture however it came back.
+#[test]
+fn viewport_world_follows_moves_and_resizes() {
+    run(crate::engine::options(), r#"
+local root = Instance.new("ScreenGui")
+local viewport = Instance.new("ViewportFrame", root)
+local world = Instance.new("WorldModel", viewport)
+local part = Instance.new("Part", world)
+part.Size = Vector3.new(2, 2, 2)
+local other = Instance.new("Part", world)
+other.Name = "Other"
+local uris = {}
+for step = 1, 7 do
+    part.CFrame = CFrame.new(step % 3, 0, 0)
+    viewport.Size = UDim2.fromOffset(200 + step % 3, 100)
+    if step == 5 then
+        other.Transparency = 0.5
+    elseif step == 6 then
+        other.Transparency = 0
+        other.Name = "Renamed"
+    end
+    uris[step] = Check(root, "viewport").nodes[Id(viewport)].image.uri
+end
+assert(uris[4] == uris[1], "the same world and size, reached again")
+assert(uris[2] ~= uris[1] and uris[3] ~= uris[2])
+assert(uris[5] ~= uris[2], "a part's change")
+assert(uris[6] ~= uris[3], "a part's name")
+"#, &[]);
+}
+
 fn options(width: f64, height: f64, pixel_scale: f64) -> Options {
     let mut options = Options { pixel_scale, ..crate::engine::options() };
     options.profile.device.viewport = Some((width, height));
