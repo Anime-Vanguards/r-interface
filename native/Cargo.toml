@@ -40,7 +40,7 @@ desktop = ["native", "dep:eframe", "dep:egui", "dep:egui-wgpu", "dep:egui-winit"
 # asset downloads, the profile viewer, the Luau JIT and the native GPU backends. A program that
 # embeds r-interface without the viewer takes `default-features = false, features = ["native"]`
 # (docs/how-it-works.md "Using r-interface from another crate")
-native = ["dep:tokio", "dep:r-engine-profile-view", "dep:ureq", "dep:flate2", "dep:md-5", "mlua/luau-jit", "r-engine/jit", "r-engine/bundles", "r-engine/meshes", "wgpu/dx12", "wgpu/vulkan", "wgpu/metal"]
+native = ["dep:tokio", "dep:r-object-assets", "dep:r-engine-profile-view", "dep:ureq", "dep:flate2", "dep:md-5", "mlua/luau-jit", "r-engine/jit", "r-engine/bundles", "r-engine/meshes", "wgpu/dx12", "wgpu/vulkan", "wgpu/metal"]
 # The engine and renderer in a browser: WebGL2 through wgpu's GLES backend, single-threaded, files
 # from the page's bundle (src/web.rs)
 web = []
@@ -77,6 +77,9 @@ r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", r
 # (both on wgpu 27), at a commit of its private repository that the public one holds; none of its default features (the
 # team's x264 and collision view)
 r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "9f9c3831a351932bf6abfc50edac23e3d5bcb9ad", default-features = false, optional = true }
+# The pace of the downloads from Roblox, one for the process and the same as r-object's
+# (RateLimit::shared): always at r-object's rev
+r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "9f9c3831a351932bf6abfc50edac23e3d5bcb9ad", optional = true }
 # `r-interface play`'s gamepads (src/play/window.rs): buttons and sticks on Windows, macOS and Linux (MIT OR Apache-2.0)
 gilrs = { version = "0.11.0", optional = true }
 rbx_binary = "2.0.1"

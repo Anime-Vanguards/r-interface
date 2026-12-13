@@ -65,6 +65,10 @@ pub const CREDENTIAL_VARIABLES: [&str; 5] = ["ROBLOX_ASSET_DELIVERY_COOKIE", "RO
 const KEY_ATTEMPTS: u32 = 5;
 /// The longest one rate limit holds requests with the key (Open Cloud counts requests per minute)
 const KEY_WAIT_LIMIT: Duration = Duration::from_secs(60);
+/// Requests for one thing while asset delivery or the CDN limits the rate: the first, and the retries
+const LIMITED_ATTEMPTS: u32 = 8;
+/// The longest a request waits for such a limit: one that lasts longer is its answer, without asking again
+const LONGEST_WAIT: Duration = Duration::from_secs(120);
 /// How long the server may take to accept, answer or send a request (Node's socket timeout was 30 s of
 /// silence; a body may take longer as long as it keeps arriving, up to BODY_TIMEOUT)
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -550,6 +554,8 @@ pub trait Clock: Send + Sync {
     /// The time since some fixed start
     fn now(&self) -> Duration;
     fn sleep(&self, duration: Duration);
+    /// [`Clock::now`] as an instant, for the rate limit shared with r-object ([`r_object_assets::RateLimit`])
+    fn instant(&self) -> Instant;
 }
 
 struct SystemClock(Instant);
@@ -561,6 +567,10 @@ impl Clock for SystemClock {
 
     fn sleep(&self, duration: Duration) {
         std::thread::sleep(duration);
+    }
+
+    fn instant(&self) -> Instant {
+        Instant::now()
     }
 }
 
@@ -585,6 +595,16 @@ fn rate_limit_wait(response: &Response, attempt: u32) -> Option<Duration> {
         return None;
     };
     Some(Duration::from_secs_f64(wait.clamp(0.0, limit)))
+}
+
+/// A response's Retry-After, in seconds
+fn retry_after(response: &Response) -> Option<Duration> {
+    response.header("retry-after").and_then(leading_number).map(|seconds| Duration::from_secs_f64(seconds.min(24.0 * 3600.0)))
+}
+
+/// Whether a response is a rate limit: a 429, or a 503 that says when to come back
+fn rate_limited(response: &Response) -> bool {
+    response.status == 429 || (response.status == 503 && retry_after(response).is_some())
 }
 
 /// Whether refused images are read from Studio: a Studio MCP bridge is configured (R_INTERFACE_STUDIO_MCP_URL,
@@ -817,6 +837,9 @@ pub struct Downloader {
     /// Open Cloud said its limit was reached
     clock: Arc<dyn Clock>,
     key_resume: Mutex<Duration>,
+    /// The pace of the requests without the key, the public ones and the account's alike (a limit met as one is
+    /// never got around as the other): the process's, which r-object's downloads keep too
+    limit: Arc<r_object_assets::RateLimit>,
     studio: Studio,
     /// Roblox's HTTP cache (rbx-storage), where the Blocked placeholders are found
     storage: Option<PathBuf>,
@@ -840,6 +863,7 @@ impl Downloader {
             load_api_key: Box::new(configured_api_key),
             clock: Arc::new(SystemClock(Instant::now())),
             key_resume: Mutex::new(Duration::ZERO),
+            limit: r_object_assets::RateLimit::shared(),
             studio: Studio::Node { repo: repo.to_path_buf() },
             storage: local.map(|local| local.join("Roblox").join("rbx-storage")),
         }
@@ -891,6 +915,40 @@ impl Downloader {
         }
     }
 
+    /// Sends `request` once no rate limit holds it, and again after one it meets ([`Self::limit`]: its Retry-After,
+    /// else 1, 2, 4... 60 s and up to a quarter more), LIMITED_ATTEMPTS requests in all. Meanwhile it counts as
+    /// waiting, which holds r-object's download ahead back. (One with the API key goes at that key's pace:
+    /// [`Self::key_get`].)
+    fn send(&self, request: &Request) -> Result<Response, TransportError> {
+        if request.header("x-api-key").is_some() {
+            return self.transport.send(request);
+        }
+        let started = self.clock.now();
+        let (mut attempt, mut waiting) = (0, None);
+        loop {
+            if let Some(wait) = self.limit.admit(self.clock.instant()) {
+                if self.clock.now() - started + wait > LONGEST_WAIT {
+                    return Ok(Response { status: 429, headers: Vec::new(), body: Vec::new() });
+                }
+                waiting.get_or_insert_with(|| self.limit.waiting());
+                self.clock.sleep(wait);
+                continue;
+            }
+            attempt += 1;
+            let sent = self.clock.instant();
+            let response = self.transport.send(request)?;
+            let jitter = {
+                use std::hash::{BuildHasher, Hasher};
+                (std::hash::RandomState::new().build_hasher().finish() >> 11) as f64 / (1u64 << 53) as f64
+            };
+            self.limit.observe_status(sent, self.clock.instant(), response.status, retry_after(&response), jitter);
+            if !rate_limited(&response) || attempt >= LIMITED_ATTEMPTS {
+                return Ok(response);
+            }
+            waiting.get_or_insert_with(|| self.limit.waiting());
+        }
+    }
+
     /// GET `url`, following up to `redirects` redirects. A redirect never carries a header (so never the
     /// cookie, the broker's token or the API key). Plain http is only the broker on this machine (`plain_http`).
     fn get(&self, url: &str, headers: Vec<(&'static str, String)>, redirects: u32, plain_http: bool) -> Result<Response, TransportError> {
@@ -899,7 +957,7 @@ impl Downloader {
         }
         let mut all = vec![("User-Agent", USER_AGENT.to_string())];
         all.extend(headers);
-        let response = self.transport.send(&Request { method: Method::Get, url: url.to_string(), headers: all, body: Vec::new() })?;
+        let response = self.send(&Request { method: Method::Get, url: url.to_string(), headers: all, body: Vec::new() })?;
         if (300..400).contains(&response.status) && redirects > 0 {
             if let Some(location) = response.header("location").filter(|location| !location.is_empty()) {
                 return self.get(&join_url(url, location), Vec::new(), redirects - 1, false);
@@ -912,7 +970,7 @@ impl Downloader {
         let mut headers = vec![("User-Agent", USER_AGENT.to_string()), ("Content-Type", "application/json".to_string())];
         headers.extend(target.headers.iter().cloned());
         headers.extend(extra);
-        self.transport.send(&Request { method: Method::Post, url: target.url.clone(), headers, body: body.as_bytes().to_vec() })
+        self.send(&Request { method: Method::Post, url: target.url.clone(), headers, body: body.as_bytes().to_vec() })
     }
 
     /// Without the account: asset delivery itself, bare. With it: the same route behind the broker's
@@ -1017,8 +1075,12 @@ impl Downloader {
     fn delivery_location(&self, asset: &AssetRef) -> Result<String, String> {
         let route = format!("/v1/assetId/{}", asset.route());
         let (mut last_status, mut last_error, mut account_tried, mut refusal) = (0i64, None::<Value>, false, None::<String>);
-        let mut key_failure = None::<String>;
+        let (mut key_failure, mut limited) = (None::<String>, false);
         for with_account in [false, true] {
+            // The public route's rate limit says nothing about the asset, and is not got around with the account
+            if limited {
+                break;
+            }
             // After the public route refused the asset as private (401 or 403, its status or its error's code)
             let private = last_status == 401 || last_status == 403 || last_error.as_ref().is_some_and(|error| matches!(error["code"].as_f64(), Some(code) if code == 401.0 || code == 403.0));
             if with_account && private {
@@ -1049,6 +1111,7 @@ impl Downloader {
                 }
             };
             last_status = response.status.into();
+            limited = rate_limited(&response);
             if target.broker {
                 if let Some(text) = self.broker_refusal(&response) {
                     refusal = Some(text);
@@ -1781,6 +1844,11 @@ pub(crate) mod tests {
             *self.now.lock().unwrap() += duration;
             self.waits.lock().unwrap().push(duration);
         }
+
+        fn instant(&self) -> Instant {
+            static START: OnceLock<Instant> = OnceLock::new();
+            *START.get_or_init(Instant::now) + self.now()
+        }
     }
 
     impl Downloader {
@@ -1796,6 +1864,7 @@ pub(crate) mod tests {
                 load_api_key: Box::new(|| None),
                 clock: Arc::new(TestClock::default()),
                 key_resume: Mutex::new(Duration::ZERO),
+                limit: Arc::default(),
                 studio: Studio::Off,
                 storage: None,
             }
@@ -2380,6 +2449,88 @@ pub(crate) mod tests {
         assert!(fetch("605", vec![status(429, &[("x-ratelimit-reset", "7")], ""), status(429, &[("retry-after", "3600")], ""), located("605")]).is_ok());
         assert_eq!((key_requests(), waits()), (3, seconds(&[7, 60])));
         assert_eq!([leading_number("59"), leading_number(" 0.5 "), leading_number("1000, 1000;w=60"), leading_number("soon")], [Some(59.0), Some(0.5), Some(1000.0), None]);
+    }
+
+    /// A 429 on the public route pauses every request without the key, is asked again there once its Retry-After
+    /// (else 1, 2, 4... s and up to a quarter) has passed, and never sends the request to the account broker
+    #[test]
+    fn a_rate_limit_is_waited_out_and_never_got_around_with_the_account() {
+        let temp = Temp::new("shared-limits");
+        let answers: Arc<Mutex<std::collections::VecDeque<Result<Response, String>>>> = Arc::default();
+        let queue = answers.clone();
+        let fake = Fake::new(move |seen| match host_of(&seen.url) {
+            DELIVERY_HOST => queue.lock().unwrap().pop_front().unwrap_or_else(|| panic!("unexpected request {}", seen.url)),
+            "cdn.example" => ok(png()),
+            host => panic!("asked {host}"),
+        });
+        let clock = Arc::new(TestClock::default());
+        let mut downloader = Downloader::for_tests(&temp.0.join("assets"), fake.clone()).with_account(Account::Broker { url: "https://broker.example".into(), token: "dummy-token".into() });
+        let shared: Arc<dyn Clock> = clock.clone();
+        downloader.clock = shared;
+        let located = |id: &str| ok(json!({"location": format!("https://cdn.example/{id}")}).to_string());
+        let waits = || std::mem::take(&mut *clock.waits.lock().unwrap());
+        let fetch = |id: &str, queued: Vec<Result<Response, String>>| {
+            *answers.lock().unwrap() = queued.into();
+            fake.clear();
+            downloader.fetch_asset_id(id, false, false, None)
+        };
+        assert!(fetch("701", vec![status(429, &[("retry-after", "90")], ""), located("701")]).is_ok());
+        assert_eq!(waits(), [Duration::from_secs(90)]);
+        assert!(fetch("702", vec![status(429, &[], ""), status(429, &[], ""), located("702")]).is_ok());
+        let backed_off: Vec<f64> = waits().iter().map(Duration::as_secs_f64).collect();
+        assert!(backed_off.len() == 2 && (1.0..=1.25).contains(&backed_off[0]) && (2.0..=2.5).contains(&backed_off[1]), "{backed_off:?}");
+        // One longer than a request waits: the answer, and no request goes until it has passed
+        let limited = fetch("703", vec![status(503, &[("retry-after", "3600")], "")]).unwrap_err();
+        assert!(limited.contains("HTTP 429"), "{limited}");
+        assert!(fetch("704", vec![]).is_err() && fake.urls().is_empty());
+        clock.sleep(Duration::from_secs(3600));
+        assert!(fetch("703", vec![located("703")]).is_ok());
+    }
+
+    /// The downloads keep r-object's pace: one in the process, so a 429 that either meets holds the other, and a
+    /// request of either waiting for one holds r-object's download ahead back
+    #[test]
+    fn a_rate_limit_is_one_for_the_process() {
+        // (one r-object-assets in the build: a second, at another rev, would be another type and not compile)
+        assert!(Arc::ptr_eq(&Downloader::new(Path::new(".")).limit, &r_object_assets::RateLimit::shared()));
+        #[cfg(feature = "desktop")]
+        assert!(Arc::ptr_eq(&r_object_assets::RateLimit::shared(), &r_object::r_object_assets::RateLimit::shared()));
+        let temp = Temp::new("one-limit");
+        let limit = Arc::new(r_object_assets::RateLimit::default());
+        let answers: Arc<Mutex<std::collections::VecDeque<Result<Response, String>>>> = Arc::default();
+        let (queue, seen_waiting, watched) = (answers.clone(), Arc::new(Mutex::new(Vec::new())), limit.clone());
+        let waited = seen_waiting.clone();
+        let fake = Fake::new(move |seen| match host_of(&seen.url) {
+            DELIVERY_HOST => {
+                waited.lock().unwrap().push(watched.awaited());
+                queue.lock().unwrap().pop_front().unwrap_or_else(|| panic!("unexpected request {}", seen.url))
+            }
+            "cdn.example" => ok(png()),
+            host => panic!("asked {host}"),
+        });
+        let clock = Arc::new(TestClock::default());
+        let mut downloader = Downloader::for_tests(&temp.0.join("assets"), fake.clone());
+        let shared: Arc<dyn Clock> = clock.clone();
+        (downloader.clock, downloader.limit) = (shared, limit.clone());
+        let located = |id: &str| ok(json!({"location": format!("https://cdn.example/{id}")}).to_string());
+        let fetch = |id: &str, queued: Vec<Result<Response, String>>| {
+            *answers.lock().unwrap() = queued.into();
+            downloader.fetch_asset_id(id, false, false, None)
+        };
+        // r-object met one (its Retry-After 90 s): this download waits it out first, counted as waiting
+        let now = clock.instant();
+        limit.observe_status(now, now, 429, Some(Duration::from_secs(90)), 0.0);
+        assert!(fetch("801", vec![located("801")]).is_ok());
+        assert_eq!(std::mem::take(&mut *clock.waits.lock().unwrap()), [Duration::from_secs(90)]);
+        // this one meets one and waits it out, seen by the download ahead as waiting until it is answered
+        assert!(fetch("802", vec![status(429, &[("retry-after", "30")], ""), located("802")]).is_ok());
+        assert_eq!(std::mem::take(&mut *clock.waits.lock().unwrap()), [Duration::from_secs(30)]);
+        assert_eq!(*seen_waiting.lock().unwrap(), [true, false, true]);
+        assert!(!limit.awaited());
+        // one longer than a request waits is its answer, and holds r-object's requests (Client::limited) until it ends
+        assert!(fetch("803", vec![status(429, &[("retry-after", "3600")], "")]).is_err());
+        let now = clock.instant();
+        assert!(limit.paused(now) && limit.paused(now + Duration::from_secs(3599)) && !limit.paused(now + Duration::from_secs(3600)));
     }
 
     /// Child processes that download nothing lose every credential; the ViewportFrame worker loses the API key

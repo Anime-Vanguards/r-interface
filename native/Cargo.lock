@@ -3221,6 +3221,7 @@ dependencies = [
  "r-engine-profile-view",
  "r-object",
  "r-object-archive 0.24.0",
+ "r-object-assets",
  "raw-window-handle",
  "rayon",
  "rbx_binary 2.0.1",
