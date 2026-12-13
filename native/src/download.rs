@@ -916,7 +916,8 @@ impl Downloader {
     }
 
     /// Sends `request` once no rate limit holds it, and again after one it meets ([`Self::limit`]: its Retry-After,
-    /// else 1, 2, 4... 60 s and up to a quarter more), LIMITED_ATTEMPTS requests in all. Meanwhile it counts as
+    /// else 1, 2, 4... 60 s and up to a quarter more), LIMITED_ATTEMPTS requests in all. A longer Retry-After holds
+    /// it a minute ([`r_object_assets::PROBE_AFTER`]), then one request asks again for all of them. Meanwhile it counts as
     /// waiting, which holds r-object's download ahead back. (One with the API key goes at that key's pace:
     /// [`Self::key_get`].)
     fn send(&self, request: &Request) -> Result<Response, TransportError> {
@@ -926,7 +927,7 @@ impl Downloader {
         let started = self.clock.now();
         let (mut attempt, mut waiting) = (0, None);
         loop {
-            if let Some(wait) = self.limit.admit(self.clock.instant()) {
+            if let Some(wait) = self.limit.admit(self.clock.instant(), false) {
                 if self.clock.now() - started + wait > LONGEST_WAIT {
                     return Ok(Response { status: 429, headers: Vec::new(), body: Vec::new() });
                 }
@@ -2474,17 +2475,22 @@ pub(crate) mod tests {
             fake.clear();
             downloader.fetch_asset_id(id, false, false, None)
         };
+        // a window's download waits a minute at most, then asks again
         assert!(fetch("701", vec![status(429, &[("retry-after", "90")], ""), located("701")]).is_ok());
-        assert_eq!(waits(), [Duration::from_secs(90)]);
+        assert_eq!(waits(), [r_object_assets::PROBE_AFTER]);
         assert!(fetch("702", vec![status(429, &[], ""), status(429, &[], ""), located("702")]).is_ok());
         let backed_off: Vec<f64> = waits().iter().map(Duration::as_secs_f64).collect();
         assert!(backed_off.len() == 2 && (1.0..=1.25).contains(&backed_off[0]) && (2.0..=2.5).contains(&backed_off[1]), "{backed_off:?}");
-        // One longer than a request waits: the answer, and no request goes until it has passed
-        let limited = fetch("703", vec![status(503, &[("retry-after", "3600")], "")]).unwrap_err();
+        // An hour's: one request a minute asks again, each answered with another hour, until the download has
+        // waited as long as one does (then a 429 is its answer); never with the account
+        let hour = || status(503, &[("retry-after", "3600")], "");
+        let limited = fetch("703", vec![hour(), hour(), hour()]).unwrap_err();
         assert!(limited.contains("HTTP 429"), "{limited}");
-        assert!(fetch("704", vec![]).is_err() && fake.urls().is_empty());
-        clock.sleep(Duration::from_secs(3600));
+        assert_eq!(waits(), [r_object_assets::PROBE_AFTER; 2]);
+        assert!(fake.urls().len() == 3 && fake.urls().iter().all(|url| host_of(url) == DELIVERY_HOST), "{:?}", fake.urls());
+        // the next asks again a minute after the last answer, and is answered
         assert!(fetch("703", vec![located("703")]).is_ok());
+        assert_eq!(waits(), [r_object_assets::PROBE_AFTER]);
     }
 
     /// The downloads keep r-object's pace: one in the process, so a 429 that either meets holds the other, and a
@@ -2517,20 +2523,24 @@ pub(crate) mod tests {
             *answers.lock().unwrap() = queued.into();
             downloader.fetch_asset_id(id, false, false, None)
         };
-        // r-object met one (its Retry-After 90 s): this download waits it out first, counted as waiting
+        // r-object met one (its Retry-After 90 s): this download waits for it first, a minute at most (then it
+        // asks again for all of them), counted as waiting
         let now = clock.instant();
         limit.observe_status(now, now, 429, Some(Duration::from_secs(90)), 0.0);
         assert!(fetch("801", vec![located("801")]).is_ok());
-        assert_eq!(std::mem::take(&mut *clock.waits.lock().unwrap()), [Duration::from_secs(90)]);
+        assert_eq!(std::mem::take(&mut *clock.waits.lock().unwrap()), [r_object_assets::PROBE_AFTER]);
         // this one meets one and waits it out, seen by the download ahead as waiting until it is answered
         assert!(fetch("802", vec![status(429, &[("retry-after", "30")], ""), located("802")]).is_ok());
         assert_eq!(std::mem::take(&mut *clock.waits.lock().unwrap()), [Duration::from_secs(30)]);
         assert_eq!(*seen_waiting.lock().unwrap(), [true, false, true]);
         assert!(!limit.awaited());
-        // one longer than a request waits is its answer, and holds r-object's requests (Client::limited) until it ends
-        assert!(fetch("803", vec![status(429, &[("retry-after", "3600")], "")]).is_err());
+        // an hour's: the window's download asks again after a minute and is answered; r-object's download ahead
+        // waits out the hour (Client::limited)
+        assert!(fetch("803", vec![status(429, &[("retry-after", "3600")], ""), located("803")]).is_ok());
+        assert_eq!(std::mem::take(&mut *clock.waits.lock().unwrap()), [r_object_assets::PROBE_AFTER]);
         let now = clock.instant();
-        assert!(limit.paused(now) && limit.paused(now + Duration::from_secs(3599)) && !limit.paused(now + Duration::from_secs(3600)));
+        assert!(!limit.paused(now, false) && limit.paused(now, true) && limit.paused(now + Duration::from_secs(3539), true));
+        assert!(!limit.paused(now + Duration::from_secs(3540), true));
     }
 
     /// Child processes that download nothing lose every credential; the ViewportFrame worker loses the API key
