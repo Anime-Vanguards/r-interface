@@ -2599,12 +2599,14 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         if !used && !chrome && input_type == "Keyboard" {
             cx.fire_legacy("KeyDown", vec![legacy_key(cx, code)])?;
         }
-        cx.fire_uis(n.InputBegan, vec![Value::Instance(object), Value::Bool(used || chrome)]);
-        // (a number key equips or unequips a hotbar slot's tool, as a client's Backpack core script binds them from the key's
-        // InputBegan: the tool's events after the game's handlers of the key, which get it unprocessed; neither measured)
+        // Measured (a Studio 0.750 Play session, tools on One to Five): a number key equips or unequips its hotbar slot's tool after
+        // the bindings and the legacy Mouse's KeyDown and before UserInputService's event, which gets it unprocessed. A key a
+        // ContextActionService binding sinks (at the default priority or a high one) or a focused TextBox takes equips nothing;
+        // a binding that returns Pass and a selected button leave it to the hotbar.
         if !used && !chrome && input_type == "Keyboard" {
             crate::engine::chrome::hotbar_key(cx.lua, cx.engine, &code_name);
         }
+        cx.fire_uis(n.InputBegan, vec![Value::Instance(object), Value::Bool(used || chrome)]);
         if !used && !chrome {
             deliver_to_actions(cx, Some(code), true);
         }

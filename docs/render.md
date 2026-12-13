@@ -211,8 +211,10 @@ button opens.
 
 The keyboard's number keys work Roblox's backpack hotbar, as in a client: `1` to `9` and `0` equip the local player's
 tool in that slot (`Humanoid:EquipTool`, which reaches the server as a script's call does) and unequip it when it is the
-one held. The key still reaches the game unprocessed. A dead character, a focused `TextBox` and `Backpack` turned off
-take the keys away. The slots follow the tools as the client's Backpack core script does:
+one held. The tool moves after the legacy `Mouse.KeyDown` and before `UserInputService.InputBegan`, which gets the key unprocessed.
+A key that a `ContextActionService` binding sinks or a focused `TextBox` takes equips nothing, and neither does any key
+while `Backpack` is turned off; a binding that returns `Pass`, a selected button and a dead character leave the keys
+working. The slots, as measured in a Studio 0.750 Play session:
 
 - A tool that comes into the local player's `Backpack` or character takes the first empty slot, so the slots fill in the
   order the tools come. Past the ten slots a tool goes to the inventory, which no key reaches.
@@ -220,10 +222,11 @@ take the keys away. The slots follow the tools as the client's Backpack core scr
 - A tool that leaves both empties its slot and the others keep theirs: with tools on `1`, `2` and `3`, losing the first
   leaves `2` and `3` where they were, and the next tool to come takes `1`.
 - A new character empties every slot and fills them again with the tools already in it, then the `Backpack`'s, in child
-  order.
+  order. A `StarterGear` tool equipped on spawn keeps its place in that order.
+- A slot that empties stays empty while the inventory has tools: they do not move up.
 
-Not done: the hotbar's other keys (Backspace drops a `CanBeDropped` tool, the backquote key opens the inventory), the
-fewer slots a small or touch screen has, and a `StarterGear` tool equipped on spawn moving to the first slot.
+Not done: the hotbar's other keys (Backspace drops a `CanBeDropped` tool, the backquote key opens the inventory) and the
+fewer slots a small or touch screen has.
 
 ## The Sky backdrop (`--background sky`)
 

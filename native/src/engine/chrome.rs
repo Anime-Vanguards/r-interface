@@ -830,8 +830,8 @@ fn toggle_list(engine: &Engine, on: bool) {
 /// The keys of the hotbar's slots, the first slot's first
 const HOTBAR_KEYS: [&str; 10] = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Zero"];
 
-/// The local player's tools where a client's Backpack core script puts them: in the hotbar's ten slots (a desktop's; a small
-/// touch screen's three are not done), with gaps, and past them in the inventory, which no key reaches
+/// The local player's tools where a client puts them: in the hotbar's ten slots (a desktop's; a small touch screen's fewer are not
+/// done), with gaps, and past them in the inventory, which no key reaches (measured, [`sync_hotbar`])
 #[derive(Default)]
 struct Hotbar {
     /// The character the slots were filled for: a new one empties them
@@ -863,9 +863,8 @@ impl Hotbar {
     }
 }
 
-/// Follows the local player's tools into the hotbar's slots as they move, as a client's Backpack core script does with its
-/// Backpack's and character's ChildAdded and ChildRemoved: [`sync_hotbar`] after each move of a Tool or a Backpack and each
-/// change of the local player's Character. Playing clients only.
+/// Keeps the hotbar's slots in the order the local player's tools come (measured, [`sync_hotbar`]): runs it after each move of a
+/// Tool or a Backpack and each change of the local player's Character. Playing clients only.
 fn install_hotbar(engine: &Rc<Engine>) {
     if engine.options.edit_mode() || engine.options.server() {
         return;
@@ -896,11 +895,13 @@ fn install_hotbar(engine: &Rc<Engine>) {
     }));
 }
 
-/// Brings the hotbar up to the local player's tools now, as the client's Backpack core script keeps its slots: a tool that left
-/// both the Backpack and the character empties its slot and the others keep theirs, and a tool that came takes the first empty
-/// slot, so (run as each tool moves) the slots fill in the order the tools come. A tool keeps its slot as it moves between the
-/// two. A new character empties every slot and fills them again with its tools, then the Backpack's, in child order, as the
-/// client's CharacterAdded does. Not done: a StarterGear tool the new character holds moving to the first slot.
+/// Brings the hotbar up to the local player's tools now. Measured by which tool each number key equips (a Studio 0.750 Play
+/// session, desktop, tools made with Instance.new): a tool that left both the Backpack and the character empties its slot and
+/// the others keep theirs (twelve tools, the first destroyed: One equips nothing, Two to Zero what they did, the two past the
+/// tenth stay out of reach), and a tool that came takes the first empty slot, so (run as each tool moves) the slots fill in
+/// the order the tools come. A tool a script equipped before any key keeps its slot. A new character empties every slot and
+/// fills them again with the tools it already holds, then the Backpack's; a tool it gets later (a StarterGear tool equipped
+/// on spawn too) has the slot of its turn.
 fn sync_hotbar(engine: &Engine, state: &State) {
     let reflection = &engine.reflection;
     let (Some(player), Some(character), Some(backpack_class), Some(tool_class)) =
@@ -931,11 +932,11 @@ fn sync_hotbar(engine: &Engine, state: &State) {
 }
 
 /// A keyboard's number key that nothing took: the local player's tool in that hotbar slot ([`sync_hotbar`]) is equipped with
-/// Humanoid:EquipTool, or unequipped with UnequipTools when it is the one held, as a 0.747 client's Backpack core script binds
-/// the keys (World input/tool: One equips the StarterPack's tool, which a click then activates on the client and its server; two
-/// sessions). Every playing client has them (one without a top bar too: unmeasured); edit mode, a server, SetCoreGuiEnabled
-/// Backpack (or All) false and a dead or missing Humanoid none. The hotbar is not drawn. An error of the calls is logged and
-/// the key goes on to the game's bindings.
+/// Humanoid:EquipTool, or unequipped with UnequipTools when it is the one held (World input/tool, two 0.747 sessions: One equips
+/// the StarterPack's tool, which a click then activates on the client and its server). Measured (a Studio 0.750 Play session):
+/// a dead Humanoid's keys still equip and unequip; SetCoreGuiEnabled Backpack false takes them away. Every playing client has
+/// them (one without a top bar too: unmeasured); edit mode, a server and a character without a Humanoid none. The hotbar is
+/// not drawn. An error of the calls is logged and the key goes on to the game.
 pub fn hotbar_key(lua: &mlua::Lua, engine: &Rc<Engine>, key: &str) {
     let Some(slot) = HOTBAR_KEYS.iter().position(|name| *name == key) else { return };
     if engine.options.edit_mode() || engine.options.server() || !engine.gui().chrome.backpack.get().on {
@@ -951,8 +952,8 @@ fn select_hotbar_slot(lua: &mlua::Lua, engine: &Rc<Engine>, slot: usize) -> mlua
     let (humanoid, tool, held) = {
         let state = engine.state.borrow();
         let reflection = &engine.reflection;
-        let (Some(player), Some(character), Some(health), Some(humanoid_class)) =
-            (engine.world().local_player, reflection.name_id("Character"), reflection.name_id("Health"), reflection.class_id("Humanoid"))
+        let (Some(player), Some(character), Some(humanoid_class)) =
+            (engine.world().local_player, reflection.name_id("Character"), reflection.class_id("Humanoid"))
         else {
             return Ok(());
         };
@@ -960,16 +961,12 @@ fn select_hotbar_slot(lua: &mlua::Lua, engine: &Rc<Engine>, slot: usize) -> mlua
             Some(Value::Instance(id)) if state.dom.get(*id).is_some() => *id,
             _ => return Ok(()),
         };
-        // (a dead Humanoid's keys do nothing: unmeasured)
         let Some(humanoid) = state.dom.find_child_of_class(character, humanoid_class) else { return Ok(()) };
-        if state.dom.raw_get(humanoid, health).and_then(Value::as_number).is_some_and(|health| health <= 0.0) {
-            return Ok(());
-        }
         sync_hotbar(engine, &state);
         let Some(tool) = engine.gui().chrome.hotbar.borrow().slots[slot] else { return Ok(()) };
         (humanoid, tool, state.dom.at(tool).parent == Some(character))
     };
-    // (a client's own call, as the core script's: the tool moves, is gripped and reaches the server as a script's EquipTool does)
+    // (a client's own call: the tool moves, is gripped and reaches the server as a script's EquipTool does)
     let mlua::Value::UserData(object) = instance_value(lua, engine, humanoid)? else { return Ok(()) };
     if held {
         object.call_method::<()>("UnequipTools", ())
