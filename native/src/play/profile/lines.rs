@@ -7,9 +7,30 @@
 
 use serde_json::{Value, json};
 
-/// What makes two output lines the same line
-fn key(line: &Value) -> (u64, &str, &str, &str) {
-    (line["seg"].as_u64().unwrap_or(0), line["side"].as_str().unwrap_or(""), line["kind"].as_str().unwrap_or(""), line["message"].as_str().unwrap_or(""))
+/// What makes two output lines the same line: their place, side, kind and message, the message's addresses left out
+type Key = (u64, String, String, String);
+
+fn key(line: &Value) -> Key {
+    (line["seg"].as_u64().unwrap_or(0), line["side"].as_str().unwrap_or("").into(), line["kind"].as_str().unwrap_or("").into(), without_addresses(line["message"].as_str().unwrap_or("")))
+}
+
+/// A message with each address (`0x` and six or more hex digits: a printed table's or function's, which another process
+/// puts elsewhere) as `0x?`
+fn without_addresses(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find("0x") {
+        let digits = rest[at + 2..].bytes().take_while(u8::is_ascii_hexdigit).count();
+        out.push_str(&rest[..at + 2]);
+        if digits >= 6 {
+            out.push('?');
+        } else {
+            out.push_str(&rest[at + 2..at + 2 + digits]);
+        }
+        rest = &rest[at + 2 + digits..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Where a line was printed: its place, then its time
@@ -29,10 +50,13 @@ const ORDERED_CELLS: usize = 4_000_000;
 /// common subsequence of the two, after their shared start and end (both in order). A very long differing middle is compared
 /// by how often each line occurs instead.
 pub fn differences(recorded: &[Value], replayed: &[Value]) -> (Vec<Value>, Vec<Value>) {
-    let prefix = recorded.iter().zip(replayed).take_while(|(a, b)| key(a) == key(b)).count();
-    let suffix = recorded[prefix..].iter().rev().zip(replayed[prefix..].iter().rev()).take_while(|(a, b)| key(a) == key(b)).count();
+    let (recorded_keys, replayed_keys): (Vec<Key>, Vec<Key>) = (recorded.iter().map(key).collect(), replayed.iter().map(key).collect());
+    let prefix = recorded_keys.iter().zip(&replayed_keys).take_while(|(a, b)| a == b).count();
+    let suffix = recorded_keys[prefix..].iter().rev().zip(replayed_keys[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
     let run = &recorded[prefix..recorded.len() - suffix];
     let own = &replayed[prefix..replayed.len() - suffix];
+    let run_keys = &recorded_keys[prefix..recorded.len() - suffix];
+    let own_keys = &replayed_keys[prefix..replayed.len() - suffix];
     if run.len() * own.len() > ORDERED_CELLS {
         return by_counts(run, own);
     }
@@ -41,13 +65,13 @@ pub fn differences(recorded: &[Value], replayed: &[Value]) -> (Vec<Value>, Vec<V
     let mut table = vec![0u32; (run.len() + 1) * width];
     for i in (0..run.len()).rev() {
         for j in (0..own.len()).rev() {
-            table[i * width + j] = if key(&run[i]) == key(&own[j]) { table[(i + 1) * width + j + 1] + 1 } else { table[(i + 1) * width + j].max(table[i * width + j + 1]) };
+            table[i * width + j] = if run_keys[i] == own_keys[j] { table[(i + 1) * width + j + 1] + 1 } else { table[(i + 1) * width + j].max(table[i * width + j + 1]) };
         }
     }
     let (mut missing, mut extra) = (Vec::new(), Vec::new());
     let (mut i, mut j) = (0, 0);
     while i < run.len() && j < own.len() {
-        if key(&run[i]) == key(&own[j]) {
+        if run_keys[i] == own_keys[j] {
             i += 1;
             j += 1;
         } else if table[(i + 1) * width + j] >= table[i * width + j + 1] {
@@ -67,7 +91,7 @@ pub fn differences(recorded: &[Value], replayed: &[Value]) -> (Vec<Value>, Vec<V
 fn by_counts(run: &[Value], own: &[Value]) -> (Vec<Value>, Vec<Value>) {
     use std::collections::HashMap;
     let surplus = |a: &[Value], b: &[Value]| {
-        let mut left: HashMap<_, usize> = HashMap::new();
+        let mut left: HashMap<Key, usize> = HashMap::new();
         for line in b {
             *left.entry(key(line)).or_default() += 1;
         }
@@ -136,6 +160,16 @@ mod tests {
         let first = first_from(&missing, &extra, (0, 4.8)).unwrap();
         assert_eq!(describe(&first), "missing at place 0 4.843 s: client warn \"LastInputType Change listener called with current type.\"");
         assert_eq!(first_from(&missing, &extra, (0, 5.0)), None);
+    }
+
+    /// A printed table's address is another in every process (000923's `[Player Data]: table: 0x...` on the server)
+    #[test]
+    fn lines_that_differ_only_in_an_address_are_the_same() {
+        let run = vec![line(0.05, "server", "print", "[Player Data]: table: 0x00000294febc1bd0")];
+        let replay = vec![line(0.05, "server", "print", "[Player Data]: table: 0x000001c6b8dd7760")];
+        assert_eq!(differences(&run, &replay), (vec![], vec![]));
+        assert_eq!(without_addresses("0x1f of 0xABCDEF12 and 0x"), "0x1f of 0x? and 0x");
+        assert_ne!(differences(&[line(1.0, "client", "print", "0x10")], &[line(1.0, "client", "print", "0x11")]), (vec![], vec![]));
     }
 
     #[test]
