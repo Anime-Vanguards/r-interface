@@ -441,6 +441,8 @@ fn replay(args: &Args) -> Result<Value> {
     options.download_ahead = requested.effective() == DrawAssets::Window;
     let mut play = Play::open_parallel(&options)?;
     play.draw_assets = requested.effective();
+    // (a replay of a window reads ahead what the place's last window loaded, as the window does)
+    play.start_read_ahead();
     eprintln!("r-interface profile replay: {} assets", play.draw_assets.name());
     let mut queue = ReplayQueue::new();
     let mut replayed = 0usize;

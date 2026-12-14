@@ -34,6 +34,7 @@ pub fn run(mut options: Options) -> Result<()> {
     options.fetches = super::fetch_log::window_plan();
     let mut play = Play::open_parallel(&options)?;
     play.draw_assets = super::DrawAssets::Window.effective();
+    play.start_read_ahead();
     let gpu = play.gpu().clone();
     // (the place's server keeps a live server's 60 Hz however fast the window draws; R_INTERFACE_PLAY_FIXED_SERVER=0 steps it with
     // every frame, as a headless run, a proof and a replay of an older flag do)
@@ -135,6 +136,7 @@ pub(super) fn run_from_standby(mut parked: super::ParkedPlay, session: Option<mp
     super::direct::run_deferred_gpu(gpu_rx, viewport, vsync, own_desktop, move |gpu| {
         let mut play = tail.finish(gpu)?;
         play.draw_assets = super::DrawAssets::Window.effective();
+        play.start_read_ahead();
         if std::env::var("R_INTERFACE_PLAY_FIXED_SERVER").as_deref() != Ok("0") {
             play.keep_server_rate();
         }

@@ -483,6 +483,10 @@ pub struct Play {
     prefetched: Vec<String>,
     /// Downloads what the game's models draw while nothing on screen waits for a download
     _ahead: Option<ahead::Ahead>,
+    /// Reads what the place's last window loaded from disk into the world's renderer ([`Play::start_read_ahead`])
+    read_ahead: Option<r_object::render::ReadAhead>,
+    /// Whether [`Play::start_read_ahead`] has looked for a list to read (once the world was there to read it into)
+    read_ahead_tried: bool,
     /// Cached scene time before `pending_wake_draw` returns `world` from its background thread
     cached_time: f64,
     /// In-flight Frame-`N_boot` world & GUI draws started during standby wake before `PlayApp::new`
@@ -558,6 +562,25 @@ impl Drop for Play {
                 let older = load_prefetch_list(&self.image_history).unwrap_or_default();
                 save_prefetch_list(&self.image_history, &recent_images(images, older));
             }
+        }
+        if self.remembers && self.draw_assets == DrawAssets::Window && read_ahead_enabled()
+            && let Some(world) = &self.world
+        {
+            let loads = world.kept.streamed_loads();
+            if !loads.is_empty() {
+                let path = loads_list(&self.drawn_log);
+                let older = load_prefetch_list(&path).unwrap_or_default();
+                save_prefetch_list(&path, &recent_images(loads, older));
+            }
+        }
+        if let Some(ahead) = &self.read_ahead {
+            use std::sync::atomic::Ordering;
+            eprintln!(
+                "r-interface play: read ahead {} files from disk ({} not there{})",
+                ahead.loaded.load(Ordering::Relaxed),
+                ahead.absent.load(Ordering::Relaxed),
+                if ahead.capped.load(Ordering::Relaxed) { ", stopped at its memory cap" } else { "" }
+            );
         }
         if self.remembers && self.draw_assets == DrawAssets::Window && ahead::enabled()
             && let Some(world) = &self.world
@@ -1844,6 +1867,8 @@ impl ParkedPlayRest {
             given_fetches: None,
             fetch_difference: None,
             prefetched: self.prefetched,
+            read_ahead: None,
+            read_ahead_tried: false,
             _ahead: self.ahead,
             cached_time: self.cached_time,
             pending_wake_draw,
@@ -2516,6 +2541,8 @@ impl Play {
             given_fetches: None,
             fetch_difference: None,
             prefetched: prefetch_list.unwrap_or_default(),
+            read_ahead: None,
+            read_ahead_tried: false,
             _ahead: opening_ahead,
             cached_time: 0.0,
             pending_wake_draw: None,
@@ -2558,8 +2585,25 @@ impl Play {
 
     /// Triggers an asynchronous pipeline-cache save right after Frame 1 and Frame 10 (after
     /// background GUI shader variants finish), never blocking the render thread.
+    /// A window reads what the place's last window loaded from disk into its world's renderer, on threads of its own beside
+    /// its first frames: its draws then find those files ready and draw them in the frame that asks (r-object's
+    /// `Renderer::read_ahead`). Once, for a window that draws only what it sees ([`read_ahead_enabled`]), as soon as its world
+    /// is back from the thread that warms it: asked at the switch to window drawing and on each drawn world frame (a fast
+    /// boot draws its first frames before the switch, while the world is away).
+    pub(super) fn start_read_ahead(&mut self) {
+        if self.read_ahead_tried || self.draw_assets != DrawAssets::Window || !read_ahead_enabled() {
+            return;
+        }
+        let Some(world) = &self.world else { return };
+        self.read_ahead_tried = true;
+        let Some(lines) = load_prefetch_list(&loads_list(&self.drawn_log)).filter(|lines| !lines.is_empty()) else { return };
+        eprintln!("r-interface play: reading ahead {} images and meshes the place's last window loaded", lines.len());
+        self.read_ahead = Some(world.renderer.read_ahead(lines, READ_AHEAD_THREADS, READ_AHEAD_MOST));
+    }
+
     fn note_world_drawn(&mut self) {
         self.drawn_world_frames += 1;
+        self.start_read_ahead();
         if self.drawn_world_frames == 1 {
             self.warmup_kept = None;
             if self.draw_assets == DrawAssets::Window
@@ -3588,6 +3632,21 @@ fn recent_images(mut latest: Vec<String>, older: Vec<String>) -> Vec<String> {
     latest.extend(older.into_iter().filter(|uri| !seen.contains(uri)));
     latest.truncate(LIMIT);
     latest
+}
+
+/// `R_INTERFACE_PLAY_READ_AHEAD=0`: a window does not read ahead what the place's last window loaded, nor write it down.
+fn read_ahead_enabled() -> bool {
+    std::env::var("R_INTERFACE_PLAY_READ_AHEAD").as_deref() != Ok("0")
+}
+
+/// Threads a read-ahead takes, beside the window's own: a 646-file lobby is read in about 0.1 s on them.
+const READ_AHEAD_THREADS: usize = 6;
+/// What a read-ahead may add to the renderer's caches at most.
+const READ_AHEAD_MOST: u64 = 1 << 30;
+
+/// The images and meshes the place's last windows loaded ([`r_object::render::ClipKept::streamed_loads`]), beside its drawn log.
+fn loads_list(drawn_log: &Path) -> PathBuf {
+    drawn_log.with_extension("loads")
 }
 
 fn warm_world_enabled() -> bool {
