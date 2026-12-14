@@ -1016,7 +1016,8 @@ impl AssetStore {
                 }
                 self.bytes += size;
                 if texture.id.0.starts_with("glyph-page:") {
-                    self.glyphs_arrived();
+                    // (a new page: no glyph drew from it yet; a text whose glyph named it could not be drawn)
+                    self.asset_revision = self.asset_revision.wrapping_add(1);
                 } else {
                     self.advance(Some(&texture.id));
                 }
@@ -1037,7 +1038,9 @@ impl AssetStore {
                     return;
                 }
                 self.active_pages.insert(id.clone());
-                self.glyphs_arrived();
+                self.asset_revision = self.asset_revision.wrapping_add(1);
+                // Glyphs arrive when a key is new (a glyph delivered again unchanged changes nothing: same_glyph)
+                let mut added = false;
                 if !self.atlases.contains_key(&id) && self.atlases.len() >= 128 {
                     let oldest = self
                         .atlases
@@ -1125,6 +1128,10 @@ impl AssetStore {
                                 layers,
                             },
                         );
+                        if before.is_none() && !added {
+                            added = true;
+                            self.glyphs_arrived();
+                        }
                         if let Some(before) = before {
                             // (a glyph rasterized again on another page, drawing the same, is not)
                             if !rebound && !self.same_glyph(&before) {
@@ -2537,7 +2544,7 @@ pub(crate) mod tests {
         assert_eq!(assets.text_revision(), text, "images leave the text revision");
         assets.handle(Completion::Texture(texture("glyph-page:0:1", 9), "glyph-page:0:1".into(), generation), &mut events);
         assert_eq!(assets.text_revision(), text, "a new glyph page leaves it");
-        assert_ne!(assets.glyph_arrivals(), 0, "a new glyph page is an arrival");
+        assert_eq!(assets.glyph_arrivals(), 0, "a page alone binds no glyph");
         assets.activate_fonts(&json!([{"file": "other.ttf"}]));
         assert_ne!(assets.text_revision(), text, "other fonts advance it");
     }
@@ -2578,6 +2585,10 @@ pub(crate) mod tests {
         assets.deliver_glyph_page("glyph-page:0:2", json!([row(42)]));
         assert_eq!(assets.text_revision(), text, "new keys on new pages leave the text revision");
         assert!(assets.glyph_arrivals() != arrivals);
+        let arrivals = assets.glyph_arrivals();
+        let inputs = assets.text_inputs_revision();
+        assets.deliver_glyph_page("glyph-page:0:9", json!([row(41), row(42)]));
+        assert_eq!((assets.glyph_arrivals(), assets.text_inputs_revision()), (arrivals, inputs), "the same glyphs again change no text");
         // The same glyph drawn the same on another page (deliver_glyph_page's pages are alike) is no rebind
         assets.deliver_glyph_page("glyph-page:0:3", json!([row(41)]));
         assert_eq!(assets.text_revision(), text, "the same glyph again leaves it");
