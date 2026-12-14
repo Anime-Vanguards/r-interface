@@ -332,22 +332,31 @@ impl ImageCache {
         }
     }
     /// A rounded quad's corner mask (quad_corner_mask, which reads the target origin `ox`, `oy` by its parity alone),
-    /// kept with the samples under their budget: the masks of equal quads are made once
+    /// kept with the samples under their budget: the masks of equal quads are made once. For a deferred job (`later`)
+    /// a mask not kept yet is what the job needs to make it: the job makes
+    /// it beside the frame's other layers, not the GUI thread, and it is kept after the frame's jobs ran
+    /// (keep_pending_samples). An image whose size animates (a UIScale tween) needs a new mask every frame: ~0.3 ms
+    /// each on the GUI thread, 9 ms in a menu's opening frames (FREEZE-1). R_INTERFACE_IMAGE_MASK_LATER=0: made here.
     #[allow(clippy::too_many_arguments)]
-    fn quad_mask(&mut self, source: &TextureAsset, w: usize, h: usize, span: [f64; 2], radii: [f64; 4], ox: i64, oy: i64) -> Arc<[f32]> {
+    fn mask_or_later(&mut self, source: &TextureAsset, w: usize, h: usize, span: [f64; 2], radii: [f64; 4], ox: i64, oy: i64, later: bool) -> QuadMask {
         if !mask_cache_enabled() {
-            return quad_corner_mask(w, h, span, radii, ox, oy).into();
+            return QuadMask::Ready(quad_corner_mask(w, h, span, radii, ox, oy).into());
         }
         let (px, py) = (ox.rem_euclid(2), oy.rem_euclid(2));
         self.clock = self.clock.wrapping_add(1);
         let key = format!("mask:{w}x{h}:{:?}:{:?}:{px}:{py}", span.map(f64::to_bits), radii.map(f64::to_bits));
         if let Some(entry) = self.samples.get_mut(&key) {
             entry.used = self.clock;
-            return entry.values.clone();
+            return QuadMask::Ready(entry.values.clone());
+        }
+        if later && mask_later_enabled() {
+            let slot = Arc::new(std::sync::OnceLock::new());
+            self.pending_samples.push((key, source.rgba.clone(), slot.clone()));
+            return QuadMask::Later { w, h, span, radii, parity: [px, py], slot };
         }
         let values: Arc<[f32]> = quad_corner_mask(w, h, span, radii, px, py).into();
         self.keep_values(key, values.clone(), source);
-        values
+        QuadMask::Ready(values)
     }
     /// Keeps `values` (a quad's samples or mask) under `key` within the samples' budget, least recently used out first
     fn keep_values(&mut self, key: String, values: Arc<[f32]>, source: &TextureAsset) {
@@ -786,7 +795,11 @@ pub fn quad_corner_mask_region(
 }
 
 /// The corner mask's pixels in `region` (x, y, width, height of the grid's pixels), the pixel at grid index (0, 0)
-/// at target (ox, oy): coarse derivative quads on the target's even coordinates (quad_corner_mask)
+/// at target (ox, oy): coarse derivative quads on the target's even coordinates (quad_corner_mask). Each quad's
+/// derivative width is computed once for its pixels, and a pixel lying deeper inside its quadrant's rounded rect than
+/// a quad's width can reach (with its quad in that quadrant) is 1 without it: the same values, bit for bit, as
+/// computing every pixel's quad (test corner_mask_equals_its_reference_bit_for_bit). R_INTERFACE_MASK_FAST=0: every
+/// pixel's quad computed.
 pub fn corner_mask_region(grid: MaskGrid, radii: [f64; 4], ox: i64, oy: i64, region: [usize; 4]) -> Vec<f32> {
     let (px2, py2) = (ox.rem_euclid(2), oy.rem_euclid(2));
     let [sw, sh] = grid.span;
@@ -801,27 +814,82 @@ pub fn corner_mask_region(grid: MaskGrid, radii: [f64; 4], ox: i64, oy: i64, reg
         let (qx, qy) = (px.abs() - hw + r, py.abs() - hh + r);
         if qx > 0.0 && qy > 0.0 { qx.hypot(qy) - r } else { qx.max(qy) - r }
     };
+    let width = |qi: i64, qj: i64| {
+        let origin = sd(qi, qj);
+        (sd(qi + 1, qj) - origin).abs() + (sd(qi, qj + 1) - origin).abs()
+    };
+    let shape = |t: f64| (t * t * (3.0 - 2.0 * t)) as f32;
     let [rx, ry, rw, rh] = region;
-    (0..rw * rh)
-        .map(|k| {
-            let (i, j) = ((rx + k % rw) as i64, (ry + k / rw) as i64);
-            let (qi, qj) = (i - (i + px2) % 2, j - (j + py2) % 2);
-            let origin = sd(qi, qj);
-            let fw = (sd(qi + 1, qj) - origin).abs() + (sd(qi, qj + 1) - origin).abs();
+    if !mask_fast_enabled() {
+        return (0..rw * rh)
+            .map(|k| {
+                let (i, j) = ((rx + k % rw) as i64, (ry + k / rw) as i64);
+                let (qi, qj) = (i - (i + px2) % 2, j - (j + py2) % 2);
+                let fw = width(qi, qj);
+                let d = sd(i, j);
+                let (px, py) = place(i, j);
+                let t = if super::coverage::square_corner(d, super::coverage::quadrant_radius(px, py, radii)) {
+                    1.0
+                } else if fw > 0.0 {
+                    (0.5 - d / fw).clamp(0.0, 1.0)
+                } else if d < 0.0 {
+                    1.0
+                } else {
+                    0.0
+                };
+                shape(t)
+            })
+            .collect();
+    }
+    // Within one quadrant sd is a rounded rect's distance, which moves no more than a step moves the point: a quad's
+    // width is at most kx + ky. A pixel with d below -(that, with room for rounding) has 0.5 - d / fw > 1 for any fw > 0,
+    // and with fw = 0 is 1 by d < 0: its coverage is 1 whatever its quad's width (shape(1) = 1)
+    let reach = (kx.abs() + ky.abs()) * 1.01 + 1e-9;
+    let side = |v: f64| v < 0.0;
+    let mut out = Vec::with_capacity(rw * rh);
+    // The widths of the quads of the current quad row, by quad column (rx - 1 .. rx + rw)
+    let mut widths: Vec<Option<f64>> = vec![None; rw + 2];
+    let mut quad_row = None;
+    for j in ry as i64..(ry + rh) as i64 {
+        let qj = j - (j + py2) % 2;
+        if quad_row != Some(qj) {
+            quad_row = Some(qj);
+            widths.iter_mut().for_each(|w| *w = None);
+        }
+        for i in rx as i64..(rx + rw) as i64 {
+            let qi = i - (i + px2) % 2;
             let d = sd(i, j);
             let (px, py) = place(i, j);
-            let t = if super::coverage::square_corner(d, super::coverage::quadrant_radius(px, py, radii)) {
-                1.0
-            } else if fw > 0.0 {
-                (0.5 - d / fw).clamp(0.0, 1.0)
-            } else if d < 0.0 {
+            // (deep: the quad's three points in the pixel's quadrant too)
+            let deep = d < -reach && {
+                let (ax, ay) = place(qi, qj);
+                let (bx, _) = place(qi + 1, qj);
+                let (_, cy) = place(qi, qj + 1);
+                side(ax) == side(px) && side(bx) == side(px) && side(ay) == side(py) && side(cy) == side(py)
+            };
+            let t = if super::coverage::square_corner(d, super::coverage::quadrant_radius(px, py, radii)) || deep {
                 1.0
             } else {
-                0.0
+                let slot = &mut widths[(qi - rx as i64 + 1) as usize];
+                let fw = *slot.get_or_insert_with(|| width(qi, qj));
+                if fw > 0.0 {
+                    (0.5 - d / fw).clamp(0.0, 1.0)
+                } else if d < 0.0 {
+                    1.0
+                } else {
+                    0.0
+                }
             };
-            (t * t * (3.0 - 2.0 * t)) as f32
-        })
-        .collect()
+            out.push(shape(t));
+        }
+    }
+    out
+}
+
+/// R_INTERFACE_MASK_FAST=0: corner_mask_region computes every pixel's derivative quad
+fn mask_fast_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_MASK_FAST").as_deref() != Ok("0"))
 }
 
 /// A UIGradient's canvas-style sampling over `raw` (the gradient line and its keypoints read once;
@@ -1007,6 +1075,39 @@ enum QuadValues {
     },
 }
 
+/// A quad's corner mask (ImageCache::mask_or_later), or what a job needs to make it
+enum QuadMask {
+    Ready(Arc<[f32]>),
+    Later {
+        w: usize,
+        h: usize,
+        span: [f64; 2],
+        radii: [f64; 4],
+        parity: [i64; 2],
+        slot: Arc<std::sync::OnceLock<Arc<[f32]>>>,
+    },
+}
+
+impl QuadMask {
+    /// The mask, made now if it was left for later (and handed to its slot, for the cache to keep)
+    fn values(self) -> Arc<[f32]> {
+        match self {
+            QuadMask::Ready(values) => values,
+            QuadMask::Later { w, h, span, radii, parity, slot } => {
+                let values: Arc<[f32]> = quad_corner_mask(w, h, span, radii, parity[0], parity[1]).into();
+                let _ = slot.set(values.clone());
+                values
+            }
+        }
+    }
+}
+
+/// R_INTERFACE_IMAGE_MASK_LATER=0: a deferred image's corner masks are made where it is drawn, not in its job
+fn mask_later_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_IMAGE_MASK_LATER").as_deref() != Ok("0"))
+}
+
 /// R_INTERFACE_IMAGE_SAMPLES_LATER=0: a deferred image's quads are sampled where it is drawn, not in its job
 fn samples_later_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1160,7 +1261,7 @@ pub fn plan_image(
         // The quad's corner mask at its target position (the layer sits at rect.x, rect.y; transform's translation
         // to the target)
         let mask = (rounded && !quad.unrounded).then(|| {
-            cache.quad_mask(
+            cache.mask_or_later(
                 texture,
                 qw,
                 qh,
@@ -1168,6 +1269,7 @@ pub fn plan_image(
                 radius,
                 (x0 + transform[4]).round() as i64,
                 (y0 + transform[5]).round() as i64,
+                deferred,
             )
         });
         work.push(([x0, y0, x1, y1], [qw, qh], values, mask));
@@ -1188,6 +1290,7 @@ pub fn plan_image(
                     values
                 }
             };
+            let mask = mask.map(QuadMask::values);
             let mesh = gradient.map(|g| gradient_mesh(g, rect.raw, color.map(|v| v as f64), alpha as f64, [x0, y0, x1, y1]));
             // A transparent sample shades to alpha 0 whatever the gradient (a 9-slice frame's empty centre), and to
             // the gradient's colour alone: with one colour throughout, those pixels skip the field
@@ -1918,6 +2021,35 @@ mod texture_mask_tests {
         }
     }
 
+    /// A deferred rounded image's corner mask is made in its job, not where it is planned (the GUI thread), and kept
+    /// once the frame's jobs ran: the next image of that size reads it (FREEZE-1: a UIScale tween's menu made ~30 masks
+    /// a frame on the GUI thread, 9 ms)
+    #[test]
+    fn a_deferred_images_corner_mask_is_made_in_its_job_and_kept() {
+        let rgba: Vec<u8> = (0..16 * 16 * 4).map(|i: u32| (i * 37 % 251) as u8).collect();
+        let texture = TextureAsset { id: crate::assets::AssetId("noise".into()), width: 16, height: 16, rgba: rgba.into(), coverage: false };
+        let identity = [1., 0., 0., 1., 0., 0.];
+        let node = |offset: f64| serde_json::json!({"image":{"uri":"noise","scaleType":"Stretch"},"gradient":{"color":[[0,1,0,0],[1,0,0,1]],"offset":[offset,0]}});
+        let rect = ImageRect { x: 31., y: 17., w: 155., h: 142., raw: [30.6, 17.2, 155.3, 141.8], snapped: true };
+        let masks = |cache: &ImageCache| cache.samples.keys().filter(|key| key.starts_with("mask:")).count();
+        let mut cache = ImageCache::default();
+        let Some(PlannedLayer::Pending(pending)) = plan_image(&node(0.), &texture, rect, [13.5; 4], identity, 1.5, &mut cache, true) else {
+            panic!("a miss is planned as a job")
+        };
+        assert_eq!(masks(&cache), 0, "no mask made where the image is planned");
+        let shaded = (pending.job)();
+        cache.keep_pending_samples();
+        assert_eq!(masks(&cache), 1, "the job's mask is kept");
+        // The next frame's step of the gradient: its own layer, the mask read from the cache, nothing left for later
+        let Some(PlannedLayer::Pending(next)) = plan_image(&node(0.1), &texture, rect, [13.5; 4], identity, 1.5, &mut cache, true) else {
+            panic!("a new gradient offset is a new layer")
+        };
+        assert!(cache.pending_samples.iter().all(|(key, ..)| !key.starts_with("mask:")), "the kept mask is read");
+        let sync = prepare_image(&node(0.1), &texture, rect, [13.5; 4], identity, 1.5, &mut ImageCache::default()).unwrap();
+        assert!(sync.rgba[..] == (next.job)()[..]);
+        assert_eq!(shaded.len(), sync.rgba.len());
+    }
+
     /// An image whose top edge, scaled into a resampled group texture, lies 0.0016 texel past a texel's centre fills
     /// that texel: the edge is on the rasterizer's 1/256 texel grid, on the centre. Measured on a client
     /// (fixtures/group-probe-corner.luau at 3x, Row3.G5.Motor: its snapped top 933 px in a group at 780 px whose 305
@@ -2074,5 +2206,129 @@ mod cache_tests {
             cache.store_with(format!("frame:{i}"), big(1), source.clone(), Instant::now(), true);
         }
         assert!(cache.cached("frame:0").is_some(), "a layer that came back is kept");
+    }
+}
+
+#[cfg(test)]
+mod corner_mask_tests {
+    use super::*;
+
+    // corner_mask_region as it was before its per-quad widths and its interior (FREEZE-1 G2): the exactness reference
+    fn corner_mask_region_reference(grid: MaskGrid, radii: [f64; 4], ox: i64, oy: i64, region: [usize; 4]) -> Vec<f32> {
+        let (px2, py2) = (ox.rem_euclid(2), oy.rem_euclid(2));
+        let [sw, sh] = grid.span;
+        let (hw, hh) = (sw / 2.0, sh / 2.0);
+        let [kx, ky] = grid.step;
+        let [fx, fy] = grid.first;
+        let radii = radii.map(|r| r.max(0.0));
+        let place = |i: i64, j: i64| (fx + i as f64 * kx - hw, fy + j as f64 * ky - hh);
+        let sd = |i: i64, j: i64| {
+            let (px, py) = place(i, j);
+            let r = crate::render::coverage::quadrant_radius(px, py, radii);
+            let (qx, qy) = (px.abs() - hw + r, py.abs() - hh + r);
+            if qx > 0.0 && qy > 0.0 { qx.hypot(qy) - r } else { qx.max(qy) - r }
+        };
+        let [rx, ry, rw, rh] = region;
+        (0..rw * rh)
+            .map(|k| {
+                let (i, j) = ((rx + k % rw) as i64, (ry + k / rw) as i64);
+                let (qi, qj) = (i - (i + px2) % 2, j - (j + py2) % 2);
+                let origin = sd(qi, qj);
+                let fw = (sd(qi + 1, qj) - origin).abs() + (sd(qi, qj + 1) - origin).abs();
+                let d = sd(i, j);
+                let (px, py) = place(i, j);
+                let t = if crate::render::coverage::square_corner(d, crate::render::coverage::quadrant_radius(px, py, radii)) {
+                    1.0
+                } else if fw > 0.0 {
+                    (0.5 - d / fw).clamp(0.0, 1.0)
+                } else if d < 0.0 {
+                    1.0
+                } else {
+                    0.0
+                };
+                (t * t * (3.0 - 2.0 * t)) as f32
+            })
+            .collect()
+    }
+
+    /// A mask of the sweeps below: grid, radii, origin, region
+    type MaskCase = (MaskGrid, [f64; 4], i64, i64, [usize; 4]);
+
+    fn mask_cases() -> Vec<MaskCase> {
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut cases = Vec::new();
+        for case in 0..3000 {
+            let unit = |v: u64| (v >> 11) as f64 / (1u64 << 53) as f64;
+            let w = [1, 2, 3, 7, 24, 55, 155, 260][(next() % 8) as usize];
+            let h = [1, 2, 5, 16, 42, 142, 201][(next() % 7) as usize];
+            let span = [w as f64 * [1.0, 0.98, 1.0 / 1.5, 1.3][(next() % 4) as usize] + unit(next()) * 0.7, h as f64 * [1.0, 1.02, 0.75][(next() % 3) as usize] + unit(next()) * 0.7];
+            let radius = |v: u64, u: f64| [0.0, 0.0, 1.0, 3.5, 13.5, 40.0, 500.0, u * 30.0][(v % 8) as usize];
+            let radii = if next() % 3 == 0 {
+                [radius(next(), unit(next())); 4]
+            } else {
+                [radius(next(), unit(next())), radius(next(), unit(next())), radius(next(), unit(next())), radius(next(), unit(next()))]
+            };
+            let grid = match case % 3 {
+                0 => MaskGrid::screen(w, h, span),
+                // a resampled group texture's texels: steps off the pixel grid, first texel offset
+                1 => {
+                    let step = [span[0] / (w as f64 + unit(next()) * 3.0), span[1] / (h as f64 + 1.25)];
+                    MaskGrid { span, first: [unit(next()) * 2.0 * step[0], (next() % 3) as f64 * step[1]], step }
+                }
+                _ => MaskGrid { span, first: [0.5, 0.5], step: [1.0, 1.0] },
+            };
+            let (ox, oy) = ((next() % 9) as i64 - 4, (next() % 9) as i64 - 4);
+            let region = if next() % 2 == 0 {
+                [0, 0, w, h]
+            } else {
+                let (x, y) = ((next() as usize) % w, (next() as usize) % h);
+                [x, y, 1 + (next() as usize) % (w - x), 1 + (next() as usize) % (h - y)]
+            };
+            cases.push((grid, radii, ox, oy, region));
+        }
+        cases
+    }
+
+    /// The fast corner mask equals the reference bit for bit over sizes, spans, mixed and huge radii, resampled grids,
+    /// origins of either parity and regions
+    #[test]
+    fn corner_mask_equals_its_reference_bit_for_bit() {
+        for (case, (grid, radii, ox, oy, region)) in mask_cases().into_iter().enumerate() {
+            let fast = corner_mask_region(grid, radii, ox, oy, region);
+            let reference = corner_mask_region_reference(grid, radii, ox, oy, region);
+            let differs = fast.iter().zip(&reference).position(|(a, b)| a.to_bits() != b.to_bits());
+            assert!(fast.len() == reference.len() && differs.is_none(), "case {case} at {differs:?}: {grid:?} {radii:?} {ox} {oy} {region:?}");
+        }
+    }
+
+    /// FREEZE-1 G2's timing of the corner mask against its reference (cargo test --release-strict -- --ignored
+    /// corner_mask_speed --nocapture)
+    #[test]
+    #[ignore]
+    fn corner_mask_speed() {
+        // the spike's masks: ~150 x 130 px rounded gradient images, radius 13.5, at 1.5x
+        let menu = vec![(MaskGrid::screen(155, 142, [155.3, 141.8]), [13.5; 4], 31, 17, [0, 0, 155, 142]); 200];
+        for (name, set) in [("sweep", mask_cases()), ("menu", menu)] {
+            let pixels: usize = set.iter().map(|c| c.4[2] * c.4[3]).sum();
+            type MaskFn = fn(MaskGrid, [f64; 4], i64, i64, [usize; 4]) -> Vec<f32>;
+            let arms: [(&str, MaskFn); 2] = [("reference", corner_mask_region_reference), ("fast", corner_mask_region)];
+            for (arm, f) in arms {
+                let mut best = f64::MAX;
+                for _ in 0..5 {
+                    let started = std::time::Instant::now();
+                    for c in &set {
+                        std::hint::black_box(f(c.0, c.1, c.2, c.3, c.4));
+                    }
+                    best = best.min(started.elapsed().as_secs_f64());
+                }
+                println!("corner mask {name} {arm}: {:.2} ns/px", best * 1e9 / pixels as f64);
+            }
+        }
     }
 }
