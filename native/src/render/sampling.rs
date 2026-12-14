@@ -13,8 +13,76 @@ pub struct MipLevel {
     pub data: Arc<[u8]>,
 }
 
+/// Mip chains made ahead of an image's first draw (prewarm_levels, on the asset worker as it decodes), by the address
+/// of the pixels they were made from: the levels below the first, and the pixels' weak handle (an entry whose pixels
+/// are gone is never taken, and leaves at the next prewarm)
+struct Prewarmed {
+    pixels: std::sync::Weak<[u8]>,
+    size: [usize; 2],
+    below: Vec<MipLevel>,
+}
+static PREWARMED: std::sync::Mutex<Option<HashMap<usize, Prewarmed>>> = std::sync::Mutex::new(None);
+/// The prewarmed levels' bytes at most (past it, entries leave to make room)
+const PREWARM_BUDGET: usize = 96 * 1024 * 1024;
+
+/// R_INTERFACE_MIP_PREWARM=0: a decoded image's mip chain is made where it is first drawn
+fn mip_prewarm_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_MIP_PREWARM").as_deref() != Ok("0"))
+}
+
+/// Makes `asset`'s mip chain now (an asset worker, as it decodes the image) for asset_levels to take at its first draw
+pub fn prewarm_levels(asset: &crate::assets::TextureAsset) {
+    if !mip_prewarm_enabled() || asset.coverage || editable_image(&asset.id.0) {
+        return;
+    }
+    let key = asset.rgba.as_ptr() as usize;
+    if PREWARMED.lock().is_ok_and(|map| map.as_ref().is_some_and(|map| map.contains_key(&key))) {
+        return;
+    }
+    let mut levels = texture_levels(asset.width as usize, asset.height as usize, asset.rgba.clone());
+    if levels.len() < 2 {
+        return;
+    }
+    let below = levels.split_off(1);
+    let Ok(mut map) = PREWARMED.lock() else { return };
+    let map = map.get_or_insert_with(HashMap::new);
+    map.retain(|_, entry| entry.pixels.strong_count() > 0);
+    let bytes = |entry: &Prewarmed| entry.below.iter().map(|l| l.data.len()).sum::<usize>();
+    let mut total: usize = map.values().map(bytes).sum();
+    let adding: usize = below.iter().map(|l| l.data.len()).sum();
+    if adding > PREWARM_BUDGET {
+        return;
+    }
+    while total + adding > PREWARM_BUDGET {
+        let Some(&oldest) = map.keys().next() else { break };
+        total -= map.remove(&oldest).as_ref().map_or(0, bytes);
+    }
+    map.insert(key, Prewarmed { pixels: Arc::downgrade(&asset.rgba), size: [asset.width as usize, asset.height as usize], below });
+}
+
+/// The levels prewarm_levels made for these very pixels, if any
+fn prewarmed_levels(asset: &crate::assets::TextureAsset) -> Option<Vec<MipLevel>> {
+    if !mip_prewarm_enabled() {
+        return None;
+    }
+    let key = asset.rgba.as_ptr() as usize;
+    let map = PREWARMED.lock().ok()?;
+    let entry = map.as_ref()?.get(&key)?;
+    let pixels = entry.pixels.upgrade()?;
+    if !Arc::ptr_eq(&pixels, &asset.rgba) || entry.size != [asset.width as usize, asset.height as usize] {
+        return None;
+    }
+    let mut levels = vec![MipLevel { width: entry.size[0], height: entry.size[1], data: pixels }];
+    levels.extend(entry.below.iter().cloned());
+    Some(levels)
+}
+
 /// A texture's levels as Studio samples it: an EditableImage's content has no mip chain (asset_levels)
 pub fn asset_levels(asset: &crate::assets::TextureAsset) -> Vec<MipLevel> {
+    if let Some(levels) = prewarmed_levels(asset) {
+        return levels;
+    }
     let mut levels = texture_levels(asset.width as usize, asset.height as usize, asset.rgba.clone());
     if editable_image(&asset.id.0) {
         levels.truncate(1);
@@ -704,6 +772,29 @@ mod mip_chain_tests {
     /// 16.16 fixed point, truncated. Over 147 texels (an odd level of a 2,352 px sprite sheet) the exact place of
     /// output texel 36 is source texel 73 itself; the fixed step puts it 1/65536 below, 255/256 of the way from
     /// texel 72, which a client read back as a level one darker there
+    /// An image's mip chain made as it decodes (prewarm_levels) is the chain asset_levels would make at its first draw,
+    /// taken from there (the same level allocations each time); other pixels of the same size are not given it
+    #[test]
+    fn a_prewarmed_mip_chain_is_the_one_made_at_the_first_draw() {
+        let rgba: Vec<u8> = (0..37u32 * 23 * 4).map(|i| (i * 53 % 251) as u8).collect();
+        let asset = crate::assets::TextureAsset {
+            id: crate::assets::AssetId("rbxassetid://prewarm-test".into()),
+            width: 37,
+            height: 23,
+            rgba: rgba.clone().into(),
+            coverage: false,
+        };
+        let fresh = texture_levels(37, 23, rgba.clone().into());
+        prewarm_levels(&asset);
+        let (a, b) = (asset_levels(&asset), asset_levels(&asset));
+        assert_eq!(a.len(), fresh.len());
+        for (level, made) in a.iter().zip(&fresh) {
+            assert_eq!((level.width, level.height, &*level.data), (made.width, made.height, &*made.data));
+        }
+        assert!(Arc::ptr_eq(&a[0].data, &asset.rgba) && Arc::ptr_eq(&a[1].data, &b[1].data), "taken from the prewarmed chain");
+        let other = crate::assets::TextureAsset { rgba: rgba.into(), ..asset.clone() };
+        assert!(!Arc::ptr_eq(&asset_levels(&other)[1].data, &a[1].data));
+    }
     #[test]
     fn an_odd_side_steps_in_sixteen_bit_fixed_point() {
         assert_eq!(odd_tap(36, 147, 73), (72, 255));

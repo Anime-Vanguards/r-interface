@@ -2172,6 +2172,13 @@ thread_local! {
 }
 
 pub fn decode_texture(id: AssetId, file: &Path, byte_limit: usize) -> Result<TextureAsset, String> {
+    let texture = decode_texture_only(id, file, byte_limit)?;
+    // (its mip chain made here, off the drawing thread: sampling::asset_levels takes it at the first draw)
+    crate::render::sampling::prewarm_levels(&texture);
+    Ok(texture)
+}
+
+fn decode_texture_only(id: AssetId, file: &Path, byte_limit: usize) -> Result<TextureAsset, String> {
     if let Some(cache) = DECODED.get() {
         return decode_reusing(cache, id, file, byte_limit);
     }
