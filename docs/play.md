@@ -290,7 +290,7 @@ Every replay keeps what a reference needs in its `--out`: `replay.json` with the
 names it; r-engine's and r-object's commits), `checkpoints.jsonl`, `clocks.jsonl` (each frame whose clocks or fetches
 differed from the run's), `output.jsonl` and `shots/` (the frame drawn at each of the run's screenshots). `--against` checks
 the checkpoints, the screenshots, those frames (one the reference had that this replay doesn't is a difference too) and the
-output against the reference's, and names the reference and its build. It refuses a replay of another profile and one made
+output against the reference's, up to where the reference ended, and names the reference and its build. It refuses a replay of another profile and one made
 before replays kept these.
 
 Headless profile replay releases recording data after handing each sample to the

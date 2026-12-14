@@ -367,6 +367,10 @@ impl Check {
             kept.as_object_mut().expect("an object").extend(entry.as_object().cloned().unwrap_or_default());
             self.frames.push(kept);
         }
+        // (after the reference's end it expects nothing, so nothing there differs from it)
+        if against.is_some_and(|reference| at > reference.end()) {
+            return;
+        }
         let expected = against.and_then(|reference| reference.frames.get(&at)).map(Vec::as_slice).unwrap_or_default();
         let Some(difference) = reference::frame_differences(&found, expected).into_iter().next() else { return };
         if self.first_difference.is_none() {
@@ -569,8 +573,15 @@ fn replay(args: &Args) -> Result<Value> {
         Some(reference) => reference.output.clone(),
         None => read_lines::<Value>(&profile.dir.join("output.jsonl")),
     };
-    let recorded_output = lines::within(&expected_output, (u64::from(end.0), play.time()));
-    let (missing, extra) = lines::differences(&recorded_output, &check.output);
+    // (both up to where the shorter of this replay and its reference ended)
+    let compared_to = against.as_ref().map_or((u64::from(end.0), play.time()), |reference| {
+        let own = (u64::from(end.0), play.time());
+        let theirs = reference.end_time();
+        if theirs < own { theirs } else { own }
+    });
+    let recorded_output = lines::within(&expected_output, compared_to);
+    let own_output = lines::within(&check.output, compared_to);
+    let (missing, extra) = lines::differences(&recorded_output, &own_output);
     if let Some(first) = check.first_difference.as_mut() {
         let from = (first["seg"].as_u64().unwrap_or(0), first["time"].as_f64().unwrap_or(0.0));
         if let Some(line) = lines::first_from(&missing, &extra, from) {
@@ -600,7 +611,7 @@ fn replay(args: &Args) -> Result<Value> {
         "differingShots": check.differing_shots.iter().take(20).collect::<Vec<_>>(),
         "output": {
             "recorded": recorded_output.len(),
-            "replayed": check.output.len(),
+            "replayed": own_output.len(),
             "missing": missing.len(),
             "extra": extra.len(),
             "lines": missing.iter().map(|line| lines::named(line, "missing")).chain(extra.iter().map(|line| lines::named(line, "extra"))).take(40).collect::<Vec<_>>(),

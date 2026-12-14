@@ -85,6 +85,17 @@ impl Reference {
             .collect()
     }
 
+    /// Where it ended (`--to`, or the run's end): nothing after it is expected of a replay checked against it
+    pub fn end(&self) -> At {
+        let end = &self.summary["end"];
+        (end["seg"].as_u64().unwrap_or(0) as u32, end["frame"].as_u64().unwrap_or(0) as usize)
+    }
+
+    /// Where it ended, as a place and the time there
+    pub fn end_time(&self) -> (u64, f64) {
+        (self.summary["end"]["seg"].as_u64().unwrap_or(0), self.summary["end"]["time"].as_f64().unwrap_or(0.0))
+    }
+
     /// Which build made it: `r-interface <commit or version>, engine <commit>, r-object <commit>`
     pub fn made_by(&self) -> String {
         let build = &self.summary["build"];
@@ -165,7 +176,7 @@ mod tests {
         assert!(error(&replay).contains("keeps no profile identity"));
         std::fs::write(replay.join("replay.json"), json!({"profileId": profile_id(&other).unwrap()}).to_string()).unwrap();
         assert!(error(&replay).contains("another profile"));
-        std::fs::write(replay.join("replay.json"), json!({"profileId": id, "build": {"r-interface": "0.27.0", "rInterfaceCommit": "664fe22a26b0", "engine": "359ccffd0def40da", "r-object": "fddfdf9a"}}).to_string()).unwrap();
+        std::fs::write(replay.join("replay.json"), json!({"profileId": id, "end": {"seg": 0, "frame": 400, "time": 4.9}, "build": {"r-interface": "0.27.0", "rInterfaceCommit": "664fe22a26b0", "engine": "359ccffd0def40da", "r-object": "fddfdf9a"}}).to_string()).unwrap();
         assert!(error(&replay).contains("lacks a reference's files"));
 
         for name in ["checkpoints.jsonl", "output.jsonl"] {
@@ -177,6 +188,7 @@ mod tests {
         let reference = Reference::read(&replay, &id).unwrap();
         assert_eq!(reference.frames[&(0, 388)], vec![json!({"clocks": "the client read its clocks 8 fewer times than the run did"})]);
         assert_eq!(reference.made_by(), "r-interface 664fe22a26, engine 359ccffd0d, r-object fddfdf9a");
+        assert_eq!((reference.end(), reference.end_time()), ((0, 400), (0, 4.9)));
         let shots = reference.shots(&[json!({"seg": 0, "frame": 3493, "file": "shots/s0-f3493.png"}), json!({"seg": 0, "frame": 5371, "file": "shots/s0-f5371.png"})]);
         assert_eq!(shots.len(), 1);
         assert_eq!(shots[0]["file"], json!(shot_file(&replay, (0, 3493))));
