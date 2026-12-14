@@ -1165,7 +1165,9 @@ mod tests {
         assert_eq!(line["window"], json!({"egui": 0.4, "acquire": 0.1, "encode": 0.0, "submit": 0.0, "present": 1700.0, "after": 0.0, "between": 3.0, "cpu": 1690.5, "kernel": 1500.0, "faults": 150_000, "privateBytes": 13_645_070_336u64}));
     }
 
-    /// The counters a window frame's parts take are this process's: they move as the thread works and allocates
+    /// The counters a window frame's parts take are this process's: they move as the thread works and touches new memory.
+    /// (Only counts that never fall: the private bytes and working set are the whole process's, which the suite's other
+    /// tests free from beside this one.)
     #[test]
     #[cfg(windows)]
     fn the_process_counters_follow_the_thread_and_its_memory() {
@@ -1180,7 +1182,6 @@ mod tests {
         }
         let after = crate::memtrace::process_counters().unwrap();
         assert!(after.faults.wrapping_sub(before.faults) >= 8192, "{before:?} {after:?}");
-        assert!(after.private >= before.private + (32 << 20), "{before:?} {after:?}");
         assert!(after.thread_user_ms + after.thread_kernel_ms > before.thread_user_ms + before.thread_kernel_ms, "{before:?} {after:?}");
         drop(held);
     }
