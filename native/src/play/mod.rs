@@ -341,6 +341,9 @@ pub struct FrameDetail {
     pub luau_heap: u64,
     /// The process's private bytes, where measured
     pub process_bytes: Option<u64>,
+    /// The times the client's step waited for its loopback server on a thread of its own (a bundle frame: the emulator's
+    /// take_server_waits); 0 with the server on the client's thread
+    pub server_waits: u32,
 }
 
 impl FrameDetail {
@@ -350,7 +353,7 @@ impl FrameDetail {
         let mut step_parts: Vec<(String, f64)> = typed.parts.iter().filter(|(_, seconds)| seconds.is_finite()).map(|(name, seconds)| (name.to_string(), seconds * 1000.0)).filter(|(_, ms)| *ms > 0.0).collect();
         step_parts.sort_by(|a, b| a.0.cmp(&b.0));
         step_parts.sort_by(|a, b| b.1.total_cmp(&a.1));
-        FrameDetail { step_parts, deferred_jobs: typed.deferred_jobs, instances: typed.instances, luau_heap: typed.luau_heap, process_bytes: typed.process_bytes }
+        FrameDetail { step_parts, deferred_jobs: typed.deferred_jobs, instances: typed.instances, luau_heap: typed.luau_heap, process_bytes: typed.process_bytes, server_waits: 0 }
     }
 
     /// Reads a frame reply's `timings` and `counters` (engine::session's frame reply).
@@ -367,6 +370,7 @@ impl FrameDetail {
             instances: timings["instances"].as_u64().unwrap_or(0),
             luau_heap: timings["luauHeapBytes"].as_u64().unwrap_or(0),
             process_bytes: timings["processBytes"].as_u64(),
+            server_waits: 0,
         }
     }
 }
@@ -2826,6 +2830,7 @@ impl Play {
         self.times.step = reply["timings"]["simulation"].as_f64().unwrap_or(0.0) * 1000.0;
         self.times.gui = (self.times.r_engine - self.times.input - self.times.step).max(0.0);
         self.detail = FrameDetail::from_reply(reply);
+        self.detail.server_waits = self.host.engine.take_server_waits();
         self.screen_clean = reply.get("unchanged") == Some(&Value::Bool(true));
         if profile_enabled() {
             let parts: Vec<String> = self.detail.step_parts.iter().take(10).map(|(name, ms)| format!("{name} {ms:.2}")).collect();
@@ -2903,6 +2908,7 @@ impl Play {
         self.times.step = json_seconds(typed.simulation) * 1000.0;
         self.times.gui = (self.times.r_engine - self.times.input - self.times.step).max(0.0);
         self.detail = FrameDetail::from_typed(typed);
+        self.detail.server_waits = self.host.engine.take_server_waits();
         self.screen_clean = true;
         if profile_enabled() {
             let parts: Vec<String> = self.detail.step_parts.iter().take(10).map(|(name, ms)| format!("{name} {ms:.2}")).collect();

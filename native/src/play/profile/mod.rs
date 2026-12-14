@@ -531,6 +531,7 @@ pub fn frame_line(seg: u32, record: &flag::FrameRecord, wall: f64, profiler_ms: 
         "instances": detail.instances,
         "heap": detail.luau_heap,
         "processBytes": detail.process_bytes,
+        "serverWaits": detail.server_waits,
     });
     if let Some(parts) = window {
         line["window"] = json!({
