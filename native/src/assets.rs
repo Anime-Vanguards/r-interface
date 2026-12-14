@@ -1126,7 +1126,8 @@ impl AssetStore {
                             },
                         );
                         if let Some(before) = before {
-                            if !rebound {
+                            // (a glyph rasterized again on another page, drawing the same, is not)
+                            if !rebound && !self.same_glyph(&before) {
                                 rebound = true;
                                 self.advance(None);
                             }
@@ -1335,6 +1336,44 @@ impl AssetStore {
     /// Advances when text_revision or glyph_arrivals does: whatever text is drawn from changed
     pub fn text_inputs_revision(&self) -> u64 {
         self.text_inputs
+    }
+    /// What text reads of a glyph (text.rs glyph_bitmap_found): its box, offsets and coverage (a page's coverage bytes,
+    /// or its RGBA's alpha), and its colour layers'; None while its page is not resident
+    fn glyph_reads(&self, glyph: &Glyph) -> Option<Vec<u8>> {
+        let page = self.textures.get(&glyph.page)?;
+        let page = &page.texture;
+        let mut out = Vec::new();
+        let region = |out: &mut Vec<u8>, x: u32, y: u32, w: u32, h: u32, left: i32, top: i32| -> Option<()> {
+            if x.checked_add(w)? > page.width || y.checked_add(h)? > page.height {
+                return None;
+            }
+            for v in [w, h, left as u32, top as u32] {
+                out.extend(v.to_le_bytes());
+            }
+            for row in y..y + h {
+                if page.coverage {
+                    let start = (row * page.width + x) as usize;
+                    out.extend_from_slice(&page.rgba[start..start + w as usize]);
+                } else {
+                    out.extend((x..x + w).map(|col| page.rgba[((row * page.width + col) * 4 + 3) as usize]));
+                }
+            }
+            Some(())
+        };
+        region(&mut out, glyph.x, glyph.y, glyph.w, glyph.h, glyph.left, glyph.top)?;
+        for layer in &glyph.layers {
+            region(&mut out, layer.x, layer.y, layer.w, layer.h, layer.left, layer.top)?;
+            out.extend(layer.color);
+            out.push(layer.foreground as u8);
+        }
+        Some(out)
+    }
+    /// Whether the glyph now bound to `before`'s key draws as `before` did
+    fn same_glyph(&self, before: &Glyph) -> bool {
+        let Some(now) = self.glyphs.get(&before.key) else {
+            return false;
+        };
+        now.layers.len() == before.layers.len() && self.glyph_reads(before).is_some_and(|was| self.glyph_reads(now) == Some(was))
     }
     fn glyphs_arrived(&mut self) {
         self.asset_revision = self.asset_revision.wrapping_add(1);
@@ -2539,8 +2578,13 @@ pub(crate) mod tests {
         assets.deliver_glyph_page("glyph-page:0:2", json!([row(42)]));
         assert_eq!(assets.text_revision(), text, "new keys on new pages leave the text revision");
         assert!(assets.glyph_arrivals() != arrivals);
+        // The same glyph drawn the same on another page (deliver_glyph_page's pages are alike) is no rebind
         assets.deliver_glyph_page("glyph-page:0:3", json!([row(41)]));
-        assert_ne!(assets.text_revision(), text, "a key bound again advances it");
+        assert_eq!(assets.text_revision(), text, "the same glyph again leaves it");
+        // Drawn otherwise (another box) it is
+        let moved = json!([{"key": [0, 18, 41, 0], "x": 1, "y": 0, "w": 2, "h": 1, "left": 0, "top": 1}]);
+        assets.deliver_glyph_page("glyph-page:0:4", moved);
+        assert_ne!(assets.text_revision(), text, "a key bound to other pixels advances it");
     }
     #[test]
     fn glyph_discovery_ignores_placement_but_tracks_style() {
