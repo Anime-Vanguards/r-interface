@@ -359,6 +359,19 @@ struct Check {
     left_there: HashMap<At, BTreeSet<(String, String)>>,
     /// A difference that no passing cause explains came (exit 3, not 4)
     hard: bool,
+    /// The GPU memory budget the replay pinned and what the system granted ([`Check::take_vram`])
+    gpu: GpuWatch,
+}
+
+/// The pinned GPU memory budget against the system's grant over a replay (r-object's `R_OBJECT_VRAM_BUDGET_MB`)
+#[derive(Default)]
+struct GpuWatch {
+    /// The pin as set (`total`, or MB)
+    pin: Option<String>,
+    pinned_mb: u64,
+    lowest_granted_mb: Option<u64>,
+    /// Frames where the system granted less than the pin: there the replay may leave out what it would not have
+    frames_under: usize,
 }
 
 /// What a player sees of a checkpoint: the GUI's scene and the camera (and the screenshots). The other fields (instances, heaps,
@@ -416,6 +429,24 @@ impl Check {
                 self.left_here.entry(at).or_default().insert((class.to_string(), key.clone()));
             }
             self.left.push(json!({"seg": at.0, "frame": at.1, "kind": format!("{kind:?}"), "class": class, "key": key, "about": about}));
+        }
+    }
+
+    /// The GPU memory now: a frame whose grant is under the pinned budget counts as one that left something out for GPU memory,
+    /// a passing cause ([`Check::environment`])
+    fn take_vram(&mut self, vram: Option<r_object::render::gpu::Vram>, at: At) {
+        let Some(vram) = vram else { return };
+        if self.gpu.pin.is_none() {
+            return;
+        }
+        let granted = vram.granted >> 20;
+        self.gpu.pinned_mb = vram.budget >> 20;
+        self.gpu.lowest_granted_mb = Some(self.gpu.lowest_granted_mb.map_or(granted, |lowest| lowest.min(granted)));
+        if vram.granted < vram.budget {
+            self.gpu.frames_under += 1;
+            let key = "the system granted less GPU memory than the pinned budget".to_string();
+            self.left_here.entry(at).or_default().insert(("gpu-memory".to_string(), key.clone()));
+            self.left.push(json!({"seg": at.0, "frame": at.1, "kind": "Grant", "class": "gpu-memory", "key": key, "about": format!("{granted} of {} MB", vram.budget >> 20)}));
         }
     }
 
@@ -571,6 +602,14 @@ fn replay(args: &Args) -> Result<Value> {
         unsafe { std::env::set_var("R_OBJECT_STORE", &own_store) };
         store["dir"] = json!(own_store);
     }
+    // the GPU memory budget every room decision reads, pinned (r-object's R_OBJECT_VRAM_BUDGET_MB): the reference's, else the
+    // GPU's own memory, so what a replay leaves out does not follow other programs' use (R_INTERFACE_REPLAY_GPU_PIN=0: the system's)
+    if std::env::var("R_INTERFACE_REPLAY_GPU_PIN").as_deref() != Ok("0") {
+        let pin = against.as_ref().and_then(|reference| reference.summary["gpu"]["pinnedMB"].as_u64()).filter(|mb| *mb > 0).map_or_else(|| "total".to_string(), |mb| mb.to_string());
+        // SAFETY: set before the replay starts any thread of its own, as apply_env does
+        unsafe { std::env::set_var("R_OBJECT_VRAM_BUDGET_MB", &pin) };
+        check.gpu.pin = Some(pin);
+    }
     let mut play = Play::open_parallel(&options)?;
     play.left_out_mut().log();
     play.draw_assets = requested.effective();
@@ -622,6 +661,7 @@ fn replay(args: &Args) -> Result<Value> {
         check.take_output(&mut play);
         let at = (play.segment, play.frame());
         check.take_left(&mut play, at);
+        check.take_vram(play.gpu().vram(), at);
         let found: Vec<Value> = [play.fetch_difference().map(|what| json!({"fetches": what})), play.clock_difference().map(|what| json!({"clocks": what}))].into_iter().flatten().collect();
         check.frame((play.segment, play.frame()), play.time(), found, &input.frame.events, against.as_ref());
         replayed += 1;
@@ -689,6 +729,7 @@ fn replay(args: &Args) -> Result<Value> {
         "against": against.as_ref().map(|reference| json!({"dir": reference.dir, "build": reference.summary["build"], "end": reference.summary["end"]})),
         "same": check.first_difference.is_none(),
         "environmentOnly": check.first_difference.is_some() && !check.hard,
+        "gpu": {"pin": check.gpu.pin, "pinnedMB": check.gpu.pinned_mb, "lowestGrantedMB": check.gpu.lowest_granted_mb, "framesUnderPin": check.gpu.frames_under},
         "store": store_summary(store),
         "leftOut": {"entries": check.left.len(), "transientFrames": check.left_here.len()},
         "frames": replayed,
@@ -1109,6 +1150,26 @@ mod tests {
         assert_eq!(tree_bytes(&to), 8);
         assert_eq!(std::fs::read(from.join("assets").join("a")).unwrap(), b"12345", "the reference's is untouched");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A replay pins the GPU memory budget; a frame where the system granted less than the pin counts as one that left
+    /// something out for GPU memory, so a difference there is not proven either way
+    #[test]
+    fn a_frame_granted_less_than_the_pin_counts_as_a_passing_cause() {
+        const MB: u64 = 1 << 20;
+        let mut check = Check::default();
+        check.take_vram(Some(r_object::render::gpu::Vram { usage: 4721 * MB, budget: 16376 * MB, granted: 5178 * MB }), (0, 7521));
+        assert!(check.left.is_empty(), "nothing pinned, nothing counted");
+        check.gpu.pin = Some("total".into());
+        check.take_vram(Some(r_object::render::gpu::Vram { usage: 4000 * MB, budget: 16376 * MB, granted: 16376 * MB }), (0, 7500));
+        check.take_vram(Some(r_object::render::gpu::Vram { usage: 4721 * MB, budget: 16376 * MB, granted: 5178 * MB }), (0, 7521));
+        assert_eq!((check.gpu.pinned_mb, check.gpu.lowest_granted_mb, check.gpu.frames_under), (16376, Some(5178), 1));
+        let mut shot = json!({});
+        check.mark((0, 7521), &mut shot);
+        assert_eq!(shot["environment"]["leftOutHere"][0]["class"], "gpu-memory");
+        let mut fine = json!({});
+        check.mark((0, 7500), &mut fine);
+        assert!(fine.get("environment").is_none());
     }
 
     #[test]
