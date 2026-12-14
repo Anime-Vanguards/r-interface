@@ -1561,6 +1561,9 @@ struct Export<'t> {
     variants: &'t mut Variants,
     content_root: Option<String>,
     pixel_scale: f64,
+    /// A retained session's ViewportFrame snapshots' instances, kept between its builds (viewport::InstanceCache); None
+    /// in a one-shot export
+    viewport_instances: Option<&'t mut viewport::InstanceCache>,
 }
 
 /// ExportNode's appearance (scene.luau's cached Appearance): every node key that does not move
@@ -2973,7 +2976,7 @@ pub fn build(engine: &Rc<Engine>, roots: &[InstanceId], _records: &Records, extr
     let options = &engine.options;
     let mut registry = Registry::default();
     let mut variants = Variants::default();
-    let mut out = Export { text: &mut *text, registry: &mut registry, variants: &mut variants, content_root, pixel_scale: options.pixel_scale };
+    let mut out = Export { text: &mut text, registry: &mut registry, variants: &mut variants, content_root, pixel_scale: options.pixel_scale, viewport_instances: None };
     let (nodes, layers) = traverse(&ctx, &mut out, roots, None);
     let mut images: Vec<String> = Vec::new();
     let known = FxHashSet::default();

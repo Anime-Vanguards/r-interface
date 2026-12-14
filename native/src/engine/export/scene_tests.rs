@@ -491,6 +491,100 @@ assert(uris[6] ~= uris[3], "a part's name")
 "#, &[]);
 }
 
+/// A retained session's ViewportFrame snapshots reuse each unchanged instance's entry and JSON: through random changes
+/// of a world (moves, colours, names, parents, references whose targets are destroyed and made again, attributes, the
+/// camera, the frame's size) each snapshot is the one-shot export's (Check compares them: the picture's URI is the
+/// digest of the JSON), every reused entry equals the instance made anew, and a still world makes no entry again
+#[test]
+fn viewport_snapshots_reuse_unchanged_instances_byte_for_byte() {
+    super::viewport::VERIFY_IN_TEST.with(|on| on.set(true));
+    let mismatches = super::viewport::mismatches();
+    run(crate::engine::options(), r#"
+local root = Instance.new("ScreenGui")
+local viewport = Instance.new("ViewportFrame", root)
+viewport.Size = UDim2.fromOffset(200, 100)
+local camera = Instance.new("Camera")
+viewport.CurrentCamera = camera
+local world = Instance.new("WorldModel", viewport)
+local models = { Instance.new("Model", world), Instance.new("Model", world) }
+local parts = {}
+for i = 1, 24 do
+    local part = Instance.new("Part", models[i % 2 + 1])
+    part.Name = "P" .. i
+    part.Size = Vector3.new(1, i % 3 + 1, 1)
+    parts[i] = part
+end
+local link = Instance.new("ObjectValue", world)
+link.Value = parts[3]
+local joint = Instance.new("Motor6D", parts[1])
+joint.Part0 = parts[1]
+joint.Part1 = parts[2]
+local seed = 7
+local function rand(n)
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed % n + 1
+end
+local check = 0
+for step = 1, 160 do
+    local op = rand(10)
+    local part = parts[rand(#parts)]
+    if op == 1 then
+        part.CFrame = CFrame.new(rand(9), rand(9), rand(9))
+    elseif op == 2 then
+        part.Color = Color3.new(rand(10) / 10, 0, 1)
+    elseif op == 3 then
+        part.Name = "N" .. step
+    elseif op == 4 then
+        part.Parent = models[rand(2)]
+    elseif op == 5 then
+        local target = parts[2]
+        target:Destroy()
+        local made = Instance.new("Part", models[1])
+        made.Name = "Made" .. step
+        parts[2] = made
+        if rand(2) == 1 then joint.Part1 = made end
+    elseif op == 6 then
+        part:SetAttribute("Tick", step)
+    elseif op == 7 then
+        camera.CFrame = CFrame.new(0, 0, 10 + rand(5))
+    elseif op == 8 then
+        viewport.Size = UDim2.fromOffset(200 + rand(3), 100)
+    elseif op == 9 then
+        link.Value = parts[rand(#parts)]
+    else
+        joint.Transform = CFrame.Angles(0, rand(6) / 6, 0)
+    end
+    if rand(3) ~= 1 then
+        check += 1
+        Check(root, "step " .. step)
+    end
+end
+assert(check > 80)
+"#, &[]);
+    assert_eq!(super::viewport::mismatches(), mismatches, "a reused entry or a joined snapshot differs from one made anew");
+    // A still world: its second and later snapshots make no entry again; moving one part makes only its own
+    let built = || super::viewport::BUILT_IN_TEST.with(std::cell::Cell::get);
+    let before = built();
+    run(crate::engine::options(), r#"
+local root = Instance.new("ScreenGui")
+local viewport = Instance.new("ViewportFrame", root)
+viewport.Size = UDim2.fromOffset(200, 100)
+local world = Instance.new("WorldModel", viewport)
+local parts = {}
+for i = 1, 30 do
+    parts[i] = Instance.new("Part", world)
+end
+Check(root, "first")
+for step = 1, 10 do
+    parts[1].CFrame = CFrame.new(step, 0, 0)
+    Check(root, "moved " .. step)
+end
+"#, &[]);
+    let made = built() - before;
+    assert!((32..=32 + 10 * 2).contains(&made), "{made} entries made for a 30-part world and 10 moves of one part");
+    super::viewport::VERIFY_IN_TEST.with(|on| on.set(false));
+}
+
 fn options(width: f64, height: f64, pixel_scale: f64) -> Options {
     let mut options = Options { pixel_scale, ..crate::engine::options() };
     options.profile.device.viewport = Some((width, height));

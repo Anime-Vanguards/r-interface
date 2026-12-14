@@ -313,6 +313,8 @@ pub struct Retained {
     entries: BoxSlots<Entry>,
     registry: Registry,
     variants: Variants,
+    /// Its ViewportFrame snapshots' instances, made once until they change (viewport::InstanceCache)
+    viewport_instances: super::viewport::InstanceCache,
     announced: FxHashSet<String>,
     frame: u64,
     /// Nodes the client holds: those exported by the previous build
@@ -421,6 +423,7 @@ impl Retained {
             entries: BoxSlots::default(),
             registry: Registry::default(),
             variants: Variants::default(),
+            viewport_instances: Default::default(),
             announced: FxHashSet::default(),
             frame: 0,
             sent: Vec::new(),
@@ -513,6 +516,7 @@ impl Retained {
             text: &mut *text,
             registry: &mut self.registry,
             variants: &mut self.variants,
+            viewport_instances: Some(&mut self.viewport_instances),
             content_root,
             pixel_scale: engine.options.pixel_scale,
         };

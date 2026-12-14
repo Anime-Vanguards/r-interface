@@ -39,7 +39,206 @@ fn snapshot_object(object: Map<String, Json>) -> Json {
     }
 }
 
-pub(super) fn export(ctx: &Ctx, _out: &Export, id: InstanceId, record: &Record, node: &mut Map<String, Json>) {
+/// A world's instance as a snapshot last wrote it ([`InstanceCache`]): what its entry was made from, the entry, its JSON
+struct Cached {
+    serial: u32,
+    version: u32,
+    /// r-engine's count of writes of its stored properties (Instance::props_written): moves with every write, also one
+    /// that is no change to scripts and leaves `version` (a default stored where nothing was, an equal string)
+    written: u16,
+    parent: u32,
+    /// Each Instance-valued property's target serial (None: the target is gone), in property order
+    references: Vec<Option<u32>>,
+    entry: Json,
+    bytes: Vec<u8>,
+    /// The snapshot that last wrote it ([`InstanceCache::snapshots`])
+    seen: u64,
+}
+
+/// A retained session's snapshots' instances, each made and serialized once until it changes
+/// (`R_INTERFACE_VIEWPORT_INSTANCE_CACHE=0`: made anew every snapshot; a one-shot export has none). An animated world (a character posing in a ViewportFrame) is snapshotted every frame, but only some of
+/// its instances change: the others' entries and their JSON are reused, and the snapshot's JSON (the digest's input) is
+/// put together from the instances' JSON, byte for byte what serializing the whole snapshot gives. An entry is reused
+/// while its instance is the same one (serial), with the same own version (what scripts see change) and the same count of
+/// writes of its stored properties (r-engine's Instance::props_written, which every write moves), the same parent, and the
+/// same targets of its references (a destroyed target drops out).
+#[derive(Default)]
+pub(super) struct InstanceCache {
+    cached: rustc_hash::FxHashMap<InstanceId, Cached>,
+    snapshots: u64,
+    /// Entries made (not reused), counted
+    built: u64,
+}
+
+/// Snapshots or reused entries [`verify_instances`] found different from their instances made anew
+static MISMATCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn mismatch(what: std::fmt::Arguments) {
+    if MISMATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+        eprintln!("r-interface: viewport snapshot cache: {what}");
+    }
+}
+
+/// `R_INTERFACE_VIEWPORT_INSTANCE_VERIFY=1`: each snapshot put together from its instances' JSON is checked against the
+/// whole serialized again, and a difference is printed
+fn verify_instances() -> bool {
+    #[cfg(test)]
+    if VERIFY_IN_TEST.with(std::cell::Cell::get) {
+        return true;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("R_INTERFACE_VIEWPORT_INSTANCE_VERIFY").is_ok_and(|value| value == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's [`verify_instances`]
+    pub(super) static VERIFY_IN_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Entries a retained session made on this thread (InstanceCache::built), for a test
+    pub(super) static BUILT_IN_TEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// [`MISMATCHES`] so far (a test's check)
+#[cfg(test)]
+pub(super) fn mismatches() -> u64 {
+    MISMATCHES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn instance_cache_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("R_INTERFACE_VIEWPORT_INSTANCE_CACHE").map_or(true, |value| value != "0"))
+}
+
+/// The targets of `current`'s Instance-valued properties, as its entry's references read them
+fn reference_targets(ctx: &Ctx, current: InstanceId) -> Vec<Option<u32>> {
+    ctx.state.dom.at(current).props().iter().filter_map(|(_, property)| match property {
+        Value::Instance(target) => Some(ctx.state.dom.get(*target).map(|target| target.serial)),
+        _ => None,
+    }).collect()
+}
+
+/// One snapshot's instances, in order: their entries, and their JSON joined as the array's items
+struct SnapshotInstances {
+    bytes: Vec<u8>,
+    count: usize,
+}
+
+impl SnapshotInstances {
+    fn push(&mut self, bytes: &[u8]) {
+        if self.count > 0 {
+            self.bytes.push(b',');
+        }
+        self.bytes.extend_from_slice(bytes);
+        self.count += 1;
+    }
+
+    /// `current`'s entry, from the cache while it holds ([`InstanceCache`])
+    fn entry(&mut self, cache: &mut InstanceCache, ctx: &Ctx, current: InstanceId, parent: u32) -> Json {
+        let instance = ctx.state.dom.at(current);
+        let references = reference_targets(ctx, current);
+        let snapshot = cache.snapshots;
+        if let Some(cached) = cache.cached.get_mut(&current)
+            && cached.serial == instance.serial
+            && cached.version == instance.version
+            && cached.written == instance.props_written()
+            && cached.parent == parent
+            && cached.references == references
+        {
+            cached.seen = snapshot;
+            if verify_instances() {
+                let fresh = snapshot_object(instance_entry(ctx, current, parent));
+                if fresh != cached.entry || serde_json::to_vec(&fresh).unwrap() != cached.bytes {
+                    let differing = |key: &str| {
+                        let (new, old) = (fresh[key].as_object(), cached.entry[key].as_object());
+                        let names: std::collections::BTreeSet<&String> = new.into_iter().chain(old).flat_map(|map| map.keys()).collect();
+                        names.into_iter().filter(|name| new.and_then(|map| map.get(*name)) != old.and_then(|map| map.get(*name))).cloned().collect::<Vec<_>>().join(",")
+                    };
+                    mismatch(format_args!(
+                        "{} {} (serial {}, version {}, written {}) reused but changed: properties [{}] references [{}] name {}",
+                        ctx.class_name(current),
+                        instance.name,
+                        instance.serial,
+                        instance.version,
+                        instance.props_written(),
+                        differing("properties"),
+                        differing("references"),
+                        fresh["name"] != cached.entry["name"],
+                    ));
+                }
+            }
+            self.push(&cached.bytes);
+            return cached.entry.clone();
+        }
+        cache.built += 1;
+        #[cfg(test)]
+        BUILT_IN_TEST.with(|built| built.set(built.get() + 1));
+        let entry = snapshot_object(instance_entry(ctx, current, parent));
+        let bytes = serde_json::to_vec(&entry).unwrap();
+        self.push(&bytes);
+        cache.cached.insert(current, Cached { serial: instance.serial, version: instance.version, written: instance.props_written(), parent, references, entry: entry.clone(), bytes, seen: snapshot });
+        entry
+    }
+}
+
+/// The compact JSON of `descriptor` (an object) with `instances` as its "instances" array: what serde_json::to_vec writes
+/// of the whole, key by key in the map's own order
+fn descriptor_bytes(descriptor: &Map<String, Json>, instances: &SnapshotInstances) -> Vec<u8> {
+    let mut out = Vec::with_capacity(instances.bytes.len() + 512);
+    out.push(b'{');
+    for (index, (key, value)) in descriptor.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
+        }
+        serde_json::to_writer(&mut out, key).unwrap();
+        out.push(b':');
+        if key == "instances" {
+            out.push(b'[');
+            out.extend_from_slice(&instances.bytes);
+            out.push(b']');
+        } else {
+            serde_json::to_writer(&mut out, value).unwrap();
+        }
+    }
+    out.push(b'}');
+    out
+}
+
+/// One instance of a snapshot (its serial, parent's serial, class, name, properties and references), as a map
+fn instance_entry(ctx: &Ctx, current: InstanceId, parent: u32) -> Map<String, Json> {
+    let instance = ctx.state.dom.at(current);
+    let mut properties = Map::new();
+    let mut references = Map::new();
+    for (name, property) in instance.props().iter() {
+        let name = ctx.reflection.name(name);
+        if let Value::Instance(target) = property {
+            if let Some(target) = ctx.state.dom.get(*target) {
+                references.insert(name.into(), json!(target.serial));
+            }
+        } else if let Some(property) = value(ctx, property) {
+            properties.insert(name.into(), serde_json::to_value(property).unwrap_or(Json::Null));
+        }
+    }
+    // What the model file held that the engine does not model. Without a MeshPart's InitialSize,
+    // r-object draws the mesh at its native size, so Size (ScaleTo, accessory sizing) is ignored and
+    // a scaled model shows oversized parts.
+    if let Some(unmodeled) = &instance.cold().unmodeled {
+        for (name, property) in unmodeled.iter() {
+            if FORWARDED_UNMODELED.contains(&name) && !properties.contains_key(name) {
+                properties.insert(name.into(), serde_json::to_value(property).unwrap_or(Json::Null));
+            }
+        }
+    }
+    let mut entry = Map::new();
+    entry.insert("id".into(), Json::from(instance.serial));
+    entry.insert("parent".into(), Json::from(parent));
+    entry.insert("class".into(), Json::from(ctx.class_name(current)));
+    entry.insert("name".into(), Json::from(instance.name.to_string()));
+    entry.insert("properties".into(), Json::Object(properties));
+    entry.insert("references".into(), Json::Object(references));
+    entry
+}
+
+pub(super) fn export(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Record, node: &mut Map<String, Json>) {
     let get = |id, name| ctx.get_opt(id, ctx.reflection.name_id(name));
     let camera = get(id, "CurrentCamera").and_then(Value::as_instance).filter(|id| ctx.state.dom.get(*id).is_some());
     let camera_value = camera.and_then(|camera| get(camera, "CFrame")).or_else(|| get(id, "CameraCFrame"));
@@ -71,6 +270,12 @@ pub(super) fn export(ctx: &Ctx, _out: &Export, id: InstanceId, record: &Record, 
             _ => None,
         })
         .unwrap_or(false);
+    let mut cache = out.viewport_instances.as_deref_mut().filter(|_| instance_cache_enabled());
+    let cache_on = cache.is_some();
+    let mut joined = SnapshotInstances { bytes: Vec::new(), count: 0 };
+    if let Some(cache) = cache.as_mut() {
+        cache.snapshots += 1;
+    }
     let mut stack = vec![(id, 0u32)];
     if let Some(service) = service {
         stack.insert(0, (service, 0));
@@ -81,47 +286,37 @@ pub(super) fn export(ctx: &Ctx, _out: &Export, id: InstanceId, record: &Record, 
             continue;
         }
         if Some(current) == service {
-            instances.push(json!({"id":instance.serial,"parent":0,"class":"MaterialService","name":"MaterialService",
-                "properties":{"Use2022MaterialsXml":serde_json::to_value(Variant::Bool(use_2022)).unwrap_or(Json::Null)},"references":{}}));
+            let entry = json!({"id":instance.serial,"parent":0,"class":"MaterialService","name":"MaterialService",
+                "properties":{"Use2022MaterialsXml":serde_json::to_value(Variant::Bool(use_2022)).unwrap_or(Json::Null)},"references":{}});
+            if cache_on {
+                joined.push(&serde_json::to_vec(&entry).unwrap());
+            }
+            instances.push(entry);
             stack.extend(instance.children.iter().rev().map(|child| (*child, instance.serial)));
             continue;
         }
-        let mut properties = Map::new();
-        let mut references = Map::new();
-        for (name, property) in instance.props().iter() {
-            let name = ctx.reflection.name(name);
-            if let Value::Instance(target) = property {
-                if let Some(target) = ctx.state.dom.get(*target) {
-                    references.insert(name.into(), json!(target.serial));
-                }
-            } else if let Some(property) = value(ctx, property) {
-                properties.insert(name.into(), serde_json::to_value(property).unwrap_or(Json::Null));
-            }
+        if let Some(cache) = cache.as_mut() {
+            instances.push(joined.entry(cache, ctx, current, parent));
+        } else {
+            instances.push(snapshot_object(instance_entry(ctx, current, parent)));
         }
-        // What the model file held that the engine does not model. Without a MeshPart's InitialSize,
-        // r-object draws the mesh at its native size, so Size (ScaleTo, accessory sizing) is ignored and
-        // a scaled model shows oversized parts.
-        if let Some(unmodeled) = &instance.cold().unmodeled {
-            for (name, property) in unmodeled.iter() {
-                if FORWARDED_UNMODELED.contains(&name) && !properties.contains_key(name) {
-                    properties.insert(name.into(), serde_json::to_value(property).unwrap_or(Json::Null));
-                }
-            }
-        }
-        let mut entry = Map::new();
-        entry.insert("id".into(), Json::from(instance.serial));
-        entry.insert("parent".into(), Json::from(parent));
-        entry.insert("class".into(), Json::from(ctx.class_name(current)));
-        entry.insert("name".into(), Json::from(instance.name.to_string()));
-        entry.insert("properties".into(), Json::Object(properties));
-        entry.insert("references".into(), Json::Object(references));
-        instances.push(snapshot_object(entry));
         stack.extend(instance.children.iter().rev().map(|child| (*child, instance.serial)));
     }
     if service.is_none() {
         // (serials count up from 1; this one is never an instance's)
-        instances.push(json!({"id":u32::MAX,"parent":0,"class":"MaterialService","name":"MaterialService",
-            "properties":{"Use2022MaterialsXml":serde_json::to_value(Variant::Bool(use_2022)).unwrap_or(Json::Null)},"references":{}}));
+        let entry = json!({"id":u32::MAX,"parent":0,"class":"MaterialService","name":"MaterialService",
+            "properties":{"Use2022MaterialsXml":serde_json::to_value(Variant::Bool(use_2022)).unwrap_or(Json::Null)},"references":{}});
+        if cache_on {
+            joined.push(&serde_json::to_vec(&entry).unwrap());
+        }
+        instances.push(entry);
+    }
+    // (instances no snapshot wrote for a while are let go: a world that left, an instance destroyed)
+    if let Some(cache) = cache
+        && cache.cached.len() > 65_536
+    {
+        let recent = cache.snapshots.saturating_sub(4096);
+        cache.cached.retain(|_, cached| cached.seen >= recent);
     }
     // Studio renders a ViewportFrame's world at the frame's logical size, whatever the device scale, and
     // stretches that picture over the frame like an image: at 1.5x a part's edge ramps over three device
@@ -139,8 +334,19 @@ pub(super) fn export(ctx: &Ctx, _out: &Export, id: InstanceId, record: &Record, 
     // The frame's fill, which the worker draws the world over: Studio draws it into a target cleared to it
     // (viewports.rs; the renderer then draws only the frame's border)
     descriptor.insert("background".into(), node.get("bg").cloned().unwrap_or(Json::Null));
+    let bytes = if cache_on { descriptor_bytes(&descriptor, &joined) } else { Vec::new() };
     let descriptor = snapshot_object(descriptor);
-    let digest = Sha256::digest(serde_json::to_vec(&descriptor).unwrap());
+    let digest = if cache_on {
+        if verify_instances() {
+            let whole = serde_json::to_vec(&descriptor).unwrap();
+            if whole != bytes {
+                mismatch(format_args!("viewport {} snapshot JSON differs from the whole's ({} vs {} bytes)", ctx.state.dom.at(id).serial, bytes.len(), whole.len()));
+            }
+        }
+        Sha256::digest(&bytes)
+    } else {
+        Sha256::digest(serde_json::to_vec(&descriptor).unwrap())
+    };
     let uri = format!("r-interface-viewport://{}/{digest:x}", ctx.state.dom.at(id).serial);
     node.insert("image".into(), json!({"uri":uri,"color":ctx.color(get(id,"ImageColor3")),"transparency":get(id,"ImageTransparency").and_then(Value::as_number).unwrap_or(0.0),"scaleType":"Stretch","rectOffset":[0,0],"rectSize":[0,0]}));
     node.insert("viewport".into(), descriptor);
