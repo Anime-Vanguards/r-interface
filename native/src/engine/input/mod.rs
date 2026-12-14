@@ -346,6 +346,11 @@ pub struct Input {
     /// ScreenGui without them, unless one gave them InputChanged since (measured, T1)
     wheel_skipped: RefCell<FxHashSet<InstanceId>>,
     hit_dirty: Cell<bool>,
+    /// The ScreenGuis something under changed the draw order or a hit shape of since the order was last collected
+    /// (`invalidate_hit_at`): their part of the order is collected anew, the others' kept (`Input::collect_screen`)
+    hit_dirty_roots: RefCell<FxHashSet<InstanceId>>,
+    /// Each displayed ScreenGui's part of the last collected order and what it was collected at (hit.rs `RootPart`)
+    hit_roots: RefCell<FxHashMap<InstanceId, hit::RootPart>>,
     hit_geometry_version: Cell<u64>,
     hit_order: RefCell<Option<Rc<Vec<hit::Entry>>>>,
     /// The ScreenGuis' part of `hit_order` (made anew when the layout or the order changed, not when a BillboardGui moved)
@@ -696,6 +701,8 @@ impl Input {
             wheeled: RefCell::default(),
             wheel_skipped: RefCell::default(),
             hit_dirty: Cell::new(true),
+            hit_dirty_roots: RefCell::default(),
+            hit_roots: RefCell::default(),
             hit_geometry_version: Cell::new(0),
             hit_order: RefCell::new(None),
             hit_screen: RefCell::new(None),
@@ -3418,8 +3425,8 @@ fn install_hooks(engine: &Rc<Engine>, input: &Rc<Input>) {
         // UIStroke, UIGradient and UIShadow only draw and never affect hit shapes or layout)
         if let Some(pseudo) = state.styled_pseudo {
             let c = &input.c;
-            if !input.hit_dirty.get() && ![c.UIStroke, c.UIGradient, c.UIShadow].contains(&Some(pseudo)) {
-                input.invalidate_hit();
+            if ![c.UIStroke, c.UIGradient, c.UIShadow].contains(&Some(pseudo)) {
+                input.invalidate_hit_at(state, id);
             }
             return;
         }
@@ -3468,23 +3475,26 @@ fn install_hooks(engine: &Rc<Engine>, input: &Rc<Input>) {
             textbox::selection_changed(&input, id);
         }
         scrolling::property_changed(&engine, &input, state, id, name);
-        if !input.hit_dirty.get()
-            && input.hit_direct.contains(&name)
+        if input.hit_direct.contains(&name)
             && (name != n.Rotation || input.class_is(class, input.c.GuiBase2d))
         {
             let gui = input.class_is(class, input.c.GuiBase2d)
                 || input.class_is(class, input.c.UIComponent)
                 || input.class_is(class, input.c.UIBase);
             if gui {
-                input.invalidate_hit();
+                input.invalidate_hit_at(state, id);
             }
         }
     }));
     let weak = Rc::downgrade(input);
     let weak_engine = Rc::downgrade(engine);
-    hooks.hierarchy_changed.push(Box::new(move |state, id, _, _| {
+    hooks.hierarchy_changed.push(Box::new(move |state, id, old, new| {
         if let Some(input) = weak.upgrade() {
-            input.invalidate_hit();
+            // (the ScreenGuis it left and joined, and its own if it is one)
+            input.invalidate_hit_at(state, id);
+            for parent in [old, new].into_iter().flatten() {
+                input.invalidate_hit_at(state, parent);
+            }
             scrolling::hierarchy_changed(state, &input, id);
             // (the selected object's parent: a change of it, a destroy's too)
             if let Some(engine) = weak_engine.upgrade() {

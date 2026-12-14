@@ -9845,3 +9845,50 @@ assert(Joined == "NButton.MouseEnter,UIS.InputBegan true,NButton.Activated", Joi
 "##,
     );
 }
+
+/// The draw order keeps each ScreenGui's part while nothing in it changed (hit.rs `collect_screen`): a move in one ScreenGui and a
+/// ZIndex change in another give the order collected anew, and the untouched ScreenGui's part is the one kept
+#[test]
+fn the_draw_order_keeps_untouched_screen_guis_and_recollects_changed_ones() {
+    let (lua, engine) = start(800.0, 600.0);
+    run(
+        &lua,
+        &engine,
+        r#"
+local PlayerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+local function Screen(Name)
+	local Gui = Instance.new("ScreenGui")
+	Gui.Name = Name
+	for I = 1, 3 do
+		local Frame = Instance.new("Frame")
+		Frame.Name = "F" .. I
+		Frame.Size = UDim2.fromOffset(50, 50)
+		Frame.Position = UDim2.fromOffset(I * 60, 10)
+		Frame.Parent = Gui
+	end
+	Gui.Parent = PlayerGui
+	return Gui
+end
+_G.A, _G.B, _G.C = Screen("A"), Screen("B"), Screen("C")
+"#,
+    );
+    let input = super::get(&engine).expect("input");
+    let order = |engine: &Rc<Engine>| {
+        crate::engine::layout::update_all(engine);
+        format!("{:?}", input.draw_order(engine))
+    };
+    let fresh = |engine: &Rc<Engine>| format!("{:?}", input.screen_order_fresh(engine).0);
+    let part_of = |engine: &Rc<Engine>, name: &str| {
+        let id = crate::engine::lua::instance::find_first_child(engine, engine.world().game, Some(name.as_bytes()), true).expect("gui");
+        input.screen_order_fresh(engine).1.into_iter().find(|&(root, _)| root == id).map(|(_, at)| at)
+    };
+    assert_eq!(order(&engine), fresh(&engine), "the first order is the order collected anew");
+    let c_before = part_of(&engine, "C").expect("C's part");
+    run(&lua, &engine, "_G.A.F2.Position = UDim2.fromOffset(300, 200)");
+    assert_eq!(order(&engine), fresh(&engine), "after a move in A the order is the order collected anew");
+    run(&lua, &engine, "_G.B.F1.ZIndex = 5");
+    assert_eq!(order(&engine), fresh(&engine), "after a ZIndex change in B the order is the order collected anew");
+    run(&lua, &engine, "local F = Instance.new('Frame') F.Size = UDim2.fromOffset(20, 20) F.Parent = _G.A");
+    assert_eq!(order(&engine), fresh(&engine), "after a frame added to A the order is the order collected anew");
+    assert_eq!(part_of(&engine, "C"), Some(c_before), "C, untouched, keeps its part");
+}

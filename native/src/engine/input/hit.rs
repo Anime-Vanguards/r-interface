@@ -144,6 +144,35 @@ pub struct Entry {
     pub serial: u32,
 }
 
+/// What a ScreenGui's part of the draw order was collected at ([`Input::collect_screen`])
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct RootKey {
+    serial: u32,
+    /// The layout's stamp of the last change marked in its tree (r-engine Layout::subtree_stamp)
+    stamp: u64,
+    /// Its own layout record's version
+    record: Option<u64>,
+    generation: u64,
+    /// The viewport's width and height, the top inset and the pixel scale (bits)
+    screen: [u64; 4],
+}
+
+/// A ScreenGui's part of the draw order and what it was collected at
+pub(crate) struct RootPart {
+    key: RootKey,
+    entries: Rc<Vec<Entry>>,
+}
+
+fn root_cache_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("R_INTERFACE_HIT_ROOT_CACHE").map_or(true, |value| value != "0"))
+}
+
+fn root_cache_verify() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("R_INTERFACE_HIT_ROOT_CACHE_VERIFY").is_ok_and(|value| value == "1"))
+}
+
 const IDENTITY: Transform = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 impl Entry {
@@ -597,6 +626,93 @@ impl Input {
         self.hit_dirty.set(true);
     }
 
+    /// Hit.Invalidate(OrderChanged) for a change at `id`: also marks each ScreenGui above it (and it, if it is one), whose part
+    /// of the order is then collected anew while the other ScreenGuis' parts are kept
+    pub(crate) fn invalidate_hit_at(&self, state: &State, id: InstanceId) {
+        self.hit_dirty.set(true);
+        let Some(screen_gui) = self.c.ScreenGui else { return };
+        let mut at = Some(id);
+        let mut dirty = self.hit_dirty_roots.borrow_mut();
+        while let Some(node) = at {
+            let Some(instance) = state.dom.get(node) else { break };
+            if self.class_is(instance.class, Some(screen_gui)) {
+                dirty.insert(node);
+            }
+            at = instance.parent;
+        }
+    }
+
+    /// Tests: the displayed ScreenGuis' part of the draw order collected anew, and where a ScreenGui's kept part lives
+    #[cfg(test)]
+    pub(crate) fn screen_order_fresh(&self, engine: &Engine) -> (Vec<Entry>, Vec<(InstanceId, usize)>) {
+        let layout_guard = engine.layout().borrow();
+        let layout = layout_guard.as_ref().expect("layout");
+        let state = engine.state.borrow();
+        let fresh = self.collect_roots(engine, &state, layout, &self.displayed_roots(engine, &state), None);
+        let parts = self.hit_roots.borrow().iter().map(|(&root, part)| (root, Rc::as_ptr(&part.entries) as usize)).collect();
+        (fresh, parts)
+    }
+
+    /// The displayed ScreenGuis' part of the draw order (`collect_roots` over them), each ScreenGui's entries kept from the last
+    /// collect while nothing in it was marked (`invalidate_hit_at`) and its tree's layout stamp, its own record and the screen
+    /// are what they were (R_INTERFACE_HIT_ROOT_CACHE=0: all collected anew; R_INTERFACE_HIT_ROOT_CACHE_VERIFY=1 checks each kept
+    /// part against one collected anew)
+    fn collect_screen(&self, engine: &Engine, state: &State, layout: &Layout) -> Vec<Entry> {
+        let roots = self.displayed_roots(engine, state);
+        let mut dirty = std::mem::take(&mut *self.hit_dirty_roots.borrow_mut());
+        if !root_cache_enabled() {
+            self.hit_roots.borrow_mut().clear();
+            return self.collect_roots(engine, state, layout, &roots, None);
+        }
+        let screen = [layout.viewport_width, layout.viewport_height, layout.top_inset, layout.pixel_scale].map(f64::to_bits);
+        let mut kept = std::mem::take(&mut *self.hit_roots.borrow_mut());
+        let mut parts = rustc_hash::FxHashMap::default();
+        let mut out = Vec::new();
+        let mut reused = 0u64;
+        for &root in &roots {
+            let Some(instance) = state.dom.get(root) else { continue };
+            let key = RootKey {
+                serial: instance.serial,
+                stamp: layout.subtree_stamp(root),
+                record: layout.record(root).map(|record| record.version),
+                generation: layout.generation,
+                screen,
+            };
+            let entries = match kept.remove(&root).filter(|part| part.key == key && !dirty.contains(&root)) {
+                Some(part) => {
+                    reused += 1;
+                    if root_cache_verify() {
+                        let fresh = self.collect_roots(engine, state, layout, &[root], None);
+                        if format!("{fresh:?}") != format!("{:?}", part.entries) {
+                            eprintln!("r-interface: hit root cache: ScreenGui {} kept but changed", instance.serial);
+                        }
+                    }
+                    part.entries
+                }
+                None => Rc::new(self.collect_roots(engine, state, layout, &[root], None)),
+            };
+            out.extend(entries.iter().cloned());
+            parts.insert(root, RootPart { key, entries });
+        }
+        if root_cache_verify() {
+            // (how much the check covered: ScreenGui parts kept and collected anew, every 500 collects)
+            thread_local! { static COUNTS: std::cell::Cell<(u64, u64, u64)> = const { std::cell::Cell::new((0, 0, 0)) }; }
+            let kept_now = reused;
+            COUNTS.with(|counts| {
+                let (collects, kept, all) = counts.get();
+                let next = (collects + 1, kept + kept_now, all + parts.len() as u64);
+                if next.0 % 500 == 0 {
+                    eprintln!("r-interface: hit root cache: {} collects, {} of {} ScreenGui parts kept", next.0, next.1, next.2);
+                }
+                counts.set(next);
+            });
+        }
+        dirty.clear();
+        *self.hit_dirty_roots.borrow_mut() = dirty;
+        *self.hit_roots.borrow_mut() = parts;
+        out
+    }
+
     /// The draw order pointer input meets (measured in 0.747 clients, U05 hitlist, hitlist2, taps): what is shown, in what order,
     /// whether it takes input and its corners as they are now, but where each object lies as the last frame drew it
     /// ([`Input::drawn_order`]). So an object a script made since that frame meets nothing until the next, and one it moved meets
@@ -793,7 +909,7 @@ impl Input {
         let state = engine.state.borrow();
         let screen = match self.hit_screen.borrow().clone().filter(|_| laid_out) {
             Some(screen) => screen,
-            None => Rc::new(self.collect_roots(engine, &state, layout, &self.displayed_roots(engine, &state), None)),
+            None => Rc::new(self.collect_screen(engine, &state, layout)),
         };
         let order = if world.is_empty() {
             screen.clone()
