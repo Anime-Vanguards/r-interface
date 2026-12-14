@@ -96,12 +96,16 @@ pub struct RecordedNode {
     /// Drawn while a text could not be (its glyphs missing): they hold only under these assets
     /// (AssetStore::render_revision), so the text is tried again (and its glyphs asked for) when any change
     pub revision: Option<u64>,
+    /// Drawn from a fallback glyph (text::TextLayerCache::drew_from_fallback): they hold only under these text inputs
+    /// (AssetStore::text_inputs_revision), as an arriving glyph may draw the text otherwise
+    pub text_inputs: Option<u64>,
 }
 impl RecordedNode {
     /// Whether the image these records drew is the one the assets give now
     pub fn image_current(&self, assets: &crate::assets::AssetStore) -> bool {
         self.image.as_ref().is_none_or(|(uri, stamp)| assets.image_stamp(uri) == *stamp)
             && self.revision.is_none_or(|revision| assets.render_revision() == revision)
+            && self.text_inputs.is_none_or(|inputs| assets.text_inputs_revision() == inputs)
     }
 }
 /// Node records follow their image's stamp and the text inputs, not every asset change
@@ -147,6 +151,7 @@ impl RecordedNode {
             bytes,
             image: None,
             revision: None,
+            text_inputs: None,
         })
     }
     pub fn bytes(&self) -> usize {
@@ -384,6 +389,14 @@ mod tests {
         assert!(cache.get(&node, &ctx, &assets, |_| true).is_some(), "another image leaves it");
         assets.deliver_image("rbxassetid://7", 2);
         assert!(cache.get(&node, &ctx, &assets, |_| true).is_none(), "its pixels changed");
+        // Drawn from a fallback glyph: they hold until a glyph arrives
+        let mut fallback = (*drawn(&assets)).clone();
+        fallback.text_inputs = Some(assets.text_inputs_revision());
+        cache.insert(&node, &ctx, Arc::new(fallback));
+        assert!(cache.get(&node, &ctx, &assets, |_| true).is_some());
+        let row = serde_json::json!([{"key": [0, 18, 41, 0], "x": 0, "y": 0, "w": 1, "h": 1, "left": 0, "top": 1}]);
+        assets.deliver_glyph_page("glyph-page:0:1", row);
+        assert!(cache.get(&node, &ctx, &assets, |_| true).is_none(), "a glyph arrived");
     }
     #[test]
     fn capture_rebases_only_batch_offsets() {

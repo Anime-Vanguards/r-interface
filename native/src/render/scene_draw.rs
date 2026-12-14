@@ -864,6 +864,9 @@ pub struct DrawPreparer {
     render_revision: Option<u64>,
     /// A text drawn since this was reset could not be laid out (draw_owned: its records hold only under these assets)
     text_errored: bool,
+    /// A text drawn since this was reset drew a glyph from a fallback key, or by a path that does not say
+    /// (draw_owned: its records hold only under these text inputs)
+    text_fallback: bool,
     /// The scene of the last packet prepared (its nodes, layers, header and fonts are shared, never
     /// copied) and the asset revision it saw: an identical next scene draws nothing new
     last_scene: Option<(SceneStore, u64)>,
@@ -1044,6 +1047,7 @@ impl DrawPreparer {
             text_cache: Default::default(),
             render_revision: None,
             text_errored: false,
+            text_fallback: false,
             last_scene: None,
             drawn: Vec::new(),
             drawn_before: Vec::new(),
@@ -1234,9 +1238,10 @@ impl DrawPreparer {
         // Text and image records follow the text inputs and their image's stamp (RecordedNode::image_current):
         // an image arriving or changing (a ViewportFrame's pose, every frame) leaves the others
         let stamps = super::node_records::image_stamps_enabled();
+        // (glyphs only arriving leave them: records drawn from a fallback glyph hold under their text inputs alone)
         let records_changed = self.node_cache.begin_frame(
             scene.fonts(),
-            if stamps { assets.text_inputs_revision() } else { assets.render_revision() },
+            if stamps { assets.text_revision() } else { assets.render_revision() },
         );
         let assets_changed = records_changed || self.render_revision != Some(assets.render_revision());
         self.render_revision = Some(assets.render_revision());
@@ -2234,6 +2239,7 @@ impl DrawPreparer {
         let base = self.packet.texels.len();
         let mut scratch = BuildContext::new(ctx.target, ctx.width, ctx.height, ctx.origin);
         let mut errored = false;
+        let mut fallback = false;
         let uncached_started = Instant::now();
         // A node wholly outside its clip (a scrolled-out row) draws nothing: its records are empty
         if parts == "all"
@@ -2246,9 +2252,12 @@ impl DrawPreparer {
         } else {
             // (a group's children are drawn within: their own records note their own text errors)
             let outer = std::mem::replace(&mut self.text_errored, false);
+            let outer_fallback = std::mem::replace(&mut self.text_fallback, false);
             let drawn = self.draw_node_uncached(&mut scratch, node, scene, assets, in_group, parts);
             errored = std::mem::replace(&mut self.text_errored, outer);
             self.text_errored |= errored;
+            fallback = std::mem::replace(&mut self.text_fallback, outer_fallback);
+            self.text_fallback |= fallback;
             drawn?;
         }
         self.stats.prepared_node_ms += uncached_started.elapsed().as_secs_f64() * 1000.;
@@ -2263,6 +2272,9 @@ impl DrawPreparer {
         }
         if errored && super::node_records::image_stamps_enabled() {
             records.revision = Some(assets.render_revision());
+        }
+        if fallback && super::node_records::image_stamps_enabled() {
+            records.text_inputs = Some(assets.text_inputs_revision());
         }
         self.packet.texels.truncate(base);
         let records = std::sync::Arc::new(records);
@@ -3484,6 +3496,7 @@ impl DrawPreparer {
             }
             Err(e) => return Err(e.into()),
         };
+        self.text_fallback |= self.text_cache.drew_from_fallback();
         self.stats.text_cache_hits += self.text_cache.hits - hits;
         self.stats.text_node_hits += self.text_cache.node_hits - node_hits;
         self.stats.text_cache_misses += self.text_cache.misses - misses;
@@ -3577,6 +3590,8 @@ impl DrawPreparer {
         if shadows.is_empty() || !node["text"].is_object() {
             return Ok(());
         }
+        // (its glyph lookups do not say whether a fallback key gave one)
+        self.text_fallback = true;
         shadows.sort_by(|a, b| number(&a["zIndex"], 0.).total_cmp(&number(&b["zIndex"], 0.)));
         for shadow in shadows {
             let rgb = color(&shadow["color"], [0.; 3]).map(|c| stop_byte(c) as f64);

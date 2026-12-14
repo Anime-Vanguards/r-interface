@@ -2057,10 +2057,13 @@ impl TextLayerCache {
         if !scale.is_finite() || scale <= 0.0 {
             return Err(TextError("invalid text device scale".into()));
         }
+        // (prep_text's glyph lookups do not say whether a fallback key gave one: taken as if one did)
+        self.glyphs.fallback = false;
         if node["matrix"].is_array()
             || !arr(&node["selection"]["rects"]).is_empty()
             || node["caret"]["visible"].as_bool() == Some(true)
         {
+            self.glyphs.fallback = true;
             return Ok(TextPlan::Layers(prep_text(node, fonts, assets, scale)?));
         }
         let scale_bits = scale.to_bits();
@@ -2170,6 +2173,10 @@ impl TextLayerCache {
                 layout,
             },
         })
+    }
+    /// Whether the last plan drew a glyph from a fallback key (a glyph arriving may draw that text otherwise)
+    pub fn drew_from_fallback(&self) -> bool {
+        self.glyphs.fallback
     }
     /// A deferred composite's pixels are identified by its quads key (same key, same pixels)
     pub fn pending_key<'a>(store: &'a mut TextStore, pixels: &TextPixels) -> (u64, &'a [u64]) {
