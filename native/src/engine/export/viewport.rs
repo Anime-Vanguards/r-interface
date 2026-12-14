@@ -88,7 +88,7 @@ pub(super) fn export(ctx: &Ctx, _out: &Export, id: InstanceId, record: &Record, 
         }
         let mut properties = Map::new();
         let mut references = Map::new();
-        for (name, property) in &instance.props {
+        for (name, property) in instance.props().iter() {
             let name = ctx.reflection.name(name);
             if let Value::Instance(target) = property {
                 if let Some(target) = ctx.state.dom.get(*target) {
