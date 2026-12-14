@@ -297,6 +297,13 @@ the checkpoints, the screenshots, those frames (one the reference had that this 
 output against the reference's, up to where the reference ended, and names the reference and its build. It refuses a replay of another profile and one made
 before replays kept these.
 
+A replay keeps what each frame left out of the world (`leftout.jsonl`: frame, reason, its class) and so does a reference.
+Some of it depends on the moment, not the build: the GPU memory Windows gives the process (shared with other programs) ran
+short, or a download failed for now (HTTP 5xx or 429, a time-out). A checkpoint or screenshot that differs in a frame where
+one side left something out for such a cause and the other did not is marked `environment` (with what each side left
+out, and a screenshot's differing `region`), and when every difference is so marked the replay exits 4: not proven
+either way, never a match. Replay again on a quiet PC to decide. A difference in another frame counts as one (exit 3).
+
 Headless profile replay releases recording data after handing each sample to the
 live scene. The scene can discard past changes once later frames no longer need
 them. To compare with the original memory behavior, set `R_INTERFACE_REPLAY_HISTORY`

@@ -3200,6 +3200,11 @@ impl Play {
         &self.left_out
     }
 
+    /// The same, to keep or take what each frame left out ([`left_out::LeftOut::log`])
+    pub fn left_out_mut(&mut self) -> &mut left_out::LeftOut {
+        &mut self.left_out
+    }
+
     /// The frame just drawn ([`Play::draw_beside`]) as the window shows it.
     fn drawn(&self, gui: Result<crate::render::gpu::RenderedFrame>) -> Result<Drawn<'_>> {
         let gui = gui?;

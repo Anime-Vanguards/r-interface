@@ -21,6 +21,8 @@ use super::{read_lines, replay::At};
 /// A replay's files that make it a reference
 pub const FRAMES: &str = "clocks.jsonl";
 pub const SHOTS: &str = "shots";
+/// What it left out, by frame ([`crate::play::left_out`]); a reference made before this kept none
+pub const LEFT_OUT: &str = "leftout.jsonl";
 
 /// What identifies a profile's run whatever folder it is in: the SHA-256 of its input log (every frame's input and clock
 /// work, so two runs never share one), its first 16 hex digits
@@ -44,6 +46,8 @@ pub struct Reference {
     /// Each frame's clock and fetch differences from the run (`{"clocks": ...}`, `{"fetches": ...}`, `{"what": ...}`)
     pub frames: HashMap<At, Vec<Value>>,
     pub output: Vec<Value>,
+    /// The passing causes it left something out for, by frame: their class and key
+    pub left: HashMap<At, std::collections::BTreeSet<(String, String)>>,
 }
 
 impl Reference {
@@ -66,7 +70,15 @@ impl Reference {
             let at = (entry["seg"].as_u64().unwrap_or(0) as u32, entry["frame"].as_u64().unwrap_or(0) as usize);
             frames.entry(at).or_default().push(kind_of(&mut entry));
         }
-        Ok(Reference { checkpoints: read_lines(&dir.join("checkpoints.jsonl")), output: read_lines(&dir.join("output.jsonl")), frames, summary, dir })
+        let mut left: HashMap<At, std::collections::BTreeSet<(String, String)>> = HashMap::new();
+        for entry in read_lines::<Value>(&dir.join(LEFT_OUT)) {
+            let class = entry["class"].as_str().unwrap_or_default();
+            if crate::play::left_out::transient(class) {
+                let at = (entry["seg"].as_u64().unwrap_or(0) as u32, entry["frame"].as_u64().unwrap_or(0) as usize);
+                left.entry(at).or_default().insert((class.to_string(), entry["key"].as_str().unwrap_or_default().to_string()));
+            }
+        }
+        Ok(Reference { checkpoints: read_lines(&dir.join("checkpoints.jsonl")), output: read_lines(&dir.join("output.jsonl")), frames, left, summary, dir })
     }
 
     /// The profile's screenshots as this replay drew them: each one it kept, at its absolute file

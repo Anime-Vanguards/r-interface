@@ -58,6 +58,8 @@ struct Tally {
 
 /// Every reason's counts (module docs).
 pub struct LeftOut {
+    /// Every one noted since last taken, as it came (a replay's [`LeftOut::log`]): none kept unless asked
+    log: Option<Vec<(Kind, String, Option<String>)>>,
     /// By kind and reason with its numbers masked (`3980 parts: ... (2292 of 2293 MB in use)` is one reason)
     tallies: BTreeMap<(Kind, String), Tally>,
     /// When the frames' reasons were last said with their counts, and the others'
@@ -103,6 +105,51 @@ pub fn ordinary_gui_skip(reason: &str) -> bool {
     ORDINARY.contains(&reason)
 }
 
+/// What kind of cause left something out, by its reason: `gpu-memory` (the GPU memory the system gives the process ran short),
+/// `network` (a download that failed for now: HTTP 5xx, 429, a time-out or a dropped connection), `refused` (an asset the
+/// server refuses: any other HTTP 4xx, moderation), else `other`.
+pub fn class(reason: &str) -> &'static str {
+    let lower = reason.to_ascii_lowercase();
+    let status = |prefix: &str| lower.match_indices("http ").any(|(at, _)| lower[at + 5..].starts_with(prefix));
+    if lower.contains("gpu memory") || lower.contains("out of memory") {
+        "gpu-memory"
+    } else if status("5") || status("429") || lower.contains("timed out") || lower.contains("time out") || lower.contains("connection") {
+        "network"
+    } else if status("4") || lower.contains("moderation") {
+        "refused"
+    } else {
+        "other"
+    }
+}
+
+/// Whether a class depends on the moment, not the build: what else used the GPU, how the network was ([`class`])
+pub fn transient(class: &str) -> bool {
+    matches!(class, "gpu-memory" | "network")
+}
+
+/// A reason as the same cause in another run says it: without the parts' count at its start and the memory figures (`3767
+/// parts: GPU memory nearly full ... (4657 of 5031 MB in use)` is `parts: GPU memory nearly full ...`)
+pub fn key(reason: &str) -> String {
+    let mut text = reason.trim();
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 && text[digits..].starts_with(" parts:") {
+        text = &text[digits + 1..];
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('(') {
+        let Some(close) = rest[open..].find(')') else { break };
+        let inside = &rest[open + 1..open + close];
+        out.push_str(&rest[..open]);
+        if !inside.ends_with("MB in use") {
+            out.push_str(&rest[open..=open + close]);
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Why a frame was not drawn, from its world's draw and its GUI's: the world's error first, as the frame's
 /// ([`super::Play::draw`]); none when both drew.
 pub fn frame_failure(world: Option<&anyhow::Error>, gui: Option<&anyhow::Error>) -> Option<String> {
@@ -129,7 +176,18 @@ fn masked(reason: &str) -> String {
 
 impl LeftOut {
     pub fn new(on: bool) -> Self {
-        Self { tallies: BTreeMap::new(), said: None, said_slow: None, every: Duration::from_secs(5), every_slow: Duration::from_secs(60), on }
+        Self { log: None, tallies: BTreeMap::new(), said: None, said_slow: None, every: Duration::from_secs(5), every_slow: Duration::from_secs(60), on }
+    }
+
+    /// Keeps every one noted from now on, whether or not the counts are on, until [`LeftOut::take`] (a replay names what each frame
+    /// left out: profile/replay.rs)
+    pub fn log(&mut self) {
+        self.log.get_or_insert_with(Vec::new);
+    }
+
+    /// The ones noted since last taken (none unless [`LeftOut::log`])
+    pub fn take(&mut self) -> Vec<(Kind, String, Option<String>)> {
+        self.log.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// Whether it counts anything (`R_INTERFACE_PLAY_LEFT_OUT`).
@@ -140,6 +198,9 @@ impl LeftOut {
     /// One left out for `reason` (`about`: what it was, a world GUI's path, said beside the reason but not counted apart):
     /// the line to say now when the reason is new.
     pub fn note(&mut self, kind: Kind, reason: &str, about: Option<&str>) -> Option<String> {
+        if let Some(log) = self.log.as_mut() {
+            log.push((kind, reason.to_string(), about.map(str::to_string)));
+        }
         if !self.on {
             return None;
         }
@@ -214,6 +275,28 @@ impl LeftOut {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// LOAD-1's copy of the 000923 reference exe drew two faces blank at frame 7521: the GPU memory the system gave it ran short
+    /// and two texture transcodes got HTTP 503. Those depend on the moment; a moderation refusal does not
+    #[test]
+    fn a_reason_says_whether_it_depends_on_the_moment() {
+        let gpu = "SummonScene.Ghoul.Wings.Right.WingEndAttachments.EffAt.BlackMist: r-object-transcode:image@8:rbxassetid://96431959329860: GPU memory nearly full: this scene needs more than this GPU holds; render fewer parts at a time (4721 of 5178 MB in use) (its particles are not drawn)";
+        let parts = "3767 parts: GPU memory nearly full: this scene needs more than this GPU holds; render fewer parts at a time (4657 of 5031 MB in use)";
+        let http = "rbxassetid://114838106062578: its texture transcode did not load (rbxassetid://114838106062578: HTTP 503); drew the uploaded image instead";
+        let refused = "MainLobby.Assets.Model~173.Model.Model.Part.Attachment.Fog: rbxassetid://111564993816968: HTTP 403, rejected by Roblox moderation (its particles are not drawn)";
+        assert_eq!([class(gpu), class(parts), class(http), class(refused), class("a mesh with no vertices")], ["gpu-memory", "gpu-memory", "network", "refused", "other"]);
+        assert!(transient(class(gpu)) && transient(class(http)) && !transient(class(refused)) && !transient("other"));
+        assert_eq!(key(parts), key("3780 parts: GPU memory nearly full: this scene needs more than this GPU holds; render fewer parts at a time (4700 of 5000 MB in use)"));
+        assert_eq!(key(parts), "parts: GPU memory nearly full: this scene needs more than this GPU holds; render fewer parts at a time");
+        assert_eq!(key(gpu), "SummonScene.Ghoul.Wings.Right.WingEndAttachments.EffAt.BlackMist: r-object-transcode:image@8:rbxassetid://96431959329860: GPU memory nearly full: this scene needs more than this GPU holds; render fewer parts at a time (its particles are not drawn)");
+        assert_eq!(key(http), http);
+        let mut left = LeftOut::new(false);
+        assert!(left.take().is_empty());
+        left.log();
+        left.note(Kind::Asset, http, None);
+        assert_eq!(left.take(), vec![(Kind::Asset, http.to_string(), None)]);
+        assert!(left.take().is_empty());
+    }
 
     #[test]
     fn a_reason_is_said_first_then_with_its_count() {

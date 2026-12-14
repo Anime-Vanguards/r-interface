@@ -6,7 +6,7 @@
 //! the profile's span into `frames.jsonl` (an A/B's arm, for `r-interface profile compare`), `--exe` replays with another build.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::{Input, MANIFEST, Segment, VERSION, frame_line, full_checkpoint, lines, read_lines, reference::{self, Reference}};
-use crate::play::{DrawAssets, Options, Play, clock_tape, fetch_log, flag};
+use crate::play::{DrawAssets, Options, Play, clock_tape, fetch_log, flag, left_out};
 
 const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--assets complete|window] [--against <replay>] [--exe <r-interface.exe>]
   frames wait for complete assets by default. Window mode streams them during play. Screenshots still wait.
@@ -150,8 +150,9 @@ pub fn parse_at(text: &str, seg: u32) -> Result<At> {
     parsed.with_context(|| format!("{text} is not a frame (place:frame, or frame)"))
 }
 
-/// `r-interface profile replay`'s exit: 0 when every checkpoint and screenshot matched, 3 when one differed, 1 when the replay
-/// failed, 2 for a usage error.
+/// `r-interface profile replay`'s exit: 0 when every checkpoint and screenshot matched, 3 when one differed, 4 when each that
+/// differed did so in a frame where one side left out an asset for a passing cause the other did not (GPU memory, a failed
+/// download: not proven either way, never a match), 1 when the replay failed, 2 for a usage error.
 pub fn cli(argv: &[String]) -> i32 {
     let args = match parse(argv) {
         Ok(args) => args,
@@ -165,7 +166,13 @@ pub fn cli(argv: &[String]) -> i32 {
     }
     match replay(&args) {
         Ok(summary) => {
-            if summary["same"] == json!(true) { 0 } else { 3 }
+            if summary["same"] == json!(true) {
+                0
+            } else if summary["environmentOnly"] == json!(true) {
+                4
+            } else {
+                3
+            }
         }
         Err(error) => {
             eprintln!("r-interface profile replay: {error:#}");
@@ -338,6 +345,14 @@ struct Check {
     /// Every frame whose clocks or fetches differed from the run's, and how (`clocks.jsonl` in the out folder: what a replay
     /// checked against this one expects)
     frames: Vec<Value>,
+    /// Everything the replay left out, by frame (`leftout.jsonl` in the out folder)
+    left: Vec<Value>,
+    /// The passing causes ([`left_out::transient`]) this replay left something out for, by frame: their class and key
+    left_here: HashMap<At, BTreeSet<(String, String)>>,
+    /// The same of what it is checked against (a reference's `leftout.jsonl`; a recording keeps none)
+    left_there: HashMap<At, BTreeSet<(String, String)>>,
+    /// A difference that no passing cause explains came (exit 3, not 4)
+    hard: bool,
 }
 
 /// What a player sees of a checkpoint: the GUI's scene and the camera (and the screenshots). The other fields (instances, heaps,
@@ -373,6 +388,7 @@ impl Check {
         }
         let expected = against.and_then(|reference| reference.frames.get(&at)).map(Vec::as_slice).unwrap_or_default();
         let Some(difference) = reference::frame_differences(&found, expected).into_iter().next() else { return };
+        self.hard = true;
         if self.first_difference.is_none() {
             eprintln!("r-interface profile replay: place {} frame {}: {}", at.0, at.1, reference::describe(&difference));
         }
@@ -383,6 +399,36 @@ impl Check {
             named["events"] = json!(events);
         }
         self.first_difference.get_or_insert(named);
+    }
+
+    /// What the frame at `at` left out (the frame's draw and a screenshot's), kept
+    fn take_left(&mut self, play: &mut Play, at: At) {
+        for (kind, reason, about) in play.left_out_mut().take() {
+            let class = left_out::class(&reason);
+            let key = left_out::key(&reason);
+            if left_out::transient(class) {
+                self.left_here.entry(at).or_default().insert((class.to_string(), key.clone()));
+            }
+            self.left.push(json!({"seg": at.0, "frame": at.1, "kind": format!("{kind:?}"), "class": class, "key": key, "about": about}));
+        }
+    }
+
+    /// Whether a difference at `at` comes with a passing cause on one side only: what each side left out there for it
+    fn environment(&self, at: At) -> Option<Value> {
+        let empty = BTreeSet::new();
+        let here = self.left_here.get(&at).unwrap_or(&empty);
+        let there = self.left_there.get(&at).unwrap_or(&empty);
+        let only = |a: &BTreeSet<(String, String)>, b: &BTreeSet<(String, String)>| a.difference(b).map(|(class, key)| json!({"class": class, "key": key})).collect::<Vec<_>>();
+        let (only_here, only_there) = (only(here, there), only(there, here));
+        (!only_here.is_empty() || !only_there.is_empty()).then(|| json!({"leftOutHere": only_here, "leftOutThere": only_there}))
+    }
+
+    /// A difference found at `at`: marked with its passing cause when it has one, else it counts as a real one
+    fn mark(&mut self, at: At, difference: &mut Value) {
+        match self.environment(at) {
+            Some(environment) => difference["environment"] = environment,
+            None => self.hard = true,
+        }
     }
 
     /// The output lines the frame just stepped printed
@@ -478,6 +524,9 @@ fn replay(args: &Args) -> Result<Value> {
     let checkpoints: HashMap<At, &Value> = expected_checkpoints.iter().filter_map(|checkpoint| Some((at_of(checkpoint)?, checkpoint))).collect();
     let shots: HashMap<At, &Value> = expected_shots.iter().filter_map(|shot| Some((at_of(shot)?, shot))).collect();
     let mut check = Check::default();
+    if let Some(reference) = &against {
+        check.left_there = reference.left.clone();
+    }
     let mut written = Vec::new();
     let mut timed = args.time.then(|| std::fs::File::create(out.join("frames.jsonl"))).transpose()?.map(std::io::BufWriter::new);
     let span_start = profile.start();
@@ -487,6 +536,7 @@ fn replay(args: &Args) -> Result<Value> {
     let pipelined = profile.manifest["window"]["pipelined"].as_bool().unwrap_or(true);
     options.download_ahead = requested.effective() == DrawAssets::Window;
     let mut play = Play::open_parallel(&options)?;
+    play.left_out_mut().log();
     play.draw_assets = requested.effective();
     // (a replay of a window reads ahead what the place's last window loaded, as the window does)
     play.start_read_ahead();
@@ -513,6 +563,7 @@ fn replay(args: &Args) -> Result<Value> {
         }
         if input.seg != play.segment {
             let difference = json!({"seg": play.segment, "frame": play.frame(), "input": index, "what": format!("the run was in place {} here and the replay is in place {}", input.seg, play.segment)});
+            check.hard = true;
             check.first_difference.get_or_insert(difference);
             break;
         }
@@ -533,6 +584,8 @@ fn replay(args: &Args) -> Result<Value> {
         window_frame(&mut play, &input.frame, pipelined, feed).with_context(|| format!("place {} frame {}", input.seg, play.frame() + 1))?;
         queue.submitted(&play.gpu().queue);
         check.take_output(&mut play);
+        let at = (play.segment, play.frame());
+        check.take_left(&mut play, at);
         let found: Vec<Value> = [play.fetch_difference().map(|what| json!({"fetches": what})), play.clock_difference().map(|what| json!({"clocks": what}))].into_iter().flatten().collect();
         check.frame((play.segment, play.frame()), play.time(), found, &input.frame.events, against.as_ref());
         replayed += 1;
@@ -599,6 +652,8 @@ fn replay(args: &Args) -> Result<Value> {
         "profileId": profile_id,
         "against": against.as_ref().map(|reference| json!({"dir": reference.dir, "build": reference.summary["build"], "end": reference.summary["end"]})),
         "same": check.first_difference.is_none(),
+        "environmentOnly": check.first_difference.is_some() && !check.hard,
+        "leftOut": {"entries": check.left.len(), "transientFrames": check.left_here.len()},
         "frames": replayed,
         "of": profile.inputs.len(),
         "end": {"seg": end.0, "frame": end.1, "time": play.time()},
@@ -629,6 +684,8 @@ fn replay(args: &Args) -> Result<Value> {
     std::fs::write(out.join("output.jsonl"), printed)?;
     let frames: String = check.frames.iter().map(|entry| format!("{entry}\n")).collect();
     std::fs::write(out.join(reference::FRAMES), frames)?;
+    let left: String = check.left.iter().map(|entry| format!("{entry}\n")).collect();
+    std::fs::write(out.join(reference::LEFT_OUT), left)?;
     std::fs::write(out.join("replay.json"), serde_json::to_string_pretty(&summary)?)?;
     println!("{}", verdict(&summary));
     Ok(summary)
@@ -698,7 +755,8 @@ fn check_frame(
             check.field(field.split(' ').next().unwrap_or_default(), at, play.time());
         }
         if !fields.is_empty() {
-            let difference = json!({"seg": at.0, "frame": at.1, "time": play.time(), "checkpoint": fields});
+            let mut difference = json!({"seg": at.0, "frame": at.1, "time": play.time(), "checkpoint": fields});
+            check.mark(at, &mut difference);
             // (the GUI's scene where it first differs, beside the profile's own from its first checkpoints: compared
             // node by node, they name what differs)
             if fields.iter().any(|field| field.starts_with("gui ")) && check.differing_checkpoints.iter().all(|earlier| !earlier["checkpoint"].to_string().contains("gui ")) {
@@ -722,6 +780,7 @@ fn check_frame(
             }
         };
         check.shots += 1;
+        check.take_left(play, at);
         // (kept, so this replay can be another's reference)
         let kept = reference::shot_file(out, at);
         if let Some(dir) = kept.parent() {
@@ -742,7 +801,11 @@ fn check_frame(
                 crate::story_render::write_png(&out.join(format!("{name}-diff.png")), &diff, width, height)?;
             }
             check.field("shots", at, play.time());
-            let difference = json!({"seg": at.0, "frame": at.1, "time": play.time(), "shot": shot["file"], "differing": differing, "maxDelta": max_delta, "missing": saved.is_none()});
+            let mut difference = json!({"seg": at.0, "frame": at.1, "time": play.time(), "shot": shot["file"], "differing": differing, "maxDelta": max_delta, "missing": saved.is_none()});
+            if let Some(saved) = saved.as_ref().filter(|saved| saved.dimensions() == (width, height)) {
+                difference["region"] = json!(differing_region(saved.as_raw(), &rgba, width));
+            }
+            check.mark(at, &mut difference);
             if check.first_difference.is_none() {
                 eprintln!("r-interface profile replay: place {} frame {}: {differing} pixels differ from the run's screenshot (up to {max_delta})", at.0, at.1);
             }
@@ -752,11 +815,24 @@ fn check_frame(
     }
     if wanted.contains(&at) {
         let (width, height, rgba) = play.screenshot()?;
+        check.take_left(play, at);
         let file = out.join(format!("s{}-f{}.png", at.0, at.1));
         crate::story_render::write_png(&file, &rgba, width, height)?;
         written.push(file.to_string_lossy().into_owned());
     }
     Ok(())
+}
+
+/// The box the differing pixels of two same-sized RGBA images lie in: `[x, y, width, height]`; none when none differ
+fn differing_region(a: &[u8], b: &[u8], width: u32) -> Option<[u32; 4]> {
+    let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
+    for (index, (pa, pb)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+        if pa != pb {
+            let (x, y) = (index as u32 % width, index as u32 / width);
+            (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x), bottom.max(y));
+        }
+    }
+    (left != u32::MAX).then(|| [left, top, right - left + 1, bottom - top + 1])
 }
 
 /// The run's screenshots that it took: a line with no file is one it dropped (`dropped`: why), which a replay cannot compare
@@ -801,6 +877,13 @@ fn verdict(summary: &Value) -> String {
         Some(dir) => format!("{counts}, against the replay in {dir}"),
         None => counts,
     };
+    if summary["environmentOnly"] == json!(true) {
+        return format!(
+            "not proven: differs first at {}, and only where this replay or its expectation left assets out for a passing cause (GPU memory, a failed download): {counts}\n{}",
+            place(&summary["firstDifference"]),
+            fields_line(summary)
+        );
+    }
     match summary["firstDifference"].as_object() {
         None => format!("same: {counts}"),
         Some(_) => format!("differs first at {}: {counts}\n{}", place(&summary["firstDifference"]), fields_line(summary)),
@@ -876,6 +959,30 @@ mod tests {
         ];
         let taken = taken_shots(&shots);
         assert_eq!(taken.iter().map(|shot| shot["frame"].as_u64().unwrap()).collect::<Vec<_>>(), [441, 8263]);
+    }
+
+    /// LOAD-1's replay of 000923 on a copy of the reference's exe drew two faces blank at frame 7521: that frame left out the
+    /// Ghoul's textures for GPU memory, the reference left nothing out there. Marked so, and only at that frame
+    #[test]
+    fn a_difference_where_one_side_left_assets_out_for_a_passing_cause_is_not_proven() {
+        let mut check = Check::default();
+        let gpu = "SummonScene.Ghoul.Wings: r-object-transcode:image@8:rbxassetid://96431959329860: GPU memory nearly full (4721 of 5178 MB in use)";
+        check.left_here.entry((0, 7521)).or_default().insert((left_out::class(gpu).to_string(), left_out::key(gpu)));
+        let mut shot = json!({"frame": 7521});
+        check.mark((0, 7521), &mut shot);
+        assert_eq!(shot["environment"]["leftOutHere"][0]["class"], "gpu-memory");
+        assert!(!check.hard);
+        let mut later = json!({"frame": 7600});
+        check.mark((0, 7600), &mut later);
+        assert!(later.get("environment").is_none() && check.hard, "a later frame without its own passing cause is a real difference");
+        let mut both = Check::default();
+        both.left_here.entry((0, 1)).or_default().insert(("network".into(), "x".into()));
+        both.left_there = both.left_here.clone();
+        let mut same_cause = json!({});
+        both.mark((0, 1), &mut same_cause);
+        assert!(both.hard, "the same cause on both sides explains nothing");
+        assert_eq!(differing_region(&[0; 16], &[0; 16], 2), None);
+        assert_eq!(differing_region(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0], 2), Some([1, 1, 1, 1]));
     }
 
     #[test]
