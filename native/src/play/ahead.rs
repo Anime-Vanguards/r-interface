@@ -188,6 +188,11 @@ fn line(download: &Download) -> String {
             let (name, _) = TRANSCODES.iter().find(|(_, named)| named == transcode).expect("every transcode has a name");
             format!("{name} {uri}")
         }
+        // one pack of a transcode (r-object's residency-guided fetch): `<transcode>+<pack> <uri>`
+        Download::TranscodePack(uri, transcode, pack) => {
+            let (name, _) = TRANSCODES.iter().find(|(_, named)| named == transcode).expect("every transcode has a name");
+            format!("{name}+{pack} {uri}")
+        }
     }
 }
 
@@ -198,7 +203,10 @@ fn parsed(line: &str) -> Option<(Duration, Download)> {
     let download = match kind {
         "asset" => Download::Asset(uri),
         "mesh" => Download::Mesh(uri),
-        _ => Download::Transcode(uri, TRANSCODES.iter().find(|(name, _)| *name == kind)?.1),
+        _ => match kind.split_once('+') {
+            Some((name, pack)) => Download::TranscodePack(uri, TRANSCODES.iter().find(|(named, _)| *named == name)?.1, pack.parse().ok()?),
+            None => Download::Transcode(uri, TRANSCODES.iter().find(|(name, _)| *name == kind)?.1),
+        },
     };
     Some((at, download))
 }
@@ -279,6 +287,10 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(merged, [(at(10), mesh(1)), (at(40), file), (at(500), map), (at(800), mesh(2))]);
         assert_eq!(parsed("12 something rbxassetid://1"), None);
+        // one pack of a transcode reads back as itself
+        let pack = Download::TranscodePack("rbxassetid://8".into(), Transcode::PackColor, 3);
+        assert_eq!(parsed(&format!("5 {}", line(&pack))), Some((at(5), pack)));
+        assert_eq!(parsed("5 pack-color+x rbxassetid://8"), None);
         assert_eq!(shipped(Path::new("C:/a/lobby.rbxl")), Path::new("C:/a/lobby.rbxl.drawn"));
     }
 
