@@ -29,6 +29,8 @@ mod reference;
 mod replay;
 mod report;
 
+pub(crate) use replay::apply_env;
+
 use std::{
     collections::VecDeque,
     fs::File,
@@ -431,7 +433,7 @@ pub struct Recorder {
 
 /// Engine settings a replay needs as the run had them: every `R_INTERFACE_*`, `R_ENGINE_*` and `R_OBJECT_*` variable but the profile's own
 /// and any that names a secret.
-fn engine_env() -> Map<String, Value> {
+pub(crate) fn engine_env() -> Map<String, Value> {
     let mut env: Vec<(String, String)> = std::env::vars().filter(|(name, _)| engine_var(name)).collect();
     env.sort();
     env.into_iter().map(|(name, value)| (name, Value::String(value))).collect()

@@ -200,6 +200,8 @@ impl Play {
             // (a session's evals since the last frame: they ran, and the next frame's log entry would have carried them)
             "evalsAfter": self.evals,
             "options": options_json(self.options()),
+            // (the run's engine settings, which its replay sets: a profile's, profile/mod.rs engine_env)
+            "env": super::profile::engine_env(),
             "build": build_info(),
             "recording": match &recording {
                 Ok(_) => json!({"dir": "recording", "from": from, "to": time}),
@@ -304,6 +306,11 @@ pub fn replay(options: &Options) -> Result<()> {
     let out = std::path::absolute(&out)?;
     let bundle_dir = std::path::absolute(&bundle_dir)?;
     std::fs::create_dir_all(&out)?;
+    // (the run's engine settings, as a profile replay sets them: a bundle saved before it kept them plays with none)
+    let changed = super::profile::apply_env(&bundle["env"]);
+    if !changed.is_empty() {
+        eprintln!("r-interface play: the run's engine settings: {}", changed.join(" "));
+    }
     let mut replay_options = options_from(&bundle, out.clone())?;
     replay_options.session = options.session;
     if let Some(cwd) = bundle["options"]["cwd"].as_str() {
@@ -374,6 +381,24 @@ pub fn replay(options: &Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bundle keeps the run's engine settings (a loopback pair's R_ENGINE_LOOPBACK_CLIENT_LATENCY and R_ENGINE_LOOPBACK_THREADS among
+    /// them), and its replay sets them as the run had them, removing one the run did not have
+    #[test]
+    fn a_bundle_replays_with_the_runs_engine_settings() {
+        // SAFETY: this test's own variables, read back on this thread
+        unsafe { std::env::set_var("R_ENGINE_FLAG_TEST_LATENCY", "2") };
+        let kept = Value::Object(super::super::profile::engine_env());
+        assert_eq!(kept["R_ENGINE_FLAG_TEST_LATENCY"], "2");
+        unsafe {
+            std::env::remove_var("R_ENGINE_FLAG_TEST_LATENCY");
+            std::env::set_var("R_ENGINE_FLAG_TEST_EXTRA", "1");
+        }
+        let changed = super::super::profile::apply_env(&kept);
+        assert_eq!(std::env::var("R_ENGINE_FLAG_TEST_LATENCY").as_deref(), Ok("2"));
+        assert!(std::env::var("R_ENGINE_FLAG_TEST_EXTRA").is_err(), "{changed:?}");
+        unsafe { std::env::remove_var("R_ENGINE_FLAG_TEST_LATENCY") };
+    }
 
     #[test]
     fn a_bundle_is_named_by_its_utc_moment_and_frame() {
