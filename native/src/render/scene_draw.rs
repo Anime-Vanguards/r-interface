@@ -1593,6 +1593,8 @@ impl DrawPreparer {
         let pending = std::mem::take(&mut self.pending);
         let done: Vec<_> = if serial {
             pending.into_iter().map(raster).collect()
+        } else if let Some(pool) = raster_pool() {
+            pool.install(|| pending.into_par_iter().map(raster).collect())
         } else {
             pending.into_par_iter().map(raster).collect()
         };
@@ -4860,6 +4862,24 @@ fn shadow_alpha_bytes(
         }
     }
     alpha
+}
+
+/// The pool a frame's layers are rasterized on: threads of their own, so they never wait behind other work handed to
+/// the process's global pool (r-object's world draw: its light grid, particles, prewarm). R_INTERFACE_GUI_POOL=0: the
+/// global pool.
+fn raster_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        if std::env::var("R_INTERFACE_GUI_POOL").as_deref() == Ok("0") {
+            return None;
+        }
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(crate::process::affinity_cores().clamp(1, 8))
+            .thread_name(|index| format!("r-interface-gui-rayon-{index}"))
+            .build()
+            .ok()
+    })
+    .as_ref()
 }
 
 fn shadow_bands_enabled() -> bool {
