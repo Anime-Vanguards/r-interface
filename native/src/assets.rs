@@ -610,7 +610,7 @@ impl AssetStore {
         // Sent to the glyph worker instead, the frame was drawn before they came and the text was blank for the whole tween.
         // A larger batch (a window's first frame, a font arriving) still goes to the worker.
         let mut rasterized = 0;
-        if !nodes.is_empty() && self.rasterize_now(&nodes, scene.fonts(), viewport.scale) {
+        if !nodes.is_empty() && self.rasterize_now(&nodes, scene.fonts(), viewport.scale, viewport.glyph_scale) {
             rasterized = nodes.len();
             nodes.clear();
             signatures.clear();
@@ -683,7 +683,7 @@ impl AssetStore {
     /// Rasterizes the glyphs of `nodes` (texts missing some) on this thread when they are few ([`SYNC_GLYPHS`]), and binds their
     /// pages as the worker's would be: true when they are bound, false to leave them to the glyph worker (too many, a page
     /// over the budget, a rasterizer error, `R_INTERFACE_GLYPH_SYNC=0`).
-    fn rasterize_now(&mut self, nodes: &[Value], fonts: &Value, scale: f64) -> bool {
+    fn rasterize_now(&mut self, nodes: &[Value], fonts: &Value, scale: f64, glyph_scale: f64) -> bool {
         if !self.sync_glyphs_on {
             return false;
         }
@@ -698,7 +698,27 @@ impl AssetStore {
             return false;
         }
         let job = json!({"fonts": fonts, "viewport": {"scale": scale}, "nodes": nodes});
+        // Pages this store still holds as they were sent are not rebuilt and sent again (R_INTERFACE_SYNC_NEW_PAGES=0
+        // does); when a text still misses a glyph after the new pages (a key the store let go while it holds its page),
+        // every page the texts are on is sent, as before
+        if sync_new_pages_enabled() {
+            let (textures, atlases) = (&self.textures, &self.atlases);
+            let held = |id: &AssetId| textures.contains_key(id) && atlases.contains_key(id);
+            let (prepared, error) = self.sync_glyphs.get_or_insert_with(GlyphPages::new).prepare_held(&job, held);
+            if !self.bind_sync_pages(prepared, error) {
+                return false;
+            }
+            if nodes.iter().all(|node| self.text_covered(node, fonts, glyph_scale)) {
+                return true;
+            }
+        }
         let (prepared, error) = self.sync_glyphs.get_or_insert_with(GlyphPages::new).prepare(&job);
+        self.bind_sync_pages(prepared, error)
+    }
+
+    /// Binds pages [`Self::rasterize_now`] rasterized as the worker's would be: false (none bound) on an error or a
+    /// page over the budget
+    fn bind_sync_pages(&mut self, prepared: Vec<PreparedPage>, error: Option<String>) -> bool {
         if error.is_some() || prepared.iter().any(|page| page.texture.rgba.len() > self.byte_limit) {
             return false;
         }
@@ -710,6 +730,13 @@ impl AssetStore {
         }
         self.deferred_events.extend(events);
         true
+    }
+
+    /// Whether every glyph `node` draws is on a resident page (the request pass's test of a text)
+    fn text_covered(&self, node: &Value, fonts: &Value, glyph_scale: f64) -> bool {
+        crate::render::text::glyph_requirements(node, fonts, glyph_scale).iter().all(|alternatives| {
+            alternatives.iter().any(|key| self.glyphs.get(key).is_some_and(|glyph| self.files.contains_key(&glyph.page)))
+        })
     }
 
     /// Glyph and reload jobs go to the glyph worker, image downloads to the image worker: a glyph job
@@ -1554,6 +1581,13 @@ fn high_listed(listed: &[Value]) -> Vec<String> {
     high
 }
 
+/// Whether a text's glyphs rasterized in its frame send only their new pages ([`AssetStore::rasterize_now`];
+/// `R_INTERFACE_SYNC_NEW_PAGES=0` rebuilds and sends every page they are on)
+fn sync_new_pages_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("R_INTERFACE_SYNC_NEW_PAGES").map_or(true, |value| value != "0"))
+}
+
 /// Whether the request pass skips the texts while the last one covered them all and nothing it read changed
 /// ([`AssetStore::texts_clean`]; `R_INTERFACE_TEXT_REQUEST_DIRTY=0` walks them every time)
 fn text_request_dirty_enabled() -> bool {
@@ -1712,6 +1746,8 @@ struct GlyphPages {
     /// insertion order (eviction takes the oldest unused page first)
     order: Vec<AssetId>,
     pages: HashMap<AssetId, GlyphPage>,
+    /// Pages whose pixels were rebuilt to be sent again ([`GlyphPages::pixels`]), counted
+    rebuilt: u64,
 }
 
 struct GlyphPage {
@@ -1745,6 +1781,7 @@ impl GlyphPages {
             glyphs: HashMap::new(),
             order: Vec::new(),
             pages: HashMap::new(),
+            rebuilt: 0,
         }
     }
 
@@ -1770,6 +1807,7 @@ impl GlyphPages {
     /// The page's pixels, rebuilt from the rasterizer (cached bitmaps). None when the page is gone or its
     /// fonts changed on disk since it was built (the placements would no longer match).
     fn pixels(&mut self, id: &AssetId) -> Option<TextureAsset> {
+        self.rebuilt += 1;
         let entries = self.pages.get(id)?.entries.clone();
         let atlas = self.rasterizer().ok()?.build_atlas(&entries).ok()?;
         let page = self.pages.get(id)?;
@@ -1813,6 +1851,13 @@ impl GlyphPages {
     /// up to 512) and returns every page the scene's glyphs are on, each listing the glyphs it owns,
     /// plus the error that stopped rasterization, if any.
     fn prepare(&mut self, scene: &Value) -> (Vec<PreparedPage>, Option<String>) {
+        self.prepare_held(scene, |_| false)
+    }
+
+    /// [`Self::prepare`] for a store that still holds some of this worker's pages (`held`: their texture and atlas, as
+    /// sent): those are neither rebuilt nor sent again, only the scene's other pages are (still kept from eviction as
+    /// the scene's)
+    fn prepare_held(&mut self, scene: &Value, held: impl Fn(&AssetId) -> bool) -> (Vec<PreparedPage>, Option<String>) {
         if let Some(fonts) = scene["fonts"].as_array() {
             let fonts: Vec<String> = fonts.iter().map(Value::to_string).collect();
             for index in 0..self.fonts.len() {
@@ -1829,6 +1874,8 @@ impl GlyphPages {
         let mut built: HashMap<AssetId, TextureAsset> = HashMap::new();
         // A page whose font files changed is dropped and its glyphs rasterized again (second pass)
         let mut wanted: Vec<AssetId> = Vec::new();
+        // (pages the store holds: not rebuilt nor sent, still the scene's)
+        let mut kept: Vec<AssetId> = Vec::new();
         for _pass in 0..2 {
             let missing: Vec<&crate::glyphs::AtlasEntry> =
                 entries.iter().filter(|entry| !self.glyphs.contains_key(&entry.key())).collect();
@@ -1854,6 +1901,7 @@ impl GlyphPages {
                 self.order.push(id);
             }
             wanted.clear();
+            kept.clear();
             for entry in &entries {
                 if let Some(id) = self.glyphs.get(&entry.key())
                     && !wanted.contains(id)
@@ -1864,6 +1912,10 @@ impl GlyphPages {
             let mut stale = false;
             for id in &wanted {
                 if built.contains_key(id) {
+                    continue;
+                }
+                if held(id) {
+                    kept.push(id.clone());
                     continue;
                 }
                 match self.pixels(id) {
@@ -1880,7 +1932,7 @@ impl GlyphPages {
                 break;
             }
         }
-        wanted.retain(|id| self.pages.contains_key(id) && built.contains_key(id));
+        wanted.retain(|id| self.pages.contains_key(id) && (built.contains_key(id) || kept.contains(id)));
         // Keep the page table bounded. Native pixels already uploaded remain valid; an evicted page can
         // be rasterized again if a later request needs it.
         let mut oversized = false;
@@ -1896,7 +1948,7 @@ impl GlyphPages {
         let pages = wanted
             .iter()
             .filter(|id| self.pages.contains_key(*id))
-            .map(|id| PreparedPage { atlas: self.atlas_value(id, &self.pages[id]), texture: built.remove(id).unwrap() })
+            .filter_map(|id| Some(PreparedPage { texture: built.remove(id)?, atlas: self.atlas_value(id, &self.pages[id]) }))
             .collect();
         (pages, error)
     }
@@ -2912,6 +2964,49 @@ pub(crate) mod tests {
         assets.wait_for_glyphs(Duration::from_secs(10));
         assert_eq!(assets.request_missing(&scene), 0);
         assert!(assets.glyph_for(0, 18.0, 43, 0.0, None).is_some());
+    }
+
+    /// A text rasterized in its frame whose other glyphs are on a page the store holds sends only the new page: the held
+    /// one is neither rebuilt nor sent, and every glyph is the bitmap a fresh store rasterizes
+    #[test]
+    fn glyphs_rasterized_in_their_frame_send_only_new_pages() {
+        let Some(font) = test_font() else {
+            return;
+        };
+        let text = |id: u64, glyphs: &[u64]| {
+            let glyphs: Vec<Value> = glyphs.iter().enumerate().map(|(i, glyph)| json!([0, glyph, i as f64 * 10.0, 18])).collect();
+            json!({"id":id,"rect":[0,0,40,10],"text":{"weight":400,"lines":[{"glyphs":glyphs}]}})
+        };
+        let header = |nodes: Value| json!({"viewport":{"width":40,"height":10,"scale":1.5},"fonts":[{"file":font,"weight":400}],"images":[],"nodes":nodes,"layers":[]});
+        let mut scene = SceneStore::default();
+        scene.apply(&header(json!([text(1, &[41])]))).unwrap();
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+        assets.begin_scene(&scene);
+        assert_eq!(assets.request_missing(&scene), 1, "rasterized in its frame");
+        assert_eq!(assets.request_missing(&scene), 0);
+        // A text with the held glyph and a new one
+        scene.apply(&json!({"delta":{"nodes":[text(2, &[41, 42])]}})).unwrap();
+        assert_eq!(assets.request_missing(&scene), 1);
+        assert_eq!(assets.sync_glyphs.as_ref().unwrap().rebuilt, 0, "the held page was neither rebuilt nor sent");
+        assert_eq!(assets.request_missing(&scene), 0, "both texts covered");
+        // Each glyph's bitmap as a fresh store rasterizes it
+        let mut fresh_scene = SceneStore::default();
+        fresh_scene.apply(&header(json!([text(2, &[41, 42])]))).unwrap();
+        let mut fresh = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+        fresh.begin_scene(&fresh_scene);
+        assert_eq!(fresh.request_missing(&fresh_scene), 1);
+        let bitmap = |store: &AssetStore, glyph: u32| {
+            let found = store.glyph_for(0, 18.0, glyph, 0.0, None).expect("glyph").clone();
+            let page = store.texture(&found.page).expect("page");
+            let rows: Vec<u8> = (found.y..found.y + found.h)
+                .flat_map(|y| (found.x..found.x + found.w).map(move |x| (x, y)))
+                .map(|(x, y)| page.rgba[(y * page.width + x) as usize])
+                .collect();
+            (found.w, found.h, found.left, found.top, rows)
+        };
+        for glyph in [41, 42] {
+            assert_eq!(bitmap(&assets, glyph), bitmap(&fresh, glyph), "glyph {glyph}");
+        }
     }
 
     /// Dynamic glyphs need neither Node nor Python
