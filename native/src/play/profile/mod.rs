@@ -425,6 +425,8 @@ pub struct Recorder {
     /// The profiler's own time at the last frame's start, charged to that frame's record
     profiler_ms: f64,
     finished: bool,
+    /// The process's counters at the last window frame's record ([`WindowParts`]: the next frame's are the difference)
+    counters: Option<crate::memtrace::ProcessCounters>,
 }
 
 /// Engine settings a replay needs as the run had them: every `R_INTERFACE_*`, `R_ENGINE_*` and `R_OBJECT_*` variable but the profile's own
@@ -477,12 +479,34 @@ fn round2(value: f64) -> f64 {
     if value.is_finite() { (value * 100.0).round() / 100.0 } else { 0.0 }
 }
 
+/// A window frame's time beside its stages, which its `present` holds (that is the frame's interval less the stages), in ms:
+/// egui's frame around the app's (its input taken, its end, the tessellation); the paint's acquire, encode, submit and the
+/// present call; what followed the present in its redraw (the window's commands, pacing); and the event loop's time between
+/// two redraws (window messages, waits). With them, the main thread's CPU time in the frame (all, and the kernel's part), the
+/// process's page faults in it and its private bytes at its end (the record's `processBytes` is sampled at most twice a
+/// second). A stall the stages don't hold names its part here, and whether the main thread ran or waited through it.
+/// `R_INTERFACE_PROFILE_WINDOW_SPLIT=0`: left out.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WindowParts {
+    pub egui: f64,
+    pub acquire: f64,
+    pub encode: f64,
+    pub submit: f64,
+    pub present: f64,
+    pub after: f64,
+    pub between: f64,
+    pub cpu: f64,
+    pub kernel: f64,
+    pub faults: u32,
+    pub private: u64,
+}
+
 /// A frame's record as `frames.jsonl` keeps it: ms rounded to 0.01, its largest step parts, `w` the wall clock since the
-/// profile's start (s), `prof` the profiler's own ms in it.
-pub fn frame_line(seg: u32, record: &flag::FrameRecord, wall: f64, profiler_ms: f64) -> Value {
+/// profile's start (s), `prof` the profiler's own ms in it, and a window frame's [`WindowParts`] as `window`.
+pub fn frame_line(seg: u32, record: &flag::FrameRecord, wall: f64, profiler_ms: f64, window: Option<&WindowParts>) -> Value {
     let times = &record.times;
     let detail = &record.detail;
-    json!({
+    let mut line = json!({
         "seg": seg,
         "frame": record.frame,
         "time": (record.time * 1e4).round() / 1e4,
@@ -505,7 +529,23 @@ pub fn frame_line(seg: u32, record: &flag::FrameRecord, wall: f64, profiler_ms: 
         "instances": detail.instances,
         "heap": detail.luau_heap,
         "processBytes": detail.process_bytes,
-    })
+    });
+    if let Some(parts) = window {
+        line["window"] = json!({
+            "egui": round2(parts.egui),
+            "acquire": round2(parts.acquire),
+            "encode": round2(parts.encode),
+            "submit": round2(parts.submit),
+            "present": round2(parts.present),
+            "after": round2(parts.after),
+            "between": round2(parts.between),
+            "cpu": round2(parts.cpu),
+            "kernel": round2(parts.kernel),
+            "faults": parts.faults,
+            "privateBytes": parts.private,
+        });
+    }
+    line
 }
 
 const README: &str = "A profile of an `r-interface play` run: every frame of the span with its times, what the PC was doing, the
@@ -605,6 +645,7 @@ impl Recorder {
             recent: VecDeque::new(),
             profiler_ms: 0.0,
             finished: false,
+            counters: None,
         };
         // the places the run left, then this one: their logs from their first frames
         for closed in play.earlier() {
@@ -710,10 +751,22 @@ impl Recorder {
 
     /// The frame `record` just closed (the window's last, its state the play's now): its record, the log since, a
     /// checkpoint each second of the engine's clock, a screenshot every [`shot_seconds`] and after a hitch.
-    pub fn frame(&mut self, play: &mut Play, record: &flag::FrameRecord) {
+    pub fn frame(&mut self, play: &mut Play, record: &flag::FrameRecord, window: Option<WindowParts>) {
         let started = Instant::now();
         self.catch_up(play);
-        let line = frame_line(self.segment, record, self.started.elapsed().as_secs_f64(), self.profiler_ms);
+        let window = window.filter(|_| switch("R_INTERFACE_PROFILE_WINDOW_SPLIT")).and_then(|parts| {
+            let now = crate::memtrace::process_counters();
+            let last = std::mem::replace(&mut self.counters, now);
+            let (now, last) = (now?, last?);
+            Some(WindowParts {
+                cpu: (now.thread_user_ms + now.thread_kernel_ms - last.thread_user_ms - last.thread_kernel_ms).max(0.0),
+                kernel: (now.thread_kernel_ms - last.thread_kernel_ms).max(0.0),
+                faults: now.faults.wrapping_sub(last.faults),
+                private: now.private,
+                ..parts
+            })
+        });
+        let line = frame_line(self.segment, record, self.started.elapsed().as_secs_f64(), self.profiler_ms, window.as_ref());
         let _ = self.send.send(Message::Line(Stream::Frames, line.to_string()));
         self.frames += 1;
         let net = record.interval - self.profiler_ms;
@@ -1022,6 +1075,7 @@ mod tests {
                 recent: VecDeque::new(),
                 profiler_ms: 0.0,
                 finished: false,
+            counters: None,
             };
             let saving = recorder.save_beside(Vec::new()).unwrap();
             assert!(!saving.is_done(), "the screenshot is still being read");
@@ -1093,11 +1147,42 @@ mod tests {
     #[test]
     fn a_frame_line_rounds_its_times() {
         let record = flag::FrameRecord { frame: 7, time: 1.234_567_89, interval: 16.666_666, ..Default::default() };
-        let line = frame_line(1, &record, 2.000_4, 0.5);
+        let line = frame_line(1, &record, 2.000_4, 0.5, None);
         assert_eq!(line["ms"], json!(16.67));
         assert_eq!(line["time"], json!(1.2346));
         assert_eq!(line["seg"], json!(1));
         assert_eq!(line["prof"], json!(0.5));
+        assert!(line.get("window").is_none(), "a headless frame has no window parts");
+    }
+
+    /// A window frame's line splits the time its stages leave (its `present`): a stall there names its part, and whether
+    /// the main thread ran through it
+    #[test]
+    fn a_window_frames_line_splits_its_present() {
+        let record = flag::FrameRecord { frame: 7, interval: 1734.23, ..Default::default() };
+        let parts = WindowParts { egui: 0.4, acquire: 0.104, present: 1700.0, between: 3.0, cpu: 1690.5, kernel: 1500.0, faults: 150_000, private: 13_645_070_336, ..Default::default() };
+        let line = frame_line(0, &record, 127.534, 0.03, Some(&parts));
+        assert_eq!(line["window"], json!({"egui": 0.4, "acquire": 0.1, "encode": 0.0, "submit": 0.0, "present": 1700.0, "after": 0.0, "between": 3.0, "cpu": 1690.5, "kernel": 1500.0, "faults": 150_000, "privateBytes": 13_645_070_336u64}));
+    }
+
+    /// The counters a window frame's parts take are this process's: they move as the thread works and allocates
+    #[test]
+    #[cfg(windows)]
+    fn the_process_counters_follow_the_thread_and_its_memory() {
+        let before = crate::memtrace::process_counters().unwrap();
+        let mut held = vec![0u8; 64 << 20];
+        for page in held.chunks_mut(4096) {
+            page[0] = 1;
+        }
+        let spun = Instant::now();
+        while spun.elapsed() < std::time::Duration::from_millis(60) {
+            std::hint::black_box(&held);
+        }
+        let after = crate::memtrace::process_counters().unwrap();
+        assert!(after.faults.wrapping_sub(before.faults) >= 8192, "{before:?} {after:?}");
+        assert!(after.private >= before.private + (32 << 20), "{before:?} {after:?}");
+        assert!(after.thread_user_ms + after.thread_kernel_ms > before.thread_user_ms + before.thread_kernel_ms, "{before:?} {after:?}");
+        drop(held);
     }
 
     #[test]

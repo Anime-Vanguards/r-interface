@@ -272,6 +272,7 @@ impl Running {
         }
         let _work = r_object::render::gpu_lost::label(format!("window frame {}", self.app.play.frame()));
         let began = Instant::now();
+        self.app.redraw.began = Some(began);
         // (a close asked for before this frame: this frame is the last, as eframe's)
         let last = self.closing;
         if self.info_stale {
@@ -284,6 +285,7 @@ impl Running {
         let taken = Instant::now();
         let mut frame = None;
         let mut app_ms = 0.0;
+        let mut app_ended = None;
         let app = &mut self.app;
         let output = self.ctx.run(raw, |ctx| {
             let started = Instant::now();
@@ -298,6 +300,7 @@ impl Running {
                 }
             });
             app_ms += started.elapsed().as_secs_f64() * 1000.0;
+            app_ended = Some(Instant::now());
         });
         let ran = Instant::now();
         let egui::FullOutput { platform_output, textures_delta, shapes, pixels_per_point, mut viewport_output } = output;
@@ -309,7 +312,9 @@ impl Running {
             self.screen.hold(frame);
         }
         let rect = self.app.shown * pixels_per_point;
+        let painting = Instant::now();
         let times = self.screen.present(rect, pixels_per_point, &painted, &textures_delta)?;
+        let painted_at = Instant::now();
         if !self.shown {
             self.shown = true;
             self.window.set_visible(true);
@@ -373,6 +378,14 @@ impl Running {
                 self.app.play.times.gui_drawn,
             );
         }
+        // (the profile's split of the frame's `present`: window::RedrawTimes)
+        let ended = Instant::now();
+        let ms = |from: Instant, to: Instant| to.saturating_duration_since(from).as_secs_f64() * 1000.0;
+        let redraw = &mut self.app.redraw;
+        redraw.egui = ms(app_ended.unwrap_or(taken), ran) + ms(ran, painting);
+        redraw.paint = times;
+        redraw.after = ms(painted_at, ended);
+        redraw.ended = Some(ended);
         Ok(!last)
     }
 }

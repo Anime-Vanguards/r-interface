@@ -54,6 +54,38 @@ pub const TAGS: [(Tag, &str); 10] = [
 pub fn process_bytes() -> Option<(u64, u64)> {
     #[cfg(windows)]
     {
+        process_counters().map(|counters| (counters.private, counters.working_set))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let mut fields = statm.split_whitespace().map(|field| field.parse::<u64>().ok());
+        let (_size, resident, shared) = (fields.next()??, fields.next()??, fields.next()??);
+        Some(((resident - shared.min(resident)) * 4096, resident * 4096))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// This process's memory and the CPU time of the thread that asks, as a profile samples them each frame: a stall's frame says
+/// whether the thread ran (and in the kernel: page faults) or waited, and what the process faulted in and committed meanwhile.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ProcessCounters {
+    pub private: u64,
+    pub working_set: u64,
+    /// Page faults since the process started (a 32-bit count that wraps: differences with `wrapping_sub`)
+    pub faults: u32,
+    /// The calling thread's CPU time in user mode and in the kernel, ms (the scheduler's clock: steps of its tick)
+    pub thread_user_ms: f64,
+    pub thread_kernel_ms: f64,
+}
+
+/// [`ProcessCounters`] now; None where they are not measured (Windows only).
+pub fn process_counters() -> Option<ProcessCounters> {
+    #[cfg(windows)]
+    {
         #[repr(C)]
         #[derive(Default)]
         struct Counters {
@@ -78,16 +110,29 @@ pub fn process_bytes() -> Option<(u64, u64)> {
         if ok == 0 {
             return None;
         }
-        Some((counters.private_usage as u64, counters.working_set_size as u64))
+        #[repr(C)]
+        #[derive(Default)]
+        struct FileTime {
+            low: u32,
+            high: u32,
+        }
+        unsafe extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn GetThreadTimes(thread: isize, created: *mut FileTime, exited: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        }
+        let [mut created, mut exited, mut kernel, mut user] = [(); 4].map(|_| FileTime::default());
+        // SAFETY: the current thread's pseudo handle and four out-pointers that live across the call
+        let timed = unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) } != 0;
+        let ms = |time: &FileTime| if timed { ((u64::from(time.high) << 32) | u64::from(time.low)) as f64 / 10_000.0 } else { 0.0 };
+        Some(ProcessCounters {
+            private: counters.private_usage as u64,
+            working_set: counters.working_set_size as u64,
+            faults: counters.page_fault_count,
+            thread_user_ms: ms(&user),
+            thread_kernel_ms: ms(&kernel),
+        })
     }
-    #[cfg(target_os = "linux")]
-    {
-        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-        let mut fields = statm.split_whitespace().map(|field| field.parse::<u64>().ok());
-        let (_size, resident, shared) = (fields.next()??, fields.next()??, fields.next()??);
-        Some(((resident - shared.min(resident)) * 4096, resident * 4096))
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(windows))]
     {
         None
     }

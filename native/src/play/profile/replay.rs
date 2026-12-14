@@ -550,7 +550,7 @@ fn replay(args: &Args) -> Result<Value> {
         {
             use std::io::Write;
             let record = play.finish_frame(frame_started.elapsed().as_secs_f64() * 1000.0, false).clone();
-            writeln!(timed, "{}", frame_line(play.segment, &record, started.elapsed().as_secs_f64(), 0.0))?;
+            writeln!(timed, "{}", frame_line(play.segment, &record, started.elapsed().as_secs_f64(), 0.0, None))?;
         }
         check_frame(&mut play, at, &checkpoints, &shots, &wanted, &profile.dir, &out, &mut check, &mut written)?;
         if replayed.is_multiple_of(3600) {

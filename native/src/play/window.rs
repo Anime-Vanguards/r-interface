@@ -230,6 +230,8 @@ pub(super) struct PlayApp {
     game_buttons: [bool; 3],
     /// When this frame began (the last frame's record closes at the next's start)
     frame_started: Option<Instant>,
+    /// What the window's redraws spent beside the frame's stages (direct.rs sets them), for the profile's split of `present`
+    pub(super) redraw: RedrawTimes,
     /// MicroProfiler frame markers
     micro_frames: u64,
     /// Where F8's bundles go, and the bundle waiting for its note (its folder and the note so far)
@@ -277,6 +279,7 @@ impl PlayApp {
             console: console::Console::default(),
             game_buttons: [false; 3],
             frame_started: None,
+            redraw: RedrawTimes::default(),
             micro_frames: 0,
             flags: std::path::PathBuf::from("play/flags"),
             noting: None,
@@ -860,6 +863,36 @@ fn mouse_state(play: &Play) -> (String, bool) {
     (behavior, icon)
 }
 
+/// A window's redraw beside the app's frame (direct.rs), in ms: the last redraw's egui (its frame's end and the tessellation),
+/// paint ([acquire, encode, submit, present]) and what followed the present, when it ended, and when this redraw began.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct RedrawTimes {
+    pub began: Option<Instant>,
+    pub ended: Option<Instant>,
+    pub egui: f64,
+    pub paint: [f64; 4],
+    pub after: f64,
+}
+
+impl RedrawTimes {
+    /// The window's parts of the frame that closes at `now` (this redraw's app frame starting): the last redraw's, egui's
+    /// start of this one, and the event loop's time between them. None before a redraw has ended.
+    fn parts(&self, now: Instant) -> Option<profile::WindowParts> {
+        let (ended, began) = (self.ended?, self.began?);
+        let ms = |from: Instant, to: Instant| to.saturating_duration_since(from).as_secs_f64() * 1000.0;
+        Some(profile::WindowParts {
+            egui: self.egui + ms(began, now),
+            acquire: self.paint[0],
+            encode: self.paint[1],
+            submit: self.paint[2],
+            present: self.paint[3],
+            after: self.after,
+            between: ms(ended, began),
+            ..Default::default()
+        })
+    }
+}
+
 impl PlayApp {
     /// One frame of the window: the last frame's record closed, the window's input and a session's commands given in, the
     /// engine stepped while the last frame draws, the window's own panels and the cursor. `paint` shows the frame just
@@ -874,7 +907,8 @@ impl PlayApp {
             self.stats.push(record.times, record.interval);
             if let Some(recorder) = self.profile.as_mut() {
                 let record = record.clone();
-                recorder.frame(&mut self.play, &record);
+                let window = self.redraw.parts(now);
+                recorder.frame(&mut self.play, &record, window);
             }
         }
         crate::microprofile::register_thread("Main");
@@ -1029,6 +1063,20 @@ impl eframe::App for EframeApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame's window parts are the last redraw's after the app's frame, egui's start of the next redraw, and the event
+    /// loop's time between the two redraws
+    #[test]
+    fn a_frames_window_parts_span_two_redraws() {
+        let ended = Instant::now();
+        let began = ended + std::time::Duration::from_millis(1700);
+        let now = began + std::time::Duration::from_millis(2);
+        assert!(RedrawTimes::default().parts(now).is_none(), "no redraw has ended");
+        let redraw = RedrawTimes { began: Some(began), ended: Some(ended), egui: 0.5, paint: [0.1, 0.2, 0.3, 0.4], after: 0.05 };
+        let parts = redraw.parts(now).unwrap();
+        assert!((parts.between - 1700.0).abs() < 1e-6 && (parts.egui - 2.5).abs() < 1e-6, "{parts:?}");
+        assert_eq!([parts.acquire, parts.encode, parts.submit, parts.present, parts.after], [0.1, 0.2, 0.3, 0.4, 0.05]);
+    }
 
     /// The point a locked mouse is held at goes back to the window point it came from, letterboxed or not, so a
     /// right-drag's system cursor stays where the drag began.
