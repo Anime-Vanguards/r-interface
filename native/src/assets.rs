@@ -147,6 +147,8 @@ pub struct AssetStore {
     generation: u64,
     manifest_job: Option<u64>,
     asset_revision: u64,
+    /// Advances with what text is drawn from: the fonts, the glyph table and glyph pages (text_revision)
+    text_revision: u64,
     active_images: HashSet<String>,
     viewport_last: HashMap<String, AssetId>,
     /// The graphics quality level the scene's ViewportFrames are drawn for ([`Self::set_viewport_quality`])
@@ -317,6 +319,7 @@ impl AssetStore {
             generation: 0,
             manifest_job: None,
             asset_revision: 0,
+            text_revision: 0,
             active_images: HashSet::new(),
             viewport_last: HashMap::new(),
             viewport_quality: viewport_quality(),
@@ -717,7 +720,7 @@ impl AssetStore {
             self.pending_reloads.clear();
             self.glyphs.clear();
             self.atlases.clear();
-            self.asset_revision = self.asset_revision.wrapping_add(1);
+            self.advance(None);
         }
     }
 
@@ -973,7 +976,7 @@ impl AssetStore {
                 }
                 if let Some(previous) = self.textures.remove(&texture.id) {
                     self.bytes -= previous.texture.rgba.len();
-                    self.asset_revision = self.asset_revision.wrapping_add(1);
+                    self.advance(Some(&texture.id));
                 }
                 while self.bytes + size > self.byte_limit {
                     let Some(oldest) = self
@@ -992,7 +995,7 @@ impl AssetStore {
                     if let Some(old) = self.textures.remove(&oldest) {
                         self.bytes -= old.texture.rgba.len();
                     }
-                    self.asset_revision = self.asset_revision.wrapping_add(1);
+                    self.advance(Some(&oldest));
                     events.push(AssetEvent::TextureEvicted(oldest));
                 }
                 if self.bytes + size > self.byte_limit {
@@ -1001,7 +1004,7 @@ impl AssetStore {
                     return;
                 }
                 self.bytes += size;
-                self.asset_revision = self.asset_revision.wrapping_add(1);
+                self.advance(Some(&texture.id));
                 self.files.insert(texture.id.clone(), file);
                 events.push(AssetEvent::TextureReady(texture.id.clone()));
                 self.textures.insert(
@@ -1017,7 +1020,7 @@ impl AssetStore {
                     return;
                 }
                 self.active_pages.insert(id.clone());
-                self.asset_revision = self.asset_revision.wrapping_add(1);
+                self.advance(None);
                 if !self.atlases.contains_key(&id) && self.atlases.len() >= 128 {
                     let oldest = self
                         .atlases
@@ -1125,7 +1128,7 @@ impl AssetStore {
                     self.files.remove(&id);
                     if let Some(previous) = self.textures.remove(&id) {
                         self.bytes -= previous.texture.rgba.len();
-                        self.asset_revision = self.asset_revision.wrapping_add(1);
+                        self.advance(Some(&id));
                         events.push(AssetEvent::TextureEvicted(id.clone()));
                     }
                     if id.0.starts_with("glyph-page:") {
@@ -1287,6 +1290,19 @@ impl AssetStore {
     }
     pub fn render_revision(&self) -> u64 {
         self.asset_revision
+    }
+    /// The revision of what text is drawn from (fonts, the glyph table, glyph pages): it stays while only images
+    /// change (a ViewportFrame's new pose each frame, an icon arriving), as render_revision does not
+    pub fn text_revision(&self) -> u64 {
+        self.text_revision
+    }
+    /// A change to the assets: to a texture `id` (text_revision advances only for a glyph page), or to the fonts or
+    /// glyph table (None)
+    fn advance(&mut self, id: Option<&AssetId>) {
+        self.asset_revision = self.asset_revision.wrapping_add(1);
+        if id.is_none_or(|id| id.0.starts_with("glyph-page:")) {
+            self.text_revision = self.text_revision.wrapping_add(1);
+        }
     }
     pub fn repo(&self) -> &Path {
         &self.repo
@@ -2397,6 +2413,30 @@ pub(crate) mod tests {
         assert_eq!(assets.image(&uri(19)).unwrap().rgba.as_ref(), &[0,255,0,255]);
         assert!(!assets.files.contains_key(&AssetId(uri(1))), "overwritten files cannot serve obsolete hashes");
         assert_eq!(assets.textures.len(), 1, "one completed pose per viewport");
+    }
+
+    /// A ViewportFrame's new pose (any image) advances the render revision but not the text revision; a glyph page
+    /// advances both
+    #[test]
+    fn images_leave_the_text_revision_and_glyph_pages_advance_it() {
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-helper"), true);
+        let generation = assets.generation;
+        let texture = |id: &str, v: u8| TextureAsset { id: AssetId(id.into()), width: 1, height: 1, rgba: Arc::from([v, 0, 0, 255]), coverage: false };
+        let mut events = Vec::new();
+        let (render, text) = (assets.render_revision(), assets.text_revision());
+        for frame in 1..4u8 {
+            let uri = format!("r-interface-viewport://42/{frame:064x}");
+            assets.handle(Completion::Texture(texture(&uri, frame), "viewport.png".into(), generation), &mut events);
+        }
+        assets.handle(Completion::Texture(texture("rbxassetid://7", 1), "icon.png".into(), generation), &mut events);
+        assets.handle(Completion::Texture(texture("rbxassetid://7", 2), "icon.png".into(), generation), &mut events);
+        assert!(assets.render_revision() != render);
+        assert_eq!(assets.text_revision(), text, "images leave the text revision");
+        assets.handle(Completion::Texture(texture("glyph-page:0:1", 9), "glyph-page:0:1".into(), generation), &mut events);
+        assert_ne!(assets.text_revision(), text, "a glyph page advances it");
+        let text = assets.text_revision();
+        assets.activate_fonts(&json!([{"file": "other.ttf"}]));
+        assert_ne!(assets.text_revision(), text, "other fonts advance it");
     }
     #[test]
     fn glyph_discovery_ignores_placement_but_tracks_style() {

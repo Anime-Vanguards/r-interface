@@ -1225,7 +1225,14 @@ impl DrawPreparer {
             .node_cache
             .begin_frame(scene.fonts(), assets.render_revision());
         self.drawn_before = std::mem::take(&mut self.drawn);
-        self.text_cache.begin_frame(assets_changed);
+        // Text is drawn from the fonts and glyphs alone: its node entries stay while only images change
+        // (R_INTERFACE_TEXT_GLYPH_REVISION=0: dropped at any asset change)
+        let text_changed = if super::text::glyph_revision_enabled() {
+            self.text_cache.inputs_changed(scene.fonts(), assets.text_revision())
+        } else {
+            assets_changed
+        };
+        self.text_cache.begin_frame(text_changed);
         if assets_changed {
             // Text and image records may draw differently with the new assets; the others stay valid
             // (as in the node record cache, which keeps them too): a node record must not be lost (and its

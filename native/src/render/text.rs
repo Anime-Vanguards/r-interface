@@ -1462,6 +1462,8 @@ pub struct TextLayerCache {
     glyphs: GlyphMemo,
     /// The device scale node entries were made at
     node_scale: u64,
+    /// The fonts and text revision (AssetStore::text_revision) node entries and glyph bitmaps were made under
+    inputs: Option<(Value, u64)>,
     bytes: usize,
     clock: u64,
     serial: u64,
@@ -1744,6 +1746,11 @@ fn same_bits(a: &Value, b: &Value) -> bool {
         _ => a == b,
     }
 }
+/// The text cache follows AssetStore::text_revision, not every asset change (`R_INTERFACE_TEXT_GLYPH_REVISION=0`: every)
+pub(crate) fn glyph_revision_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_TEXT_GLYPH_REVISION").as_deref() != Ok("0"))
+}
 fn exact_memo_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_TEXT_EXACT_MEMO").as_deref() != Ok("0"))
@@ -1849,6 +1856,14 @@ impl TextLayerCache {
         let dropped: usize = self.nodes.values().flatten().map(Self::node_bytes).sum();
         self.bytes -= dropped;
         self.nodes.clear();
+    }
+    /// Whether the fonts or the text revision differ from the last call's (the first call: true)
+    pub fn inputs_changed(&mut self, fonts: &Value, text_revision: u64) -> bool {
+        if self.inputs.as_ref().is_some_and(|(f, r)| *r == text_revision && f == fonts) {
+            return false;
+        }
+        self.inputs = Some((fonts.clone(), text_revision));
+        true
     }
     /// Node entries and glyph bitmaps describe pixels only under the fonts and glyph atlases they were
     /// made with
