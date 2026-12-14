@@ -703,6 +703,13 @@ fn frame_glyphs(assets: &mut AssetStore, wait: bool) {
     }
 }
 
+/// Whether a window's frame asks for and takes in the GUI's assets on the GUI's thread, beside the step
+/// ([`Play::draw_beside`]; `R_INTERFACE_PLAY_REQUEST_ON_GUI=0`: on the frame's thread before the step, as before)
+fn request_on_gui_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("R_INTERFACE_PLAY_REQUEST_ON_GUI").map_or(true, |value| value != "0"))
+}
+
 fn glyph_wait_enabled() -> bool {
     static WAIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *WAIT.get_or_init(|| std::env::var("R_INTERFACE_PLAY_GLYPH_WAIT").map_or(true, |value| value != "0"))
@@ -3054,19 +3061,41 @@ impl Play {
         });
         let mut gui = self.gui.take().expect(BACK);
         let settle_boot = self.drawn_world_frames == 0 && !boot_nonblocking_assets_enabled();
-        let presented = present_gui(&mut gui.assets, &self.scene, &mut self.presentation, settle_boot, false);
-        // (a GUI with nothing to draw anew shows its last frame: no draw on its thread)
-        let gui_drawn = match gui.unchanged(&presented) {
-            Some(frame) => {
-                self.gui = Some(gui);
-                Err(frame)
-            }
-            None => Ok(self.gui_thread.run(move || {
+        let gui_drawn = if request_on_gui_enabled() && !settle_boot {
+            // The GUI's assets asked for and taken in on its thread, beside the step (they are the GUI's alone; its scene
+            // is a copy of Arcs): this thread only projects the scrolling, which reads no asset. A GUI with nothing to
+            // draw anew keeps its last frame (R_INTERFACE_PLAY_REQUEST_ON_GUI=0: all of it here first, as before)
+            let presented = self.presentation.project(&self.scene);
+            let scene = self.scene.clone();
+            Ok(self.gui_thread.run(move || {
                 let started = Instant::now();
                 let _scope = crate::microprofile::scope("r-interface GUI");
-                let frame = gui.draw(&presented);
-                (gui, frame, ms(started))
-            })),
+                gui.assets.request_missing(&scene);
+                gui.assets.poll();
+                drop(scene);
+                match gui.unchanged(&presented) {
+                    Some(frame) => (gui, Ok(frame), ms(started), true),
+                    None => {
+                        let frame = gui.draw(&presented);
+                        (gui, frame, ms(started), false)
+                    }
+                }
+            }))
+        } else {
+            let presented = present_gui(&mut gui.assets, &self.scene, &mut self.presentation, settle_boot, false);
+            // (a GUI with nothing to draw anew shows its last frame: no draw on its thread)
+            match gui.unchanged(&presented) {
+                Some(frame) => {
+                    self.gui = Some(gui);
+                    Err(frame)
+                }
+                None => Ok(self.gui_thread.run(move || {
+                    let started = Instant::now();
+                    let _scope = crate::microprofile::scope("r-interface GUI");
+                    let frame = gui.draw(&presented);
+                    (gui, frame, ms(started), false)
+                })),
+            }
         };
         let preparing = ms(started);
         let value = beside(self);
@@ -3078,14 +3107,17 @@ impl Play {
         self.note_world_drawn();
         self.times.r_object = ms(waiting);
         let waiting = Instant::now();
-        self.gui_kept = gui_drawn.is_err();
         let (frame, gui_drawn) = match gui_drawn {
             Ok(gui_drawn) => {
-                let (gui, frame, gui_drawn) = joined(&gui_drawn);
+                let (gui, frame, gui_drawn, kept) = joined(&gui_drawn);
                 self.gui = Some(gui);
+                self.gui_kept = kept;
                 (frame, gui_drawn)
             }
-            Err(frame) => (Ok(frame), 0.0),
+            Err(frame) => {
+                self.gui_kept = true;
+                (Ok(frame), 0.0)
+            }
         };
         self.times.r_interface = preparing + ms(waiting);
         (self.times.live, self.times.draw, self.times.gui_drawn) = (live, draw, gui_drawn);
@@ -3740,6 +3772,46 @@ mod tests {
 
     fn parse(words: &[&str]) -> anyhow::Result<Options> {
         Options::parse(&words.iter().map(|word| word.to_string()).collect::<Vec<_>>())
+    }
+
+    /// A window's frame takes its GUI's assets in on the GUI's thread after this one projected the scrolling
+    /// (R_INTERFACE_PLAY_REQUEST_ON_GUI): through a TextSize tween the GUI then draws from the same scene with the same
+    /// assets as when the assets were taken in first (present_gui), so the same pixels
+    #[test]
+    fn a_gui_frame_draws_the_same_when_its_assets_are_taken_in_after_the_scrolling() {
+        use serde_json::json;
+        let Some(font) = crate::assets::tests::test_font() else {
+            return;
+        };
+        let label = |size: f64| json!({"id":1,"rect":[0,0,200,60],"text":{"weight":400,"color":[1,1,1],"lines":[{"glyphs":[[0,41,0,size],[0,42,24,size]]}]}});
+        let run = |assets_first: bool| {
+            let mut scene = crate::scene::SceneStore::default();
+            scene.apply(&json!({"viewport":{"width":200,"height":60,"scale":1.5},"fonts":[{"file":font,"weight":400}],"images":[],"nodes":[label(18.0)],"layers":[{"draw":[1]}]})).unwrap();
+            let mut assets = crate::assets::AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+            assets.begin_scene(&scene);
+            let mut presentation = crate::presentation::ScrollPresentation::default();
+            presentation.update(&scene, None);
+            let mut preparer = crate::render::DrawPreparer::new().skipping_failed_text(true);
+            let mut frames = Vec::new();
+            for frame in 0..12 {
+                scene.apply(&json!({"delta":{"nodes":[label(18.0 + frame as f64 * 0.37)]}})).unwrap();
+                let presented = if assets_first {
+                    super::present_gui(&mut assets, &scene, &mut presentation, false, false)
+                } else {
+                    let presented = presentation.project(&scene);
+                    let copy = scene.clone();
+                    assets.request_missing(&copy);
+                    assets.poll();
+                    presented
+                };
+                let unchanged = preparer.unchanged(&presented, &assets);
+                let packet = preparer.prepare(&presented, &assets).unwrap();
+                let stats = preparer.last_stats();
+                frames.push((presented.to_value(), assets.render_revision(), unchanged, stats.texts_failed, packet.texels.clone()));
+            }
+            frames
+        };
+        assert_eq!(run(false), run(true));
     }
 
     /// A hover tween that changes a label's TextSize needs new glyph sizes on every frame. Play drew each frame as soon as
