@@ -1334,7 +1334,19 @@ impl Downloader {
             return answer.clone().unwrap();
         }
         let mut flight = Flight { key: flight_key, shared, answer: None };
-        let result = self.download_asset(asset, allow_decal, location, cached, cached_bytes);
+        // Another thread's download of it may have ended between the cache check above and this flight (the flight is
+        // gone once its answer is out): it is on disk now, and a second download would fetch it again.
+        let landed = download_recheck()
+            .then(|| self.cached(&key))
+            .flatten()
+            .and_then(|file| std::fs::read(&file).ok().filter(|bytes| crate::resolve::downloaded(&file, bytes)).map(|bytes| (file, bytes)));
+        let result = match landed {
+            Some((file, bytes)) => {
+                let sniffed = sniff(&bytes);
+                if sniffed.kind == "model" && allow_decal { self.model_texture(asset, &file, offline) } else { Ok(Fetched::new(file, sniffed)) }
+            }
+            None => self.download_asset(asset, allow_decal, location, cached, cached_bytes),
+        };
         flight.answer = Some(result.clone());
         result
     }
@@ -1746,6 +1758,12 @@ pub fn cli(args: &[String]) -> i32 {
     }
 }
 
+/// Whether a download that starts looks in the cache again first ([`Downloader::fetch_asset`]): two spellings of one
+/// asset version asked for at once downloaded it twice when the first finished between the second's cache check and
+/// its flight. `R_INTERFACE_DOWNLOAD_RECHECK=0`: it downloads, as before.
+fn download_recheck() -> bool {
+    std::env::var("R_INTERFACE_DOWNLOAD_RECHECK").as_deref() != Ok("0")
+}
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
