@@ -1732,6 +1732,7 @@ impl GpuRenderer {
             let finished = encoder.finish();
             stats.finish_ms = phase.elapsed().as_secs_f64() * 1000.0;
             self.queue.submit([finished]);
+            note_submission(&self.queue);
             drop(submit_scope);
             stats.submit_ms = phase.elapsed().as_secs_f64() * 1000.0;
             if timestamp_slot.is_some() {
@@ -2029,6 +2030,7 @@ impl GpuRenderer {
             extent(width, height),
         );
         let submission = self.queue.submit([encoder.finish()]);
+        note_submission(&self.queue);
         let (tx, mapped) = mpsc::channel();
         buffer.slice(..size).map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
@@ -2766,6 +2768,16 @@ fn default_lut_bytes() -> Vec<u8> {
         }
     }
     bytes
+}
+
+/// Notes a submission just made on `queue` for the report a lost GPU device prints (r_object::render::gpu_lost, the play
+/// window's device); nothing without the desktop app.
+#[track_caller]
+fn note_submission(queue: &wgpu::Queue) {
+    #[cfg(feature = "desktop")]
+    r_object::render::gpu_lost::note(queue, 1);
+    #[cfg(not(feature = "desktop"))]
+    let _ = queue;
 }
 
 #[cfg(test)]

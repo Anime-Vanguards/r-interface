@@ -59,6 +59,8 @@ pub(super) fn run_deferred_gpu(
     own_desktop: Option<OwnDesktop>,
     app: impl FnOnce(Arc<r_object::render::gpu::Gpu>) -> Result<PlayApp> + 'static,
 ) -> Result<()> {
+    // (a lost GPU device stops each thread at its next GPU call: one line each, not a panic's)
+    r_object::render::gpu_lost::quiet_panics_after_loss();
     let event_loop = EventLoop::new().context("r-interface play's window")?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut window = DirectWindow {
@@ -91,7 +93,15 @@ impl DirectWindow {
         }
         let Some(running) = self.running.as_mut() else { return };
         running.script_input();
-        match running.redraw() {
+        // (a call on a lost device can panic inside wgpu before the frame sees the loss: the window ends as for a loss
+        // seen, Running::redraw)
+        let redrawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| running.redraw())).unwrap_or_else(|panic| {
+            if !r_object::render::gpu_lost::any_lost() {
+                std::panic::resume_unwind(panic);
+            }
+            Err(running.app.device_lost())
+        });
+        match redrawn {
             Ok(true) => {}
             Ok(false) => {
                 self.ended = true;
@@ -254,6 +264,13 @@ impl Running {
     /// One frame: egui's input taken, the frame run ([`PlayApp::frame`]), the frame copied to the swapchain and egui's
     /// shapes painted over it when there are any. Whether the window stays open.
     fn redraw(&mut self) -> Result<bool> {
+        // A lost GPU device (a driver reset): the log names what it was given (r_object::render::gpu_lost), the profile
+        // recording is saved without its end screenshot, and the window closes saying why, instead of each thread's
+        // panic. (Making a new device and every GPU resource of the place again is not done yet.)
+        if self.app.play.gpu().is_lost() {
+            return Err(self.app.device_lost());
+        }
+        let _work = r_object::render::gpu_lost::label(format!("window frame {}", self.app.play.frame()));
         let began = Instant::now();
         // (a close asked for before this frame: this frame is the last, as eframe's)
         let last = self.closing;
@@ -672,7 +689,9 @@ impl Screen {
             }
         }
         let encoded = Instant::now();
+        let count = buffers.len() + 1;
         gpu.queue.submit(buffers.into_iter().chain([encoder.finish()]));
+        r_object::render::gpu_lost::note(&gpu.queue, count);
         let submitted = Instant::now();
         target.present();
         let presented = Instant::now();

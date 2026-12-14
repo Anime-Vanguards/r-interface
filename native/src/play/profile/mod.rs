@@ -369,7 +369,9 @@ fn write_loop(dir: PathBuf, messages: Receiver<Message>) -> u32 {
                 line(&mut files, Stream::Checkpoints, &checkpoint.to_string());
             }
             Ok(Message::Shot(file, read, mut entry)) => {
-                match read().and_then(|(width, height, rgba)| crate::story_render::write_png(&file, &rgba, width, height)) {
+                // (a readback on a lost GPU device can panic inside wgpu: the shot is left out and the profile still saved)
+                let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|_| Err(anyhow::anyhow!("its readback failed (the GPU device was lost)")));
+                match read.and_then(|(width, height, rgba)| crate::story_render::write_png(&file, &rgba, width, height)) {
                     Ok(()) => shots += 1,
                     Err(error) => {
                         eprintln!("r-interface play: the profile's screenshot {}: {error:#}", file.display());
@@ -765,7 +767,12 @@ impl Recorder {
 
     /// A screenshot left out because the view still needed an asset: its line in `shots.jsonl` says so.
     fn dropped(&self, play: &Play, why: &str) {
-        let line = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "why": why, "dropped": "window assets were still loading", "w": round2(self.started.elapsed().as_secs_f64())});
+        self.dropped_because(play, why, "window assets were still loading");
+    }
+
+    /// A screenshot (`why`) left out, and the reason (`dropped`).
+    fn dropped_because(&self, play: &Play, why: &str, dropped: &str) {
+        let line = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "why": why, "dropped": dropped, "w": round2(self.started.elapsed().as_secs_f64())});
         let _ = self.send.send(Message::Line(Stream::Shots, line.to_string()));
     }
 
@@ -787,7 +794,10 @@ impl Recorder {
         self.catch_up(play);
         self.checkpoint(play);
         let window = stream && streams_shots(play);
-        if !self.shot(play, "end", window) {
+        // (a lost device draws nothing: the profile ends without its end screenshot)
+        if play.gpu().is_lost() {
+            self.dropped_because(play, "end", "the GPU device was lost");
+        } else if !self.shot(play, "end", window) {
             self.dropped(play, "end");
         }
         let mut unemulated: Vec<Value> = Vec::new();
@@ -1025,6 +1035,29 @@ mod tests {
             assert!(dir.join("end.png").is_file());
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// A screenshot whose readback panics (wgpu panics on a poll of a lost GPU device) is left out and the writer goes on:
+    /// the profile is still saved, and the shot's line says why.
+    #[test]
+    fn a_screenshot_whose_readback_panics_is_left_out() {
+        let dir = std::env::temp_dir().join(format!("r-interface-profile-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (send, messages) = channel();
+        let writer_dir = dir.clone();
+        let writer = std::thread::spawn(move || write_loop(writer_dir, messages));
+        let lost: ReadShot = Box::new(|| panic!("Error in Device::poll: Validation Error"));
+        let fine: ReadShot = Box::new(|| Ok((1, 1, vec![120, 45, 80, 255])));
+        send.send(Message::Shot(dir.join("lost.png"), lost, json!({"file": "lost.png", "why": "every"}))).unwrap();
+        send.send(Message::Shot(dir.join("after.png"), fine, json!({"file": "after.png", "why": "every"}))).unwrap();
+        send.send(Message::Finish).unwrap();
+        assert_eq!(writer.join().expect("the writer goes on"), 1);
+        assert!(!dir.join("lost.png").exists() && dir.join("after.png").is_file());
+        let shots: Vec<Value> = read_lines(&dir.join("shots.jsonl"));
+        assert_eq!(shots.len(), 2, "{shots:?}");
+        assert!(shots[0].get("file").is_none() && shots[0]["dropped"].as_str().is_some_and(|why| why.contains("GPU device was lost")), "{shots:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

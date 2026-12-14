@@ -535,6 +535,22 @@ impl PlayApp {
         }
     }
 
+    /// The GPU device is lost: a profile recording ends, its files are written without an end screenshot, and the error
+    /// the window closes with says why ([`super::direct`]).
+    pub(super) fn device_lost(&mut self) -> anyhow::Error {
+        let why = r_object::render::gpu_lost::lost_reason().unwrap_or_else(|| "no reason given".into());
+        let recording = self.profile.as_ref().map(|recorder| recorder.dir().to_path_buf());
+        self.stop_profile("device lost");
+        for saving in std::mem::take(&mut self.saving) {
+            match saving.wait() {
+                Ok(dir) => eprintln!("r-interface play: the profile is saved in {} (its end screenshot left out: the GPU device was lost)", dir.display()),
+                Err(error) => self.profile_failed(&error),
+            }
+        }
+        let saved = recording.map(|dir| format!("; the profile recording is saved in {}", dir.display())).unwrap_or_default();
+        anyhow::anyhow!("The GPU device was lost ({why}): the window closed{saved}. The log above lists the GPU work that was not done.")
+    }
+
     /// Says which ended profiles are saved by now.
     fn saved_profiles(&mut self) {
         while let Some(at) = self.saving.iter().position(profile::Saving::is_done) {
