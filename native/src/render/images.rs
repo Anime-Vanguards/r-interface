@@ -193,6 +193,9 @@ pub struct ImageCache {
     probation_bytes: usize,
     samples: HashMap<String, SampleEntry>,
     sample_bytes: usize,
+    /// Quad samples a deferred image job computes this frame (plan_image), kept once the frame's jobs ran
+    /// (ImageCache::keep_pending_samples)
+    pending_samples: Vec<PendingSamples>,
     ghosts: std::collections::VecDeque<u64>,
     ghost_set: rustc_hash::FxHashSet<u64>,
     /// The bytes it holds at most in all, besides each kind's own budget ([`ImageCache::limit_to`])
@@ -250,6 +253,7 @@ impl ImageCache {
         self.probation_bytes = 0;
         self.samples.clear();
         self.sample_bytes = 0;
+        self.pending_samples.clear();
         self.ghosts.clear();
         self.ghost_set.clear();
         self.layer_sources.clear();
@@ -291,6 +295,42 @@ impl ImageCache {
         self.keep_values(key, values.clone(), source);
         values
     }
+    /// The quad's samples (quad_samples) if kept, else what its job needs to sample it (the slot it fills is kept
+    /// after the frame's jobs ran: keep_pending_samples)
+    fn samples_or_later(&mut self, source: &TextureAsset, levels: Arc<[MipLevel]>, width: usize, height: usize, quad: SampleQuad) -> QuadValues {
+        self.clock = self.clock.wrapping_add(1);
+        let key = format!(
+            "{}:{width}x{height}:{:?}:{:?}:{:?}:{:?}:{:?}:{}:{}",
+            source.rgba.as_ptr() as usize,
+            quad.u0,
+            quad.v0,
+            quad.u1,
+            quad.v1,
+            quad.lod,
+            quad.wrap,
+            quad.pixelated
+        );
+        if let Some(entry) = self.samples.get_mut(&key) {
+            entry.used = self.clock;
+            return QuadValues::Ready(entry.values.clone());
+        }
+        let slot = Arc::new(std::sync::OnceLock::new());
+        self.pending_samples.push((key, source.rgba.clone(), slot.clone()));
+        QuadValues::Later { levels, quad, slot }
+    }
+    /// Keeps the samples this frame's image jobs computed (samples_or_later)
+    pub(crate) fn keep_pending_samples(&mut self) {
+        for (key, source, slot) in std::mem::take(&mut self.pending_samples) {
+            let Some(values) = slot.get() else {
+                continue;
+            };
+            if self.samples.contains_key(&key) {
+                continue;
+            }
+            self.clock = self.clock.wrapping_add(1);
+            self.keep_source_values(key, values.clone(), source);
+        }
+    }
     /// A rounded quad's corner mask (quad_corner_mask, which reads the target origin `ox`, `oy` by its parity alone),
     /// kept with the samples under their budget: the masks of equal quads are made once
     #[allow(clippy::too_many_arguments)]
@@ -311,6 +351,9 @@ impl ImageCache {
     }
     /// Keeps `values` (a quad's samples or mask) under `key` within the samples' budget, least recently used out first
     fn keep_values(&mut self, key: String, values: Arc<[f32]>, source: &TextureAsset) {
+        self.keep_source_values(key, values, source.rgba.clone());
+    }
+    fn keep_source_values(&mut self, key: String, values: Arc<[f32]>, source: Arc<[u8]>) {
         const BUDGET: usize = 64 * 1024 * 1024;
         let bytes = values.len() * 4;
         if bytes <= BUDGET {
@@ -324,7 +367,7 @@ impl ImageCache {
                 SampleEntry {
                     values,
                     used: self.clock,
-                    _source: source.rgba.clone(),
+                    _source: source,
                 },
             );
             self.trim();
@@ -951,6 +994,25 @@ pub fn prepare_image(
     })
 }
 
+/// A deferred job's quad samples: their key, the source they pin and the slot the job fills
+type PendingSamples = (String, Arc<[u8]>, Arc<std::sync::OnceLock<Arc<[f32]>>>);
+
+/// A quad's samples (ImageCache::quad_samples), or what a job needs to sample them (ImageCache::samples_or_later)
+enum QuadValues {
+    Ready(Arc<[f32]>),
+    Later {
+        levels: Arc<[MipLevel]>,
+        quad: SampleQuad,
+        slot: Arc<std::sync::OnceLock<Arc<[f32]>>>,
+    },
+}
+
+/// R_INTERFACE_IMAGE_SAMPLES_LATER=0: a deferred image's quads are sampled where it is drawn, not in its job
+fn samples_later_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_IMAGE_SAMPLES_LATER").as_deref() != Ok("0"))
+}
+
 /// R_INTERFACE_IMAGE_MASK_CACHE=0: a gradient image's corner mask is made anew for every miss (ImageCache::quad_mask)
 fn mask_cache_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1089,7 +1151,12 @@ pub fn plan_image(
         };
         // A layer is keyed by its gradient, tint and transparency, so an image that animates any of them
         // misses every frame: the texture's samples (which depend on the quad alone) are kept
-        let values: Arc<[f32]> = cache.quad_samples(texture, &levels, qw, qh, sample);
+        // (in a deferred job, a quad not sampled yet is sampled there, with a tap memo of its own: the same taps)
+        let values = if deferred && samples_later_enabled() {
+            cache.samples_or_later(texture, levels.clone(), qw, qh, sample)
+        } else {
+            QuadValues::Ready(cache.quad_samples(texture, &levels, qw, qh, sample))
+        };
         // The quad's corner mask at its target position (the layer sits at rect.x, rect.y; transform's translation
         // to the target)
         let mask = (rounded && !quad.unrounded).then(|| {
@@ -1112,6 +1179,15 @@ pub fn plan_image(
         let mut out = vec![0u8; w * h * 4];
         let gradient = gradient.as_ref();
         for ([x0, y0, x1, y1], [qw, qh], values, mask) in work {
+            let values: Arc<[f32]> = match values {
+                QuadValues::Ready(values) => values,
+                QuadValues::Later { levels, quad, slot } => {
+                    let values: Arc<[f32]> =
+                        sample_quad(&levels, qw, qh, quad, SamplingGrid::pixels(qw, qh), &mut TapCache::default()).into();
+                    let _ = slot.set(values.clone());
+                    values
+                }
+            };
             let mesh = gradient.map(|g| gradient_mesh(g, rect.raw, color.map(|v| v as f64), alpha as f64, [x0, y0, x1, y1]));
             // A transparent sample shades to alpha 0 whatever the gradient (a 9-slice frame's empty centre), and to
             // the gradient's colour alone: with one colour throughout, those pixels skip the field

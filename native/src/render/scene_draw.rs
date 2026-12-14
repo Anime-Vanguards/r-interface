@@ -1315,6 +1315,7 @@ impl DrawPreparer {
         self.stats.walk_ms = walk_started.elapsed().as_secs_f64() * 1000.;
         self.run_pending(&main.batches);
         self.store_coverage();
+        self.image_cache.keep_pending_samples();
         let finalize_started = Instant::now();
         self.finish_pass(main);
         self.tile_layers();
