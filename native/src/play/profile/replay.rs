@@ -6,7 +6,7 @@
 //! the profile's span into `frames.jsonl` (an A/B's arm, for `r-interface profile compare`), `--exe` replays with another build.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -329,9 +329,29 @@ struct Check {
     taken: Vec<Value>,
     /// Every output line the replay printed, with its place, as the profile keeps the run's (`output.jsonl` in the out folder)
     output: Vec<Value>,
+    /// Each checkpoint field that differed (and `shots`): where it first did and at how many checkpoints (screenshots)
+    fields: BTreeMap<String, (Value, usize)>,
 }
 
+/// What a player sees of a checkpoint: the GUI's scene and the camera (and the screenshots). The other fields (instances, heaps,
+/// Luau work, the output count) are the engine's bookkeeping: they differ with the collectors' timing or the code the VMs ran
+/// while the picture stays the run's.
+const SEEN: [&str; 3] = ["gui", "camera", "shots"];
+
 impl Check {
+    /// A field (or `shots`) that differs at `at`
+    fn field(&mut self, name: &str, at: At, time: f64) {
+        let entry = self.fields.entry(name.to_string()).or_insert_with(|| (json!({"seg": at.0, "frame": at.1, "time": time}), 0));
+        entry.1 += 1;
+    }
+
+    /// Each field that differed, first where and how often; and the first difference of each thing a player sees
+    fn fields_summary(&self) -> (Value, Value) {
+        let fields: serde_json::Map<String, Value> = self.fields.iter().map(|(name, (first, count))| (name.clone(), json!({"first": first, "count": count}))).collect();
+        let seen: serde_json::Map<String, Value> = SEEN.iter().map(|name| (name.to_string(), self.fields.get(*name).map(|(first, _)| first.clone()).unwrap_or(Value::Null))).collect();
+        (Value::Object(fields), Value::Object(seen))
+    }
+
     /// The output lines the frame just stepped printed
     fn take_output(&mut self, play: &mut Play) {
         for mut line in play.output() {
@@ -410,7 +430,7 @@ fn replay(args: &Args) -> Result<Value> {
     }
     let checkpoints: HashMap<At, &Value> = profile.checkpoints.iter().filter_map(|checkpoint| Some((at_of(checkpoint)?, checkpoint))).collect();
     let shots: HashMap<At, &Value> = profile.shots.iter().filter_map(|shot| Some((at_of(shot)?, shot))).collect();
-    let mut check = Check { checkpoints: 0, shots: 0, same_shots: 0, first_difference: None, differing_checkpoints: Vec::new(), differing_shots: Vec::new(), unshot: Vec::new(), taken: Vec::new(), output: Vec::new() };
+    let mut check = Check { checkpoints: 0, shots: 0, same_shots: 0, first_difference: None, differing_checkpoints: Vec::new(), differing_shots: Vec::new(), unshot: Vec::new(), taken: Vec::new(), output: Vec::new(), fields: BTreeMap::new() };
     let mut written = Vec::new();
     let mut timed = args.time.then(|| std::fs::File::create(out.join("frames.jsonl"))).transpose()?.map(std::io::BufWriter::new);
     let span_start = profile.start();
@@ -530,6 +550,7 @@ fn replay(args: &Args) -> Result<Value> {
             first["output"] = line;
         }
     }
+    let (fields, seen) = check.fields_summary();
     let summary = json!({
         "type": "profileReplayed",
         "assetMode": play.draw_assets.name(),
@@ -543,6 +564,8 @@ fn replay(args: &Args) -> Result<Value> {
         "shots": {"checked": check.shots, "recorded": profile.shots.len(), "same": check.same_shots, "differing": check.differing_shots.len(), "notTaken": check.unshot.len()},
         "shotsNotTaken": check.unshot.iter().take(20).collect::<Vec<_>>(),
         "firstDifference": check.first_difference,
+        "seen": seen,
+        "fields": fields,
         "differingCheckpoints": check.differing_checkpoints.iter().take(20).collect::<Vec<_>>(),
         "differingShots": check.differing_shots.iter().take(20).collect::<Vec<_>>(),
         "output": {
@@ -626,6 +649,9 @@ fn check_frame(
         let now = full_checkpoint(play);
         let fields = differences(recorded, &now);
         check.taken.push(now.clone());
+        for field in &fields {
+            check.field(field.split(' ').next().unwrap_or_default(), at, play.time());
+        }
         if !fields.is_empty() {
             let difference = json!({"seg": at.0, "frame": at.1, "time": play.time(), "checkpoint": fields});
             // (the GUI's scene where it first differs, beside the profile's own from its first checkpoints: compared
@@ -664,6 +690,7 @@ fn check_frame(
             if let Some(diff) = diff {
                 crate::story_render::write_png(&out.join(format!("{name}-diff.png")), &diff, width, height)?;
             }
+            check.field("shots", at, play.time());
             let difference = json!({"seg": at.0, "frame": at.1, "time": play.time(), "shot": shot["file"], "differing": differing, "maxDelta": max_delta, "missing": saved.is_none()});
             if check.first_difference.is_none() {
                 eprintln!("r-interface profile replay: place {} frame {}: {differing} pixels differ from the run's screenshot (up to {max_delta})", at.0, at.1);
@@ -679,6 +706,23 @@ fn check_frame(
         written.push(file.to_string_lossy().into_owned());
     }
     Ok(())
+}
+
+/// Where each thing a player sees first differed, then the bookkeeping fields that differed (`seen: gui from place 0 frame
+/// 4391 (49), camera ..., shots same; also heap (76), output (76)`, counts in checkpoints or screenshots)
+fn fields_line(summary: &Value) -> String {
+    let fields = summary["fields"].as_object().cloned().unwrap_or_default();
+    let place = |value: &Value| format!("place {} frame {}", value["seg"], value["frame"]);
+    let seen: Vec<String> = SEEN
+        .iter()
+        .map(|name| match fields.get(*name) {
+            Some(field) => format!("{name} from {} ({})", place(&field["first"]), field["count"]),
+            None => format!("{name} same"),
+        })
+        .collect();
+    let rest: Vec<String> = fields.iter().filter(|(name, _)| !SEEN.contains(&name.as_str())).map(|(name, field)| format!("{name} ({})", field["count"])).collect();
+    let rest = if rest.is_empty() { String::new() } else { format!("; also {}", rest.join(", ")) };
+    format!("seen: {}{rest}", seen.join(", "))
 }
 
 /// The replay's result in a line or two.
@@ -699,7 +743,7 @@ fn verdict(summary: &Value) -> String {
     let place = |value: &Value| format!("place {} frame {}", value["seg"], value["frame"]);
     match summary["firstDifference"].as_object() {
         None => format!("same: {counts}"),
-        Some(_) => format!("differs first at {}: {counts}", place(&summary["firstDifference"])),
+        Some(_) => format!("differs first at {}: {counts}\n{}", place(&summary["firstDifference"]), fields_line(summary)),
     }
 }
 
@@ -778,6 +822,26 @@ mod tests {
         assert_eq!(parse_at("12", 2).unwrap(), (2, 12));
         assert_eq!(parse_at("0:40", 2).unwrap(), (0, 40));
         assert!(parse_at("x", 0).is_err());
+    }
+
+    /// 000923 on main: its GUI and camera stay the run's long after the bookkeeping fields first differ, and the summary
+    /// says so field by field instead of one first difference
+    #[test]
+    fn the_fields_a_player_sees_are_named_apart_from_the_bookkeeping() {
+        let mut check = Check { checkpoints: 0, shots: 0, same_shots: 0, first_difference: None, differing_checkpoints: Vec::new(), differing_shots: Vec::new(), unshot: Vec::new(), taken: Vec::new(), output: Vec::new(), fields: BTreeMap::new() };
+        for (frame, time) in [(2922, 23.8), (4391, 49.0), (4428, 50.0)] {
+            check.field("heap", (0, frame), time);
+            check.field("output", (0, frame), time);
+        }
+        check.field("gui", (0, 4391), 49.0);
+        check.field("gui", (0, 4428), 50.0);
+        check.field("camera", (0, 4428), 50.0);
+        let (fields, seen) = check.fields_summary();
+        assert_eq!(seen["gui"], json!({"seg": 0, "frame": 4391, "time": 49.0}));
+        assert_eq!(seen["shots"], Value::Null);
+        assert_eq!(fields["heap"]["count"], 3);
+        let summary = json!({"fields": fields});
+        assert_eq!(fields_line(&summary), "seen: gui from place 0 frame 4391 (2), camera from place 0 frame 4428 (1), shots same; also heap (3), output (3)");
     }
 
     #[test]

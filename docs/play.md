@@ -272,6 +272,10 @@ replay first differs, `firstDifference` also carries the input the run gave that
 that differs from there on (`output`). An engine fix that stops a spurious event shows up there as the game's warning about
 it gone missing.
 
+`replay.json`'s `seen` gives where each thing a player sees first differed (`gui`, `camera`, `shots`; null when it never
+did), and `fields` every checkpoint field that differed, with its first frame and how many checkpoints: the GUI can stay the
+run's long after the heaps, the Luau work or the output count first differ. The verdict line says the same.
+
 Headless profile replay releases recording data after handing each sample to the
 live scene. The scene can discard past changes once later frames no longer need
 them. To compare with the original memory behavior, set `R_INTERFACE_REPLAY_HISTORY`
