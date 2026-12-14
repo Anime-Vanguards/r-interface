@@ -265,7 +265,8 @@ The copy must have the same directory layout. Omit the option for the original p
 A replay opens the run's first place with its options and environment, pins each place's wall clock and random seed
 to the run's, and plays every logged frame as `--replay` does, the teleports included. It exits 0 when every
 checkpoint and screenshot matched, 3 with the first frame that differs (`replay.json`), 1 when it failed; every checkpoint
-it took is in its `checkpoints.jsonl`, so two replays compare in full. A replay is the evaluator for a fix: replay the same profile with build A and build B (`--exe`, `--time`), `profile compare` the
+it took is in its `checkpoints.jsonl`, so two replays compare in full. A screenshot the run dropped (its window's
+assets still loading: its line in `shots.jsonl` has no file) is not checked; `replay.json` counts them (`droppedInRun`). A replay is the evaluator for a fix: replay the same profile with build A and build B (`--exe`, `--time`), `profile compare` the
 two by stage, and the pixels stay identical unless the fix should change them.
 
 The replay keeps the output it printed (`output.jsonl` in `--out`) and compares it with the run's line by line, up to where

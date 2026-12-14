@@ -471,8 +471,10 @@ fn replay(args: &Args) -> Result<Value> {
     // what each checkpoint and screenshot should be: the run's, or the reference's
     let (expected_checkpoints, expected_shots) = match &against {
         Some(reference) => (reference.checkpoints.clone(), reference.shots(&profile.shots)),
-        None => (profile.checkpoints.clone(), profile.shots.clone()),
+        None => (profile.checkpoints.clone(), taken_shots(&profile.shots)),
     };
+    // (a screenshot the run dropped, its window's assets still loading, has no picture to compare: not checked)
+    let dropped_in_run = profile.shots.len() - taken_shots(&profile.shots).len();
     let checkpoints: HashMap<At, &Value> = expected_checkpoints.iter().filter_map(|checkpoint| Some((at_of(checkpoint)?, checkpoint))).collect();
     let shots: HashMap<At, &Value> = expected_shots.iter().filter_map(|shot| Some((at_of(shot)?, shot))).collect();
     let mut check = Check::default();
@@ -602,7 +604,7 @@ fn replay(args: &Args) -> Result<Value> {
         "end": {"seg": end.0, "frame": end.1, "time": play.time()},
         "seconds": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
         "checkpoints": {"checked": check.checkpoints, "recorded": expected_checkpoints.len(), "differing": check.differing_checkpoints.len(), "afterEnd": unreached},
-        "shots": {"checked": check.shots, "recorded": expected_shots.len(), "same": check.same_shots, "differing": check.differing_shots.len(), "notTaken": check.unshot.len()},
+        "shots": {"checked": check.shots, "recorded": expected_shots.len(), "droppedInRun": dropped_in_run, "same": check.same_shots, "differing": check.differing_shots.len(), "notTaken": check.unshot.len()},
         "shotsNotTaken": check.unshot.iter().take(20).collect::<Vec<_>>(),
         "firstDifference": check.first_difference,
         "seen": seen,
@@ -757,6 +759,11 @@ fn check_frame(
     Ok(())
 }
 
+/// The run's screenshots that it took: a line with no file is one it dropped (`dropped`: why), which a replay cannot compare
+fn taken_shots(shots: &[Value]) -> Vec<Value> {
+    shots.iter().filter(|shot| shot["file"].as_str().is_some_and(|file| !file.is_empty())).cloned().collect()
+}
+
 /// Where each thing a player sees first differed, then the bookkeeping fields that differed (`seen: gui from place 0 frame
 /// 4391 (49), camera ..., shots same; also heap (76), output (76)`, counts in checkpoints or screenshots)
 fn fields_line(summary: &Value) -> String {
@@ -856,6 +863,19 @@ mod tests {
             let summary = json!({"assetMode": assets.name()});
             assert!(verdict(&summary).contains(&format!("{} assets", assets.name())));
         }
+    }
+
+    /// Profile 150646 dropped its 54.8 s hitch shot (window assets still loading): its line has no file, and a replay compared
+    /// its own frame with nothing, so every replay differed there
+    #[test]
+    fn a_screenshot_the_run_dropped_is_not_checked() {
+        let shots = [
+            json!({"file": "shots/s0-f441.png", "frame": 441, "seg": 0}),
+            json!({"dropped": "window assets were still loading", "frame": 4672, "seg": 0, "why": "hitch"}),
+            json!({"file": "shots/s0-f8263.png", "frame": 8263, "seg": 0}),
+        ];
+        let taken = taken_shots(&shots);
+        assert_eq!(taken.iter().map(|shot| shot["frame"].as_u64().unwrap()).collect::<Vec<_>>(), [441, 8263]);
     }
 
     #[test]
