@@ -319,9 +319,7 @@ impl GradientMesh {
         {
             // A horizontal field repeats every four rows, including its dither.
             // Keep the four source rows unmasked: a later row has its own mask.
-            if self.form.slope[1] == 0. && h >= 8 {
-                let mut strip = vec![0.; w * 4 * 4];
-                self.field_rows(&mut strip, [x0, y0], w, 0, &|_| true);
+            if let Some(strip) = self.repeated_rows(bounds) {
                 for (i, pixel) in field.chunks_exact_mut(4).enumerate() {
                     if keep(i) {
                         let j = (i % (4 * w)) * 4;
@@ -363,6 +361,26 @@ impl GradientMesh {
             self.field_rows(&mut field, [x0, y0], w, 0, &keep);
         }
         field
+    }
+    /// The four rows field(`bounds`) repeats when it is a horizontal field (row j of the field is row j % 4 of
+    /// these, bit for bit: field_where copies them), else None
+    pub fn repeated_rows(&self, bounds: [f64; 4]) -> Option<Vec<f32>> {
+        let [x0, y0, x1, y1] = bounds;
+        let w = (x1 - x0).max(0.) as usize;
+        let h = (y1 - y0).max(0.) as usize;
+        let horizontal = repeated_rows_enabled()
+            && self.form.kind == Kind::Linear
+            && self.form.centre.is_some()
+            && bounds.iter().all(|v| v.fract() == 0. && v.abs() < i32::MAX as f64)
+            && self.form.slope[1] == 0.
+            && h >= 8
+            && w > 0;
+        if !horizontal {
+            return None;
+        }
+        let mut strip = vec![0.; w * 4 * 4];
+        self.field_rows(&mut strip, [x0, y0], w, 0, &|_| true);
+        Some(strip)
     }
     /// The colour (RGB) every pixel of field() takes when it is one whole colour throughout (a gradient of
     /// transparency alone over a whole colour: the dither leaves whole levels alone)

@@ -270,7 +270,6 @@ impl ImageCache {
         height: usize,
         quad: SampleQuad,
     ) -> Arc<[f32]> {
-        const BUDGET: usize = 64 * 1024 * 1024;
         self.clock = self.clock.wrapping_add(1);
         let key = format!(
             "{}:{width}x{height}:{:?}:{:?}:{:?}:{:?}:{:?}:{}:{}",
@@ -289,6 +288,30 @@ impl ImageCache {
         }
         let values: Arc<[f32]> =
             sample_quad(levels, width, height, quad, SamplingGrid::pixels(width, height), &mut self.taps).into();
+        self.keep_values(key, values.clone(), source);
+        values
+    }
+    /// A rounded quad's corner mask (quad_corner_mask, which reads the target origin `ox`, `oy` by its parity alone),
+    /// kept with the samples under their budget: the masks of equal quads are made once
+    #[allow(clippy::too_many_arguments)]
+    fn quad_mask(&mut self, source: &TextureAsset, w: usize, h: usize, span: [f64; 2], radii: [f64; 4], ox: i64, oy: i64) -> Arc<[f32]> {
+        if !mask_cache_enabled() {
+            return quad_corner_mask(w, h, span, radii, ox, oy).into();
+        }
+        let (px, py) = (ox.rem_euclid(2), oy.rem_euclid(2));
+        self.clock = self.clock.wrapping_add(1);
+        let key = format!("mask:{w}x{h}:{:?}:{:?}:{px}:{py}", span.map(f64::to_bits), radii.map(f64::to_bits));
+        if let Some(entry) = self.samples.get_mut(&key) {
+            entry.used = self.clock;
+            return entry.values.clone();
+        }
+        let values: Arc<[f32]> = quad_corner_mask(w, h, span, radii, px, py).into();
+        self.keep_values(key, values.clone(), source);
+        values
+    }
+    /// Keeps `values` (a quad's samples or mask) under `key` within the samples' budget, least recently used out first
+    fn keep_values(&mut self, key: String, values: Arc<[f32]>, source: &TextureAsset) {
+        const BUDGET: usize = 64 * 1024 * 1024;
         let bytes = values.len() * 4;
         if bytes <= BUDGET {
             while self.sample_bytes + bytes > BUDGET {
@@ -299,14 +322,13 @@ impl ImageCache {
             self.samples.insert(
                 key,
                 SampleEntry {
-                    values: values.clone(),
+                    values,
                     used: self.clock,
                     _source: source.rgba.clone(),
                 },
             );
             self.trim();
         }
-        values
     }
     fn levels(&mut self, source: &TextureAsset) -> Arc<[MipLevel]> {
         self.clock = self.clock.wrapping_add(1);
@@ -923,6 +945,37 @@ pub fn prepare_image(
     scale: f64,
     cache: &mut ImageCache,
 ) -> Option<ImageLayer> {
+    Some(match plan_image(node, texture, rect, radius, transform, scale, cache, false)? {
+        PlannedLayer::Ready(layer) => layer,
+        PlannedLayer::Pending(pending) => pending.finish(cache),
+    })
+}
+
+/// R_INTERFACE_IMAGE_MASK_CACHE=0: a gradient image's corner mask is made anew for every miss (ImageCache::quad_mask)
+fn mask_cache_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_IMAGE_MASK_CACHE").as_deref() != Ok("0"))
+}
+
+/// R_INTERFACE_IMAGE_POOL=0: a snapped image's miss is shaded where it is drawn, not with the frame's other layers
+pub fn image_pool_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_IMAGE_POOL").as_deref() != Ok("0"))
+}
+
+/// prepare_image, with a snapped image's miss left to its job (PendingLayer) when `deferred`: its texture
+/// samples are read now (ImageCache::quad_samples), its mask, gradient and shading in the job
+#[allow(clippy::too_many_arguments)]
+pub fn plan_image(
+    node: &Value,
+    texture: &TextureAsset,
+    rect: ImageRect,
+    radius: [f64; 4],
+    transform: [f64; 6],
+    scale: f64,
+    cache: &mut ImageCache,
+    deferred: bool,
+) -> Option<PlannedLayer> {
     let image = &node["image"];
     let alpha = alpha8(1.0 - n(&image["transparency"], 0.0));
     if alpha == 0 {
@@ -990,7 +1043,7 @@ pub fn prepare_image(
             hit.x = rect.x as i32;
             hit.y = rect.y as i32;
         }
-        return Some(hit);
+        return Some(PlannedLayer::Ready(hit));
     }
     let started = Instant::now();
     let levels = cache.levels(texture);
@@ -1007,12 +1060,11 @@ pub fn prepare_image(
         let result = rotated_image(
             texture, &levels, &quads, rect.raw, radius, transform, tint, fade, pixelated, gradient,
         )?;
-        return Some(cache.store(key, result, texture.rgba.clone(), started));
+        return Some(PlannedLayer::Ready(cache.store(key, result, texture.rgba.clone(), started)));
     }
     let (w, h) = dims(rect.w, rect.h)?;
-    // Straight bytes (gpu8 of the shaded value, as layer() converts): the draw builder blends them like
-    // Studio, round((c A + D (255 - A)) / 255), one rounding
-    let mut out = vec![0u8; w * h * 4];
+    // Each quad's samples (kept by the cache) are read now; the rest of the shading needs no cache
+    let mut work = Vec::with_capacity(quads.len());
     for quad in quads {
         let (x0, y0, x1, y1) = (
             snap_device(quad.x0, scale),
@@ -1038,9 +1090,11 @@ pub fn prepare_image(
         // A layer is keyed by its gradient, tint and transparency, so an image that animates any of them
         // misses every frame: the texture's samples (which depend on the quad alone) are kept
         let values: Arc<[f32]> = cache.quad_samples(texture, &levels, qw, qh, sample);
-        // Target position of the quad (the layer sits at rect.x, rect.y; transform's translation to the target)
+        // The quad's corner mask at its target position (the layer sits at rect.x, rect.y; transform's translation
+        // to the target)
         let mask = (rounded && !quad.unrounded).then(|| {
-            quad_corner_mask(
+            cache.quad_mask(
+                texture,
                 qw,
                 qh,
                 quad.mask_span([qw as f64, qh as f64]),
@@ -1049,67 +1103,96 @@ pub fn prepare_image(
                 (y0 + transform[5]).round() as i64,
             )
         });
-        let mesh = gradient.map(|g| gradient_mesh(g, rect.raw, color.map(|v| v as f64), alpha as f64, [x0, y0, x1, y1]));
-        // A transparent sample shades to alpha 0 whatever the gradient (a 9-slice frame's empty centre), and to
-        // the gradient's colour alone: with one colour throughout, those pixels skip the field
-        let clear = mesh.as_ref().and_then(|mesh| mesh.uniform_colour()).map(|[r, g, b]| [r, g, b, 0.]);
-        // The quad's rows of the layer (row ly is the quad's row ly - top), shaded in bands of rows, in
-        // parallel when large
-        let top = y0 as i64 - rect.y as i64;
-        let (first, last) = (top.max(0) as usize, (top + qh as i64).min(h as i64).max(0) as usize);
-        if first >= last {
-            continue;
-        }
-        let shade_band = |ly0: usize, rows: &mut [u8]| {
-            let (j0, n) = ((ly0 as i64 - top) as usize, rows.len() / (w * 4));
-            // The band's gradient field (GradientMesh::field rows j0..j0 + n of the quad)
-            let vertices = mesh.as_ref().map(|mesh| {
-                mesh.field_where([x0, y0 + j0 as f64, x1, y0 + (j0 + n) as f64], |k| {
-                    clear.is_none() || values[(j0 * qw + k) * 4 + 3] != 0.
-                })
-            });
-            for (b, row) in rows.chunks_exact_mut(w * 4).enumerate() {
-                let j = j0 + b;
-                for i in 0..qw {
-                    let lx = x0 as i64 - rect.x as i64 + i as i64;
-                    if lx < 0 || lx >= w as i64 {
-                        continue;
-                    }
-                    let k = (j * qw + i) * 4;
-                    let dest = lx as usize * 4;
-                    let coverage = mask.as_ref().map_or(1.0, |v| v[j * qw + i] as f64);
-                    let vertex = match (&clear, &vertices) {
-                        (Some(clear), Some(_)) if values[k + 3] == 0. => Some(&clear[..]),
-                        (_, Some(v)) => Some(&v[(b * qw + i) * 4..(b * qw + i) * 4 + 4]),
-                        _ => None,
-                    };
-                    let rgba = shade(values[k..k + 4].try_into().unwrap(), tint, fade, coverage, None, vertex);
-                    for c in 0..4 {
-                        row[dest + c] = gpu8(rgba[c] as f64);
+        work.push(([x0, y0, x1, y1], [qw, qh], values, mask));
+    }
+    let gradient = gradient.cloned();
+    let shade_all = move || {
+        // Straight bytes (gpu8 of the shaded value, as layer() converts): the draw builder blends them like
+        // Studio, round((c A + D (255 - A)) / 255), one rounding
+        let mut out = vec![0u8; w * h * 4];
+        let gradient = gradient.as_ref();
+        for ([x0, y0, x1, y1], [qw, qh], values, mask) in work {
+            let mesh = gradient.map(|g| gradient_mesh(g, rect.raw, color.map(|v| v as f64), alpha as f64, [x0, y0, x1, y1]));
+            // A transparent sample shades to alpha 0 whatever the gradient (a 9-slice frame's empty centre), and to
+            // the gradient's colour alone: with one colour throughout, those pixels skip the field
+            let clear = mesh.as_ref().and_then(|mesh| mesh.uniform_colour()).map(|[r, g, b]| [r, g, b, 0.]);
+            // The quad's rows of the layer (row ly is the quad's row ly - top), shaded in bands of rows, in
+            // parallel when large
+            let top = y0 as i64 - rect.y as i64;
+            let (first, last) = (top.max(0) as usize, (top + qh as i64).min(h as i64).max(0) as usize);
+            if first >= last {
+                continue;
+            }
+            let shade_band = |ly0: usize, rows: &mut [u8]| {
+                let (j0, n) = ((ly0 as i64 - top) as usize, rows.len() / (w * 4));
+                // The band's gradient field (GradientMesh::field rows j0..j0 + n of the quad)
+                let vertices = mesh.as_ref().map(|mesh| {
+                    mesh.field_where([x0, y0 + j0 as f64, x1, y0 + (j0 + n) as f64], |k| {
+                        clear.is_none() || values[(j0 * qw + k) * 4 + 3] != 0.
+                    })
+                });
+                for (b, row) in rows.chunks_exact_mut(w * 4).enumerate() {
+                    let j = j0 + b;
+                    for i in 0..qw {
+                        let lx = x0 as i64 - rect.x as i64 + i as i64;
+                        if lx < 0 || lx >= w as i64 {
+                            continue;
+                        }
+                        let k = (j * qw + i) * 4;
+                        let dest = lx as usize * 4;
+                        let coverage = mask.as_ref().map_or(1.0, |v| v[j * qw + i] as f64);
+                        let vertex = match (&clear, &vertices) {
+                            (Some(clear), Some(_)) if values[k + 3] == 0. => Some(&clear[..]),
+                            (_, Some(v)) => Some(&v[(b * qw + i) * 4..(b * qw + i) * 4 + 4]),
+                            _ => None,
+                        };
+                        let rgba = shade(values[k..k + 4].try_into().unwrap(), tint, fade, coverage, None, vertex);
+                        for c in 0..4 {
+                            row[dest + c] = gpu8(rgba[c] as f64);
+                        }
                     }
                 }
+            };
+            let rows = &mut out[first * w * 4..last * w * 4];
+            // (run as a job beside the frame's other layers, rows are split only when called from outside the pool)
+            if super::sampling::parallel_rows(qw * qh) && rayon::current_thread_index().is_none() {
+                use rayon::prelude::*;
+                let band = (super::sampling::PARALLEL_PIXELS / qw).max(1);
+                rows.par_chunks_mut(band * w * 4).enumerate().for_each(|(i, band_rows)| shade_band(first + i * band, band_rows));
+            } else {
+                shade_band(first, rows);
             }
-        };
-        let rows = &mut out[first * w * 4..last * w * 4];
-        if super::sampling::parallel_rows(qw * qh) {
-            use rayon::prelude::*;
-            let band = (super::sampling::PARALLEL_PIXELS / qw).max(1);
-            rows.par_chunks_mut(band * w * 4).enumerate().for_each(|(i, band_rows)| shade_band(first + i * band, band_rows));
-        } else {
-            shade_band(first, rows);
         }
-    }
+        out
+    };
     // Snapped layer coordinates are local; translations are retained for the draw builder. A gradient's
     // layer is on probation: an animated gradient's every frame is a one-off, quick to shade again
-    let layer = ImageLayer {
+    let probation = node.get("gradient").is_some_and(|v| v.is_object());
+    let pending = PendingLayer {
         x: rect.x as i32,
         y: rect.y as i32,
         width: w as u32,
         height: h as u32,
-        rgba: out.into(),
+        premultiplied: false,
+        key,
+        source: texture.rgba.clone(),
+        job: Box::new(shade_all),
+        probation,
+    };
+    if deferred {
+        return Some(PlannedLayer::Pending(pending));
+    }
+    // (a synchronous miss is timed from the lookup, as always)
+    let rgba = (pending.job)();
+    let layer = ImageLayer {
+        x: pending.x,
+        y: pending.y,
+        width: pending.width,
+        height: pending.height,
+        rgba: rgba.into(),
         premultiplied: false,
     };
-    Some(cache.store_with(key, layer, texture.rgba.clone(), started, gradient.is_some()))
+    Some(PlannedLayer::Ready(cache.store_with(pending.key, layer, pending.source, started, probation)))
 }
 
 /// Coverage of a rotated image quad at local point (px, py) from its centre (half size hw x hh), as measured for
@@ -1730,6 +1813,33 @@ mod texture_mask_tests {
         let alpha: Vec<u8> = layer.rgba.chunks_exact(4).map(|p| p[3]).collect();
         let expected: Vec<u8> = mask.iter().map(|v| gpu8(*v as f64)).collect();
         assert_eq!(alpha, expected);
+    }
+
+    /// A snapped image's miss planned as a job (plan_image deferred: shaded beside the frame's other layers) shades
+    /// the bytes prepare_image shades at once, placed alike: rounded, under gradients, tinted, faded
+    #[test]
+    fn a_deferred_image_shades_what_a_synchronous_one_does() {
+        let rgba: Vec<u8> = (0..16 * 16 * 4).map(|i: u32| (i * 37 % 251) as u8).collect();
+        let texture = TextureAsset { id: crate::assets::AssetId("noise".into()), width: 16, height: 16, rgba: rgba.into(), coverage: false };
+        let identity = [1., 0., 0., 1., 0., 0.];
+        for node in [
+            serde_json::json!({"image":{"uri":"noise","scaleType":"Stretch","color":[0.9,0.8,1]},"gradient":{"color":[[0,1,0,0],[1,0,0,1]],"transparency":[[0,0],[1,0.4]]}}),
+            serde_json::json!({"image":{"uri":"noise","scaleType":"Stretch","transparency":0.2},"gradient":{"color":[[0,1,1,1],[1,0.2,0.4,0.6]],"rotation":90}}),
+            serde_json::json!({"image":{"uri":"noise","scaleType":"Stretch"}}),
+        ] {
+            for radii in [[13.5; 4], [0.; 4]] {
+                let rect = ImageRect { x: 31., y: 17., w: 155., h: 142., raw: [30.6, 17.2, 155.3, 141.8], snapped: true };
+                let sync = prepare_image(&node, &texture, rect, radii, identity, 1.5, &mut ImageCache::default()).unwrap();
+                let Some(PlannedLayer::Pending(pending)) =
+                    plan_image(&node, &texture, rect, radii, identity, 1.5, &mut ImageCache::default(), true)
+                else {
+                    panic!("a miss is planned as a job")
+                };
+                assert_eq!((pending.x, pending.y, pending.width, pending.height), (sync.x, sync.y, sync.width, sync.height));
+                assert!(!pending.premultiplied && !sync.premultiplied);
+                assert!(sync.rgba[..] == (pending.job)()[..], "{node} {radii:?}");
+            }
+        }
     }
 
     /// An image whose top edge, scaled into a resampled group texture, lies 0.0016 texel past a texel's centre fills

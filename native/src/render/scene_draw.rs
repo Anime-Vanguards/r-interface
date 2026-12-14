@@ -564,6 +564,128 @@ mod tests {
         assert!((180..=182).contains(&pixels[49 * 4]), "{}", pixels[49 * 4]);
         assert!((15..=16).contains(&pixels[99 * 4]), "{}", pixels[99 * 4]);
     }
+    /// A shadow's alpha read once per column or row beside its straight sides (shadow_alpha_bytes banded) is the
+    /// alpha read per pixel: blurs, radii from none to past the half size, mixed radii, scales, uneven centres
+    #[test]
+    fn a_shadow_read_by_bands_is_read_per_pixel() {
+        let cases: [([f64; 2], [f64; 4], f64, f64); 8] = [
+            ([1600., 440.], [24.; 4], 18., 1.5),
+            ([400.3, 120.7], [0.; 4], 9., 1.),
+            ([200., 200.], [100.; 4], 12., 2.),
+            ([300., 80.], [40., 0., 12., 70.], 7.5, 1.5),
+            ([90., 30.], [8.; 4], 30., 1.),
+            ([64.5, 512.25], [6.; 4], 4., 3.),
+            ([50., 50.], [0., 25., 0., 25.], 2., 1.),
+            ([1000., 7.], [3.; 4], 16., 1.5),
+        ];
+        for (rect, radii, sigma, scale) in cases {
+            let reach = 3. * sigma + 2.;
+            let size = [(rect[0] + 2. * reach) as u32, (rect[1] + 2. * reach) as u32];
+            for centre in [[rect[0] / 2. + reach, rect[1] / 2. + reach], [rect[0] / 2. + reach + 0.37, rect[1] / 2. + reach - 0.21]] {
+                let va = super::super::coverage::shadow_vertex_alpha(rect[0] / 2., rect[1] / 2., sigma, 0.8);
+                let per_pixel = shadow_alpha_bytes([0., 0.], centre, size, rect, sigma, radii, scale, va, 200, false);
+                let banded = shadow_alpha_bytes([0., 0.], centre, size, rect, sigma, radii, scale, va, 200, true);
+                assert!(per_pixel.iter().any(|a| *a > 0) && per_pixel.iter().any(|a| *a != per_pixel[0]));
+                assert!(per_pixel == banded, "{rect:?} {radii:?} {sigma} {scale} {centre:?}");
+            }
+        }
+    }
+    /// stroke_strip_pixels against the whole field shaded where there is coverage, then premultiplied (the path it
+    /// replaces): ring and hard corners, Inner, Center and Outer, a fading gradient
+    #[test]
+    fn a_gradient_stroke_from_its_four_rows_is_the_whole_fields() {
+        let g = json!({"color":[[0,1,0,0],[0.4,0.3,0.9,0.2],[1,0,0,1]],"transparency":[[0,0],[1,0.5]]});
+        for (radii, thickness, position) in [([12.; 4], 3., "Outer"), ([0.; 4], 2.5, "Inner"), ([20., 0., 6., 30.], 4., "Center")] {
+            let (x, y, w, h) = (10., 22., 260u32, 90u32);
+            let rect = Rect::new(x + 6.3, y + 6.6, 247.2, 77.5);
+            let (coverage, ring) = super::super::coverage::border_stroke_alpha_modes(
+                rect, radii, 38., thickness, position, "Round", [x as i32, y as i32], [w, h], invert(IDENTITY), false, 1.5,
+            );
+            assert!(coverage.iter().any(|c| *c > 0.) && coverage.iter().any(|c| *c <= 0.));
+            let mesh = super::super::gradients::gradient_mesh(&g, [rect.x, rect.y, rect.w, rect.h], [240., 220., 255.], 200., [0.; 4]);
+            let bounds = [x, y, x + w as f64, y + h as f64];
+            let strip = mesh.repeated_rows(bounds).expect("a horizontal gradient repeats its rows");
+            let field = mesh.field_where(bounds, |k| coverage[k] > 0.);
+            let mut whole = vec![0; coverage.len() * 4];
+            for (k, p) in whole.chunks_exact_mut(4).enumerate() {
+                if coverage[k] <= 0. {
+                    continue;
+                }
+                p[3] = super::super::coverage::stroke_alpha_byte(coverage[k] as f64, field[k * 4 + 3] as f64, ring[k] != 0);
+                for c in 0..3 {
+                    p[c] = gpu8(field[k * 4 + c] as f64 / 255.);
+                }
+            }
+            premultiply(&mut whole);
+            assert!(stroke_strip_pixels(&coverage, &ring, &strip, w as usize) == whole, "{radii:?} {thickness} {position}");
+        }
+    }
+    /// gradient_fill_bands against the whole field and coverage (the shading it replaces), byte for byte: sizes,
+    /// crops, mixed and pill radii, origins of both parities, unsnapped sizes, opaque and fading gradients
+    #[test]
+    fn a_horizontal_gradient_fill_from_its_bands_is_the_whole_fields() {
+        let gradients = [
+            json!({"color":[[0,1,0,0],[0.37,0.2,0.9,0.1],[1,0,0,1]],"transparency":[[0,0],[1,0.6]]}),
+            json!({"color":[[0,0.1,0.2,0.3],[1,0.9,0.8,0.7]],"offset":[0.2,0]}),
+            json!({"color":[[0,0.1,0.2,0.3],[1,0.9,0.8,0.7]],"rotation":180}),
+            json!({"color":[[0,1,1,1],[0.5,0,0,0],[1,1,1,1]],"transparency":[[0,0.3],[0.5,0],[1,1]],"tile":"Mirror","scale":0.5}),
+        ];
+        // (rect origin, rect size, unsnapped size, radii, crop origin and size within the rect)
+        type Case = ([i32; 2], [u32; 2], [f64; 2], [f64; 4], [i32; 2], [u32; 2]);
+        let cases: [Case; 8] = [
+            ([10, 20], [160, 47], [160.4, 46.7], [8.; 4], [0, 0], [160, 47]),
+            ([11, 21], [160, 47], [159.6, 47.2], [12., 0., 5., 30.], [0, 0], [160, 47]),
+            ([3, 8], [40, 20], [40., 20.], [10.; 4], [0, 0], [40, 20]),
+            ([4, 7], [120, 90], [120.3, 90.1], [6.5; 4], [7, 13], [60, 40]),
+            ([5, 6], [120, 90], [120., 90.], [6.; 4], [0, 50], [120, 40]),
+            ([0, 1], [33, 9], [33.2, 9.4], [2.; 4], [0, 0], [33, 9]),
+            ([9, 2], [64, 64], [64., 64.], [0.; 4], [0, 3], [64, 30]),
+            ([2, 3], [200, 31], [200.8, 30.6], [15.4, 15.4, 0., 0.], [17, 0], [150, 31]),
+        ];
+        let mut taken = 0;
+        for g in &gradients {
+            for (origin, size, unsnapped, radii, at, extent) in cases {
+                let raw = [origin[0] as f64 - 0.2, origin[1] as f64 + 0.1, unsnapped[0], unsnapped[1]];
+                let mesh = super::super::gradients::gradient_mesh(g, raw, [255., 200., 100.], 230., [0.; 4]);
+                let bounds = [
+                    (origin[0] + at[0]) as f64,
+                    (origin[1] + at[1]) as f64,
+                    (origin[0] + at[0] + extent[0] as i32) as f64,
+                    (origin[1] + at[1] + extent[1] as i32) as f64,
+                ];
+                // (a turned gradient whose slope is not exactly horizontal is shaded per pixel: not this path)
+                let Some(strip) = mesh.repeated_rows(bounds) else {
+                    assert!(g.get("rotation").is_some(), "an unturned gradient repeats its rows");
+                    continue;
+                };
+                taken += 1;
+                let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
+                let banded = gradient_fill_bands(&strip, size, radii, limit, origin, at, extent);
+                let field = mesh.field(bounds);
+                let coverage = if radii.iter().any(|v| *v > 0.) {
+                    super::super::coverage::corner_coverage_region_limited(
+                        size[0], size[1], radii, limit, origin[0], origin[1], at[0], at[1], extent[0], extent[1],
+                    )
+                } else {
+                    vec![1.; (extent[0] * extent[1]) as usize]
+                };
+                let whole: Vec<u8> = (0..coverage.len())
+                    .flat_map(|k| {
+                        let f = &field[k * 4..k * 4 + 4];
+                        [
+                            gpu8(f[0] as f64 / 255.),
+                            gpu8(f[1] as f64 / 255.),
+                            gpu8(f[2] as f64 / 255.),
+                            gpu8(f[3] as f64 / 255. * coverage[k]),
+                        ]
+                    })
+                    .collect();
+                assert!(whole.chunks_exact(4).any(|p| p != &whole[..4]), "the case shades something");
+                assert_eq!(banded, whole, "{g} {origin:?} {size:?} {radii:?} {at:?} {extent:?}");
+            }
+        }
+        assert!(taken >= 16, "{taken} cases took the banded path");
+    }
     #[test]
     fn square_gradient_does_not_apply_a_corner_mask() {
         let mut scene = SceneStore::default();
@@ -1310,6 +1432,17 @@ impl DrawPreparer {
                 });
                 (placed.0, placed.1, placed.2, placed.3, id)
             }
+        }
+    }
+    /// An image's layer as images::plan_image planned it: a hit (or a turned image's layer) uploaded now, a
+    /// snapped image's miss queued with the frame's other layers and shaded beside them
+    pub(crate) fn planned_image_layer(&mut self, planned: super::images::PlannedLayer) -> (i32, i32, u32, u32, TextureId) {
+        match planned {
+            super::images::PlannedLayer::Ready(layer) => {
+                let id = self.upload(layer.width, layer.height, layer.rgba.to_vec(), TextureFormat::Rgba8);
+                (layer.x, layer.y, layer.width, layer.height, id)
+            }
+            pending => self.upload_image_layer(pending, TextureClass::ImageLayer),
         }
     }
     /// A layer kept in the image cache under `key` (content determined by the key): a hit reuses
@@ -2261,7 +2394,7 @@ impl DrawPreparer {
                         ],
                         snapped: physical.snapped,
                     };
-                    if let Some(layer) = super::images::prepare_image(
+                    if let Some(planned) = super::images::plan_image(
                         node,
                         asset,
                         ir,
@@ -2269,13 +2402,9 @@ impl DrawPreparer {
                         node_transform(node, ctx.origin, self.scale),
                         self.scale,
                         &mut self.image_cache,
+                        super::images::image_pool_enabled(),
                     ) {
-                        let id = self.upload(
-                            layer.width,
-                            layer.height,
-                            layer.rgba.to_vec(),
-                            TextureFormat::Rgba8,
-                        );
+                        let (layer_x, layer_y, layer_w, layer_h, id) = self.planned_image_layer(planned);
                         let (tx, ty) = if physical.snapped {
                             (-ctx.origin[0], -ctx.origin[1])
                         } else {
@@ -2284,10 +2413,10 @@ impl DrawPreparer {
                         self.image_layer(
                             ctx,
                             Rect::new(
-                                layer.x as f64 + tx,
-                                layer.y as f64 + ty,
-                                layer.width as f64,
-                                layer.height as f64,
+                                layer_x as f64 + tx,
+                                layer_y as f64 + ty,
+                                layer_w as f64,
+                                layer_h as f64,
                             ),
                             id,
                             clip_rect(node, ctx.origin, self.scale),
@@ -3136,6 +3265,25 @@ impl DrawPreparer {
                     }
                     return bytes;
                 }
+                // A horizontal gradient: its four repeated rows, coverage only in the corner bands
+                if fill_bands_enabled()
+                    && let Some(strip) = mesh.as_ref().and_then(|mesh| mesh.repeated_rows(crop.bounds()))
+                {
+                    let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
+                    let mut bytes = gradient_fill_bands(
+                        &strip,
+                        [r.w as u32, r.h as u32],
+                        radii,
+                        limit,
+                        origin,
+                        [(crop.x - r.x) as i32, (crop.y - r.y) as i32],
+                        [w, h],
+                    );
+                    if !straight {
+                        premultiply(&mut bytes);
+                    }
+                    return bytes;
+                }
                 let field = mesh.as_ref().map(|mesh| mesh.field(crop.bounds()));
                 let coverage = if radii.iter().any(|v| *v > 0.) {
                     // Corner radii clamp to half the unsnapped short side (coverage::corner_coverage_region_limited)
@@ -3530,31 +3678,7 @@ impl DrawPreparer {
             // The alpha depends on the geometry alone, the colour is copied in: a recoloured shadow (a tween)
             // is tinted from its kept alpha, and its straight and premultiplied layers share one
             let alpha = move || {
-                let (x, y) = (lx0, ly0);
-                let corners = (sigma > 0.).then(|| super::coverage::shadow_mesh(w, h, sigma, radii, scale));
-                let fields = radii.map(|radius| super::coverage::ShadowField::polygonal(w, h, radius, scale));
-                let mut alpha = vec![0; width as usize * height as usize];
-                for py in 0..height {
-                    for px in 0..width {
-                        let lx = x + px as f64 + 0.5 - cx;
-                        let ly = y + py as f64 + 0.5 - cy;
-                        // Quadrants split at the first pixel centre with a non-negative offset (0 is right / bottom)
-                        let quadrant = if ly < 0. {
-                            if lx < 0. { 0 } else { 1 }
-                        } else if lx < 0. {
-                            3
-                        } else {
-                            2
-                        };
-                        let a = match &corners {
-                            Some(corners) => super::coverage::shadow_alpha8(corners[quadrant].d(lx.abs(), ly.abs()), va),
-                            None if fields[quadrant].at(lx, ly) > 0. => hard,
-                            None => 0,
-                        };
-                        alpha[(py * width + px) as usize] = a;
-                    }
-                }
-                alpha
+                shadow_alpha_bytes([lx0, ly0], [cx, cy], [width, height], [w, h], sigma, radii, scale, va, hard, shadow_bands_enabled())
             };
             let kept = match self.shadow_alpha.get_mut(&geometry) {
                 Some((cached, used)) => {
@@ -3573,6 +3697,17 @@ impl DrawPreparer {
                 let kept = kept.clone();
                 move || {
                     let alpha = kept.get_or_init(|| std::sync::Arc::new(alpha()));
+                    if shadow_bands_enabled() {
+                        // Each alpha byte's pixel (the colour, premultiplied unless straight), looked up
+                        let mut table = [[0u8; 4]; 256];
+                        for (a, pixel) in table.iter_mut().enumerate() {
+                            *pixel = [rgb[0], rgb[1], rgb[2], a as u8];
+                            if !straight {
+                                premultiply(pixel);
+                            }
+                        }
+                        return alpha.iter().flat_map(|a| table[*a as usize]).collect();
+                    }
                     let mut bytes = vec![0; alpha.len() * 4];
                     for (pixel, a) in bytes.chunks_exact_mut(4).zip(alpha.iter()) {
                         pixel[..3].copy_from_slice(&rgb);
@@ -4255,6 +4390,13 @@ impl DrawPreparer {
                     }
                 };
                 let StrokeCoverage { coverage, ring } = &*computed;
+                // A horizontal gradient: its four repeated rows (GradientMesh::repeated_rows) shade the covered pixels
+                if !scaled
+                    && stroke_bands_enabled()
+                    && let Some(strip) = mesh.repeated_rows([x, y, x + w as f64, y + h as f64])
+                {
+                    return stroke_strip_pixels(coverage, ring, &strip, w as usize);
+                }
                 let field = if scaled {
                     // (dithered by the texel, the pixel of the texture it is drawn into)
                     let to_node = invert(m);
@@ -4482,7 +4624,7 @@ impl DrawPreparer {
                     raw: [p.raw.x, p.raw.y, p.raw.w, p.raw.h],
                     snapped: p.snapped,
                 };
-                if let Some(layer) = super::images::prepare_image(
+                if let Some(planned) = super::images::plan_image(
                     &part,
                     source,
                     ir,
@@ -4490,13 +4632,9 @@ impl DrawPreparer {
                     node_transform(&part, ctx.origin, self.scale),
                     self.scale,
                     &mut self.image_cache,
+                    super::images::image_pool_enabled(),
                 ) {
-                    let id = self.upload(
-                        layer.width,
-                        layer.height,
-                        layer.rgba.to_vec(),
-                        TextureFormat::Rgba8,
-                    );
+                    let (layer_x, layer_y, layer_w, layer_h, id) = self.planned_image_layer(planned);
                     let (tx, ty) = if p.snapped {
                         (-ctx.origin[0], -ctx.origin[1])
                     } else {
@@ -4505,10 +4643,10 @@ impl DrawPreparer {
                     self.image_layer(
                         ctx,
                         Rect::new(
-                            layer.x as f64 + tx,
-                            layer.y as f64 + ty,
-                            layer.width as f64,
-                            layer.height as f64,
+                            layer_x as f64 + tx,
+                            layer_y as f64 + ty,
+                            layer_w as f64,
+                            layer_h as f64,
                         ),
                         id,
                         clip_rect(&part, ctx.origin, self.scale),
@@ -4597,26 +4735,8 @@ fn solid_fill_pixels(
     if !radii.iter().any(|v| *v > 0.) || w == 0 || h == 0 {
         return bytes;
     }
-    let [rw, rh] = size.map(|v| v as i32);
-    let band = radii.iter().fold(0f64, |m, r| m.max(*r)).ceil().min(1e6) as i32 + 3;
-    // Rect rows [0, band) and [rh - band, rh), and the columns [0, band), [rw - band, rw) of the rows between
-    let top = band.min(rh);
-    let bottom = (rh - band).max(top);
-    let left = band.min(rw);
-    let right = (rw - band).max(left);
-    let regions = [
-        (0, 0, rw, top),
-        (0, bottom, rw, rh),
-        (0, top, left, bottom),
-        (right, top, rw, bottom),
-    ];
     let [x0, y0] = at;
-    let (x1, y1) = (x0 + w as i32, y0 + h as i32);
-    for (l, t, r, b) in regions {
-        let (l, t, r, b) = (l.max(x0), t.max(y0), r.min(x1), b.min(y1));
-        if l >= r || t >= b {
-            continue;
-        }
+    for [l, t, r, b] in corner_band_regions(size, radii, at, extent) {
         let coverage = super::coverage::corner_coverage_region_limited(
             size[0],
             size[1],
@@ -4637,6 +4757,195 @@ fn solid_fill_pixels(
                 let k = (y * w as usize + x) * 4;
                 bytes[k..k + 4].copy_from_slice(&pixel(*value));
             }
+        }
+    }
+    bytes
+}
+
+/// The parts of a `size` rect's crop (`extent` pixels from `at`, in the rect's pixels) where a rounded fill's coverage
+/// may be below 1, as [left, top, right, bottom] in the rect's pixels: the rows within `band` of its top and bottom and
+/// the columns within `band` of its sides between them, `band` the largest radius rounded up plus 3. Elsewhere
+/// corner_coverage_region_limited is 1 (no corner reaches; a straight edge's pixel is fully covered).
+fn corner_band_regions(size: [u32; 2], radii: [f64; 4], at: [i32; 2], extent: [u32; 2]) -> Vec<[i32; 4]> {
+    let [rw, rh] = size.map(|v| v as i32);
+    let band = radii.iter().fold(0f64, |m, r| m.max(*r)).ceil().min(1e6) as i32 + 3;
+    // Rect rows [0, band) and [rh - band, rh), and the columns [0, band), [rw - band, rw) of the rows between
+    let top = band.min(rh);
+    let bottom = (rh - band).max(top);
+    let left = band.min(rw);
+    let right = (rw - band).max(left);
+    let regions = [
+        (0, 0, rw, top),
+        (0, bottom, rw, rh),
+        (0, top, left, bottom),
+        (right, top, rw, bottom),
+    ];
+    let [x0, y0] = at;
+    let (x1, y1) = (x0 + extent[0] as i32, y0 + extent[1] as i32);
+    regions
+        .into_iter()
+        .map(|(l, t, r, b)| [l.max(x0), t.max(y0), r.min(x1), b.min(y1)])
+        .filter(|[l, t, r, b]| l < r && t < b)
+        .collect()
+}
+
+/// A UIShadow layer's alpha bytes (`size` pixels from the layer's corner `origin`; `centre` the shadow's centre, `half`
+/// its rect's size, the mesh's inputs as shadow_mesh takes them; `hard` a sharp shadow's byte). `banded`: a blurred
+/// shadow's byte beside a straight side is read once per quadrant and column or row (ShadowCorner::side), the same bytes.
+#[allow(clippy::too_many_arguments)]
+fn shadow_alpha_bytes(
+    origin: [f64; 2],
+    centre: [f64; 2],
+    size: [u32; 2],
+    rect: [f64; 2],
+    sigma: f64,
+    radii: [f64; 4],
+    scale: f64,
+    va: u32,
+    hard: u8,
+    banded: bool,
+) -> Vec<u8> {
+    let [x, y] = origin;
+    let [cx, cy] = centre;
+    let [width, height] = size;
+    let [w, h] = rect;
+    let corners = (sigma > 0.).then(|| super::coverage::shadow_mesh(w, h, sigma, radii, scale));
+    let fields = radii.map(|radius| super::coverage::ShadowField::polygonal(w, h, radius, scale));
+    let mut alpha = vec![0; width as usize * height as usize];
+    // A blurred shadow's byte beside a straight side depends on one coordinate (ShadowCorner::side):
+    // read once per quadrant and column (u) or row (v)
+    let banded = banded && corners.is_some();
+    let mut columns: [Vec<Option<u8>>; 4] = std::array::from_fn(|_| if banded { vec![None; width as usize] } else { Vec::new() });
+    for py in 0..height {
+        let mut row: [Option<u8>; 4] = [None; 4];
+        for px in 0..width {
+            let lx = x + px as f64 + 0.5 - cx;
+            let ly = y + py as f64 + 0.5 - cy;
+            // Quadrants split at the first pixel centre with a non-negative offset (0 is right / bottom)
+            let quadrant = if ly < 0. {
+                if lx < 0. { 0 } else { 1 }
+            } else if lx < 0. {
+                3
+            } else {
+                2
+            };
+            let a = match &corners {
+                Some(corners) if banded => {
+                    let corner = &corners[quadrant];
+                    let (u, v) = (lx.abs(), ly.abs());
+                    match corner.side(u, v) {
+                        super::coverage::ShadowSide::U => *columns[quadrant][px as usize]
+                            .get_or_insert_with(|| super::coverage::shadow_alpha8(corner.d_u(u), va)),
+                        super::coverage::ShadowSide::V => {
+                            *row[quadrant].get_or_insert_with(|| super::coverage::shadow_alpha8(corner.d_v(v), va))
+                        }
+                        super::coverage::ShadowSide::Corner => super::coverage::shadow_alpha8(corner.d_corner(u, v), va),
+                    }
+                }
+                Some(corners) => super::coverage::shadow_alpha8(corners[quadrant].d(lx.abs(), ly.abs()), va),
+                None if fields[quadrant].at(lx, ly) > 0. => hard,
+                None => 0,
+            };
+            alpha[(py * width + px) as usize] = a;
+        }
+    }
+    alpha
+}
+
+fn shadow_bands_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_SHADOW_BANDS").as_deref() != Ok("0"))
+}
+
+fn fill_bands_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_FILL_BANDS").as_deref() != Ok("0"))
+}
+
+/// A fill of a horizontal gradient (straight bytes): the pixels the whole field and coverage shade to, made from the
+/// field's four repeated rows (`strip`, GradientMesh::repeated_rows: field row j is strip row j % 4) with the
+/// coverage computed only where it may be below 1 (corner_band_regions). `size`, `radii`, `limit`, `origin`, `at` and
+/// `extent` as corner_coverage_region_limited takes them.
+fn gradient_fill_bands(
+    strip: &[f32],
+    size: [u32; 2],
+    radii: [f64; 4],
+    limit: f64,
+    origin: [i32; 2],
+    at: [i32; 2],
+    extent: [u32; 2],
+) -> Vec<u8> {
+    let [w, h] = extent.map(|v| v as usize);
+    let shade = |field: &[f32], coverage: f64, pixel: &mut [u8]| {
+        pixel[3] = gpu8(field[3] as f64 / 255. * coverage);
+        for c in 0..3 {
+            pixel[c] = gpu8(field[c] as f64 / 255.);
+        }
+    };
+    let rows: Vec<Vec<u8>> = (0..4)
+        .map(|p| {
+            let mut row = vec![0; w * 4];
+            for (i, pixel) in row.chunks_exact_mut(4).enumerate() {
+                let k = (p * w + i) * 4;
+                shade(&strip[k..k + 4], 1., pixel);
+            }
+            row
+        })
+        .collect();
+    let mut bytes = vec![0; w * h * 4];
+    for (j, out) in bytes.chunks_exact_mut(w * 4).enumerate() {
+        out.copy_from_slice(&rows[j % 4]);
+    }
+    if !radii.iter().any(|v| *v > 0.) {
+        return bytes;
+    }
+    let [x0, y0] = at;
+    for [l, t, r, b] in corner_band_regions(size, radii, at, extent) {
+        let coverage = super::coverage::corner_coverage_region_limited(
+            size[0],
+            size[1],
+            radii,
+            limit,
+            origin[0],
+            origin[1],
+            l,
+            t,
+            (r - l) as u32,
+            (b - t) as u32,
+        );
+        let pw = (r - l) as usize;
+        for (row, line) in coverage.chunks_exact(pw).enumerate() {
+            let y = (t - y0) as usize + row;
+            for (column, value) in line.iter().enumerate() {
+                let x = (l - x0) as usize + column;
+                let k = (y % 4 * w + x) * 4;
+                let at = (y * w + x) * 4;
+                shade(&strip[k..k + 4], *value, &mut bytes[at..at + 4]);
+            }
+        }
+    }
+    bytes
+}
+
+fn stroke_bands_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_STROKE_BANDS").as_deref() != Ok("0"))
+}
+
+/// A gradient stroke's premultiplied pixels from its coverage and ring mask and its horizontal gradient's four
+/// repeated rows (`strip`, `w` pixels a row: field row j is strip row j % 4): what the whole field shades them to
+/// (coverage::stroke_alpha_byte, then premultiply), a pixel without coverage left transparent black
+fn stroke_strip_pixels(coverage: &[f32], ring: &[u8], strip: &[f32], w: usize) -> Vec<u8> {
+    let mut bytes = vec![0; coverage.len() * 4];
+    for (k, p) in bytes.chunks_exact_mut(4).enumerate() {
+        if coverage[k] <= 0. {
+            continue;
+        }
+        let at = (k / w % 4 * w + k % w) * 4;
+        let field = &strip[at..at + 4];
+        p[3] = super::coverage::stroke_alpha_byte(coverage[k] as f64, field[3] as f64, ring[k] != 0);
+        for c in 0..3 {
+            p[c] = mul_div255(gpu8(field[c] as f64 / 255.), p[3]);
         }
     }
     bytes

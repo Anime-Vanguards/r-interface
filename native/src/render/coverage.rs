@@ -715,6 +715,13 @@ pub fn shadow_cut_alpha8(d: f64, va: u32, keep: f64) -> u8 {
     ((255 * t12 + 2048) >> 12) as u8
 }
 
+/// Where a point of a shadow corner lies (ShadowCorner::side)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShadowSide {
+    U,
+    V,
+    Corner,
+}
 /// One corner quadrant of Studio's shadow mesh in outward coordinates; `d` is the profile coordinate D, linear
 /// over the mesh's triangles.
 #[derive(Clone, Debug)]
@@ -745,20 +752,44 @@ impl ShadowCorner {
         }
         Self { ou: hx + k, ov: hy + k, ihx, ihy, di, ri, outer, inner }
     }
+    /// The spoke j's side test at (u, v): below 0 past it towards the u axis
+    fn spoke(&self, j: usize, u: f64, v: f64) -> f64 {
+        let (ox, oy) = self.outer[j];
+        let (ix, iy) = self.inner[j];
+        (ox - ix) * (v - iy) - (oy - iy) * (u - ix)
+    }
+    /// Which part of the mesh holds (u, v): past the first spoke `d` is d_u(u) alone, past the last d_v(v) alone
+    pub fn side(&self, u: f64, v: f64) -> ShadowSide {
+        if self.spoke(0, u, v) < 0.0 {
+            ShadowSide::U
+        } else if self.spoke(self.outer.len() - 1, u, v) > 0.0 {
+            ShadowSide::V
+        } else {
+            ShadowSide::Corner
+        }
+    }
+    /// `d` beside the straight side along v (ShadowSide::U)
+    pub fn d_u(&self, u: f64) -> f64 {
+        let di = self.di;
+        if u <= self.ihx { di } else { -3.0 + (di + 3.0) * (self.ou - u) / (self.ou - self.ihx) }
+    }
+    /// `d` beside the straight side along u (ShadowSide::V)
+    pub fn d_v(&self, v: f64) -> f64 {
+        let di = self.di;
+        if v <= self.ihy { di } else { -3.0 + (di + 3.0) * (self.ov - v) / (self.ov - self.ihy) }
+    }
     pub fn d(&self, u: f64, v: f64) -> f64 {
+        match self.side(u, v) {
+            ShadowSide::U => self.d_u(u),
+            ShadowSide::V => self.d_v(v),
+            ShadowSide::Corner => self.d_corner(u, v),
+        }
+    }
+    /// `d` between the first and last spokes (ShadowSide::Corner)
+    pub fn d_corner(&self, u: f64, v: f64) -> f64 {
         let di = self.di;
         let n = self.outer.len() - 1;
-        let spoke = |j: usize| {
-            let (ox, oy) = self.outer[j];
-            let (ix, iy) = self.inner[j];
-            (ox - ix) * (v - iy) - (oy - iy) * (u - ix)
-        };
-        if spoke(0) < 0.0 {
-            return if u <= self.ihx { di } else { -3.0 + (di + 3.0) * (self.ou - u) / (self.ou - self.ihx) };
-        }
-        if spoke(n) > 0.0 {
-            return if v <= self.ihy { di } else { -3.0 + (di + 3.0) * (self.ov - v) / (self.ov - self.ihy) };
-        }
+        let spoke = |j: usize| self.spoke(j, u, v);
         let (mut lo, mut hi) = (0usize, n - 1);
         while lo < hi {
             let mid = (lo + hi + 1) >> 1;
