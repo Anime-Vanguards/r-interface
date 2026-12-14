@@ -1626,9 +1626,9 @@ fn moving_text_key(key: &str) -> bool {
 fn moving_line_key(key: &str) -> bool {
     matches!(key, "x" | "px" | "ux" | "top")
 }
-/// The node-level key: hash and first pen, for text whose quads only translate with its pens (unrotated,
-/// no gradient on the node or its strokes, no selection or caret, whole px pens; entries are only made
-/// when the quads also came out on whole px, away from snapping boundaries); None otherwise
+/// The node-level key: hash and anchor (the first pen's whole px), for text whose quads only translate with its pens
+/// (unrotated, no gradient on the node or its strokes, no selection or caret, pens on a 1/256 px grid; entries are
+/// only made when the quads also came out on whole px, away from snapping boundaries); None otherwise
 fn node_key(node: &Value, scale: f64) -> Option<(u64, [f64; 2])> {
     use std::hash::Hasher;
     let text = &node["text"];
@@ -1642,8 +1642,13 @@ fn node_key(node: &Value, scale: f64) -> Option<(u64, [f64; 2])> {
         return None;
     }
     let lines = arr(&text["lines"]);
-    let anchor = line_pen(lines.first()?, scale);
-    let whole = |v: f64| v.fract() == 0.0 && v.abs() < 1e9;
+    // A pen on a 1/256 px grid (quarter px pens) is keyed by its place relative to the first pen's whole px: two texts
+    // whose pens differ by whole px lay out the same quads moved by those px (every sum exact on that grid).
+    // R_INTERFACE_TEXT_PEN_PHASE=0: whole px pens only.
+    let phased = pen_phase_enabled();
+    let first = line_pen(lines.first()?, scale);
+    let anchor = if phased { first.map(f64::floor) } else { first };
+    let whole = |v: f64| if phased { (v * 256.0).fract() == 0.0 && v.abs() < 1e9 } else { v.fract() == 0.0 && v.abs() < 1e9 };
     let mut hasher = rustc_hash::FxHasher::default();
     hasher.write_u64(scale.to_bits());
     hash_value(&node["strokes"], &mut hasher);
@@ -1669,6 +1674,10 @@ fn node_key(node: &Value, scale: f64) -> Option<(u64, [f64; 2])> {
         }
     }
     Some((hasher.finish(), anchor))
+}
+fn pen_phase_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_TEXT_PEN_PHASE").as_deref() != Ok("0"))
 }
 /// Whether two objects are equal apart from their `moving` keys
 fn same_fixed(a: &Value, b: &Value, moving: fn(&str) -> bool) -> bool {
@@ -1709,10 +1718,15 @@ fn quads_key(quads: &[Quad]) -> (u64, Vec<u64>, [f64; 2], bool) {
         origin[0] = origin[0].min(cover[0]);
         origin[1] = origin[1].min(cover[1]);
     }
-    let whole = |v: f64| v.fract() == 0.0 && v.abs() < 1e9;
+    // Quads on a 1/256 px grid (quarter px pens) blend the same moved by whole px: composite_layer reads them relative to
+    // the layer's corner, every difference exact on that grid. They are keyed relative to their corner's whole px.
+    // R_INTERFACE_TEXT_PEN_PHASE=0: whole px quads only.
+    let phased = pen_phase_enabled();
+    let whole = |v: f64| if phased { (v * 256.0).fract() == 0.0 && v.abs() < 1e9 } else { v.fract() == 0.0 && v.abs() < 1e9 };
     let relative = quads.iter().all(|q| {
         q.shade.is_none() && whole(q.x) && whole(q.y) && q.bounds.iter().all(|v| whole(*v))
     }) && origin.iter().all(|v| whole(*v));
+    let origin = if phased { origin.map(f64::floor) } else { origin };
     let [ox, oy] = if relative { origin } else { [0.0; 2] };
     let mut key: Vec<u64> = Vec::with_capacity(quads.len() * 24);
     key.push(relative as u64);
@@ -3429,6 +3443,50 @@ mod tests {
             margin: f64::INFINITY,
         };
         assert_eq!(shading(&q, 5.0, 5.0, 255.0), [0.0, 255.0, 0.0, 255.0]);
+    }
+    /// A text whose pens lie between whole px (quarter px pens) is laid out once: moved by whole px it comes from the node
+    /// cache, its layer moved; at another fraction of a px it is laid out anew. Each equals a fresh layout.
+    #[test]
+    fn text_between_whole_pixels_reuses_its_layout_moved_by_whole_pixels() {
+        let assets = AssetStore::new(std::env::temp_dir().join("r-interface-text-pen-phase"), true);
+        let fonts = serde_json::json!([{"ascender": 900, "descender": -300, "unitsPerEm": 1000, "lineGap": 0, "weight": 400}]);
+        let ppem = 31.0 * 1000.0 / 1200.0;
+        let node_at = |x: f64| {
+            serde_json::json!({
+                "rect": [x, 20.0, 100.0, 60.0],
+                "strokes": [],
+                "text": {
+                    "color": [1.0, 1.0, 1.0],
+                    "transparency": 1.0,
+                    "runs": [{"mark": {"color": [0.2, 0.8, 0.4], "transparency": 0.3}}],
+                    "lines": [
+                        {"x": x, "px": x, "top": 20.0, "glyphs": [[0, 2, 0.0, ppem, 0.0]], "runs": [[0, 0, 40]]},
+                        {"x": x + 3.5, "px": x + 3.5, "top": 52.0, "glyphs": [[0, 2, 0.0, ppem, 0.0]], "runs": [[0, 0, 27]]}
+                    ]
+                }
+            })
+        };
+        let render = |cache: &mut TextLayerCache, node: &serde_json::Value| {
+            let layers = match cache.plan_with_multi_scale(node, &fonts, &assets, 1.0, true).unwrap() {
+                TextPlan::Layers(layers) => layers,
+                TextPlan::Composite { layout, pixels, store } => {
+                    let rgba: Arc<[u8]> = (pixels.job())().into();
+                    cache.store(store, &pixels, rgba.clone());
+                    vec![layer_quad(layout, rgba)]
+                }
+            };
+            layers.iter().map(|l| (l.x.to_bits(), l.y.to_bits(), l.width, l.height, l.rgba.to_vec())).collect::<Vec<_>>()
+        };
+        let mut cache = TextLayerCache::default();
+        let first = render(&mut cache, &node_at(10.25));
+        assert!(!first.is_empty() && first[0].4.iter().any(|v| *v != 0));
+        assert_eq!(first, render(&mut TextLayerCache::default(), &node_at(10.25)));
+        let moved = render(&mut cache, &node_at(37.25));
+        assert_eq!(cache.node_hits, 1, "moved by whole px: from the node cache");
+        assert_eq!(moved, render(&mut TextLayerCache::default(), &node_at(37.25)));
+        let other = render(&mut cache, &node_at(37.5));
+        assert_eq!(cache.node_hits, 1, "another fraction of a px is laid out anew");
+        assert_eq!(other, render(&mut TextLayerCache::default(), &node_at(37.5)));
     }
     #[test]
     fn text_layer_cache_keeps_node_entries_across_device_scales() {
