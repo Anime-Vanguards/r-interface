@@ -232,6 +232,7 @@ const PATH_OPTIONS: &[&str] = &[
     "--play-profile-pc-status",
     "--standby-app",
     "--exe",
+    "--against",
 ];
 
 /// Whether `value` can follow the path option `option`. Another flag cannot: it would be taken
