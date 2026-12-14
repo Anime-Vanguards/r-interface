@@ -566,7 +566,7 @@ impl Drop for Play {
         if self.remembers && self.draw_assets == DrawAssets::Window && read_ahead_enabled()
             && let Some(world) = &self.world
         {
-            let loads = world.kept.streamed_loads();
+            let loads = world.renderer.window_loads(&world.kept);
             if !loads.is_empty() {
                 let path = loads_list(&self.drawn_log);
                 let older = load_prefetch_list(&path).unwrap_or_default();
@@ -3644,7 +3644,7 @@ const READ_AHEAD_THREADS: usize = 6;
 /// What a read-ahead may add to the renderer's caches at most.
 const READ_AHEAD_MOST: u64 = 1 << 30;
 
-/// The images and meshes the place's last windows loaded ([`r_object::render::ClipKept::streamed_loads`]), beside its drawn log.
+/// The images, meshes and skins the place's last windows drew ([`r_object::render::Renderer::window_loads`]), beside its drawn log.
 fn loads_list(drawn_log: &Path) -> PathBuf {
     drawn_log.with_extension("loads")
 }
