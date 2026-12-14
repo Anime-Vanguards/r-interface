@@ -265,6 +265,13 @@ checkpoint and screenshot matched, 3 with the first frame that differs (`replay.
 it took is in its `checkpoints.jsonl`, so two replays compare in full. A replay is the evaluator for a fix: replay the same profile with build A and build B (`--exe`, `--time`), `profile compare` the
 two by stage, and the pixels stay identical unless the fix should change them.
 
+The replay keeps the output it printed (`output.jsonl` in `--out`) and compares it with the run's line by line, up to where
+it stopped: `replay.json`'s `output` names the lines the run printed and the replay did not (`missing`) and those only the
+replay printed (`extra`), with their place, time and side; a line that moved in time is no difference there. Where the
+replay first differs, `firstDifference` also carries the input the run gave that frame (`events`) and the first output line
+that differs from there on (`output`). An engine fix that stops a spurious event shows up there as the game's warning about
+it gone missing.
+
 Headless profile replay releases recording data after handing each sample to the
 live scene. The scene can discard past changes once later frames no longer need
 them. To compare with the original memory behavior, set `R_INTERFACE_REPLAY_HISTORY`

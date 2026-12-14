@@ -24,6 +24,7 @@
 //! `R_INTERFACE_PROFILE_GPU=0` (no GPU samples).
 
 pub mod pc;
+mod lines;
 mod replay;
 mod report;
 

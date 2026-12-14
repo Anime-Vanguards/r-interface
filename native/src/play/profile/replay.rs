@@ -14,7 +14,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use super::{Input, MANIFEST, Segment, VERSION, frame_line, full_checkpoint, read_lines};
+use super::{Input, MANIFEST, Segment, VERSION, frame_line, full_checkpoint, lines, read_lines};
 use crate::play::{DrawAssets, Options, Play, clock_tape, fetch_log, flag};
 
 const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--assets complete|window] [--exe <r-interface.exe>]
@@ -327,6 +327,18 @@ struct Check {
     /// Every checkpoint the replay took, as a profile keeps the run's (`checkpoints.jsonl` in the out folder): two replays
     /// compare in full, not only where each differs from the run
     taken: Vec<Value>,
+    /// Every output line the replay printed, with its place, as the profile keeps the run's (`output.jsonl` in the out folder)
+    output: Vec<Value>,
+}
+
+impl Check {
+    /// The output lines the frame just stepped printed
+    fn take_output(&mut self, play: &mut Play) {
+        for mut line in play.output() {
+            line["seg"] = json!(play.segment);
+            self.output.push(line);
+        }
+    }
 }
 
 /// Replays the profile `args` names; its summary (`replay.json` in the out folder).
@@ -398,7 +410,7 @@ fn replay(args: &Args) -> Result<Value> {
     }
     let checkpoints: HashMap<At, &Value> = profile.checkpoints.iter().filter_map(|checkpoint| Some((at_of(checkpoint)?, checkpoint))).collect();
     let shots: HashMap<At, &Value> = profile.shots.iter().filter_map(|shot| Some((at_of(shot)?, shot))).collect();
-    let mut check = Check { checkpoints: 0, shots: 0, same_shots: 0, first_difference: None, differing_checkpoints: Vec::new(), differing_shots: Vec::new(), unshot: Vec::new(), taken: Vec::new() };
+    let mut check = Check { checkpoints: 0, shots: 0, same_shots: 0, first_difference: None, differing_checkpoints: Vec::new(), differing_shots: Vec::new(), unshot: Vec::new(), taken: Vec::new(), output: Vec::new() };
     let mut written = Vec::new();
     let mut timed = args.time.then(|| std::fs::File::create(out.join("frames.jsonl"))).transpose()?.map(std::io::BufWriter::new);
     let span_start = profile.start();
@@ -424,6 +436,7 @@ fn replay(args: &Args) -> Result<Value> {
         eprintln!("r-interface profile replay: {what}");
         check.first_difference.get_or_insert(json!({"seg": 0, "frame": booted, "what": what}));
     }
+    check.take_output(&mut play);
     if booted > 0 {
         let at = (play.segment, play.frame());
         check_frame(&mut play, at, &checkpoints, &shots, &wanted, &profile.dir, &out, &mut check, &mut written)?;
@@ -453,6 +466,7 @@ fn replay(args: &Args) -> Result<Value> {
         let seg_before = play.segment;
         window_frame(&mut play, &input.frame, pipelined, feed).with_context(|| format!("place {} frame {}", input.seg, play.frame() + 1))?;
         queue.submitted(&play.gpu().queue);
+        check.take_output(&mut play);
         if let Some(what) = play.fetch_difference() {
             let difference = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "fetches": what});
             if check.first_difference.is_none() {
@@ -461,7 +475,11 @@ fn replay(args: &Args) -> Result<Value> {
             check.first_difference.get_or_insert(difference);
         }
         if let Some(what) = play.clock_difference() {
-            let difference = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "clocks": what});
+            let mut difference = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "clocks": what});
+            // (the input the run gave the frame: a frame whose clocks differ usually ran other code for it)
+            if !input.frame.events.is_empty() {
+                difference["events"] = json!(input.frame.events);
+            }
             if check.first_difference.is_none() {
                 eprintln!("r-interface profile replay: place {} frame {}: {what}", play.segment, play.frame());
             }
@@ -501,6 +519,17 @@ fn replay(args: &Args) -> Result<Value> {
     queue.wait(&play, true)?;
     let end = (play.segment, play.frame());
     let unreached = profile.checkpoints.iter().filter_map(at_of).filter(|at| *at > end).count();
+    // the output, line by line against the run's up to where the replay ended; the first line that differs from the first
+    // difference on is named beside it
+    let recorded_output = lines::within(&read_lines::<Value>(&profile.dir.join("output.jsonl")), (u64::from(end.0), play.time()));
+    let (missing, extra) = lines::differences(&recorded_output, &check.output);
+    if let Some(first) = check.first_difference.as_mut() {
+        let from = (first["seg"].as_u64().unwrap_or(0), first["time"].as_f64().unwrap_or(0.0));
+        if let Some(line) = lines::first_from(&missing, &extra, from) {
+            eprintln!("r-interface profile replay: output from there: {}", lines::describe(&line));
+            first["output"] = line;
+        }
+    }
     let summary = json!({
         "type": "profileReplayed",
         "assetMode": play.draw_assets.name(),
@@ -516,6 +545,13 @@ fn replay(args: &Args) -> Result<Value> {
         "firstDifference": check.first_difference,
         "differingCheckpoints": check.differing_checkpoints.iter().take(20).collect::<Vec<_>>(),
         "differingShots": check.differing_shots.iter().take(20).collect::<Vec<_>>(),
+        "output": {
+            "recorded": recorded_output.len(),
+            "replayed": check.output.len(),
+            "missing": missing.len(),
+            "extra": extra.len(),
+            "lines": missing.iter().map(|line| lines::named(line, "missing")).chain(extra.iter().map(|line| lines::named(line, "extra"))).take(40).collect::<Vec<_>>(),
+        },
         "frameFiles": written,
         "timed": args.time.then(|| out.join("frames.jsonl")),
         "warnings": warnings,
@@ -523,6 +559,8 @@ fn replay(args: &Args) -> Result<Value> {
     });
     let taken: String = check.taken.iter().map(|checkpoint| format!("{checkpoint}\n")).collect();
     std::fs::write(out.join("checkpoints.jsonl"), taken)?;
+    let printed: String = check.output.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(out.join("output.jsonl"), printed)?;
     std::fs::write(out.join("replay.json"), serde_json::to_string_pretty(&summary)?)?;
     println!("{}", verdict(&summary));
     Ok(summary)
