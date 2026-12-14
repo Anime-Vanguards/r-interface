@@ -1466,7 +1466,10 @@ pub struct TextLayerCache {
     clock: u64,
     serial: u64,
     pub hits: u64,
+    /// Node entries found (by node_key or by the exact key)
     pub node_hits: u64,
+    /// Of node_hits, found by the exact key
+    pub exact_hits: u64,
     pub misses: u64,
 }
 /// A composited layer's placement: device box (x, y, w, h) and pixel size
@@ -1498,7 +1501,9 @@ struct NodeEntry {
     scale_bits: u64,
     text: Value,
     strokes: Value,
-    /// The first line's pen (x, top) the entry was made at
+    /// An exact entry's other inputs (the node's gradient and rect); None for an entry keyed by node_key
+    exact: Option<Box<ExactInputs>>,
+    /// The first line's pen (x, top) the entry was made at ([0, 0] for exact entries: their layouts are absolute)
     anchor: [f64; 2],
     /// Layouts relative to the anchor
     layer: NodeLayer,
@@ -1510,6 +1515,12 @@ struct PendingNode {
     anchor: [f64; 2],
     text: Value,
     strokes: Value,
+    exact: Option<Box<ExactInputs>>,
+}
+/// What quads_memo reads of a node besides its text and strokes (an exact entry compares these too)
+struct ExactInputs {
+    gradient: Value,
+    rect: Value,
 }
 /// A layer's quads and the layout they composite over (as placed where they were built: composite()
 /// reads positions relative to the layout only)
@@ -1708,6 +1719,55 @@ fn same_text(a: &Value, a_anchor: [f64; 2], b: &Value, b_anchor: [f64; 2], scale
                 && same_fixed(x, y, moving_line_key)
         })
 }
+/// The exact node key: a hash of everything quads_memo reads of an unrotated node (its text, strokes, gradient and
+/// rect) with the device scale. The fonts and glyph atlases it also reads are the frame's, and node entries are
+/// dropped when they change (begin_frame). An entry under this key holds the node's layer as laid out, absolutely:
+/// a text that keeps all of these (a still label, a gradient text) is a lookup, wherever its pens or quads lie.
+fn exact_key(node: &Value, scale: f64) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = rustc_hash::FxHasher::default();
+    hasher.write_u64(0x6578_6163_745f_6b65);
+    hasher.write_u64(scale.to_bits());
+    for key in ["text", "strokes", "gradient", "rect"] {
+        hash_value(&node[key], &mut hasher);
+    }
+    hasher.finish()
+}
+/// Whether two values are equal with numbers compared by their bits (as exact_key hashes them: -0 and 0 differ)
+fn same_bits(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x == y && x.as_f64().map(f64::to_bits) == y.as_f64().map(f64::to_bits),
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same_bits(x, y)),
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|((kx, vx), (ky, vy))| kx == ky && same_bits(vx, vy))
+        }
+        _ => a == b,
+    }
+}
+fn exact_memo_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_TEXT_EXACT_MEMO").as_deref() != Ok("0"))
+}
+/// The plan a node entry gives at `anchor` (a hit)
+fn entry_plan(entry: &NodeEntry, hash: u64, anchor: [f64; 2]) -> TextPlan {
+    match &entry.layer {
+        NodeLayer::Empty => TextPlan::Layers(Vec::new()),
+        NodeLayer::Pixels(layout, rgba) => TextPlan::Layers(vec![layer_quad(moved(*layout, anchor), rgba.clone())]),
+        NodeLayer::Quads(layout, pixels) => {
+            let layout = moved(*layout, anchor);
+            TextPlan::Composite {
+                layout,
+                pixels: pixels.clone(),
+                store: TextStore {
+                    layer: None,
+                    node: None,
+                    existing: Some((hash, entry.serial)),
+                    layout,
+                },
+            }
+        }
+    }
+}
 /// The quads' description for the layer key, relative to their least cover corner when they blend the
 /// same anywhere; with that corner and whether the key is relative
 fn quads_key(quads: &[Quad]) -> (u64, Vec<u64>, [f64; 2], bool) {
@@ -1888,6 +1948,7 @@ impl TextLayerCache {
             scale_bits: pending.scale_bits,
             text: pending.text,
             strokes: pending.strokes,
+            exact: pending.exact,
             anchor: pending.anchor,
             layer: relative(layer, pending.anchor),
             used,
@@ -1905,8 +1966,9 @@ impl TextLayerCache {
         assets: &AssetStore,
         scale: f64,
     ) -> Result<TextPlan, TextError> {
-        self.plan_with_multi_scale(node, fonts, assets, scale, multi_scale_nodes())
+        self.plan_with(node, fonts, assets, scale, multi_scale_nodes(), exact_memo_enabled())
     }
+    #[cfg(test)]
     fn plan_with_multi_scale(
         &mut self,
         node: &Value,
@@ -1914,6 +1976,18 @@ impl TextLayerCache {
         assets: &AssetStore,
         scale: f64,
         keep_scales: bool,
+    ) -> Result<TextPlan, TextError> {
+        self.plan_with(node, fonts, assets, scale, keep_scales, true)
+    }
+    /// plan(); `keep_scales`: node entries kept across device scales, `exact`: the exact node memo (exact_key)
+    fn plan_with(
+        &mut self,
+        node: &Value,
+        fonts: &Value,
+        assets: &AssetStore,
+        scale: f64,
+        keep_scales: bool,
+        exact: bool,
     ) -> Result<TextPlan, TextError> {
         if !scale.is_finite() || scale <= 0.0 {
             return Err(TextError("invalid text device scale".into()));
@@ -1937,45 +2011,57 @@ impl TextLayerCache {
             let strokes = &node["strokes"];
             if let Some(entry) = self.nodes.get_mut(&hash).and_then(|list| {
                 list.iter_mut().find(|e| {
-                    e.scale_bits == scale_bits
+                    e.exact.is_none()
+                        && e.scale_bits == scale_bits
                         && e.strokes == *strokes
                         && same_text(&e.text, e.anchor, text, anchor, scale)
                 })
             }) {
                 entry.used = clock;
                 self.node_hits += 1;
-                return Ok(match &entry.layer {
-                    NodeLayer::Empty => TextPlan::Layers(Vec::new()),
-                    NodeLayer::Pixels(layout, rgba) => {
-                        TextPlan::Layers(vec![layer_quad(moved(*layout, anchor), rgba.clone())])
-                    }
-                    NodeLayer::Quads(layout, pixels) => {
-                        let layout = moved(*layout, anchor);
-                        TextPlan::Composite {
-                            layout,
-                            pixels: pixels.clone(),
-                            store: TextStore {
-                                layer: None,
-                                node: None,
-                                existing: Some((hash, entry.serial)),
-                                layout,
-                            },
-                        }
-                    }
-                });
+                return Ok(entry_plan(entry, hash, anchor));
             }
+        }
+        // The exact memo (R_INTERFACE_TEXT_EXACT_MEMO=0: off): a node whose inputs all equal an entry's
+        let exact_hash = exact.then(|| exact_key(node, scale));
+        if let Some(hash) = exact_hash
+            && let Some(entry) = self.nodes.get_mut(&hash).and_then(|list| {
+                list.iter_mut().find(|e| {
+                    e.scale_bits == scale_bits
+                        && e.exact.as_ref().is_some_and(|x| {
+                            same_bits(&x.rect, &node["rect"]) && same_bits(&x.gradient, &node["gradient"])
+                        })
+                        && same_bits(&e.strokes, &node["strokes"])
+                        && same_bits(&e.text, &node["text"])
+                })
+            })
+        {
+            entry.used = clock;
+            self.node_hits += 1;
+            self.exact_hits += 1;
+            return Ok(entry_plan(entry, hash, [0.0; 2]));
         }
         let quads = quads_memo(node, fonts, assets, scale, Some(&mut self.glyphs))?;
         // Scaled quads' corners snap the same moved by whole px unless one sat on a snapping boundary
         let settled = quads.iter().all(|q| q.margin > 1e-6);
-        let node_entry = |relative: bool| {
-            node_key.filter(|_| relative && settled).map(|(hash, anchor)| PendingNode {
+        // A node entry keyed by node_key where its quads translate with its pens, else an exact one
+        let node_entry = |relative: bool| match node_key.filter(|_| relative && settled) {
+            Some((hash, anchor)) => Some(PendingNode {
                 hash,
                 scale_bits,
                 anchor,
                 text: node["text"].clone(),
                 strokes: node["strokes"].clone(),
-            })
+                exact: None,
+            }),
+            None => exact_hash.map(|hash| PendingNode {
+                hash,
+                scale_bits,
+                anchor: [0.0; 2],
+                text: node["text"].clone(),
+                strokes: node["strokes"].clone(),
+                exact: Some(Box::new(ExactInputs { gradient: node["gradient"].clone(), rect: node["rect"].clone() })),
+            }),
         };
         let empty_layout = TextLayout { x: 0.0, y: 0.0, w: 0.0, h: 0.0, width: 0, height: 0 };
         if quads.is_empty() {
@@ -3487,6 +3573,87 @@ mod tests {
         let other = render(&mut cache, &node_at(37.5));
         assert_eq!(cache.node_hits, 1, "another fraction of a px is laid out anew");
         assert_eq!(other, render(&mut TextLayerCache::default(), &node_at(37.5)));
+    }
+    /// A text node_key refuses (a gradient) or whose quads do not translate with its pens (off the 1/256 px grid) is
+    /// laid out once and then found by the exact key, equal to a fresh layout; a change to any input lays it out anew.
+    #[test]
+    fn unchanged_gradient_and_off_grid_texts_come_from_the_exact_memo() {
+        let assets = AssetStore::new(std::env::temp_dir().join("r-interface-text-exact-memo"), true);
+        let fonts = serde_json::json!([{"ascender": 900, "descender": -300, "unitsPerEm": 1000, "lineGap": 0, "weight": 400}]);
+        let ppem = 31.0 * 1000.0 / 1200.0;
+        let node_at = |x: f64, gradient: serde_json::Value| {
+            serde_json::json!({
+                "rect": [x, 20.0, 100.0, 60.0],
+                "strokes": [],
+                "gradient": gradient,
+                "text": {
+                    "color": [1.0, 1.0, 1.0],
+                    "transparency": 1.0,
+                    "runs": [{"mark": {"color": [0.2, 0.8, 0.4], "transparency": 0.3}}],
+                    "lines": [
+                        {"x": x, "px": x, "top": 20.0, "glyphs": [[0, 2, 0.0, ppem, 0.0]], "runs": [[0, 0, 40]]},
+                        {"x": x + 3.5, "px": x + 3.5, "top": 52.0, "glyphs": [[0, 2, 0.0, ppem, 0.0]], "runs": [[0, 0, 27]]}
+                    ]
+                }
+            })
+        };
+        let render = |cache: &mut TextLayerCache, node: &serde_json::Value, exact: bool| {
+            let layers = match cache.plan_with(node, &fonts, &assets, 1.5, true, exact).unwrap() {
+                TextPlan::Layers(layers) => layers,
+                TextPlan::Composite { layout, pixels, store } => {
+                    let rgba: Arc<[u8]> = (pixels.job())().into();
+                    cache.store(store, &pixels, rgba.clone());
+                    vec![layer_quad(layout, rgba)]
+                }
+            };
+            layers.iter().map(|l| (l.x.to_bits(), l.y.to_bits(), l.width, l.height, l.rgba.to_vec())).collect::<Vec<_>>()
+        };
+        let gradient = serde_json::json!({"color": [[0, 1, 0, 0], [1, 0, 0, 1]], "transparency": [[0, 0], [1, 0]], "rotation": 0, "offset": [0, 0]});
+        let cases = [node_at(10.0, gradient.clone()), node_at(10.3, serde_json::Value::Null)];
+        assert!(node_key(&cases[0], 1.5).is_none(), "node_key refuses a gradient");
+        assert!(node_key(&cases[1], 1.5).is_none(), "node_key refuses pens off the 1/256 px grid");
+        let mut cache = TextLayerCache::default();
+        for (i, node) in cases.iter().enumerate() {
+            let first = render(&mut cache, node, true);
+            assert!(!first.is_empty() && first[0].4.iter().any(|v| *v != 0));
+            let again = render(&mut cache, node, true);
+            assert_eq!((cache.node_hits, cache.exact_hits), (i as u64 + 1, i as u64 + 1), "case {i}: found by the exact key");
+            assert_eq!(again, first);
+            assert_eq!(again, render(&mut TextLayerCache::default(), node, false), "case {i}: equal to a fresh layout");
+        }
+        // Any input changed: laid out anew (and equal to a fresh layout)
+        let hits = cache.node_hits;
+        let mut changed = Vec::new();
+        let mut rect = cases[0].clone();
+        rect["rect"][1] = serde_json::json!(21.0);
+        changed.push(rect);
+        let mut shaded = cases[0].clone();
+        shaded["gradient"]["rotation"] = serde_json::json!(90);
+        changed.push(shaded);
+        let mut colored = cases[1].clone();
+        colored["text"]["runs"][0]["mark"]["color"][0] = serde_json::json!(0.3);
+        changed.push(colored);
+        let mut moved_line = cases[1].clone();
+        moved_line["text"]["lines"][1]["px"] = serde_json::json!(13.9);
+        changed.push(moved_line);
+        let mut stroked = cases[1].clone();
+        stroked["strokes"] = serde_json::json!([{"mode": "Border", "thickness": 1}]);
+        changed.push(stroked);
+        for node in &changed {
+            let out = render(&mut cache, node, true);
+            assert_eq!(cache.node_hits, hits, "a changed input misses");
+            assert_eq!(out, render(&mut TextLayerCache::default(), node, false));
+        }
+        assert!(changed.iter().all(|node| exact_key(node, 1.5) != exact_key(&cases[0], 1.5)));
+        // Another device scale misses; the switch off (`exact = false`) finds nothing
+        let _ = render(&mut cache, &cases[1], true);
+        assert_eq!(cache.node_hits, hits + 1);
+        let _ = cache.plan_with(&cases[1], &fonts, &assets, 2.0, true, true).unwrap();
+        assert_eq!(cache.node_hits, hits + 1, "another device scale misses");
+        let mut off = TextLayerCache::default();
+        let _ = render(&mut off, &cases[0], false);
+        let _ = render(&mut off, &cases[0], false);
+        assert_eq!(off.node_hits, 0);
     }
     #[test]
     fn text_layer_cache_keeps_node_entries_across_device_scales() {
