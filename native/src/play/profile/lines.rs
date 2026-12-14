@@ -122,8 +122,9 @@ mod tests {
         json!({"seg": 0, "time": time, "side": side, "kind": kind, "message": message})
     }
 
-    /// The case that named the change in 000923's replay (r-interface 3a4e342): the run printed one warning the replay does not,
-    /// and every line after it is the same, so the replay misses that line alone
+    /// The case that named the change in 000923's replay (r-interface 1871555 stopped a spurious LastInputTypeChanged on the
+    /// first mouse move): the run printed one warning the replay does not, and every line after it is the same, so the replay
+    /// misses that line alone
     #[test]
     fn a_line_the_replay_no_longer_prints_is_named_alone() {
         let warning = line(4.843, "client", "warn", "LastInputType Change listener called with current type.");

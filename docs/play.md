@@ -276,6 +276,23 @@ it gone missing.
 did), and `fields` every checkpoint field that differed, with its first frame and how many checkpoints: the GUI can stay the
 run's long after the heaps, the Luau work or the output count first differ. The verdict line says the same.
 
+After a change that knowingly makes the game do something else (an engine fix that stops a spurious event, say), the run
+can no longer be matched exactly. One replay on the changed build then becomes the reference, and later builds are checked
+exactly against it:
+
+```sh
+r-interface profile replay <profile> --out <ref>                     # on the changed build: the reference
+r-interface profile replay <profile> --against <ref> --out <dir>     # a later build, checked against it
+```
+
+Every replay keeps what a reference needs in its `--out`: `replay.json` with the profile's identity (`profileId`, from its
+`inputs.jsonl`) and the build that made it (`build`: r-interface's version, and its commit when `R_INTERFACE_BUILD_COMMIT`
+names it; r-engine's and r-object's commits), `checkpoints.jsonl`, `clocks.jsonl` (each frame whose clocks or fetches
+differed from the run's), `output.jsonl` and `shots/` (the frame drawn at each of the run's screenshots). `--against` checks
+the checkpoints, the screenshots, those frames (one the reference had that this replay doesn't is a difference too) and the
+output against the reference's, and names the reference and its build. It refuses a replay of another profile and one made
+before replays kept these.
+
 Headless profile replay releases recording data after handing each sample to the
 live scene. The scene can discard past changes once later frames no longer need
 them. To compare with the original memory behavior, set `R_INTERFACE_REPLAY_HISTORY`

@@ -25,6 +25,7 @@
 
 pub mod pc;
 mod lines;
+mod reference;
 mod replay;
 mod report;
 
