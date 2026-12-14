@@ -594,8 +594,14 @@ mod tests {
     /// replaces): ring and hard corners, Inner, Center and Outer, a fading gradient
     #[test]
     fn a_gradient_stroke_from_its_four_rows_is_the_whole_fields() {
-        let g = json!({"color":[[0,1,0,0],[0.4,0.3,0.9,0.2],[1,0,0,1]],"transparency":[[0,0],[1,0.5]]});
-        for (radii, thickness, position) in [([12.; 4], 3., "Outer"), ([0.; 4], 2.5, "Inner"), ([20., 0., 6., 30.], 4., "Center")] {
+        for (radii, thickness, position, rotation) in [
+            ([12.; 4], 3., "Outer", 0),
+            ([0.; 4], 2.5, "Inner", 0),
+            ([20., 0., 6., 30.], 4., "Center", 0),
+            ([12.; 4], 3., "Outer", 90),
+            ([20., 0., 6., 30.], 4., "Center", 270),
+        ] {
+            let g = json!({"color":[[0,1,0,0],[0.4,0.3,0.9,0.2],[1,0,0,1]],"transparency":[[0,0],[1,0.5]],"rotation":rotation});
             let (x, y, w, h) = (10., 22., 260u32, 90u32);
             let rect = Rect::new(x + 6.3, y + 6.6, 247.2, 77.5);
             let (coverage, ring) = super::super::coverage::border_stroke_alpha_modes(
@@ -604,7 +610,7 @@ mod tests {
             assert!(coverage.iter().any(|c| *c > 0.) && coverage.iter().any(|c| *c <= 0.));
             let mesh = super::super::gradients::gradient_mesh(&g, [rect.x, rect.y, rect.w, rect.h], [240., 220., 255.], 200., [0.; 4]);
             let bounds = [x, y, x + w as f64, y + h as f64];
-            let strip = mesh.repeated_rows(bounds).expect("a horizontal gradient repeats its rows");
+            let rows = mesh.field_by_rows(bounds).expect("a horizontal or vertical gradient repeats its parts");
             let field = mesh.field_where(bounds, |k| coverage[k] > 0.);
             let mut whole = vec![0; coverage.len() * 4];
             for (k, p) in whole.chunks_exact_mut(4).enumerate() {
@@ -617,7 +623,7 @@ mod tests {
                 }
             }
             premultiply(&mut whole);
-            assert!(stroke_strip_pixels(&coverage, &ring, &strip, w as usize) == whole, "{radii:?} {thickness} {position}");
+            assert!(stroke_strip_pixels(&coverage, &ring, &rows, w as usize) == whole, "{radii:?} {thickness} {position} {rotation}");
         }
     }
     /// gradient_fill_bands against the whole field and coverage (the shading it replaces), byte for byte: sizes,
@@ -628,6 +634,9 @@ mod tests {
             json!({"color":[[0,1,0,0],[0.37,0.2,0.9,0.1],[1,0,0,1]],"transparency":[[0,0],[1,0.6]]}),
             json!({"color":[[0,0.1,0.2,0.3],[1,0.9,0.8,0.7]],"offset":[0.2,0]}),
             json!({"color":[[0,0.1,0.2,0.3],[1,0.9,0.8,0.7]],"rotation":180}),
+            json!({"color":[[0,1,0,0],[0.37,0.2,0.9,0.1],[1,0,0,1]],"transparency":[[0,0],[1,0.6]],"rotation":90}),
+            json!({"color":[[0,0.1,0.2,0.3],[0.5,1,1,1],[1,0.9,0.8,0.7]],"rotation":270,"offset":[0,0.3]}),
+            json!({"color":[[0,0.1,0.2,0.3],[1,0.9,0.8,0.7]],"rotation":90,"tile":"Mirror"}),
             json!({"color":[[0,1,1,1],[0.5,0,0,0],[1,1,1,1]],"transparency":[[0,0.3],[0.5,0],[1,1]],"tile":"Mirror","scale":0.5}),
         ];
         // (rect origin, rect size, unsnapped size, radii, crop origin and size within the rect)
@@ -654,13 +663,13 @@ mod tests {
                     (origin[1] + at[1] + extent[1] as i32) as f64,
                 ];
                 // (a turned gradient whose slope is not exactly horizontal is shaded per pixel: not this path)
-                let Some(strip) = mesh.repeated_rows(bounds) else {
-                    assert!(g.get("rotation").is_some(), "an unturned gradient repeats its rows");
+                let Some(rows) = mesh.field_by_rows(bounds) else {
+                    assert!(g.get("rotation").is_some_and(|r| r != 90) || g.get("tile").is_some(), "{g}: rows or periods");
                     continue;
                 };
                 taken += 1;
                 let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
-                let banded = gradient_fill_bands(&strip, size, radii, limit, origin, at, extent);
+                let banded = gradient_fill_bands(&rows, size, radii, limit, origin, at, extent);
                 let field = mesh.field(bounds);
                 let coverage = if radii.iter().any(|v| *v > 0.) {
                     super::super::coverage::corner_coverage_region_limited(
@@ -684,7 +693,7 @@ mod tests {
                 assert_eq!(banded, whole, "{g} {origin:?} {size:?} {radii:?} {at:?} {extent:?}");
             }
         }
-        assert!(taken >= 16, "{taken} cases took the banded path");
+        assert!(taken >= 32, "{taken} cases took the banded path");
     }
     #[test]
     fn square_gradient_does_not_apply_a_corner_mask() {
@@ -3265,13 +3274,13 @@ impl DrawPreparer {
                     }
                     return bytes;
                 }
-                // A horizontal gradient: its four repeated rows, coverage only in the corner bands
+                // A horizontal or vertical gradient: its repeated rows or periods, coverage only in the corner bands
                 if fill_bands_enabled()
-                    && let Some(strip) = mesh.as_ref().and_then(|mesh| mesh.repeated_rows(crop.bounds()))
+                    && let Some(rows) = mesh.as_ref().and_then(|mesh| mesh.field_by_rows(crop.bounds()))
                 {
                     let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
                     let mut bytes = gradient_fill_bands(
-                        &strip,
+                        &rows,
                         [r.w as u32, r.h as u32],
                         radii,
                         limit,
@@ -4390,12 +4399,13 @@ impl DrawPreparer {
                     }
                 };
                 let StrokeCoverage { coverage, ring } = &*computed;
-                // A horizontal gradient: its four repeated rows (GradientMesh::repeated_rows) shade the covered pixels
+                // A horizontal or vertical gradient: its repeated rows or periods (GradientMesh::field_by_rows) shade the
+                // covered pixels
                 if !scaled
                     && stroke_bands_enabled()
-                    && let Some(strip) = mesh.repeated_rows([x, y, x + w as f64, y + h as f64])
+                    && let Some(rows) = mesh.field_by_rows([x, y, x + w as f64, y + h as f64])
                 {
-                    return stroke_strip_pixels(coverage, ring, &strip, w as usize);
+                    return stroke_strip_pixels(coverage, ring, &rows, w as usize);
                 }
                 let field = if scaled {
                     // (dithered by the texel, the pixel of the texture it is drawn into)
@@ -4862,12 +4872,12 @@ fn fill_bands_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_FILL_BANDS").as_deref() != Ok("0"))
 }
 
-/// A fill of a horizontal gradient (straight bytes): the pixels the whole field and coverage shade to, made from the
-/// field's four repeated rows (`strip`, GradientMesh::repeated_rows: field row j is strip row j % 4) with the
-/// coverage computed only where it may be below 1 (corner_band_regions). `size`, `radii`, `limit`, `origin`, `at` and
-/// `extent` as corner_coverage_region_limited takes them.
+/// A gradient fill (straight bytes): the pixels the whole field and coverage shade to, made from the field's repeated
+/// parts (`rows`, GradientMesh::field_by_rows: a horizontal field's four rows, a vertical one's row periods), shaded
+/// once each, with the coverage computed only where it may be below 1 (corner_band_regions). `size`, `radii`,
+/// `limit`, `origin`, `at` and `extent` as corner_coverage_region_limited takes them.
 fn gradient_fill_bands(
-    strip: &[f32],
+    rows: &super::gradients::FieldRows,
     size: [u32; 2],
     radii: [f64; 4],
     limit: f64,
@@ -4882,19 +4892,44 @@ fn gradient_fill_bands(
             pixel[c] = gpu8(field[c] as f64 / 255.);
         }
     };
-    let rows: Vec<Vec<u8>> = (0..4)
-        .map(|p| {
-            let mut row = vec![0; w * 4];
-            for (i, pixel) in row.chunks_exact_mut(4).enumerate() {
-                let k = (p * w + i) * 4;
-                shade(&strip[k..k + 4], 1., pixel);
-            }
-            row
-        })
-        .collect();
+    use super::gradients::{FieldRows, RowValues};
     let mut bytes = vec![0; w * h * 4];
-    for (j, out) in bytes.chunks_exact_mut(w * 4).enumerate() {
-        out.copy_from_slice(&rows[j % 4]);
+    match rows {
+        FieldRows::Strip(_) => {
+            // (four rows shaded once, copied down)
+            let shaded: Vec<Vec<u8>> = (0..4.min(h))
+                .map(|p| {
+                    let mut row = vec![0; w * 4];
+                    for (i, pixel) in row.chunks_exact_mut(4).enumerate() {
+                        shade(rows.at(i, p, w), 1., pixel);
+                    }
+                    row
+                })
+                .collect();
+            for (j, out) in bytes.chunks_exact_mut(w * 4).enumerate() {
+                out.copy_from_slice(&shaded[j % 4]);
+            }
+        }
+        FieldRows::Rows(values) => {
+            for (out, row) in bytes.chunks_exact_mut(w * 4).zip(values) {
+                match row {
+                    RowValues::Period(period) => {
+                        let mut four = [0u8; 16];
+                        for (p, pixel) in four.chunks_exact_mut(4).enumerate() {
+                            shade(&period[p * 4..p * 4 + 4], 1., pixel);
+                        }
+                        for (x, pixel) in out.chunks_exact_mut(4).enumerate() {
+                            pixel.copy_from_slice(&four[x % 4 * 4..x % 4 * 4 + 4]);
+                        }
+                    }
+                    RowValues::Whole(field) => {
+                        for (pixel, value) in out.chunks_exact_mut(4).zip(field.chunks_exact(4)) {
+                            shade(value, 1., pixel);
+                        }
+                    }
+                }
+            }
+        }
     }
     if !radii.iter().any(|v| *v > 0.) {
         return bytes;
@@ -4918,9 +4953,8 @@ fn gradient_fill_bands(
             let y = (t - y0) as usize + row;
             for (column, value) in line.iter().enumerate() {
                 let x = (l - x0) as usize + column;
-                let k = (y % 4 * w + x) * 4;
                 let at = (y * w + x) * 4;
-                shade(&strip[k..k + 4], *value, &mut bytes[at..at + 4]);
+                shade(rows.at(x, y, w), *value, &mut bytes[at..at + 4]);
             }
         }
     }
@@ -4932,17 +4966,16 @@ fn stroke_bands_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_STROKE_BANDS").as_deref() != Ok("0"))
 }
 
-/// A gradient stroke's premultiplied pixels from its coverage and ring mask and its horizontal gradient's four
-/// repeated rows (`strip`, `w` pixels a row: field row j is strip row j % 4): what the whole field shades them to
-/// (coverage::stroke_alpha_byte, then premultiply), a pixel without coverage left transparent black
-fn stroke_strip_pixels(coverage: &[f32], ring: &[u8], strip: &[f32], w: usize) -> Vec<u8> {
+/// A gradient stroke's premultiplied pixels from its coverage and ring mask and its gradient's field by rows (`rows`,
+/// GradientMesh::field_by_rows, `w` pixels a row): what the whole field shades them to (coverage::stroke_alpha_byte,
+/// then premultiply), a pixel without coverage left transparent black
+fn stroke_strip_pixels(coverage: &[f32], ring: &[u8], rows: &super::gradients::FieldRows, w: usize) -> Vec<u8> {
     let mut bytes = vec![0; coverage.len() * 4];
     for (k, p) in bytes.chunks_exact_mut(4).enumerate() {
         if coverage[k] <= 0. {
             continue;
         }
-        let at = (k / w % 4 * w + k % w) * 4;
-        let field = &strip[at..at + 4];
+        let field = rows.at(k % w, k / w, w);
         p[3] = super::coverage::stroke_alpha_byte(coverage[k] as f64, field[3] as f64, ring[k] != 0);
         for c in 0..3 {
             p[c] = mul_div255(gpu8(field[c] as f64 / 255.), p[3]);

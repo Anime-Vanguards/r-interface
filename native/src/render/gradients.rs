@@ -328,18 +328,12 @@ impl GradientMesh {
                 }
                 return field;
             }
-            if self.form.tile == Tile::Clamp && w >= 16 && self.form.slope[0].abs() < 1e-9 {
-                let left = x0 + 0.5 - self.origin[0];
-                let right = x1 - 0.5 - self.origin[0];
+            if self.vertical_rows(bounds) {
                 for (y, row) in field.chunks_exact_mut(w * 4).enumerate() {
-                    let top = y0 + y as f64;
-                    let py = top + 0.5 - self.origin[1];
-                    if !self.form.constant_row([left, py], [right, py]) {
-                        self.field_rows(row, [x0, top], w, y * w, &keep);
+                    let Some(strip) = self.row_period(bounds, y) else {
+                        self.field_rows(row, [x0, y0 + y as f64], w, y * w, &keep);
                         continue;
-                    }
-                    let mut strip = [0.; 16];
-                    self.field_rows(&mut strip, [x0, top], 4, 0, &|_| true);
+                    };
                     for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
                         if keep(y * w + x) {
                             let j = (x % 4) * 4;
@@ -382,6 +376,59 @@ impl GradientMesh {
         self.field_rows(&mut strip, [x0, y0], w, 0, &|_| true);
         Some(strip)
     }
+    /// Whether field_where shades `bounds` row by row from each row's four-pixel period (a vertical, clamped field:
+    /// row_period), when it is not a horizontal field (repeated_rows)
+    fn vertical_rows(&self, bounds: [f64; 4]) -> bool {
+        let w = (bounds[2] - bounds[0]).max(0.) as usize;
+        repeated_rows_enabled()
+            && self.form.kind == Kind::Linear
+            && self.form.centre.is_some()
+            && bounds.iter().all(|v| v.fract() == 0. && v.abs() < i32::MAX as f64)
+            && self.form.tile == Tile::Clamp
+            && w >= 16
+            && self.form.slope[0].abs() < 1e-9
+    }
+    /// Row y of a vertical field (vertical_rows) as its four-pixel period (pixel x of the row is period pixel x % 4),
+    /// when its parameter is the same along the row (Form::constant_row), else None (the row is shaded per pixel)
+    fn row_period(&self, bounds: [f64; 4], y: usize) -> Option<[f32; 16]> {
+        let [x0, y0, x1, _] = bounds;
+        let left = x0 + 0.5 - self.origin[0];
+        let right = x1 - 0.5 - self.origin[0];
+        let top = y0 + y as f64;
+        let py = top + 0.5 - self.origin[1];
+        if !self.form.constant_row([left, py], [right, py]) {
+            return None;
+        }
+        let mut strip = [0.; 16];
+        self.field_rows(&mut strip, [x0, top], 4, 0, &|_| true);
+        Some(strip)
+    }
+    /// field(`bounds`) row by row, when field_where makes it from repeated parts: a horizontal field's four rows, or a
+    /// vertical field's rows each as its four-pixel period (or whole). The values are field()'s, bit for bit.
+    pub fn field_by_rows(&self, bounds: [f64; 4]) -> Option<FieldRows> {
+        let h = (bounds[3] - bounds[1]).max(0.) as usize;
+        if h == 0 {
+            return None;
+        }
+        if let Some(strip) = self.repeated_rows(bounds) {
+            return Some(FieldRows::Strip(strip));
+        }
+        if !self.vertical_rows(bounds) {
+            return None;
+        }
+        let w = (bounds[2] - bounds[0]).max(0.) as usize;
+        let rows = (0..h)
+            .map(|y| match self.row_period(bounds, y) {
+                Some(period) => RowValues::Period(period),
+                None => {
+                    let mut row = vec![0.; w * 4];
+                    self.field_rows(&mut row, [bounds[0], bounds[1] + y as f64], w, y * w, &|_| true);
+                    RowValues::Whole(row)
+                }
+            })
+            .collect();
+        Some(FieldRows::Rows(rows))
+    }
     /// The colour (RGB) every pixel of field() takes when it is one whole colour throughout (a gradient of
     /// transparency alone over a whole colour: the dither leaves whole levels alone)
     pub fn uniform_colour(&self) -> Option<[f32; 3]> {
@@ -410,6 +457,33 @@ impl GradientMesh {
             let (px, py) = (start[0] + (k % w) as f64, start[1] + (k / w) as f64);
             let p = [px + 0.5 - self.origin[0], py + 0.5 - self.origin[1]];
             pixel.copy_from_slice(&self.form.shade(p, px as i64, py as i64));
+        }
+    }
+}
+
+/// field() of a whole-pixel box made from repeated parts (GradientMesh::field_by_rows)
+pub enum FieldRows {
+    /// A horizontal field: four rows, row j of the field is row j % 4 (`width` pixels each)
+    Strip(Vec<f32>),
+    /// A vertical field: each row
+    Rows(Vec<RowValues>),
+}
+/// One row of a vertical field
+pub enum RowValues {
+    /// Four pixels, pixel x of the row being pixel x % 4
+    Period([f32; 16]),
+    Whole(Vec<f32>),
+}
+impl FieldRows {
+    /// The field's RGBA at pixel (x, y) of the box, `width` pixels wide
+    pub fn at(&self, x: usize, y: usize, width: usize) -> &[f32] {
+        let at = match self {
+            FieldRows::Strip(strip) => return &strip[(y % 4 * width + x) * 4..][..4],
+            FieldRows::Rows(rows) => &rows[y],
+        };
+        match at {
+            RowValues::Period(period) => &period[x % 4 * 4..][..4],
+            RowValues::Whole(row) => &row[x * 4..][..4],
         }
     }
 }
