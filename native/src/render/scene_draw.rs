@@ -784,6 +784,10 @@ mod tests {
 /// the fill where it covers it; the border is drawn apart, untinted and unfaded (Studio 0.747,
 /// fixtures/viewport-probe-fade.luau and viewport-probe-layer.luau). The 3D worker draws the picture over
 /// the snapshot's `background` (viewports.rs); without a picture the fill is drawn as a Frame's.
+/// Whether a node's records keep its image's stamp (node_records::image_stamps_enabled)
+fn stamps_enabled_for(node: &Value) -> bool {
+    node["image"].is_object() && super::node_records::image_stamps_enabled()
+}
 pub(crate) fn viewport_layer(node: &Value, assets: &crate::assets::AssetStore) -> bool {
     node["viewport"]["background"].is_object()
         && node["image"]["uri"]
@@ -856,6 +860,10 @@ pub struct DrawPreparer {
     exact_shadows: HashMap<(u64, usize), [f64; 4]>,
     /// Composited text layers by their quads (text::TextLayerCache)
     text_cache: super::text::TextLayerCache,
+    /// The asset revision (AssetStore::render_revision) of the last frame
+    render_revision: Option<u64>,
+    /// A text drawn since this was reset could not be laid out (draw_owned: its records hold only under these assets)
+    text_errored: bool,
     /// The scene of the last packet prepared (its nodes, layers, header and fonts are shared, never
     /// copied) and the asset revision it saw: an identical next scene draws nothing new
     last_scene: Option<(SceneStore, u64)>,
@@ -1034,6 +1042,8 @@ impl DrawPreparer {
             layer_textures: FxHashMap::default(),
             exact_shadows: HashMap::new(),
             text_cache: Default::default(),
+            render_revision: None,
+            text_errored: false,
             last_scene: None,
             drawn: Vec::new(),
             drawn_before: Vec::new(),
@@ -1221,9 +1231,15 @@ impl DrawPreparer {
         self.scale = view.scale;
         self.text_scale = view.glyph_scale;
         self.frame += 1;
-        let assets_changed = self
-            .node_cache
-            .begin_frame(scene.fonts(), assets.render_revision());
+        // Text and image records follow the text inputs and their image's stamp (RecordedNode::image_current):
+        // an image arriving or changing (a ViewportFrame's pose, every frame) leaves the others
+        let stamps = super::node_records::image_stamps_enabled();
+        let records_changed = self.node_cache.begin_frame(
+            scene.fonts(),
+            if stamps { assets.text_inputs_revision() } else { assets.render_revision() },
+        );
+        let assets_changed = records_changed || self.render_revision != Some(assets.render_revision());
+        self.render_revision = Some(assets.render_revision());
         self.drawn_before = std::mem::take(&mut self.drawn);
         // Text is drawn from the fonts and glyphs alone: its node entries stay while only images change
         // (R_INTERFACE_TEXT_GLYPH_REVISION=0: dropped at any asset change)
@@ -1235,7 +1251,7 @@ impl DrawPreparer {
             super::text::TextInputs::Same
         };
         self.text_cache.begin_frame(text_inputs);
-        if assets_changed {
+        if records_changed {
             // Text and image records may draw differently with the new assets; the others stay valid
             // (as in the node record cache, which keeps them too): a node record must not be lost (and its
             // layers rasterized again) when an unrelated image or glyph page arrives
@@ -1287,7 +1303,7 @@ impl DrawPreparer {
         self.shadows_layers = layers_id;
         // Unchanged nodes are drawn from last frame's records by id when nothing else shaped them: the
         // same assets and no exact shadow boxes (they key records); the scale is in the record context
-        self.walk_retained = diffed && !assets_changed && self.exact_shadows.is_empty();
+        self.walk_retained = diffed && !records_changed && self.exact_shadows.is_empty();
         self.stats.changed_nodes = self.changed_nodes.len() as u64;
         self.stats.assets_changed = assets_changed;
         self.stats.walk_retained = self.walk_retained;
@@ -2059,7 +2075,7 @@ impl DrawPreparer {
                     space: None,
                     shadows: 0,
                 };
-                if let Some(index) = self.drawn_id_hit(id as u64, &context) {
+                if let Some(index) = self.drawn_id_hit(id as u64, &context, assets) {
                     let before = &self.drawn_before[index];
                     before.records.append_to(&mut self.packet.texels, &mut ctx.batches);
                     let again = DrawnNode {
@@ -2170,7 +2186,7 @@ impl DrawPreparer {
             self.stats.node_cache_ms += cache_started.elapsed().as_secs_f64() * 1000.;
             return Ok(());
         }
-        if let Some(records) = self.drawn_list_hit(owner, &context) {
+        if let Some(records) = self.drawn_list_hit(owner, &context, assets) {
             records.append_to(&mut self.packet.texels, &mut ctx.batches);
             self.drawn.push(DrawnNode {
                 id,
@@ -2188,7 +2204,7 @@ impl DrawPreparer {
         let textures = &mut self.textures;
         let gpu_images = &mut self.gpu_image_cache;
         let frame = self.frame;
-        if let Some(records) = self.node_cache.get(owner, &context, |id| {
+        if let Some(records) = self.node_cache.get(owner, &context, assets, |id| {
             let Some(key) = keys.get(&id) else {
                 return gpu_images.touch(id, frame);
             };
@@ -2217,6 +2233,7 @@ impl DrawPreparer {
         self.stats.node_cache_ms += cache_started.elapsed().as_secs_f64() * 1000.;
         let base = self.packet.texels.len();
         let mut scratch = BuildContext::new(ctx.target, ctx.width, ctx.height, ctx.origin);
+        let mut errored = false;
         let uncached_started = Instant::now();
         // A node wholly outside its clip (a scrolled-out row) draws nothing: its records are empty
         if parts == "all"
@@ -2227,13 +2244,26 @@ impl DrawPreparer {
         {
             self.stats.offscreen_nodes += 1;
         } else {
-            self.draw_node_uncached(&mut scratch, node, scene, assets, in_group, parts)?;
+            // (a group's children are drawn within: their own records note their own text errors)
+            let outer = std::mem::replace(&mut self.text_errored, false);
+            let drawn = self.draw_node_uncached(&mut scratch, node, scene, assets, in_group, parts);
+            errored = std::mem::replace(&mut self.text_errored, outer);
+            self.text_errored |= errored;
+            drawn?;
         }
         self.stats.prepared_node_ms += uncached_started.elapsed().as_secs_f64() * 1000.;
         let capture_started = Instant::now();
-        let records =
+        let mut records =
             RecordedNode::capture(&self.packet.texels[base..], &scratch.batches, base as u32)
                 .map_err(anyhow::Error::msg)?;
+        // What the node's image gives now, which its records hold for (any part: a ViewportFrame's fill and border
+        // follow whether its picture is there)
+        if stamps_enabled_for(node) {
+            records.image = node["image"]["uri"].as_str().map(|uri| (std::sync::Arc::from(uri), assets.image_stamp(uri)));
+        }
+        if errored && super::node_records::image_stamps_enabled() {
+            records.revision = Some(assets.render_revision());
+        }
         self.packet.texels.truncate(base);
         let records = std::sync::Arc::new(records);
         records.append_to(&mut self.packet.texels, &mut ctx.batches);
@@ -2251,7 +2281,12 @@ impl DrawPreparer {
         Ok(())
     }
     /// drawn_list_hit by node id, for a node whose identity is unchanged since last frame's scene
-    fn drawn_id_hit(&mut self, id: u64, context: &super::node_records::RecordContext) -> Option<usize> {
+    fn drawn_id_hit(
+        &mut self,
+        id: u64,
+        context: &super::node_records::RecordContext,
+        assets: &AssetStore,
+    ) -> Option<usize> {
         const WINDOW: usize = 32;
         let end = (self.drawn_cursor + WINDOW).min(self.drawn_before.len());
         let index = (self.drawn_cursor..end).find(|&i| {
@@ -2267,7 +2302,7 @@ impl DrawPreparer {
                 .texture_ids
                 .iter()
                 .all(|id| self.texture_keys.contains_key(id) || self.gpu_image_cache.contains(*id));
-        if !resident {
+        if !resident || !entry.records.image_current(assets) {
             return None;
         }
         self.drawn_cursor = index + 1;
@@ -2279,6 +2314,7 @@ impl DrawPreparer {
         &mut self,
         owner: &std::sync::Arc<Value>,
         context: &super::node_records::RecordContext,
+        assets: &AssetStore,
     ) -> Option<std::sync::Arc<super::node_records::RecordedNode>> {
         const WINDOW: usize = 32;
         let pointer = std::sync::Arc::as_ptr(owner);
@@ -2293,7 +2329,7 @@ impl DrawPreparer {
             .texture_ids
             .iter()
             .all(|id| self.texture_keys.contains_key(id) || self.gpu_image_cache.contains(*id));
-        if !resident {
+        if !resident || !entry.records.image_current(assets) {
             return None;
         }
         self.drawn_cursor = index + 1;
@@ -3437,8 +3473,12 @@ impl DrawPreparer {
         let k = self.scale / self.text_scale;
         let plan = match self.text_cache.plan(node, scene.fonts(), assets, self.text_scale) {
             Ok(plan) => plan,
-            Err(_) if assets.pending_count() > 0 => TextPlan::Layers(Vec::new()),
+            Err(_) if assets.pending_count() > 0 => {
+                self.text_errored = true;
+                TextPlan::Layers(Vec::new())
+            }
             Err(e) if self.skip_failed_text => {
+                self.text_errored = true;
                 self.text_failed(&e);
                 TextPlan::Layers(Vec::new())
             }
@@ -3547,8 +3587,12 @@ impl DrawPreparer {
             let k = self.scale / self.text_scale;
             let quads = match super::text::text_shadow(node, scene.fonts(), assets, self.text_scale, rgb, opacity, width) {
                 Ok(quads) => quads,
-                Err(_) if assets.pending_count() > 0 => Vec::new(),
+                Err(_) if assets.pending_count() > 0 => {
+                    self.text_errored = true;
+                    Vec::new()
+                }
                 Err(e) if self.skip_failed_text => {
+                    self.text_errored = true;
                     self.text_failed(&e);
                     Vec::new()
                 }

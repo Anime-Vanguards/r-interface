@@ -73,6 +73,8 @@ pub enum AssetEvent {
 struct Resident {
     texture: TextureAsset,
     used: u64,
+    /// Unique to these pixels in this store (image_stamp)
+    stamp: u64,
 }
 struct Job {
     id: u64,
@@ -151,6 +153,10 @@ pub struct AssetStore {
     text_revision: u64,
     /// Advances when glyphs only arrive: an atlas adding keys, a new glyph page (glyph_arrivals)
     glyph_arrivals: u64,
+    /// Advances with text_revision and glyph_arrivals (text_inputs_revision)
+    text_inputs: u64,
+    /// The last stamp given to a resident texture
+    stamps: u64,
     active_images: HashSet<String>,
     viewport_last: HashMap<String, AssetId>,
     /// The graphics quality level the scene's ViewportFrames are drawn for ([`Self::set_viewport_quality`])
@@ -323,6 +329,8 @@ impl AssetStore {
             asset_revision: 0,
             text_revision: 0,
             glyph_arrivals: 0,
+            text_inputs: 0,
+            stamps: 0,
             active_images: HashSet::new(),
             viewport_last: HashMap::new(),
             viewport_quality: viewport_quality(),
@@ -1014,11 +1022,13 @@ impl AssetStore {
                 }
                 self.files.insert(texture.id.clone(), file);
                 events.push(AssetEvent::TextureReady(texture.id.clone()));
+                self.stamps += 1;
                 self.textures.insert(
                     texture.id.clone(),
                     Resident {
                         texture,
                         used: self.clock,
+                        stamp: self.stamps,
                     },
                 );
             }
@@ -1229,8 +1239,15 @@ impl AssetStore {
         self.texture(&AssetId(uri.into()))
     }
     pub fn texture(&self, id: &AssetId) -> Option<&TextureAsset> {
+        self.resident(id).map(|entry| &entry.texture)
+    }
+    fn resident(&self, id: &AssetId) -> Option<&Resident> {
         self.textures.get(id).or_else(|| viewport_slot(&id.0).and_then(|slot| self.viewport_last.get(slot)).and_then(|last| self.textures.get(last)))
-            .map(|entry| &entry.texture)
+    }
+    /// What image(uri) gives, as a number: 0 while it gives nothing, else unique to the resident pixels it gives (a
+    /// ViewportFrame's uri: its slot's latest pose). Equal stamps, equal pixels.
+    pub fn image_stamp(&self, uri: &str) -> u64 {
+        self.resident(&AssetId(uri.into())).map_or(0, |entry| entry.stamp)
     }
     pub fn glyph(&self, key: &GlyphKey) -> Option<&Glyph> {
         self.glyphs.get(key)
@@ -1315,9 +1332,22 @@ impl AssetStore {
     pub fn glyph_arrivals(&self) -> u64 {
         self.glyph_arrivals
     }
+    /// Advances when text_revision or glyph_arrivals does: whatever text is drawn from changed
+    pub fn text_inputs_revision(&self) -> u64 {
+        self.text_inputs
+    }
     fn glyphs_arrived(&mut self) {
         self.asset_revision = self.asset_revision.wrapping_add(1);
+        self.text_inputs = self.text_inputs.wrapping_add(1);
         self.glyph_arrivals = self.glyph_arrivals.wrapping_add(1);
+    }
+    /// An image `uri` of one pixel (red `value`), as the image worker delivers it
+    #[cfg(test)]
+    pub(crate) fn deliver_image(&mut self, uri: &str, value: u8) {
+        let texture = TextureAsset { id: AssetId(uri.into()), width: 1, height: 1, rgba: Arc::from([value, 0, 0, 255]), coverage: false };
+        let mut events = Vec::new();
+        let generation = self.generation;
+        self.handle(Completion::Texture(texture, PathBuf::from("image.png"), generation), &mut events);
     }
     /// A glyph page `id` with these atlas rows, as a glyph worker delivers it
     #[cfg(test)]
@@ -1334,6 +1364,7 @@ impl AssetStore {
     fn advance(&mut self, id: Option<&AssetId>) {
         self.asset_revision = self.asset_revision.wrapping_add(1);
         if id.is_none_or(|id| id.0.starts_with("glyph-page:")) {
+            self.text_inputs = self.text_inputs.wrapping_add(1);
             self.text_revision = self.text_revision.wrapping_add(1);
         }
     }
@@ -2472,6 +2503,32 @@ pub(crate) mod tests {
         assert_ne!(assets.text_revision(), text, "other fonts advance it");
     }
 
+    /// An image's stamp: 0 while missing, new when its pixels come or change, the same while they stay; a ViewportFrame's
+    /// uri follows its slot's latest pose
+    #[test]
+    fn image_stamps_follow_the_pixels_an_image_gives() {
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-helper"), true);
+        let generation = assets.generation;
+        let texture = |id: &str, v: u8| TextureAsset { id: AssetId(id.into()), width: 1, height: 1, rgba: Arc::from([v, 0, 0, 255]), coverage: false };
+        let mut events = Vec::new();
+        assert_eq!(assets.image_stamp("rbxassetid://7"), 0);
+        assets.handle(Completion::Texture(texture("rbxassetid://7", 1), "icon.png".into(), generation), &mut events);
+        let first = assets.image_stamp("rbxassetid://7");
+        assert_ne!(first, 0);
+        assets.handle(Completion::Texture(texture("rbxassetid://7", 1), "icon.png".into(), generation), &mut events);
+        assert_eq!(assets.image_stamp("rbxassetid://7"), first, "the same pixels again");
+        assets.handle(Completion::Texture(texture("rbxassetid://7", 2), "icon.png".into(), generation), &mut events);
+        assert!(![0, first].contains(&assets.image_stamp("rbxassetid://7")), "other pixels");
+        let pose = |frame: u32| format!("r-interface-viewport://42/{frame:064x}");
+        assets.handle(Completion::Texture(texture(&pose(1), 1), "viewport.png".into(), generation), &mut events);
+        let shown = assets.image_stamp(&pose(2));
+        assert_eq!(shown, assets.image_stamp(&pose(1)), "a pose not yet drawn shows the slot's latest");
+        assets.handle(Completion::Texture(texture(&pose(2), 2), "viewport.png".into(), generation), &mut events);
+        assert!(![0, shown].contains(&assets.image_stamp(&pose(2))), "its own pose came");
+        let text = assets.text_inputs_revision();
+        assets.deliver_glyph_page("glyph-page:0:1", json!([{"key": [0, 18, 41, 0], "x": 0, "y": 0, "w": 1, "h": 1, "left": 0, "top": 1}]));
+        assert_ne!(assets.text_inputs_revision(), text, "glyphs arriving change the text inputs");
+    }
     /// New glyphs (an atlas of new keys, a new page) are arrivals; a key bound again advances the text revision
     #[test]
     fn new_glyphs_arrive_and_rebound_keys_advance_the_text_revision() {

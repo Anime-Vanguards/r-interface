@@ -90,6 +90,25 @@ pub struct RecordedNode {
     pub batches: Vec<DrawBatch>,
     pub texture_ids: Vec<TextureId>,
     bytes: usize,
+    /// The node's image uri and what AssetStore::image_stamp gave for it when these were drawn: they hold while it
+    /// gives the same (with R_INTERFACE_RECORD_IMAGE_STAMPS on; set by the drawer)
+    pub image: Option<(Arc<str>, u64)>,
+    /// Drawn while a text could not be (its glyphs missing): they hold only under these assets
+    /// (AssetStore::render_revision), so the text is tried again (and its glyphs asked for) when any change
+    pub revision: Option<u64>,
+}
+impl RecordedNode {
+    /// Whether the image these records drew is the one the assets give now
+    pub fn image_current(&self, assets: &crate::assets::AssetStore) -> bool {
+        self.image.as_ref().is_none_or(|(uri, stamp)| assets.image_stamp(uri) == *stamp)
+            && self.revision.is_none_or(|revision| assets.render_revision() == revision)
+    }
+}
+/// Node records follow their image's stamp and the text inputs, not every asset change
+/// (`R_INTERFACE_RECORD_IMAGE_STAMPS=0`: any asset change drops every text and image record)
+pub fn image_stamps_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_RECORD_IMAGE_STAMPS").as_deref() != Ok("0"))
 }
 impl RecordedNode {
     /// `batches` must come from an isolated scratch BuildContext, never the preceding node's
@@ -126,6 +145,8 @@ impl RecordedNode {
             batches,
             texture_ids,
             bytes,
+            image: None,
+            revision: None,
         })
     }
     pub fn bytes(&self) -> usize {
@@ -242,6 +263,7 @@ impl NodeRecordCache {
         &mut self,
         node: &Arc<Value>,
         context: &RecordContext,
+        assets: &crate::assets::AssetStore,
         mut touch: impl FnMut(TextureId) -> bool,
     ) -> Option<Arc<RecordedNode>> {
         let key = context.key(node);
@@ -252,6 +274,7 @@ impl NodeRecordCache {
         // The pointer is only a key while the cached node lives (a dead node's address can be reused)
         let valid = std::ptr::eq(entry.node.as_ptr(), Arc::as_ptr(node))
             && entry.node.strong_count() > 0
+            && entry.records.image_current(assets)
             && entry.records.texture_ids.iter().copied().all(&mut touch);
         if !valid {
             let old = self.entries.remove(&key).unwrap();
@@ -316,6 +339,9 @@ impl NodeRecordCache {
 
 #[cfg(test)]
 mod tests {
+    fn test_assets() -> crate::assets::AssetStore {
+        crate::assets::AssetStore::new(std::env::temp_dir().join("r-interface-no-helper"), true)
+    }
     use super::*;
     fn context() -> RecordContext {
         RecordContext {
@@ -335,6 +361,29 @@ mod tests {
         batch.record_offsets.push(64);
         batch.image_slots[0] = Some(TextureId(id));
         Arc::new(RecordedNode::capture(&[[1.0, 2.0, 3.0, 4.0]; 6], &[batch], 64).unwrap())
+    }
+    /// An image node's records hold while its image gives the same pixels (AssetStore::image_stamp): another image
+    /// arriving leaves them, its own arriving or changing does not
+    #[test]
+    fn records_hold_while_their_image_gives_the_same_pixels() {
+        let mut assets = test_assets();
+        let mut cache = NodeRecordCache::default();
+        let node = Arc::new(serde_json::json!({"id": 1, "image": {"uri": "rbxassetid://7"}}));
+        let ctx = context();
+        let drawn = |assets: &crate::assets::AssetStore| {
+            let mut drawn = (*records(1)).clone();
+            drawn.image = Some((Arc::from("rbxassetid://7"), assets.image_stamp("rbxassetid://7")));
+            Arc::new(drawn)
+        };
+        cache.insert(&node, &ctx, drawn(&assets));
+        assert!(cache.get(&node, &ctx, &assets, |_| true).is_some(), "still loading: the same");
+        assets.deliver_image("rbxassetid://7", 1);
+        assert!(cache.get(&node, &ctx, &assets, |_| true).is_none(), "its image came");
+        cache.insert(&node, &ctx, drawn(&assets));
+        assets.deliver_image("rbxassetid://8", 1);
+        assert!(cache.get(&node, &ctx, &assets, |_| true).is_some(), "another image leaves it");
+        assets.deliver_image("rbxassetid://7", 2);
+        assert!(cache.get(&node, &ctx, &assets, |_| true).is_none(), "its pixels changed");
     }
     #[test]
     fn capture_rebases_only_batch_offsets() {
@@ -362,8 +411,8 @@ mod tests {
         let ctx = context();
         cache.begin_frame(&fonts, 1);
         cache.insert(&node, &ctx, records(9));
-        assert!(cache.get(&node, &ctx, |_| true).is_some());
-        assert!(cache.get(&same_value, &ctx, |_| true).is_none());
+        assert!(cache.get(&node, &ctx, &test_assets(), |_| true).is_some());
+        assert!(cache.get(&same_value, &ctx, &test_assets(), |_| true).is_none());
         for changed in [
             RecordContext {
                 origin: [1.0, 0.0],
@@ -387,7 +436,7 @@ mod tests {
                 ..ctx
             },
         ] {
-            assert!(cache.get(&node, &changed, |_| true).is_none());
+            assert!(cache.get(&node, &changed, &test_assets(), |_| true).is_none());
         }
         cache.begin_frame(&fonts, 2);
         assert!(cache.is_empty());
@@ -420,10 +469,10 @@ mod tests {
                 assert_eq!(cache.len(), 3);
                 assert_eq!(cache.bytes(), records(9).bytes() * 3);
                 for (node, ctx) in [(&shape, &all), (&mixed, &under), (&image, &over)] {
-                    assert!(cache.get(node, ctx, |_| true).is_some());
+                    assert!(cache.get(node, ctx, &test_assets(), |_| true).is_some());
                 }
                 for ctx in [&all, &over, &image_part] {
-                    assert!(cache.get(&mixed, ctx, |_| true).is_none());
+                    assert!(cache.get(&mixed, ctx, &test_assets(), |_| true).is_none());
                 }
             }
             for (node, ctx) in [
@@ -437,7 +486,7 @@ mod tests {
                 cache.insert(node, ctx, records(9));
             }
         }
-        assert!(cache.get(&shape, &all, |_| false).is_none());
+        assert!(cache.get(&shape, &all, &test_assets(), |_| false).is_none());
     }
     #[test]
     fn retired_textures_invalidate_and_hits_touch_dependencies() {
@@ -449,14 +498,14 @@ mod tests {
         let mut touched = Vec::new();
         assert!(
             cache
-                .get(&node, &ctx, |id| {
+                .get(&node, &ctx, &test_assets(), |id| {
                     touched.push(id);
                     true
                 })
                 .is_some()
         );
         assert_eq!(touched, [TextureId(9)]);
-        assert!(cache.get(&node, &ctx, |_| false).is_none());
+        assert!(cache.get(&node, &ctx, &test_assets(), |_| false).is_none());
         assert!(cache.is_empty());
         assert_eq!(cache.bytes(), 0);
     }
@@ -474,8 +523,8 @@ mod tests {
             nodes.push(node);
         }
         assert!(cache.len() <= ENTRY_BUDGET);
-        assert!(cache.get(&nodes[0], &ctx, |_| true).is_none());
-        assert!(cache.get(nodes.last().unwrap(), &ctx, |_| true).is_some());
+        assert!(cache.get(&nodes[0], &ctx, &test_assets(), |_| true).is_none());
+        assert!(cache.get(nodes.last().unwrap(), &ctx, &test_assets(), |_| true).is_some());
         assert_eq!(Arc::strong_count(nodes.last().unwrap()), 1);
         drop(nodes);
         cache.insert(&Arc::new(Value::Null), &ctx, record);
@@ -492,11 +541,11 @@ mod tests {
         for node in &nodes {
             cache.insert(node, &ctx, record.clone());
         }
-        assert!(cache.get(&nodes[0], &ctx, |_| true).is_some());
+        assert!(cache.get(&nodes[0], &ctx, &test_assets(), |_| true).is_some());
         let new = Arc::new(serde_json::json!({"id":"new"}));
         cache.insert(&new, &ctx, record.clone());
-        assert!(cache.get(&nodes[0], &ctx, |_| true).is_some());
-        assert!(cache.get(&nodes[1], &ctx, |_| true).is_none());
+        assert!(cache.get(&nodes[0], &ctx, &test_assets(), |_| true).is_some());
+        assert!(cache.get(&nodes[1], &ctx, &test_assets(), |_| true).is_none());
         drop(nodes);
         cache.begin_frame(&Value::Null, 0);
         assert_eq!(cache.len(), 1);
