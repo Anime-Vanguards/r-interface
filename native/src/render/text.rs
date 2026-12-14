@@ -587,8 +587,24 @@ fn page_coverage(page: &crate::assets::TextureAsset, x: u32, y: u32, w: u32, h: 
     Ok(coverage.into())
 }
 /// Glyph bitmaps by their lookup inputs, valid while the glyph atlases are (TextLayerCache::begin_frame
-/// clears it when the assets change): a glyph is looked up and copied out of its page once
-type GlyphMemo = rustc_hash::FxHashMap<(u32, u64, u32, u64, u32, bool, u8, Option<u8>), Option<GlyphBitmap>>;
+/// clears it when they change): a glyph is looked up and copied out of its page once. Each bitmap notes whether a
+/// fallback key gave it (a later glyph may then give another); `fallback` notes that one was used since it was reset.
+/// A glyph lookup's inputs: font, ppem bits, glyph, stroke bits, bold, italic, join, quarter
+type GlyphLookup = (u32, u64, u32, u64, u32, bool, u8, Option<u8>);
+#[derive(Default)]
+struct GlyphMemo {
+    bitmaps: rustc_hash::FxHashMap<GlyphLookup, (Option<GlyphBitmap>, bool)>,
+    fallback: bool,
+}
+impl GlyphMemo {
+    fn clear(&mut self) {
+        self.bitmaps.clear();
+    }
+    /// Glyphs arrived: the bitmaps a fallback key gave may now come from their own key
+    fn drop_fallbacks(&mut self) {
+        self.bitmaps.retain(|_, (_, fallback)| !*fallback);
+    }
+}
 fn glyph_bitmap(
     p: &Placement,
     stroke: f64,
@@ -609,11 +625,15 @@ fn unhinted_keys(p: &Placement) -> Vec<GlyphKey> {
         .collect()
 }
 fn glyph_bitmap_of(keys: &[GlyphKey], assets: &AssetStore) -> Result<Option<GlyphBitmap>, TextError> {
-    let found = keys.iter().find_map(|key| assets.glyph(key).map(|entry| (entry, legacy_italic(key))));
-    let (entry, slanted) = found.ok_or_else(|| TextError(format!("missing shaped glyph {}", keys[0].0)))?;
+    glyph_bitmap_found(keys, assets).map(|(bitmap, _)| bitmap)
+}
+/// glyph_bitmap_of, and whether a fallback key (not the first) gave it
+fn glyph_bitmap_found(keys: &[GlyphKey], assets: &AssetStore) -> Result<(Option<GlyphBitmap>, bool), TextError> {
+    let found = keys.iter().enumerate().find_map(|(i, key)| assets.glyph(key).map(|entry| (entry, legacy_italic(key), i > 0)));
+    let (entry, slanted, fallback) = found.ok_or_else(|| TextError(format!("missing shaped glyph {}", keys[0].0)))?;
     let drawn = |w: u32, h: u32| w > 0 && h > 0;
     if !drawn(entry.w, entry.h) && !entry.layers.iter().any(|layer| drawn(layer.w, layer.h)) {
-        return Ok(None);
+        return Ok((None, fallback));
     }
     let page = assets
         .texture(&entry.page)
@@ -634,15 +654,18 @@ fn glyph_bitmap_of(keys: &[GlyphKey], assets: &AssetStore) -> Result<Option<Glyp
             foreground: layer.foreground,
         });
     }
-    Ok(Some(GlyphBitmap {
-        coverage: page_coverage(page, entry.x, entry.y, entry.w, entry.h)?,
-        w: entry.w,
-        h: entry.h,
-        left: entry.left,
-        top: entry.top,
-        slanted,
-        layers,
-    }))
+    Ok((
+        Some(GlyphBitmap {
+            coverage: page_coverage(page, entry.x, entry.y, entry.w, entry.h)?,
+            w: entry.w,
+            h: entry.h,
+            left: entry.left,
+            top: entry.top,
+            slanted,
+            layers,
+        }),
+        fallback,
+    ))
 }
 fn glyph_quad(
     p: &Placement,
@@ -667,16 +690,18 @@ fn glyph_quad(
                 Some(_) => 3,
             };
             let key = (p.font, p.ppem.to_bits(), p.glyph, stroke.to_bits(), p.bold, p.italic, join_code, p.quarter);
-            match memo.get(&key) {
-                Some(bitmap) if join_code != 3 => bitmap.clone(),
+            let (bitmap, fallback) = match memo.bitmaps.get(&key) {
+                Some(found) if join_code != 3 => found.clone(),
                 _ => {
-                    let bitmap = glyph_bitmap(p, stroke, join, assets)?;
+                    let found = glyph_bitmap_found(&glyph_keys(p, stroke, join), assets)?;
                     if join_code != 3 {
-                        memo.insert(key, bitmap.clone());
+                        memo.bitmaps.insert(key, found.clone());
                     }
-                    bitmap
+                    found
                 }
-            }
+            };
+            memo.fallback |= fallback;
+            bitmap
         }
         None => glyph_bitmap(p, stroke, join, assets)?,
     };
@@ -1462,8 +1487,9 @@ pub struct TextLayerCache {
     glyphs: GlyphMemo,
     /// The device scale node entries were made at
     node_scale: u64,
-    /// The fonts and text revision (AssetStore::text_revision) node entries and glyph bitmaps were made under
-    inputs: Option<(Value, u64)>,
+    /// The fonts, text revision and glyph arrivals (AssetStore::text_revision, glyph_arrivals) node entries and glyph
+    /// bitmaps were made under
+    inputs: Option<(Value, u64, u64)>,
     bytes: usize,
     clock: u64,
     serial: u64,
@@ -1746,6 +1772,20 @@ fn same_bits(a: &Value, b: &Value) -> bool {
         _ => a == b,
     }
 }
+/// How the text cache's inputs changed for a frame (TextLayerCache::inputs_changed)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextInputs {
+    Same,
+    /// Glyphs arrived (AssetStore::glyph_arrivals), nothing else changed
+    Arrived,
+    /// Fonts, glyph bindings or pages changed
+    Full,
+}
+/// Glyph arrivals keep text cache entries (`R_INTERFACE_TEXT_GLYPH_ARRIVALS=0`: they drop them)
+fn glyph_arrivals_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_TEXT_GLYPH_ARRIVALS").as_deref() != Ok("0"))
+}
 /// The text cache follows AssetStore::text_revision, not every asset change (`R_INTERFACE_TEXT_GLYPH_REVISION=0`: every)
 pub(crate) fn glyph_revision_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1857,20 +1897,30 @@ impl TextLayerCache {
         self.bytes -= dropped;
         self.nodes.clear();
     }
-    /// Whether the fonts or the text revision differ from the last call's (the first call: true)
-    pub fn inputs_changed(&mut self, fonts: &Value, text_revision: u64) -> bool {
-        if self.inputs.as_ref().is_some_and(|(f, r)| *r == text_revision && f == fonts) {
-            return false;
-        }
-        self.inputs = Some((fonts.clone(), text_revision));
-        true
+    /// How the fonts and glyphs changed since the last call (the first call: Full)
+    pub fn inputs_changed(&mut self, fonts: &Value, text_revision: u64, glyph_arrivals: u64) -> TextInputs {
+        let change = match &self.inputs {
+            Some((f, r, a)) if *r == text_revision && f == fonts => {
+                if *a == glyph_arrivals {
+                    return TextInputs::Same;
+                }
+                if glyph_arrivals_enabled() { TextInputs::Arrived } else { TextInputs::Full }
+            }
+            _ => TextInputs::Full,
+        };
+        self.inputs = Some((fonts.clone(), text_revision, glyph_arrivals));
+        change
     }
     /// Node entries and glyph bitmaps describe pixels only under the fonts and glyph atlases they were
-    /// made with
-    pub fn begin_frame(&mut self, assets_changed: bool) {
-        if assets_changed {
-            self.drop_nodes();
-            self.glyphs.clear();
+    /// made with. Glyphs that only arrived leave them (no entry holds a text drawn from a fallback key)
+    pub fn begin_frame(&mut self, inputs: TextInputs) {
+        match inputs {
+            TextInputs::Same => {}
+            TextInputs::Arrived => self.glyphs.drop_fallbacks(),
+            TextInputs::Full => {
+                self.drop_nodes();
+                self.glyphs.clear();
+            }
         }
     }
     fn node_bytes(entry: &NodeEntry) -> usize {
@@ -2056,11 +2106,14 @@ impl TextLayerCache {
             self.exact_hits += 1;
             return Ok(entry_plan(entry, hash, [0.0; 2]));
         }
+        self.glyphs.fallback = false;
         let quads = quads_memo(node, fonts, assets, scale, Some(&mut self.glyphs))?;
+        // A text drawn from a fallback key gets no node entry: a glyph arriving may draw it otherwise
+        let lasting = !self.glyphs.fallback;
         // Scaled quads' corners snap the same moved by whole px unless one sat on a snapping boundary
         let settled = quads.iter().all(|q| q.margin > 1e-6);
         // A node entry keyed by node_key where its quads translate with its pens, else an exact one
-        let node_entry = |relative: bool| match node_key.filter(|_| relative && settled) {
+        let node_entry = |relative: bool| match node_key.filter(|_| relative && settled && lasting) {
             Some((hash, anchor)) => Some(PendingNode {
                 hash,
                 scale_bits,
@@ -2069,7 +2122,7 @@ impl TextLayerCache {
                 strokes: node["strokes"].clone(),
                 exact: None,
             }),
-            None => exact_hash.map(|hash| PendingNode {
+            None => exact_hash.filter(|_| lasting).map(|hash| PendingNode {
                 hash,
                 scale_bits,
                 anchor: [0.0; 2],
@@ -3669,6 +3722,62 @@ mod tests {
         let _ = render(&mut off, &cases[0], false);
         let _ = render(&mut off, &cases[0], false);
         assert_eq!(off.node_hits, 0);
+    }
+    /// A bold text drawn from its plain glyph (the fallback key) keeps no node entry: when its bold glyph arrives it is
+    /// drawn from that, as a fresh layout is; a text drawn from its own keys keeps its entry through the arrival
+    #[test]
+    fn a_text_drawn_from_a_fallback_glyph_is_laid_out_again_when_its_glyph_arrives() {
+        let fonts = serde_json::json!([{"ascender": 900, "descender": -300, "unitsPerEm": 1000, "lineGap": 0, "weight": 400}]);
+        let node = |weight: f64, glyph: u32| {
+            serde_json::json!({
+                "rect": [10.0, 20.0, 100.0, 60.0],
+                "strokes": [],
+                "text": {
+                    "color": [1.0, 1.0, 1.0],
+                    "weight": weight,
+                    "lines": [{"x": 10.0, "px": 10.0, "top": 20.0, "glyphs": [[0, glyph, 0.0, 18.0]]}]
+                }
+            })
+        };
+        let (bold, plain) = (node(700.0, 41), node(400.0, 42));
+        let keys = |n: &serde_json::Value| {
+            let (placements, _) = placements(&n["text"], &fonts, false, 1.0);
+            glyph_keys(&placements[0], 0.0, None)
+        };
+        let bold_keys = keys(&bold);
+        assert_eq!(bold_keys.len(), 2, "a synthetic bold glyph and its plain fallback");
+        let row = |key: &GlyphKey, w: u32| serde_json::json!({"key": key.0.split('|').collect::<Vec<_>>(), "x": 0, "y": 0, "w": w, "h": 2, "left": 0, "top": 2});
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-text-fallback"), true);
+        assets.deliver_glyph_page("glyph-page:0:1", serde_json::json!([row(&bold_keys[1], 2), row(&keys(&plain)[0], 3)]));
+        let render = |cache: &mut TextLayerCache, assets: &AssetStore, n: &serde_json::Value| {
+            let layers = match cache.plan_with(n, &fonts, assets, 1.0, true, true).unwrap() {
+                TextPlan::Layers(layers) => layers,
+                TextPlan::Composite { layout, pixels, store } => {
+                    let rgba: Arc<[u8]> = (pixels.job())().into();
+                    cache.store(store, &pixels, rgba.clone());
+                    vec![layer_quad(layout, rgba)]
+                }
+            };
+            layers.iter().map(|l| (l.x.to_bits(), l.y.to_bits(), l.width, l.height, l.rgba.to_vec())).collect::<Vec<_>>()
+        };
+        let mut cache = TextLayerCache::default();
+        let frame = |cache: &mut TextLayerCache, assets: &AssetStore| {
+            let inputs = cache.inputs_changed(&fonts, assets.text_revision(), assets.glyph_arrivals());
+            cache.begin_frame(inputs);
+            inputs
+        };
+        frame(&mut cache, &assets);
+        let before = render(&mut cache, &assets, &bold);
+        let _ = render(&mut cache, &assets, &plain);
+        assert_eq!(cache.nodes.values().flatten().count(), 1, "the plain text's entry alone");
+        assets.deliver_glyph_page("glyph-page:0:2", serde_json::json!([row(&bold_keys[0], 1)]));
+        assert_eq!(frame(&mut cache, &assets), TextInputs::Arrived);
+        let hits = cache.node_hits;
+        let after = render(&mut cache, &assets, &bold);
+        assert_eq!(after, render(&mut TextLayerCache::default(), &assets, &bold), "equal to a fresh layout");
+        assert_ne!(after, before, "drawn from the bold glyph that arrived");
+        let _ = render(&mut cache, &assets, &plain);
+        assert_eq!(cache.node_hits, hits + 1, "the plain text's entry outlived the arrival");
     }
     #[test]
     fn text_layer_cache_keeps_node_entries_across_device_scales() {

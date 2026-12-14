@@ -149,6 +149,8 @@ pub struct AssetStore {
     asset_revision: u64,
     /// Advances with what text is drawn from: the fonts, the glyph table and glyph pages (text_revision)
     text_revision: u64,
+    /// Advances when glyphs only arrive: an atlas adding keys, a new glyph page (glyph_arrivals)
+    glyph_arrivals: u64,
     active_images: HashSet<String>,
     viewport_last: HashMap<String, AssetId>,
     /// The graphics quality level the scene's ViewportFrames are drawn for ([`Self::set_viewport_quality`])
@@ -320,6 +322,7 @@ impl AssetStore {
             manifest_job: None,
             asset_revision: 0,
             text_revision: 0,
+            glyph_arrivals: 0,
             active_images: HashSet::new(),
             viewport_last: HashMap::new(),
             viewport_quality: viewport_quality(),
@@ -1004,7 +1007,11 @@ impl AssetStore {
                     return;
                 }
                 self.bytes += size;
-                self.advance(Some(&texture.id));
+                if texture.id.0.starts_with("glyph-page:") {
+                    self.glyphs_arrived();
+                } else {
+                    self.advance(Some(&texture.id));
+                }
                 self.files.insert(texture.id.clone(), file);
                 events.push(AssetEvent::TextureReady(texture.id.clone()));
                 self.textures.insert(
@@ -1020,7 +1027,7 @@ impl AssetStore {
                     return;
                 }
                 self.active_pages.insert(id.clone());
-                self.advance(None);
+                self.glyphs_arrived();
                 if !self.atlases.contains_key(&id) && self.atlases.len() >= 128 {
                     let oldest = self
                         .atlases
@@ -1034,6 +1041,7 @@ impl AssetStore {
                         self.atlases.remove(&oldest);
                         self.files.remove(&oldest);
                         self.glyphs.retain(|_, glyph| glyph.page != oldest);
+                        self.advance(Some(&oldest));
                         self.signatures.retain(|_, pages| !pages.contains(&oldest));
                         if let Some(old) = self.textures.remove(&oldest) {
                             self.bytes -= old.texture.rgba.len();
@@ -1050,6 +1058,8 @@ impl AssetStore {
                 }
                 // The pages glyphs of this page were bound to before it came (glyph_moved_drops_coverage)
                 let mut moved: HashSet<AssetId> = HashSet::new();
+                // A key bound again (moved, or the same page again) may draw otherwise: text drawn before is stale
+                let mut rebound = false;
                 if let Some(rows) = atlas["glyphs"].as_array() {
                     for row in rows {
                         let Some(key) = row["key"].as_array() else {
@@ -1105,10 +1115,14 @@ impl AssetStore {
                                 layers,
                             },
                         );
-                        if let Some(before) = before
-                            && before.page != id
-                        {
-                            moved.insert(before.page);
+                        if let Some(before) = before {
+                            if !rebound {
+                                rebound = true;
+                                self.advance(None);
+                            }
+                            if before.page != id {
+                                moved.insert(before.page);
+                            }
                         }
                     }
                 }
@@ -1295,6 +1309,25 @@ impl AssetStore {
     /// change (a ViewportFrame's new pose each frame, an icon arriving), as render_revision does not
     pub fn text_revision(&self) -> u64 {
         self.text_revision
+    }
+    /// Advances when glyphs only arrived (new keys, a new glyph page): text drawn before draws the same unless it was
+    /// drawn from a fallback key (text::glyph_keys) the arrival may now provide
+    pub fn glyph_arrivals(&self) -> u64 {
+        self.glyph_arrivals
+    }
+    fn glyphs_arrived(&mut self) {
+        self.asset_revision = self.asset_revision.wrapping_add(1);
+        self.glyph_arrivals = self.glyph_arrivals.wrapping_add(1);
+    }
+    /// A glyph page `id` with these atlas rows, as a glyph worker delivers it
+    #[cfg(test)]
+    pub(crate) fn deliver_glyph_page(&mut self, id: &str, rows: Value) {
+        let id = AssetId(id.into());
+        let texture = TextureAsset { id: id.clone(), width: 4, height: 4, rgba: Arc::from([255u8; 16]), coverage: true };
+        let mut events = Vec::new();
+        let generation = self.generation;
+        self.handle(Completion::Texture(texture, PathBuf::from(&id.0), generation), &mut events);
+        self.handle(Completion::Atlas(id, json!({"width": 4, "height": 4, "glyphs": rows}), generation), &mut events);
     }
     /// A change to the assets: to a texture `id` (text_revision advances only for a glyph page), or to the fonts or
     /// glyph table (None)
@@ -2415,8 +2448,8 @@ pub(crate) mod tests {
         assert_eq!(assets.textures.len(), 1, "one completed pose per viewport");
     }
 
-    /// A ViewportFrame's new pose (any image) advances the render revision but not the text revision; a glyph page
-    /// advances both
+    /// A ViewportFrame's new pose (any image) advances the render revision but not the text revision; a new glyph page
+    /// is a glyph arrival
     #[test]
     fn images_leave_the_text_revision_and_glyph_pages_advance_it() {
         let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-helper"), true);
@@ -2433,10 +2466,24 @@ pub(crate) mod tests {
         assert!(assets.render_revision() != render);
         assert_eq!(assets.text_revision(), text, "images leave the text revision");
         assets.handle(Completion::Texture(texture("glyph-page:0:1", 9), "glyph-page:0:1".into(), generation), &mut events);
-        assert_ne!(assets.text_revision(), text, "a glyph page advances it");
-        let text = assets.text_revision();
+        assert_eq!(assets.text_revision(), text, "a new glyph page leaves it");
+        assert_ne!(assets.glyph_arrivals(), 0, "a new glyph page is an arrival");
         assets.activate_fonts(&json!([{"file": "other.ttf"}]));
         assert_ne!(assets.text_revision(), text, "other fonts advance it");
+    }
+
+    /// New glyphs (an atlas of new keys, a new page) are arrivals; a key bound again advances the text revision
+    #[test]
+    fn new_glyphs_arrive_and_rebound_keys_advance_the_text_revision() {
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-helper"), true);
+        let row = |glyph: u32| json!({"key": [0, 18, glyph, 0], "x": 0, "y": 0, "w": 1, "h": 1, "left": 0, "top": 1});
+        let (text, arrivals) = (assets.text_revision(), assets.glyph_arrivals());
+        assets.deliver_glyph_page("glyph-page:0:1", json!([row(41)]));
+        assets.deliver_glyph_page("glyph-page:0:2", json!([row(42)]));
+        assert_eq!(assets.text_revision(), text, "new keys on new pages leave the text revision");
+        assert!(assets.glyph_arrivals() != arrivals);
+        assets.deliver_glyph_page("glyph-page:0:3", json!([row(41)]));
+        assert_ne!(assets.text_revision(), text, "a key bound again advances it");
     }
     #[test]
     fn glyph_discovery_ignores_placement_but_tracks_style() {
