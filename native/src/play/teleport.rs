@@ -218,8 +218,18 @@ impl Options {
     /// The options of the run a teleport opens: these, but the target's place (`--place`), its snapshots (`--snapshot
     /// <place>=<file>`; the start place's plain `--snapshot`s stay behind) and a client profile layer of what the player
     /// arrives with: `game.placeId` and `game.privateServerId` the target's, `joinData` the source place and game, the players
-    /// teleported together and their teleport data (`source`: the place it leaves, `source_game`: its game id)
+    /// teleported together and their teleport data (`source`: the place it leaves, `source_game`: its game id).
+    ///
+    /// The start place's boot (`--boot-frames`, `--boot-ready`) stays behind too: a client arriving by a teleport draws the
+    /// place's own loading screen from its first frame. Kept, the owner's lobby → match teleport stepped the match 300 frames
+    /// without drawing inside one window frame (3.7 s of 6.5 s), its lobby's ready check never true there.
+    /// R_INTERFACE_PLAY_TELEPORT_BOOT=1 keeps them.
     pub fn teleported(&self, teleport: &Teleport, source: f64, source_game: f64) -> Options {
+        let keep = self.teleport_boot || std::env::var("R_INTERFACE_PLAY_TELEPORT_BOOT").as_deref() == Ok("1");
+        self.teleported_with(teleport, source, source_game, keep)
+    }
+
+    fn teleported_with(&self, teleport: &Teleport, source: f64, source_game: f64, keep_boot: bool) -> Options {
         // (the layer the run arrived with by a teleport goes: this one's replaces it)
         let mut engine = Vec::new();
         let mut words = self.engine.iter().peekable();
@@ -243,7 +253,8 @@ impl Options {
         }
         let layer = json!({ "game": { "placeId": number(teleport.place_id), "privateServerId": teleport.private_server_id }, "joinData": join }).to_string();
         engine.extend(["--client-profile".to_string(), layer.clone()]);
-        Options { engine, arrived: Some(layer), ..self.clone() }
+        let (boot_frames, boot_ready) = if keep_boot { (self.boot_frames, self.boot_ready.clone()) } else { (0, None) };
+        Options { engine, arrived: Some(layer), boot_frames, boot_ready, ..self.clone() }
     }
 }
 
@@ -293,6 +304,24 @@ mod tests {
         let words = back.engine.join(" ");
         assert!(words.contains("--place lobby") && words.contains("--snapshot l.rbxl") && !words.contains("m.rbxl"), "{words}");
         assert_eq!(back.engine.iter().filter(|word| *word == "--client-profile").count(), 1, "{words}");
+    }
+
+    /// The start place's boot stays behind: the arriving place draws from its first frame (unless
+    /// R_INTERFACE_PLAY_TELEPORT_BOOT=1)
+    #[test]
+    fn a_teleport_leaves_the_start_places_boot_behind() {
+        let parsed = options(&["--project", "p", "--place", "lobby", "--boot-frames", "184", "--boot-ready", "ready.luau"]);
+        assert_eq!((parsed.boot_frames, parsed.boot_ready.clone()), (184, Some(PathBuf::from("ready.luau"))));
+        let teleport = Teleport { place_id: 2.0, place: "game".into(), members: vec![1.0], private_server_id: String::new(), teleport_data: None };
+        let next = parsed.teleported_with(&teleport, 5.0, 0.0, false);
+        assert_eq!((next.boot_frames, next.boot_ready), (0, None));
+        let kept = parsed.teleported_with(&teleport, 5.0, 0.0, true);
+        assert_eq!((kept.boot_frames, kept.boot_ready), (184, Some(PathBuf::from("ready.luau"))));
+        // (a replay of a run whose teleports kept it opens them as the run did, and so does the next teleport)
+        let replaying = Options { teleport_boot: true, ..parsed.clone() };
+        let next = replaying.teleported(&teleport, 5.0, 0.0);
+        assert_eq!((next.boot_frames, next.teleport_boot), (184, true));
+        assert_eq!(next.teleported(&Teleport { place: "lobby".into(), ..teleport.clone() }, 2.0, 0.0).boot_frames, 184);
     }
 
     /// A made-up project of two places (a lobby and a match, by their roots' place ids in r-interface.json), the lobby's server

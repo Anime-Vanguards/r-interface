@@ -98,6 +98,9 @@ pub struct Options {
     pub boot_frames: u64,
     /// `--boot-ready <file.luau>`: optional read-only client readiness predicate; fast-boot stops once it returns truthy
     pub boot_ready: Option<PathBuf>,
+    /// A teleport keeps `--boot-frames` and `--boot-ready` for the place it opens (Options::teleported): a profile replay of a
+    /// run that did sets it, so its teleports open as the run's did
+    pub teleport_boot: bool,
     /// `--boot-max-frames <n>`: upper frame cap for `--boot-ready` fast-boot (default 300)
     pub boot_max_frames: u64,
     /// `--boot-pack <file.r-interface-boot>`: single-file memory-mapped project boot pack (`R_INTERFACE_BOOT_PACK=0` disables)

@@ -376,6 +376,8 @@ fn replay(args: &Args) -> Result<Value> {
         options.boot_ready = run.boot_ready;
         options.boot_pack = run.boot_pack;
     }
+    // (a run whose teleports opened their places with its fast boot: a build from before they stopped)
+    options.teleport_boot = profile.segments.iter().any(|segment| segment.seg > 0 && segment.boot_frames > 0);
     if let Some(cwd) = first.options["cwd"].as_str() {
         std::env::set_current_dir(cwd).with_context(|| format!("the run's folder {cwd}"))?;
     }
