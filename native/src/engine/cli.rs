@@ -1052,13 +1052,13 @@ impl Host {
 
     /// [`Host::start`], `setup` called with a loopback pair's server (its VM and engine) once it is linked, before its scripts
     /// start: a play run's request handler goes in there (play/teleport.rs)
-    pub fn start_with(args: &Args, setup: Option<&ServerSetup<'_>>) -> Result<Host, String> {
+    pub fn start_with(args: &Args, setup: Option<ServerSetup>) -> Result<Host, String> {
         Host::start_with_prefetch(args, setup, None)
     }
 
     /// [`Host::start_with`], also attaching a module [`super::lua::modules::Prefetch`] handle to the server and client
     /// engines so cold boot reads and compiles overlap startup across background threads.
-    pub fn start_with_prefetch(args: &Args, setup: Option<&ServerSetup<'_>>, prefetch: Option<std::sync::Arc<super::lua::modules::Prefetch>>) -> Result<Host, String> {
+    pub fn start_with_prefetch(args: &Args, setup: Option<ServerSetup>, prefetch: Option<std::sync::Arc<super::lua::modules::Prefetch>>) -> Result<Host, String> {
         let _memory = crate::memtrace::scope(crate::memtrace::Tag::Project);
         let started = Instant::now();
         let prepared = prepare(args)?;
@@ -1591,8 +1591,15 @@ const ROSTER_ONE_MOMENT: &str = "a --client-profile roster of several clients re
 /// A loopback run's server, started before its client, and the run's options as prepared: a roster's other clients start from
 /// them (roster.rs)
 struct Loopback {
-    server: super::Emulator,
+    server: LoopbackServer,
     options: Options,
+}
+
+/// A loopback pair's server before it is linked: on the client's thread, or on a thread of its own (R_ENGINE_LOOPBACK_THREADS=1 at
+/// R_ENGINE_LOOPBACK_CLIENT_LATENCY=2: the emulator's loopback start_threaded), where its frames step beside the window's
+enum LoopbackServer {
+    Here(super::Emulator),
+    Thread(super::loopback::thread::EngineThread),
 }
 
 /// `--run-context loopback`'s server (the emulator's "Loopback run context"): started before its client, the story's
@@ -1629,20 +1636,35 @@ fn loopback_server_with_prefetch(
     // (a play run's server loads what a server loads: animations and the other assets the game asks for, downloaded as `r-engine
     // record`'s engines download them)
     let downloads = args.play && !args.offline;
-    let server = super::loopback::start_server(&super::new_engine, &prepared.options, &core, &|engine| {
+    let live_fetches = args.live_fetches;
+    let setup = move |engine: &Rc<Engine>| {
         if let Some(prefetch) = &prefetch {
             super::lua::modules::use_prefetch(engine, prefetch.clone());
         }
         if downloads {
             super::animation::enable(engine, super::animation::Loading { directories: Vec::new(), download: true });
-            if args.live_fetches {
+            if live_fetches {
                 super::fetches::prepare(engine);
             }
         }
-    })?;
-    if args.play && args.server_harness.is_none() {
-        answer_teleports_as_studio(&server)?;
-    }
+    };
+    let answers = args.play && args.server_harness.is_none();
+    // (a server on a thread of its own, made there: its frames step beside the window's)
+    let server = if super::loopback::threads_wanted(&prepared.options, args.latency.unwrap_or(1)) {
+        let threaded = super::loopback::ThreadedServer { new_engine: std::sync::Arc::new(super::new_engine), setup: Box::new(setup) };
+        let server = super::loopback::start_threaded(threaded, &prepared.options, &core)?;
+        eprintln!("r-interface: the loopback server steps on a thread of its own (R_ENGINE_LOOPBACK_THREADS=1)");
+        if answers {
+            server.call(|lua, _| answer_teleports_on(lua))?;
+        }
+        LoopbackServer::Thread(server)
+    } else {
+        let server = super::loopback::start_server(&super::new_engine, &prepared.options, &core, &setup)?;
+        if answers {
+            answer_teleports_as_studio(&server)?;
+        }
+        LoopbackServer::Here(server)
+    };
     Ok(Some(Loopback { server, options: prepared.options.clone() }))
 }
 
@@ -1655,8 +1677,13 @@ fn loopback_server_with_prefetch(
 /// request does. The place's data store, memory store and messaging requests go through as before. r-interface play's own handler
 /// (play/teleport.rs) takes its place and falls back on it for a teleport it does not follow.
 fn answer_teleports_as_studio(server: &super::Emulator) -> Result<(), String> {
-    let Some(on_request) = super::lua::stubs::on_request(&server.lua) else { return Ok(()) };
-    on_request.call::<()>(studio_teleports(&server.lua)?).map_err(|error| error.to_string())
+    answer_teleports_on(&server.lua)
+}
+
+/// [`answer_teleports_as_studio`] in the server's VM `lua`
+fn answer_teleports_on(lua: &Lua) -> Result<(), String> {
+    let Some(on_request) = super::lua::stubs::on_request(lua) else { return Ok(()) };
+    on_request.call::<()>(studio_teleports(lua)?).map_err(|error| error.to_string())
 }
 
 /// The handler [`answer_teleports_as_studio`] installs, made in `lua` (a server's VM): Studio's answer to a teleport request
@@ -1736,7 +1763,7 @@ fn mount_story_project(lua: &Lua, engine: &Rc<Engine>, args: &Args, spec: &story
 }
 
 /// What a host does with a loopback pair's server before its scripts start ([`Host::start_with`])
-pub type ServerSetup<'a> = dyn Fn(&Lua, &Rc<Engine>) -> Result<(), String> + 'a;
+pub type ServerSetup = std::sync::Arc<dyn Fn(&Lua, &Rc<Engine>) -> Result<(), String> + Send + Sync>;
 
 /// [`mount_story_project`], `setup` given the server once it is linked
 fn mount_story_project_with(
@@ -1746,16 +1773,19 @@ fn mount_story_project_with(
     spec: &story::ProjectSpec,
     started: Instant,
     server: Option<Loopback>,
-    setup: Option<&ServerSetup<'_>>,
+    setup: Option<ServerSetup>,
 ) -> Result<story::Project, String> {
     let Some(Loopback { server, options }) = server else { return story::mount_project(lua, engine, spec, started) };
     let client = story::ProjectSpec { roots: Vec::new(), snapshots: Vec::new(), snapshot_dir: None, mounts: Vec::new(), ..spec.clone() };
     let mut project = story::mount_project(lua, engine, &client, started)?;
     let latency = args.latency.unwrap_or(1);
-    super::loopback::link(server, lua, engine, super::loopback::Spec { latency, record_server: false, ..Default::default() })?;
+    let spec = super::loopback::Spec { latency, record_server: false, ..Default::default() };
+    match server {
+        LoopbackServer::Here(server) => super::loopback::link(server, lua, engine, spec)?,
+        LoopbackServer::Thread(server) => super::loopback::link_threaded(server, lua, engine, spec)?,
+    }
     if let Some(setup) = setup {
-        let (server_lua, server) = engine.peer_server().ok_or("the loopback server is gone")?;
-        setup(&server_lua, &server)?;
+        engine.with_server(move |server_lua, server| setup(server_lua, server)).ok_or("the loopback server is gone")??;
     }
     let harness = args.server_harness.as_deref().map(std::path::Path::new);
     if !options.roster.is_empty() {

@@ -472,7 +472,7 @@ pub struct Play {
     halted: Option<String>,
     overruns: (u32, usize),
     /// The teleports the server lets through, the one to follow among them ([`teleport`])
-    teleports: Rc<teleport::Teleports>,
+    teleports: std::sync::Arc<teleport::Teleports>,
     /// Output of the places the run left by a teleport, not reported yet
     carried: Vec<Value>,
     /// World frames drawn so far (used to trigger background pipeline-cache saves on frames 1 and 10)
@@ -565,6 +565,15 @@ fn remembers(options: &Options) -> bool {
     remembers_with(options, std::env::var("R_INTERFACE_PLAY_REMEMBER").ok().as_deref())
 }
 
+/// Runs `f` on side `index` of a play's loopback pair: 0 the client (`engine`), 1 its server, on the server's own thread when it has one
+/// (the emulator's loopback start_threaded). None when the engine has no such side.
+pub(crate) fn on_side<R: Send + 'static>(engine: &Rc<Engine>, index: usize, f: impl FnOnce(&Rc<Engine>) -> R + Send + 'static) -> Option<R> {
+    match index {
+        0 => Some(f(engine)),
+        _ => engine.with_server(move |_, server| f(server)),
+    }
+}
+
 fn remembers_with(options: &Options, switch: Option<&str>) -> bool {
     match switch {
         Some("0") => false,
@@ -575,9 +584,7 @@ fn remembers_with(options: &Options, switch: Option<&str>) -> bool {
 
 fn remember_bundles(engine: &Engine) {
     engine::project::model_assets::remember(engine);
-    if let Some((_, server)) = engine.peer_server() {
-        engine::project::model_assets::remember(&server);
-    }
+    engine.with_server(|_, server| engine::project::model_assets::remember(server));
 }
 
 impl Drop for Play {
@@ -996,17 +1003,13 @@ fn load_prefetch_list(path: &Path) -> Option<Vec<String>> {
 fn collect_boot_sources(engine: &Rc<Engine>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    let mut take = |eng: &Engine| {
-        for path in engine::lua::modules::read_files(eng) {
-            if (path.ends_with(".luau") || path.ends_with(".lua") || path.ends_with(".json")) && seen.insert(path.clone()) {
-                out.push(path);
-            }
+    // (the server's first, read on its own thread when it has one)
+    let server = engine.with_server(|_, server| engine::lua::modules::read_files(server)).unwrap_or_default();
+    for path in server.into_iter().chain(engine::lua::modules::read_files(engine)) {
+        if (path.ends_with(".luau") || path.ends_with(".lua") || path.ends_with(".json")) && seen.insert(path.clone()) {
+            out.push(path);
         }
-    };
-    if let Some((_, server)) = engine.peer_server() {
-        take(&server);
     }
-    take(engine);
     out
 }
 
@@ -1588,7 +1591,7 @@ pub struct ParkedPlay {
     boot_frames: usize,
     halted: Option<String>,
     overruns: (u32, usize),
-    teleports: Rc<teleport::Teleports>,
+    teleports: std::sync::Arc<teleport::Teleports>,
     profile: Option<crate::luau_profile::ProfileGuard>,
     _frozen: FrozenBatchGuard,
     _boot_pack: Option<engine::boot_pack::ActiveGuard>,
@@ -1628,7 +1631,7 @@ struct ParkedPlayRest {
     boot_frames: usize,
     halted: Option<String>,
     overruns: (u32, usize),
-    teleports: Rc<teleport::Teleports>,
+    teleports: std::sync::Arc<teleport::Teleports>,
     profile: Option<crate::luau_profile::ProfileGuard>,
     _frozen: FrozenBatchGuard,
     _boot_pack: Option<engine::boot_pack::ActiveGuard>,
@@ -2010,8 +2013,8 @@ impl Play {
 
         let profile = crate::luau_profile::begin();
         let teleports = teleport::Teleports::new(options);
-        let install: &engine::cli::ServerSetup = &|lua, server| teleports.install(lua, server);
-        let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install), prefetch).map_err(anyhow::Error::msg)?;
+        let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
+        let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
         log_mem("host_start");
         crate::luau_profile::install(&host.lua);
         let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
@@ -2089,7 +2092,7 @@ impl Play {
         let boot_frames = log.len();
         if boot_t {
             let client_luau_mb = host.lua.used_memory() as f64 / (1024.0 * 1024.0);
-            let server_luau_mb = host.engine.peer_server().map_or(0.0, |(lua, _)| lua.used_memory() as f64 / (1024.0 * 1024.0));
+            let server_luau_mb = host.engine.with_server(|lua, _| lua.used_memory()).map_or(0.0, |bytes| bytes as f64 / (1024.0 * 1024.0));
             eprintln!("[boot] {{\"phase\":\"standby_fast_boot\",\"frames\":{boot_frames},\"ms\":{:.2},\"client_luau_mb\":{client_luau_mb:.2},\"server_luau_mb\":{server_luau_mb:.2}}}", ms(t_open));
         }
         log_mem("fast_boot");
@@ -2290,9 +2293,9 @@ impl Play {
         let profile = crate::luau_profile::begin();
         // (the server's request handler goes in before its scripts start: the launcher's --requests, then the teleports)
         let teleports = teleport::Teleports::new(options);
-        let install: &engine::cli::ServerSetup = &|lua, server| teleports.install(lua, server);
+        let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
         let t_host = Instant::now();
-        let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install), prefetch).map_err(anyhow::Error::msg)?;
+        let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
         let host_start_ms = ms(t_host);
         crate::luau_profile::install(&host.lua);
         let t_mount = Instant::now();
@@ -2943,11 +2946,11 @@ impl Play {
     /// The client's and the server's live instances, and the server's Luau heap (bytes): the overlay's gauges, read when
     /// it is open.
     pub fn gauges(&self) -> Gauges {
-        let server = self.host.engine.peer_server();
+        let server = self.host.engine.with_server(|lua, engine| (engine.state.borrow().dom.live_count() as u64, lua.used_memory() as u64));
         Gauges {
             client_instances: self.host.engine.state.borrow().dom.live_count() as u64,
-            server_instances: server.as_ref().map(|(_, engine)| engine.state.borrow().dom.live_count() as u64),
-            server_heap: server.as_ref().map(|(lua, _)| lua.used_memory() as u64),
+            server_instances: server.map(|(instances, _)| instances),
+            server_heap: server.map(|(_, heap)| heap),
         }
     }
 
@@ -3362,8 +3365,8 @@ impl Play {
         match side {
             "client" => eval_on(&self.host.lua, &self.host.engine.clone(), source),
             "server" => {
-                let (lua, server) = self.host.engine.peer_server().context("no server")?;
-                eval_on(&lua, &server, source)
+                let source = source.to_string();
+                self.host.engine.with_server(move |lua, server| eval_on(lua, server, &source)).context("no server")?
             }
             other => bail!("eval: side {other:?} is client or server"),
         }
@@ -3728,8 +3731,8 @@ fn warm_assets(options: &Options) -> Result<()> {
         None
     };
     let teleports = teleport::Teleports::new(options);
-    let install: &engine::cli::ServerSetup = &|lua, server| teleports.install(lua, server);
-    let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install), prefetch).map_err(anyhow::Error::msg)?;
+    let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
+    let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
     let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
     let mut assets = AssetStore::new(repo, assets_offline(args.offline));
     let mut scene = SceneStore::default();

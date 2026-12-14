@@ -175,7 +175,7 @@ impl Play {
         };
         Clock {
             client_epoch_ms,
-            server_epoch_ms: engine.peer_server().map(|(_, server)| server.state.borrow().sched.epoch_millis),
+            server_epoch_ms: engine.with_server(|_, server| server.state.borrow().sched.epoch_millis),
             zone_seconds: crate::engine::scheduler::standard_offset_seconds(),
             zone_min_seconds: crate::engine::scheduler::standard_offset_min_seconds(),
             random_seed,
@@ -202,8 +202,8 @@ impl Play {
     pub fn unemulated(&self) -> Vec<Value> {
         let engine = &self.host.engine;
         let mut sides = vec![engine.state.borrow().output.unemulated()];
-        if let Some((_, server)) = engine.peer_server() {
-            sides.push(server.state.borrow().output.unemulated());
+        if let Some(server) = engine.with_server(|_, server| server.state.borrow().output.unemulated()) {
+            sides.push(server);
         }
         match crate::engine::output::unemulated(&sides) {
             Some(Value::Array(list)) => list,
@@ -222,7 +222,7 @@ impl Play {
         // step elsewhere)
         // SAFETY: the counters are the VM's own, alive while its engine is
         let luau_work = |engine: &crate::engine::Engine| engine.state.borrow().sched.vm_counters.map(|counters| crate::engine::cost::collector_work(unsafe { &*counters }));
-        let server_work = self.host.engine.peer_server().and_then(|(_, server)| luau_work(&server));
+        let server_work = self.host.engine.with_server(move |_, server| luau_work(server)).flatten();
         json!({
             "seg": self.segment,
             "frame": self.frame(),

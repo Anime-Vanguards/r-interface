@@ -15,13 +15,8 @@
 //! own (the emulator's `model_assets::prepare_ahead`): what a script's first look at one makes is the same either way, so a
 //! replay leaves them to the look.
 
-use std::rc::Rc;
-
 use super::Play;
-use crate::engine::{
-    Engine,
-    fetches::{self, Arrival, Mode},
-};
+use crate::engine::fetches::{self, Arrival, Mode};
 
 /// The client's, then the loopback server's
 pub type Sides<T> = [Vec<T>; 2];
@@ -82,27 +77,23 @@ pub fn replay_plan<'a>(live: bool, frames: impl Iterator<Item = &'a Frame>) -> O
 }
 
 impl Play {
-    fn fetch_engines(&self) -> [Option<Rc<Engine>>; 2] {
-        [Some(self.host.engine.clone()), self.host.engine.peer_server().map(|(_, engine)| engine)]
-    }
-
     /// The place is open: from here on its downloads run beside its frames, where its options say so
     pub(super) fn begin_fetches(&self) {
         let Some(plan) = &self.options.fetches else { return };
-        for (index, engine) in self.fetch_engines().into_iter().enumerate() {
-            let Some(engine) = engine else { continue };
-            fetches::begin(
-                &engine,
-                match plan {
-                    Plan::Live => Mode::Live,
-                    Plan::Replay(files) => Mode::Replay(files[index].clone()),
-                },
-            );
-            // (a live window's model bundles, downloaded and converted beside its frames: a script's first look at one held a frame
-            // while it was; R_INTERFACE_PLAY_BUNDLES_AHEAD=0 leaves them to that look)
-            if *plan == Plan::Live && std::env::var("R_INTERFACE_PLAY_BUNDLES_AHEAD").as_deref() != Ok("0") {
-                crate::engine::project::model_assets::prepare_ahead(&engine);
-            }
+        // (a live window's model bundles, downloaded and converted beside its frames: a script's first look at one held a frame
+        // while it was; R_INTERFACE_PLAY_BUNDLES_AHEAD=0 leaves them to that look)
+        let ahead = *plan == Plan::Live && std::env::var("R_INTERFACE_PLAY_BUNDLES_AHEAD").as_deref() != Ok("0");
+        for index in 0..2 {
+            let mode = match plan {
+                Plan::Live => Mode::Live,
+                Plan::Replay(files) => Mode::Replay(files[index].clone()),
+            };
+            super::on_side(&self.host.engine, index, move |engine| {
+                fetches::begin(engine, mode);
+                if ahead {
+                    crate::engine::project::model_assets::prepare_ahead(engine);
+                }
+            });
         }
     }
 
@@ -119,13 +110,17 @@ impl Play {
             return frame;
         }
         let given = matches!(self.options.fetches, Some(Plan::Replay(_))).then(|| self.given_fetches.clone().unwrap_or_default());
-        for (index, engine) in self.fetch_engines().into_iter().enumerate() {
-            let Some(engine) = engine else { continue };
+        for index in 0..2 {
             match &given {
-                None => frame.arrived[index] = fetches::take(&engine).into_iter().map(|arrival| File { file: arrival.file, error: arrival.error }).collect(),
+                None => {
+                    if let Some(arrived) = super::on_side(&self.host.engine, index, |engine| fetches::take(engine).into_iter().map(|arrival| File { file: arrival.file, error: arrival.error }).collect()) {
+                        frame.arrived[index] = arrived;
+                    }
+                }
                 Some(given) => {
                     let arrivals: Vec<Arrival> = given.arrived[index].iter().map(|file| Arrival { file: file.file.clone(), error: file.error.clone() }).collect();
-                    if let Err(problem) = fetches::give(&engine, &arrivals) {
+                    let Some(given_here) = super::on_side(&self.host.engine, index, move |engine| fetches::give(engine, &arrivals)) else { continue };
+                    if let Err(problem) = given_here {
                         self.fetch_difference.get_or_insert(problem);
                     }
                     frame.arrived[index] = given.arrived[index].clone();
@@ -141,9 +136,9 @@ impl Play {
             return;
         }
         let mut asked = Sides::default();
-        for (index, engine) in self.fetch_engines().into_iter().enumerate() {
-            if let Some(engine) = engine {
-                asked[index] = fetches::asked(&engine);
+        for (index, side) in asked.iter_mut().enumerate() {
+            if let Some(files) = super::on_side(&self.host.engine, index, |engine| fetches::asked(engine)) {
+                *side = files;
             }
         }
         if let Some(given) = self.given_fetches.take()

@@ -70,45 +70,41 @@ pub fn start(given: Option<&Sides>) -> ClockTapeStart {
 /// Takes opening clock reads directly from a client `Engine` and its loopback peer server.
 pub(super) fn take_from_engine(engine: &Rc<Engine>) -> Sides {
     let mut sides = Sides::default();
-    let engines = [Some(engine.clone()), engine.peer_server().map(|(_, server)| server)];
-    for (index, eng) in engines.into_iter().enumerate() {
-        let Some(eng) = eng else { continue };
-        let mut state = eng.state.borrow_mut();
-        if let ClockTape::Record(values) = &mut state.sched.clock_tape {
-            sides[index] = encode(&std::mem::take(values));
+    for (index, side) in sides.iter_mut().enumerate() {
+        let taken = super::on_side(engine, index, |engine| match &mut engine.state.borrow_mut().sched.clock_tape {
+            ClockTape::Record(values) => Some(encode(&std::mem::take(values))),
+            _ => None,
+        });
+        if let Some(Some(values)) = taken {
+            *side = values;
         }
     }
     sides
 }
 
 impl Play {
-    /// The client's engine and the loopback server's
-    fn clock_engines(&self) -> [Option<Rc<Engine>>; 2] {
-        [Some(self.host.engine.clone()), self.host.engine.peer_server().map(|(_, engine)| engine)]
-    }
-
     /// The reads since the last take, both sides', kept (a run); in a replay, whether the reads given matched the reads made
     /// ([`Play::clock_difference`])
     pub(super) fn take_clocks(&mut self) -> Sides {
         let mut sides = Sides::default();
-        for (index, engine) in self.clock_engines().into_iter().enumerate() {
-            let Some(engine) = engine else { continue };
-            let (left, short) = {
+        for (index, kept) in sides.iter_mut().enumerate() {
+            let taken = super::on_side(&self.host.engine, index, |engine| {
                 let mut state = engine.state.borrow_mut();
                 let short = std::mem::take(&mut state.sched.clock_tape_short);
                 match &mut state.sched.clock_tape {
-                    ClockTape::Record(values) => {
-                        sides[index] = encode(&std::mem::take(values));
-                        (0, short)
-                    }
+                    ClockTape::Record(values) => (Some(encode(&std::mem::take(values))), 0, short),
                     ClockTape::Replay(values) => {
                         let left = values.len();
                         values.clear();
-                        (left, short)
+                        (None, left, short)
                     }
-                    ClockTape::Off => (0, 0),
+                    ClockTape::Off => (None, 0, 0),
                 }
-            };
+            });
+            let Some((recorded, left, short)) = taken else { continue };
+            if let Some(recorded) = recorded {
+                *kept = recorded;
+            }
             if (left > 0 || short > 0) && self.clock_difference.is_none() {
                 let side = if index == 0 { "the client" } else { "the server" };
                 self.clock_difference = Some(if short > 0 {
@@ -123,10 +119,9 @@ impl Play {
 
     /// A replayed frame's reads, given to both sides before it steps (its evals and input included)
     pub fn give_clocks(&mut self, sides: &Sides) {
-        for (index, engine) in self.clock_engines().into_iter().enumerate() {
-            if let Some(engine) = engine {
-                engine.state.borrow_mut().sched.clock_tape = ClockTape::Replay(decode(&sides[index]).into());
-            }
+        for (index, side) in sides.iter().enumerate() {
+            let values = decode(side);
+            super::on_side(&self.host.engine, index, move |engine| engine.state.borrow_mut().sched.clock_tape = ClockTape::Replay(values.into()));
         }
     }
 

@@ -20,9 +20,9 @@
 //! places); a place file or a Rojo project file has no others.
 
 use std::{
-    cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::{Arc, Mutex},
 };
 
 use mlua::prelude::*;
@@ -52,20 +52,21 @@ pub struct Teleport {
 /// asked for, with the frames stepped since
 pub struct Teleports {
     options: Options,
-    player: RefCell<f64>,
-    places: RefCell<Option<Vec<(String, f64)>>>,
-    pending: RefCell<Option<(Teleport, u32)>>,
+    // (shared with the server's handler, which a server on a thread of its own runs there: r-engine loopback start_threaded)
+    player: Mutex<f64>,
+    places: Mutex<Option<Vec<(String, f64)>>>,
+    pending: Mutex<Option<(Teleport, u32)>>,
 }
 
 impl Teleports {
-    pub fn new(options: &Options) -> Rc<Teleports> {
-        Rc::new(Teleports { options: options.clone(), player: RefCell::new(0.0), places: RefCell::new(None), pending: RefCell::new(None) })
+    pub fn new(options: &Options) -> Arc<Teleports> {
+        Arc::new(Teleports { options: options.clone(), player: Mutex::new(0.0), places: Mutex::new(None), pending: Mutex::new(None) })
     }
 
     /// Installs the request handler on a loopback pair's `server` (its VM `lua`), before its scripts start: the
     /// `--requests` module's handler first, then the teleports
-    pub fn install(self: &Rc<Self>, lua: &Lua, server: &Rc<Engine>) -> Result<(), String> {
-        *self.player.borrow_mut() = server.profile().identity.user_id();
+    pub fn install(self: &Arc<Self>, lua: &Lua, server: &Rc<Engine>) -> Result<(), String> {
+        *lock(&self.player) = server.profile().identity.user_id();
         let requests = match &self.options.requests {
             Some(file) => Some(load_requests(lua, server, file)?),
             None => None,
@@ -86,16 +87,16 @@ impl Teleports {
 
     /// The project's places by place id, read once
     fn places(&self) -> Vec<(String, f64)> {
-        self.places.borrow_mut().get_or_insert_with(|| project_places(&self.options)).clone()
+        lock(&self.places).get_or_insert_with(|| project_places(&self.options)).clone()
     }
 
     /// A TeleportAsync the server's scripts asked for: whether it goes through (followed: the playing player is in it and a
     /// place of the project has its place id; or another is followed already). Else it gets Studio's answer.
     fn asked(&self, place_id: f64, ids: Vec<f64>, code: &str, server: &str, data: Option<&str>) -> bool {
-        if !ids.contains(&*self.player.borrow()) {
+        if !ids.contains(&*lock(&self.player)) {
             return false;
         }
-        if self.pending.borrow().is_some() {
+        if lock(&self.pending).is_some() {
             return true;
         }
         let places = self.places();
@@ -114,13 +115,13 @@ impl Teleports {
             (code, _) => private_server_id(code),
         };
         let teleport = Teleport { place_id, place: place.clone(), members: ids, private_server_id, teleport_data: data.and_then(|text| serde_json::from_str(text).ok()) };
-        *self.pending.borrow_mut() = Some((teleport, 0));
+        *lock(&self.pending) = Some((teleport, 0));
         true
     }
 
     /// The teleport to follow now, if one was asked for a frame before the last ([`super::Play::step`] asks after each frame)
     pub fn ready(&self) -> Option<Teleport> {
-        let mut pending = self.pending.borrow_mut();
+        let mut pending = lock(&self.pending);
         let (_, frames) = pending.as_mut()?;
         *frames += 1;
         if *frames < 2 {
@@ -128,6 +129,11 @@ impl Teleports {
         }
         pending.take().map(|(teleport, _)| teleport)
     }
+}
+
+/// A teleports cell, locked (a lock a panic left is taken as it is: the cells hold plain values)
+fn lock<T>(cell: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    cell.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A reserved server's private server id, from its access code: an id shaped as Roblox's (a GUID), the same for one code
@@ -370,8 +376,8 @@ end)
         let mut args = engine::cli::parse_command(&engine::cli::with_rojo_project(&options.engine).unwrap()).unwrap();
         args.play = true;
         let teleports = Teleports::new(&options);
-        let install: &engine::cli::ServerSetup = &|lua, server| teleports.install(lua, server);
-        let mut host = engine::cli::Host::start_with(&args, Some(install)).unwrap();
+        let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
+        let mut host = engine::cli::Host::start_with(&args, Some(install.clone())).unwrap();
         host.mount(&args).unwrap();
         let mut followed = None;
         for _ in 0..(60 * 4) {
