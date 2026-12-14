@@ -179,8 +179,11 @@ pub struct AssetStore {
     /// What each scene node needs (its glyph signature and images), kept while the node is the same
     /// value (its Arc): request_missing reads them instead of encoding every text node's glyphs again
     needs: rustc_hash::FxHashMap<crate::scene::NodeId, NodeNeeds>,
-    /// What `needs` was computed with: the scale, the scene's image list and fonts (their Arcs)
-    needs_inputs: Option<(u64, Arc<Vec<Value>>, Arc<Value>)>,
+    /// What `needs` was computed with: the scale, the scene's image list and fonts (their Arcs), and the
+    /// listed images a node's needs can read ([`high_listed`])
+    needs_inputs: Option<NeedsInputs>,
+    /// Nodes refresh_needs read (signature and images computed), counted
+    needs_reads: u64,
     /// Bumped by every completion and font change: request_missing's result can only change with it
     /// or with the scene's needs
     request_state: u64,
@@ -191,6 +194,10 @@ pub struct AssetStore {
     /// The decoded images its workers keep between scenes, once [`AssetStore::keeping_decoded`] gave them their own
     decoded: StoreDecoded,
 }
+
+/// What a store's node needs were computed with (AssetStore::needs_inputs): the scale's bits, the scene's image list and
+/// fonts, and the listed images a node's needs can read
+type NeedsInputs = (u64, Arc<Vec<Value>>, Arc<Value>, Vec<String>);
 
 /// A scene node's asset needs (AssetStore::needs), with the node they were computed from
 struct NodeNeeds {
@@ -345,6 +352,7 @@ impl AssetStore {
             next_signature: 0,
             needs: Default::default(),
             needs_inputs: None,
+            needs_reads: 0,
             request_state: 0,
             clean_at: None,
             repo: kept_repo,
@@ -356,13 +364,25 @@ impl AssetStore {
     /// any node's needs changed (or nodes were added or removed).
     fn refresh_needs(&mut self, scene: &SceneStore) -> bool {
         let scale = scene.viewport().scale;
-        let inputs_same = self.needs_inputs.as_ref().is_some_and(|(s, images, fonts)| {
-            *s == scale.to_bits() && Arc::ptr_eq(images, scene.images_arc()) && Arc::ptr_eq(fonts, scene.fonts_arc())
-        });
+        // A new image list (a moving ViewportFrame's next picture) changes no node's needs unless the images they can
+        // read changed ([`high_listed`]): the needs stay, under the new list
+        let mut inputs_same = false;
+        if let Some((s, images, fonts, high)) = self.needs_inputs.as_mut()
+            && *s == scale.to_bits()
+            && Arc::ptr_eq(fonts, scene.fonts_arc())
+        {
+            if Arc::ptr_eq(images, scene.images_arc()) {
+                inputs_same = true;
+            } else if needs_reads_enabled() && *high == high_listed(scene.images()) {
+                *images = scene.images_arc().clone();
+                inputs_same = true;
+            }
+        }
         let mut changed = !inputs_same;
         if !inputs_same {
             self.needs.clear();
-            self.needs_inputs = Some((scale.to_bits(), scene.images_arc().clone(), scene.fonts_arc().clone()));
+            self.needs_inputs =
+                Some((scale.to_bits(), scene.images_arc().clone(), scene.fonts_arc().clone(), high_listed(scene.images())));
         }
         let mut count = 0;
         for (id, node) in scene.ordered_arcs() {
@@ -370,6 +390,7 @@ impl AssetStore {
             if self.needs.get(&id).is_some_and(|needs| std::ptr::eq(needs.node.as_ptr(), Arc::as_ptr(node))) {
                 continue;
             }
+            self.needs_reads += 1;
             let signature = self.signature_of(node, scale);
             let images = node_images(node, scale, scene.images());
             if self
@@ -394,7 +415,7 @@ impl AssetStore {
         if self
             .needs_inputs
             .as_ref()
-            .is_none_or(|(_, _, fonts)| !Arc::ptr_eq(fonts, scene.fonts_arc()))
+            .is_none_or(|(_, _, fonts, _)| !Arc::ptr_eq(fonts, scene.fonts_arc()))
         {
             self.activate_fonts(scene.fonts());
         }
@@ -1488,6 +1509,27 @@ fn image_requirements(scene: &SceneStore) -> HashSet<String> {
         .ordered_nodes()
         .flat_map(|node| node_images(node, scale, scene.images()))
         .collect()
+}
+
+/// The listed images [`node_images`] can read: the `rbxasset://...@2x.png` variants, the only ones it looks up in the
+/// scene's list (sorted: what matters is which are listed). Two lists with the same give every node the same images.
+fn high_listed(listed: &[Value]) -> Vec<String> {
+    let mut high: Vec<String> = listed
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|uri| uri.starts_with("rbxasset://") && uri.ends_with("@2x.png"))
+        .map(str::to_owned)
+        .collect();
+    high.sort_unstable();
+    high.dedup();
+    high
+}
+
+/// Whether a new image list keeps the nodes' needs when the images they can read are the same ([`high_listed`]); else
+/// every node is read again (`R_INTERFACE_NEEDS_READS=0`)
+fn needs_reads_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("R_INTERFACE_NEEDS_READS").map_or(true, |value| value != "0"))
 }
 
 /// The images one node draws: its image and its scroll bars' (with the @2x variant the scene lists)
@@ -2750,6 +2792,49 @@ pub(crate) mod tests {
         assets.wait_for_glyphs(Duration::from_secs(10));
         assert_eq!(assets.request_missing(&scene), 0);
         assert!(assets.glyph_for(0, 18.0, 42, 0.0, None).is_some());
+    }
+
+    /// A new image list (a moving ViewportFrame's next picture) reads no node again; a listed @2x variant reads them all,
+    /// and the needs are what a store reading every node finds
+    #[test]
+    fn a_new_image_list_reads_nodes_again_only_when_their_images_can_change() {
+        let scroll = |id: u64| json!({"id":id,"rect":[0,0,10,10],"scroll":{"midImage":"rbxasset://textures/ui/Scroll/scroll-middle.png"}});
+        let image = |id: u64, uri: &str| json!({"id":id,"rect":[0,0,10,10],"image":{"uri":uri}});
+        let mut scene = SceneStore::default();
+        scene.apply(&json!({"viewport":{"width":10,"height":10,"scale":2.0},"fonts":[],"images":["rbxassetid://1"],
+            "nodes":[scroll(1), image(2, "rbxassetid://1")],"layers":[]})).unwrap();
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+        assets.begin_scene(&scene);
+        assets.refresh_needs(&scene);
+        assert_eq!(assets.needs_reads, 2);
+        let fresh = |scene: &SceneStore| {
+            let mut store = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+            store.refresh_needs(scene);
+            let mut needs: Vec<(crate::scene::NodeId, Vec<String>)> = store.needs.iter().map(|(id, needs)| (*id, needs.images.clone())).collect();
+            needs.sort();
+            needs
+        };
+        let kept = |assets: &AssetStore| {
+            let mut needs: Vec<(crate::scene::NodeId, Vec<String>)> = assets.needs.iter().map(|(id, needs)| (*id, needs.images.clone())).collect();
+            needs.sort();
+            needs
+        };
+        // A ViewportFrame's picture listed, then its next one: no node read again
+        for uri in ["r-interface-viewport://7/aa", "r-interface-viewport://7/bb", "rbxassetid://2"] {
+            let before = scene.images_arc().clone();
+            scene.apply(&json!({"delta":{"nodes":[],"images":[uri]}})).unwrap();
+            assert!(!Arc::ptr_eq(&before, scene.images_arc()), "the list is new");
+            assert!(!assets.refresh_needs(&scene));
+            assert_eq!(assets.needs_reads, 2, "{uri}");
+            assert_eq!(kept(&assets), fresh(&scene));
+        }
+        // The scroll bar's @2x variant listed: every node read again, the scroll node now draws it
+        let high = format!("{}@2x.png", "rbxasset://textures/ui/Scroll/scroll-middle");
+        scene.apply(&json!({"delta":{"nodes":[],"images":[high]}})).unwrap();
+        assert!(assets.refresh_needs(&scene));
+        assert_eq!(assets.needs_reads, 4);
+        assert_eq!(kept(&assets), fresh(&scene));
+        assert!(kept(&assets)[0].1.iter().any(|uri| uri.ends_with("@2x.png")));
     }
 
     /// Dynamic glyphs need neither Node nor Python
