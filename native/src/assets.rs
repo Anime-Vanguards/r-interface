@@ -184,6 +184,12 @@ pub struct AssetStore {
     needs_inputs: Option<NeedsInputs>,
     /// Nodes refresh_needs read (signature and images computed), counted
     needs_reads: u64,
+    /// The last request pass found every text's glyphs on resident pages (each signature in `signatures`, its pages in
+    /// `active_pages`), and nothing it read changed since: the texts' signatures, `signatures`, `active_pages`. The
+    /// next pass then finds the same and skips the texts (`R_INTERFACE_TEXT_REQUEST_DIRTY=0` walks them every time)
+    texts_clean: bool,
+    /// Texts the request pass looked up, counted
+    text_walks: u64,
     /// Bumped by every completion and font change: request_missing's result can only change with it
     /// or with the scene's needs
     request_state: u64,
@@ -353,6 +359,8 @@ impl AssetStore {
             needs: Default::default(),
             needs_inputs: None,
             needs_reads: 0,
+            texts_clean: false,
+            text_walks: 0,
             request_state: 0,
             clean_at: None,
             repo: kept_repo,
@@ -380,6 +388,7 @@ impl AssetStore {
         }
         let mut changed = !inputs_same;
         if !inputs_same {
+            self.texts_clean = false;
             self.needs.clear();
             self.needs_inputs =
                 Some((scale.to_bits(), scene.images_arc().clone(), scene.fonts_arc().clone(), high_listed(scene.images())));
@@ -393,17 +402,18 @@ impl AssetStore {
             self.needs_reads += 1;
             let signature = self.signature_of(node, scale);
             let images = node_images(node, scale, scene.images());
-            if self
-                .needs
-                .get(&id)
-                .is_none_or(|old| old.signature != signature || old.images != images)
-            {
+            let old = self.needs.get(&id);
+            if old.is_none_or(|old| old.signature != signature) && (signature.is_some() || old.is_some_and(|old| old.signature.is_some())) {
+                self.texts_clean = false;
+            }
+            if old.is_none_or(|old| old.signature != signature || old.images != images) {
                 changed = true;
             }
             self.needs.insert(id, NodeNeeds { node: Arc::downgrade(node), signature, images });
         }
         if self.needs.len() != count {
             self.needs.retain(|id, _| scene.node(*id).is_some());
+            self.texts_clean = false;
             changed = true;
         }
         changed
@@ -471,12 +481,21 @@ impl AssetStore {
         let mut signatures = Vec::new();
         let mut seen = HashSet::new();
         let mut uncovered = 0;
-        let previous_pages = std::mem::take(&mut self.active_pages);
-        let texts: Vec<(String, &Arc<Value>)> = scene
-            .ordered_arcs()
-            .filter_map(|(id, node)| Some((self.needs.get(&id)?.signature.clone()?, node)))
-            .collect();
+        // (the last pass covered every text and nothing it read changed: it would find the same, `active_pages` as they are)
+        let skip_texts = self.texts_clean
+            && text_request_dirty_enabled()
+            && self.active_pages.iter().all(|page| self.files.contains_key(page));
+        let previous_pages = if skip_texts { HashSet::new() } else { std::mem::take(&mut self.active_pages) };
+        let texts: Vec<(String, &Arc<Value>)> = if skip_texts {
+            Vec::new()
+        } else {
+            scene
+                .ordered_arcs()
+                .filter_map(|(id, node)| Some((self.needs.get(&id)?.signature.clone()?, node)))
+                .collect()
+        };
         for (signature, node) in texts {
+            self.text_walks += 1;
             let node = node.as_ref();
             if !seen.insert(signature.clone()) {
                 continue;
@@ -524,6 +543,9 @@ impl AssetStore {
                     signatures.push(signature);
                 }
             }
+        }
+        if !skip_texts {
+            self.texts_clean = uncovered == 0;
         }
         if previous_pages
             .iter()
@@ -744,6 +766,7 @@ impl AssetStore {
             self.active_generation
                 .store(self.generation, Ordering::Release);
             self.signatures.clear();
+            self.texts_clean = false;
             self.active_pages.clear();
             self.clear_budget_failures();
             self.retry_after.clear();
@@ -1059,6 +1082,7 @@ impl AssetStore {
                     return;
                 }
                 self.active_pages.insert(id.clone());
+                self.texts_clean = false;
                 self.asset_revision = self.asset_revision.wrapping_add(1);
                 // Glyphs arrive when a key is new (a glyph delivered again unchanged changes nothing: same_glyph)
                 let mut added = false;
@@ -1077,6 +1101,7 @@ impl AssetStore {
                         self.glyphs.retain(|_, glyph| glyph.page != oldest);
                         self.advance(Some(&oldest));
                         self.signatures.retain(|_, pages| !pages.contains(&oldest));
+                        self.texts_clean = false;
                         if let Some(old) = self.textures.remove(&oldest) {
                             self.bytes -= old.texture.rgba.len();
                         }
@@ -1187,6 +1212,7 @@ impl AssetStore {
                     if id.0.starts_with("glyph-page:") {
                         self.files.remove(&id);
                         self.signatures.retain(|_, pages| !pages.contains(&id));
+                        self.texts_clean = false;
                     } else {
                         visible = self.active_images.contains(&id.0);
                         self.image_errors.insert(id.0.clone(), message.clone());
@@ -1234,6 +1260,7 @@ impl AssetStore {
                 // later cache lookup in the image worker, not duplicate glyph rasterization.
                 if self.signatures.len() > 16_384 {
                     self.signatures.clear();
+                    self.texts_clean = false;
                 }
             }
         }
@@ -1294,6 +1321,7 @@ impl AssetStore {
             return;
         }
         self.signatures.retain(|_, pages| !pages.iter().any(|page| moved.contains(page)));
+        self.texts_clean = false;
         self.clean_at = None;
     }
 
@@ -1301,6 +1329,7 @@ impl AssetStore {
     /// ones: after a draw found a text's glyphs missing with nothing on the way (play's GUI draw)
     pub fn recheck_text(&mut self) {
         self.signatures.clear();
+        self.texts_clean = false;
         self.clean_at = None;
     }
     pub fn glyph_for(
@@ -1523,6 +1552,13 @@ fn high_listed(listed: &[Value]) -> Vec<String> {
     high.sort_unstable();
     high.dedup();
     high
+}
+
+/// Whether the request pass skips the texts while the last one covered them all and nothing it read changed
+/// ([`AssetStore::texts_clean`]; `R_INTERFACE_TEXT_REQUEST_DIRTY=0` walks them every time)
+fn text_request_dirty_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("R_INTERFACE_TEXT_REQUEST_DIRTY").map_or(true, |value| value != "0"))
 }
 
 /// Whether a new image list keeps the nodes' needs when the images they can read are the same ([`high_listed`]); else
@@ -2835,6 +2871,47 @@ pub(crate) mod tests {
         assert_eq!(assets.needs_reads, 4);
         assert_eq!(kept(&assets), fresh(&scene));
         assert!(kept(&assets)[0].1.iter().any(|uri| uri.ends_with("@2x.png")));
+    }
+
+    /// A request pass after a completion that touched no text (a ViewportFrame's next picture) looks no text up again
+    /// and keeps the pages a full pass finds; a text with new glyphs is still looked up and requested
+    #[test]
+    fn texts_are_looked_up_again_only_when_something_they_read_changed() {
+        let Some(font) = test_font() else {
+            return;
+        };
+        let text = |id: u64, glyph: u64, y: f64| json!({"id":id,"rect":[0,y,10,10],"text":{"weight":400,"lines":[{"glyphs":[[0,glyph,0,18]]}]}});
+        let mut scene = SceneStore::default();
+        scene.apply(&json!({"viewport":{"width":10,"height":10,"scale":1.5},"fonts":[{"file":font,"weight":400}],"images":[],"nodes":[text(1, 41, 0.0), text(2, 42, 0.0)],"layers":[]})).unwrap();
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+        assets.begin_scene(&scene);
+        assets.set_sync_glyphs(false);
+        assert_eq!(assets.request_missing(&scene), 2);
+        assets.wait_for_glyphs(Duration::from_secs(10));
+        assert_eq!(assets.request_missing(&scene), 0);
+        let pages = assets.active_pages.clone();
+        assert!(!pages.is_empty());
+        let walks = assets.text_walks;
+        // A completion that changed no text (the store's state moved on), and a text that moved: no text looked up
+        assets.request_state += 1;
+        scene.apply(&json!({"delta":{"nodes":[text(1, 41, 5.0)]}})).unwrap();
+        assert_eq!(assets.request_missing(&scene), 0);
+        assert_eq!(assets.text_walks, walks, "no text looked up again");
+        assert_eq!(assets.active_pages, pages);
+        // A full pass finds the same pages
+        assets.texts_clean = false;
+        assets.request_state += 1;
+        assert_eq!(assets.request_missing(&scene), 0);
+        assert!(assets.text_walks > walks);
+        assert_eq!(assets.active_pages, pages);
+        // New glyphs: looked up and requested
+        let walks = assets.text_walks;
+        scene.apply(&json!({"delta":{"nodes":[text(3, 43, 0.0)]}})).unwrap();
+        assert_eq!(assets.request_missing(&scene), 1);
+        assert!(assets.text_walks > walks);
+        assets.wait_for_glyphs(Duration::from_secs(10));
+        assert_eq!(assets.request_missing(&scene), 0);
+        assert!(assets.glyph_for(0, 18.0, 43, 0.0, None).is_some());
     }
 
     /// Dynamic glyphs need neither Node nor Python
