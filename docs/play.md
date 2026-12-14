@@ -304,6 +304,13 @@ one side left something out for such a cause and the other did not is marked `en
 out, and a screenshot's differing `region`), and when every difference is so marked the replay exits 4: not proven
 either way, never a match. Replay again on a quiet PC to decide. A difference in another frame counts as one (exit 3).
 
+So that a CDN's passing failure cannot reach an exactness check at all, a reference can keep its downloads: made with
+`--keep-store`, the replay downloads into `<out>/store` from empty. A replay `--against` a reference with a store then
+starts from a copy of it in its own `<out>/store` (the reference's is never written) and downloads only what the
+reference did not. A timed replay (`--time`) measures downloads and never starts from it, nor does `--no-seed` (a cold
+run) or `R_INTERFACE_REPLAY_SEED_STORE=0`. `replay.json`'s `store` says which ran (`seeded`, `kept` or `own` and why), where,
+and its size.
+
 Headless profile replay releases recording data after handing each sample to the
 live scene. The scene can discard past changes once later frames no longer need
 them. To compare with the original memory behavior, set `R_INTERFACE_REPLAY_HISTORY`

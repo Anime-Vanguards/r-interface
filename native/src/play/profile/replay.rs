@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::{Input, MANIFEST, Segment, VERSION, frame_line, full_checkpoint, lines, read_lines, reference::{self, Reference}};
 use crate::play::{DrawAssets, Options, Play, clock_tape, fetch_log, flag, left_out};
 
-const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--assets complete|window] [--against <replay>] [--exe <r-interface.exe>]
+const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--assets complete|window] [--against <replay>] [--keep-store] [--no-seed] [--exe <r-interface.exe>]
   frames wait for complete assets by default. Window mode streams them during play. Screenshots still wait.
   a frame is a place's (0 the first, a teleport the next) and its number there; a bare number is in the place the profile started in";
 
@@ -105,6 +105,10 @@ struct Args {
     exe: Option<PathBuf>,
     /// Another replay of the profile to check against instead of the run ([`reference`])
     against: Option<PathBuf>,
+    /// Download into a store of the replay's own (`<out>/store`), kept for replays checked against this one ([`store_plan`])
+    keep_store: bool,
+    /// Never start from the reference's store: download as a cold run does
+    no_seed: bool,
 }
 
 fn parse(argv: &[String]) -> Result<Args, String> {
@@ -123,6 +127,8 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--to" => args.to = Some(value()?),
             "--exe" => args.exe = Some(PathBuf::from(value()?)),
             "--against" => args.against = Some(PathBuf::from(value()?)),
+            "--keep-store" => args.keep_store = true,
+            "--no-seed" => args.no_seed = true,
             "--time" => args.time = true,
             "--assets" => {
                 args.assets = match value()?.as_str() {
@@ -535,6 +541,36 @@ fn replay(args: &Args) -> Result<Value> {
     // (the window drew each frame while it stepped the next, unless the run had R_INTERFACE_PLAY_PIPELINE=0)
     let pipelined = profile.manifest["window"]["pipelined"].as_bool().unwrap_or(true);
     options.download_ahead = requested.effective() == DrawAssets::Window;
+    // where its downloads go: a reference's copy for an exactness check, its own kept store, or the settings' (store_plan)
+    let reference_store = against.as_ref().map(|reference| reference.dir.join(reference::STORE)).filter(|store| store.is_dir());
+    let plan = store_plan(args.keep_store, args.no_seed, args.time, std::env::var("R_INTERFACE_REPLAY_SEED_STORE").as_deref() == Ok("0"), reference_store.is_some());
+    let own_store = out.join(reference::STORE);
+    let mut store = json!({"mode": match plan { StorePlan::Own(_) => "own", StorePlan::Kept => "kept", StorePlan::Seeded => "seeded" }});
+    match &plan {
+        StorePlan::Own(why) => {
+            store["why"] = json!(why);
+            store["dir"] = json!(std::env::var("R_OBJECT_STORE").ok());
+        }
+        StorePlan::Kept => {
+            // (from empty: what this replay downloads is what a replay checked against it needs)
+            if own_store.exists() {
+                std::fs::remove_dir_all(&own_store).with_context(|| format!("emptying {}", own_store.display()))?;
+            }
+            std::fs::create_dir_all(&own_store)?;
+        }
+        StorePlan::Seeded => {
+            let from = reference_store.as_ref().expect("a reference store");
+            let bytes = copy_tree(from, &own_store)?;
+            eprintln!("r-interface profile replay: downloads from a copy of the reference's store ({} MB, {})", bytes >> 20, from.display());
+            store["from"] = json!(from);
+            store["seededBytes"] = json!(bytes);
+        }
+    }
+    if !matches!(plan, StorePlan::Own(_)) {
+        // SAFETY: set before the replay starts any thread of its own, as apply_env does
+        unsafe { std::env::set_var("R_OBJECT_STORE", &own_store) };
+        store["dir"] = json!(own_store);
+    }
     let mut play = Play::open_parallel(&options)?;
     play.left_out_mut().log();
     play.draw_assets = requested.effective();
@@ -653,6 +689,7 @@ fn replay(args: &Args) -> Result<Value> {
         "against": against.as_ref().map(|reference| json!({"dir": reference.dir, "build": reference.summary["build"], "end": reference.summary["end"]})),
         "same": check.first_difference.is_none(),
         "environmentOnly": check.first_difference.is_some() && !check.hard,
+        "store": store_summary(store),
         "leftOut": {"entries": check.left.len(), "transientFrames": check.left_here.len()},
         "frames": replayed,
         "of": profile.inputs.len(),
@@ -835,6 +872,71 @@ fn differing_region(a: &[u8], b: &[u8], width: u32) -> Option<[u32; 4]> {
     (left != u32::MAX).then(|| [left, top, right - left + 1, bottom - top + 1])
 }
 
+/// The store's line in replay.json with its size now
+fn store_summary(mut store: Value) -> Value {
+    if let Some(dir) = store["dir"].as_str().map(PathBuf::from) {
+        store["bytes"] = json!(tree_bytes(&dir));
+    }
+    store
+}
+
+/// Where a replay's downloads go (`R_OBJECT_STORE`), and why
+#[derive(Debug, PartialEq)]
+enum StorePlan {
+    /// The settings' own store (the profile's env, else the machine's): what a run would use
+    Own(&'static str),
+    /// A store of its own under the out folder, from empty: kept for replays checked against this one
+    Kept,
+    /// A copy of the reference's store under the out folder: nothing the reference downloaded is downloaded again, so a CDN's
+    /// passing failure cannot reach the replay
+    Seeded,
+}
+
+/// The store a replay uses ([`StorePlan`]): a reference's copy only for a replay that checks exactness against it. A timed
+/// replay measures downloads and `--no-seed` asks for a cold one, so neither ever starts from it
+/// (`R_INTERFACE_REPLAY_SEED_STORE=0`: never).
+fn store_plan(keep: bool, no_seed: bool, timed: bool, switched_off: bool, reference_store: bool) -> StorePlan {
+    if !reference_store {
+        return if keep { StorePlan::Kept } else { StorePlan::Own("no reference store") };
+    }
+    if timed {
+        StorePlan::Own("timed: downloads are what it measures")
+    } else if no_seed {
+        StorePlan::Own("--no-seed")
+    } else if switched_off {
+        StorePlan::Own("R_INTERFACE_REPLAY_SEED_STORE=0")
+    } else {
+        StorePlan::Seeded
+    }
+}
+
+/// `from` copied into `to` (made empty first), file by file: the bytes copied
+fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
+    if to.exists() {
+        std::fs::remove_dir_all(to).with_context(|| format!("emptying {}", to.display()))?;
+    }
+    std::fs::create_dir_all(to)?;
+    let mut bytes = 0;
+    for entry in std::fs::read_dir(from).with_context(|| format!("reading {}", from.display()))? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            bytes += copy_tree(&entry.path(), &target)?;
+        } else {
+            bytes += std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(bytes)
+}
+
+/// The bytes under `dir`
+fn tree_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| match entry.file_type() {
+        Ok(kind) if kind.is_dir() => tree_bytes(&entry.path()),
+        _ => entry.metadata().map(|meta| meta.len()).unwrap_or(0),
+    }).sum()
+}
+
 /// The run's screenshots that it took: a line with no file is one it dropped (`dropped`: why), which a replay cannot compare
 fn taken_shots(shots: &[Value]) -> Vec<Value> {
     shots.iter().filter(|shot| shot["file"].as_str().is_some_and(|file| !file.is_empty())).cloned().collect()
@@ -983,6 +1085,30 @@ mod tests {
         assert!(both.hard, "the same cause on both sides explains nothing");
         assert_eq!(differing_region(&[0; 16], &[0; 16], 2), None);
         assert_eq!(differing_region(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0], 2), Some([1, 1, 1, 1]));
+    }
+
+    /// A reference keeps its downloads; a replay checked against it starts from a copy of them, unless it measures downloads
+    /// (timed), asks for a cold start or the switch is off
+    #[test]
+    fn only_an_exactness_check_starts_from_the_reference_store() {
+        assert_eq!(store_plan(false, false, false, false, true), StorePlan::Seeded);
+        assert_eq!(store_plan(false, false, true, false, true), StorePlan::Own("timed: downloads are what it measures"));
+        assert_eq!(store_plan(false, true, false, false, true), StorePlan::Own("--no-seed"));
+        assert_eq!(store_plan(false, false, false, true, true), StorePlan::Own("R_INTERFACE_REPLAY_SEED_STORE=0"));
+        assert_eq!(store_plan(true, false, false, false, false), StorePlan::Kept);
+        assert_eq!(store_plan(false, false, false, false, false), StorePlan::Own("no reference store"));
+        let dir = std::env::temp_dir().join(format!("r-interface-store-test-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::create_dir_all(from.join("assets")).unwrap();
+        std::fs::write(from.join("assets").join("a"), b"12345").unwrap();
+        std::fs::write(from.join("b"), b"123").unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("stale"), b"x").unwrap();
+        assert_eq!(copy_tree(&from, &to).unwrap(), 8);
+        assert!(!to.join("stale").exists(), "the copy starts empty");
+        assert_eq!(tree_bytes(&to), 8);
+        assert_eq!(std::fs::read(from.join("assets").join("a")).unwrap(), b"12345", "the reference's is untouched");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

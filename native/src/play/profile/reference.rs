@@ -21,6 +21,8 @@ use super::{read_lines, replay::At};
 /// A replay's files that make it a reference
 pub const FRAMES: &str = "clocks.jsonl";
 pub const SHOTS: &str = "shots";
+/// The downloads it made, when made with `--keep-store`: a replay checked against it starts from a copy
+pub const STORE: &str = "store";
 /// What it left out, by frame ([`crate::play::left_out`]); a reference made before this kept none
 pub const LEFT_OUT: &str = "leftout.jsonl";
 

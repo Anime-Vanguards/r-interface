@@ -803,6 +803,9 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--worker",
     // (`r-engine run --batch-stream`'s worker count)
     "--workers",
+    // (profile replay: flags, no path)
+    "--keep-store",
+    "--no-seed",
 ];
 
 #[test]
