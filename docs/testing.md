@@ -20,7 +20,7 @@ node tools/regress/renderer.mjs                 # Renderer frame-hash regression
 | `native/tests/text_corpus.rs` | Local artifacts `out/golden/text-corpus.json` and `text-corpus.whole.json` (skips whichever is absent). |
 | `tools/tests/asset_studio*.mjs`, `native-build-lock.mjs`, `places.mjs`, `web-bundle-directories.mjs` | Node only (Studio bridge is mocked). |
 | `tools/tests/native-assets.mjs` | Compiled `r-interface` (runs offline). |
-| `tools/engine/golden.mjs --fast` | Compiled `r-interface`, Studio fonts, and network access for any cloud fonts used by fixtures. |
+| `tools/engine/golden.mjs --fast` | Compiled `r-interface`, Studio fonts (the installed Studio's, or the content folder `R_INTERFACE_ROBLOX_CONTENT` names, which the runs get), and network access for any cloud fonts used by fixtures. |
 | `tools/tests/cli.mjs`, `kept-runs.mjs`, `examples.mjs` | Compiled `r-interface` and Studio fonts (`kept-runs` also needs a GPU for the render service). |
 | `tools/tests/viewports.mjs` | `r-object` installed ([viewports.md](viewports.md)). |
 | `tools/regress/renderer.mjs` | Local saved scenes in `out/regress/` and a GPU. |

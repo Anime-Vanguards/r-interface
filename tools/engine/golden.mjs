@@ -553,15 +553,22 @@ const BATCH_ANSWER = "@@R-INTERFACE-BATCH ";
 const BATCH_SCENE = "@@R-INTERFACE-SCENE ";
 let BATCH = true;
 
-// R_INTERFACE_* variables that belong to the caller's environment (engine binary and state/cache directory),
-// preserved across entry runs so downloaded cloud fonts land in the same state dir the engine reads
-const KEEP_R_INTERFACE_ENV = new Set(["R_INTERFACE_BIN", "R_INTERFACE_STATE_DIR", "R_INTERFACE_CACHE_DIR"]);
-const BASE_ENV = {};
-const BASE_R_INTERFACE_ENV = {};
-for (const [key, value] of Object.entries(process.env)) {
-	if (!key.startsWith("R_INTERFACE_") || KEEP_R_INTERFACE_ENV.has(key)) BASE_ENV[key] = value;
-	if (KEEP_R_INTERFACE_ENV.has(key) && key !== "R_INTERFACE_BIN") BASE_R_INTERFACE_ENV[key] = value;
+// R_INTERFACE_* variables that belong to the caller's environment (engine binary, state/cache directory and the
+// Studio content folder that fonts and rbxasset:// textures come from), preserved across entry runs so
+// downloaded cloud fonts land in the same state dir the engine reads, and a machine whose Studio is found
+// only through R_INTERFACE_ROBLOX_CONTENT (docs/setup.md) runs with its fonts
+const KEEP_R_INTERFACE_ENV = new Set(["R_INTERFACE_BIN", "R_INTERFACE_STATE_DIR", "R_INTERFACE_CACHE_DIR", "R_INTERFACE_ROBLOX_CONTENT"]);
+// The caller's environment the runs get: `base` every non-R_INTERFACE_* variable and the kept ones (a process's),
+// `rInterface` the kept ones but the engine binary (a batch job's)
+function callerEnvironment(environment) {
+	const base = {}, rInterface = {};
+	for (const [key, value] of Object.entries(environment)) {
+		if (!key.startsWith("R_INTERFACE_") || KEEP_R_INTERFACE_ENV.has(key)) base[key] = value;
+		if (KEEP_R_INTERFACE_ENV.has(key) && key !== "R_INTERFACE_BIN") rInterface[key] = value;
+	}
+	return { base, rInterface };
 }
+const { base: BASE_ENV, rInterface: BASE_R_INTERFACE_ENV } = callerEnvironment(process.env);
 
 function killChildTree(child) {
 	if (!child) return;
@@ -1068,10 +1075,18 @@ function buildNormalization() {
 		return [[dir, named(path.sep)], [dir.split(path.sep).join("/"), named("/")], [dir.split(path.sep).join("\\\\"), named("\\\\")]];
 	});
 	FROZEN_FONTS = frozenFonts();
+	// The Studio content folder R_INTERFACE_ROBLOX_CONTENT names reads as an install's does wherever it is (a copied content
+	// folder, docs/setup.md): itself as <studio-content>/, the ExtraContent and PlatformContent folders beside it
+	// under <studio>/ (only those: the folder that holds a copy may hold the checkout too)
+	const content = process.env.R_INTERFACE_ROBLOX_CONTENT ? path.resolve(process.env.R_INTERFACE_ROBLOX_CONTENT) : null;
+	const contentFolders = content
+		? [[content, "<studio-content>/"], ...["ExtraContent", "PlatformContent"].map(name => [path.join(path.dirname(content), name), `<studio>/${name}/`])]
+		: [];
 	FONT_PLACEHOLDERS = [
 		[fontsPath("studio", "content"), "<studio-content>/"],
 		[fontsPath("studio"), "<studio>/"],
 		[fontsPath("assets"), "<repo>/.cache/assets/"],
+		...contentFolders.map(([dir, to]) => [dirPlaceholder(dir), to]),
 	];
 	// The same folders and texts for the engine's own digest of a scene (native/src/engine/golden.rs normalizes as
 	// normalizeText does): each folder a regular expression above names, as what its spelling starts with (0 nothing,
@@ -1082,11 +1097,15 @@ function buildNormalization() {
 		const names = path.join(FONTS, ...parts).split(/[\\/]+/);
 		return names[0] === "" ? { lead: 1, parts: names.slice(1), to } : { lead: 0, parts: names, to };
 	};
-	const folders = [fonts("<studio-content>/", "studio", "content"), fonts("<studio>/", "studio"), fonts("<repo>/.cache/assets/", "assets")];
-	if (STATE_PLACEHOLDER) {
-		const lead = STATE_DIR.startsWith("\\\\") ? 2 : STATE_DIR.startsWith("/") || STATE_DIR.startsWith("\\") ? 1 : 0;
-		folders.push({ lead, parts: STATE_DIR.split(/[\\/]+/).filter(Boolean), to: STATE_PLACEHOLDER[1] });
-	}
+	const folderOf = (dir, to) => {
+		const lead = dir.startsWith("\\\\") ? 2 : dir.startsWith("/") || dir.startsWith("\\") ? 1 : 0;
+		return { lead, parts: dir.split(/[\\/]+/).filter(Boolean), to };
+	};
+	const folders = [
+		fonts("<studio-content>/", "studio", "content"), fonts("<studio>/", "studio"), fonts("<repo>/.cache/assets/", "assets"),
+		...contentFolders.map(([dir, to]) => folderOf(dir, to)),
+	];
+	if (STATE_PLACEHOLDER) folders.push(folderOf(STATE_DIR, STATE_PLACEHOLDER[1]));
 	DIGEST = folders.some(folder => !folder.parts.length || folder.parts.some(part => !part || /[^\x20-\x7e]/.test(part)))
 		? null
 		: { folders, literals: PLACEHOLDERS };
@@ -2007,6 +2026,7 @@ export {
 	BatchWorker,
 	LIVE_MISMATCH,
 	SESSION_TAG,
+	callerEnvironment,
 	configurePaths,
 	createDigestCheck,
 	digest,

@@ -40,7 +40,10 @@ everything left for play without counting anything twice.
 
 Frame 0 is the first frame after which `Probe.ready()` holds: the character is in the world, the place's log is
 listening, and its controls are loaded. On the client it also waits for the top bar, which the client's core scripts
-build a second or two after it joins. The client's and the server's logs are marked read after frame 0's steps. A
+build a second or two after it joins; by then the character has long stood where it spawned. r-interface play has the top bar
+from the start, so there frame 0 waits instead for the character to stand at rest (`Probe.settled()`): a character
+moves for a few frames after it spawns (on the playground's spawn its Humanoid lifts it 0.49 studs over about 15
+frames). The client's and the server's logs are marked read after frame 0's steps. A
 frame's events go in before that frame, and its steps are read after it: in r-interface play as the session's `eval` between
 frames, and on the client in a render step bound after every other one. A step's line is its label, a colon and what
 its probe returned. Two lines match when their words are the same and each number is within the step's tolerance.
@@ -62,8 +65,9 @@ built".
   source is never committed or downloaded here. Public CI has no Studio, so the scenarios that need them show
   "needs Studio" in their group and count as not matching. `--roblox-content <Studio's content folder>` plays them
   where Studio is installed. The playground's own controls exercise the same engine calls in every run.
-- **Features r-interface play doesn't have yet** fail at their first step: sound (a scenario that `needs` `sound`) and several
-  players (`players`). r-interface play says it has one by listing it in its `ready` reply's `features`; the scenario then
-  plays like any other.
-- **The Frame group** compares the world r-interface play draws with `r-object video`'s frame of the same run's recording. It needs
+- **Features r-interface play doesn't have yet** fail at their first step: several players (a scenario that `needs`
+  `players`), and sound (`sound`) with an r-interface from before it had it. r-interface play says it has one by listing it in its
+  `ready` reply's `features`; the scenario then plays like any other.
+- **The Frame group** compares the world r-interface play draws with `r-object video`'s frame of the same run's recording, drawn with
+  the session's network (`--offline` unless `--online`) so both sides draw the same assets. It needs
   r-object (`--r-object <r-object>`), which public CI doesn't build here, so it shows "needs r-object" there.

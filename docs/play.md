@@ -34,6 +34,9 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
   left it at the frame's render step. SurfaceGuis, BillboardGuis and name tags draw as `r-object` draws them, by r-interface in this
   process.
 - **The GUI:** the client's PlayerGui, Roblox's top bar and player list, as `r-interface render --mode play` draws them.
+- **Sounds** play on the engine's clock as a 0.747 client's do (`IsPlaying`, `TimePosition`, loops, `Ended`; a Sound
+  the server plays plays on the client too), and a recording's sound log carries them to `r-object video`'s sound track
+  ([below](#recordings)). Nothing is heard while the place plays.
 - **Teleports** of the player to another place of the project go there ([below](#teleports)). Any other fails as it
   does in a Studio session that reaches no web: `TeleportAsync` of a reserved server (by access code, or a new one) and
   `ReserveServer` (in a run of no project's places) raise `HTTP unknown error (HttpError: ConnectFail)`, any other
@@ -63,7 +66,7 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
 
 ## Not yet
 
-- **Sound** is not played.
+- **Sound** is not heard: the window has no audio output (Sounds still play, [above](#what-runs)).
 - **Roblox's menu:** the top bar's menu button highlights under the pointer and on a click, but no menu opens.
 
 ## Options
@@ -321,8 +324,9 @@ Kill switches: `R_INTERFACE_PROFILE=0` (no profiles, and the places a run left k
 ## Programs: `--session`
 
 One JSON command a line on stdin; each reply is one line on stdout starting `@@R-INTERFACE ` (other lines are not replies). The
-first reply is `ready`. The commands and input events are r-interface's live session's ([live-preview.md](live-preview.md)), plus
-play's own:
+first reply is `ready`; a headless session's lists what it has in `features` (`flag`, `replay`, `sound`), for programs
+that need one ([tools/play](../tools/play/README.md)). The commands and input events are r-interface's live session's
+([live-preview.md](live-preview.md)), plus play's own:
 
 | Command | |
 |---|---|
@@ -366,7 +370,9 @@ R_OBJECT_NO_GUIS=screen r-object video <out>/scene.rbxm --playback <out>/playbac
 
 compared with `{"cmd":"screenshot","layer":"world"}` at those frames. `R_OBJECT_NO_GUIS=screen` leaves out the PlayerGui and
 Roblox's own GUI, which play draws with r-interface (the `"layer":"gui"` screenshot is `r-interface render`'s frame), and
-`--keep-default-camera` keeps a new Camera's first key, which play draws too. SurfaceGuis and BillboardGuis can differ
+`--keep-default-camera` keeps a new Camera's first key, which play draws too. Give `r-object video` the network the
+session had (`--offline` when play ran `--offline`): online, it downloads assets the live world never loaded, such as
+the avatar's meshes on a cold cache, and draws them. SurfaceGuis and BillboardGuis can differ
 by a few levels here and there: r-object draws the world GUIs a frame lacks together, and a GUI's pixels depend on what it
 was drawn with, which differs between a frame drawn live and a video of several moments. With `R_OBJECT_NO_GUIS=1` on both sides
 the two are the same pixel for pixel.

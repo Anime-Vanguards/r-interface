@@ -12,6 +12,7 @@ import {
 	BatchWorker,
 	LIVE_MISMATCH,
 	SESSION_TAG,
+	callerEnvironment,
 	configurePaths,
 	createDigestCheck,
 	digest,
@@ -820,6 +821,17 @@ test("BatchPool.close and BatchWorker.close report a runner that does not end wi
 	assert.equal((await stuck.close(50))?.timedOut, true);
 });
 
+test("callerEnvironment keeps the Studio content folder, state dir and engine but no other R_INTERFACE_* setting", () => {
+	// A machine whose Studio is found only through R_INTERFACE_ROBLOX_CONTENT (docs/setup.md) must run the goldens with its fonts
+	// and textures: without them every text entry differs ("no Roblox Studio fonts were found")
+	const { base, rInterface } = callerEnvironment({
+		PATH: "bin", LOCALAPPDATA: "local", R_INTERFACE_ROBLOX_CONTENT: "studio/content", R_INTERFACE_STATE_DIR: "state", R_INTERFACE_CACHE_DIR: "cache",
+		R_INTERFACE_BIN: "r-interface.exe", R_INTERFACE_CLOCK: "studio", R_INTERFACE_TEXT_SUBPIXEL: "1",
+	});
+	assert.deepEqual(base, { PATH: "bin", LOCALAPPDATA: "local", R_INTERFACE_ROBLOX_CONTENT: "studio/content", R_INTERFACE_STATE_DIR: "state", R_INTERFACE_CACHE_DIR: "cache", R_INTERFACE_BIN: "r-interface.exe" });
+	assert.deepEqual(rInterface, { R_INTERFACE_ROBLOX_CONTENT: "studio/content", R_INTERFACE_STATE_DIR: "state", R_INTERFACE_CACHE_DIR: "cache" });
+});
+
 test("configurePaths supports external read-only --inputs, --out, --recorded, --manifest and normalizes external project and font paths", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-golden-paths-"));
 	const extInputs = path.join(dir, "main-golden");
@@ -850,6 +862,27 @@ test("configurePaths supports external read-only --inputs, --out, --recorded, --
 	}
 	const own = configurePaths({});
 	assert.equal(normalizeText(path.join(own.inputs, "compares-input", "text-idots", "replay.json")), path.join("<repo>", "out", "golden", "compares-input", "text-idots", "replay.json"));
+});
+
+test("configurePaths reads a Studio content folder R_INTERFACE_ROBLOX_CONTENT names anywhere as an install's", () => {
+	// A copied content folder (docs/setup.md) is not under Roblox/Versions/version-<hash>/: its font and texture paths
+	// read as <studio-content>/ and <studio>/ by this script and by the engine's digests (the folders it is sent)
+	const saved = process.env.R_INTERFACE_ROBLOX_CONTENT;
+	const copy = path.resolve(os.tmpdir(), "StudioCopy");
+	try {
+		process.env.R_INTERFACE_ROBLOX_CONTENT = path.join(copy, "content");
+		const cfg = configurePaths({});
+		assert.equal(normalizeText(path.join(copy, "content", "fonts", "Montserrat-Medium.ttf")), `<studio-content>/fonts${path.sep}Montserrat-Medium.ttf`);
+		assert.equal(normalizeText(path.join(copy, "content", "fonts", "a.ttf").split(path.sep).join("/")), "<studio-content>/fonts/a.ttf");
+		assert.equal(normalizeText(path.join(copy, "ExtraContent", "x.ttf")), "<studio>/ExtraContent/x.ttf");
+		// (only the content folder and the folders beside it a Studio install has: not the rest of the folder holding it)
+		assert.equal(normalizeText(path.join(copy, "other.txt")), path.join(copy, "other.txt"));
+		assert.ok(cfg.digest.folders.some(folder => folder.to === "<studio-content>/" && folder.parts.at(-1) === "content" && folder.parts.at(-2) === "StudioCopy"));
+	} finally {
+		if (saved === undefined) delete process.env.R_INTERFACE_ROBLOX_CONTENT;
+		else process.env.R_INTERFACE_ROBLOX_CONTENT = saved;
+		configurePaths({});
+	}
 });
 
 test("golden-base-cache computes deterministic cache keys sensitive to baseId, mode, and frozen inputs", () => {
