@@ -130,6 +130,8 @@ pub struct AssetStore {
     glyph_requests: Option<mpsc::SyncSender<Job>>,
     /// Glyph-worker jobs in flight (their ids; `jobs` counts both workers')
     glyph_jobs: HashSet<u64>,
+    /// The last glyph job of more than SYNC_GLYPHS glyphs, and the request_missing call (`clock`) that sent it
+    large_glyph_job: Option<(u64, u64)>,
     completed: mpsc::Receiver<Completion>,
     textures: HashMap<AssetId, Resident>,
     files: HashMap<AssetId, PathBuf>,
@@ -321,6 +323,7 @@ impl AssetStore {
             requests: Some(send),
             glyph_requests: Some(glyph_send),
             glyph_jobs: HashSet::new(),
+            large_glyph_job: None,
             completed,
             textures: HashMap::new(),
             files: HashMap::new(),
@@ -628,6 +631,7 @@ impl AssetStore {
         // as in Roblox.
         let mut count = rasterized;
         if (!nodes.is_empty() || !reload.is_empty()) && self.glyph_jobs.len() < 4 {
+            let large = (glyph_count(&nodes) > SYNC_GLYPHS).then_some((self.next_job, self.clock));
             let job = Job {
                 id: self.next_job,
                 images: Vec::new(),
@@ -643,6 +647,7 @@ impl AssetStore {
             if !self.send_job(job) {
                 return 0;
             }
+            self.large_glyph_job = large.or(self.large_glyph_job);
             count += nodes.len() + reload.len();
             self.pending_signatures.extend(signatures);
             self.pending_reloads
@@ -700,14 +705,7 @@ impl AssetStore {
         if !self.sync_glyphs_on {
             return false;
         }
-        let glyphs: usize = nodes
-            .iter()
-            .filter_map(|node| node["text"]["lines"].as_array())
-            .flatten()
-            .filter_map(|line| line["glyphs"].as_array())
-            .map(Vec::len)
-            .sum();
-        if glyphs > SYNC_GLYPHS {
+        if glyph_count(nodes) > SYNC_GLYPHS {
             return false;
         }
         let job = json!({"fonts": fonts, "viewport": {"scale": scale}, "nodes": nodes});
@@ -1005,6 +1003,13 @@ impl AssetStore {
             self.handle(completion, &mut events);
         }
         events
+    }
+
+    /// Whether the glyph jobs in flight may arrive within a frame's short wait: not when all there is is a large batch that
+    /// this frame itself sent. The worker takes 10 to 66 ms for one (32 to 227 texts of the owner's profile 000923), and the
+    /// GUI thread waited 2 to 4 ms for each, in all six of them for nothing (FREEZE-1).
+    pub fn glyphs_may_arrive(&self) -> bool {
+        !self.glyph_jobs.iter().all(|id| self.large_glyph_job == Some((*id, self.clock)))
     }
 
     /// Blocks up to `timeout` for the glyph jobs in flight (Roblox rasterizes glyphs synchronously,
@@ -1791,6 +1796,12 @@ const PAGE_GLYPHS: usize = 512;
 /// The most glyphs a frame rasterizes itself ([`AssetStore::rasterize_now`]): a few labels' (a FreeType raster takes
 /// microseconds a glyph); more go to the glyph worker
 const SYNC_GLYPHS: usize = 160;
+
+/// The glyphs the texts of `nodes` draw
+fn glyph_count(nodes: &[Value]) -> usize {
+    let lines = nodes.iter().filter_map(|node| node["text"]["lines"].as_array()).flatten();
+    lines.filter_map(|line| line["glyphs"].as_array()).map(Vec::len).sum()
+}
 const MAX_PAGES: usize = 128;
 
 impl GlyphPages {
@@ -3523,6 +3534,25 @@ pub(crate) mod tests {
     /// A glyph job does not queue behind an image download: the display thread waits for glyphs
     /// (wait_for_glyphs, up to 50 ms a frame), and one worker for both kept it waiting for as long as
     /// the download took (the ~60 ms frames of a scroll into new rows)
+    /// Only a large batch that the frame itself sent is not worth its wait: one from a frame before may be about to land, and
+    /// a small one takes the worker well under the wait
+    #[test]
+    fn a_frame_waits_for_glyphs_unless_it_only_just_sent_a_large_batch() {
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+        assert!(!assets.glyphs_may_arrive(), "nothing in flight");
+        assets.clock = 5;
+        assets.glyph_jobs.insert(1);
+        assert!(assets.glyphs_may_arrive(), "a small batch");
+        assets.large_glyph_job = Some((1, 5));
+        assert!(!assets.glyphs_may_arrive(), "a large one sent in this frame");
+        assets.glyph_jobs.insert(2);
+        assert!(assets.glyphs_may_arrive(), "a small one beside it");
+        assets.glyph_jobs.remove(&2);
+        assets.clock = 6;
+        assert!(assets.glyphs_may_arrive(), "the large one, a frame later");
+        let text = |glyphs: usize| json!({"text":{"lines":[{"glyphs":vec![[0, 41, 0, 18]; glyphs]},{"glyphs":[[0, 42, 0, 18]]}]}});
+        assert_eq!(glyph_count(&[text(3), json!({}), text(5)]), 10);
+    }
     #[test]
     fn glyph_jobs_do_not_wait_for_a_slow_image_download() {
         let directory = unique_directory("slow-worker");

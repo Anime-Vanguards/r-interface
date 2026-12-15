@@ -767,6 +767,11 @@ const GLYPH_WAIT: Duration = Duration::from_millis(2);
 /// `R_INTERFACE_PLAY_GLYPH_WAIT=0`: no wait.
 fn frame_glyphs(assets: &mut AssetStore, wait: bool) {
     if wait {
+        if glyph_wait_skipped() && !assets.glyphs_may_arrive() {
+            // (what has arrived since is taken in, as the wait does)
+            assets.poll();
+            return;
+        }
         let _scope = crate::microprofile::scope("glyph wait");
         assets.wait_for_glyphs(GLYPH_WAIT);
     }
@@ -777,6 +782,13 @@ fn frame_glyphs(assets: &mut AssetStore, wait: bool) {
 fn request_on_gui_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("R_INTERFACE_PLAY_REQUEST_ON_GUI").map_or(true, |value| value != "0"))
+}
+
+/// R_INTERFACE_PLAY_GLYPH_WAIT_SKIP=0: a frame waits for a large batch of glyphs it has only just sent too
+/// (AssetStore::glyphs_may_arrive)
+fn glyph_wait_skipped() -> bool {
+    static SKIPPED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SKIPPED.get_or_init(|| std::env::var("R_INTERFACE_PLAY_GLYPH_WAIT_SKIP").map_or(true, |value| value != "0"))
 }
 
 fn glyph_wait_enabled() -> bool {
