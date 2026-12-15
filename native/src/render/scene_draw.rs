@@ -1013,11 +1013,18 @@ pub(crate) struct PendingRaster {
     height: u32,
     format: TextureFormat,
     class: TextureClass,
-    job: Box<dyn FnOnce() -> Vec<u8> + Send>,
+    job: RasterJob,
     /// Stored in the image cache once rasterized
     image: Option<CachedImage>,
     /// Stored in the text cache once rasterized
     text: Option<(super::text::TextStore, super::text::TextPixels)>,
+}
+type RasterJob = Box<dyn FnOnce() -> Vec<u8> + Send>;
+/// A queued layer's pixels, their content key and the time its job took
+struct Rastered {
+    bytes: LevelBytes,
+    key: u64,
+    elapsed: std::time::Duration,
 }
 impl Default for DrawPreparer {
     fn default() -> Self {
@@ -1608,21 +1615,8 @@ impl DrawPreparer {
         let pixels: u64 = self.pending.iter().map(|p| u64::from(p.width) * u64::from(p.height)).sum();
         let serial = self.pending.len() == 1 || pixels < 32 * 1024;
         let raster = |p: PendingRaster| {
-                let raster_started = Instant::now();
-                let kind = match p.image.as_ref().map(|image| image.0.split(':').next().unwrap_or("")) {
-                    Some("texture") => "Raster group image",
-                    Some("shadow") => "Raster shadow",
-                    Some("stroke") | Some("stroke-local") => "Raster stroke",
-                    Some("fill") | Some("fill-local") | Some("fill-straight") | Some("fill-straight-local") => "Raster fill",
-                    Some("gradborder-straight") | Some("gradborder-local") => "Raster gradient border",
-                    _ => "Raster layer",
-                };
-                let kind = if p.text.is_some() { "Raster text" } else { kind };
-                let _job_scope = crate::microprofile::scope_detail(kind, u64::from(p.width) * u64::from(p.height));
-                let bytes = (p.job)();
-                let elapsed = raster_started.elapsed();
-                let hash = content_hash(p.width, p.height, &bytes);
-                (p.id, p.width, p.height, p.format, p.class, p.image, p.text, bytes, hash, elapsed)
+            let done = rasterize(raster_kind(&p), p.width, p.height, p.job);
+            (p.id, p.width, p.height, p.format, p.class, p.image, p.text, done)
         };
         let pending = std::mem::take(&mut self.pending);
         let done: Vec<_> = if serial {
@@ -1638,10 +1632,13 @@ impl DrawPreparer {
         } else {
             largest_first(pending, raster_cost, raster)
         };
-        for (id, width, height, format, class, image, text, bytes, key, elapsed) in done {
+        for (id, width, height, format, class, image, text, Rastered { bytes, key, elapsed }) in done {
             self.stats.pixel_bytes_processed += bytes.len() as u64;
             // One allocation for the caches that keep these pixels and the upload
-            let bytes: std::sync::Arc<[u8]> = bytes.into();
+            let bytes: std::sync::Arc<[u8]> = match bytes {
+                LevelBytes::Shared(bytes) => bytes,
+                LevelBytes::Owned(bytes) => bytes.into(),
+            };
             if let Some((store, pixels)) = text {
                 self.text_cache.store(store, &pixels, bytes.clone());
                 self.layer_textures.insert(bytes.as_ptr() as usize, (bytes.clone(), id));
@@ -4875,6 +4872,39 @@ fn fill_coverage(size: [u32; 2], radii: [f64; 4], limit: f64, origin: [i32; 2], 
         }
     }
     coverage
+}
+
+/// What a queued layer is, for the microprofiler
+fn raster_kind(p: &PendingRaster) -> &'static str {
+    if p.text.is_some() {
+        return "Raster text";
+    }
+    match p.image.as_ref().map(|image| image.0.split(':').next().unwrap_or("")) {
+        Some("texture") => "Raster group image",
+        Some("shadow") => "Raster shadow",
+        Some("stroke") | Some("stroke-local") => "Raster stroke",
+        Some("fill") | Some("fill-local") | Some("fill-straight") | Some("fill-straight-local") => "Raster fill",
+        Some("gradborder-straight") | Some("gradborder-local") => "Raster gradient border",
+        _ => "Raster layer",
+    }
+}
+
+/// Runs a queued layer's job. It also copies the pixels into the one allocation that the caches and the upload share, on
+/// the job's thread: the GUI thread did that for every layer of a frame, one after another.
+/// R_INTERFACE_LAYER_SHARED_IN_JOB=0: there, as before.
+fn rasterize(kind: &'static str, width: u32, height: u32, job: RasterJob) -> Rastered {
+    let started = Instant::now();
+    let _job_scope = crate::microprofile::scope_detail(kind, u64::from(width) * u64::from(height));
+    let bytes = job();
+    let elapsed = started.elapsed();
+    let key = content_hash(width, height, &bytes);
+    let bytes = if shared_in_job_enabled() { LevelBytes::Shared(bytes.into()) } else { LevelBytes::Owned(bytes) };
+    Rastered { bytes, key, elapsed }
+}
+
+fn shared_in_job_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_LAYER_SHARED_IN_JOB").as_deref() != Ok("0"))
 }
 
 /// A raster job's rough cost for largest_first: its pixels, times what its kind takes a pixel against a fill's (measured
