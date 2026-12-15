@@ -140,7 +140,7 @@ cc = { version = "1.5.1", features = ["parallel"] }
 # tests/text_hinted.rs: the zlib-compressed Studio crops of data/studio/dotted-glyphs.json
 flate2 = "1.1.10"
 # The tests run on a Luau VM that checks itself: its assertions stop the process at a misuse of the stack API
-# (src/luau_asserts.rs). A build without tests leaves them out: they cost 5-20 % of a frame.
+# (src/lib.rs, the_tests_luau_vm_stops_at_a_misuse_of_its_stack). A build without tests leaves them out: they cost 5-20 % of a frame.
 mlua-sys = { version = "=0.13.0", features = ["luau-asserts"] }
 
 # The patched Luau VM mlua-sys compiles (the emulator's vendor/luau0-src) and the mlua-sys that reads its bytecode
