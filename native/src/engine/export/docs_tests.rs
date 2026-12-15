@@ -131,3 +131,47 @@ assert(#Strokes == 2 and Strokes[1].zIndex == 2 and Strokes[2].zIndex == 5)
 "##,
     );
 }
+
+/// environment/skybox: "If you utilize a Sky within a ViewportFrame, it will reflect the global SkyboxOrientation values.
+/// You cannot adjust the angle per ViewportFrame." A kept frame with a Sky gets a new picture when Lighting's Sky turns,
+/// comes, goes or is moved among others; a frame without one keeps its picture and isn't exported again.
+#[test]
+fn a_viewports_sky_turns_as_lightings() {
+    script(
+        r##"
+local Lighting = game:GetService("Lighting")
+local With, Without = Make("ViewportFrame", Root), Make("ViewportFrame", Root)
+local Own = Make("Sky", With, { SkyboxOrientation = Vector3.new(1, 2, 3) })
+local Plain
+local function Angle(Label, X, Y, Z)
+	local Result = Check(Root, Label)
+	local Uri = Result.nodes[Id(Without)].image.uri
+	assert(Uri == (Plain or Uri), `{Label}: the frame without a Sky keeps its picture`)
+	Plain = Uri
+	assert(Result.nodes[Id(Without)].viewport.skyboxOrientation == nil, Label)
+	assert(not Plain or Label == "none" or not table.find(Result.rebuilt, Id(Without)), `{Label}: and isn't exported again`)
+	local Node = Result.nodes[Id(With)]
+	assert(Same(Node.viewport.skyboxOrientation, { X, Y, Z }), `{Label}: {table.concat(Node.viewport.skyboxOrientation, " ")}`)
+	return Node.image.uri
+end
+local None = Angle("none", 0, 0, 0)
+local First = Make("Sky", Lighting, { SkyboxOrientation = Vector3.new(0, 90, 0) })
+local Added = Angle("added", 0, 90, 0)
+assert(Added ~= None)
+First.SkyboxOrientation = Vector3.new(30, 90, 0)
+local Turned = Angle("turned", 30, 90, 0)
+assert(Turned ~= Added)
+assert(Angle("still", 30, 90, 0) == Turned)
+-- the last of several; the one put back goes to the end
+local Second = Make("Sky", Lighting, { SkyboxOrientation = Vector3.new(0, 0, 45) })
+Angle("second", 0, 0, 45)
+First.Parent = nil
+First.Parent = Lighting
+assert(Angle("reordered", 30, 90, 0) == Turned)
+First:Destroy()
+Angle("removed", 0, 0, 45)
+Second:Destroy()
+assert(Angle("all gone", 0, 0, 0) == None)
+"##,
+    );
+}

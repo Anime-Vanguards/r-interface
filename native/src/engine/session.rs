@@ -1500,7 +1500,8 @@ struct WorldWatchState {
     workspace: Option<super::InstanceId>,
     /// The DataModel: an instance with another topmost ancestor is drawn by nothing
     game: Option<super::InstanceId>,
-    /// Lighting: the world's look (sky, atmosphere, post effects), which r-object draws; the screen GUI reads none of it
+    /// Lighting: the world's look (sky, atmosphere, post effects), which r-object draws; the screen GUI reads only its
+    /// Sky's SkyboxOrientation, in a ViewportFrame with a Sky, which the retained cache marks
     lighting: Option<super::InstanceId>,
     /// LayerCollector: a ScreenGui's, SurfaceGui's or BillboardGui's contents are left to the retained cache's marks
     layer_collector: Option<super::ClassId>,

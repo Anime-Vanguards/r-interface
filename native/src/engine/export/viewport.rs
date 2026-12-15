@@ -238,6 +238,29 @@ fn instance_entry(ctx: &Ctx, current: InstanceId, parent: u32) -> Map<String, Js
     entry
 }
 
+/// Whether ViewportFrame `id` has a Sky of its own (a direct child)
+pub(super) fn has_sky(ctx: &Ctx, id: InstanceId) -> bool {
+    ctx.state.dom.at(id).children.iter().any(|&child| ctx.class_name(child) == "Sky")
+}
+
+/// The SkyboxOrientation (degrees) of the Sky directly under the game's Lighting: the last one's, 0 without one. The
+/// game's whatever the frame's topmost ancestor is: a GUI can be drawn before it is parented into it
+fn lighting_sky_orientation(ctx: &Ctx) -> [f32; 3] {
+    let children = |id: InstanceId| ctx.state.dom.at(id).children.iter().copied();
+    ctx.state
+        .collection
+        .game
+        .and_then(|game| children(game).find(|&child| ctx.class_name(child) == "Lighting"))
+        .and_then(|lighting| children(lighting).rfind(|&child| ctx.class_name(child) == "Sky"))
+        .and_then(|sky| ctx.get_opt(sky, ctx.reflection.name_id("SkyboxOrientation")))
+        .and_then(|value| match value {
+            Value::Vector3(v) => Some([v.x, v.y, v.z]),
+            _ => None,
+        })
+        .filter(|angles| angles.iter().all(|angle| angle.is_finite()))
+        .unwrap_or([0.0; 3])
+}
+
 pub(super) fn export(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Record, node: &mut Map<String, Json>) {
     let get = |id, name| ctx.get_opt(id, ctx.reflection.name_id(name));
     let camera = get(id, "CurrentCamera").and_then(Value::as_instance).filter(|id| ctx.state.dom.get(*id).is_some());
@@ -331,6 +354,11 @@ pub(super) fn export(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Recor
         json!({"mode":"cFrame","components":components,"fov":camera.and_then(|c| get(c,"FieldOfView")).or_else(|| get(id,"CameraFieldOfView")).and_then(Value::as_number).unwrap_or(70.0)}),
     );
     descriptor.insert("instances".into(), Json::Array(instances));
+    // "If you utilize a Sky within a ViewportFrame, it will reflect the global SkyboxOrientation values. You cannot
+    // adjust the angle per ViewportFrame" (the docs' environment/skybox)
+    if has_sky(ctx, id) {
+        descriptor.insert("skyboxOrientation".into(), json!(lighting_sky_orientation(ctx)));
+    }
     // The frame's fill, which the worker draws the world over: Studio draws it into a target cleared to it
     // (viewports.rs; the renderer then draws only the frame's border)
     descriptor.insert("background".into(), node.get("bg").cloned().unwrap_or(Json::Null));

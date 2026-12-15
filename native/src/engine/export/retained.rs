@@ -108,6 +108,11 @@ pub(crate) struct Versions {
     moved: Vec<InstanceId>,
     freed: Vec<InstanceId>,
     camera_users: FxHashMap<InstanceId, Vec<InstanceId>>,
+    /// The ViewportFrames with a Sky: their pictures turn it as Lighting's (viewport.rs)
+    sky_users: Vec<InstanceId>,
+    sky: Option<ClassId>,
+    lighting: Option<ClassId>,
+    skybox_orientation: Option<NameId>,
     names: TouchNames,
     gui_base2d: Option<ClassId>,
     scrolling_frame: Option<ClassId>,
@@ -147,6 +152,10 @@ impl Versions {
             moved: Vec::new(),
             freed: Vec::new(),
             camera_users: FxHashMap::default(),
+            sky_users: Vec::new(),
+            sky: reflection.class_id("Sky"),
+            lighting: reflection.class_id("Lighting"),
+            skybox_orientation: reflection.name_id("SkyboxOrientation"),
             names: TouchNames {
                 name: K::Name as NameId,
                 z_index: K::ZIndex as NameId,
@@ -243,12 +252,30 @@ impl Versions {
         }
     }
 
+    /// Lighting's Sky turned, came, left or moved among others: the ViewportFrames with a Sky are drawn again
+    fn lighting_sky_changed(&mut self, state: &State) {
+        for viewport in self.sky_users.clone() {
+            self.bump(state, viewport, true);
+        }
+    }
+
+    fn is_exactly(state: &State, id: Option<InstanceId>, class: Option<ClassId>) -> bool {
+        class.is_some() && id.and_then(|id| state.dom.get(id)).map(|instance| instance.class) == class
+    }
+
     /// Scene.Touch: a property of `id` changed (None: the hierarchy under it changed).
     fn touch(&mut self, reflection: &Reflection, state: &State, id: InstanceId, name: Option<NameId>) {
         if let Some(users) = self.camera_users.get(&id).cloned() {
             for viewport in users {
                 self.bump(state, viewport, true);
             }
+        }
+        if name.is_some()
+            && name == self.skybox_orientation
+            && Self::is_exactly(state, Some(id), self.sky)
+            && Self::is_exactly(state, state.dom.get(id).and_then(|sky| sky.parent), self.lighting)
+        {
+            self.lighting_sky_changed(state);
         }
         let geometry = name.is_some_and(|n| self.names.geometry.contains(&n));
         self.bump(state, id, !geometry);
@@ -285,6 +312,9 @@ impl Versions {
     /// either owner.
     fn restructure(&mut self, reflection: &Reflection, state: &State, id: InstanceId, old: Option<InstanceId>, new: Option<InstanceId>) {
         self.invalidate_tree(state, id);
+        if Self::is_exactly(state, Some(id), self.sky) && [old, new].iter().any(|&parent| Self::is_exactly(state, parent, self.lighting)) {
+            self.lighting_sky_changed(state);
+        }
         for parent in [old, new].into_iter().flatten() {
             self.invalidate_automatic_content(reflection, state, parent);
         }
@@ -533,6 +563,8 @@ impl Retained {
             .map(|index| nodes.remove(index));
         let Cached { exported, mut new_images, misses, .. } = cached;
         versions.camera_users.clear();
+        versions.sky_users.clear();
+        versions.sky_users.extend(exported.iter().map(|&(_, id)| id).filter(|&id| ctx.is_exactly(id, ctx.c.viewport_frame) && super::viewport::has_sky(&ctx, id)));
         if let Some(property) = engine.reflection.name_id("CurrentCamera") {
             for &(_, id) in &exported {
                 if ctx.is_exactly(id, ctx.c.viewport_frame) {
