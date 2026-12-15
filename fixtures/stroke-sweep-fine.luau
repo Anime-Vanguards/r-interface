@@ -1,9 +1,9 @@
--- Border UIStroke thickness between the quarter steps of stroke-sweep.luau, and the same thicknesses
--- reached through a UIScale (a stage list: 1.65 under UIScale 0.8392 = 1.3846 px at 1x).
--- White Outer strokes on transparent 40x30 frames at integer positions. Row 1: thickness t directly;
--- row 2: t / 0.8392 under UIScale 0.8392; row 3: Center; row 4: Inner; row 5: UICorner(10) Outer;
--- row 6: UICorner(10) Outer at 1.30 .. 1.49 in 0.01 steps (the outer edge 0 .. 0.2 px short of the
--- next pixel centre: where the rounded stroke's quad margin ends).
+--
+--
+--
+--
+--
+--
 -- compare: --viewport 1360x400 --time 0.2 --background 0,0,0
 return function(Target)
 	local Thicknesses = {}

@@ -1,4 +1,4 @@
--- UIShadow probe D: Spread, Offset, Transparency, Color, scale BlurRadius, blur 0 (transparent frames, black backdrop).
+--
 return function(Target)
 	local Cells = {
 		{ Spread = UDim2.fromOffset(10, 10) },

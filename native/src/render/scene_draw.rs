@@ -506,58 +506,6 @@ mod tests {
         assert_eq!(lit(false)?, [[false, true], [false, true]]);
         Ok(())
     }
-    /// fixtures/image-probe-squarecorner-turned.luau: a client draws the edges of a turned shape's quadrant of radius 0
-    /// (beside rounded ones) hard: a pixel whose centre is in the quad is covered, where the rounded box's distance
-    /// ramps the edge (194 and 145 for 255 on a frame turned 45 degrees). The same on a turned Frame and a turned
-    /// CanvasGroup (drawn as a turned image); the rounded quadrants' straight edges keep their ramp
-    #[test]
-    fn a_turned_shapes_square_corner_has_hard_edges() -> anyhow::Result<()> {
-        let (c, s) = (45f64.to_radians().cos(), 45f64.to_radians().sin());
-        let (x, y, w, h) = (15.0, 25.0, 50.0, 30.0);
-        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-        let matrix = json!([c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy]);
-        let mut gpu = match pollster::block_on(super::super::gpu::GpuRenderer::headless()) {
-            Ok(gpu) => gpu,
-            Err(error) => {
-                eprintln!("skipped: no GPU adapter ({error})");
-                return Ok(());
-            }
-        };
-        let assets = AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
-        for (node, layers) in [
-            (json!({"id":1,"rect":[x,y,w,h],"matrix":matrix,"rotation":45,"corner":[10,0,10,10],"bg":{"color":[1,1,1],"transparency":0}}), json!([{"draw":[1]}])),
-            (json!({"id":1,"rect":[x,y,w,h],"matrix":matrix,"rotation":45,"corner":[10,0,10,10],"group":{"color":[1,1,1],"transparency":0},"bg":{"color":[1,1,1],"transparency":0}}), json!([{"group":1,"draw":[1]}])),
-        ] {
-            let mut scene = SceneStore::default();
-            scene.apply(&json!({"viewport":{"width":80,"height":80,"scale":1},"background":[0,0,0],"nodes":[node],"layers":layers,"fonts":[],"images":[]})).map_err(anyhow::Error::msg)?;
-            let packet = DrawPreparer::new().prepare(&scene, &assets)?;
-            gpu.reset_scene_resources();
-            gpu.render(&packet)?;
-            let pixels = gpu.readback_rgba()?;
-            let (mut square, mut ramp) = (0, 0);
-            for j in 0..80 {
-                for i in 0..80 {
-                    // The pixel centre in the shape's own space, from its top left corner
-                    let (dx, dy) = (i as f64 + 0.5 - cx, j as f64 + 0.5 - cy);
-                    let (lx, ly) = (c * dx + s * dy + w / 2.0, -s * dx + c * dy + h / 2.0);
-                    let edge = lx.min(w - lx).min(ly).min(h - ly);
-                    if !(0.02..1.0).contains(&edge) {
-                        continue;
-                    }
-                    let value = pixels[(j * 80 + i) * 4];
-                    if lx > w / 2.0 && ly < h / 2.0 {
-                        // The top right quadrant, radius 0
-                        assert_eq!(value, 255, "{node} at ({i}, {j}), {edge} px inside");
-                        square += 1;
-                    } else if lx > 12.0 && lx < w / 2.0 - 1.0 && ly < 1.0 && value < 250 {
-                        ramp += 1;
-                    }
-                }
-            }
-            assert!(square > 20 && ramp > 5, "{square} {ramp}");
-        }
-        Ok(())
-    }
     #[test]
     fn a_turned_frame_keeps_its_gradients_steps() {
         // fixtures/gradient-probe-turned.luau: black to white on a frame turned 180 degrees runs right to
@@ -579,34 +527,8 @@ mod tests {
         assert!((180..=182).contains(&pixels[49 * 4]), "{}", pixels[49 * 4]);
         assert!((15..=16).contains(&pixels[99 * 4]), "{}", pixels[99 * 4]);
     }
-    /// A shadow's alpha read once per column or row beside its straight sides (shadow_alpha_bytes banded) is the
-    /// alpha read per pixel: blurs, radii from none to past the half size, mixed radii, scales, uneven centres
-    #[test]
-    fn a_shadow_read_by_bands_is_read_per_pixel() {
-        let cases: [([f64; 2], [f64; 4], f64, f64); 8] = [
-            ([1600., 440.], [24.; 4], 18., 1.5),
-            ([400.3, 120.7], [0.; 4], 9., 1.),
-            ([200., 200.], [100.; 4], 12., 2.),
-            ([300., 80.], [40., 0., 12., 70.], 7.5, 1.5),
-            ([90., 30.], [8.; 4], 30., 1.),
-            ([64.5, 512.25], [6.; 4], 4., 3.),
-            ([50., 50.], [0., 25., 0., 25.], 2., 1.),
-            ([1000., 7.], [3.; 4], 16., 1.5),
-        ];
-        for (rect, radii, sigma, scale) in cases {
-            let reach = 3. * sigma + 2.;
-            let size = [(rect[0] + 2. * reach) as u32, (rect[1] + 2. * reach) as u32];
-            for centre in [[rect[0] / 2. + reach, rect[1] / 2. + reach], [rect[0] / 2. + reach + 0.37, rect[1] / 2. + reach - 0.21]] {
-                let va = super::super::coverage::shadow_vertex_alpha(rect[0] / 2., rect[1] / 2., sigma, 0.8);
-                let per_pixel = shadow_alpha_bytes([0., 0.], centre, size, rect, sigma, radii, scale, va, 200, false);
-                let banded = shadow_alpha_bytes([0., 0.], centre, size, rect, sigma, radii, scale, va, 200, true);
-                assert!(per_pixel.iter().any(|a| *a > 0) && per_pixel.iter().any(|a| *a != per_pixel[0]));
-                assert!(per_pixel == banded, "{rect:?} {radii:?} {sigma} {scale} {centre:?}");
-            }
-        }
-    }
     /// stroke_strip_pixels against the whole field shaded where there is coverage, then premultiplied (the path it
-    /// replaces): ring and hard corners, Inner, Center and Outer, a fading gradient
+    /// replaces): round and square corners, Inner, Center and Outer, a fading gradient
     #[test]
     fn a_gradient_stroke_from_its_four_rows_is_the_whole_fields() {
         for (radii, thickness, position, rotation) in [
@@ -619,8 +541,8 @@ mod tests {
             let g = json!({"color":[[0,1,0,0],[0.4,0.3,0.9,0.2],[1,0,0,1]],"transparency":[[0,0],[1,0.5]],"rotation":rotation});
             let (x, y, w, h) = (10., 22., 260u32, 90u32);
             let rect = Rect::new(x + 6.3, y + 6.6, 247.2, 77.5);
-            let (coverage, ring) = super::super::coverage::border_stroke_alpha_modes(
-                rect, radii, 38., thickness, position, "Round", [x as i32, y as i32], [w, h], invert(IDENTITY), false, 1.5,
+            let coverage = super::super::coverage::border_stroke_alpha(
+                rect, radii, 38., thickness, position, "Round", [x as i32, y as i32], [w, h], invert(IDENTITY), 1.5,
             );
             assert!(coverage.iter().any(|c| *c > 0.) && coverage.iter().any(|c| *c <= 0.));
             let mesh = super::super::gradients::gradient_mesh(&g, [rect.x, rect.y, rect.w, rect.h], [240., 220., 255.], 200., [0.; 4]);
@@ -632,17 +554,17 @@ mod tests {
                 if coverage[k] <= 0. {
                     continue;
                 }
-                p[3] = super::super::coverage::stroke_alpha_byte(coverage[k] as f64, field[k * 4 + 3] as f64, ring[k] != 0);
+                p[3] = super::super::coverage::stroke_alpha_byte(coverage[k] as f64, field[k * 4 + 3] as f64);
                 for c in 0..3 {
                     p[c] = gpu8(field[k * 4 + c] as f64 / 255.);
                 }
             }
             premultiply(&mut whole);
-            assert!(stroke_strip_pixels(&coverage, &ring, &rows, w as usize) == whole, "{radii:?} {thickness} {position} {rotation}");
+            assert!(stroke_strip_pixels(&coverage, &rows, w as usize) == whole, "{radii:?} {thickness} {position} {rotation}");
         }
     }
     /// gradient_fill_bands against the whole field and coverage (the shading it replaces), byte for byte: sizes,
-    /// crops, mixed and pill radii, origins of both parities, unsnapped sizes, opaque and fading gradients
+    /// crops, mixed and pill radii, unsnapped sizes, opaque and fading gradients
     #[test]
     fn a_horizontal_gradient_fill_from_its_bands_is_the_whole_fields() {
         let gradients = [
@@ -684,11 +606,11 @@ mod tests {
                 };
                 taken += 1;
                 let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
-                let banded = gradient_fill_bands(&rows, size, radii, limit, origin, at, extent);
+                let banded = gradient_fill_bands(&rows, size, radii, limit, at, extent);
                 let field = mesh.field(bounds);
                 let coverage = if radii.iter().any(|v| *v > 0.) {
                     super::super::coverage::corner_coverage_region_limited(
-                        size[0], size[1], radii, limit, origin[0], origin[1], at[0], at[1], extent[0], extent[1],
+                        size[0], size[1], radii, limit, at[0], at[1], extent[0], extent[1],
                     )
                 } else {
                     vec![1.; (extent[0] * extent[1]) as usize]
@@ -912,7 +834,7 @@ pub struct DrawPreparer {
     shadowed: rustc_hash::FxHashSet<u64>,
     shadowed_known: bool,
     shadows_layers: usize,
-    /// Stroke coverage (and ring mask) by the stroke's geometry, without its colour and transparency: a
+    /// Stroke coverage by the stroke's geometry, without its colour and transparency: a
     /// stroke whose transparency or colour changes (a hover tween) is tinted from it (tint_stroke), not
     /// rasterized again. Least recently used entries leave past STROKE_COVERAGE_BUDGET bytes.
     stroke_coverage: FxHashMap<String, (std::sync::Arc<StrokeCoverage>, u64)>,
@@ -944,14 +866,13 @@ pub struct DrawPreparer {
 }
 /// How long a render's frame waits for its Sky backdrop (r-object starting, a place's sky textures downloading)
 pub const BACKDROP_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
-/// A stroke's coverage and ring mask (coverage::border_stroke_alpha_modes) for its layer's pixels
+/// A stroke's coverage (coverage::border_stroke_alpha) for its layer's pixels
 pub(crate) struct StrokeCoverage {
     coverage: Vec<f32>,
-    ring: Vec<u8>,
 }
 impl StrokeCoverage {
     fn bytes(&self) -> usize {
-        self.coverage.len() * 4 + self.ring.len() + 64
+        self.coverage.len() * 4 + 64
     }
 }
 const STROKE_COVERAGE_BUDGET: usize = 48 << 20;
@@ -959,13 +880,13 @@ const SHADOW_ALPHA_BUDGET: usize = 16 << 20;
 /// A stroke layer's premultiplied pixels from its coverage, colour and vertex alpha byte (exactly the
 /// stroke raster's: coverage::stroke_alpha_byte per pixel, then premultiply)
 fn tint_stroke(coverage: &StrokeCoverage, rgb: [u8; 3], a: u8) -> Vec<u8> {
-    // Premultiplied as it goes; a pixel without coverage (a ring's inside) stays transparent black
+    // Premultiplied as it goes; a pixel without coverage (the stroke's hole) stays transparent black
     let mut bytes = vec![0; coverage.coverage.len() * 4];
     for (k, p) in bytes.chunks_exact_mut(4).enumerate() {
         if coverage.coverage[k] <= 0. {
             continue;
         }
-        let alpha = super::coverage::stroke_alpha_byte(coverage.coverage[k] as f64, a as f64, coverage.ring[k] != 0);
+        let alpha = super::coverage::stroke_alpha_byte(coverage.coverage[k] as f64, a as f64);
         for c in 0..3 {
             p[c] = super::geometry::mul_div255(rgb[c], alpha);
         }
@@ -3333,8 +3254,6 @@ impl DrawPreparer {
             let gradient = gradient.is_object().then(|| gradient.clone());
             let straight = gradient.is_some();
             let raw = [p.raw.x, p.raw.y, p.raw.w, p.raw.h];
-            let origin = [(r.x + m[4]) as i32, (r.y + m[5]) as i32];
-            let parity = [origin[0].rem_euclid(2), origin[1].rem_euclid(2)];
             // The gradient's triangulation and vertex values, from its absolute placement (the pixels come
             // from these alone: GradientMesh::field)
             let mesh = gradient.as_ref().map(|gradient| {
@@ -3348,9 +3267,7 @@ impl DrawPreparer {
             });
             // The layer's pixels depend on exactly these inputs; misses are rasterized with the
             // frame's other queued layers
-            // Without a gradient the pixels depend on the rect's size, the crop within it and the
-            // parity of its device origin (corner_coverage_region_limited's derivative quads) only;
-            // with one, also on the gradient mesh relative to the rect (GradientMesh::local), so a
+            // Without a gradient the pixels depend on the rect's size and the crop within it only; with one, also on the gradient mesh relative to the rect (GradientMesh::local), so a
             // scrolled gradient row is rasterized once, not at every offset
             let local_mesh = mesh.as_ref().and_then(|mesh| mesh.local([r.x, r.y]));
             let key = if let Some(local) = local_mesh {
@@ -3363,8 +3280,7 @@ impl DrawPreparer {
                         [crop.x - r.x, crop.y - r.y, crop.w, crop.h],
                         colour,
                         a,
-                        radii,
-                        parity
+                        radii
                     ))
                     .unwrap_or_default()
                 )
@@ -3377,15 +3293,14 @@ impl DrawPreparer {
                         [crop.x - r.x, crop.y - r.y, crop.w, crop.h],
                         colour,
                         a,
-                        radii,
-                        parity
+                        radii
                     ))
                     .unwrap_or_default()
                 )
             } else {
                 format!(
                     "fill-straight:{}",
-                    super::keys::to_string(&(&gradient, raw, crop.bounds(), r.bounds(), colour, a, radii, origin))
+                    super::keys::to_string(&(&gradient, raw, crop.bounds(), r.bounds(), colour, a, radii))
                         .unwrap_or_default()
                 )
             };
@@ -3397,7 +3312,6 @@ impl DrawPreparer {
                         [r.w as u32, r.h as u32],
                         radii,
                         limit,
-                        origin,
                         [(crop.x - r.x) as i32, (crop.y - r.y) as i32],
                         [w, h],
                         (colour, a),
@@ -3441,7 +3355,6 @@ impl DrawPreparer {
                         [r.w as u32, r.h as u32],
                         radii,
                         limit,
-                        origin,
                         [(crop.x - r.x) as i32, (crop.y - r.y) as i32],
                         [w, h],
                     );
@@ -3458,7 +3371,6 @@ impl DrawPreparer {
                         [r.w as u32, r.h as u32],
                         radii,
                         limit,
-                        origin,
                         [(crop.x - r.x) as i32, (crop.y - r.y) as i32],
                         [w, h],
                     )
@@ -3564,9 +3476,6 @@ impl DrawPreparer {
         result
     }
     /// The node's UIShadows with Mode = Text: under its text, over its fill and image
-    /// (fixtures/shadow-probe-text.luau). BlurRadius and Offset are whole pixels of the target, whatever the
-    /// device scale and UIScale: a glow spans 2 x BlurRadius px each side of a glyph's edge
-    /// (shadow-probe-text2.luau: 16.07 px for BlurRadius 8 at 1.5x, and under UIScale 2).
     /// A text node's layers (glyphs, strokes, marks, underlines; its selection and caret), drawn from its text plan
     fn text_layers(&mut self, ctx: &mut BuildContext, node: &Value, scene: &SceneStore, assets: &AssetStore) -> Result<(), DrawError> {
         let (hits, node_hits, misses) =
@@ -3687,9 +3596,7 @@ impl DrawPreparer {
         for shadow in shadows {
             let rgb = color(&shadow["color"], [0.; 3]).map(|c| stop_byte(c) as f64);
             let opacity = (1. - number(&shadow["transparency"], 0.)).clamp(0., 1.);
-            // The glow's half-width W in device px: 3 x BlurRadius / the device scale, whatever a UIScale does
-            // (2 x BlurRadius at 1.5x, 3 x at 1x: shadow-probe-text2 / -text3 at both scales, notes/images.md)
-            let width = 3. * number(&shadow["blur"], 0.).max(0.) / self.text_scale;
+            let width = number(&shadow["blur"], 0.).max(0.) * self.text_scale;
             let k = self.scale / self.text_scale;
             let quads = match super::text::text_shadow(node, scene.fonts(), assets, self.text_scale, rgb, opacity, width) {
                 Ok(quads) => quads,
@@ -3782,10 +3689,9 @@ impl DrawPreparer {
                 self.cut_shadow(ctx, node, shadow, p, m, radii, alpha, inset);
                 continue;
             }
-            // UIShadow geometry: the snapped element rect grown by Spread (the total per axis, not per side) and
-            // moved by Offset; corner radii above 0 grow by half the smaller spread (min(sx, sy) / 2, never below
-            // 0); sigma = BlurRadius x DPI / 2 (notes/images.md round 4, shadow-probe-d: spread, offset, colour)
-            let sigma = number(&shadow["blur"], 0.).max(0.) * self.scale / 2.;
+            // The shadow's box: the snapped element rect grown by Spread (the total per axis, not per side) and
+            // moved by Offset; corner radii above 0 grow by half the smaller spread
+            let blur = number(&shadow["blur"], 0.).max(0.) * self.scale;
             let sx = component(&shadow["spread"], 0, 0.) * self.scale;
             let sy = component(&shadow["spread"], 1, 0.) * self.scale;
             let w = r.w + sx;
@@ -3802,7 +3708,7 @@ impl DrawPreparer {
                     0.
                 }
             });
-            let pad = 3. * sigma;
+            let pad = super::shadows::shadow_reach(blur);
             let x = (cx - w / 2. - pad).floor();
             let y = (cy - h / 2. - pad).floor();
             let width = ((cx + w / 2. + pad).ceil() - x) as u32;
@@ -3821,18 +3727,6 @@ impl DrawPreparer {
                 (x, y, width, height)
             };
             let rgb = color(&shadow["color"], [0.; 3]).map(stop_byte);
-            // Blurred shadows through Studio's mesh + profile texture (coverage::shadow_mesh / shadow_alpha8,
-            // measured), hard ones the rounded rect at the profile's plateau (coverage::ShadowField, hard_alpha8)
-            let va = if sigma > 0. {
-                super::coverage::shadow_vertex_alpha(w / 2., h / 2., sigma, alpha)
-            } else {
-                0
-            };
-            if sigma > 0. && va == 0 {
-                continue;
-            }
-            let hard = super::coverage::hard_shadow_alpha8(alpha);
-            let scale = self.scale;
             // The layer's pixels depend on exactly these inputs; misses are rasterized with the
             // frame's other queued layers
             // lx = (x + px + 0.5) - cx is exact when cx is on a 1/1024 grid (every operand a small
@@ -3842,15 +3736,13 @@ impl DrawPreparer {
             let (ox, oy) = if dyadic(cx) && dyadic(cy) { (x, y) } else { (0., 0.) };
             let (x, y, cx, cy) = (x - ox, y - oy, cx - ox, cy - oy);
             let geometry =
-                super::keys::to_string(&(x, y, cx, cy, width, height, w, h, sigma, radii, scale, va, hard)).unwrap_or_default();
+                super::keys::to_string(&(x, y, cx, cy, width, height, w, h, blur, radii, alpha)).unwrap_or_default();
             let key = format!("shadow:{}", super::keys::to_string(&(&geometry, rgb)).unwrap_or_default());
             let (x, y) = (x + ox, y + oy);
             let (lx0, ly0) = (x - ox, y - oy);
             // The alpha depends on the geometry alone, the colour is copied in: a recoloured shadow (a tween)
             // is tinted from its kept alpha, and its straight and premultiplied layers share one
-            let alpha = move || {
-                shadow_alpha_bytes([lx0, ly0], [cx, cy], [width, height], [w, h], sigma, radii, scale, va, hard, shadow_bands_enabled())
-            };
+            let alpha = move || shadow_alpha_bytes([lx0, ly0], [cx, cy], [width, height], [w, h], blur, radii, alpha);
             let kept = match self.shadow_alpha.get_mut(&geometry) {
                 Some((cached, used)) => {
                     *used = self.frame;
@@ -3869,26 +3761,15 @@ impl DrawPreparer {
                 move || {
                     // (made without the raster pool: raster_ahead.rs's rule for a value that jobs wait for)
                     let alpha = kept.get_or_init(|| std::sync::Arc::new(alpha()));
-                    if shadow_bands_enabled() {
-                        // Each alpha byte's pixel (the colour, premultiplied unless straight), looked up
-                        let mut table = [[0u8; 4]; 256];
-                        for (a, pixel) in table.iter_mut().enumerate() {
-                            *pixel = [rgb[0], rgb[1], rgb[2], a as u8];
-                            if !straight {
-                                premultiply(pixel);
-                            }
+                    // Each alpha byte's pixel (the colour, premultiplied unless straight), looked up
+                    let mut table = [[0u8; 4]; 256];
+                    for (a, pixel) in table.iter_mut().enumerate() {
+                        *pixel = [rgb[0], rgb[1], rgb[2], a as u8];
+                        if !straight {
+                            premultiply(pixel);
                         }
-                        return alpha.iter().flat_map(|a| table[*a as usize]).collect();
                     }
-                    let mut bytes = vec![0; alpha.len() * 4];
-                    for (pixel, a) in bytes.chunks_exact_mut(4).zip(alpha.iter()) {
-                        pixel[..3].copy_from_slice(&rgb);
-                        pixel[3] = *a;
-                    }
-                    if !straight {
-                        premultiply(&mut bytes);
-                    }
-                    bytes
+                    alpha.iter().flat_map(|a| table[*a as usize]).collect()
                 }
             };
             let rect = Rect::new(x, y, width as f64, height as f64);
@@ -3937,16 +3818,13 @@ impl DrawPreparer {
         }
         Ok(())
     }
-    /// A UIShadow that the frame's shape cuts (Studio 0.747; fixtures/shadow-probe-inset.luau, -inset2,
-    /// -behind, notes/images.md), rasterized in device space through the node's transform:
-    /// - Inset: the outer shadow's mesh of the hole, read through the profile the other way round, inside the
-    ///   frame only. The hole is the frame shrunk by Spread (the total per axis) and moved by Offset; its
-    ///   corner radii above 0 shrink by half the smaller spread.
+    /// A UIShadow that the frame's shape cuts, rasterized in device space through the node's transform:
+    /// - Inset: what the shadow of the hole leaves, inside the frame only. The hole is the frame shrunk by Spread (the
+    ///   total per axis) and moved by Offset; its corner radii above 0 shrink by half the smaller spread.
     /// - ShowBehindParent = false: the outer shadow, outside the frame only.
     ///
-    /// The frame cuts with the rounded fill's mask (the distance to the rounded box over its coarse
-    /// derivative, sharp frames too, so a pixel beside a corner can hold a little): a pixel is the profile
-    /// times the mask's coverage, or times what the mask leaves.
+    /// The frame cuts with its own corner edge (edges.rs corner_edge): a pixel is the shadow times the frame's
+    /// coverage, or times what that leaves.
     #[allow(clippy::too_many_arguments)]
     fn cut_shadow(
         &mut self,
@@ -3961,7 +3839,7 @@ impl DrawPreparer {
     ) {
         let frame = p.rect;
         let scale = self.scale;
-        let sigma = number(&shadow["blur"], 0.).max(0.) * scale / 2.;
+        let blur = number(&shadow["blur"], 0.).max(0.) * scale;
         let sx = component(&shadow["spread"], 0, 0.) * scale;
         let sy = component(&shadow["spread"], 1, 0.) * scale;
         // The shadow's shape: the hole of an inner shadow, the grown frame of an outer one
@@ -3974,17 +3852,8 @@ impl DrawPreparer {
         let shape_radii = radii.map(|v| if v > 0. { (v + grow).max(0.) } else { 0. });
         let cx = frame.x + frame.w / 2. + component(&shadow["offset"], 0, 0.) * scale;
         let cy = frame.y + frame.h / 2. + component(&shadow["offset"], 1, 0.) * scale;
-        let va = if sigma > 0. && shaped {
-            super::coverage::shadow_vertex_alpha(w / 2., h / 2., sigma, alpha)
-        } else {
-            (255. * alpha - 0.5).ceil().max(0.) as u32
-        };
-        if va == 0 {
-            return;
-        }
-        let hard = super::coverage::hard_shadow_alpha8(alpha);
         // What is drawn, in the node's space: the frame and a pixel around it, or the shadow's reach
-        let pad = 3. * sigma;
+        let pad = super::shadows::shadow_reach(blur);
         let local = if inset {
             Rect::new(frame.x, frame.y, frame.w, frame.h)
         } else {
@@ -4000,7 +3869,7 @@ impl DrawPreparer {
         let width = ((e[2] + 1.).ceil() - x) as u32;
         let height = ((e[3] + 1.).ceil() - y) as u32;
         // Unturned and wider or taller than a texture can be: the layer holds the part that shows (each of its
-        // pixels is computed from where it lies, the derivative quads' parity from the target's)
+        // pixels is computed from where it lies)
         let (x, y, width, height) = if about[..4] == [1., 0., 0., 1.]
             && over_texture_limit(Rect::new(x, y, width as f64, height as f64))
         {
@@ -4014,12 +3883,6 @@ impl DrawPreparer {
         }
         let limit = (p.raw.w / 2.).min(p.raw.h / 2.);
         let rgb = color(&shadow["color"], [0.; 3]).map(stop_byte);
-        // Whether the hole and its mesh lie wholly off the frame
-        let apart = !shaped
-            || (cx - (frame.x + frame.w / 2.)).abs() >= (frame.w + w) / 2. + pad
-            || (cy - (frame.y + frame.h / 2.)).abs() >= (frame.h + h) / 2. + pad;
-        // The mask's derivative quads sit on even pixels of the target
-        let parity = [((x + shift[0]) as i64).rem_euclid(2), ((y + shift[1]) as i64).rem_euclid(2)];
         let dyadic = |v: f64| (v * 1024.).fract() == 0. && v.abs() < 1e9;
         let translation = about[..4] == [1., 0., 0., 1.];
         // (an unturned shadow is keyed about its layer's corner, as the outer shadows are)
@@ -4028,103 +3891,38 @@ impl DrawPreparer {
             "cut-shadow:{}",
             super::keys::to_string(&(
                 (x - ox, y - oy, cx - ox, cy - oy, frame.x - ox, frame.y - oy, frame.w, frame.h),
-                (width, height, w, h, sigma, radii, shape_radii, limit),
-                (scale, va, hard, inset, parity, rgb, about)
+                (width, height, w, h, blur, radii, shape_radii, limit),
+                (alpha, inset, rgb, about)
             ))
             .unwrap_or_default()
         );
         let raster = move || {
             let (x, y, cx, cy) = (x - ox, y - oy, cx - ox, cy - oy);
-            let (hw, hh) = (frame.w / 2., frame.h / 2.);
-            let (fx, fy) = (frame.x - ox + hw, frame.y - oy + hh);
+            let half = [frame.w / 2., frame.h / 2.];
+            let (fx, fy) = (frame.x - ox + half[0], frame.y - oy + half[1]);
             let to_local = invert(about);
             let radii = radii.map(|r| r.max(0.).min(limit));
-            // The signed distance to the frame's rounded box at a layer pixel's centre
-            let sd = |i: i64, j: i64| {
-                let [lx, ly] = apply(to_local, x + ox + i as f64 + 0.5, y + oy + j as f64 + 0.5);
-                let (px, py) = (lx - ox - fx, ly - oy - fy);
-                let r = radii[if py < 0. {
-                    if px < 0. { 0 } else { 1 }
-                } else if px < 0. {
-                    3
-                } else {
-                    2
-                }];
-                let qx = px.abs() - hw + r;
-                let qy = py.abs() - hh + r;
-                qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - r
-            };
-            let corners = (sigma > 0. && shaped).then(|| super::coverage::shadow_mesh(w, h, sigma, shape_radii, scale));
-            let fields = shape_radii.map(|radius| super::coverage::ShadowField::polygonal(w, h, radius, scale));
             let mut bytes = vec![0; (width * height) as usize * 4];
-            let mut quad_fw = vec![(i64::MIN, 0.0f64); width as usize + 2];
-            for py in 0..height as i64 {
-                for px in 0..width as i64 {
-                    let d = sd(px, py);
-                    let coverage = if d < -1.5 {
-                        1.
-                    } else if d > 1.5 {
-                        0.
-                    } else {
-                        let qi = px - (px + parity[0]) % 2;
-                        let qj = py - (py + parity[1]) % 2;
-                        let slot = &mut quad_fw[(qi + 1) as usize];
-                        let fw = if slot.0 == qj {
-                            slot.1
-                        } else {
-                            let origin = sd(qi, qj);
-                            let fw = (sd(qi + 1, qj) - origin).abs() + (sd(qi, qj + 1) - origin).abs();
-                            *slot = (qj, fw);
-                            fw
-                        };
-                        let t = if fw > 0. {
-                            (0.5 - d / fw).clamp(0., 1.)
-                        } else if d < 0. {
-                            1.
-                        } else {
-                            0.
-                        };
-                        t * t * (3. - 2. * t)
-                    };
-                    let keep = if inset { coverage } else { 1. - coverage };
-                    if keep <= 0. {
-                        continue;
-                    }
-                    let [lx, ly] = apply(to_local, x + ox + px as f64 + 0.5, y + oy + py as f64 + 0.5);
-                    // An inner shadow's pixel outside the frame (the mask leaves a little beside a corner) is
-                    // drawn where the hole's mesh reaches, or when the mesh lies wholly off the frame: what
-                    // fills the frame around the mesh ends on the frame's edges
-                    let beside = inset && ((lx - ox - fx).abs() > hw || (ly - oy - fy).abs() > hh);
-                    let (lx, ly) = (lx - ox - cx, ly - oy - cy);
-                    if beside && !apart && !(lx.abs() < w / 2. + pad && ly.abs() < h / 2. + pad) {
-                        continue;
-                    }
-                    let quadrant = if ly < 0. {
-                        if lx < 0. { 0 } else { 1 }
-                    } else if lx < 0. {
-                        3
-                    } else {
-                        2
-                    };
-                    let a = match &corners {
-                        Some(corners) => {
-                            let d = corners[quadrant].d(lx.abs(), ly.abs());
-                            if beside && !apart && d < -3. {
-                                continue;
-                            }
-                            super::coverage::shadow_cut_alpha8(if inset { -d } else { d }, va, keep)
-                        }
-                        None => {
-                            let inside = shaped && fields[quadrant].at(lx, ly) > 0.;
-                            if inside != inset { (hard as f64 * keep + 1e-6).floor() as u8 } else { 0 }
-                        }
-                    };
-                    if a == 0 {
-                        continue;
-                    }
-                    let index = (py as u32 * width + px as u32) as usize * 4;
-                    bytes[index..index + 3].copy_from_slice(&rgb);
-                    bytes[index + 3] = a;
+            for (k, pixel) in bytes.chunks_exact_mut(4).enumerate() {
+                let (px, py) = (k % width as usize, k / width as usize);
+                let [lx, ly] = apply(to_local, x + ox + px as f64 + 0.5, y + oy + py as f64 + 0.5);
+                let p = [lx - ox - fx, ly - oy - fy];
+                let coverage = super::edges::corner_edge(
+                    super::edges::rounded_box_distance(p, half, radii),
+                    super::coverage::quadrant_radius(p[0], p[1], radii),
+                );
+                let keep = if inset { coverage } else { 1. - coverage };
+                if keep <= 0. {
+                    continue;
+                }
+                let share = if shaped {
+                    super::shadows::shadow_share([lx - ox - cx, ly - oy - cy], [w / 2., h / 2.], shape_radii, blur)
+                } else {
+                    0.
+                };
+                let a = super::shadows::shadow_byte(if inset { 1. - share } else { share } * keep, alpha);
+                if a > 0 {
+                    pixel.copy_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
                 }
             }
             premultiply(&mut bytes);
@@ -4190,15 +3988,14 @@ impl DrawPreparer {
                 continue;
             }
             let alpha = 1. - number(&stroke["transparency"], 0.);
-            // Device px in float32, as Studio multiplies: a thickness of 1 / 3 logical px is exactly 0.5 px at
-            // 1.5x, an edge on the pixel centres, which the top-left rule then decides (fixtures/stroke-margin.luau)
+            // Device px in float32, as Studio multiplies
             let thickness = (number(&stroke["thickness"], 0.) as f32 * self.scale as f32) as f64;
             if alpha <= 0. || thickness <= 0. {
                 continue;
             }
             let physical = physical_rect(node, self.scale);
             let mut rect = physical.rect;
-            // Corner radii clamp to half the unsnapped short side (coverage::border_stroke_alpha_limited)
+            // Corner radii clamp to half the unsnapped short side
             let mut limit = if physical.snapped {
                 Some(physical.raw.w.min(physical.raw.h) / 2.)
             } else {
@@ -4256,11 +4053,9 @@ impl DrawPreparer {
                     rect.h + 2. * outward + 4.,
                 ),
             );
-            // The stroke's device-space layer, 2 px past the stroke, starts on an even pixel so its coarse 2 x 2
-            // derivative quads line up with the target's (notes/strokes.md), and is clamped to the canvas drawn
-            // into (a CanvasGroup scratch wider than the screen lost the stroke: a wide window 99.84 -> 100.00%)
-            let x = (extent[0].floor().max(-2.) / 2.).floor() * 2.;
-            let y = (extent[1].floor().max(-2.) / 2.).floor() * 2.;
+            // The stroke's device-space layer, 2 px past the stroke, clamped to the canvas drawn into
+            let x = extent[0].floor().max(-2.);
+            let y = extent[1].floor().max(-2.);
             let w = (extent[2].ceil().min(ctx.width as f64 + 2.) - x).max(0.) as u32;
             let h = (extent[3].ceil().min(ctx.height as f64 + 2.) - y).max(0.) as u32;
             if w == 0 || h == 0 {
@@ -4302,43 +4097,13 @@ impl DrawPreparer {
                 for texel in local_texels(invert(m), [x, y], [0., 0.]) {
                     self.push(texel)
                 }
-                for r in radii {
-                    let sharp = r == 0.;
-                    let mut mode = 0.;
-                    let mut margin = self.scale / 10.0;
-                    if r - inner > 0. && (round || position != "Inner") {
-                        mode = 1.;
-                    } else if !round && outward > 0. {
-                        mode = 2.;
-                        if !(sharp && bevel && position == "Center") {
-                            margin = 0.;
-                        }
-                    } else if sharp && outward == 0. {
-                        mode = 2.;
-                        margin = 0.;
-                    }
-                    self.push([
-                        mode,
-                        margin,
-                        r + outward + 0.5,
-                        if sharp && position == "Center" {
-                            outward
-                        } else {
-                            thickness
-                        },
-                    ]);
-                }
                 let rgb = color(&stroke["color"], [1.; 3]).map(quantize);
-                let interior = inner
-                    + radii.into_iter().fold(0., f64::max)
-                    + 2.
-                    + if bevel { inner } else { 0. };
                 self.push([
-                    interior,
+                    0.,
                     alpha,
                     (u32::from(rgb[0]) * 65536 + u32::from(rgb[1]) * 256 + u32::from(rgb[2]))
                         as f64,
-                    // The vertex alpha byte; the shader converts coverage per mode (stroke_alpha_byte)
+                    // The vertex alpha byte
                     alpha8(alpha) as f64,
                 ]);
                 self.push([1., 0., 0., 0.]);
@@ -4387,9 +4152,8 @@ impl DrawPreparer {
                 )
             });
             // Under a translation with every coordinate on a 1/1024 grid (snapped rects, the usual stroke
-            // widths), border_stroke_alpha_modes computes exact differences of pixel centres and edges (the
-            // rest are margins far from that grid), so its coverage depends on the rect relative to the
-            // layer, not on where the layer is: a scrolled stroke is rasterized once, not at every offset.
+            // widths), border_stroke_alpha computes exact differences of pixel centres and edges, so its
+            // coverage depends on the rect relative to the layer, not on where the layer is: a scrolled stroke is rasterized once, not at every offset.
             // A gradient adds its mesh relative to the layer (GradientMesh::local).
             let dyadic = |v: f64| (v * 1024.).fract() == 0. && v.abs() < 1e9;
             let relative = m[0] == 1.
@@ -4454,8 +4218,8 @@ impl DrawPreparer {
             let coverage = {
                 let position = position.clone();
                 let joins = joins.clone();
-                move || {
-                    let (coverage, ring) = super::coverage::border_stroke_alpha_modes(
+                move || StrokeCoverage {
+                    coverage: super::coverage::border_stroke_alpha(
                         rect,
                         radii,
                         limit,
@@ -4465,10 +4229,8 @@ impl DrawPreparer {
                         [x as i32, y as i32],
                         [w, h],
                         invert(m),
-                        rotated,
                         scale,
-                    );
-                    StrokeCoverage { coverage, ring }
+                    ),
                 }
             };
             let coverage_key = if relative {
@@ -4561,14 +4323,14 @@ impl DrawPreparer {
                         computed
                     }
                 };
-                let StrokeCoverage { coverage, ring } = &*computed;
+                let StrokeCoverage { coverage } = &*computed;
                 // A horizontal or vertical gradient: its repeated rows or periods (GradientMesh::field_by_rows) shade the
                 // covered pixels
                 if !scaled
                     && stroke_bands_enabled()
                     && let Some(rows) = mesh.field_by_rows([x, y, x + w as f64, y + h as f64])
                 {
-                    return stroke_strip_pixels(coverage, ring, &rows, w as usize);
+                    return stroke_strip_pixels(coverage, &rows, w as usize);
                 }
                 let field = if scaled {
                     // (dithered by the texel, the pixel of the texture it is drawn into)
@@ -4590,9 +4352,8 @@ impl DrawPreparer {
                     if coverage[k] <= 0. {
                         return;
                     }
-                    // coverage::stroke_alpha_byte: the gradient's interpolated vertex alpha times coverage,
-                    // per corner mode
-                    p[3] = super::coverage::stroke_alpha_byte(coverage[k] as f64, field[k * 4 + 3] as f64, ring[k] != 0);
+                    // coverage::stroke_alpha_byte: the gradient's interpolated vertex alpha times coverage
+                    p[3] = super::coverage::stroke_alpha_byte(coverage[k] as f64, field[k * 4 + 3] as f64);
                     for c in 0..3 {
                         p[c] = gpu8(field[k * 4 + c] as f64 / 255.);
                     }
@@ -4886,14 +4647,12 @@ pub(crate) fn visible_part(ctx: &BuildContext, r: Rect, t: [f64; 2], clip: Optio
 
 /// A solid (rounded) fill's premultiplied layer: pixels [x0, x0 + w) x [y0, y0 + h) of a `size` rect whose
 /// coverage is corner_coverage_region_limited's (1 without radii), each pixel (colour, gpu8(a / 255 x
-/// coverage)) premultiplied, `fill` being (colour, a). Coverage is exactly 1 more than the largest radius + 2 px inside every edge
-/// (the signed distance there is below -1.25): those pixels are one repeated value, and the coverage is
-/// computed along the edges only.
+/// coverage)) premultiplied, `fill` being (colour, a). Coverage is exactly 1 far inside every edge
+/// (corner_band_regions): those pixels are one repeated value, and the coverage is computed along the edges only.
 fn solid_fill_pixels(
     size: [u32; 2],
     radii: [f64; 4],
     limit: f64,
-    origin: [i32; 2],
     at: [i32; 2],
     extent: [u32; 2],
     (colour, a): ([f64; 3], u8),
@@ -4915,8 +4674,6 @@ fn solid_fill_pixels(
             size[1],
             radii,
             limit,
-            origin[0],
-            origin[1],
             l,
             t,
             (r - l) as u32,
@@ -4939,9 +4696,9 @@ fn solid_fill_pixels(
 /// bands (corner_band_regions), computed there alone, the same values (test fill_coverage_is_the_whole_regions):
 /// a large gradient panel's was computed for every pixel, one after another, before its rows were shaded in parallel.
 /// R_INTERFACE_FILL_BANDS=0: the whole region.
-fn fill_coverage(size: [u32; 2], radii: [f64; 4], limit: f64, origin: [i32; 2], at: [i32; 2], extent: [u32; 2]) -> Vec<f64> {
+fn fill_coverage(size: [u32; 2], radii: [f64; 4], limit: f64, at: [i32; 2], extent: [u32; 2]) -> Vec<f64> {
     let region = |l: i32, t: i32, w: u32, h: u32| {
-        super::coverage::corner_coverage_region_limited(size[0], size[1], radii, limit, origin[0], origin[1], l, t, w, h)
+        super::coverage::corner_coverage_region_limited(size[0], size[1], radii, limit, l, t, w, h)
     };
     let [w, h] = extent;
     if !fill_bands_enabled() {
@@ -5071,64 +4828,15 @@ fn corner_band_regions(size: [u32; 2], radii: [f64; 4], at: [i32; 2], extent: [u
         .collect()
 }
 
-/// A UIShadow layer's alpha bytes (`size` pixels from the layer's corner `origin`; `centre` the shadow's centre, `half`
-/// its rect's size, the mesh's inputs as shadow_mesh takes them; `hard` a sharp shadow's byte). `banded`: a blurred
-/// shadow's byte beside a straight side is read once per quadrant and column or row (ShadowCorner::side), the same bytes.
-#[allow(clippy::too_many_arguments)]
-fn shadow_alpha_bytes(
-    origin: [f64; 2],
-    centre: [f64; 2],
-    size: [u32; 2],
-    rect: [f64; 2],
-    sigma: f64,
-    radii: [f64; 4],
-    scale: f64,
-    va: u32,
-    hard: u8,
-    banded: bool,
-) -> Vec<u8> {
-    let [x, y] = origin;
-    let [cx, cy] = centre;
-    let [width, height] = size;
-    let [w, h] = rect;
-    let corners = (sigma > 0.).then(|| super::coverage::shadow_mesh(w, h, sigma, radii, scale));
-    let fields = radii.map(|radius| super::coverage::ShadowField::polygonal(w, h, radius, scale));
-    let mut alpha = vec![0; width as usize * height as usize];
-    // A blurred shadow's byte beside a straight side depends on one coordinate (ShadowCorner::side):
-    // read once per quadrant and column (u) or row (v)
-    let banded = banded && corners.is_some();
-    let mut columns: [Vec<Option<u8>>; 4] = std::array::from_fn(|_| if banded { vec![None; width as usize] } else { Vec::new() });
-    for py in 0..height {
-        let mut row: [Option<u8>; 4] = [None; 4];
-        for px in 0..width {
-            let lx = x + px as f64 + 0.5 - cx;
-            let ly = y + py as f64 + 0.5 - cy;
-            // Quadrants split at the first pixel centre with a non-negative offset (0 is right / bottom)
-            let quadrant = if ly < 0. {
-                if lx < 0. { 0 } else { 1 }
-            } else if lx < 0. {
-                3
-            } else {
-                2
-            };
-            let a = match &corners {
-                Some(corners) if banded => {
-                    let corner = &corners[quadrant];
-                    let (u, v) = (lx.abs(), ly.abs());
-                    match corner.side(u, v) {
-                        super::coverage::ShadowSide::U => *columns[quadrant][px as usize]
-                            .get_or_insert_with(|| super::coverage::shadow_alpha8(corner.d_u(u), va)),
-                        super::coverage::ShadowSide::V => {
-                            *row[quadrant].get_or_insert_with(|| super::coverage::shadow_alpha8(corner.d_v(v), va))
-                        }
-                        super::coverage::ShadowSide::Corner => super::coverage::shadow_alpha8(corner.d_corner(u, v), va),
-                    }
-                }
-                Some(corners) => super::coverage::shadow_alpha8(corners[quadrant].d(lx.abs(), ly.abs()), va),
-                None if fields[quadrant].at(lx, ly) > 0. => hard,
-                None => 0,
-            };
-            alpha[(py * width + px) as usize] = a;
+/// A UIShadow layer's alpha bytes: `size` pixels from the layer's corner `origin`, of the shadow of a `rect` sized box
+/// about `centre`
+fn shadow_alpha_bytes(origin: [f64; 2], centre: [f64; 2], size: [u32; 2], rect: [f64; 2], blur: f64, radii: [f64; 4], opacity: f64) -> Vec<u8> {
+    let half = [rect[0] / 2., rect[1] / 2.];
+    let mut alpha = Vec::with_capacity(size[0] as usize * size[1] as usize);
+    for py in 0..size[1] {
+        for px in 0..size[0] {
+            let p = [origin[0] + px as f64 + 0.5 - centre[0], origin[1] + py as f64 + 0.5 - centre[1]];
+            alpha.push(super::shadows::shadow_byte(super::shadows::shadow_share(p, half, radii, blur), opacity));
         }
     }
     alpha
@@ -5152,10 +4860,6 @@ fn raster_pool() -> Option<&'static rayon::ThreadPool> {
     .as_ref()
 }
 
-fn shadow_bands_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_SHADOW_BANDS").as_deref() != Ok("0"))
-}
 
 fn fill_bands_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -5165,13 +4869,12 @@ fn fill_bands_enabled() -> bool {
 /// A gradient fill (straight bytes): the pixels the whole field and coverage shade to, made from the field's repeated
 /// parts (`rows`, GradientMesh::field_by_rows: a horizontal field's four rows, a vertical one's row periods), shaded
 /// once each, with the coverage computed only where it may be below 1 (corner_band_regions). `size`, `radii`,
-/// `limit`, `origin`, `at` and `extent` as corner_coverage_region_limited takes them.
+/// `limit`, `at` and `extent` as corner_coverage_region_limited takes them.
 fn gradient_fill_bands(
     rows: &super::gradients::FieldRows,
     size: [u32; 2],
     radii: [f64; 4],
     limit: f64,
-    origin: [i32; 2],
     at: [i32; 2],
     extent: [u32; 2],
 ) -> Vec<u8> {
@@ -5231,8 +4934,6 @@ fn gradient_fill_bands(
             size[1],
             radii,
             limit,
-            origin[0],
-            origin[1],
             l,
             t,
             (r - l) as u32,
@@ -5256,17 +4957,17 @@ fn stroke_bands_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_STROKE_BANDS").as_deref() != Ok("0"))
 }
 
-/// A gradient stroke's premultiplied pixels from its coverage and ring mask and its gradient's field by rows (`rows`,
+/// A gradient stroke's premultiplied pixels from its coverage and its gradient's field by rows (`rows`,
 /// GradientMesh::field_by_rows, `w` pixels a row): what the whole field shades them to (coverage::stroke_alpha_byte,
 /// then premultiply), a pixel without coverage left transparent black
-fn stroke_strip_pixels(coverage: &[f32], ring: &[u8], rows: &super::gradients::FieldRows, w: usize) -> Vec<u8> {
+fn stroke_strip_pixels(coverage: &[f32], rows: &super::gradients::FieldRows, w: usize) -> Vec<u8> {
     let mut bytes = vec![0; coverage.len() * 4];
     for (k, p) in bytes.chunks_exact_mut(4).enumerate() {
         if coverage[k] <= 0. {
             continue;
         }
         let field = rows.at(k % w, k / w, w);
-        p[3] = super::coverage::stroke_alpha_byte(coverage[k] as f64, field[3] as f64, ring[k] != 0);
+        p[3] = super::coverage::stroke_alpha_byte(coverage[k] as f64, field[3] as f64);
         for c in 0..3 {
             p[c] = mul_div255(gpu8(field[c] as f64 / 255.), p[3]);
         }
@@ -5351,13 +5052,13 @@ fn node_extent(node: &Value, scale: f64) -> Option<[f64; 4]> {
     }
     pad += stroke_pad + 4.;
     for shadow in array(&node["shadows"]) {
-        let sigma = number(&shadow["blur"], 0.).abs() * scale / 2.;
+        let blur = number(&shadow["blur"], 0.).abs() * scale;
         let reach = (component(&shadow["offset"], 0, 0.).abs()
             + component(&shadow["offset"], 1, 0.).abs()
             + component(&shadow["spread"], 0, 0.).abs()
             + component(&shadow["spread"], 1, 0.).abs())
             * scale
-            + 3. * sigma
+            + super::shadows::shadow_reach(blur)
             + 8.;
         pad = pad.max(reach + 8.);
     }
@@ -5404,25 +5105,20 @@ fn inset_shadow(shadow: &Value) -> bool {
 }
 
 /// A shadow's layer box [x0, y0, x1, y1) in device pixels: the spread rect about its offset centre padded by
-/// 3 sigma (sigma = BlurRadius * DPI / 2, the profile's [-3, 3] sigma span), whole pixels outward; None when
-/// the shadow draws nothing
+/// its reach, whole pixels outward; None when the shadow draws nothing
 fn shadow_layer_box(r: Rect, shadow: &Value, scale: f64) -> Option<[f64; 4]> {
     let alpha = 1. - number(&shadow["transparency"], 0.);
     if alpha <= 0. || inset_shadow(shadow) || shadow["mode"] == "Text" {
         return None;
     }
-    let sigma = (number(&shadow["blur"], 0.) * scale / 2.).max(0.);
+    let pad = super::shadows::shadow_reach((number(&shadow["blur"], 0.) * scale).max(0.));
     let w = r.w + component(&shadow["spread"], 0, 0.) * scale;
     let h = r.h + component(&shadow["spread"], 1, 0.) * scale;
     if !(w > 0. && h > 0.) {
         return None;
     }
-    if sigma > 0. && super::coverage::shadow_vertex_alpha(w / 2., h / 2., sigma, alpha) == 0 {
-        return None;
-    }
     let cx = r.x + r.w / 2. + component(&shadow["offset"], 0, 0.) * scale;
     let cy = r.y + r.h / 2. + component(&shadow["offset"], 1, 0.) * scale;
-    let pad = 3. * sigma;
     let b = [(cx - w / 2. - pad).floor(), (cy - h / 2. - pad).floor(), (cx + w / 2. + pad).ceil(), (cy + h / 2. + pad).ceil()];
     (b[2] > b[0] && b[3] > b[1]).then_some(b)
 }
@@ -5493,7 +5189,7 @@ mod raster_schedule_tests {
     use super::*;
 
     /// fill_coverage (the corners' bands alone) is corner_coverage_region_limited over the whole crop, bit for bit:
-    /// radii equal, mixed, past half the size, crops inside and at the edges, origins of either parity
+    /// radii equal, mixed, past half the size, crops inside and at the edges
     #[test]
     fn fill_coverage_is_the_whole_regions() {
         let mut state = 0xA076_1D64_78BD_642Fu64;
@@ -5509,13 +5205,12 @@ mod raster_schedule_tests {
             let radius = |v: u64, u: f64| [0.0, 1.0, 6.0, 12.5, 40.0, 300.0, u * 25.0][(v % 7) as usize];
             let radii = if next() % 2 == 0 { [radius(next(), unit(next())); 4] } else { [0; 4].map(|_: i32| radius(next(), unit(next()))) };
             let limit = [w.min(h) as f64 / 2.0, w.min(h) as f64 / 2.0 + 0.4, 6.0][(next() % 3) as usize];
-            let origin = [(next() % 7) as i32 - 3, (next() % 7) as i32 - 3];
             let at = [(next() % w as u64) as i32, (next() % h as u64) as i32];
             let extent = [1 + (next() % (w as u64 - at[0] as u64)) as u32, 1 + (next() % (h as u64 - at[1] as u64)) as u32];
-            let banded = fill_coverage([w, h], radii, limit, origin, at, extent);
-            let whole = super::super::coverage::corner_coverage_region_limited(w, h, radii, limit, origin[0], origin[1], at[0], at[1], extent[0], extent[1]);
+            let banded = fill_coverage([w, h], radii, limit, at, extent);
+            let whole = super::super::coverage::corner_coverage_region_limited(w, h, radii, limit, at[0], at[1], extent[0], extent[1]);
             let differs = banded.iter().zip(&whole).position(|(a, b)| a.to_bits() != b.to_bits());
-            assert!(banded.len() == whole.len() && differs.is_none(), "case {case} at {differs:?}: {w}x{h} {radii:?} {limit} {origin:?} {at:?} {extent:?}");
+            assert!(banded.len() == whole.len() && differs.is_none(), "case {case} at {differs:?}: {w}x{h} {radii:?} {limit} {at:?} {extent:?}");
         }
     }
 

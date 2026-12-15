@@ -1,7 +1,7 @@
--- UIShadow probe O (2026-09-27): rounded corners on shapes thinner than 6 sigma, the
--- button bodies' shadows (BlurRadius 24, sigma 18 device px; the gaps of two button grids).
--- Rows: UICorner radius 0 / 4 / 5 / 8 / 12 / 20. Columns: 177 x 57, 120 x 40, 90 x 30, 200 x 70 logical.
--- White shadow, Transparency 0, on transparent frames.
+--
+--
+--
+--
 -- compare: --viewport 1200x900 --time 0.2 --background 0,0,0
 return function(Target)
 	local Radii = { 0, 4, 5, 8, 12, 20 }

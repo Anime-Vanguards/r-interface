@@ -1,6 +1,6 @@
--- Border UIStroke render modes: small corner radii (ring vs clip mode switch at inner radius 0),
--- Miter/Bevel joins on rounded and sharp frames, Inner strokes thicker than the radius and
--- per-corner radii. White strokes on transparent 60x40 frames at integer physical positions.
+--
+--
+--
 -- compare: --viewport 860x760 --time 0.2 --background 0,0,0
 return function(Target)
 	local Outer = Enum.BorderStrokePosition.Outer

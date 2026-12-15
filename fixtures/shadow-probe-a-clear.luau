@@ -1,4 +1,4 @@
--- UIShadow probe A (transparent frames): big squares at several blur radii and elongated frames (white shadow on black).
+--
 return function(Target)
 	local Cells = {
 		{ X = 60, Y = 60, W = 300, H = 300, Blur = 20 },

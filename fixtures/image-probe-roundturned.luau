@@ -1,6 +1,6 @@
 -- compare: --viewport 1200x700 --time 0.3 --background 0,0,0
--- The arcs of turned rounded images and CanvasGroups: white images and groups with all four corners rounded (6, 12,
--- 20 px and a per-corner mix), turned 3, 10, 25, 40, 60 and 80 degrees, over black, so each pixel reads the coverage.
+--
+--
 return function(Target)
 	local White = "rbxasset://textures/ui/InGameMenu/WhiteSquare.png"
 	local Radii = { { 6, 6, 6, 6 }, { 12, 12, 12, 12 }, { 20, 20, 20, 20 }, { 4, 16, 8, 24 } }

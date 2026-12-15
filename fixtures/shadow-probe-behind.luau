@@ -1,5 +1,5 @@
--- UIShadow probe: ShowBehindParent = false on frames that show what is behind them: clear and half
--- transparent fills, rounded corners, offset, hard shadows, rotation, text, images, strokes, groups.
+--
+--
 -- compare --viewport 1200x700 --time 0.3 --background 0,0,0
 return function(Target)
 	local function Make(Class, X, Y, W, H, Props, ShadowProps)
@@ -31,14 +31,14 @@ return function(Target)
 	end
 	local Fredoka = Font.new("rbxasset://fonts/families/FredokaOne.json")
 
-	-- row 1
+	--
 	Make("Frame", 40, 40, 140, 100)
 	Make("Frame", 240, 40, 140, 100, { Corner = 24 })
 	Make("Frame", 440, 40, 140, 100, { BackgroundTransparency = 0.5 })
 	Make("Frame", 640, 40, 140, 100, { Corner = 24 }, { Offset = UDim2.fromOffset(20, 10) })
 	Make("Frame", 840, 40, 140, 100, { Corner = 24 }, { BlurRadius = UDim.new(0, 0), Spread = UDim2.fromOffset(20, 20) })
 	Make("Frame", 1040, 40, 140, 100, nil, { ShowBehindParent = true })
-	-- row 2
+	--
 	Make("Frame", 40, 240, 140, 100, { Rotation = 20 })
 	Make("Frame", 240, 240, 140, 100, { Rotation = -35, Corner = 24 })
 	Make("TextLabel", 440, 240, 140, 100, { Text = "Text", TextSize = 50, TextColor3 = Color3.new(1, 1, 1), FontFace = Fredoka })
@@ -50,7 +50,7 @@ return function(Target)
 	Stroke.Transparency = 0.5
 	Stroke.Parent = Stroked
 	Make("Frame", 1040, 240, 140, 100, { Corner = 24 }, { Inset = true })
-	-- row 3
+	--
 	local Group = Make("CanvasGroup", 40, 440, 140, 100, { Corner = 24, GroupTransparency = 0.5, BackgroundTransparency = 0 })
 	local Child = Instance.new("Frame")
 	Child.Size = UDim2.fromOffset(60, 60)

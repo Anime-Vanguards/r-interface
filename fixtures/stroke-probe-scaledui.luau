@@ -1,7 +1,7 @@
--- Text UIStroke with StrokeSizingMode.ScaledSize under a UIScale: plain TextSize, TextScaled, and TextScaled
--- clamped by a UITextSizeConstraint (an emote card name: MaxTextSize 30, UIScale 1.03,
--- Thickness 0.05724). White stroke on transparent text over black so the stroker radius shows; thicknesses are
--- picked so that "Thickness x TextSize" and "... x UIScale" land on different 0.1 px radii.
+--
+--
+--
+--
 -- compare: --viewport 1200x700 --time 0.3 --background 0,0,0
 return function(Target)
 	local function Label(Parent, Name, Text, X, Y, W, H, Thickness, Props)

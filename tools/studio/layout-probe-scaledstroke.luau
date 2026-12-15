@@ -1,7 +1,7 @@
--- TextScaled with a UIStroke (a mail icon's label: FredokaOne "Mail", TextScaled, AutomaticSize X,
--- Size (0, 0, 1, 0) in a 33 px row, UITextSizeConstraint 12-30, UIStroke 2: Studio picks 43 px, the
--- offline layout 45). Stroke thickness 0 / 1 / 2 / 4 (and a Border-mode stroke), AutoX or fixed
--- width, with or without the constraint, rich and plain, box heights 33 / 50.
+--
+--
+--
+--
 return function(Target)
 	local Results = {}
 	local Nodes = {}

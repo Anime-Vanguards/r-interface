@@ -1,4 +1,4 @@
--- Isolates odd/even text sizes, direct/inherited rotation, and a lowercase m's stroke band.
+--
 -- r-interface compare --fixture fixtures/text-probe-rotation-size.luau --viewport 1200x900 --time 0.2 --background 20,20,26
 return function(Target)
 	for Index, Size in { 10, 11, 12, 13, 14, 15, 30 } do

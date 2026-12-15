@@ -1,8 +1,8 @@
 -- compare: --viewport 1760x600 --time 0.3 --background 0,0,0
--- UICorner per-corner radii with one square corner (radius 0) or a 1 px one beside rounded ones, on white images,
--- white Frames and CanvasGroups of a white Frame over black (each pixel reads the mask's coverage): the square corner
--- in each of the four places, each at consecutive logical places and sizes so that the snapped corners fall on every
--- parity of the 2 x 2 derivative quads, at 1.5x and 1x.
+--
+--
+--
+--
 return function(Target)
 	local White = "rbxasset://textures/ui/InGameMenu/WhiteSquare.png"
 	local Keys = { "TopLeftRadius", "TopRightRadius", "BottomRightRadius", "BottomLeftRadius" }
@@ -37,7 +37,7 @@ return function(Target)
 		Object.Parent = Target
 	end
 
-	-- Rows: the square corner's place (4), then the same with a 1 px corner (4); a block of 8 columns per kind
+	--
 	for Block, Kind in { "Image", "Frame", "Group" } do
 		local Row = 0
 		for _, Small in { UDim.new(0, 0), UDim.new(0, 1) } do

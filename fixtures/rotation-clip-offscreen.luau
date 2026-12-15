@@ -1,4 +1,4 @@
--- Long route-like edges with centers outside a clipped scrolling window.
+--
 return function(Target)
 	local function Box(Parent, Name, X, Y, W, H, Rotation)
 		local F = Instance.new("Frame")

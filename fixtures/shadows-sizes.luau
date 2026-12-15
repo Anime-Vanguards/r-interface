@@ -1,4 +1,4 @@
--- UIShadow size dependence: blur 32 on a grid of frame sizes (cells far apart).
+--
 return function(Target)
 	local Sizes = { 40, 70, 100, 160 }
 	for Row, Height in Sizes do

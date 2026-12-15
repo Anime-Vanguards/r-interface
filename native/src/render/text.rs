@@ -2228,153 +2228,49 @@ impl TextLayerCache {
 
 /// Prepare ordered premultiplied layers, already laid out in device coordinates.
 /// Glyph atlas misses are explicit errors; callers can retry after loading the requested atlas.
-/// The reach of a text shadow's distance field around a glyph, in text sizes (device px): a glow wider than
-/// this keeps this width (fixtures/shadow-probe-text2.luau: 60.4 px at 150 ppem, 36.4 at 90, 8.5 at 21)
-const TEXT_SHADOW_REACH: f64 = 0.405;
-/// A text shadow's glow at signed distance `d` from the glyph's edge (device px, outside positive):
-/// a smoothstep from the full shadow `width` px inside the edge to nothing `width` px outside
-pub(crate) fn text_shadow_profile(d: f64, width: f64) -> f64 {
-    let t = (0.5 - d / (2.0 * width)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-/// What a glow keeps of its strength when its width passes the field's reach (`over` = width / reach)
-pub(crate) fn text_shadow_gain(over: f64) -> f64 {
-    if over <= 0.0 {
-        return 1.0;
-    }
-    // Measured on a solid block and on a word (shadow-probe-text2 B, shadow-probe-text A): 0.94 at 0.8,
-    // 0.84 at 1.06, 0.72 at 1.32, 0.61 at 1.59, 0.50 at 1.88, 0.32 at 2.63
-    (erf(1.05 / over) * (1.0 - 0.2 * (over - 1.3).max(0.0)).max(0.0)).min(1.0)
-}
-fn erf(x: f64) -> f64 {
-    // Abramowitz and Stegun 7.1.26 (error below 1.5e-7)
-    let t = 1.0 / (1.0 + 0.3275911 * x.abs());
-    let y = 1.0
-        - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592)
-            * t
-            * (-x * x).exp();
-    if x < 0.0 { -y } else { y }
-}
-/// The largest half-width of a glow's window in the field's 0..1: 0.45 (22.5 texels, the 0.405 of a text size
-/// that round 1 read as the field's reach). Measured on fixtures/shadow-probe-field-l2 to -l4 (an "L" at 16 px a
-/// texel, w from 0.12 to 2.24): the window's ends fitted at 0.05 and 0.95 for every w past 0.45.
-const GLOW_WINDOW_CAP: f64 = 0.45;
-/// The glow's strength by w = 2 x BlurRadius / 50 texels (device px), measured on the same probes and on
-/// shadow-probe-text4 (two glyph sizes and both device scales agree to 0.005 at a shared w); between the measured w it is
-/// interpolated, past the last it falls as smoothstep(0.45 / w), which the last ones approach. Not derived: the
-/// texture's clamping does not explain it (notes/images.md).
-fn glow_strength(w: f64) -> f64 {
-    // (the median of Studio / the renderer on each cell's bright pixels, times the strength it drew with, on
-    // shadow-probe-text4 at 1.5x and 1x, two text sizes; the ends from shadow-probe-field-l2 to -l4)
-    const MEASURED: [(f64, f64); 28] = [
-        (0.124, 1.0000),
-        (0.224, 0.9992),
-        (0.249, 0.9883),
-        (0.299, 0.9768),
-        (0.336, 0.9543),
-        (0.373, 0.9288),
-        (0.411, 0.8948),
-        (0.448, 0.8657),
-        (0.485, 0.8269),
-        (0.523, 0.7938),
-        (0.560, 0.7518),
-        (0.597, 0.7194),
-        (0.616, 0.7036),
-        (0.672, 0.6488),
-        (0.728, 0.6010),
-        (0.747, 0.5855),
-        (0.784, 0.5557),
-        (0.896, 0.4718),
-        (1.008, 0.4034),
-        (1.045, 0.3852),
-        (1.120, 0.3445),
-        (1.195, 0.3121),
-        (1.344, 0.2583),
-        (1.493, 0.2187),
-        (1.568, 0.1991),
-        (1.792, 0.1550),
-        (2.240, 0.1051),
-        (3.360, 0.0465),
-    ];
-    if w <= MEASURED[0].0 {
-        return 1.0;
-    }
-    let (last_w, last) = MEASURED[MEASURED.len() - 1];
-    if w >= last_w {
-        // smoothstep(0.45 / w), carried on from the last measured point
-        let tail = |w: f64| {
-            let t = (GLOW_WINDOW_CAP / w).clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
-        };
-        return last * tail(w) / tail(last_w);
-    }
-    let i = MEASURED.iter().position(|(x, _)| *x > w).unwrap_or(MEASURED.len() - 1);
-    let ((x0, y0), (x1, y1)) = (MEASURED[i - 1], MEASURED[i]);
-    y0 + (y1 - y0) * (w - x0) / (x1 - x0)
-}
 /// A glyph field's quad (device px, [x0, y0, x1, y1]): the field bitmap at pen `x` and `baseline`, `k` device px a
-/// texel. Its corners are rounded to whole device pixels and the field is stretched over that quad
-/// (fixtures/shadow-probe-glow-pens.luau, 1.5x: a stem's glow lies 0.43 px left of the exact place at TextSize 40,
-/// 0.36 px right at 60 and exactly there at 56, and at 80 its baseline is 0.19 px lower and its top 0.09 px, the
-/// quad growing by 0.29 px); a rotated label's stay exact (`exact`), as its glyphs' do (shadow-probe-text's
-/// turned label).
+/// texel. Its corners are rounded to whole device pixels and the field is stretched over that quad.
+/// A rotated label's stays exact (`exact`), as its glyphs' do.
 fn field_quad(x: f64, baseline: f64, bitmap: &GlyphBitmap, k: f64, exact: bool) -> [f64; 4] {
     let (x0, y0) = (x + bitmap.left as f64 * k, baseline - bitmap.top as f64 * k);
     let quad = [x0, y0, x0 + bitmap.w as f64 * k, y0 + bitmap.h as f64 * k];
     if exact { quad } else { quad.map(snap) }
 }
-/// An underline's or a strikethrough's glow under a text shadow of half-width `width` (W, device px): a UIShadow of
-/// the line's exact rect (coverage.rs shadow_mesh and shadow_alpha8, the profile texture), sigma = W / 2, vertex
-/// alpha `va`, whatever the line's thinness. The alpha bytes over the rect grown by 3 sigma on whole pixels, as
-/// (x, y, w, h, bytes). Measured on fixtures/shadow-probe-glow-marks.luau, 1.5x: a 3 px underline at BlurRadius 2
-/// reads 197, 186, 133, 78, 36, 13, 3 from its middle, and a 1.5 px one (drawn 1 px thick) glows from 1.5 px.
-fn decoration_glow(exact: [f64; 4], width: f64, va: u32, scale: f64) -> (i64, i64, usize, usize, Vec<u8>) {
+/// An underline's or a strikethrough's glow under a text shadow of blur `width` (device px): a shadow of the line's exact
+/// rect (shadows.rs) at `alpha` (0 to 255). The alpha bytes over the rect and the shadow's reach on
+/// whole pixels, as (x, y, w, h, bytes).
+fn decoration_glow(exact: [f64; 4], width: f64, alpha: u32) -> (i64, i64, usize, usize, Vec<u8>) {
     let [l, t, r, b] = exact;
-    if r <= l || b <= t || va == 0 || width <= 0.0 {
+    if r <= l || b <= t || alpha == 0 || width <= 0.0 {
         return (0, 0, 0, 0, Vec::new());
     }
-    let sigma = width / 2.0;
-    let reach = 3.0 * sigma;
-    let corners = super::coverage::shadow_mesh(r - l, b - t, sigma, [0.0; 4], scale);
+    let reach = super::shadows::shadow_reach(width);
     let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
     let (x0, y0) = ((l - reach).floor() as i64, (t - reach).floor() as i64);
     let (w, h) = (((r + reach).ceil() as i64 - x0) as usize, ((b + reach).ceil() as i64 - y0) as usize);
     let mut bytes = Vec::with_capacity(w * h);
     for py in y0..y0 + h as i64 {
         for px in x0..x0 + w as i64 {
-            let (u, v) = (px as f64 + 0.5 - cx, py as f64 + 0.5 - cy);
-            // (quadrants split at the first pixel centre with a non-negative offset, as a frame's shadow's)
-            let quadrant = match (u < 0.0, v < 0.0) {
-                (true, true) => 0,
-                (false, true) => 1,
-                (false, false) => 2,
-                (true, false) => 3,
-            };
-            bytes.push(super::coverage::shadow_alpha8(corners[quadrant].d(u.abs(), v.abs()), va));
+            let p = [px as f64 + 0.5 - cx, py as f64 + 0.5 - cy];
+            let share = super::shadows::shadow_share(p, [(r - l) / 2.0, (b - t) / 2.0], [0.0; 4], width);
+            bytes.push(super::shadows::shadow_byte(share, alpha as f64 / 255.0));
         }
     }
     (x0, y0, w, h, bytes)
 }
-/// A text shadow's glow from each glyph's distance field (glyphs.rs glow_field), Studio 0.747: the field's
-/// texture drawn as a quad at the glyph's pen, the text size / 56 device px a texel, sampled bilinearly
-/// (8-bit weights). The texture's value f (0..1) stands for (f - 0.5) x 50 texels from the edge, inside
-/// positive (the field is stored at 5 bytes a texel, so a glow is 2 % narrower than its W); alpha is
-/// glow_strength(2 x BlurRadius / 50 texels) x the smoothstep of f over 0.5 -/+ min(w, GLOW_WINDOW_CAP), w = W / (50
-/// texels in device px).
+/// A text shadow's glow from each glyph's distance field (glyphs.rs glow_field): the field drawn as a quad at the
+/// glyph's pen, the text size / 56 device px a texel, sampled bilinearly. A field's value (0 to 255) is the distance
+/// from the outline over 50 texels, 127.5 on it and more inside; shadows.rs glow_share turns the distance into the glow.
 /// Each quad lies on whole device pixels (field_quad). Glyphs over each other blend. A colour glyph glows from a
-/// field per layer, each in its layer's colour (the shadow's for a foreground layer), bottom first
-/// (fixtures/shadow-probe-glow-marks.luau: 0 px on six emoji cells). Underlines and strikethroughs glow over the
-/// glyphs' glows (decoration_glow). None when a glyph has no field in the atlas (the coverage glow of text_shadow
-/// draws the label then).
+/// field per layer, each in its layer's colour (the shadow's for a foreground layer), bottom first. Underlines and
+/// strikethroughs glow over the glyphs' glows (decoration_glow). None when a glyph has no field in the atlas (the
+/// coverage glow of text_shadow draws the label then).
 fn field_glow(
     placed: &[Placement],
     text: &Value,
     fonts: &Value,
     assets: &AssetStore,
-    rgb: [f64; 3],
-    opacity: f64,
-    width: f64,
-    scale: f64,
+    (rgb, opacity, width): ([f64; 3], f64, f64),
     decor: &[DecorationRect],
     matrix: Option<[f64; 6]>,
 ) -> Result<Option<Vec<TextQuad>>, TextError> {
@@ -2392,10 +2288,6 @@ fn field_glow(
         alpha: f64,
     }
     let runs = arr(&text["runs"]);
-    // The glow's strength goes by the label's text size for every glyph, a rich run's larger or smaller ones
-    // included, while its window goes by the glyph's own (shadow-probe-text: a <font size="60"> glyph of a
-    // TextSize 40 label glows 11 % weaker than at its own size at 1x, 2 % at 1.5x, within its own window)
-    let label_k = text["size"].as_f64().filter(|size| *size > 0.0).map(|size| size * n(text, "quadScale", 1.0) / 56.0);
     let mut fields = Vec::new();
     for p in placed.iter().filter(|p| p.shown) {
         let font = &fonts[p.font as usize];
@@ -2437,10 +2329,8 @@ fn field_glow(
         return Ok(Some(Vec::new()));
     }
     // A turned label's glow (`matrix`: the node's device matrix) is made in device space: each glyph's field quad
-    // under the turn, the pixels whose centres lie in it sampling the field once, as a client draws the quads; a glow
-    // made unturned and resampled under the turn was 3 to 9 levels off over the glow (shadow-probe-text's turned
-    // label, sim client 0.747: 14 px at 1.5x, 7 at 1x). Underlines and strikethroughs glow in the label's space, so
-    // a turned label with lines keeps that path.
+    // under the turn, the pixels whose centres lie in it sampling the field once. Underlines and strikethroughs glow in
+    // the label's space, so a turned label with lines keeps that path.
     let turned = matrix.filter(|m| decor.is_empty() && m[0] * m[3] - m[1] * m[2] != 0.0);
     let corners = |f: &Field| -> [[f64; 2]; 4] {
         let points = [[f.x0, f.y0], [f.x1, f.y0], [f.x0, f.y1], [f.x1, f.y1]];
@@ -2449,8 +2339,7 @@ fn field_glow(
             None => points,
         }
     };
-    // (a line's glow reaches 3 sigma = 1.5 W past its rect)
-    let reach = 1.5 * width;
+    let reach = super::shadows::shadow_reach(width);
     let bounds = fields.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, f| {
         corners(f).iter().fold(b, |b, [x, y]| [b[0].min(*x), b[1].min(*y), b[2].max(*x), b[3].max(*y)])
     });
@@ -2476,26 +2365,15 @@ fn field_glow(
         }
         layer[k + 3] = a + layer[k + 3] * (1.0 - a);
     }
-    // (the vertex alpha: the glyphs' strength at the label's text size, faded by the shadow's Transparency)
     let line_glow = |layer: &mut [f64], d: &DecorationRect| {
-        let strength = glow_strength(width * scale / 1.5 / (label_k.unwrap_or(d.k) * 50.0));
-        let va = (255.0 * strength * opacity - 0.5).ceil().max(0.0) as u32;
-        let (x0, y0, w, _, bytes) = decoration_glow(d.exact, width, va, scale);
+        let va = (255.0 * opacity).round().max(0.0) as u32;
+        let (x0, y0, w, _, bytes) = decoration_glow(d.exact, width, va);
         for (i, a) in bytes.iter().enumerate() {
             let (x, y) = (x0 + (i % w) as i64, y0 + (i / w) as i64);
             blend(layer, lw, lh, x - lx as i64, y - ly as i64, rgb, *a as f64 / 255.0);
         }
     };
     for f in &fields {
-        // The window of field values the glow ramps over, in the texture's units (0..1 for -25..25 texels):
-        // w = W / (50 texels) either side of the edge (0.5), at most GLOW_WINDOW_CAP; past that the glow keeps
-        // its shape and weakens (glow_strength)
-        let window = width / (f.k * 50.0);
-        let half = window.min(GLOW_WINDOW_CAP);
-        let low = 0.5 - half;
-        // (the strength goes by 2 x BlurRadius device px, which is W only at 1.5x: at 1x the window is W =
-        // 3 x BlurRadius wide and the strength that of 2 x BlurRadius, shadow-probe-field-l2 to -l4 at 1x)
-        let strength = glow_strength(width * scale / 1.5 / (label_k.unwrap_or(f.k) * 50.0));
         let (w, h) = (f.bitmap.w as usize, f.bitmap.h as usize);
         let texel = |i: usize, j: usize| f.bitmap.coverage[j.min(h - 1) * w + i.min(w - 1)] as f64;
         // The texture stretched over the whole-pixel quad: device px a texel on each axis
@@ -2509,11 +2387,9 @@ fn field_glow(
             let (su, sv) = (((u - i as f64) * 256.0 + 0.5).floor() / 256.0, ((v - j as f64) * 256.0 + 0.5).floor() / 256.0);
             let top = texel(i, j) + (texel(i + 1, j) - texel(i, j)) * su;
             let bottom = texel(i, j + 1) + (texel(i + 1, j + 1) - texel(i, j + 1)) * su;
-            let t = ((top + (bottom - top) * sv) / 255.0 - low) / (2.0 * half);
-            let t = t.clamp(0.0, 1.0);
-            // (each glyph's glow is faded by the shadow's Transparency before they blend: overlaps of a
-            // half transparent shadow are up to 11 levels brighter than the faded blend, shadow-probe-text)
-            strength * t * t * (3.0 - 2.0 * t) * opacity * f.alpha
+            let distance = (0.5 - (top + (bottom - top) * sv) / 255.0) * 50.0 * f.k;
+            // (each glyph's glow is faded by the shadow's Transparency before they blend)
+            super::shadows::glow_share(distance, width) * opacity * f.alpha
         };
         if let Some(m) = turned {
             turned_pixels([f.x0, f.y0, f.x1, f.y1], m, |px, py, x, y| {
@@ -2677,8 +2553,7 @@ fn coverage_distances(coverage: &[f64], w: usize, h: usize, pad: usize) -> Vec<f
 /// glyphs in the shadow's colour and transparency, whatever the text's own colour, transparency, gradient
 /// and strokes. `width` 0 (BlurRadius 0) is the text's own raster; above 0 each glyph glows from its distance
 /// field texture and each underline and strikethrough from its rect (field_glow), or, while a glyph's field is
-/// not in the atlas, from the glyphs' coverage (text_shadow_profile, no wider than TEXT_SHADOW_REACH,
-/// text_shadow_gain). The quads are placed like prep_text's; a glow is one unrotated layer.
+/// not in the atlas, from the glyphs' coverage, through shadows.rs glow_share alike. The quads are placed like prep_text's; a glow is one unrotated layer.
 pub fn text_shadow(
     node: &Value,
     fonts: &Value,
@@ -2745,7 +2620,7 @@ pub fn text_shadow(
         m[5] *= scale;
         m
     });
-    if let Some(quads) = field_glow(&placed, &plain["text"], fonts, assets, rgb, opacity, width, scale, &decor, matrix)? {
+    if let Some(quads) = field_glow(&placed, &plain["text"], fonts, assets, (rgb, opacity, width), &decor, matrix)? {
         return Ok(quads);
     }
     let mut glyphs = Vec::new();
@@ -2769,17 +2644,7 @@ pub fn text_shadow(
     let Some(layout) = composite_layout(&glyphs)? else {
         return Ok(Vec::new());
     };
-    let size = placed
-        .iter()
-        .map(|p| font_size(&fonts[p.font as usize], p.ppem) * p.scale)
-        .fold(0.0, f64::max);
-    let reach = TEXT_SHADOW_REACH * size;
-    let (reach_width, gain) = if reach > 0.0 && width > reach {
-        (reach, text_shadow_gain(width / reach))
-    } else {
-        (width, if reach > 0.0 { text_shadow_gain(width / reach) } else { 1.0 })
-    };
-    let pad = reach_width.ceil() as usize + 1;
+    let pad = super::shadows::glow_reach(width).ceil() as usize + 1;
     let (lw, lh) = (layout.width as usize + 2 * pad, layout.height as usize + 2 * pad);
     if lw.checked_mul(lh).filter(|p| *p <= 64 * 1024 * 1024).is_none() {
         return Err(TextError("text shadow exceeds allocation limit".into()));
@@ -2807,7 +2672,7 @@ pub fn text_shadow(
         let (ox, oy) = ((qx - layout.x) as i64, (qy - layout.y) as i64);
         for j in 0..qh + 2 * pad {
             for i in 0..gw {
-                let a = gain * text_shadow_profile(field[j * gw + i], reach_width);
+                let a = super::shadows::glow_share(field[j * gw + i], width);
                 if a <= 0.0 {
                     continue;
                 }
@@ -3447,30 +3312,6 @@ mod tests {
         let one = composite(&[Quad { coverage: vec![77].into(), ..q }]).unwrap();
         assert_eq!(&one[0].rgba[16..20], &[100, 200, 50, gpu8(77.0 / 255.0 * 128.0 / 255.0) as u8]);
     }
-    /// A text shadow's glow: half strength on the glyph's edge, full one width inside, nothing one width
-    /// outside; weaker once the width passes the field's reach (fixtures/shadow-probe-text2.luau)
-    #[test]
-    fn text_shadow_glow_profile_and_gain() {
-        assert_eq!(text_shadow_profile(0.0, 16.0), 0.5);
-        assert_eq!(text_shadow_profile(-16.0, 16.0), 1.0);
-        assert_eq!(text_shadow_profile(16.0, 16.0), 0.0);
-        assert!((text_shadow_profile(-8.0, 16.0) - 0.84375).abs() < 1e-12);
-        assert!(text_shadow_gain(0.5) > 0.995);
-        // The field glow's strength by its window (shadow-probe-field-l2 to -l4)
-        assert_eq!(glow_strength(0.05), 1.0);
-        assert!((glow_strength(0.448) - 0.8657).abs() < 1e-9);
-        let tail = |t: f64| t * t * (3.0 - 2.0 * t);
-        assert!((glow_strength(4.5) - 0.0465 * tail(0.1) / tail(0.45 / 3.36)).abs() < 1e-9);
-        let mut last = 1.0;
-        for step in 1..400 {
-            let strength = glow_strength(step as f64 * 0.01);
-            assert!(strength <= last + 1e-12, "{step}");
-            last = strength;
-        }
-        for (over, gain) in [(0.8, 0.94), (1.06, 0.84), (1.32, 0.72), (1.59, 0.61), (1.88, 0.50), (2.63, 0.32)] {
-            assert!((text_shadow_gain(over) - gain).abs() < 0.03, "{over}: {}", text_shadow_gain(over));
-        }
-    }
     /// Distances to a bitmap's edge: half a pixel from the centre of a full edge pixel, less where the
     /// edge pixel is partly covered
     /// A glyph's glow quad lies on whole device pixels with its field stretched over it; a rotated label's stays
@@ -3517,29 +3358,11 @@ mod tests {
         let brute = (-40..80).flat_map(|py| (-40..80).map(move |px| (px, py))).filter(|(px, py)| inside(*px as f64 + 0.5, *py as f64 + 0.5)).count();
         assert_eq!(seen.len(), brute);
     }
-    /// An underline glows as a UIShadow of its rect, sigma = W / 2, at full vertex alpha whatever its thinness
-    /// (fixtures/shadow-probe-glow-marks.luau, 1.5x: Studio's bytes around the 3 px underline of TextSize 40 at
-    /// BlurRadius 2 and 4, from the outside in)
+    /// No glow for an empty line or a clear shadow
     #[test]
-    fn an_underline_glows_like_a_shadow_of_its_rect() {
-        let cases: [(f64, &[u8]); 2] = [
-            (4.0, &[3, 13, 36, 78, 133, 186, 197]),
-            (8.0, &[1, 2, 4, 8, 15, 25, 39, 57, 80, 104, 132, 158, 164]),
-        ];
-        for (width, studio) in cases {
-            let (x0, y0, w, h, bytes) = decoration_glow([0.0, 0.0, 330.0, 3.0], width, 255, 1.5);
-            assert_eq!(bytes.len(), w * h);
-            let at = |y: i64| bytes[(y - y0) as usize * w + (165 - x0) as usize];
-            let n = studio.len() as i64;
-            // row 1 is the line's middle
-            let above: Vec<u8> = (0..n).map(|i| at(1 - (n - 1) + i)).collect();
-            let below: Vec<u8> = (0..n).map(|i| at(1 + (n - 1) - i)).collect();
-            assert_eq!(above, studio, "W {width}");
-            assert_eq!(below, studio, "W {width}");
-        }
-        // Nothing for an empty line or a clear shadow
-        assert!(decoration_glow([0.0, 0.0, 0.0, 3.0], 4.0, 255, 1.5).4.is_empty());
-        assert!(decoration_glow([0.0, 0.0, 30.0, 3.0], 4.0, 0, 1.5).4.is_empty());
+    fn an_empty_line_or_a_clear_shadow_has_no_glow() {
+        assert!(decoration_glow([0.0, 0.0, 0.0, 3.0], 4.0, 255).4.is_empty());
+        assert!(decoration_glow([0.0, 0.0, 30.0, 3.0], 4.0, 0).4.is_empty());
     }
     /// A line's glow takes its exact thickness: at 1.5x a 30 px text's lines are 1.5 px, the underline drawn 1 px
     /// thick and the strikethrough 2 (fixtures/shadow-probe-glow-marks.luau, TextSize 20 and 50)

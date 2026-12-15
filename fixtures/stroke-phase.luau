@@ -1,8 +1,8 @@
--- Border UIStroke at fractional physical positions: each column moves the frame by a sixteenth
--- pixel phase and gives its size another fraction, so edges land on different sub-pixel phases
--- (never exactly on .5, where Studio's float snapping is ambiguous).
--- UDim offsets are integers, so the fractions go through Scale (Target is 1000x760).
--- Rows: thickness × (sharp, UICorner 8) × (Outer, Center).
+--
+--
+--
+--
+--
 -- compare: --viewport 1000x760 --time 0.2 --background 0,0,0
 return function(Target)
 	local Width, Height = 1000, 760
@@ -17,7 +17,7 @@ return function(Target)
 
 	for RowIndex, Row in Rows do
 		for Column = 0, 7 do
-			-- Physical fractions (2k + 1) / 16 for x, then permuted for y, width and height
+			--
 			local PhaseX = (2 * Column + 1) / 16 / 1.5
 			local PhaseY = (2 * ((Column * 5) % 8) + 1) / 16 / 1.5
 			local SizeX = ((Column * 3) % 8) / 8 / 1.5

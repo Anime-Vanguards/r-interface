@@ -1,6 +1,6 @@
--- UIShadow probe: the distance field behind Mode = Text, read back. A SourceSans Bold "L" at TextSize 100
--- under UIScale 6 (a 900 device px text size at 1.5x: 16 px a texel), clear, with a red shadow on black (the
--- red channel is the shadow's alpha) at BlurRadius 20, 50, 100 and 170, all within the field's reach.
+--
+--
+--
 -- compare --viewport 2200x780 --time 0.3 --background 0,0,0
 return function(Target)
 	local Bold = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)

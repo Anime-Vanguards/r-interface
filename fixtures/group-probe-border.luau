@@ -1,11 +1,11 @@
--- The border of a CanvasGroup: where it is drawn, on which pixels, and what of the group applies to it.
--- Row 1: BorderSizePixel 1, 2, 3 and 5 at whole places, then 1 and 3 at fractional places and sizes.
--- Row 2: BorderMode Outline, Middle and Inset at 4 px; GroupTransparency 0.5; GroupColor3; a child that
--- overflows the group; a UIGradient with a transparent half; a UICorner (no border is drawn with one).
--- Row 3: the same border on groups turned 2, 20, 45 and 90 degrees, plain and with a banded UIGradient.
--- Row 4: a plain Frame with the same borders at the same fractional places, for the snapping to compare, and
--- two turned plain Frames under a banded UIGradient (their edges are not anti-aliased).
--- Row 5: other sizes. Row 6: an Inset or Middle border with a child over it, tinted, faded and under a gradient.
+--
+--
+--
+--
+--
+--
+--
+--
 -- compare: --viewport 1200x900 --time 0.2 --background 20,20,26
 return function(Target)
 	local function Group(Name, X, Y, W, H, Border, Props, Class)
@@ -44,7 +44,7 @@ return function(Target)
 		U.Parent = Parent
 	end
 
-	-- Row 1
+	--
 	for Column, Border in { 1, 2, 3, 5 } do
 		Child(Group(`Whole{Border}`, 30 + (Column - 1) * 120, 30, 80, 60, Border), 10, 10, 30, 20)
 	end
@@ -55,7 +55,7 @@ return function(Target)
 	Child(Group("Frac3b", 990.5, 30.5, 81, 61, 3), 10, 10, 30, 20)
 	Child(Group("Frac2", 1100.25, 30.75, 60.5, 60.25, 2), 10, 10, 30, 20)
 
-	-- Row 2
+	--
 	Child(Group("Outline4", 30, 140, 80, 60, 4, { BorderMode = Enum.BorderMode.Outline }), 10, 10, 30, 20)
 	Child(Group("Middle4", 150, 140, 80, 60, 4, { BorderMode = Enum.BorderMode.Middle }), 10, 10, 30, 20)
 	Child(Group("Inset4", 270, 140, 80, 60, 4, { BorderMode = Enum.BorderMode.Inset }), 10, 10, 30, 20)
@@ -73,7 +73,7 @@ return function(Target)
 	Child(Group("Clear3", 990, 140, 80, 60, 3, { BackgroundTransparency = 1 }), 10, 10, 30, 20)
 	Child(Group("HalfBack3", 1100, 140, 60, 60, 3, { BackgroundTransparency = 0.5 }), 10, 10, 30, 20)
 
-	-- Row 3
+	--
 	for Column, Rotation in { 2, 20, 45, 90 } do
 		local X = 40 + (Column - 1) * 140
 		Child(Group(`Turn{Rotation}`, X, 270, 90, 60, 1, { Rotation = Rotation }), 10, 10, 30, 20)
@@ -86,7 +86,7 @@ return function(Target)
 		Bands(Wide, 0)
 	end
 
-	-- Row 4
+	--
 	Group("Plain1a", 30.25, 530.25, 80, 60, 1, nil, "Frame")
 	Group("Plain1b", 150.5, 530.5, 80.5, 60.5, 1, nil, "Frame")
 	Group("Plain1c", 270.75, 530.75, 81, 61, 1, nil, "Frame")
@@ -98,8 +98,8 @@ return function(Target)
 	Bands(Group("PlainTurnBanded1", 985, 535, 70, 45, 1, { Rotation = 20 }, "Frame"), 90)
 	Bands(Group("PlainTurnBanded0", 1085, 535, 70, 45, 0, { Rotation = 20 }, "Frame"), 90)
 
-	-- Row 6: what lies over an Inset or Middle border and what tints it; a gradient's colours on the border;
-	-- the same gradients on plain Frames
+	--
+	--
 	local Sweep = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(40, 40, 40))
 	local function Colours(Parent)
 		local U = Instance.new("UIGradient")
@@ -121,7 +121,7 @@ return function(Target)
 	Colours(SweptInset)
 	Child(Group("OutlineFadedChild", 1100, 835, 60, 50, 3, { GroupTransparency = 0.5 }), -5, -5, 40, 30)
 
-	-- Row 5: groups whose places put the border on other device pixel phases
+	--
 	for Column = 1, 9 do
 		local Shift = (Column - 1) / 6
 		Child(Group(`Phase{Column}`, 30 + (Column - 1) * 120 + Shift, 640 + Shift, 80, 60, 1), 10, 10, 30, 20)

@@ -1,8 +1,8 @@
--- Border UIStroke fringe alpha (strokes round 6): the anti-aliased outer fringe of rounded (ring-mode) Outer strokes
--- on black, read on the left / right edges (vertical edges: immune to Studio's vertical capture stretch). Columns:
--- Thickness 1.00 .. 2.00 in 0.05 steps (D = 1.5 .. 3 px at 1.5x, so the fringe pixel's coverage sweeps 0 .. 1).
--- Rows: plain white; white with a white -> white UIGradient; plain white at Transparency 0.5; white with a UIGradient
--- whose transparency is 0.5 throughout; plain white at Transparency 0.2; gradient transparency 0.2.
+--
+--
+--
+--
+--
 -- compare: --viewport 1200x900 --time 0.3 --background 0,0,0
 return function(Target)
 	local White = ColorSequence.new(Color3.new(1, 1, 1))

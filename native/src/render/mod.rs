@@ -1,4 +1,5 @@
 pub mod coverage;
+pub mod edges;
 pub mod geometry;
 pub mod gpu;
 pub mod gradients;
@@ -13,6 +14,7 @@ pub mod path2d;
 mod raster_ahead;
 pub mod sampling;
 mod scene_draw;
+pub mod shadows;
 pub mod text;
 mod tiles;
 pub mod trig;

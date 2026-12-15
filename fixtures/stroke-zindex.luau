@@ -1,5 +1,5 @@
--- UIStroke ZIndex against the frame's own background and its children: Inner strokes on opaque frames
--- with negative / zero / positive ZIndex, and children with lower / higher ZIndex than the stroke.
+--
+--
 -- compare: --viewport 900x300 --time 0.2 --background 20,20,26
 return function(Target)
 	local function Frame(Name, X, Y, StrokeZ, ChildZ)

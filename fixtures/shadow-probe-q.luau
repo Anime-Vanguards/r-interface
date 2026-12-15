@@ -1,7 +1,7 @@
--- UIShadow probe Q (2026-09-27): how overlapping shadows of sibling frames combine.
--- Transparent frames (shadows only), BlurRadius 40, pure colours on black. Row 1: red frame then blue frame
--- (child order), Transparency 0 / 0.5 / 0.82; row 2: the same with the frames' order swapped (blue first);
--- row 3: red / green / blue triple, Transparency 0 and 0.82, and a red pair (same colour).
+--
+--
+--
+--
 -- compare: --viewport 1200x900 --time 0.2 --background 0,0,0
 return function(Target)
 	local Red, Green, Blue = Color3.new(1, 0, 0), Color3.new(0, 1, 0), Color3.new(0, 0, 1)

@@ -1,6 +1,6 @@
--- Text UIStroke shape probe: white Contextual strokes on black, the text fill hidden with
--- TextTransparency = 1 so the stroke's own coverage is visible. Big "I"/"O" glyphs for edge and corner
--- profiles, small "Hill Oxo" labels like UI text, and a TextTransparency sweep (red stroke, white text).
+--
+--
+--
 -- compare: --viewport 1600x860 --time 0.3 --background 0,0,0
 return function(Target)
 	local function Label(Name, Text, Size, X, Y, W, H, Thickness, TextTransparency, StrokeColor, TextColor, StrokeTransparency)
@@ -50,7 +50,7 @@ return function(Target)
 	Backdrop.ZIndex = 0
 	Backdrop.Parent = Target
 
-	-- Fill vs no stroke: the same text with an invisible stroke, and without a stroke
+	--
 	Label("FillStroked", "Hill Oxo", 40, 760, 330, 240, 60, 3, 0, Color3.new(1, 1, 1), Color3.new(1, 1, 1), 1)
 	local Plain = Instance.new("TextLabel")
 	Plain.Name = "FillPlain"
@@ -65,6 +65,6 @@ return function(Target)
 	Plain.Size = UDim2.fromOffset(240, 60)
 	Plain.Parent = Target
 
-	-- Stroke above text fill vs below: black text, white stroke
+	--
 	Label("BlackText", "Il", 64, 760, 420, 110, 90, 4, 0, Color3.new(1, 1, 1), Color3.new(0, 0, 0))
 end

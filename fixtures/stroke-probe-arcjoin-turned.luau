@@ -1,14 +1,14 @@
--- Border UIStroke on turned frames, where a rounded corner's arc meets a straight side (continues
--- image-probe-squarecorner-turned.luau's stroke rows): how far inside the inner edge a pixel near the join keeps the
--- arc's ramp. White strokes on clear frames over black; each row turns frames by a sweep of angles, rows vary the
--- radius, the stroke's position and thickness, whether the corners differ, and the frame's place by fractions of a px.
+--
+--
+--
+--
 -- compare: --viewport 1140x700 --time 0.2 --background 0,0,0
 return function(Target)
 	local Center = Enum.BorderStrokePosition.Center
 	local Inner = Enum.BorderStrokePosition.Inner
 	local Outer = Enum.BorderStrokePosition.Outer
 	local Angles = { 3, 11, 17, 23, 30, 37, 45, 53, 61, 68, 75, 83 }
-	-- rows of { radii (top left, top right, bottom right, bottom left), position, thickness, offset }
+	--
 	local Rows = {
 		{ { 0, 10, 10, 10 }, Outer, 2, 0 },
 		{ { 0, 10, 10, 10 }, Outer, 2, 0.37 },

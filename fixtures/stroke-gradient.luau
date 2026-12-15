@@ -1,8 +1,8 @@
--- UIStroke gradient probe: Border strokes with a UIGradient on frames with no background, so only the stroke's
--- pixels show. Rows: rounded Outer strokes at six rotations, sharp Outer strokes, rounded Center / Inner
--- strokes, three-keypoint colours and a transparency taper; frames at whole and fractional logical positions.
+--
+--
+--
 -- compare: --viewport 1200x800 --time 0.3 --background 20,20,26
--- analysis: python tools/analysis/stroke_gradient.py stroke-gradient
+--
 return function(Target)
 	local RedBlue = ColorSequence.new(Color3.fromRGB(255, 0, 0), Color3.fromRGB(0, 0, 255))
 	local Three = ColorSequence.new({

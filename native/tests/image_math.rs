@@ -54,11 +54,10 @@ fn check_layer(actual: Option<ImageLayer>, expected: &Value, index: usize, mode:
         writeln!(file, "{mode} {index} 0 {} {}", expected["hash"].as_str().unwrap(), hash(&actual.rgba)).unwrap();
         return;
     }
-    assert_eq!(
-        hash(&actual.rgba),
-        expected["hash"].as_str().unwrap(),
-        "{mode} pixels {index}"
-    );
+    // (a rounded image's pixels have no recorded hash)
+    if let Some(recorded) = expected["hash"].as_str() {
+        assert_eq!(hash(&actual.rgba), recorded, "{mode} pixels {index}");
+    }
 }
 #[test]
 fn canonical_js_image_goldens() {

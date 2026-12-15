@@ -1,5 +1,5 @@
--- Border UIStroke × UICorner radius: radius sweep (incl. radius < thickness and a pill) for
--- Outer/Center/Inner at two thicknesses, plus per-corner radii.
+--
+--
 -- compare: --viewport 1200x620 --time 0.2 --background 0,0,0
 return function(Target)
 	local Radii = { UDim.new(0, 1), UDim.new(0, 2), UDim.new(0, 4), UDim.new(0, 6), UDim.new(0, 9), UDim.new(0, 14), UDim.new(0, 22), UDim.new(0.5, 0) }

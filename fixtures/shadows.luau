@@ -1,4 +1,4 @@
--- UIShadow: blur radius, spread, offset, inset, transparency, with corners.
+--
 return function(Target)
 	local function Frame(X, Y, W, H, Radius, ShadowProps, Color)
 		local F = Instance.new("Frame")

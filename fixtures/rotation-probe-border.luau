@@ -1,5 +1,5 @@
--- Borders of turned frames, wide enough to tell their corners from their sides: a filled frame and one with a
--- clear background at a few angles, and a thin border beside them.
+--
+--
 -- compare: --viewport 1200x520 --time 0.2 --background 0,0,0
 return function(Target)
 	local WHITE, RED = Color3.new(1, 1, 1), Color3.fromRGB(255, 60, 60)

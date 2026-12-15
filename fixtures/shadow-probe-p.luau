@@ -1,7 +1,7 @@
--- UIShadow probe P (2026-09-27): a button grid - 2 x 2 rounded bodies
--- (200 x 65, UICorner 5) with coloured Transparency 0.82 BlurRadius 24 shadows behind them, gaps narrower than
--- the shadows (the story has UIScale 0.885; the same differences show at 1). Top right: the same grid with
--- transparent bodies (shadows only); below: the clear grid's shadows one per cell.
+--
+--
+--
+--
 -- compare: --viewport 1200x900 --time 0.2 --background 11,12,17
 return function(Target)
 	local Green = Color3.fromRGB(14, 235, 88)
@@ -50,7 +50,7 @@ return function(Target)
 
 	Grid("Plain", 20, 20, 1, true)
 	Grid("PlainClear", 600, 20, 1, false)
-	-- The clear grid's four shadows one per cell
+	--
 	for Index = 1, 4 do
 		Grid(`PlainOnly{Index}`, 20 + ((Index - 1) % 2) * 580, 300 + math.floor((Index - 1) / 2) * 280, 1, false, false, Index)
 	end

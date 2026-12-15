@@ -1,7 +1,7 @@
--- UIStroke UIGradients in CanvasGroups: gradient-stroked frames (rounded and sharp, red to blue with a hard step,
--- rotated 0 and 35 degrees) placed plainly, under a parent turned 30 degrees whose child turns -30 (the rotations
--- cancel), and under 45 / -45, in a resampled CanvasGroup (fractional size, its texture scaled on the screen), in
--- an unresampled one and on the screen. Columns: on screen, unresampled group, resampled group (two sizes).
+--
+--
+--
+--
 -- compare: --viewport 1200x760 --time 0.2 --background 20,20,26
 return function(Target)
 	local Step = ColorSequence.new({
@@ -35,7 +35,7 @@ return function(Target)
 		F.Parent = Parent
 		return F
 	end
-	-- A frame turned Turn degrees holding the stroked frame turned back by -Turn
+	--
 	local function Cancelled(Parent, X, Y, Turn, Radius, GradientRotation, Position)
 		local Outer = Instance.new("Frame")
 		Outer.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -69,18 +69,18 @@ return function(Target)
 		G.Parent = Target
 		return G
 	end
-	-- On the screen
+	--
 	Cell(Target, 0, 0)
-	-- An unresampled group (whole logical px, a multiple of 2 at 1.5x)
+	--
 	Cell(Group(300, 0, 300, 360), 0, 0)
-	-- Resampled groups: sizes with a fraction of a logical px
+	--
 	local Resampled = Group(600, 0, 300, 360)
 	Resampled.Size = UDim2.new(0.0003, 300, 0.0007, 360)
 	Cell(Resampled, 0, 0)
 	local Resampled2 = Group(900, 0, 300, 360)
 	Resampled2.Size = UDim2.new(0.00041, 300, 0.00023, 360)
 	Cell(Resampled2, 0, 0)
-	-- Second row: the same in groups at fractional positions
+	--
 	local Moved = Group(300, 380, 300, 360)
 	Moved.Position = UDim2.new(0.00037, 300, 0.00051, 380)
 	Cell(Moved, 0, 0)

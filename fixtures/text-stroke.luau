@@ -1,4 +1,4 @@
--- Text UIStroke probe: white FredokaOne text, black strokes of several thicknesses on a gray backdrop.
+--
 return function(Target)
 	local Thicknesses = { 0.5, 1, 1.5, 2, 2.2125, 3, 4, 6 }
 	for Index, Thickness in Thicknesses do

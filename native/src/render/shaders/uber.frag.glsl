@@ -8,7 +8,7 @@
 // calibrated arithmetic and its evaluation order as they are.
 #version 450
 // Variants (gpu.rs Pipelines: one pipeline per variant, all from this source). R_INTERFACE_KINDS_CORE keeps the kinds 1, 15
-// and 18 in main, R_INTERFACE_KINDS_IMAGE 6 and 7, R_INTERFACE_KINDS_EFFECTS 2, 3, 4, 5 and 13, R_INTERFACE_KINDS_COMPOSITE 11 and 17; with
+// and 18 in main, R_INTERFACE_KINDS_IMAGE 6 and 7, R_INTERFACE_KINDS_EFFECTS 2, 3, 5 and 13, R_INTERFACE_KINDS_COMPOSITE 11 and 17; with
 // none defined main draws every kind. What a variant leaves out is whole kinds: the arithmetic of the kinds it
 // keeps is the text below, the same in every variant. R_INTERFACE_DATA_BUFFER reads the records from a storage buffer
 // (desktop) in place of the record texture (WebGL2, GLES).
@@ -341,44 +341,36 @@ vec4 paintFloat(int p, vec2 X) {
 // The paint as a canvas layer stores it (8-bit premultiplied) is conv12(paintFloat): exact bytes / 255
 // convert back to the same bytes
 
-// Distance helpers
+// Edges: how much of a pixel the edge of a rounded shape or a border stroke covers, one function per kind of edge, the
+// same three as edges.rs (its comments say what each is given). `d` is in device pixels from the pixel's centre to the
+// edge, below 0 on the painted side. For now each is a plain hard edge.
 
-float sdBox(vec2 p, vec2 halfSize) {
-	vec2 q = abs(p) - halfSize;
-	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+float cornerEdge(float d, float radius) {
+	return d < 0.0 ? 1.0 : 0.0;
+}
+
+float strokeOuterEdge(float d, float radius, float width, float pixelScale) {
+	return d < 0.0 ? 1.0 : 0.0;
+}
+
+float strokeInnerEdge(float d, float radius, float width, float pixelScale) {
+	return d < 0.0 ? 1.0 : 0.0;
 }
 
 float quadrantRadius(vec2 p, vec4 radii) {
 	return p.y < 0.0 ? (p.x < 0.0 ? radii.x : radii.y) : (p.x < 0.0 ? radii.w : radii.z);
 }
 
-// Signed distance of local pixel (i, j) of a w x h mask to its rounded rect (per-quadrant radius)
-float maskDistance(vec2 ij, vec2 halfSize, vec4 radii) {
-	vec2 p = ij + 0.5 - halfSize;
-	float r = quadrantRadius(p, radii);
+// Signed distance of the point p from a box's centre to its outline (half size, one corner radius), below 0 inside
+float boxDistance(vec2 p, vec2 halfSize, float r) {
 	vec2 q = abs(p) - halfSize + r;
-	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+	return (q.x > 0.0 && q.y > 0.0 ? length(q) : max(q.x, q.y)) - r;
 }
 
-// UICorner mask byte of target pixel P for the snapped rect (x, y, w, h), coarse 2x2 derivatives with
-// quads on even target coordinates (fwidth from each quad's top-left pixel; notes/strokes.md)
-int cornerMask(ivec2 P, vec4 rect, vec4 radii) {
-	vec2 halfSize = rect.zw * 0.5;
-	vec2 ij = vec2(P) - rect.xy;
-	vec2 q = vec2(P - (P & 1)) - rect.xy;
-	vec2 qx = q + vec2(1.0, 0.0), qy = q + vec2(0.0, 1.0);
-	float origin = maskDistance(q, halfSize, radii);
-	float dx = maskDistance(qx, halfSize, radii), dy = maskDistance(qy, halfSize, radii);
-	float fw = abs(dx - origin) + abs(dy - origin);
-	// Three of the four pixels of a quad are one of its derivative samples: reuse identical inputs
-	float d = ij == q ? origin : ij == qx ? dx : ij == qy ? dy : maskDistance(ij, halfSize, radii);
-	// A pixel inside the rect in a quadrant of radius 0 keeps full coverage: a client leaves that corner square
-	// (coverage.rs square_corner)
-	if (d < 0.0 && quadrantRadius(ij + 0.5 - halfSize, radii) <= 0.0) {
-		return 255;
-	}
-	float t = fw > 0.0 ? clamp(0.5 - d / fw, 0.0, 1.0) : (d < 0.0 ? 1.0 : 0.0);
-	return int(floor(t * t * (3.0 - 2.0 * t) * 255.0 + 0.5));
+// The corner coverage of the rounded box (per-quadrant radii) at the point p from its centre
+float cornerCoverage(vec2 p, vec2 halfSize, vec4 radii) {
+	float r = quadrantRadius(p, radii);
+	return cornerEdge(boxDistance(p, halfSize, r), r);
 }
 
 // Kinds
@@ -397,7 +389,8 @@ vec4 kindRect(ivec2 P, vec2 X) {
 
 // ROUNDED: rect (x, y, w, h), radii (tl, tr, br, bl), paint (the layer's)
 vec4 kindRounded(ivec2 P, vec2 X) {
-	int m = cornerMask(P, rec(3), rec(4));
+	vec4 rect = rec(3);
+	int m = int(floor(cornerCoverage(X - rect.xy - rect.zw * 0.5, rect.zw * 0.5, rec(4)) * 255.0 + 0.5));
 	if (m == 0) {
 		DISCARD
 	}
@@ -417,13 +410,6 @@ vec2 toLocal(vec4 m, vec4 t, vec2 X) {
 float turnedQuad(vec2 p, vec2 halfSize) {
 	vec2 q = abs(p) - halfSize;
 	return clamp(1.0 - max(q.x, q.y), 0.0, 1.0);
-}
-
-// Signed distance of the rect-centred local point p to the rounded rect (per-quadrant radius)
-float turnedDistance(vec2 p, vec2 halfSize, vec4 radii) {
-	float r = quadrantRadius(p, radii);
-	vec2 q = abs(p) - halfSize + r;
-	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
 // Whether pixel P's centre is on the inner side of the edge from a to b of a quad whose corners run clockwise
@@ -485,24 +471,8 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 		// to the corner point
 		vec2 q = abs(p) - halfSize;
 		a = clamp(1.0 - max(q.x, q.y), 0.0, 1.0);
-	} else if (!quarter && (exact ? !gridQuad(7, P) : p.x < -halfSize.x || p.x >= halfSize.x || p.y < -halfSize.y || p.y >= halfSize.y)) {
-		a = 0.0;
-	} else if (quadrantRadius(p, rec(6)) <= 0.0) {
-		// In a quadrant of radius 0 beside rounded ones a pixel in the quad is covered: its edges there are hard, as
-		// the square corner of an unturned shape (coverage.rs square_corner; fixtures/image-probe-squarecorner-turned.luau)
-		a = 1.0;
 	} else {
-		// The distance's change over a pixel is the GPU's coarse derivative, as under no rotation
-		// (cornerMask): differences within the 2x2 quad on even target coordinates, from its top-left pixel
-		vec4 radii = rec(6);
-		vec2 Q = X - vec2(P & 1);
-		float d = turnedDistance(p, halfSize, radii);
-		float origin = turnedDistance(toLocal(m, tr, Q), halfSize, radii);
-		float dx = turnedDistance(toLocal(m, tr, Q + vec2(1.0, 0.0)), halfSize, radii);
-		float dy = turnedDistance(toLocal(m, tr, Q + vec2(0.0, 1.0)), halfSize, radii);
-		float fw = abs(dx - origin) + abs(dy - origin);
-		float t = fw > 0.0 ? clamp(0.5 - d / fw, 0.0, 1.0) : (d < 0.0 ? 1.0 : 0.0);
-		a = t * t * (3.0 - 2.0 * t);
+		a = cornerCoverage(p, halfSize, rec(6));
 	}
 	if (hole > 0.0 && !rounded && a > 0.0) {
 		if (quarter) {
@@ -551,255 +521,39 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 	return fromBytes(mulDiv255(layer, mask));
 }
 
-// SHADOW: (cx, cy, lut row, rgb), (hx, hy, sigma, Di), per quadrant (r, segments, inner hx, inner hy) or hard
-// (r, hw, hh, 0), (vertex alpha, 0, 0, 0). Blurred: Studio's shadow mesh (coverage.rs shadow_mesh / ShadowCorner /
-// shadow_alpha8; the lut row holds the 256-texel profile), hard: the rounded rect through the floor(k * alpha)
-// row. Straight (rgb, a) put into a layer: premultiplied round(c * a / 255).
-float shadowCross(vec2 a, vec2 b) {
-	return a.x * b.y - a.y * b.x;
-}
-
-vec2 shadowArc(vec2 centre, float radius, int j, float stepAngle) {
-	float a = float(j) * stepAngle;
-	return centre + radius * vec2(cos(a), sin(a));
-}
-
-// D at p (outward coordinates, >= 0) in one corner quadrant: s = (hx, hy, sigma, Di), q = (r, segments, ihx, ihy)
-float shadowMeshD(vec2 p, vec4 s, vec4 q) {
-	float k = 3.0 * s.z, Di = s.w;
-	float r = clamp(q.x, 0.0, min(s.x, s.y));
-	int N = int(q.y);
-	float ro = r + k, ri = max(r - k, 0.0);
-	vec2 C = s.xy - r, CI = q.zw - ri;
-	float stepAngle = 1.5707963267948966 / float(N);
-	vec2 o0 = shadowArc(C, ro, 0, stepAngle), i0 = ri > 0.0 ? shadowArc(CI, ri, 0, stepAngle) : q.zw;
-	if (shadowCross(o0 - i0, p - i0) < 0.0) {
-		return p.x <= q.z ? Di : -3.0 + (Di + 3.0) * (s.x + k - p.x) / (s.x + k - q.z);
-	}
-	vec2 oN = shadowArc(C, ro, N, stepAngle), iN = ri > 0.0 ? shadowArc(CI, ri, N, stepAngle) : q.zw;
-	if (shadowCross(oN - iN, p - iN) > 0.0) {
-		return p.y <= q.w ? Di : -3.0 + (Di + 3.0) * (s.y + k - p.y) / (s.y + k - q.w);
-	}
-	// The segment whose spokes (inner vertex -> outer vertex) enclose p
-	int lo = 0, hi = N - 1;
-	for (int it = 0; it < 6; it++) {
-		if (lo >= hi) {
-			break;
-		}
-		int mid = (lo + hi + 1) >> 1;
-		vec2 om = shadowArc(C, ro, mid, stepAngle), im = ri > 0.0 ? shadowArc(CI, ri, mid, stepAngle) : q.zw;
-		if (shadowCross(om - im, p - im) >= 0.0) {
-			lo = mid;
-		} else {
-			hi = mid - 1;
-		}
-	}
-	vec2 oa = shadowArc(C, ro, lo, stepAngle), ob = shadowArc(C, ro, lo + 1, stepAngle);
-	vec2 ia = ri > 0.0 ? shadowArc(CI, ri, lo, stepAngle) : q.zw, ib = ri > 0.0 ? shadowArc(CI, ri, lo + 1, stepAngle) : q.zw;
-	if (ri > 0.0) {
-		if (shadowCross(ib - ia, p - ia) >= 0.0) {
-			return Di;
-		}
-		float side = shadowCross(ia - ob, p - ob), sideO = shadowCross(ia - ob, oa - ob);
-		if ((side >= 0.0) != (sideO >= 0.0)) {
-			return Di - (Di + 3.0) * shadowCross(ib - p, ia - p) / shadowCross(ib - ob, ia - ob);
-		}
-	}
-	return -3.0 + (Di + 3.0) * shadowCross(ob - oa, p - oa) / shadowCross(ob - oa, ia - oa);
-}
-
-// Alpha byte: round(255 trunc12(profile(D) * va / 255)), profile bilinear with 8-bit weights over the lut row
-int shadowAlpha8(int row, float D, int va) {
-	float c = clamp((clamp(D, -3.0, 3.0) + 3.0) / 6.0 * 256.0 - 0.5, 0.0, 255.0);
-	int i = min(int(floor(c)), 254);
-	int w = int(floor((c - float(i)) * 256.0 + 0.5));
-	uint n = uint((lut(row, i) * (256 - w) + lut(row, i + 1) * w) * va);
-	uint t12 = (n * 256u) / 1040400u;
-	return int((255u * t12 + 2048u) >> 12);
-}
-
-// Alpha byte of the shadow layer at p (relative to the shadow centre)
-int shadowAlpha(vec2 p) {
-	vec4 h = rec(3), s = rec(4);
-	int quadrant = p.y < 0.0 ? (p.x < 0.0 ? 0 : 1) : (p.x < 0.0 ? 3 : 2);
-	vec4 q = rec(5 + quadrant);
-	if (s.z > 0.0) {
-		return shadowAlpha8(int(h.z), shadowMeshD(abs(p), s, q), int(rec(9).x));
-	}
-	vec2 halfSize = q.yz;
-	if (p.x < -halfSize.x || p.x >= halfSize.x || p.y < -halfSize.y || p.y >= halfSize.y) {
-		return 0;
-	}
-	float r = q.x;
-	if (r > 0.0) {
-		vec2 c = abs(p) - (halfSize - r);
-		if (c.x > 0.0 && c.y > 0.0 && c.x * c.x + c.y * c.y > r * r) {
-			return 0;
-		}
-	}
-	return lut(int(h.z), 255);
-}
-
-ivec4 shadowTexel(int a) {
-	ivec3 rgb = unpackRgb(rec(3).w);
-	return ivec4(mulDiv255(ivec4(rgb, 255), a).rgb, a);
-}
-
-// Texels of the CPU layers drawn through a rotation (like drawImage under a transform): kind 2 =
-// shadow layer
-ivec4 layerTexel(int kind, ivec2 ij) {
-	vec4 h = rec(3);
-	int a = shadowAlpha(vec2(ij) + 0.5 - h.xy);
-	return a > 0 ? shadowTexel(a) : ivec4(0);
-}
-
-// Bilinear sample of a layer drawn through a transform (Chrome: bilinear, clamp to the image, 8-bit
-// weights and 12-bit truncation like every filtered sample on this GPU) with the quad's anti-aliased
-// edge coverage. Transform block at rec(tr): inverse, (e, f, ox, oy) to layer pixels, (w, h, 0, 0).
-vec4 sampleLayer(int kind, vec2 X, int tr, out float coverage) {
-	vec4 m = rec(tr), t = rec(tr + 1), size = rec(tr + 2);
-	vec2 l = toLocal(m, t, X);
-	// Skia's anti-aliased quad edges: clamp(1/2 + d / fwidth(d)) per edge (L1 fwidth in device pixels),
-	// the minimum over the four edges (fitted against Chrome's Canvas2D rotated image layers, the reference
-	// renderer's path for rotated layers)
-	float du = min(l.x, size.x - l.x) / (abs(m.x) + abs(m.z));
-	float dv = min(l.y, size.y - l.y) / (abs(m.y) + abs(m.w));
-	coverage = clamp(min(du, dv) + 0.5, 0.0, 1.0);
-	if (coverage <= 0.0) {
-		return vec4(0.0);
-	}
-	vec2 s = l - 0.5;
-	ivec2 base = ivec2(floor(s));
-	ivec2 w = ivec2(floor((s - floor(s)) * 256.0 + 0.5));
-	if (w.x == 256) {
-		base.x += 1;
-		w.x = 0;
-	}
-	if (w.y == 256) {
-		base.y += 1;
-		w.y = 0;
-	}
-	ivec2 last = ivec2(size.xy) - 1;
-	ivec2 i0 = clamp(base, ivec2(0), last), i1 = clamp(base + 1, ivec2(0), last);
-	ivec4 a = layerTexel(kind, i0);
-	if (w.x == 0 && w.y == 0) {
-		return vec4(a) / 255.0;
-	}
-	ivec4 b = w.x > 0 ? layerTexel(kind, ivec2(i1.x, i0.y)) : ivec4(0);
-	ivec4 c = w.y > 0 ? layerTexel(kind, ivec2(i0.x, i1.y)) : ivec4(0);
-	ivec4 d = w.x > 0 && w.y > 0 ? layerTexel(kind, i1) : ivec4(0);
-	ivec4 top = a * (256 - w.x) + b * w.x;
-	ivec4 bottom = c * (256 - w.x) + d * w.x;
-	ivec4 V = top * (256 - w.y) + bottom * w.y;
-	return vec4(V / 4080) / 4096.0;
-}
-
-vec4 kindShadow(ivec2 P, vec2 X) {
-	vec4 h = rec(3), k = rec(2);
-	if (k.y > 0.5) {
-		float coverage;
-		vec4 value = sampleLayer(2, X, int(k.z), coverage);
-		if (coverage <= 0.0 || value.a <= 0.0) {
-			DISCARD
-		}
-		return value * coverage;
-	}
-	int a = shadowAlpha(X - h.xy);
-	if (a <= 0) {
-		DISCARD
-	}
-	// The exact part (scene_draw.rs exact_shadow_boxes): the straight colour for the "image" batch blend
-	if (k.w > 0.5) {
-		return fromBytes(ivec4(unpackRgb(h.w), a));
-	}
-	return fromBytes(shadowTexel(a));
-}
-
-// STROKE (borderStrokeAlpha): rect edges (X0, Y0, X1, Y1) in local space, radii, (D, I, S, flags: 1 round,
-// 2 bevel, 4 inner), inverse (a, b, c, d), (e, f, ox, oy) to local space, 4 quadrant (mode 0 clip /
-// 1 ring / 2 hard, margin, R, legs), (interior, alpha, rgb, vertex alpha byte alpha8), (gradient?, 0, 0, 0),
-// gradient paint (source-in over the stroke layer)
-float strokeOuterDistance(vec2 l, vec2 c, vec2 halfSize, float D, float R) {
-	vec2 q = abs(l - c) - halfSize - D + R;
-	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - R;
-}
-
+// STROKE (a turned border stroke with a UIGradient; every other one is a layer from coverage.rs border_stroke_alpha,
+// whose geometry this repeats): rect edges (X0, Y0, X1, Y1) in local space, radii, (outward, inward, device px per GUI
+// px, flags: 1 round joins, 2 bevel, 4 inner), inverse (a, b, c, d), (e, f, ox, oy) to local space, (0, alpha, rgb,
+// vertex alpha byte alpha8), (gradient?, 0, 0, 0), gradient paint (source-in over the stroke layer)
 vec4 kindStroke(ivec2 P, vec2 X) {
-	vec4 edges = rec(3), radii = rec(4), prm = rec(5), m = rec(6), tr = rec(7);
-	float D = prm.x, I = prm.y, S = prm.z;
+	vec4 edges = rec(3), radii = rec(4), prm = rec(5), style = rec(8);
+	float outward = prm.x, inward = prm.y, width = outward + inward;
 	int flags = int(prm.w);
 	bool roundJoin = (flags & 1) != 0, bevel = (flags & 2) != 0, inner = (flags & 4) != 0;
-	vec2 l = toLocal(m, tr, X);
-	float x = l.x, y = l.y;
 	vec2 halfSize = (edges.zw - edges.xy) * 0.5;
-	vec2 c = edges.xy + halfSize;
-	vec4 style = rec(12);
-	float interior = style.x;
-	float v = min(y - edges.y, edges.w - y);
-	if (v > interior && min(x - edges.x, edges.z - x) > interior) {
-		DISCARD
-	}
-	bool left = x < c.x;
-	int qi = y < c.y ? (left ? 0 : 1) : (left ? 3 : 2);
-	vec4 q = rec(8 + qi);
-	float r = qi == 0 ? radii.x : qi == 1 ? radii.y : qi == 2 ? radii.z : radii.w;
-	bool sharp = r == 0.0;
-	int mode = int(q.x);
-	float margin = q.y;
-	if (x < edges.x - D - margin || x >= edges.z + D + margin || y < edges.y - D - margin || y >= edges.w + D + margin) {
-		DISCARD
-	}
-	float u = min(x - edges.x, edges.z - x);
-	if (bevel && D > 0.0) {
-		float s = u + v + 2.0 * D - q.w + margin * sqrt(2.0);
-		if (s < 0.0 || (s == 0.0 && !left)) {
-			DISCARD
+	vec2 p = toLocal(rec(6), rec(7), X) - edges.xy - halfSize;
+	float r = quadrantRadius(p, radii);
+	float outerRadius = roundJoin || inner ? r + outward : 0.0;
+	float innerRadius = roundJoin || !inner ? max(r - inward, 0.0) : 0.0;
+	float outside = boxDistance(p, halfSize + outward, outerRadius);
+	float hole = boxDistance(p, halfSize - inward, innerRadius);
+	if (bevel) {
+		// How far inside the rect's sides the pixel is, both added
+		float within = halfSize.x - abs(p.x) + halfSize.y - abs(p.y);
+		if (outward > 0.0) {
+			float legs = r == 0.0 && inward > 0.0 ? outward : width;
+			outside = max(outside, (legs - within - 2.0 * outward) * 0.7071067811865476);
+		}
+		if (inner) {
+			hole = max(hole, (3.0 * inward - within) * 0.7071067811865476);
 		}
 	}
-	float a;
-	if (mode == 1) {
-		vec2 qq = abs(l - c) - halfSize + r;
-		float d = length(max(qq, 0.0)) + min(max(qq.x, qq.y), 0.0);
-		a = clamp(S * (d - (r - I) + 0.5), 0.0, 1.0);
-		if (roundJoin) {
-			a *= clamp(S * (r + D + 0.5 - d), 0.0, 1.0);
-		}
-	} else {
-		bool hole;
-		if (inner && sharp) {
-			hole = x > edges.x + I && x <= edges.z - I && y > edges.y + I && y <= edges.w - I;
-		} else {
-			hole = x >= edges.x + I && x < edges.z - I && y >= edges.y + I && y < edges.w - I;
-			if (hole && bevel && inner) {
-				float s = u + v - 3.0 * I;
-				hole = s > 0.0 || (s == 0.0 && left);
-			}
-		}
-		if (hole) {
-			DISCARD
-		}
-		if (mode == 2) {
-			a = 1.0;
-		} else {
-			vec2 Q = vec2(P - (P & 1)) + 0.5, Qx = Q + vec2(1.0, 0.0), Qy = Q + vec2(0.0, 1.0);
-			float d00 = strokeOuterDistance(toLocal(m, tr, Q), c, halfSize, D, q.z);
-			float d10 = strokeOuterDistance(toLocal(m, tr, Qx), c, halfSize, D, q.z);
-			float d01 = strokeOuterDistance(toLocal(m, tr, Qy), c, halfSize, D, q.z);
-			float fw = abs(d10 - d00) + abs(d01 - d00);
-			// X is one of the quad's derivative samples for three of its four pixels
-			float dX = X == Q ? d00 : X == Qx ? d10 : X == Qy ? d01 : strokeOuterDistance(l, c, halfSize, D, q.z);
-			float t = clamp(0.5 - dX / max(fw, 1e-9), 0.0, 1.0);
-			a = t * t * (3.0 - 2.0 * t);
-		}
-	}
-	// coverage.rs stroke_alpha_byte: style.w is the vertex alpha byte (alpha8); ring-mode pixels convert
-	// coverage * alpha through the GPU's 12-bit path, clip / hard ones truncate
-	int full = int(style.w);
-	int a8 = a >= 1.0 ? full : mode == 1 ? gpu8Tinted(a, full) : int(floor(a * float(full) + 1e-6));
+	float a = strokeOuterEdge(outside, outerRadius, width, prm.z) * strokeInnerEdge(-hole, innerRadius, width, prm.z);
+	int a8 = int(floor(a * style.w + 0.5));
 	if (a8 <= 0) {
 		DISCARD
 	}
-	if (rec(13).x > 0.5) {
+	if (rec(9).x > 0.5) {
 		ivec4 g = conv12(gPaint);
 		return fromBytes(mulDiv255(g, a8));
 	}
@@ -1086,53 +840,6 @@ vec4 sampleAt(int slot, int levels, vec2 uv, float lod, bool wrap, bool pixelate
 	return filtered(sum);
 }
 
-float rotatedCoverage(vec2 p, vec2 halfSize, bool rounded, vec4 radii, vec4 m) {
-	if (!rounded) {
-		// A mitred corner, as a turned frame's (turnedQuad)
-		return turnedQuad(p, halfSize);
-	}
-	if (p.x < -halfSize.x || p.x >= halfSize.x || p.y < -halfSize.y || p.y >= halfSize.y) {
-		return 0.0;
-	}
-	float r = quadrantRadius(p, radii);
-	vec2 q = abs(p) - halfSize + r;
-	float d;
-	vec2 g;
-	if (q.x > 0.0 && q.y > 0.0) {
-		float len = length(q);
-		d = len - r;
-		g = sign(p) * q / len;
-	} else {
-		d = max(q.x, q.y) - r;
-		g = q.x >= q.y ? vec2(sign(p.x), 0.0) : vec2(0.0, sign(p.y));
-	}
-	float fw = abs(g.x * m.x + g.y * m.y) + abs(g.x * m.z + g.y * m.w);
-	float t = clamp(0.5 - d / fw, 0.0, 1.0);
-	return t * t * (3.0 - 2.0 * t);
-}
-
-// Coverage of a turned rounded image (or turned CanvasGroup) at its quad-centred local point p: inside the quad,
-// the rounded box's distance over the GPU's coarse derivative, differences within the 2 x 2 quad on even target
-// coordinates from its top-left pixel, as a turned rounded frame's (kindRotated); a quadrant of radius 0 beside
-// rounded ones is covered. The analytic derivative read the arcs up to 3 levels off at 1x
-// (fixtures/image-probe-squarecorner-turned.luau)
-float turnedRoundedCoverage(vec2 X, ivec2 P, vec2 p, vec4 m, vec4 tr, vec2 centre, vec2 halfSize, vec4 radii) {
-	if (p.x < -halfSize.x || p.x >= halfSize.x || p.y < -halfSize.y || p.y >= halfSize.y) {
-		return 0.0;
-	}
-	if (quadrantRadius(p, radii) <= 0.0) {
-		return 1.0;
-	}
-	vec2 Q = X - vec2(P & 1);
-	float d = turnedDistance(p, halfSize, radii);
-	float origin = turnedDistance(toLocal(m, tr, Q) - centre, halfSize, radii);
-	float dx = turnedDistance(toLocal(m, tr, Q + vec2(1.0, 0.0)) - centre, halfSize, radii);
-	float dy = turnedDistance(toLocal(m, tr, Q + vec2(0.0, 1.0)) - centre, halfSize, radii);
-	float fw = abs(dx - origin) + abs(dy - origin);
-	float t = fw > 0.0 ? clamp(0.5 - d / fw, 0.0, 1.0) : (d < 0.0 ? 1.0 : 0.0);
-	return t * t * (3.0 - 2.0 * t);
-}
-
 // Position along an edge of length L at distance d outside it, t from its start corner, as a fraction of L
 // (images.rs rotated_fringe_sample, measured)
 float fringeAlong(float t, float L, float d) {
@@ -1221,9 +928,7 @@ vec4 kindImageRotated(ivec2 P, vec2 X) {
 	float coverage;
 	if (rounded) {
 		vec2 halfSize = (qb.zw - qb.xy) * 0.5;
-		coverage = qs.z > 0.5
-			? rotatedCoverage(l - qb.xy - halfSize, halfSize, true, vec4(0.0), m)
-			: turnedRoundedCoverage(X, P, l - qb.xy - halfSize, m, tr, qb.xy + halfSize, halfSize, rec(9));
+		coverage = cornerCoverage(l - qb.xy - halfSize, halfSize, qs.z > 0.5 ? vec4(0.0) : rec(9));
 	} else if (quarter) {
 		coverage = X.x >= screen.x && X.x < screen.z && X.y >= screen.y && X.y < screen.w ? 1.0 : 0.0;
 	} else if ((flags & 16) != 0) {
@@ -1232,7 +937,7 @@ vec4 kindImageRotated(ivec2 P, vec2 X) {
 		coverage = gridCorners(screen, rec(9), P) ? 1.0 : 0.0;
 	} else {
 		vec2 halfSize = (bounds.zw - bounds.xy) * 0.5;
-		coverage = rotatedCoverage(l - bounds.xy - halfSize, halfSize, false, vec4(0.0), m);
+		coverage = turnedQuad(l - bounds.xy - halfSize, halfSize);
 	}
 	if (coverage <= 0.0) {
 		DISCARD
@@ -1550,8 +1255,8 @@ void main() {
 		paintAt = 5;
 	} else if (kind == 3) {
 		paintAt = 9;
-	} else if (kind == 5 && rec(13).x > 0.5) {
-		paintAt = 14;
+	} else if (kind == 5 && rec(9).x > 0.5) {
+		paintAt = 10;
 	} else if (kind == 13) {
 		paintAt = 3;
 	}
@@ -1581,7 +1286,6 @@ void main() {
 #ifndef R_INTERFACE_NO_EFFECTS
 		case 2: outColor = kindRounded(P, X); break;
 		case 3: outColor = kindRotated(P, X); break;
-		case 4: outColor = kindShadow(P, X); break;
 		case 5: outColor = kindStroke(P, X); break;
 		case 13: outColor = kindGradientFill(P, X); break;
 #endif

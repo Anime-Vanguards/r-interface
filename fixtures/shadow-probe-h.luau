@@ -1,5 +1,5 @@
--- UIShadow probe H (round 4): sharp square corners across BlurRadius 2..160 (sigma 1.5..120 device px) to read the
--- corner fan's segment count and the profile at small blur (white shadow on black, transparent frames, 3 * sigma apart).
+--
+--
 return function(Target)
 	local Blurs = { 2, 3, 4, 6, 8, 10, 13, 16, 20, 26, 32, 50, 64, 100, 160 }
 	local X, Y, RowH = 20, 20, 0

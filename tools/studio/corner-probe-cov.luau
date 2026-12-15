@@ -1,5 +1,5 @@
--- Corner coverage of rounded images and Frames: white over black, radii 4 to 40 logical px, at whole and
--- fractional places, so each corner's pixel values read its coverage directly
+--
+--
 -- compare: --viewport 1200x900 --time 0.5 --background 0,0,0
 return function(Target)
 	local Radii = { 4, 6, 8, 12, 16, 18, 24, 30, 40 }

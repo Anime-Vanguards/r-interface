@@ -1,6 +1,6 @@
--- Text UIStroke joins and glyph overlap: sharp-cornered glyphs (SourceSans Pro Bold, Montserrat) with
--- Round/Bevel/Miter strokes (fill hidden with TextTransparency 1), and thick strokes on opaque text
--- to show whether a glyph's stroke covers its neighbour's fill.
+--
+--
+--
 -- compare: --viewport 1500x640 --time 0.3 --background 0,0,0
 return function(Target)
 	local function Label(Name, Family, Weight, Text, Size, X, Y, W, H, Thickness, Join, TextTransparency, StrokeColor)

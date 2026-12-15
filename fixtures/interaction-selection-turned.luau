@@ -1,6 +1,6 @@
--- The gamepad selection highlight of a turned button under a UIScale, inside a CanvasGroup at GroupTransparency 0.4:
--- the highlight turns with the button, wraps its scaled rect with the same 14 px of texture (the UIScale does not grow
--- it) and is not faded by the group. Measured in a 0.747 sim client (notes/interaction.md "Gamepad selection").
+--
+--
+--
 -- compare: --viewport 480x320 --time 0.2 --background 20,20,26
 return function(Target)
 	local Group = Instance.new("CanvasGroup")

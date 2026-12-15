@@ -1,8 +1,8 @@
--- Sharp UIStroke edges a hair beside a pixel centre: each row puts the stroke's outer edge (Outer), both its edges
--- (Center) or its inner edge (Inner) E = e + d device px from a frame edge at whole device px, for e = 1.5 at 1x and
--- 2.5 at 1.5x, 2x and 3x (rows 1-3, 4-6, 7-9, 10-12: the scale each group is for), d = -0.004 .. 0.004 px in steps
--- of 0.0005 (columns). A GPU snaps a quad's corners to 1/256 px, so an edge within 1/512 px of a pixel centre is on
--- it, and that centre falls by the top-left rule.
+--
+--
+--
+--
+--
 -- compare: --viewport 1080x660 --time 0.2 --background 0,0,0
 return function(Target)
 	local Groups = { { Scale = 1, E = 1.5 }, { Scale = 1.5, E = 2.5 }, { Scale = 2, E = 2.5 }, { Scale = 3, E = 2.5 } }

@@ -1,6 +1,6 @@
--- UIShadow probe: how strong a Mode = Text glow is once its width passes what the glyph's distance field holds.
--- A full block glyph, clear, with a red shadow on black (the red channel is the shadow's alpha): rows 1 and 2 at
--- TextSize 40 by BlurRadius, row 3 at TextSize 80.
+--
+--
+--
 -- compare --viewport 1400x560 --time 0.3 --background 0,0,0
 return function(Target)
 	local function Label(X, Y, W, H, Size, Blur)

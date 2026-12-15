@@ -1,6 +1,6 @@
--- UIShadow probe L (round 4): long bars at BlurRadius 20 (sigma 15 device px at 1.5 DPI), heights 2..40 logical, and
--- at BlurRadius 60 (sigma 45 px), heights 6..84: the amplitude of shapes thinner than 6 sigma at two more blur sizes
--- (white shadow on black, transparent frames, shadows kept apart).
+--
+--
+--
 return function(Target)
 	local function Bar(X, Y, W, H, Blur)
 		local F = Instance.new("Frame")

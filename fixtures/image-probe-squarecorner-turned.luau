@@ -1,8 +1,8 @@
 -- compare: --viewport 1200x700 --time 0.3 --background 0,0,0
--- A UICorner with one corner of radius 0 beside 10 px ones on turned shapes, and on UIStrokes: white Frames, white
--- images and CanvasGroups of a white Frame turned 7, 20, 30 and 45 degrees, the square corner in each of the four
--- places; then white UIStrokes of 2 and 5 px around clear Frames with the same corners, unturned and turned, over
--- black, so each pixel reads the shape's coverage.
+--
+--
+--
+--
 return function(Target)
 	local White = "rbxasset://textures/ui/InGameMenu/WhiteSquare.png"
 	local Keys = { "TopLeftRadius", "TopRightRadius", "BottomRightRadius", "BottomLeftRadius" }
@@ -59,7 +59,7 @@ return function(Target)
 		for Square = 1, 4 do
 			for Index, Rotation in Spec[2] do
 				local Column = (Square - 1) * 4 + (Index - 1)
-				-- Odd and even logical sizes and places put the corners on whole and half device pixels at 1.5x
+				--
 				local W = 50 + Column % 2
 				local H = 38 + (Column // 2) % 2
 				local X = 40 + Column * 70 + Column % 3

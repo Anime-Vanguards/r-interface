@@ -1,7 +1,7 @@
--- Hard edges of Frames turned inside turned parents: for each chain of parent and own rotations, 30 x 30 Frames
--- under a UIGradient (no anti-aliasing) placed so that the left edge, at the summed angle on the screen, passes a
--- pixel centre at j / 2048 px (j = -20 .. 20) at device scale 1.5. The parents are 1200 x 900 transparent Frames
--- turned about the screen's centre. Which side Studio puts each centre on shows the arithmetic of its matrices.
+--
+--
+--
+--
 -- compare: --viewport 1200x900 --time 0.5 --background 0,0,0
 return function(Target)
 	local Scale = 1.5
@@ -45,10 +45,10 @@ return function(Target)
 			Index += 1
 			local Px, Py = math.floor((25 + Column * 49) * Scale) + 0.5, math.floor((25 + Row * 50) * Scale) + 0.5
 			local Half = 15 * Scale
-			-- the element's centre on the screen, in logical px
+			--
 			local Sx = (Px + (Half + J / 2048) * Nx + 5.3 * -Ny) / Scale
 			local Sy = (Py + (Half + J / 2048) * Ny + 5.3 * Nx) / Scale
-			-- into the innermost parent's own axes: undo each parent's turn about the screen's centre, outermost first
+			--
 			local Lx, Ly = Sx, Sy
 			for Level = 1, #Chain - 1 do
 				local A = -math.rad(Chain[Level])

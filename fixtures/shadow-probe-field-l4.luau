@@ -1,6 +1,6 @@
--- UIShadow probe: the strength of a Mode = Text glow as its window widens. A SourceSans Bold "L" at TextSize
--- 100 under UIScale 6 (a 900 device px text size at 1.5x: 16 px a texel), clear, with a red shadow on black at
--- BlurRadius 180,600,900 (the window w = 2 x BlurRadius / 803.6 px of the field's 0..1).
+--
+--
+--
 -- compare --viewport 2200x780 --time 0.3 --background 0,0,0
 return function(Target)
 	local Bold = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)

@@ -1,5 +1,5 @@
--- Text UIStroke radius vs fractional thickness: "I" glyphs (TextTransparency 1, white stroke on black)
--- with thickness 1 + k/32, k = 0..31, to map the stroker radius quantization.
+--
+--
 -- compare: --viewport 1600x300 --time 0.3 --background 0,0,0
 return function(Target)
 	for K = 0, 31 do

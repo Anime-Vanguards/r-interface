@@ -1,10 +1,10 @@
--- How a turned CanvasGroup's texture is sampled. Every group is clear, without a border, and holds one white
--- child over its left half: the edge down its middle shows, pixel by pixel, how wide the texture's texels are
--- on the screen and where they lie (python tools/analysis/group_turned.py reads the ramp across that edge).
--- Row 1 and 2: a 60 x 60 group at 30 angles. Row 3: 120 x 60 and 60 x 120 groups. Row 4: sizes that are not
--- whole device pixels at 1.5x (61, 33, 47), whose texture is resampled when unturned. Row 5: the edge at a
--- third of the group, and groups at fractional places. Row 6: the same child in a turned Frame, for the
--- unfiltered edge.
+--
+--
+--
+--
+--
+--
+--
 -- compare: --viewport 1200x900 --time 0.2 --background 0,0,0
 return function(Target)
 	local function Holder(Class, Name, X, Y, W, H, Rotation, Edge)

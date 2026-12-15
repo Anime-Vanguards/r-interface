@@ -1,5 +1,5 @@
--- UIShadow probe K (round 4): squares and small rectangles 10..170 logical at BlurRadius 40 (sigma 30 device px at 1.5 DPI):
--- the peak and corners of shapes smaller than 6 sigma (white shadow on black, transparent frames).
+--
+--
 return function(Target)
 	local Cells = {
 		{ 10, 10 }, { 20, 20 }, { 30, 30 }, { 40, 40 }, { 50, 50 }, { 60, 60 }, { 70, 70 }, { 80, 80 }, { 90, 90 },

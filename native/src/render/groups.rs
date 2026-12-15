@@ -665,7 +665,6 @@ impl DrawPreparer {
             radii,
             off,
             [sx, sy],
-            [tx0 as i64, ty0 as i64],
         );
         let mut rgba = vec![0u8; w * h * 4];
         for j in 0..h {
@@ -945,12 +944,11 @@ impl DrawPreparer {
         if masked {
             let whole = window == [0, 0, space.w, space.h];
             let key = format!(
-                "mask:{}:{}:{:?}:{:?}:{:?}{}",
+                "mask:{}:{}:{:?}:{:?}{}",
                 space.w,
                 space.h,
                 radii,
                 [physical.raw.w, physical.raw.h],
-                [(rx as i32).rem_euclid(2), (ry as i32).rem_euclid(2)],
                 if whole { String::new() } else { format!(":{window:?}") }
             );
             let (mw, mh) = (window[2] - window[0], window[3] - window[1]);
@@ -961,8 +959,6 @@ impl DrawPreparer {
                             space.w,
                             space.h,
                             radii,
-                            rx as i32,
-                            ry as i32,
                             physical.raw.w,
                             physical.raw.h,
                             window,
@@ -1199,54 +1195,13 @@ fn has_part(node: &Value, in_group: bool, over: bool) -> bool {
     }
 }
 
-/// UICorner coverage at the centres of cw x ch texels of a resampled group texture starting at texel `t0`,
-/// local coordinates (i + off) / s spanning `size`, coarse derivatives on the texture's 2 x 2 texel quads
-/// (on even texel coordinates, taken at the quad's top-left texel).
-fn texture_corner_coverage(
-    cw: usize,
-    ch: usize,
-    size: [f64; 2],
-    radii: [f64; 4],
-    off: [f64; 2],
-    s: [f64; 2],
-    t0: [i64; 2],
-) -> Vec<f64> {
-    let hw = size[0] / 2.0;
-    let hh = size[1] / 2.0;
-    let limit = hw.min(hh);
-    let radii = radii.map(|r| r.min(limit).max(0.0));
-    let place = |i: i64, j: i64| ((i as f64 + off[0]) / s[0] - hw, (j as f64 + off[1]) / s[1] - hh);
-    let sd = |i: i64, j: i64| {
-        let (px, py) = place(i, j);
-        let r = super::coverage::quadrant_radius(px, py, radii);
-        let qx = px.abs() - hw + r;
-        let qy = py.abs() - hh + r;
-        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
-    };
-    let px2 = t0[0].rem_euclid(2);
-    let py2 = t0[1].rem_euclid(2);
-    let mut data = vec![0.0; cw * ch];
-    for j in 0..ch as i64 {
-        let qj = j - (j + py2) % 2;
-        for i in 0..cw as i64 {
-            let qi = i - (i + px2) % 2;
-            let origin = sd(qi, qj);
-            let fw = (sd(qi + 1, qj) - origin).abs() + (sd(qi, qj + 1) - origin).abs();
-            let d = sd(i, j);
-            let (px, py) = place(i, j);
-            let t = if super::coverage::square_corner(d, super::coverage::quadrant_radius(px, py, radii)) {
-                1.0
-            } else if fw > 0.0 {
-                (0.5 - d / fw).clamp(0.0, 1.0)
-            } else if d < 0.0 {
-                1.0
-            } else {
-                0.0
-            };
-            data[j as usize * cw + i as usize] = t * t * (3.0 - 2.0 * t);
-        }
-    }
-    data
+/// UICorner coverage at the centres of cw x ch texels of a resampled group texture, local coordinates (i + off) / s
+/// spanning `size`
+fn texture_corner_coverage(cw: usize, ch: usize, size: [f64; 2], radii: [f64; 4], off: [f64; 2], s: [f64; 2]) -> Vec<f64> {
+    let half = [size[0] / 2.0, size[1] / 2.0];
+    let radii = radii.map(|r| r.min(half[0].min(half[1])).max(0.0));
+    let place = |i: i64, j: i64| [(i as f64 + off[0]) / s[0] - half[0], (j as f64 + off[1]) / s[1] - half[1]];
+    super::coverage::corner_values([0, 0], [cw, ch], half, radii, place, 1.0 / (s[0] * s[1]).sqrt())
 }
 
 struct TexturePlacement {
@@ -1265,7 +1220,7 @@ struct TexturePlacement {
 
 /// A nested CanvasGroup's snapped quad scaled into the outer group's texture: the texels whose centre is inside
 /// (and inside its clip), the bilinear taps of its own texture per covered column / row (8-bit weights) and its
-/// UICorner coverage (notes/images.md, nested groups in a resampled texture).
+/// UICorner coverage.
 fn texture_group_placement(
     physical: PhysicalRect,
     clip: Option<[f64; 4]>,
@@ -1328,7 +1283,6 @@ fn texture_group_placement(
             radii,
             [off_x, off_y],
             [sx * rect.w / physical.raw.w, sy * rect.h / physical.raw.h],
-            [tx0 as i64, ty0 as i64],
         )
     });
     Some(TexturePlacement {
@@ -1662,8 +1616,8 @@ mod tests {
         let at = packet.passes.last().unwrap().batches.iter().flat_map(|b| b.record_offsets.iter()).map(|at| *at as usize).find(|at| packet.texels[at + 2][0] as u32 == GROUP).unwrap();
         assert_eq!(packet.texels[at + 6][1], 120.0);
         // Its values are those of the whole field there
-        let whole = super::super::coverage::corner_coverage_raw(300, 150, [24.0; 4], -120, 6, 300.0, 150.0);
-        let window = super::super::coverage::corner_coverage_window(300, 150, [24.0; 4], -120, 6, 300.0, 150.0, [270, 140, 300, 150]);
+        let whole = super::super::coverage::corner_coverage_raw(300, 150, [24.0; 4], 300.0, 150.0);
+        let window = super::super::coverage::corner_coverage_window(300, 150, [24.0; 4], 300.0, 150.0, [270, 140, 300, 150]);
         let expected: Vec<f64> = (140..150).flat_map(|y| (270..300).map(move |x| (y, x))).map(|(y, x)| whole[y * 300 + x]).collect();
         assert_eq!(window, expected);
     }
@@ -1689,14 +1643,5 @@ mod tests {
         }
         // unresampled, each texel reads its own column
         assert!((0..4097).all(|p| segment_source(p, 4097, 4097, false) == p && segment_source(p, 4097, 4097, true) == p));
-    }
-
-    #[test]
-    fn masks_keep_unsnapped_size_and_device_parity() {
-        let a = super::super::coverage::corner_coverage_raw(13, 11, [4.0; 4], 0, 0, 12.6, 10.7);
-        let b = super::super::coverage::corner_coverage_raw(13, 11, [4.0; 4], 1, 0, 12.6, 10.7);
-        assert_ne!(a, b);
-        assert_eq!(a[5 * 13 + 6], 1.0);
-        assert!(a.iter().all(|value| *value >= 0.0 && *value <= 1.0));
     }
 }

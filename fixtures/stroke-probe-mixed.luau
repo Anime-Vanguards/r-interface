@@ -1,12 +1,12 @@
--- Border UIStroke on frames whose corners have different radii: where the inner edge of a straight side is
--- cut by geometry and where it ramps. White strokes on clear 60 x 40 frames at whole device pixels; rows are
--- radii sets, columns thicknesses whose inner edge lies on, beside and between pixel centres.
+--
+--
+--
 -- compare: --viewport 900x480 --time 0.2 --background 0,0,0
 return function(Target)
 	local Center = Enum.BorderStrokePosition.Center
 	local Inner = Enum.BorderStrokePosition.Inner
 	local Outer = Enum.BorderStrokePosition.Outer
-	-- (device px: logical x 1.5) inner extents 1.5, 0.75, 1.2, 2.25, 3, 4.5 and outer strokes
+	--
 	local Cells = { { Center, 2 }, { Center, 1 }, { Inner, 0.8 }, { Inner, 1.5 }, { Inner, 2 }, { Center, 6 }, { Outer, 1 }, { Outer, 2.2 } }
 	local Rows = {
 		{ 8, 0, 3, 12 },

@@ -1,7 +1,7 @@
--- Hard UIShadows (BlurRadius 0) with Transparency k / 40 (k = 1 .. 39) and a few near byte boundaries: white
--- shadows of transparent 40 x 30 frames on black. Each square's value is its alpha byte: floor(255 a), or the
--- 8-bit vertex alpha min(255, floor(256 a)) other transparencies take (a = 1 - Transparency). Rows 5-6: the same
--- transparencies with ShowBehindParent false and a Spread of 12 px, so the frame cuts its shadow to a ring.
+--
+--
+--
+--
 -- compare: --viewport 640x560 --time 0.2 --background 0,0,0
 return function(Target)
 	local Values = {}

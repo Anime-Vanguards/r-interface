@@ -1,4 +1,4 @@
--- UIStroke (Border mode): thickness, joins, positions, corners, transparency, gradient, ZIndex.
+--
 return function(Target)
 	local function Frame(X, Y, W, H, Radius, StrokeProps, Color)
 		local F = Instance.new("Frame")

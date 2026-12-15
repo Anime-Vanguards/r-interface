@@ -1,4 +1,4 @@
--- AbsoluteRotation of rotated children inside UIListLayout / UIGridLayout / plain parents.
+--
 return function(Target)
 	local Results = {}
 	local Nodes = {}

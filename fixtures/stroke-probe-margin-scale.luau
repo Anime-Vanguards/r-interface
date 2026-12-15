@@ -1,7 +1,7 @@
--- Sharp Outer UIStroke reach at any device scale: white strokes of Thickness 1.55 + k / 768 logical px (k = 0 ..
--- 239) around transparent 40 x 30 frames at even logical positions, so whole device pixels at 1.5x, 2x, 2.5x and 3x.
--- A pixel centre just past the outer edge is drawn when the stroke has the 0.1 logical px margin, empty without it:
--- each scale's row of such centres shows where a sharp stroke starts to have one.
+--
+--
+--
+--
 -- compare: --viewport 1200x600 --time 0.2 --background 0,0,0
 return function(Target)
 	for Index = 0, 239 do

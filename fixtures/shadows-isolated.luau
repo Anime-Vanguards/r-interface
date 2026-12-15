@@ -1,4 +1,4 @@
--- UIShadow measurement fixture: one shadow per 260x200 cell so tails never overlap.
+--
 return function(Target)
 	local Cases = {
 		{ Blur = 8 },

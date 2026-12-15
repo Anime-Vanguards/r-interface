@@ -1,8 +1,8 @@
--- CanvasGroup probe: rounded images in CanvasGroups whose texture is resampled (its texel count differs from the
--- group's device width or height: odd logical sizes at fractional device places at 1.5x, and under a UIScale at
--- both scales). Each group holds a white rounded image (its pixels read the corner's coverage directly over the
--- black background), a white circle, a rounded Motor icon and a rounded Fit photo; the last row draws the same
--- content in plain Frames.
+--
+--
+--
+--
+--
 -- compare: --viewport 1000x620 --time 0.3 --background 0,0,0
 return function(Target)
 	local White = "rbxasset://textures/ui/InGameMenu/WhiteSquare.png"
@@ -33,7 +33,7 @@ return function(Target)
 		Rounded(Parent, "Photo", Photo, 51, 47, 63, 39, UDim.new(0, 13), { ScaleType = Enum.ScaleType.Fit })
 	end
 
-	-- (width, height, x shift): odd sizes start on a half pixel at 1.5x with a shift of 1
+	--
 	local Cells = { { 121, 91, 0 }, { 121, 91, 1 }, { 117, 89, 0 }, { 117, 89, 1 }, { 120, 90, 0 }, { 123, 93, 1 } }
 	for Row, Scale in { 1, 0.9, 1.13, 0.87 } do
 		local Holder = Instance.new("Frame")

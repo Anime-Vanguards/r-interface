@@ -1,5 +1,5 @@
--- Border UIStroke LineJoinMode on sharp frames (and one rounded row, where joins should not apply).
--- Columns: thickness; rows: join × position.
+--
+--
 -- compare: --viewport 1000x860 --time 0.2 --background 0,0,0
 return function(Target)
 	local Joins = { Enum.LineJoinMode.Round, Enum.LineJoinMode.Bevel, Enum.LineJoinMode.Miter }

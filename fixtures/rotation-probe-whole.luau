@@ -1,9 +1,9 @@
--- Whole turns: does a client draw an element turned 360 degrees (or -360, 720, or 180 under a parent turned 180) as an
--- unturned one? Each row holds one kind of element (a frame, an image, a label, a frame with a UIStroke, a rounded
--- frame) at Rotation 0, 360, -360, 720, 1 (a real turn, control) and 180 inside a parent turned 180; at odd logical
--- positions, so at 1.5x an unturned element's edges snap to whole device px and a turned one's stay at the half.
--- Row 6: children turned 0 / 360 / 1 that overflow a ClipsDescendants frame. Row 7: frames, images and rounded frames
--- turned 0 and 360 under a UIScale of 1.013, so their edges fall at other fractions of a device px.
+--
+--
+--
+--
+--
+--
 -- compare: --viewport 1000x640 --time 0.2 --background 0,0,0
 return function(Target)
 	local White = "rbxasset://textures/ui/InGameMenu/WhiteSquare.png"
@@ -48,7 +48,7 @@ return function(Target)
 		for Index, Rotation in Turns do
 			Make(Kind, Row, `{Kind}{Rotation}`, Rotation, Target, 13 + (Index - 1) * 110, Y)
 		end
-		-- 180 inside a parent turned 180 (AbsoluteRotation 360)
+		--
 		local Parent = Instance.new("Frame")
 		Parent.Name = `{Kind}Parent180`
 		Parent.BackgroundTransparency = 1
@@ -57,7 +57,7 @@ return function(Target)
 		Parent.Rotation = 180
 		Parent.Parent = Target
 		Make(Kind, Row, `{Kind}In180`, 180, Parent, 0, 0)
-		-- 360 inside a parent turned 360
+		--
 		local Parent2 = Instance.new("Frame")
 		Parent2.Name = `{Kind}Parent360`
 		Parent2.BackgroundTransparency = 1

@@ -1,5 +1,5 @@
--- A label's UIGradient over coloured text strokes (does it multiply the stroke colour or replace it?),
--- over a legacy TextStroke, and fallback glyphs on a line (which baseline do glyphs from another font take?).
+--
+--
 -- r-interface compare --fixture fixtures/text-probe-gradstroke.luau --viewport 2060x1150 --time 0.2 --background 0,0,0
 return function(Target)
 	local Column, Y = 0, 4

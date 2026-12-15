@@ -1,6 +1,6 @@
--- UIShadow probe M (round 4): UICorner radius and the shadow mesh's arc tessellation. Rows 1-2: 200 x 200 frames at
--- BlurRadius 10 with radius 40..100 logical (reads the arc segment count and the high-tessellation threshold); row 3:
--- fractional and scale radii (radius rounding); row 4: radius above 3 sigma at BlurRadius 40 (white shadow on black).
+--
+--
+--
 return function(Target)
 	local function Cell(X, Y, W, H, Blur, Radius)
 		local F = Instance.new("Frame")

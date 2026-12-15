@@ -1,4 +1,4 @@
--- UIShadow probe F: UIScale interaction (own vs ancestor scale; blur, spread, offset) on black.
+--
 return function(Target)
 	local function Cell(X, Y, OwnScale, ParentScale, Props)
 		local Holder = Instance.new("Frame")

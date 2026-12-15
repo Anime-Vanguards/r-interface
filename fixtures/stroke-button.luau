@@ -1,6 +1,6 @@
--- A UI kit's button body (button story "Magenta": pill 177 x 57.525 under UIScale 0.885, a pink Outer stroke at
--- ZIndex -99, a black Outer stroke with a transparency UIGradient, an invisible Inner stroke, a UIShadow),
--- rebuilt with one ingredient removed per copy to find which one Studio draws differently at the rims.
+--
+--
+--
 -- compare: --viewport 1200x800 --time 0.2 --background 46,46,46
 return function(Target)
 	local Pink = Color3.new(1, 0.1568627506494522, 0.5098039507865906)

@@ -1,6 +1,6 @@
--- What a rounded image's arc pixels sample: in each column the same minified texture at the same sub-pixel place
--- rounded (row 1), unrounded (row 2), and a white rounded image (row 3, its coverage). Over black, an arc pixel
--- of row 1 is row 2's colour times row 3's coverage when the arc samples as the interior does.
+--
+--
+--
 -- compare: --viewport 1200x900 --time 0.5 --background 0,0,0
 return function(Target)
 	local Textures = { "rbxasset://textures/explosion.png", "rbxasset://textures/ui/Settings/Help/XboxController.png" }

@@ -1,6 +1,6 @@
--- Text UIStroke with StrokeSizingMode.ScaledSize under a UIScale whose TextSize x UIScale is fractional (e.g.
--- 40 x 0.885 = 35.4, 40 x 0.8875 = 35.5): which reference size Studio multiplies Thickness by (unrounded,
--- floored or rounded). Plain labels only; follows fixtures/stroke-probe-scaledui.luau.
+--
+--
+--
 -- compare: --viewport 1200x700 --time 0.3 --background 0,0,0
 return function(Target)
 	local function Label(Parent, Name, Text, X, Y, W, H, Thickness, Props)

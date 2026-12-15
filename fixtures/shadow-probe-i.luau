@@ -1,6 +1,6 @@
--- UIShadow probe I (round 4): long bars 600 logical wide, heights 5..80, BlurRadius 40 (sigma 30 device px at 1.5 DPI),
--- 124 logical apart so their shadows do not overlap: the cross-section of shapes thinner than 6 sigma (white shadow on
--- black, transparent frames).
+--
+--
+--
 return function(Target)
 	local Columns = {
 		{ X = 60, Heights = { 5, 10, 15, 20, 25, 30, 35 } },

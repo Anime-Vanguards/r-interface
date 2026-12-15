@@ -1,4 +1,4 @@
--- UICorner: offsets, scale, clamping, per-corner radii, with transparency.
+--
 return function(Target)
 	local function Frame(X, Y, W, H, Color, CornerProps)
 		local F = Instance.new("Frame")

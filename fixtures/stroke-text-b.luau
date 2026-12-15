@@ -1,5 +1,5 @@
--- Text UIStroke radius probe: "I" glyphs with fractional thicknesses (TextTransparency 1, white stroke
--- on black) so the stroker radius can be read off the straight stem edges; two text sizes.
+--
+--
 -- compare: --viewport 1600x400 --time 0.3 --background 0,0,0
 return function(Target)
 	local Thicknesses = { 0.25, 0.5, 0.75, 1.25, 1.5, 1.75, 2.2125, 2.5, 2.75, 3.3, 3.5, 3.75, 4.25, 4.5, 5.5, 7.5 }

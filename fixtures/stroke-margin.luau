@@ -1,6 +1,6 @@
--- Sharp border UIStroke outer-edge geometry: the outer boundary sits at D = n + 0.5 - e physical
--- pixels outside the frame edge, so the pixel centre at n + 0.5 is e outside it. Rows 1-6: Outer,
--- rows 7-12: Center (D = t / 2); columns n = 0..11. Frames at integer physical positions.
+--
+--
+--
 -- compare: --viewport 800x760 --time 0.2 --background 0,0,0
 return function(Target)
 	local Offsets = { -0.0625, 0, 0.0625, 0.125, 0.1875, 0.25 }

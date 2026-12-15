@@ -1,7 +1,7 @@
--- UIShadow probe: the corners of a glow one device px wide. A SourceSans "I" (TextSize 100, clear, red shadow on black)
--- under UIScale 0.56, 1.12, 2.24 and 3 (1.5, 3, 6 and 8 device px a texel at 1.5x; 3, 6, 12 and 16 at 3x) at BlurRadius 1
--- and 3: the field's 0.5 contour at each device scale. At 3x BlurRadius 1 (W = 1 px) the client rounds the stem's
--- corners more than the field's bilinear contour (notes/images.md, U08).
+--
+--
+--
+--
 -- compare --viewport 620x780 --time 0.3 --background 0,0,0
 return function(Target)
 	local Scales = { 0.56, 1.12, 2.24, 3 }

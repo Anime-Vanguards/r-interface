@@ -1,5 +1,5 @@
--- UIShadow probe: Inset with other things: clear and half transparent fills, children, strokes, gradients,
--- rotation, clipping, images, text, several shadows, ZIndex, ShowBehindParent, UIScale, CanvasGroup.
+--
+--
 -- compare --viewport 1200x900 --time 0.3 --background 0,0,0
 return function(Target)
 	local function Make(Class, X, Y, W, H, Props, Parent)
@@ -32,7 +32,7 @@ return function(Target)
 	end
 	local Fredoka = Font.new("rbxasset://fonts/families/FredokaOne.json")
 
-	-- row 1
+	--
 	Shadow(Make("Frame", 20, 20, 160, 120, { BackgroundTransparency = 1 }))
 	Shadow(Make("Frame", 200, 20, 160, 120, { BackgroundTransparency = 0.5 }))
 	local WithChild = Make("Frame", 380, 20, 160, 120)
@@ -60,7 +60,7 @@ return function(Target)
 	Gradient.Parent = Graded
 	Shadow(Graded)
 
-	-- row 2
+	--
 	Shadow(Make("Frame", 40, 190, 140, 90, { Rotation = 25 }))
 	local Turned = Make("Frame", 220, 190, 140, 90, { Rotation = -40 })
 	Corner(Turned, 24)
@@ -71,7 +71,7 @@ return function(Target)
 	Shadow(Make("ImageLabel", 740, 170, 160, 120, { Image = "rbxasset://textures/ui/GuiImagePlaceholder.png", BackgroundTransparency = 1 }))
 	Shadow(Make("TextLabel", 920, 170, 160, 120, { Text = "Inset text", TextSize = 40, TextColor3 = Color3.new(1, 1, 1), TextWrapped = true, FontFace = Fredoka }))
 
-	-- row 3
+	--
 	local Both = Make("Frame", 40, 340, 140, 100)
 	Shadow(Both, { Inset = false, Color = Color3.fromRGB(60, 255, 60) })
 	Shadow(Both)
@@ -92,8 +92,8 @@ return function(Target)
 	Shadow(Group)
 	Make("Frame", 100, 20, 100, 60, { BackgroundColor3 = Color3.fromRGB(60, 200, 90) }, Group)
 
-	-- row 4: the ZIndex of the shadow against children, a shadowed child in a shadowed parent, a button, a
-	-- scrolling frame, a border
+	--
+	--
 	local ZHigh = Make("Frame", 40, 500, 140, 100)
 	Shadow(ZHigh, { ZIndex = 5 })
 	Make("Frame", 0, 30, 80, 40, { BackgroundColor3 = Color3.fromRGB(60, 200, 90), ZIndex = 3 }, ZHigh)
@@ -112,7 +112,7 @@ return function(Target)
 	local Bordered = Make("Frame", 940, 510, 120, 80, { BorderSizePixel = 6, BorderColor3 = Color3.fromRGB(60, 90, 255) })
 	Shadow(Bordered)
 
-	-- row 5: Inset with Mode = Text, the same without Inset, a light frame with a dark soft inner shadow
+	--
 	local Label = Make("TextLabel", 40, 660, 300, 100, { Text = "Glow", TextSize = 90, TextColor3 = Color3.fromRGB(40, 40, 60), BackgroundTransparency = 1, FontFace = Fredoka })
 	Shadow(Label, { Mode = Enum.ApplyShadowMode.Text, BlurRadius = UDim.new(0, 8) })
 	local Label2 = Make("TextLabel", 380, 660, 300, 100, { Text = "Glow", TextSize = 90, TextColor3 = Color3.fromRGB(40, 40, 60), FontFace = Fredoka })

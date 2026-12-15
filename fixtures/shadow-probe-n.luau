@@ -1,5 +1,5 @@
--- UIShadow probe N (round 4): the amplitude of thin shapes. Bars 80 logical wide and 1..64 logical high at BlurRadius 20
--- (sigma 15 device px at 1.5 DPI; half-heights 0.05..3.2 sigma), shadows kept apart (white shadow on black).
+--
+--
 return function(Target)
 	local Index = 0
 	local X, Y, RowH = 30, 30, 0
