@@ -8,7 +8,7 @@
 //!   downloads run at once. A pinned version (`rbxassetid://N&version=V`, resolve.rs asset_ref) is asked
 //!   for as `assetId/N/version/V` (and `"version": V` in a batch) and cached apart, as `N-vV.<ext>`.
 //! - `rbxthumb://` from the thumbnail service: its WebP rendition (what Studio draws), decoded to PNG
-//!   here, else its PNG rendition. A Blocked avatar thumbnail is Studio's placeholder silhouette.
+//!   here, else its PNG rendition. A Blocked thumbnail is the picture the service answers for it.
 //! - The cloud fonts a run reported missing.
 //! - An image asset delivery refuses (private to its creator) can be read from an open Studio: with a
 //!   Studio MCP bridge configured, the checkout's `node cli/studio-images.mjs store` reads the refused
@@ -728,11 +728,6 @@ fn record_download(file: &Path, body: &[u8]) -> Result<(), String> {
     write_atomic(&record, format!(r#"{{"sha256":"{sha256}","size":{}}}"#, body.len()).as_bytes())
 }
 
-fn md5_hex(bytes: &[u8]) -> String {
-    use md5::{Digest, Md5};
-    Md5::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// The decoded WebP as a PNG (straight RGBA, lossless), as the renderer reads it; None when it does not decode
 fn webp_to_png(webp: &[u8]) -> Option<Vec<u8>> {
     let image = image::load_from_memory_with_format(webp, image::ImageFormat::WebP).ok()?.to_rgba8();
@@ -746,42 +741,6 @@ fn webp_to_png(webp: &[u8]) -> Option<Vec<u8>> {
     )
     .ok()?;
     Some(png)
-}
-
-/// Measured (fixtures/image-probe-thumb-blocked.luau, out/compare/image-probe-thumb-blocked, notes/images.md
-/// round 4): for a user thumbnail the service reports as "Blocked" (its imageUrl is the UnapprovedImage
-/// icon, which Studio's log reports as "HttpError: InvalidUrl") Studio draws a placeholder silhouette
-/// instead: AvatarHeadShot a 420 x 420 grey head in a circle (the w=60 / 150 / 420 cells all show this
-/// one texture, drawn Pixelated: 100.0 / 99.99 / 99.96% of their pixels within 2), Avatar a 720 x 720
-/// black R6 figure. Neither is in the Studio install nor served by the thumbnail API (every
-/// returnPolicy, format and isCircular gives the UnapprovedImage URL); Studio downloads them, so they are
-/// taken from its HTTP cache (%LOCALAPPDATA%/Roblox/rbx-storage, entries "RBXH" + header + body, body
-/// length at byte 25), identified by the body's MD5, and kept in the asset cache. The "Error" state (no
-/// imageUrl) draws nothing, like Studio.
-const BLOCKED_PLACEHOLDERS: [(&str, &str, usize); 2] =
-    [("AvatarHeadShot", "2f598ef27b1dddc3c4556aba8c2101c1", 11315), ("Avatar", "5c2d7bd09200921254a731f35c6594e1", 41357)];
-
-/// The UnapprovedImage icon (the PNG rendition the service's Blocked imageUrl serves)
-const UNAPPROVED_IMAGE_MD5: &str = "4cbf45bd6a776b83a681b35f937d5641";
-
-/// The body of the entry in Roblox's HTTP cache `storage` whose body has `md5` and `length` bytes
-fn storage_entry(storage: &Path, md5: &str, length: usize) -> Option<Vec<u8>> {
-    for folder in std::fs::read_dir(storage).ok()?.flatten() {
-        let Ok(entries) = std::fs::read_dir(folder.path()) else { continue };
-        for entry in entries.flatten() {
-            if entry.metadata().map(|metadata| metadata.len()).ok() != Some(length as u64 + 37) {
-                continue;
-            }
-            let Ok(bytes) = std::fs::read(entry.path()) else { continue };
-            if bytes.len() < 37 || &bytes[..4] != b"RBXH" || u32::from_le_bytes([bytes[25], bytes[26], bytes[27], bytes[28]]) as usize != length {
-                continue;
-            }
-            if md5_hex(&bytes[37..]) == md5 {
-                return Some(bytes[37..].to_vec());
-            }
-        }
-    }
-    None
 }
 
 /// The thumbnail endpoints by `rbxthumb://` type (an unknown type is an Asset)
@@ -878,8 +837,6 @@ pub struct Downloader {
     /// never got around as the other): the process's, which r-object's downloads keep too
     limit: Arc<r_object_assets::RateLimit>,
     studio: Studio,
-    /// Roblox's HTTP cache (rbx-storage), where the Blocked placeholders are found
-    storage: Option<PathBuf>,
 }
 
 impl Downloader {
@@ -887,10 +844,6 @@ impl Downloader {
     /// API key are read at the first request that needs them, once.
     pub fn new(repo: &Path) -> Self {
         let checkout = (!crate::paths::is_standalone()).then(|| repo.to_path_buf());
-        let local = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()).map(PathBuf::from).or_else(|| {
-            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-            Some(PathBuf::from(home).join("AppData").join("Local"))
-        });
         Self {
             assets: crate::state_dir(repo).join("assets"),
             transport: Arc::new(Network),
@@ -902,7 +855,6 @@ impl Downloader {
             key_resume: Mutex::new(Duration::ZERO),
             limit: r_object_assets::RateLimit::shared(),
             studio: Studio::Node { repo: repo.to_path_buf() },
-            storage: local.map(|local| local.join("Roblox").join("rbx-storage")),
         }
     }
 
@@ -1443,20 +1395,6 @@ impl Downloader {
         }
     }
 
-    /// Studio's placeholder for a Blocked thumbnail of `kind`, from the asset cache, else from Roblox's
-    /// HTTP cache (then kept in the asset cache)
-    fn blocked_placeholder(&self, kind: &str) -> Option<(PathBuf, Vec<u8>)> {
-        let &(_, md5, length) = BLOCKED_PLACEHOLDERS.iter().find(|(name, ..)| *name == kind)?;
-        let file = self.assets.join(format!("placeholder-{md5}.png"));
-        if file.exists() {
-            return std::fs::read(&file).ok().map(|bytes| (file, bytes));
-        }
-        let body = storage_entry(self.storage.as_deref()?, md5, length)?;
-        std::fs::create_dir_all(&self.assets).ok()?;
-        write_atomic(&file, &body).ok()?;
-        Some((file, body))
-    }
-
     /// An `rbxthumb://` thumbnail (`query`: what follows the scheme). Measured (fixtures/image-probe-thumb.luau,
     /// tools/analysis/image_thumb.py): Studio draws the thumbnail service's WebP rendition (a 60 x 60
     /// headshot's texels: 100% identical to the decoded WebP, 36% to the PNG rendition, which is another
@@ -1466,14 +1404,6 @@ impl Downloader {
         let key = query.key();
         if let Some(cached) = self.cached(&key) {
             let bytes = std::fs::read(&cached).map_err(|error| error.to_string())?;
-            // A cache entry written before the placeholder rule holds the UnapprovedImage icon the service
-            // returns for a Blocked thumbnail; Studio draws the placeholder there (17 such entries were found
-            // in one cache; fixtures/image-probe-thumb-blocked.luau Blocked150)
-            if md5_hex(&bytes) == UNAPPROVED_IMAGE_MD5 {
-                if let Some((file, placeholder)) = self.blocked_placeholder(&query.kind) {
-                    return Ok(Fetched::new(file, sniff(&placeholder)));
-                }
-            }
             return Ok(Fetched::new(cached, sniff(&bytes)));
         }
         if offline {
@@ -1488,11 +1418,6 @@ impl Downloader {
             }
             let payload: Value = serde_json::from_slice(&meta.body).map_err(|error| format!("thumbnail metadata: {error}"))?;
             let first = &payload["data"][0];
-            if first["state"] == "Blocked" {
-                if let Some((_, placeholder)) = self.blocked_placeholder(kind) {
-                    return Ok(placeholder);
-                }
-            }
             let Some(image_url) = first["imageUrl"].as_str().filter(|url| !url.is_empty()) else {
                 return Err(format!("no thumbnail for {kind} {id}"));
             };
@@ -1921,7 +1846,6 @@ pub(crate) mod tests {
                 key_resume: Mutex::new(Duration::ZERO),
                 limit: Arc::default(),
                 studio: Studio::Off,
-                storage: None,
             }
         }
 
@@ -3086,39 +3010,16 @@ pub(crate) mod tests {
         assert!(downloader.fetch_thumbnail("type=AvatarHeadShot&id=98", true).unwrap_err().contains("offline"));
     }
 
-    /// A Blocked avatar thumbnail is Studio's placeholder, found in Roblox's HTTP cache by MD5 and kept
+    /// A Blocked thumbnail is the picture the service names for it, fetched as any other
     #[test]
-    fn blocked_thumbnails_draw_the_placeholder() {
+    fn a_blocked_thumbnail_is_the_services_own_picture() {
         let temp = Temp::new("blocked");
-        let assets = temp.0.join("assets");
-        // Roblox's HTTP cache: entries "RBXH" + header + body, the body's length at byte 25
-        let storage = temp.0.join("rbx-storage");
-        let entry = |body: &[u8]| {
-            let mut bytes = b"RBXH".to_vec();
-            bytes.resize(37, 0);
-            bytes[25..29].copy_from_slice(&(body.len() as u32).to_le_bytes());
-            bytes.extend_from_slice(body);
-            bytes
-        };
-        let body = png();
-        std::fs::create_dir_all(storage.join("ab")).unwrap();
-        std::fs::write(storage.join("ab").join("other"), entry(b"something else of its own")).unwrap();
-        std::fs::write(storage.join("ab").join("match"), entry(&body)).unwrap();
-        assert_eq!(storage_entry(&storage, &md5_hex(&body), body.len()), Some(body.clone()));
-        assert_eq!(storage_entry(&storage, "00000000000000000000000000000000", body.len()), None);
-        // The measured placeholders: found in the asset cache when kept there
-        let fake = Fake::new(|seen| {
-            assert!(!seen.url.contains("cdn"), "a Blocked thumbnail's imageUrl is not downloaded");
-            ok(r#"{"data":[{"state":"Blocked","imageUrl":"https://cdn.example/unapproved"}]}"#)
-        });
-        let downloader = Downloader::for_tests(&assets, fake.clone());
-        std::fs::create_dir_all(&assets).unwrap();
-        std::fs::write(assets.join("placeholder-2f598ef27b1dddc3c4556aba8c2101c1.png"), &body).unwrap();
-        let fetched = downloader.fetch_thumbnail("type=AvatarHeadShot&id=5&w=60&h=60", false).unwrap();
-        assert_eq!(std::fs::read(&fetched.file).unwrap(), body);
-        // Another type has no placeholder: the Blocked answer's image is fetched as any other
-        fake.answer(|seen| if seen.url.contains("format=") { ok(r#"{"data":[{"state":"Blocked","imageUrl":"https://cdn.example/x"}]}"#) } else { ok(png()) });
-        assert!(downloader.fetch_thumbnail("type=GroupIcon&id=5", false).is_ok());
+        let fake = Fake::new(|seen| if seen.url.contains("format=") { ok(r#"{"data":[{"state":"Blocked","imageUrl":"https://cdn.example/x"}]}"#) } else { ok(png()) });
+        let downloader = Downloader::for_tests(&temp.0.join("assets"), fake.clone());
+        for query in ["type=AvatarHeadShot&id=5&w=60&h=60", "type=GroupIcon&id=5"] {
+            let fetched = downloader.fetch_thumbnail(query, false).unwrap();
+            assert_eq!(std::fs::read(&fetched.file).unwrap(), png());
+        }
     }
 
     /// The resolver part of tools/tests/asset_studio.mjs (before the downloader moved here): refused images are read from Studio when it is

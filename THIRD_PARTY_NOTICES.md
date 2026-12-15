@@ -310,7 +310,6 @@ font files are included.
 | lru | 0.18.5 | MIT |
 | lz4_flex | 0.11.6 | MIT |
 | malloc_buf | 0.0.6 | MIT |
-| md-5 | 0.10.6 | MIT OR Apache-2.0 |
 | memchr | 2.8.3 | Unlicense OR MIT |
 | memmap2 | 0.9.11 | MIT OR Apache-2.0 |
 | memoffset | 0.9.1 | MIT |
