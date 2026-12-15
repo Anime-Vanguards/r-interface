@@ -111,6 +111,7 @@ pub(crate) struct Versions {
     names: TouchNames,
     gui_base2d: Option<ClassId>,
     scrolling_frame: Option<ClassId>,
+    path2d: Option<ClassId>,
 }
 
 impl Versions {
@@ -155,6 +156,7 @@ impl Versions {
             },
             gui_base2d: reflection.class_id("GuiBase2d"),
             scrolling_frame: reflection.class_id("ScrollingFrame"),
+            path2d: reflection.class_id("Path2D"),
         }
     }
 
@@ -270,6 +272,10 @@ impl Versions {
             if self.is(reflection, state, current, self.gui_base2d) {
                 self.bump(state, current, true);
                 return;
+            }
+            // (a Path2D is a node of its own, drawn with its UIGradient)
+            if self.is(reflection, state, current, self.path2d) {
+                self.bump(state, current, true);
             }
             owner = state.dom.get(current).and_then(|i| i.parent);
         }

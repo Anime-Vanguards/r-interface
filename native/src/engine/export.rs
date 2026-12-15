@@ -20,6 +20,8 @@ mod viewport;
 mod world_canvas;
 #[cfg(test)]
 mod scene_tests;
+#[cfg(test)]
+mod docs_tests;
 
 use std::{rc::Rc, sync::Arc};
 
@@ -480,6 +482,8 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
     if (real | pseudo) & F::DECORATION == 0 {
         return;
     }
+    // "ScrollingFrame and TextBox are not currently supported" (the docs' UIGradient)
+    let takes_gradient = !ctx.is_exactly(id, ctx.c.scrolling_frame) && !ctx.is_exactly(id, ctx.c.text_box);
     let mut corner: Option<Json> = None;
     let mut strokes: Vec<(f64, Json)> = Vec::new();
     let mut shadows = Vec::new();
@@ -588,7 +592,7 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
             }
             insert_str(&mut shadow, "mode", ctx.enum_name(ctx.get(child, K::Mode as NameId)));
             shadows.push(Json::Object(shadow));
-        } else if class == ctx.c.ui_gradient && ctx.enabled(child) && fill_gradient.is_none() {
+        } else if class == ctx.c.ui_gradient && takes_gradient && ctx.enabled(child) && fill_gradient.is_none() {
             fill_gradient = Some(gradient(ctx, child));
         }
     };
@@ -1834,6 +1838,23 @@ fn path_json(ctx: &Ctx, id: InstanceId, record: &Record, parent: u32, clip: Opti
     stroke.insert("origin".into(), numbers(&rect[..2]));
     stroke.insert("thickness".into(), number(thickness));
     stroke.insert("color".into(), ctx.color(ctx.get_opt(id, ctx.n.color3)));
+    // "A child UIGradient can override the solid color with a gradient fill" (the docs' Path2D.Color3). It spans the
+    // path's bounding rect before the parent's turn, and turns with it (the docs don't name the box)
+    let own_gradient = ctx
+        .children(id)
+        .iter()
+        .copied()
+        .rfind(|&child| ctx.is_exactly(child, ctx.c.ui_gradient) && ctx.enabled(child))
+        .map(|child| gradient(ctx, child.into()));
+    if let Some(gradient) = own_gradient {
+        let unturned = path2d::Frame { transform: None, ..frame };
+        let curve = path2d::Curve::new(&points, closed, &unturned);
+        stroke.insert("gradient".into(), gradient);
+        stroke.insert("gradientRect".into(), numbers(&path_rect(record, &curve, thickness).map(float32)));
+        if let Some(transform) = frame.transform {
+            stroke.insert("gradientMatrix".into(), numbers(&transform.map(f64::from)));
+        }
+    }
     if closed {
         stroke.insert("closed".into(), Json::Bool(true));
     }

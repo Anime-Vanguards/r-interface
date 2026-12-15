@@ -599,8 +599,11 @@ pub fn image_quads(
     if !(w > 0.0 && h > 0.0 && iw > 0.0 && ih > 0.0) {
         return Vec::new();
     }
-    let offset = a(&image["rectOffset"], [0.0; 2]);
-    let size = a(&image["rectSize"], [0.0; 2]);
+    // ImageRectSize: "If either dimension is set to 0, the entire image is displayed instead" (the docs' ImageLabel)
+    let part = a(&image["rectSize"], [0.0; 2]);
+    let whole = part.contains(&0.0);
+    let offset = if whole { [0.0; 2] } else { a(&image["rectOffset"], [0.0; 2]) };
+    let size = if whole { [0.0; 2] } else { part };
     let axis = |start: f64, length: f64, extent: f64| {
         let span = if length == 0.0 { extent } else { length };
         let lo = start.min(start + span).max(0.0).min(extent);
@@ -968,6 +971,37 @@ impl GradientSampler {
             colour(3),
             1.0 - self.transparency.as_deref().map_or(0.0, |s| sample(s, t, 1)),
         ]
+    }
+}
+
+/// The UIGradient of an image that is not shaded by the field of its own pixels: one in a CanvasGroup's texture, or a
+/// turned one this module draws (the screen's turned images are records, image_records.rs)
+enum ImageGradient {
+    /// Type Linear at Scale 1, TileMode Clamp
+    Plain(GradientSampler),
+    /// Any other Type, Scale or TileMode: the parameter and colours every other element's gradient has
+    Mesh(super::gradients::GradientMesh),
+}
+
+impl ImageGradient {
+    fn new(gradient: &Value, raw: [f64; 4]) -> Self {
+        // (the export names these three only when they are not the defaults)
+        if ["type", "scale", "tile"].iter().all(|key| gradient.get(*key).is_none()) {
+            return Self::Plain(GradientSampler::new(gradient, raw));
+        }
+        Self::Mesh(gradient_mesh(gradient, raw, [255.0; 3], 1.0, raw))
+    }
+
+    /// The colour and opacity factors at `local` (the place in the space of the rect the gradient spans), for the target
+    /// pixel (`px`, `py`)
+    fn at(&self, local: [f64; 2], px: i64, py: i64) -> [f64; 4] {
+        match self {
+            Self::Plain(sampler) => sampler.at(local[0], local[1]),
+            Self::Mesh(mesh) => {
+                let [r, g, b, alpha] = mesh.at_turned(local, px, py).map(f64::from);
+                [r / 255.0, g / 255.0, b / 255.0, alpha]
+            }
+        }
     }
 }
 
@@ -1588,7 +1622,7 @@ fn rotated_image(
     pixelated: bool,
     gradient: Option<&Value>,
 ) -> Option<ImageLayer> {
-    let sampler = gradient.map(|g| GradientSampler::new(g, raw));
+    let sampler = gradient.map(|g| ImageGradient::new(g, raw));
     let inv = invert(transform);
     if !inv.iter().all(|v| v.is_finite()) {
         return None;
@@ -1714,7 +1748,7 @@ fn rotated_image(
                 tint,
                 fade,
                 coverage,
-                sampler.as_ref().map(|g| g.at(lx, ly)),
+                sampler.as_ref().map(|g| g.at([lx, ly], x.floor() as i64, y.floor() as i64)),
                 None,
             ));
         }
@@ -1853,7 +1887,7 @@ pub fn plan_texture_image(
     if levels.is_empty() {
         return None;
     }
-    let gradient = gradient.map(|g| GradientSampler::new(g, rect.raw));
+    let gradient = gradient.map(|g| ImageGradient::new(g, rect.raw));
     let rounded = radius.iter().any(|r| *r > 0.0);
     let raster = move || {
         let mut taps = TapCache::default();
@@ -1926,10 +1960,11 @@ pub fn plan_texture_image(
                         // The UIGradient at the texel centre's screen point (L + (X + 0.5) / sx,
                         // T + (Y + 0.5) / sy), over the unsnapped rect like any image gradient
                         gradient.as_ref().zip(job.at).map(|(g, [tx0, ty0])| {
-                            g.at(
+                            let place = [
                                 space.l + (tx0 + i as f64 + 0.5) / space.sx,
                                 space.t + (ty0 + j as f64 + 0.5) / space.sy,
-                            )
+                            ];
+                            g.at(place, tx0 as i64 + i as i64, ty0 as i64 + j as i64)
                         }),
                         None,
                     );
@@ -2464,5 +2499,87 @@ mod shown_part_tests {
         let rect = ImageRect { x: -21300., y: -650., w: 43426., h: 1390., raw: [-21300., -650., 43426., 1390.], snapped: true };
         let planned = plan_image_part(&node, &texture, rect, [0.; 4], identity, 1., &mut ImageCache::default(), true, Some(Rect::new(0., 0., 1600., 740.)));
         assert!(matches!(planned, Some(PlannedLayer::Pending(pending)) if (pending.width, pending.height) == (1600, 740)));
+    }
+}
+
+/// What Roblox's public documentation states about images (ImageLabel, ImageButton, UIGradient), a test a sentence
+#[cfg(test)]
+mod docs_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The quads of `image` on a 64x32 texture in a 100x80 element at (10, 20): place and texels
+    fn quads(image: Value) -> Vec<([f64; 4], [f64; 4])> {
+        image_quads(&image, [64, 32], [10., 20., 100., 80.], 1., 1.)
+            .iter()
+            .map(|q| ([q.x0, q.y0, q.x1, q.y1], [q.u0 * 64., q.v0 * 32., q.u1 * 64., q.v1 * 32.]))
+            .collect()
+    }
+
+    /// ImageRectSize: "If either dimension is set to 0, the entire image is displayed instead."
+    #[test]
+    fn a_rect_size_with_a_zero_shows_the_entire_image() {
+        let whole = vec![([10., 20., 110., 100.], [0., 0., 64., 32.])];
+        for size in [[0., 0.], [16., 0.], [0., 8.]] {
+            assert_eq!(quads(json!({"rectOffset":[8,4],"rectSize":size})), whole, "{size:?}");
+        }
+        assert_eq!(quads(json!({"rectOffset":[8,4],"rectSize":[16,8]})), vec![([10., 20., 110., 100.], [8., 4., 24., 12.])]);
+        // the entire image also where it is tiled
+        let tiled = json!({"scaleType":"Tile","tileSize":[0.5,0,0,40],"rectOffset":[8,4]});
+        let mut half = tiled.clone();
+        half["rectSize"] = json!([16, 0]);
+        assert_eq!(quads(half), quads(tiled));
+    }
+
+    /// TileSize: "a scale of 0.5 means the tile will be half the size of the ImageButton in the corresponding axis", "the
+    /// offset components are in raw pixels" and "Tiling starts at the top-left corner of the image"
+    #[test]
+    fn tiles_are_sized_by_scale_and_pixels_from_the_top_left() {
+        let image = json!({"scaleType":"Tile","tileSize":[0.5,0,0,20]});
+        assert_eq!(quads(image), vec![([10., 20., 110., 100.], [0., 0., 2. * 64., 4. * 32.])]);
+    }
+
+    /// SliceScale: "the edges around the 9-slice will grow as if you'd uploaded a new version of the texture upscaled"
+    #[test]
+    fn a_slice_scale_grows_the_edges() {
+        let image = |scale: f64| json!({"scaleType":"Slice","sliceCenter":[8,8,56,24],"sliceScale":scale});
+        let corner = |scale: f64| quads(image(scale))[0];
+        assert_eq!(corner(1.), ([10., 20., 18., 28.], [0., 0., 8., 8.]));
+        assert_eq!(corner(2.), ([10., 20., 26., 36.], [0., 0., 8., 8.]));
+    }
+
+    /// UIGradient.Type, Scale and TileMode ("determines how the gradient varies across the parent GuiObject") hold for an
+    /// image drawn into a CanvasGroup's texture as they do on the screen: there every image had a linear gradient at
+    /// Scale 1, clamped
+    #[test]
+    fn a_grouped_image_keeps_its_gradients_type_scale_and_tiling() {
+        let texture = TextureAsset { id: crate::assets::AssetId("white".into()), width: 4, height: 4, rgba: vec![255; 64].into(), coverage: false };
+        let gradients = [
+            json!({"type":"Radial","color":[[0,1,0,0],[1,0,0,1]]}),
+            json!({"type":"Conical","color":[[0,1,0,0],[1,0,0,1]]}),
+            json!({"type":"Elliptical","rotation":20,"color":[[0,1,0,0],[1,0,0,1]]}),
+            json!({"scale":0.5,"tile":"Mirror","color":[[0,1,0,0],[1,0,0,1]]}),
+            json!({"scale":0.5,"tile":"Repeat","color":[[0,1,0,0],[1,0,0,1]]}),
+        ];
+        let raw = [0., 0., 80., 60.];
+        for gradient in gradients {
+            let mesh = gradient_mesh(&gradient, raw, [255.; 3], 1., raw);
+            let image = ImageGradient::new(&gradient, raw);
+            for (x, y) in [(1.5, 30.5), (40.5, 30.5), (78.5, 2.5), (20.5, 50.5)] {
+                let expected = mesh.at([x, y]);
+                let found = image.at([x, y], x as i64, y as i64);
+                for c in 0..3 {
+                    assert!((found[c] * 255. - expected[c]).abs() < 1e-9, "{gradient} at {x}, {y}: {found:?} {expected:?}");
+                }
+            }
+            // and through the group texture's drawing
+            let node = json!({"image":{"color":[1,1,1],"transparency":0},"gradient":gradient});
+            let rect = ImageRect { x: 0., y: 0., w: 80., h: 60., raw, snapped: true };
+            let space = ImageSpace { l: 0., t: 0., sx: 1., sy: 1., nw: 80, nh: 60 };
+            let grouped = prepare_texture_image(&node, &texture, rect, [0.; 4], space, 1., &mut ImageCache::default()).unwrap();
+            let at = (30 * grouped.width as usize + 40) * 4;
+            let centre = mesh.at([40.5, 30.5]);
+            assert!((grouped.rgba[at] as f64 - centre[0]).abs() <= 1., "{gradient}: {} for {}", grouped.rgba[at], centre[0]);
+        }
     }
 }

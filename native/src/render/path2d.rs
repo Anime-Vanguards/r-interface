@@ -32,7 +32,8 @@
 
 use serde_json::Value;
 
-use super::geometry::{array, number};
+use super::geometry::{array, component, number};
+use super::gradients::{gradient_mesh, GradientMesh};
 
 /// A vertex of the strip in device pixels, with its cross coordinate (0 on the left edge, 1 on the right).
 type Vertex = [f64; 3];
@@ -58,6 +59,49 @@ pub struct Stroke {
     pub color: [f64; 3],
     /// A world GUI's path (`samples`: 4): the strip solid at 4 samples a pixel; 0: the alpha texture's ramp.
     pub samples: u8,
+    /// Its UIGradient, which takes the colour's place
+    pub gradient: Option<Fill>,
+}
+
+/// A path's UIGradient (GUI pixels)
+pub struct Fill {
+    pub gradient: Value,
+    /// The path's bounding rect before its parent's turn, which the gradient spans
+    pub rect: [f64; 4],
+    /// From the screen to that rect's axes: `[a, b, c, d, x, y]` maps `(px, py)` to `(a px + c py + x, b px + d py + y)`
+    pub inverse: [f64; 6],
+}
+
+impl Fill {
+    fn of(path: &Value, moved: [f64; 2]) -> Option<Fill> {
+        let gradient = path.get("gradient").filter(|gradient| gradient.is_object())?.clone();
+        let rect = std::array::from_fn(|index| component(&path["gradientRect"], index, 0.));
+        let turn = &path["gradientMatrix"];
+        let [a, b, c, d, x, y]: [f64; 6] =
+            if turn.is_array() { std::array::from_fn(|index| component(turn, index, 0.)) } else { [1., 0., 0., 1., 0., 0.] };
+        let area = a * d - b * c;
+        if area == 0. || !area.is_finite() {
+            return None;
+        }
+        let (x, y) = (x + moved[0], y + moved[1]);
+        let inverse = [d / area, -b / area, -c / area, a / area, (c * y - d * x) / area, (b * x - a * y) / area];
+        Some(Fill { gradient, rect, inverse })
+    }
+
+    fn mesh(&self, scale: f64) -> GradientMesh {
+        let rect = self.rect.map(|value| value * scale);
+        gradient_mesh(&self.gradient, rect, [255.; 3], 1., rect)
+    }
+
+    /// What the pixels of a layer whose corner is at (`x`, `y`) depend on, the corner itself aside: its place in the
+    /// gradient and on the dither's 4 px grid (a path moved by whole pixels keeps its layer)
+    pub fn key(&self, scale: f64, x: i64, y: i64) -> (&Value, [f64; 2], [f64; 4], [f64; 2], [i64; 2]) {
+        let [a, b, c, d, dx, dy] = self.inverse;
+        let (px, py) = (x as f64, y as f64);
+        let corner = [a * px + c * py + (dx - self.rect[0]) * scale, b * px + d * py + (dy - self.rect[1]) * scale];
+        let corner = corner.map(|value| (value * 4096.).round() / 4096.);
+        (&self.gradient, [self.rect[2], self.rect[3]], [a, b, c, d], corner, [x.rem_euclid(4), y.rem_euclid(4)])
+    }
 }
 
 impl Stroke {
@@ -76,6 +120,7 @@ impl Stroke {
             thickness: number(&path["thickness"], 1.),
             color: std::array::from_fn(|channel| number(&path["color"][channel], 0.)),
             samples: if number(&path["samples"], 0.) == 4. { 4 } else { 0 },
+            gradient: Fill::of(path, [dx, dy]),
         })
     }
 
@@ -274,7 +319,30 @@ impl Stroke {
         masks.iter().map(|mask| mask.count_ones() as f32 / 4.).collect()
     }
 
-    /// The layer's bytes (premultiplied RGBA) for a coverage.
+    /// The bytes (premultiplied RGBA) of the layer `width` px wide at (`x`, `y`) (device px) for a coverage.
+    pub fn shade_at(&self, alpha: &[f32], x: i64, y: i64, width: usize, scale: f64) -> Vec<u8> {
+        let Some(fill) = &self.gradient else { return self.shade(alpha) };
+        let mesh = fill.mesh(scale);
+        let [a, b, c, d, dx, dy] = fill.inverse;
+        let mut bytes = vec![0u8; alpha.len() * 4];
+        for (index, (pixel, &covered)) in bytes.chunks_exact_mut(4).zip(alpha).enumerate() {
+            if covered <= 0. {
+                continue;
+            }
+            let (column, row) = (x + (index % width) as i64, y + (index / width) as i64);
+            let (px, py) = (column as f64 + 0.5, row as f64 + 0.5);
+            let local = [a * px + c * py + dx * scale, b * px + d * py + dy * scale];
+            let [red, green, blue, opacity] = mesh.at_turned(local, column, row).map(f64::from);
+            let covered = covered as f64 * opacity.clamp(0., 1.);
+            for (channel, level) in [red, green, blue].into_iter().enumerate() {
+                pixel[channel] = (level * covered + 0.5).floor() as u8;
+            }
+            pixel[3] = (covered * 255. + 0.5).floor() as u8;
+        }
+        bytes
+    }
+
+    /// The layer's bytes (premultiplied RGBA) for a coverage in the path's one colour.
     pub fn shade(&self, alpha: &[f32]) -> Vec<u8> {
         let mut bytes = vec![0u8; alpha.len() * 4];
         for (pixel, &covered) in bytes.chunks_exact_mut(4).zip(alpha) {
@@ -346,7 +414,7 @@ mod tests {
     use super::*;
 
     fn stroke(segments: Vec<Control>, thickness: f64) -> Stroke {
-        Stroke { segments, thickness, color: [1., 1., 1.], samples: 0 }
+        Stroke { segments, thickness, color: [1., 1., 1.], samples: 0, gradient: None }
     }
 
     /// A world GUI's level line: the `Thickness + 1` strip solid, its edges at the share of 4 sample points.
@@ -388,6 +456,56 @@ mod tests {
         let [x0, y0, x1, y1] = Stroke::extent(&mesh).expect("something to draw");
         let (width, height) = ((x1 - x0) as usize, (y1 - y0) as usize);
         (x0, y0, width, height, stroke.coverage(&mesh, x0, y0, width, height))
+    }
+
+    /// Path2D.Color3: "A child UIGradient can override the solid color with a gradient fill" (the docs' Path2D): a black
+    /// path under a red to blue gradient is red at its start and blue at its end, its coverage unchanged; with its
+    /// parent turned by 90 degrees the colours run down it; a Transparency of 1 hides it.
+    #[test]
+    fn a_gradient_takes_the_place_of_the_paths_colour() {
+        let pixel = |path: serde_json::Value, rect: [f64; 4], x: i64, y: i64| {
+            let stroke = Stroke::of(&serde_json::json!({"rect": rect, "path2d": path})).unwrap();
+            let (x0, y0, width, height, alpha) = render(&stroke, 1.);
+            assert!(x >= x0 && y >= y0 && y < y0 + height as i64);
+            let bytes = stroke.shade_at(&alpha, x0, y0, width, 1.);
+            let at = (y - y0) as usize * width + (x - x0) as usize;
+            let colour: [u8; 4] = bytes[at * 4..at * 4 + 4].try_into().unwrap();
+            assert_eq!(colour[3] == 0, alpha[at] == 0. || path["gradient"]["transparency"].is_array());
+            colour
+        };
+        let rect = [10., 10., 100., 10.];
+        let level = serde_json::json!({"segments":[[10,15,110,15]],"origin":[10,10],"thickness":9,"color":[0,0,0],
+            "gradient":{"color":[[0,1,0,0],[1,0,0,1]]},"gradientRect":rect});
+        let (start, end) = (pixel(level.clone(), rect, 12, 15), pixel(level.clone(), rect, 107, 15));
+        assert!(start[0] > 240 && start[2] < 70 && start[3] == 255, "{start:?}");
+        assert!(end[2] > 240 && end[0] < 70 && end[3] == 255, "{end:?}");
+        // moved with its node (a scroll's prediction)
+        assert_eq!(pixel(level.clone(), [30., 18., 100., 10.], 32, 23)[0], start[0]);
+        // turned by 90 degrees about (60, 15): the start is at the top
+        let mut turned = level.clone();
+        turned["segments"] = serde_json::json!([[60, -35, 60, 65]]);
+        turned["origin"] = serde_json::json!([55, -35]);
+        turned["gradientMatrix"] = serde_json::json!([0, 1, -1, 0, 75, -45]);
+        let (top, bottom) = (pixel(turned.clone(), [55., -35., 10., 100.], 60, -33), pixel(turned, [55., -35., 10., 100.], 60, 62));
+        assert!(top[0] > 240 && top[2] < 70 && bottom[2] > 240 && bottom[0] < 70, "{top:?} {bottom:?}");
+        let mut clear = level;
+        clear["gradient"]["transparency"] = serde_json::json!([[0, 1], [1, 1]]);
+        assert_eq!(pixel(clear, rect, 60, 15), [0; 4]);
+    }
+
+    /// A path's layer is its own wherever its gradient or its place in it differs, and the same one moved by 4 px
+    #[test]
+    fn a_gradient_paths_key_follows_the_gradient() {
+        let fill = |moved: f64, rotation: f64| {
+            let node = serde_json::json!({"rect":[moved,0,50,4],"path2d":{"segments":[[0,2,50,2]],"origin":[0,0],"thickness":3,"color":[0,0,0],
+                "gradient":{"rotation":rotation},"gradientRect":[0,0,50,4]}});
+            Stroke::of(&node).unwrap().gradient.unwrap()
+        };
+        let key = |fill: &Fill, x: i64| super::super::keys::to_string(&fill.key(1., x, 0)).unwrap();
+        assert_eq!(key(&fill(0., 0.), 0), key(&fill(8., 0.), 8));
+        assert_ne!(key(&fill(0., 0.), 0), key(&fill(1., 0.), 1), "the dither's grid");
+        assert_ne!(key(&fill(0., 0.), 0), key(&fill(0., 0.), 4), "another part of the path");
+        assert_ne!(key(&fill(0., 0.), 0), key(&fill(0., 90.), 0));
     }
 
     /// Across a level line the alpha is the texture's ramp: Thickness wide, half covered at its edges.

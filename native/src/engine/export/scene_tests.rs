@@ -238,7 +238,7 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
 }
 
 /// Runs `source` with the test hooks (and `globals`); panics with the script's error.
-fn run(options: Options, source: &str, globals: &[(&str, bool)]) {
+pub(super) fn run(options: Options, source: &str, globals: &[(&str, bool)]) {
     run_with_fonts(options, source, globals, None);
 }
 
@@ -585,7 +585,7 @@ end
     super::viewport::VERIFY_IN_TEST.with(|on| on.set(false));
 }
 
-fn options(width: f64, height: f64, pixel_scale: f64) -> Options {
+pub(super) fn options(width: f64, height: f64, pixel_scale: f64) -> Options {
     let mut options = Options { pixel_scale, ..crate::engine::options() };
     options.profile.device.viewport = Some((width, height));
     options

@@ -276,6 +276,21 @@ mod tests {
     fn uploads_fit_a_texture(packet: &RenderPacket) -> bool {
         packet.textures.iter().all(|t| t.levels.iter().all(|l| l.width <= MAX_TEXTURE_SIDE && l.height <= MAX_TEXTURE_SIDE))
     }
+    /// GuiObject.BackgroundTransparency: "If this property is set to 1, neither the background nor the border will render"
+    /// (the docs' GuiObject)
+    #[test]
+    fn a_clear_background_draws_no_border() {
+        let batches = |transparency: f64| {
+            let packet = prepared([64, 64], json!([{"id":1,"rect":[16,16,32,32],"bg":{"color":[1,1,1],"transparency":transparency},
+                "border":{"size":4,"color":[0,0,0],"mode":"Outline"}}]));
+            packet.passes.iter().map(|pass| pass.batches.len()).sum::<usize>()
+        };
+        assert!(batches(0.) > 0 && batches(0.5) > 0);
+        assert_eq!(batches(1.), batches_of_nothing());
+    }
+    fn batches_of_nothing() -> usize {
+        prepared([64, 64], json!([{"id":1,"rect":[16,16,32,32]}])).passes.iter().map(|pass| pass.batches.len()).sum()
+    }
     /// A Path2D's rect is GetBoundingRect's box of its end points: fixtures/path2d-curves.luau's loop has both
     /// end points at y = 660 and its handles carry the curve up to about 465, so in a 640 px viewport the client
     /// draws its top half (2,216 px at 1x, 8,928 at 2x) where r-interface culled the whole path by that rect.
@@ -2643,9 +2658,13 @@ impl DrawPreparer {
             super::keys::to_string(&(stroke.thickness, stroke.color, [width, height])).unwrap_or_default(),
             if stroke.samples == 4 { ":s4" } else { "" }
         );
+        let key = match &stroke.gradient {
+            Some(fill) => format!("{key}:g{}", super::keys::to_string(&fill.key(scale, x0, y0)).unwrap_or_default()),
+            None => key,
+        };
         let raster = move || {
             let alpha = stroke.coverage(&mesh, x0, y0, width as usize, height as usize);
-            stroke.shade(&alpha)
+            stroke.shade_at(&alpha, x0, y0, width as usize, scale)
         };
         let probation = u64::from(width) * u64::from(height) <= 65536;
         let (.., id) = self.cached_layer_with(key, at.x as i32, at.y as i32, width, height, Box::new(raster), probation);

@@ -652,7 +652,8 @@ pub fn gradient_mesh(
         Some("Mirror") => Tile::Mirror,
         _ => Tile::Clamp,
     };
-    let scale = number(&g["scale"], 1.).max(1e-6);
+    // UIGradient.Scale: "clamped to a minimum of 0.001 to avoid degenerate gradients" (the docs' UIGradient)
+    let scale = number(&g["scale"], 1.).max(0.001);
     let angle = number(&g["rotation"], 0.) * std::f64::consts::PI / 180.;
     let (dx, dy) = (super::trig::cos(angle), super::trig::sin(angle));
     let (w, h) = (raw[2], raw[3]);
@@ -827,6 +828,15 @@ mod tests {
         assert_eq!(repeated.value(-0.25)[0], repeated.value(0.75)[0]);
         // A pixel centred on a seam takes the end's colour
         assert_eq!((repeated.value(0.)[0], repeated.value(1.)[0], repeated.value(2.)[0]), (1., 1., 1.));
+    }
+    /// UIGradient.Scale: "Scale is clamped to a minimum of 0.001 to avoid degenerate gradients" (the docs' UIGradient)
+    #[test]
+    fn a_scale_is_at_least_a_thousandth() {
+        let form = |scale: f64| gradient_mesh(&json!({"scale":scale}), [0., 0., 100., 50.], [255.; 3], 255., [0.; 4]).form;
+        for scale in [0.0001, 0., -2.] {
+            assert_eq!(form(scale), form(0.001), "{scale}");
+        }
+        assert_ne!(form(0.002), form(0.001));
     }
     /// Elliptical: t is the distance from the centre in the ellipse that touches the rect's edges (0 at the
     /// centre, 1 at the edges' middles), turned by Rotation, its axes times Scale, Offset moving the centre
