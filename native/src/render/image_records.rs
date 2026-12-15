@@ -122,6 +122,12 @@ impl GpuImageCache {
         retired
     }
 }
+/// A quad with a side past this is recorded as the part of it that shows (snapped_image_records): longer than any screen, so
+/// an image that scrolls or sits half off the screen keeps its whole record
+const LONG_QUAD: f64 = 4096.;
+/// A rounded quad of more pixels than this keeps a corner mask of the part that shows
+const LARGE_MASK: f64 = 1048576.;
+
 impl DrawPreparer {
     /// The corner mask of a `width` x `height` quad whose top left pixel is at target (ox, oy), its `region`
     /// alone (x, y, width, height in the quad; the shader reads it at the quad pixel less the region's corner)
@@ -241,6 +247,14 @@ impl DrawPreparer {
         self.gpu_image_cache.bytes += bytes;
         Some((id, count))
     }
+    /// An image that cannot be drawn is left out of the frame, said once for each texture, and the rest is drawn: an error
+    /// here ended the whole frame's draw, and the window kept the frame before (owner profile 150646: four frames)
+    pub(crate) fn image_left_out(&mut self, node: &Value, error: &anyhow::Error) {
+        let uri = node["image"]["uri"].as_str().unwrap_or("an image");
+        if self.images_left_out.insert(uri.to_string()) {
+            eprintln!("r-interface: {uri} is left out of the GUI (node {}): {error}", node["id"]);
+        }
+    }
     pub(crate) fn snapped_image_records(
         &mut self,
         ctx: &mut BuildContext,
@@ -254,8 +268,16 @@ impl DrawPreparer {
         if fade <= 0. || p.rect.w <= 0. || p.rect.h <= 0. {
             return Ok(());
         }
+        // (only the part that shows is allocated, whatever the image's size: a game's scale tween takes one to 43426 x 1390
+        // px for a few frames)
         anyhow::ensure!(
-            dims(p.rect.w, p.rect.h).is_some(),
+            [p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.raw.x, p.raw.y, p.raw.w, p.raw.h].iter().all(|v| v.is_finite()),
+            "its place is not a number: {:?}",
+            p.rect
+        );
+        let parts = super::images::image_parts_enabled();
+        anyhow::ensure!(
+            parts || dims(p.rect.w, p.rect.h).is_some(),
             "snapped image dimensions {}x{} exceed image allocation limits (32768 per axis, 64 Mi pixels)",
             p.rect.w,
             p.rect.h
@@ -272,19 +294,6 @@ impl DrawPreparer {
         );
         if quads.is_empty() {
             return Ok(());
-        }
-        // Full-quad taps and masks are allocated even when the draw is clipped.
-        // Preflight every quad before uploading sources or mutating cached records.
-        for q in &quads {
-            let width = snap_device(q.x1, self.scale) - snap_device(q.x0, self.scale);
-            let height = snap_device(q.y1, self.scale) - snap_device(q.y0, self.scale);
-            if width <= 0. || height <= 0. {
-                continue;
-            }
-            anyhow::ensure!(
-                dims(width, height).is_some(),
-                "snapped image quad dimensions {width}x{height} exceed image allocation limits (32768 per axis, 64 Mi pixels)"
-            );
         }
         let Some((texture, levels)) = self.image_source_texture(asset) else {
             return Ok(());
@@ -327,17 +336,36 @@ impl DrawPreparer {
             } else {
                 mip_levels(levels, lod)
             };
-            // A rounded quad wider or taller than a texture can be keeps a mask of the part that shows
-            let region = if rounded && over_texture_limit(Rect::new(x0, y0, width, height)) {
+            // A quad far longer than a screen is recorded as the part of it that shows, with that part's taps; a
+            // rounded one so large, or past what a texture can be, also keeps a mask of that part alone
+            let long = parts && (width > LONG_QUAD || height > LONG_QUAD);
+            let masked_part = rounded && (over_texture_limit(Rect::new(x0, y0, width, height)) || (parts && width * height > LARGE_MASK));
+            let shown = if long || masked_part {
                 let shown = Rect::new(visible[0], visible[1], visible[2] - visible[0], visible[3] - visible[1]);
                 let shown = visible_part(ctx, shown, [tx, ty], clip);
                 if shown.w <= 0. || shown.h <= 0. {
                     continue;
                 }
-                [shown.x - x0, shown.y - y0, shown.w, shown.h].map(|v| v as u32)
+                Some(shown)
             } else {
-                [0, 0, width as u32, height as u32]
+                None
             };
+            let region = match shown {
+                Some(shown) if masked_part => [shown.x - x0, shown.y - y0, shown.w, shown.h].map(|v| v as u32),
+                _ => [0, 0, width as u32, height as u32],
+            };
+            // The first column and row of the quad its record holds, and how many: all, or those that show and one past
+            // them on each side
+            let window = |start: f64, length: f64, full: f64| {
+                let first = (start - 1.).floor().max(0.);
+                [first, (start + length + 1.).ceil().min(full.floor()) - first]
+            };
+            let [[first_x, columns], [first_y, lines]] = match shown {
+                Some(shown) if long => [window(shown.x - x0, shown.w, width), window(shown.y - y0, shown.h, height)],
+                _ => [[0., width], [0., height]],
+            };
+            // (the shader counts columns from the quad's left edge as a whole number, cut towards zero)
+            let edge = |at: f64, first: f64| if first > 0. { at.trunc() + first } else { at };
             // The mask's rounded rect over the snapped quad (ImageQuad::mask_span)
             let span = q.mask_span([width, height]);
             let mask = rounded.then(|| self.image_mask_texture(width as u32, height as u32, span, radii, x0 + tx, y0 + ty, region));
@@ -352,7 +380,7 @@ impl DrawPreparer {
                 clip,
                 6,
             );
-            self.push([x0 + tx, y0 + ty, width, height]);
+            self.push([edge(x0 + tx, first_x), edge(y0 + ty, first_y), columns, lines]);
             self.push([area[0] + tx, area[1] + ty, area[2] + tx, area[3] + ty]);
             self.push([
                 0.,
@@ -362,7 +390,7 @@ impl DrawPreparer {
             ]);
             self.push([0.; 4]);
             self.push([tint[0], tint[1], tint[2], fade]);
-            self.push([if rounded { 1. } else { 0. }, region[0] as f64, region[1] as f64, 0.]);
+            self.push([if rounded { 1. } else { 0. }, region[0] as f64 - first_x, region[1] as f64 - first_y, 0.]);
             self.push([0.; 4]);
             // The draw may be clipped, but sampling still spans the original full quad.
             let mut tap_offsets = [0.; 4];
@@ -375,33 +403,44 @@ impl DrawPreparer {
                 if index >= 2 && fraction == 0 {
                     break;
                 }
-                let (count, from, to, size) = if horizontal {
+                let (count, first, some, from, to, size) = if horizontal {
                     (
-                        width as usize,
+                        width,
+                        first_x,
+                        columns,
                         q.u0,
                         q.u1,
                         (asset.width >> level).max(1) as usize,
                     )
                 } else {
                     (
-                        height as usize,
+                        height,
+                        first_y,
+                        lines,
                         q.v0,
                         q.v1,
                         (asset.height >> level).max(1) as usize,
                     )
                 };
-                let taps = self.image_cache.taps.get(
-                    pixelated,
-                    count,
-                    from,
-                    to,
-                    size,
-                    q.wrap,
-                    0.5,
-                    count as f64,
-                );
                 tap_offsets[index] = (self.packet.texels.len() - start) as f32;
-                self.packet.texels.extend_from_slice(&taps);
+                if some < count {
+                    // (one size of a moving image: not worth keeping)
+                    let taps = super::sampling::taps_window(pixelated, first as usize, some as usize, from, to, size, q.wrap, count);
+                    self.packet.texels.extend_from_slice(&taps);
+                } else {
+                    let count = count as usize;
+                    let taps = self.image_cache.taps.get(
+                        pixelated,
+                        count,
+                        from,
+                        to,
+                        size,
+                        q.wrap,
+                        0.5,
+                        count as f64,
+                    );
+                    self.packet.texels.extend_from_slice(&taps);
+                }
             }
             self.packet.texels[start + 6] = tap_offsets;
             // A Pixelated quad is drawn on its own vertices, corners in the strip's order, with the texture
@@ -688,52 +727,81 @@ pub(crate) enum TurnedSource<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// An image far larger than the screen, sides past every texture, is drawn from what shows of it: few taps, no large mask,
+    /// and the same shader inputs a pixel as the whole image's record gives
     #[test]
-    fn oversized_clipped_images_fail_before_allocating_records_or_textures() {
+    fn an_image_far_larger_than_the_screen_records_what_shows_of_it() {
         let asset = TextureAsset {
-            id: AssetId("oversized-fixture".into()),
-            width: 1,
-            height: 1,
-            rgba: vec![255; 4].into(),
+            id: AssetId("huge-fixture".into()),
+            width: 64,
+            height: 32,
+            rgba: vec![255; 64 * 32 * 4].into(),
             coverage: false,
         };
-        for (rect, raw) in [
-            (Rect::new(0., 0., 1e9, 100.), Rect::new(0., 0., 1e9, 100.)),
-            (
-                Rect::new(0., 0., 8193., 8193.),
-                Rect::new(0., 0., 8193., 8193.),
-            ),
-            (Rect::new(0., 0., 64., 64.), Rect::new(0., 0., 1e9, 100.)),
-        ] {
-            for radii in [[0.; 4], [4.; 4]] {
-                let mut draw = DrawPreparer::new();
-                draw.packet.texels = byte_float_texels();
-                let mut ctx = BuildContext::new(FRAME_TARGET, 64, 64, [0.; 2]);
-                let node = serde_json::json!({
-                    "image": {"scaleType": "Stretch", "color": [1,1,1]},
-                    "clip": [0,0,64,64]
-                });
-                let error = draw
-                    .snapped_image_records(
-                        &mut ctx,
-                        &node,
-                        &asset,
-                        PhysicalRect {
-                            rect,
-                            raw,
-                            snapped: true,
-                        },
-                        radii,
-                    )
-                    .unwrap_err();
-                assert!(error.to_string().contains("image allocation limits"));
-                assert_eq!(draw.packet.texels.len(), 64);
-                assert!(draw.packet.textures.is_empty());
-                assert!(ctx.batches.is_empty());
-                assert_eq!(draw.gpu_image_cache.bytes(), 0);
-                assert_eq!(draw.image_cache.bytes(), 0);
+        for pixelated in [false, true] {
+            for radii in [[0.; 4], [40., 0., 12., 300.]] {
+                for (x, y, w, h) in [(-21300., -650., 43426., 1390.), (-3., 10., 5000., 400.), (-9000., -9000., 18000., 18000.), (-30., -20000., 60., 40000.)] {
+                    let rect = Rect::new(x, y, w, h);
+                    let mut draw = DrawPreparer::new();
+                    draw.cull_records = false;
+                    draw.packet.texels = byte_float_texels();
+                    let mut ctx = BuildContext::new(FRAME_TARGET, 300, 200, [0.; 2]);
+                    let node = serde_json::json!({
+                        "image": {"scaleType": "Stretch", "color": [1, 1, 1], "resample": if pixelated { "Pixelated" } else { "Default" }},
+                        "clip": [20, 10, 260, 170]
+                    });
+                    let before = draw.packet.texels.len();
+                    draw.snapped_image_records(&mut ctx, &node, &asset, PhysicalRect { rect, raw: rect, snapped: true }, radii).unwrap();
+                    let texels = &draw.packet.texels[before..];
+                    assert!(!ctx.batches.is_empty(), "drawn");
+                    assert!(texels.len() < 1400, "{} texels for {w}x{h}", texels.len());
+                    assert!(draw.gpu_image_cache.masks.keys().all(|key| key.region[2] <= 300 && key.region[3] <= 200), "its mask is what shows");
+                    // Every pixel the clip leaves reads the taps and the mask place the whole quad's record would
+                    let lod = (64. / w).max(32. / h).log2();
+                    let levels = asset_levels(&asset).len();
+                    let (l0, fraction) = if pixelated { (pixelated_level(levels, lod), 0) } else { mip_levels(levels, lod) };
+                    let (quad, taps, corner) = (texels[3], texels[6], texels[8]);
+                    for (axis, from, size, count, at) in [(0, 20., 64usize, w, x), (1, 10., 32, h, y)] {
+                        for (pair, level) in [(0, l0), (2, l0 + 1)] {
+                            if pair == 2 && fraction == 0 {
+                                break;
+                            }
+                            let whole = super::super::sampling::taps(pixelated, count as usize, 0., 1., (size >> level).max(1), false, 0.5, count);
+                            let to: f64 = if axis == 0 { 280. } else { 180. };
+                            for pixel in from as i64..(to as i64).min((at + count) as i64) {
+                                let own = pixel - at.trunc() as i64;
+                                let here = pixel - quad[axis].trunc() as i64;
+                                if own < 0 || own >= count as i64 {
+                                    continue;
+                                }
+                                let tap = texels[(taps[pair + axis] as i64 + here) as usize];
+                                assert_eq!(tap, whole[own as usize], "{w}x{h} axis {axis} level {level} pixel {pixel}");
+                                if radii != [0.; 4] {
+                                    let region = draw.gpu_image_cache.masks.keys().next().unwrap().region;
+                                    assert_eq!(here - corner[1 + axis] as i64, own - region[axis] as i64, "the mask's place");
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /// An image whose place is not a number is left out, said once, and allocates nothing
+    #[test]
+    fn an_image_without_a_place_is_left_out() {
+        let asset = TextureAsset { id: AssetId("nowhere".into()), width: 1, height: 1, rgba: vec![255; 4].into(), coverage: false };
+        let mut draw = DrawPreparer::new();
+        draw.packet.texels = byte_float_texels();
+        let mut ctx = BuildContext::new(FRAME_TARGET, 64, 64, [0.; 2]);
+        let node = serde_json::json!({"id": 7, "image": {"uri": "rbxassetid://1", "scaleType": "Stretch", "color": [1, 1, 1]}});
+        for rect in [Rect::new(0., 0., f64::INFINITY, 10.), Rect::new(f64::NAN, 0., 10., 10.)] {
+            let error = draw.snapped_image_records(&mut ctx, &node, &asset, PhysicalRect { rect, raw: rect, snapped: true }, [0.; 4]).unwrap_err();
+            draw.image_left_out(&node, &error);
+        }
+        assert_eq!(draw.images_left_out.len(), 1);
+        assert!(draw.packet.textures.is_empty() && ctx.batches.is_empty() && draw.packet.texels.len() == 64);
     }
 
     fn snapped_fixture(c: &Value, source: &Value) -> (DrawPreparer, BuildContext) {
@@ -1114,12 +1182,15 @@ mod tests {
                 .filter(|t| t.format == TextureFormat::R32Float)
                 .map(|t| (t.levels[0].width, t.levels[0].height))
                 .collect();
-            // The record's corner texel: (mask slot, the mask's x and y in the quad, 0)
+            // The record's quad (its left and top, as recorded) and corner texel (mask slot, the mask's x and y in that
+            // quad, 0): where on the screen the mask's first pixel is
             let start = draw.packet.texels.iter().position(|t| *t == [6., 0., 0., 0.]).expect("an IMAGE record") - 2;
-            (masks, draw.packet.texels[start + 8])
+            let (quad, corner) = (draw.packet.texels[start + 3], draw.packet.texels[start + 8]);
+            (masks, corner[0], [quad[0] + corner[1], quad[1] + corner[2]])
         };
-        assert_eq!(record(9255), (vec![(400, 5)], [1., 200., 0., 0.]));
-        assert_eq!(record(8000), (vec![(8000, 5)], [1., 0., 0., 0.]));
+        assert_eq!(record(9255), (vec![(400, 5)], 1., [0., 100.]));
+        assert_eq!(record(8000), (vec![(8000, 5)], 1., [-200., 100.]));
+        assert_eq!(record(900), (vec![(900, 5)], 1., [-200., 100.]));
     }
     /// quad_corner_mask_region's pixels are the whole mask's there, at either parity
     #[test]

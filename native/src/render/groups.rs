@@ -540,7 +540,9 @@ impl DrawPreparer {
                     && radius(&child["corner"], 1.0).iter().all(|r| *r <= 0.0);
                 let asset = child["image"]["uri"].as_str().and_then(|uri| assets.image(uri)).filter(|_| own_quad);
                 if let Some(asset) = asset {
-                    self.snapped_image_records(texture, child, asset, physical_rect(child, self.scale), [0.0; 4])?;
+                    if let Err(error) = self.snapped_image_records(texture, child, asset, physical_rect(child, self.scale), [0.0; 4]) {
+                        self.image_left_out(child, &error);
+                    }
                 } else {
                     self.group_image(texture, child, assets, in_group, space)?;
                 }

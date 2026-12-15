@@ -846,6 +846,8 @@ pub struct DrawPreparer {
     pub(crate) group_cache: super::groups::GroupCache,
     pub(crate) image_cache: super::images::ImageCache,
     pub(crate) gpu_image_cache: super::image_records::GpuImageCache,
+    /// The textures of images left out of a frame, each said once (image_left_out)
+    pub(crate) images_left_out: std::collections::HashSet<String>,
     /// Layers whose pixels are rasterized at the end of prepare, all in parallel (texture ids are
     /// assigned when they are queued, so records reference them like any upload)
     pending: Vec<PendingRaster>,
@@ -1039,6 +1041,7 @@ impl DrawPreparer {
             group_cache: Default::default(),
             image_cache: Default::default(),
             gpu_image_cache: Default::default(),
+            images_left_out: Default::default(),
             pending: Vec::new(),
             pending_keys: FxHashMap::default(),
             pending_text: FxHashMap::default(),
@@ -2454,8 +2457,14 @@ impl DrawPreparer {
                 if !physical.snapped {
                     self.rotated_image_record(ctx, node, asset, physical, radii);
                 } else if !node["gradient"].is_object() {
-                    self.snapped_image_records(ctx, node, asset, physical, radii)?;
+                    if let Err(error) = self.snapped_image_records(ctx, node, asset, physical, radii) {
+                        self.image_left_out(node, &error);
+                    }
                 } else {
+                    let m = node_transform(node, ctx.origin, self.scale);
+                    // (a gradient image far larger than the screen is shaded where it shows)
+                    let shown = (super::images::image_parts_enabled() && (over_texture_limit(r) || r.w * r.h > super::images::LARGE_IMAGE))
+                        .then(|| visible_part(ctx, r, [m[4], m[5]], clip_rect(node, ctx.origin, self.scale)));
                     let ir = super::images::ImageRect {
                         x: r.x,
                         y: r.y,
@@ -2469,15 +2478,16 @@ impl DrawPreparer {
                         ],
                         snapped: physical.snapped,
                     };
-                    if let Some(planned) = super::images::plan_image(
+                    if let Some(planned) = super::images::plan_image_part(
                         node,
                         asset,
                         ir,
                         radii,
-                        node_transform(node, ctx.origin, self.scale),
+                        m,
                         self.scale,
                         &mut self.image_cache,
                         super::images::image_pool_enabled(),
+                        shown,
                     ) {
                         let (layer_x, layer_y, layer_w, layer_h, id) = self.planned_image_layer(planned);
                         let (tx, ty) = if physical.snapped {

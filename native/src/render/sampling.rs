@@ -261,14 +261,30 @@ pub fn taps(
         return out;
     }
     for (i, tap) in out.iter_mut().enumerate() {
-        let s = (t0 + (i as f64 + off) / span * (t1 - t0)) * size as f64;
-        if pixelated {
-            tap[0] = fix_index(s.ceil() - 1.0, size, wrap) as f32;
-        } else {
-            *tap = bilinear_tap_at(s, size, wrap);
-        }
+        *tap = tap_at(pixelated, i, t0, t1, size, wrap, off, span);
     }
     out
+}
+
+/// taps()'s entry `i`: each depends on its own place alone
+#[allow(clippy::too_many_arguments)]
+fn tap_at(pixelated: bool, i: usize, t0: f64, t1: f64, size: usize, wrap: bool, off: f64, span: f64) -> [f32; 4] {
+    let s = (t0 + (i as f64 + off) / span * (t1 - t0)) * size as f64;
+    if pixelated {
+        [fix_index(s.ceil() - 1.0, size, wrap) as f32, 0.0, 0.0, 0.0]
+    } else {
+        bilinear_tap_at(s, size, wrap)
+    }
+}
+
+/// The entries `first..first + count` of the taps of a quad `span` pixels long (taps() of the whole quad, off 0.5),
+/// without the others: what an image far longer than the screen needs of them
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn taps_window(pixelated: bool, first: usize, count: usize, t0: f64, t1: f64, size: usize, wrap: bool, span: f64) -> Vec<[f32; 4]> {
+    if size == 0 || span == 0.0 {
+        return vec![[0.0; 4]; count];
+    }
+    (first..first + count).map(|i| tap_at(pixelated, i, t0, t1, size, wrap, 0.5, span)).collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
