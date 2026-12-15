@@ -416,25 +416,9 @@ pub fn glyph_advance(nominal: f64, adjustment: f64, x_scale: f64, hb_scale: f64,
 /// 8-40 ("11111" in Montserrat Bold at 18 px is 31, where rounding each 6.11 px advance gives 30),
 /// "1<font>1</font>111" = "11111", and wrapped text after a newline (wrap-1.5x.json 538/540; restarting
 /// the pen per paragraph gives 531, per line 489). Earlier Studio versions rounded each advance.
-///
-/// Without `subpixel` (whole-pixel text, docs/text.md "Text modes") each advance is
-/// rounded half up on its own again, and a glyph's pen is the sum of the whole-pixel advances before it:
-/// there is no exact pen. Measured (Studio 0.747, 1.5x): 1,280 glyphs of fixtures/text-probe-subpixel.luau
-/// ("n" x 20 at 7.76 px advances 8 px every time), and TextBounds of tools/studio/measure-text.luau
-/// ("iiiii" in SourceSansPro at 8 is 15 px, five advances of 3, where the pen gives 13).
-pub fn round_pen(paragraphs: &mut [Vec<Glyph>], subpixel: bool) {
+pub fn round_pen(paragraphs: &mut [Vec<Glyph>]) {
     let mut pen = 0.0;
     let mut rounded = 0.0;
-    if !subpixel {
-        for glyph in paragraphs.iter_mut().flatten() {
-            glyph.pen = pen;
-            // (a tab is four whole-pixel spaces: FredokaOne at 24 x 1.5 is 4 x 8 px, not round(4 x 7.8); shape_paragraph)
-            glyph.advance = if glyph.code == 9 { 4.0 * idiv(glyph.advance / 4.0 * 64.0 + 32.0, 64.0) } else { idiv(glyph.advance * 64.0 + 32.0, 64.0) };
-            pen += glyph.advance;
-            glyph.end = pen;
-        }
-        return;
-    }
     for glyph in paragraphs.iter_mut().flatten() {
         glyph.pen = pen / 64.0;
         pen += glyph.advance * 64.0;
@@ -1543,7 +1527,7 @@ impl TextEngine {
             result.push(shaped);
             result
         };
-        round_pen(&mut result, self.subpixel);
+        round_pen(&mut result);
         self.scratch_codepoints = points;
 
         let value = Arc::new(result);
@@ -1566,8 +1550,7 @@ impl TextEngine {
 
     /// `TextLayout.Ellipsis`: the truncation glyphs ("…", else "...") and their width. They start a pen of
     /// their own after the kept text's whole-pixel width: Studio 0.746 reports round(kept pen) +
-    /// round(ellipsis advance) (159/159 samples across three faces and TextSize 8-60; earlier versions
-    /// used FreeType's hinted advance).
+    /// round(ellipsis advance) (159/159 samples across three faces and TextSize 8-60).
     pub fn ellipsis(&mut self, face: FaceId, size: f64) -> Arc<(Vec<Glyph>, f64)> {
         let key = (face, size.to_bits());
         if let Some(found) = self.ellipsis_cache.get(&key) {
@@ -1578,25 +1561,7 @@ impl TextEngine {
         let points = super::utf8::codepoints(text);
         let mut glyphs = Vec::new();
         shape_paragraph(&mut self.fonts, &points, face, size, None, &mut glyphs);
-        if self.subpixel {
-            round_pen(std::slice::from_mut(&mut glyphs), true);
-        } else {
-            // Whole-pixel text: the ellipsis advances by FreeType's hinted advance, not its rounded one
-            // (SourceSansPro at 30 px: 24 px where the advance rounds to 23; "a…" needs 36 px + 1)
-            let (x_scale, _) = scales(&font, size);
-            let mut pen = 0.0;
-            for glyph in glyphs.iter_mut() {
-                // (text a UIScale floors to 0 px, `scaled_text_size`, has no hinted size: its approximation, quietly)
-                let hinted = if size > 0.0 { self.fonts.hinted_advance(glyph.face, size, glyph.glyph) } else { None };
-                glyph.advance = match hinted {
-                    Some(hinted) => hinted,
-                    None => (idiv((font.advance(glyph.glyph) as f64).abs() * x_scale + 32768.0, 65536.0) / 64.0).ceil(),
-                };
-                glyph.pen = pen;
-                pen += glyph.advance;
-                glyph.end = pen;
-            }
-        }
+        round_pen(std::slice::from_mut(&mut glyphs));
         let width: f64 = glyphs.iter().map(|glyph| glyph.advance).sum();
         // The ellipsis is a pen of its own: its exact pens sit below zero, under every pen of the text it
         // follows, so the export starts a new stretch at it (export.rs text_lines)
@@ -2228,19 +2193,6 @@ mod truncation_tests {
         assert_eq!(shown(&truncate_rich_drawn(&line, 80.0, Truncate::SplitWord, 1.0, &mut at)), "abcde\u{2026}");
         assert_eq!(shown(&truncate_rich_drawn(&line, 88.0, Truncate::SplitWord, 1.0, &mut at)), "abcde\u{2026}");
         assert_eq!(shown(&truncate_rich_drawn(&line, 92.0, Truncate::SplitWord, 1.0, &mut at)), "abcdef\u{2026}");
-    }
-
-    /// Whole-pixel text rounds a tab as four rounded spaces (a 0.747 client, fixtures/text-probe-tabs.luau: FredokaOne at
-    /// 24 x 1.5 has a 7.8 px space and a 32 px tab, not round(31.2)); quarter-pixel text keeps the exact pen
-    #[test]
-    fn a_whole_pixel_tab_is_four_rounded_spaces() {
-        let glyph = |code: u32, advance: f64| Glyph { glyph: 1, face: 0, x: 0.0, x_offset: 0.0, advance, cluster: 0, code, size: 0.0, run: 0, pen: 0.0, end: 0.0, offset: 0.0 };
-        let mut line = vec![glyph(9, 4.0 * 7.8), glyph(97, 4.0 * 7.8)];
-        round_pen(std::slice::from_mut(&mut line), false);
-        assert_eq!([line[0].advance, line[1].advance], [32.0, 31.0]);
-        let mut line = vec![glyph(9, 4.0 * 7.8)];
-        round_pen(std::slice::from_mut(&mut line), true);
-        assert_eq!(line[0].end, 31.2);
     }
 
     /// A TextBox's wrap (a 0.747 client, fixtures/text-probe-boxwrap.luau, here with 10 px glyphs): whitespace stays on

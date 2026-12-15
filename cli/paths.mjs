@@ -1,7 +1,7 @@
 // Where r-interface keeps what it writes, so a checkout can be used without writing into it.
 //
 //   state dir   R_INTERFACE_STATE_DIR (alias: R_INTERFACE_CACHE_DIR), or `--state-dir <dir>` on any cli/ or tools/ entry
-//               script; default <renderer>/.cache. Asset and font caches, hinted metrics, the native
+//               script; default <renderer>/.cache. Asset and font caches, the native
 //               app build (native-app/), Studio snapshots, serve.log. (The Studio lock is machine-wide:
 //               cli/lock.mjs.)
 //   out dir     R_INTERFACE_OUT_DIR, default <renderer>/out: where commands write when no --out is given.
@@ -60,7 +60,7 @@ export const DEFAULT_OUT_DIR = path.join(ROOT, "out");
 		else continue;
 		process.argv.splice(i--, 1);
 	}
-	// `--text-subpixel on|off` / `--text-subpixel=on`: the text mode (R_INTERFACE_TEXT_SUBPIXEL, docs/text.md), the same way
+	// `--text-subpixel` chose a text mode that is gone
 	for (let i = 2; i < process.argv.length; i++) {
 		const arg = process.argv[i];
 		if (arg === "--") break;
@@ -72,18 +72,10 @@ export const DEFAULT_OUT_DIR = path.join(ROOT, "out");
 			value = arg.slice("--text-subpixel=".length);
 			process.argv.splice(i, 1);
 		} else continue;
-		if (!["on", "off"].includes(value)) {
-			console.error(`--text-subpixel takes on or off, not ${JSON.stringify(value)} (docs/text.md, Text modes)`);
-			process.exit(2);
-		}
-		process.env.R_INTERFACE_TEXT_SUBPIXEL = value;
-		break;
+		console.error(`--text-subpixel ${value} was removed: text is always drawn at quarter pixels`);
+		process.exit(2);
 	}
 })();
-
-// The text mode (docs/text.md, Text modes): whole-pixel advances when R_INTERFACE_TEXT_SUBPIXEL / --text-subpixel is off,
-// quarter-pixel pens otherwise (the engine reads the same variable: native/src/engine/text/mod.rs subpixel_value)
-export const textSubpixel = (env = process.env) => !["off", "disabled", "false", "0"].includes(String(env.R_INTERFACE_TEXT_SUBPIXEL ?? "").trim().toLowerCase());
 
 // R_INTERFACE_ISOLATED=1 (--isolated): no render service, and the state dir's engine build as it is
 export const isolated = (env = process.env) => env.R_INTERFACE_ISOLATED === "1" || env.R_INTERFACE_ISOLATED === "true";

@@ -199,7 +199,7 @@ test('the CLI writes the data and the results apart', () => {
 		const run = spawnSync(process.execPath, [collect, '--records', records, '--out', join(root, 'parity.json'), '--repo', 'o/r', '--commit', 'c'], { encoding: 'utf8' });
 		// (the fixture's records lack the Rust tests' groups: the CLI refuses rather than writing a partial page)
 		assert.notEqual(run.status, 0);
-		assert.match(run.stderr, /no .*layout-autosize-constraint\.json: run the Rust tests/);
+		assert.match(run.stderr, /no .*navigation-buttons\.json: run the Rust tests/);
 		assert.ok(!existsSync(join(root, 'parity.json')));
 	} finally {
 		rmSync(root, { recursive: true, force: true });

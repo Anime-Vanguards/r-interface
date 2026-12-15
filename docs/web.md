@@ -14,9 +14,9 @@ node tools/web/frame-identity.mjs --story path/to/Button.story.luau --replay cli
 ## Requirements and bundling
 
 - **Toolchain:** Emscripten SDK (`EMSDK` env var or a sibling `emsdk` checkout; tested with 6.0.10) and `rustup target add wasm32-unknown-emscripten`. Uses the `web` Cargo profile (fat LTO, `opt-level = 3`).
-- **Self-contained bundles (`tools/web/bundle.mjs`):** Executes each story natively (plus optional `--explore` timelines) to discover required modules, fonts, hinted metrics, and images, then packs them alongside the project tree and `data/` into gzipped WebAssembly custom sections with `r-interface-host.js` (`native/web/host.js`) and `index.html`.
+- **Self-contained bundles (`tools/web/bundle.mjs`):** Executes each story natively (plus optional `--explore` timelines) to discover required modules, cloud fonts, and images, then packs them alongside the project tree and `data/` into gzipped WebAssembly custom sections with `r-interface-host.js` (`native/web/host.js`) and `index.html`.
 - **Frame-identity verification (`tools/web/frame-identity.mjs`):** Replays timed input natively and in headless Chrome/Edge and asserts that every frame's hash matches.
 
 > [!CAUTION]
-> Web bundles embed fonts copied from your Roblox Studio installation. Keep bundles strictly local: never commit, publish, or redistribute them. `bundle.mjs` refuses to write output inside this repository.
+> A bundle copies nothing from a Roblox Studio installation, so the page draws no text in Studio's built-in fonts and no `rbxasset://` images. It does hold your stories' assets: share it only if you may share those. `bundle.mjs` refuses to write output inside this repository.
 

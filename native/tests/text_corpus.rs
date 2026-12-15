@@ -15,7 +15,7 @@
 //! pens and size helpers are still the reference's.
 //!
 //! The expected output depends on the font files, so the corpus is replayed with the frozen font set
-//! beside it (`out/golden/fonts`, written by `node tools/engine/golden.mjs --freeze-fonts`; override
+//! beside it (`out/golden/fonts`, a set frozen earlier; override
 //! with R_INTERFACE_TEXT_CORPUS_FONTS): Studio updates renumber BuilderIcons' glyphs about monthly and a
 //! cleared asset cache drops cloud faces (substituted ones then measure differently). Without that set
 //! it uses the installed Studio's and the asset cache's fonts and names the recorded ones missing.
@@ -39,7 +39,6 @@ pub fn state_dir(repo: &std::path::Path) -> std::path::PathBuf {
 pub fn shared_state_path(repo: &std::path::Path, relative: &str) -> std::path::PathBuf {
     r_interface::shared_state_path(repo, relative)
 }
-// ... and generates hinted metrics with the crate's FreeType
 pub use r_interface::glyphs;
 // ... and counts its caches with the crate's counters (a profile's `caches`)
 pub use r_interface::cache_counts;
@@ -438,30 +437,6 @@ fn run_case(engine: &mut TextEngine, faces: &mut Faces, case: &Map<String, Value
     }
 }
 
-/// runtime/tests/hinted.luau's check: SourceSans Pro Regular's "…" has a hinted advance of 24 px at
-/// 30 px (the hinted-metric cache, generated in process when missing). The truncation ellipsis no longer
-/// uses it: Studio 0.746 measures it 23 px (data/studio/ellipsis.json SSP_20), its rounded 26.6 advance.
-#[test]
-fn hinted_ellipsis_advance() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let root = std::fs::canonicalize(&root).unwrap().to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/");
-    let mut engine = TextEngine::new(FontPaths::for_repo(&root));
-    let Some(content) = engine.fonts.font_content_root().map(str::to_string) else {
-        eprintln!("skipping: no Studio content root");
-        return;
-    };
-    let face = engine.fonts.get_face("rbxasset://fonts/families/SourceSansPro.json", 400.0, "normal").unwrap();
-    assert_eq!(&*engine.face(face).path, format!("{content}/fonts/SourceSansPro-Regular.ttf"));
-    let glyph = engine.face(face).font.cmap.get(&0x2026).unwrap();
-    assert_eq!(engine.fonts.hinted_advance(face, 30.0, glyph), Some(24.0));
-    assert_eq!(engine.fonts.hinted_advance(face, 30.5, glyph), None);
-    engine.set_subpixel(true);
-    assert_eq!(engine.ellipsis(face, 30.0).1, 23.0);
-    // whole-pixel text uses it again: data/studio/whole/ellipsis.json
-    engine.set_subpixel(false);
-    assert_eq!(engine.ellipsis(face, 30.0).1, 24.0);
-}
-
 /// A face recorded under one Studio version folder and asset cache is the same face read from another
 /// install or from a frozen font set.
 #[test]
@@ -485,19 +460,16 @@ fn corpus_digest(bytes: &[u8]) -> String {
     sha2::Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The frozen corpus of a text mode: `text-corpus.json` holds the output with quarter-pixel pens
-/// (R_INTERFACE_TEXT_CORPUS overrides it), `text-corpus.whole.json` the same cases with whole-pixel advances
-/// (R_INTERFACE_TEXT_CORPUS_WHOLE).
-fn corpus_path(subpixel: bool) -> PathBuf {
-    let (variable, file) = if subpixel { ("R_INTERFACE_TEXT_CORPUS", "text-corpus.json") } else { ("R_INTERFACE_TEXT_CORPUS_WHOLE", "text-corpus.whole.json") };
-    if let Ok(path) = std::env::var(variable) {
+/// The frozen corpus (R_INTERFACE_TEXT_CORPUS overrides it)
+fn corpus_path() -> PathBuf {
+    if let Ok(path) = std::env::var("R_INTERFACE_TEXT_CORPUS") {
         return PathBuf::from(path);
     }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../out/golden").join(file)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../out/golden/text-corpus.json")
 }
 
 /// The frozen font set: R_INTERFACE_TEXT_CORPUS_FONTS (empty: none), else `fonts/` beside the corpus when it
-/// has a manifest (tools/engine/golden.mjs --freeze-fonts).
+/// has a manifest.
 fn frozen_fonts(corpus: &std::path::Path) -> Option<String> {
     let dir = match std::env::var("R_INTERFACE_TEXT_CORPUS_FONTS") {
         Ok(dir) if dir.is_empty() => return None,
@@ -535,18 +507,11 @@ fn missing_font_files(corpus: &Value, places: &Places, engine: &TextEngine) -> V
 
 #[test]
 fn text_engine_matches_frozen_corpus() {
-    replay_corpus(true, include_str!("text-corpus.sha256").trim());
+    replay_corpus(include_str!("text-corpus.sha256").trim());
 }
 
-/// The same cases in the whole-pixel text mode (what production
-/// Roblox drew from 2026-11-12 to 2026-12-02): their own frozen output, so neither mode moves unnoticed.
-#[test]
-fn text_engine_matches_frozen_whole_pixel_corpus() {
-    replay_corpus(false, include_str!("text-corpus.whole.sha256").trim());
-}
-
-fn replay_corpus(subpixel: bool, recorded: &str) {
-    let path = corpus_path(subpixel);
+fn replay_corpus(recorded: &str) {
+    let path = corpus_path();
     let Ok(bytes) = std::fs::read(&path) else {
         eprintln!("skipping: no text corpus at {} (the frozen corpus of out/golden; notes/rust-engine.md, Text API)", path.display());
         return;
@@ -572,7 +537,6 @@ fn replay_corpus(subpixel: bool, recorded: &str) {
         fonts: fonts.clone(),
     };
     let mut engine = TextEngine::new(font_paths.clone());
-    engine.set_subpixel(subpixel);
     let places = Places::new(paths["cache"].as_str().unwrap(), engine.fonts.assets_dir(), fonts.as_deref());
     let mut faces = Faces { index: HashMap::new(), extra: Vec::new(), places };
     for (index, face) in corpus["faces"].as_array().unwrap().iter().enumerate() {
@@ -593,7 +557,7 @@ fn replay_corpus(subpixel: bool, recorded: &str) {
     let missing = missing_font_files(&corpus, &faces.places, &engine);
     match &fonts {
         Some(fonts) => println!("fonts: the frozen set {fonts}"),
-        None => println!("fonts: the installed Studio's and the asset cache's (no frozen set: node tools/engine/golden.mjs --freeze-fonts)"),
+        None => println!("fonts: the installed Studio's and the asset cache's (no frozen set)"),
     }
     for file in &missing {
         println!("  recorded font file missing: {file}");
@@ -719,7 +683,6 @@ fn replay_corpus(subpixel: bool, recorded: &str) {
         }
     };
     let mut fresh = TextEngine::new(font_paths);
-    fresh.set_subpixel(subpixel);
     let cold = std::time::Instant::now();
     run_all(&mut fresh, inputs.len());
     let cold = cold.elapsed();
@@ -754,7 +717,7 @@ fn replay_corpus(subpixel: bool, recorded: &str) {
         count => format!(
             "; {count} font files the corpus was recorded with are missing ({}): {}",
             missing.iter().take(6).map(String::as_str).collect::<Vec<_>>().join(", "),
-            if fonts.is_some() { "the frozen font set is incomplete" } else { "restore them (a render that uses a cloud font fetches it) or freeze a font set that has them" }
+            if fonts.is_some() { "the frozen font set is incomplete" } else { "restore them (a render that uses a cloud font fetches it)" }
         ),
     };
     assert_eq!(identical, total, "{} of {total} cases differ from the frozen corpus{cause}", total - identical);

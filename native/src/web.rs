@@ -5,7 +5,7 @@
 //! Emscripten's WebGL2 canvas, and a blit copies the frame target to the canvas surface texel for texel.
 //!
 //! The file system is Emscripten's in-memory one: tools/web/bundle.mjs packs the story, every file the
-//! engine reads (project tree, data/, fonts, hinted metrics, snapshots) and the images it can show, at
+//! engine reads (project tree, data/, fonts, snapshots) and the images it can show, at
 //! virtual paths; the page writes them before [`init`]. JavaScript calls [`frame`] once per display
 //! frame with that frame's input (the session protocol's event objects, logical viewport coordinates).
 //! A second [`init`] replaces the story; the GPU device, canvas surface, draw caches and decoded assets

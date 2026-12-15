@@ -30,7 +30,7 @@ use std::{cell::RefCell, collections::BTreeMap, ffi::OsString, sync::Arc};
 use serde_json::{Value as Json, json};
 
 /// Read through [`var`] by this crate, on the job's thread, when the job's engine is made or runs.
-pub const JOB_SCOPED: &[&str] = &["R_INTERFACE_FONT_ROOT", "R_INTERFACE_LAYOUT_STATS", "R_INTERFACE_ORDER", "R_INTERFACE_ROBLOX_CONTENT", "R_INTERFACE_TEXT_SUBPIXEL", "R_INTERFACE_VIEWPORT_QUALITY"];
+pub const JOB_SCOPED: &[&str] = &["R_INTERFACE_FONT_ROOT", "R_INTERFACE_LAYOUT_STATS", "R_INTERFACE_ORDER", "R_INTERFACE_ROBLOX_CONTENT", "R_INTERFACE_VIEWPORT_QUALITY"];
 
 /// Read by the pinned engine from the process environment, and applied by this crate for a threaded job
 /// whose process has no such variable: the recorded Studio clock after the engine is made
@@ -165,15 +165,6 @@ pub fn enter(env: Arc<JobEnv>) -> Scope {
     Scope(CURRENT.with(|current| current.borrow_mut().replace(env)))
 }
 
-/// Whole-pixel text (`R_INTERFACE_TEXT_SUBPIXEL=off`) for this thread's engines until dropped, the process's other
-/// variables as they are: for tests against client data measured with whole-pixel text (2026-11-12 to 2026-12-02,
-/// docs/text.md "Text modes").
-#[cfg(test)]
-pub fn whole_pixel_text() -> Scope {
-    let off = BTreeMap::from([("R_INTERFACE_TEXT_SUBPIXEL".to_string(), "off".to_string())]);
-    enter(Arc::new(JobEnv::for_service_request(&off, &[])))
-}
-
 /// This thread's job environment, if a threaded batch job runs on it.
 pub fn current() -> Option<Arc<JobEnv>> {
     CURRENT.with(|current| current.borrow().clone())
@@ -270,7 +261,7 @@ mod tests {
 
     #[test]
     fn job_scoped_variables_never_need_the_process() {
-        let job = job(&[("R_INTERFACE_FONT_ROOT", "fonts"), ("R_INTERFACE_TEXT_SUBPIXEL", "on"), ("R_INTERFACE_ORDER", "order.json")]);
+        let job = job(&[("R_INTERFACE_FONT_ROOT", "fonts"), ("R_INTERFACE_ORDER", "order.json")]);
         assert!(unmet(&job, &[]).is_empty());
         // (nor does a value the process has and the job lacks or names otherwise)
         assert!(unmet(&job, &[("R_INTERFACE_FONT_ROOT", "other"), ("R_INTERFACE_ROBLOX_CONTENT", "content")]).is_empty());

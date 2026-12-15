@@ -26,19 +26,6 @@ const CLIENT = /Roblox (\d+\.\d+)\.\S+ client/;
 // Each category's groups: [record id, name, the client capture it compares with]
 export const CATEGORIES = [
 	{
-		id: 'layout',
-		name: 'Layout',
-		match: 'An object matches when its position and size equal the client\'s.',
-		groups: [
-			['layout-autosize-constraint', 'AutomaticSize with padding and size constraints', 'data/studio/whole/autosize-constraint.json'],
-			['layout-autosize-measure', 'AutomaticSize measuring', 'data/studio/whole/autosize-measure.json'],
-			['layout-autosize-aspect', 'AutomaticSize with aspect ratios', 'data/studio/whole/autosize-aspect.json'],
-			['layout-float32', 'Lists, grids and canvases', 'data/studio/whole/layout-f32.json'],
-			['layout-canvas-1x', 'Canvas children at device scale 1', 'data/studio/whole/layout-f32-1x.json'],
-			['layout-canvas-2x', 'Canvas children at device scale 2', 'data/studio/whole/layout-f32-2x.json'],
-		],
-	},
-	{
 		id: 'navigation',
 		name: 'Gamepad navigation',
 		match: 'A press matches when it selects what the client selected.',

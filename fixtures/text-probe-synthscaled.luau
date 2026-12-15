@@ -1,4 +1,4 @@
--- Synthetic italic on scaled glyph quads (whole-pixel text mode, notes/text.md "Whole-pixel text"): faces without
+-- Synthetic italic on scaled glyph quads (saved scenes): faces without
 -- an italic file, at text sizes that are not whole pixels at 1.5x (15 -> 22.5 px drawn as the 22 px glyph on a
 -- quad 22.5 / 22 as large), as FontFace Italic, as rich <i>, with descenders, with a UIStroke and with the legacy
 -- TextStroke. Glyphs that end above the baseline (quotes, "^", "*") lean the other way. The last two sizes are

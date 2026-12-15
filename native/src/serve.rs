@@ -172,14 +172,13 @@ impl Standby {
 
 /// Environment variables the engine reads: a render with other values than the service's own runs
 /// elsewhere, unless only [`REQUEST_SCOPED_ENV`] differ (cli/client.mjs sends them)
-pub const ENGINE_ENV: [&str; 22] = [
+pub const ENGINE_ENV: [&str; 20] = [
     "R_INTERFACE_CAMERA",
     "R_INTERFACE_CLOCK",
     "R_INTERFACE_ENGINE_DUMP",
     "R_INTERFACE_ENGINE_TIMINGS",
     "R_INTERFACE_EPOCH",
     "R_INTERFACE_FONT_ROOT",
-    "R_INTERFACE_HINTED_MAX_SIZE",
     "R_INTERFACE_LAYOUT_STATS",
     "R_INTERFACE_LUAU_PROFILE",
     "R_INTERFACE_ASSET_MB",
@@ -192,7 +191,6 @@ pub const ENGINE_ENV: [&str; 22] = [
     "R_INTERFACE_REAL_CLOCK",
     "R_INTERFACE_ROBLOX_CONTENT",
     "R_INTERFACE_ROTATION_CLIPPING",
-    "R_INTERFACE_TEXT_SUBPIXEL",
     "R_INTERFACE_VERBOSE",
     "R_INTERFACE_VIEWPORT_QUALITY",
 ];

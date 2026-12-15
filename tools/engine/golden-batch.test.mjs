@@ -826,7 +826,7 @@ test("callerEnvironment keeps the Studio content folder, state dir and engine bu
 	// and textures: without them every text entry differs ("no Roblox Studio fonts were found")
 	const { base, rInterface } = callerEnvironment({
 		PATH: "bin", LOCALAPPDATA: "local", R_INTERFACE_ROBLOX_CONTENT: "studio/content", R_INTERFACE_STATE_DIR: "state", R_INTERFACE_CACHE_DIR: "cache",
-		R_INTERFACE_BIN: "r-interface.exe", R_INTERFACE_CLOCK: "studio", R_INTERFACE_TEXT_SUBPIXEL: "1",
+		R_INTERFACE_BIN: "r-interface.exe", R_INTERFACE_CLOCK: "studio",
 	});
 	assert.deepEqual(base, { PATH: "bin", LOCALAPPDATA: "local", R_INTERFACE_ROBLOX_CONTENT: "studio/content", R_INTERFACE_STATE_DIR: "state", R_INTERFACE_CACHE_DIR: "cache", R_INTERFACE_BIN: "r-interface.exe" });
 	assert.deepEqual(rInterface, { R_INTERFACE_ROBLOX_CONTENT: "studio/content", R_INTERFACE_STATE_DIR: "state", R_INTERFACE_CACHE_DIR: "cache" });

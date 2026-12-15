@@ -1,5 +1,4 @@
-/* In-process glyph rasterizer: a C port of tools/glyphs/rasterize.py (and metrics.py's hinted
- * truncation advances) on the FreeType 2.14.2 build.rs compiles. Same size request, hinting mode,
+/* In-process glyph rasterizer: a C port of tools/glyphs/rasterize.py on the FreeType 2.14.2 build.rs compiles. Same size request, hinting mode,
  * synthetic bold / italic and stroker settings as the Python tools, so the coverage bitmaps are
  * byte-identical to theirs. Shared with the web build (r-interface-wasm's native/web/r_interface_glyph.c is the origin).
  *
@@ -14,7 +13,6 @@
  *   r_interface_glyph_layers(face, glyph, maximum, glyphs, rgba, foreground) -> the glyph's COLR layer count (0: not
  *       a colour glyph), the first `maximum` written: layer glyph, straight RGBA from palette 0, and whether
  *       the layer takes the text colour (palette index 0xFFFF)
- *   r_interface_glyph_truncation_advances(face, maximum, &glyph, advances) -> 0 on success
  *   r_interface_glyph_version(context, &major, &minor, &patch)
  */
 #include <ft2build.h>
@@ -320,24 +318,4 @@ int r_interface_glyph_layers(RInterfaceFace *face, unsigned glyph, int maximum, 
         count++;
     }
     return count;
-}
-
-/* metrics.py generate: the hinted advance (26.6 / 64) of the truncation glyph (U+2026, else ".") at the
- * physical sizes 1..maximum, the size requested like the renderer's (S + 1) * upm / (ascender - descender + lineGap).
- * advances holds maximum doubles. */
-int r_interface_glyph_truncation_advances(RInterfaceFace *face, int maximum, unsigned *glyph_out, double *advances) {
-    if (!face || maximum < 1) return -1;
-    FT_Face ft = face->face;
-    FT_UInt glyph = FT_Get_Char_Index(ft, 0x2026);
-    if (!glyph) glyph = FT_Get_Char_Index(ft, '.');
-    *glyph_out = glyph;
-    if (face->height_units == 0) return -2;
-    for (int size = 1; size <= maximum; size++) {
-        /* Python: (size + 1) * upm / height_units, an exact integer product, correctly rounded division */
-        double ppem = (double)((long long)(size + 1) * face->upm) / (double)face->height_units;
-        if (set_ppem(face, ppem) != 0) return -2;
-        if (FT_Load_Glyph(ft, glyph, face->flags) != 0) return -3;
-        advances[size - 1] = (double)ft->glyph->advance.x / 64.0;
-    }
-    return 0;
 }

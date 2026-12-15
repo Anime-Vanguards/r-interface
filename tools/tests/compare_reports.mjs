@@ -5,7 +5,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { captureQuality, engineIdentity, readReport, withCaptureQuality } from "../../cli/compare.mjs";
-import { textSubpixel } from "../../cli/paths.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-compare-reports-"));
 try {
@@ -25,10 +24,6 @@ try {
 	// The engine rebuilt since: the report is an error, not a number
 	fs.writeFileSync(engine, "another build");
 	assert.throws(() => readReport(out, engine), /another engine/);
-
-	// The mode: quarter pixels unless R_INTERFACE_TEXT_SUBPIXEL turns it off
-	for (const value of ["off", "OFF", "0", "false", " disabled "]) assert.equal(textSubpixel({ R_INTERFACE_TEXT_SUBPIXEL: value }), false, value);
-	for (const value of [undefined, "", "on", "1", "true"]) assert.equal(textSubpixel({ R_INTERFACE_TEXT_SUBPIXEL: value }), true, String(value));
 
 	// The capture's quality level: Studio's as it answered around the picture, with a line unless it is the top one
 	const studio = (before, after) => captureQuality({ quality: { before, after } });

@@ -357,7 +357,7 @@ pub(crate) fn downloaded(file: &Path, bytes: &[u8]) -> bool {
         return false;
     };
     let matches = record["size"].as_u64() == Some(bytes.len() as u64)
-        && record["sha256"].as_str() == Some(crate::engine::text::hinted::sha256_hex(bytes).as_str());
+        && record["sha256"].as_str() == Some(crate::engine::text::digest::sha256_hex(bytes).as_str());
     if let (true, Some(stamp), Ok(mut map)) = (matches, stamp, verified.lock()) {
         map.insert(file.to_path_buf(), stamp);
     }
@@ -931,7 +931,7 @@ pub(crate) mod tests {
         let (mut online, mut offline) = (resolver_with(&assets, false, fake.clone()), resolver_with(&assets, true, fake.clone()));
         let file = assets.join("123.png");
         let real = [137u8, 80, 78, 71, 1];
-        let record = json!({"sha256": crate::engine::text::hinted::sha256_hex(&real), "size": real.len()});
+        let record = json!({"sha256": crate::engine::text::digest::sha256_hex(&real), "size": real.len()});
         // A file another tool wrote: downloaded again; offline it is used
         std::fs::write(&file, real).unwrap();
         assert_eq!(online.local("rbxassetid://123"), None);
@@ -966,7 +966,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(assets.join("downloaded")).unwrap();
         for (name, bytes) in [("123.png", [137u8, 80, 78, 71, 1]), ("123-v2.png", [137u8, 80, 78, 71, 2])] {
             std::fs::write(assets.join(name), bytes).unwrap();
-            let record = json!({"sha256": crate::engine::text::hinted::sha256_hex(&bytes), "size": bytes.len()});
+            let record = json!({"sha256": crate::engine::text::digest::sha256_hex(&bytes), "size": bytes.len()});
             std::fs::write(assets.join("downloaded").join(format!("{name}.json")), record.to_string()).unwrap();
         }
         let fake = Fake::new(|_| Err("no network in this test".into()));

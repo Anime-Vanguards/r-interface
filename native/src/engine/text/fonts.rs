@@ -14,7 +14,6 @@ use serde_json::Value;
 
 use crate::resolve::AssetRef;
 
-use super::hinted::Hinted;
 use super::opentype::Font;
 
 /// Index of a face in the registry. Faces are distinct objects even when they share a file: each
@@ -33,8 +32,7 @@ pub struct Face {
     pub substituted: bool,
 }
 
-/// Where fonts come from: the repo root, the cache directory (`assets/` cloud fonts, `hinted/`
-/// metrics) and the Studio content root. (The Enum.Font faces, data/font-enums.json, are compiled into
+/// Where fonts come from: the repo root, the cache directory (`assets/` cloud fonts)
 /// the engine: r_engine::data::FONT_ENUMS.)
 #[derive(Clone, Debug)]
 pub struct FontPaths {
@@ -42,7 +40,7 @@ pub struct FontPaths {
     pub cache: String,
     /// None: discover like Fonts.ContentRoot (R_INTERFACE_ROBLOX_CONTENT, the Studio install, LOCALAPPDATA).
     pub content_root: Option<String>,
-    /// A frozen font set (R_INTERFACE_FONT_ROOT; tools/engine/golden.mjs --freeze-fonts) read instead of the Studio
+    /// A frozen font set (R_INTERFACE_FONT_ROOT; tools/engine/golden.mjs) read instead of the Studio
     /// install's fonts and the cache's cloud fonts: `studio/` laid out like the install (`content/fonts`,
     /// `ExtraContent/...`) and `assets/` like the cache. Studio updates and a cleared cache then leave
     /// golden output alone. The content root stays the install's (image variants).
@@ -238,7 +236,7 @@ fn font_dirs_cache() -> &'static RwLock<HashMap<(String, bool, bool), CachedFont
 static KEEP_BETWEEN_ENGINES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// This process keeps its fonts from engine to engine as a service keeps them between its runs (font directories'
-/// listings, family files, parsed fonts and their hinted metrics, each checked against its file on every use), without
+/// listings, family files and parsed fonts, each checked against its file on every use), without
 /// keeping anything else a service keeps: `r-interface play`'s world GUIs, a new engine for each atlas (play::guis).
 pub fn keep_between_engines() {
     KEEP_BETWEEN_ENGINES.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -264,7 +262,7 @@ fn parsed_fonts_cache() -> &'static ParsedFontsCache {
     CACHE.get_or_init(|| r_engine::alloc::long_lived(|| RwLock::new(HashMap::new())))
 }
 
-/// Single-flight deduplication for cold font/family/hinted cache misses: concurrent threads
+/// Single-flight deduplication for cold font/family cache misses: concurrent threads
 /// requesting the same key share one parse/load instead of duplicating I/O and CPU work.
 struct FlightSlot<V> {
     state: Mutex<Option<Option<V>>>,
@@ -573,7 +571,6 @@ pub struct FontRegistry {
     faces: Vec<Arc<Face>>,
     fallbacks: Option<Vec<FaceId>>,
     cloud_fallbacks: Option<Vec<FaceId>>,
-    hinted: Hinted,
     /// `Fonts.Diagnostics`: key -> message.
     pub diagnostics: BTreeMap<String, String>,
     /// `Fonts.MissingAssets`: cloud assets that were needed but are not cached: the id, or for a pinned version
@@ -595,7 +592,6 @@ impl FontRegistry {
         };
         let font_version = font_content.as_deref().and_then(version_root);
         let assets = format!("{}/assets", paths.fonts.as_ref().unwrap_or(&paths.cache));
-        let hinted = Hinted::new(&paths.root, &paths.cache);
         let mut registry = FontRegistry {
             paths,
             content_root,
@@ -611,7 +607,6 @@ impl FontRegistry {
             faces: Vec::new(),
             fallbacks: None,
             cloud_fallbacks: None,
-            hinted,
             diagnostics: BTreeMap::new(),
             missing_assets: BTreeSet::new(),
             unavailable: BTreeSet::new(),
@@ -846,23 +841,6 @@ impl FontRegistry {
             self.cloud_fallbacks = Some(faces);
         }
         self.cloud_fallbacks.as_deref().unwrap()
-    }
-
-    /// `Fonts.HintedAdvance`: None leaves the caller's approximation, with a diagnostic.
-    pub fn hinted_advance(&mut self, face: FaceId, size: f64, glyph: u32) -> Option<f64> {
-        let face_entry = &self.faces[face as usize];
-        let path = face_entry.path.clone();
-        let font = face_entry.font.clone();
-        match self.hinted.advance_with_font(&path, Some(&font), size, glyph) {
-            Ok(advance) => Some(advance),
-            Err(reason) => {
-                self.diagnostics.insert(
-                    format!("hinted:{path}"),
-                    format!("hinted truncation advance unavailable; using approximate width: {reason}"),
-                );
-                None
-            }
-        }
     }
 }
 

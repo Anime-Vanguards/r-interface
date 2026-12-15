@@ -669,7 +669,7 @@ pub fn install(engine: &Rc<Engine>) {
             }));
         }
     }
-    let (Some(health), Some(max_health), Some(humanoid)) = (reflection.name_id("Health"), reflection.name_id("MaxHealth"), reflection.class_id("Humanoid")) else {
+    let (Some(health), Some(humanoid)) = (reflection.name_id("Health"), reflection.class_id("Humanoid")) else {
         return;
     };
     // (the Humanoid the bar follows: Character writes and a Humanoid coming into the followed character, as they happen)

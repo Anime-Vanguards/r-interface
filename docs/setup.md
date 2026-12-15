@@ -96,7 +96,7 @@ Run `node cli/r-interface.mjs doctor` to check all prerequisites (it warns when 
 
 ## State and output directories (source checkouts)
 
-In a source checkout, all caches, font/hinted metrics, native builds, Studio snapshots, git-ref extractions, and `serve.log` live in `<state dir>` (default `.cache`, override with `R_INTERFACE_STATE_DIR` or `--state-dir <dir>`). Default render outputs go to `out/` (override with `R_INTERFACE_OUT_DIR`).
+In a source checkout, all caches, native builds, Studio snapshots, git-ref extractions, and `serve.log` live in `<state dir>` (default `.cache`, override with `R_INTERFACE_STATE_DIR` or `--state-dir <dir>`). Default render outputs go to `out/` (override with `R_INTERFACE_OUT_DIR`).
 
 To share caches with a git worktree, set `R_INTERFACE_STATE_DIR` instead of symlinking or junctioning `.cache` (removing a worktree deletes through junctions). Run `r-interface clean` to deduplicate/shrink `out/`, or `r-interface clean --older-than <days>` to prune old sequences.
 

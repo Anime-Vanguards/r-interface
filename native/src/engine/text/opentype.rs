@@ -752,9 +752,9 @@ impl Font {
         Ok(font)
     }
 
-    /// Cached SHA-256 hex digest of this font's raw bytes (avoids re-reading / re-hashing in hinted.rs).
+    /// Cached SHA-256 hex digest of this font's raw bytes.
     pub fn sha256(&self) -> &str {
-        self.sha256.get_or_init(|| super::hinted::sha256_hex(&self.data))
+        self.sha256.get_or_init(|| super::digest::sha256_hex(&self.data))
     }
 
     #[inline]

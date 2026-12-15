@@ -4,7 +4,7 @@
 //! Each job still has an engine and a Luau VM of its own, made, run and freed on one thread. What the
 //! jobs only read is held once for all of them instead of once per worker process: the reflection
 //! database, module sources and their bytecode with one module store (flushed as a serial worker's is,
-//! and at the end), the project's listings, parsed fonts and their hinted metrics, the host module's
+//! and at the end), the project's listings, parsed fonts, the host module's
 //! bytecode. A golden check over a whole project ran twelve worker processes, each with its own copy of
 //! all that.
 //!

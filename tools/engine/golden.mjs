@@ -52,15 +52,10 @@
 //              first. Stories and compares (and the fixtures / live runs, which mount the default
 //              place's roots beside them)
 //              always run against that frozen copy, so project edits never show up as engine
-//              regressions; without it only --fast runs. It also freezes the fonts (--freeze-fonts).
-//   --freeze-fonts [<Studio version dir>]   copies the font files the engine reads into out/golden/fonts:
-//              the Studio install's content/fonts and BuilderIcons package (default: the newest
-//              install) and the cloud fonts and family files of the asset cache (<repo>/.cache/assets).
-//              Every corpus then reads them (R_INTERFACE_FONT_ROOT) instead of the install and the cache, so a
-//              Studio update (BuilderIcons gains glyphs about monthly, renumbering the rest) or a
-//              cleared cache never shows up as an engine regression. The text corpus test
-//              (native/tests/text_corpus.rs) reads the same set. A freeze is right when every corpus
-//              and the text corpus stay identical with it.
+//              regressions; without it only --fast runs.
+//
+// Fonts: every corpus reads the Studio install and the asset cache where they are, or a font set frozen earlier
+// (out/golden/fonts, R_INTERFACE_FONT_ROOT). No new set is made: an install's fonts are not copied.
 //
 // Cloud fonts: a machine's asset cache holds only the faces its renders drew, and a face it lacks is
 // replaced by a substitute. So a run that differs from its golden (or is being recorded) and reports cloud
@@ -153,7 +148,7 @@ function gitState(dir) {
 	return { head: head.stdout.trim() || null, dirty: status.stdout ? status.stdout.split("\n").filter(Boolean).length : 0 };
 }
 
-function freeze(studio) {
+function freeze() {
 	if (!SOURCE_PROJECT) throw new Error("--freeze copies R_INTERFACE_PROJECT: set it to the project to freeze");
 	const started = Date.now();
 	fs.rmSync(PROJECT, { recursive: true, force: true });
@@ -225,49 +220,6 @@ function freeze(studio) {
 	const state = { frozen: new Date().toISOString(), project: SOURCE_PROJECT, git: gitState(SOURCE_PROJECT), files: counts.files, skipped: counts.skipped, compares: compares.length };
 	fs.writeFileSync(path.join(INPUTS, "frozen.json"), JSON.stringify(state, null, 1));
 	console.log(`frozen ${counts.files} files (${counts.skipped} unreadable names skipped) and ${compares.length} compare replays in ${((Date.now() - started) / 1000).toFixed(0)} s -> ${path.relative(ROOT, INPUTS)}`);
-	freezeFonts(studio);
-}
-
-// The files the engine's font registry indexes (native/src/engine/text/fonts.rs preload): font files and
-// family JSONs; the cache's fonts.json is its download index
-const FONT_FILE = name => /\.(ttf|otf|ttc|json)$/i.test(name) && name !== "fonts.json";
-const BUILDER_ICONS = path.join("ExtraContent", "LuaPackages", "Packages", "_Index", "BuilderIcons");
-
-// out/golden/fonts: studio/ laid out like the install, assets/ like the cache, manifest.json (sources and
-// SHA-256 of every file). Written beside it and renamed over it, so a failed copy leaves the old set.
-function freezeFonts(studio) {
-	const version = studio ? path.resolve(studio) : studioContentRoots()[0];
-	if (!version || !fs.existsSync(path.join(version, "content", "fonts"))) {
-		throw new Error(`--freeze-fonts: ${version ? `${version} has no content/fonts` : "no Studio install found"} (pass a …/Roblox/Versions/version-<hash> directory)`);
-	}
-	const cache = path.join(stateDir(), "assets");
-	const target = `${FONTS}.${process.pid}.tmp`;
-	fs.rmSync(target, { recursive: true, force: true });
-	const files = {};
-	const copy = (from, relative) => {
-		const to = path.join(target, relative);
-		fs.mkdirSync(path.dirname(to), { recursive: true });
-		fs.copyFileSync(from, to);
-		files[relative.split(path.sep).join("/")] = createHash("sha256").update(fs.readFileSync(to)).digest("hex");
-	};
-	const walk = (dir, relative) => {
-		for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
-			if (entry.isDirectory()) walk(path.join(dir, entry.name), path.join(relative, entry.name));
-			else if (entry.isFile() && FONT_FILE(entry.name)) copy(path.join(dir, entry.name), path.join(relative, entry.name));
-		}
-	};
-	walk(path.join(version, "content", "fonts"), path.join("studio", "content", "fonts"));
-	walk(path.join(version, BUILDER_ICONS), path.join("studio", BUILDER_ICONS));
-	for (const entry of fs.existsSync(cache) ? fs.readdirSync(cache, { withFileTypes: true }) : []) {
-		if (entry.isFile() && FONT_FILE(entry.name)) copy(path.join(cache, entry.name), path.join("assets", entry.name));
-	}
-	const manifest = { frozen: new Date().toISOString(), studio: version, cache, files };
-	fs.writeFileSync(path.join(target, "manifest.json"), JSON.stringify(manifest, null, 1));
-	fs.rmSync(FONTS, { recursive: true, force: true });
-	fs.renameSync(target, FONTS);
-	FROZEN_FONTS = manifest;
-	const count = prefix => Object.keys(files).filter(name => name.startsWith(prefix)).length;
-	console.log(`froze ${count("studio/")} Studio font files (${version}) and ${count("assets/")} cached cloud font files -> ${path.relative(ROOT, FONTS)}`);
 }
 
 function frozenFonts() {
@@ -415,10 +367,6 @@ function listStories(place) {
 
 // Fixtures mount beside the frozen project's default place, as `r-interface render` mounts them; the fast subset
 // (corpus "fast") mounts them alone, so it needs no frozen project
-// The text fixtures: the ones also recorded in the whole-pixel text mode (R_INTERFACE_TEXT_SUBPIXEL=off, docs/text.md
-// "Text modes"), as `edit/<name>@whole`, so the mode that is not the default keeps its goldens too
-const TEXT_FIXTURE = /^(text-|layout-(richscaled|text|truncate)|stroke-text-)/;
-
 function fixtureEntries(fast) {
 	const entries = [];
 	const files = [
@@ -435,7 +383,6 @@ function fixtureEntries(fast) {
 			entries.push({ ...base, name: `${mode}/${stem}` });
 			const actions = file.replace(/\.luau$/, ".actions.json");
 			if (fs.existsSync(actions)) entries.push({ ...base, name: `${mode}/${stem}+actions`, options: { ...base.options, actions } });
-			if (mode === "edit" && TEXT_FIXTURE.test(stem)) entries.push({ ...base, name: `${mode}/${stem}@whole`, env: { R_INTERFACE_TEXT_SUBPIXEL: "off" } });
 		}
 	}
 	return entries;
@@ -1017,10 +964,10 @@ function batchEnv(entry) {
 }
 
 // Environment of a run: only the entry's own R_INTERFACE_* settings plus the caller's engine and state dir
-// (a caller's R_INTERFACE_CLOCK or R_INTERFACE_TEXT_SUBPIXEL must not leak in)
+// (a caller's R_INTERFACE_CLOCK must not leak in)
 function entryEnv(entry) {
 	const env = { ...BASE_ENV, R_INTERFACE_EPOCH: EPOCH };
-	// The frozen fonts (--freeze-fonts), not the Studio install's and the cache's
+	// The frozen fonts when there are any, not the Studio install's and the cache's
 	if (FROZEN_FONTS) env.R_INTERFACE_FONT_ROOT = FONTS;
 	for (const [key, value] of Object.entries(entry.env)) if (value !== null && value !== undefined) env[key] = value;
 	return env;
@@ -1834,11 +1781,10 @@ async function main() {
 	if (args["no-batch"]) BATCH = false;
 	const threaded = BATCH && !args["no-threads"];
 	if (args["check-digests"]) DIGEST_CHECK = createDigestCheck();
-	if (args.freeze || args["freeze-fonts"]) {
-		if (INPUTS !== OUT) throw new Error("--freeze / --freeze-fonts cannot write to an external --inputs folder; run in that checkout or omit --inputs");
-		const studio = typeof args["freeze-fonts"] === "string" ? args["freeze-fonts"] : undefined;
-		if (args.freeze) freeze(studio);
-		else freezeFonts(studio);
+	if (args["freeze-fonts"]) throw new Error("--freeze-fonts was removed: a Studio install's fonts are not copied");
+	if (args.freeze) {
+		if (INPUTS !== OUT) throw new Error("--freeze cannot write to an external --inputs folder; run in that checkout or omit --inputs");
+		freeze();
 		// Freezing alone (before recording): nothing else to do
 		if (!args.write) return;
 	}
@@ -1846,7 +1792,7 @@ async function main() {
 	RUNNER = threaded ? describeRunner() : null;
 	const shownFonts = path.relative(ROOT, FONTS).startsWith("..") ? FONTS : path.relative(ROOT, FONTS);
 	console.log(FROZEN_FONTS ? `fonts: ${shownFonts} (frozen ${FROZEN_FONTS.frozen} from ${path.basename(FROZEN_FONTS.studio)})`
-		: `fonts: the Studio install's and the asset cache's (${path.join(STATE_DIR, "assets")}; not frozen: --freeze-fonts)`);
+		: `fonts: the Studio install's and the asset cache's (${path.join(STATE_DIR, "assets")})`);
 	const corpora = args.all ? ["fixtures", "stories", "compares", "live"]
 		: args.corpus && args.corpus !== true ? String(args.corpus).split(",") : ["fixtures", "live"];
 	const fast = Boolean(args.fast);

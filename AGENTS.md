@@ -65,7 +65,7 @@ engine binary frozen while `native/` is being edited; `--no-service` skips the r
 - **Fixtures finish without Studio.** CI runs every fixture and probe with Studio hidden, where no font is found and
   every text measures 0 px wide: a loop that waits for a width to grow never ends there, and its worker's memory grows
   by gigabytes a second. Check a new one with `node tools/resources/measure.mjs --suite ci --workload golden-fast-cold`.
-- **Bundles stay local.** `tools/web/bundle.mjs` output holds Roblox Studio's fonts: never commit or publish it.
+- **Bundles stay local.** `tools/web/bundle.mjs` output holds a project's assets: never commit or publish it. It copies nothing from a Studio install.
 
 ## Resource budgets
 

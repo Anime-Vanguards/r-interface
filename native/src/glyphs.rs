@@ -7,8 +7,6 @@
 //! - [`Rasterizer`]: one FreeType library with its open faces and a bitmap cache; not shared between
 //!   threads (FreeType objects are not thread-safe), each thread can own one
 //! - [`Atlas`] / [`write_atlas`]: rasterize.py's shelf-packed RGBA atlas and its glyphs.json
-//! - [`truncation_advances`]: tools/glyphs/metrics.py's hinted truncation advances
-//!   (engine/text/hinted.rs)
 
 use std::collections::HashMap;
 use std::ffi::{c_int, c_long, c_uint, c_void};
@@ -59,7 +57,6 @@ unsafe extern "C" {
         rgba: *mut u8,
         foreground: *mut c_int,
     ) -> c_int;
-    fn r_interface_glyph_truncation_advances(face: *mut c_void, maximum: c_int, glyph: *mut c_uint, advances: *mut f64) -> c_int;
     #[cfg(test)]
     fn r_interface_glyph_face_units(face: *mut c_void, real_units: *mut c_long, height_units: *mut c_long);
 }
@@ -992,11 +989,6 @@ impl Rasterizer {
         Ok(Atlas { width: ATLAS_WIDTH, height, coverage, glyphs, freetype: self.version.clone() })
     }
 
-    /// metrics.py: the truncation glyph (U+2026, else ".") and its hinted advances at physical sizes
-    /// 1..=maximum. Uses a face of its own (the atlas faces' state is not touched).
-    pub fn truncation_advances(&mut self, bytes: &[u8], maximum: u32) -> Result<(u32, Vec<f64>)> {
-        truncation_advances_in(self.context, bytes, maximum)
-    }
 }
 
 impl Drop for Rasterizer {
@@ -1004,36 +996,6 @@ impl Drop for Rasterizer {
         self.fonts.clear();
         unsafe { r_interface_glyph_context_free(self.context) };
     }
-}
-
-fn truncation_advances_in(context: *mut c_void, bytes: &[u8], maximum: u32) -> Result<(u32, Vec<f64>)> {
-    if maximum == 0 || maximum > c_int::MAX as u32 {
-        bail!("maxSize must be a positive integer");
-    }
-    let face = unsafe { r_interface_glyph_face_open_borrowed(context, bytes.as_ptr(), bytes.len()) };
-    if face.is_null() {
-        bail!("FreeType cannot open the font");
-    }
-    let mut glyph: c_uint = 0;
-    let mut advances = vec![0.0f64; maximum as usize];
-    let status = unsafe { r_interface_glyph_truncation_advances(face, maximum as c_int, &mut glyph, advances.as_mut_ptr()) };
-    unsafe { r_interface_glyph_face_close(face) };
-    if status != 0 {
-        bail!("FreeType failed to load the truncation glyph (error {status})");
-    }
-    Ok((glyph, advances))
-}
-
-/// metrics.py generate: `(glyph, advances)` of a font file's bytes, with a FreeType library of its own
-/// (any thread).
-pub fn truncation_advances(bytes: &[u8], maximum: u32) -> Result<(u32, Vec<f64>)> {
-    let context = unsafe { r_interface_glyph_context_new() };
-    if context.is_null() {
-        bail!("FreeType initialization failed");
-    }
-    let result = truncation_advances_in(context, bytes, maximum);
-    unsafe { r_interface_glyph_context_free(context) };
-    result
 }
 
 /// The FreeType version compiled into the crate ("2.14.2")

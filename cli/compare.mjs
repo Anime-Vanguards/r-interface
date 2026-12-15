@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { runLuau, captureViewport, captureEngine, studioCaptureMethod, luauString, focusStudio, restoreFocus, ensureWholeViewport, DEFAULT_STUDIO } from "./studio.mjs";
 import { withStudioLock } from "./lock.mjs";
-import { OUT_DIR, sharedStatePath, textSubpixel } from "./paths.mjs";
+import { OUT_DIR, sharedStatePath } from "./paths.mjs";
 import { findEngine } from "./engine.mjs";
 import { assetKeyFromUri, withoutCookie } from "./assets.mjs";
 import { execFileSync } from "node:child_process";
@@ -1327,7 +1327,7 @@ export async function compare(args) {
 	};
 	report.studio.reused = reuse.record ? reuse.record.capturedAt : false;
 	// What drew the r-interface side: a report is only read with the engine that wrote it (readReport)
-	report.engine = { ...engineIdentity(), textSubpixel: textSubpixel() };
+	report.engine = engineIdentity();
 	report.capture = { ...report.capture, ...(studioResult.captureMethod ? { method: studioResult.captureMethod } : {}), capturedAt: reuse.record ? reuse.record.capturedAt : new Date().toISOString(), reused: Boolean(reuse.record), quality: quality.known ? quality.level : "unknown" };
 	if (!reuse.record) {
 		// What this capture depends on, for the next compare (reusableCapture)

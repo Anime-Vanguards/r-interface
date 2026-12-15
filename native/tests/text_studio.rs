@@ -8,8 +8,7 @@
 //! (tools/studio/measure-text.luau, measure-sweep.luau, measure-wrap.luau, layout-probe-ellipsis3.luau):
 //! text-bounds-1.5x.json 3570/3570, sweep-1.5x.json 4785/4785, wrap-1.5x.json 538/540. The faces with a line
 //! gap were measured on 2026-11-10 (tools/studio/measure-linegap.luau): text-bounds-linegap-1.5x.json
-//! 3059/3060 and text-bounds-linegap-1x.json 3047/3060. data/studio/whole holds the whole-pixel sets, at 1.5x and (measured
-//! in a client on 2026-11-26) at 1x, 2x and 3x.
+//! 3059/3060 and text-bounds-linegap-1x.json 3047/3060.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -28,14 +27,6 @@ fn repo() -> String {
 fn engine() -> TextEngine {
     let mut engine = TextEngine::new(FontPaths::for_repo(&repo()));
     assert!(engine.fonts.content_root().is_some(), "these tests require the installed Roblox Studio fonts");
-    engine.set_subpixel(true);
-    engine
-}
-
-/// An engine in the mode of data/studio/whole: whole-pixel text (Studio 0.747 from 2026-11-12).
-fn whole_engine() -> TextEngine {
-    let mut engine = engine();
-    engine.set_subpixel(false);
     engine
 }
 
@@ -118,7 +109,6 @@ fn truncate_samples_at(engine: &mut TextEngine, file: &str, scale: f64) -> (usiz
         let expected: Vec<f64> = expected.iter().enumerate().map(|(index, &value)| if index < 4 { round(value) } else { value }).collect();
         let family = family(face_name);
         let mut ours = Vec::new();
-        // Plain ellipses retain normal shaping; only TextTruncate uses the hinted advance.
         for text in ["Ab", "\u{2026}", "Ab\u{2026}"] {
             let params = LayoutParams::new(text.as_bytes(), &family, weight, "normal", size, scale);
             ours.push(engine.layout(&params, false).width);
@@ -234,7 +224,7 @@ fn line_gap_faces() {
 }
 
 /// An engine that has the cloud faces of the line gap datasets (Ubuntu Medium and Bold, and the Poppins family a
-/// row names); the sets of data/studio/whole have the same rows. Without them a layout falls back to another face.
+/// row names). Without them a layout falls back to another face.
 fn line_gap_engine() -> TextEngine {
     let rows = read_json("data/studio/text-bounds-linegap-1x.json");
     let weight = |name: &Value| match name.as_str().unwrap() {
@@ -268,21 +258,20 @@ fn text_bounds_sweep() {
 fn text_wrap() {
     // (measured again in a Roblox 0.747 client, quarter-pixel text, 2026-11-26: Studio 0.746 wrapped "a  b   c    d"
     // at runs of spaces 14 and 11 px wide, the client as r-interface, 44 and 38)
-    let (hits, total, misses) = wrap_hits("data/studio/wrap-1.5x.json", true);
+    let (hits, total, misses) = wrap_hits("data/studio/wrap-1.5x.json");
     assert_eq!((hits, total), (540, 540), "wrap-1.5x.json misses: {misses:#?}");
 }
 
 /// The wrapped layouts of a wrap dataset that have Studio's TextBounds, and the first misses.
-fn wrap_hits(file: &str, subpixel: bool) -> (usize, usize, Vec<String>) {
-    wrap_hits_at(file, subpixel, 1.5)
+fn wrap_hits(file: &str) -> (usize, usize, Vec<String>) {
+    wrap_hits_at(file, 1.5)
 }
 
 /// wrap_hits for a dataset taken at device scale `scale`.
-fn wrap_hits_at(file: &str, subpixel: bool, scale: f64) -> (usize, usize, Vec<String>) {
+fn wrap_hits_at(file: &str, scale: f64) -> (usize, usize, Vec<String>) {
     let data = read_json(file);
     let texts = data["texts"].as_array().unwrap();
     let mut engine = engine_with_cloud_fonts(texts);
-    engine.set_subpixel(subpixel);
     let (mut hits, mut total) = (0, 0);
     let mut misses = Vec::new();
     for row in data["wrap"].as_array().unwrap() {
@@ -364,67 +353,4 @@ fn emoji_sequences() {
     assert_eq!(layout("\u{1F44D}\u{1F3FD}"), layout("\u{1F44D}"));
     assert_eq!(layout("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}"), layout("\u{1F3DC}"));
     assert_eq!(layout("A\u{1F468}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}B"), layout("A\u{1F3DC}B"));
-}
-
-/// The datasets measured again with whole-pixel text (Studio 0.747.0.7471481,
-/// 2026-11-12, the same probes; data/studio/whole): every advance is a whole pixel and the truncation
-/// ellipsis has FreeType's hinted advance. 2,035 of the 3,808 values of text-bounds-1.5x.json differ from
-/// the quarter-pixel dataset.
-#[test]
-fn whole_pixel_datasets() {
-    let mut engine = line_gap_engine();
-    engine.set_subpixel(false);
-    for (file, expected) in [
-        ("data/studio/whole/text-bounds-1.5x.json", (3570, 3570)),
-        ("data/studio/whole/sweep-1.5x.json", (4785, 4785)),
-        ("data/studio/whole/text-bounds-linegap-1.5x.json", (3060, 3060)),
-    ] {
-        let (hits, total, _, misses) = text_bounds(&mut engine, file);
-        assert_eq!((hits, total), expected, "{file} misses: {misses:#?}");
-    }
-    let (hits, total, misses) = wrap_hits("data/studio/whole/wrap-1.5x.json", false);
-    assert_eq!((hits, total), (540, 540), "whole/wrap-1.5x.json misses: {misses:#?}");
-    assert_eq!(truncate_samples(&mut whole_engine(), "data/studio/whole/ellipsis.json"), 159);
-}
-
-/// The whole-pixel datasets measured again at device scales 1, 2 and 3 (phones run at 2 to 3) in a Roblox
-/// 0.747.0.7471481 client, 2026-11-26: the same probes with the client's PlayerGui for CoreGui and the scale for the
-/// sweep's and the ellipsis probe's 1.5, its rounding of TextBounds turned off so the bounds are the exact device
-/// pixels over the scale (a client rounds every TextBounds up to a whole logical pixel; the layout is
-/// the same). The client's 1.5x run of the same probes equals data/studio/whole/*-1.5x.json to the last value.
-/// Every scale matches everywhere. The 1x sets read each TextBounds twice: at 1x the first read after a Text change
-/// can return the previous text's bounds ("Hello" -> "Hello " always, "Hello " -> "Hello  " never), and a single read
-/// had put 17 such values in them ("Hello  " 2 to 14 px narrow in 15 cells, a lone space 2 px wide in 2).
-#[test]
-fn whole_pixel_datasets_at_device_scales() {
-    for scale in [1.0, 2.0, 3.0] {
-        let mut engine = line_gap_engine();
-        engine.set_subpixel(false);
-        for (name, count) in [("text-bounds", 3570), ("sweep", 4785), ("text-bounds-linegap", 3060)] {
-            let file = format!("data/studio/whole/{name}-{scale}x.json");
-            let (hits, total, _, misses) = text_bounds_at(&mut engine, &file, scale);
-            assert_eq!((hits, total), (count, count), "{file} misses: {misses:#?}");
-        }
-        let file = format!("data/studio/whole/wrap-{scale}x.json");
-        let (hits, total, misses) = wrap_hits_at(&file, false, scale);
-        assert_eq!((hits, total), (540, 540), "{file} misses: {misses:#?}");
-        let file = format!("data/studio/whole/ellipsis-{scale}x.json");
-        let (hits, total, misses) = truncate_samples_at(&mut whole_engine(), &file, scale);
-        assert_eq!((hits, total), (159, 159), "{file} misses: {misses:#?}");
-    }
-}
-
-/// The two modes differ in the measure, not only in the drawing: "iiiii" in SourceSansPro at TextSize 8 is
-/// five advances of 3 px with whole pixels and 13 px along the exact pen.
-#[test]
-fn modes_measure_differently() {
-    let family = family("SourceSansPro");
-    let params = LayoutParams::new(b"iiiii", &family, 400.0, "normal", 8.0, 1.5);
-    assert_eq!(whole_engine().layout(&params, false).width, 15.0);
-    assert_eq!(engine().layout(&params, false).width, 13.0);
-    // one engine switched between the modes drops what it cached in the other
-    let mut engine = engine();
-    assert_eq!(engine.layout(&params, false).width, 13.0);
-    engine.set_subpixel(false);
-    assert_eq!(engine.layout(&params, false).width, 15.0);
 }

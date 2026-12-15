@@ -736,7 +736,7 @@ impl TextEngine {
         }
         self.scratch_codepoints = points;
         paragraph_sizes.push(base_size);
-        round_pen(&mut paragraphs, self.subpixel);
+        round_pen(&mut paragraphs);
         RichShaped { paragraphs, paragraph_sizes, cache_key }
     }
 }
@@ -756,31 +756,10 @@ mod tests {
         // the exact pens before and after each glyph stay beside the whole-pixel advances
         let glyph = |advance: f64| Glyph { glyph: 1, face: 0, x: 0.0, x_offset: 0.0, advance, cluster: 0, code: 97, size: 0.0, run: 0, pen: 0.0, end: 0.0, offset: 0.0 };
         let mut line = vec![glyph(795.0 / 64.0), glyph(795.0 / 64.0), glyph(316.0 / 64.0)];
-        round_pen(std::slice::from_mut(&mut line), true);
+        round_pen(std::slice::from_mut(&mut line));
         assert_eq!(line.iter().map(|glyph| glyph.pen * 64.0).collect::<Vec<_>>(), [0.0, 795.0, 1590.0]);
         assert_eq!(line[2].end * 64.0, 1906.0);
         assert_eq!(line.iter().map(|glyph| glyph.advance).collect::<Vec<_>>(), [12.0, 13.0, 5.0]);
-        // whole-pixel text rounds each advance on its own (half up) and the pens are their sums
-        let mut line = vec![glyph(795.0 / 64.0), glyph(795.0 / 64.0), glyph(316.0 / 64.0), glyph(7.5)];
-        round_pen(std::slice::from_mut(&mut line), false);
-        assert_eq!(line.iter().map(|glyph| glyph.advance).collect::<Vec<_>>(), [12.0, 12.0, 5.0, 8.0]);
-        assert_eq!(line.iter().map(|glyph| glyph.pen).collect::<Vec<_>>(), [0.0, 12.0, 24.0, 29.0]);
-        assert_eq!(line[3].end, 37.0);
-    }
-
-    #[test]
-    fn the_text_mode_setting() {
-        use super::super::subpixel_value;
-        for on in ["on", "ON", " enabled ", "true", "1"] {
-            assert!(subpixel_value(Some(on)), "{on}");
-        }
-        for off in ["off", "OFF", " disabled ", "false", "0"] {
-            assert!(!subpixel_value(Some(off)), "{off}");
-        }
-        // unset (or nothing it knows): what production Roblox draws, quarter pixels
-        for default in [None, Some(""), Some("whole")] {
-            assert!(subpixel_value(default), "{default:?}");
-        }
     }
 
     #[test]

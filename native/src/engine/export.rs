@@ -803,9 +803,8 @@ fn color_json(color: &Option<[f64; 3]>) -> Option<Json> {
 /// is not, in the run's colour and stroke and outside its decorations; and, when no glyph is kept before
 /// it, the same in the label's colour (fixtures/text-probe-richtrunc.luau: 0 px over tolerance with the
 /// label's glyph synthesized, 37 or more per label with the run's own face at any quarter pixel).
-fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::text::Run], lines: &[Line], ellipsis: bool, scales: (f64, f64)) -> Json {
+fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::text::Run], lines: &[Line], ellipsis: bool) -> Json {
     let (family, weight, style) = font_parts(ctx, id);
-    let (dpi, scale) = (scales.0, f32r(scales.1));
     let mut result = Vec::new();
     for run in runs {
         let run_style = &run.style;
@@ -852,12 +851,6 @@ fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::
                 "face".into(),
                 json!({ "bold": face.weight >= 700.0, "italic": face.style == "italic", "weight": number(face.weight) }),
             );
-        }
-        // Whole-pixel text: a <font size> run's glyphs are rasterized at floor(f32(f32(size * UIScale) * DPI))
-        // and drawn with their quads scaled by the unfloored size over it (quarter-pixel text is not stretched)
-        if let (false, Some(size)) = (text.subpixel, run_style.size) {
-            let unfloored = f32r(f32r(size * scale) * dpi);
-            entry.insert("quadScale".into(), number(unfloored / unfloored.floor().max(1.0)));
         }
         result.push(Json::Object(entry));
     }
@@ -977,14 +970,6 @@ fn tied(pen: f64, steps: f64) -> bool {
 }
 
 /// ExportText's lines and content box (the parts that move with the label).
-/// A glyph's whole pixel in whole-pixel text: its pen rounded half up, and its offset (a `kern` pair's second half,
-/// a GPOS x offset) rounded on its own as `(int)(offset + 0.5)`, which rounds a negative offset toward zero:
-/// -0.58 px is 0, -1.52 is -1, -2.98 is -2 (fixtures/text-probe-kernoffset.luau, Permanent Marker pairs of -20 to
-/// -92 units at 28 sizes: 139 of 140 second glyphs; rounding pen and offset together gave 26).
-fn whole_glyph_x(pen: f64, offset: f64) -> f64 {
-    (pen + 0.5).floor() + (offset + 0.5).trunc()
-}
-
 /// The size, in device px and unfloored, at which a rich line its truncation cut to no glyph draws its lone ellipsis:
 /// E x UIScale logical px (text/measure.rs `cut_size`), the size E = floor(TextSize x UIScale) taken through the UIScale
 /// a second time, rasterized at its floor and stretched like a fractional size (`quadScale`). The line is aligned as
@@ -1046,10 +1031,9 @@ fn text_lines(
         None => None,
     };
     let mut built: Vec<CachedLine> = Vec::new();
-    let subpixel = text.subpixel;
     let reveal = text_reveal(ctx, text, id, result);
     // Quarter-pixel text under a text glow: each glyph entry's exact pen (`pens`), which its glow follows
-    let glow_pens = subpixel && !rotated && text_glow(ctx, id);
+    let glow_pens = !rotated && text_glow(ctx, id);
     let mut lines = Vec::with_capacity(result.lines.len());
     // A line after the first at a LineHeight other than 1 sits at the block's whole pixel plus its offset floored, the
     // offset summed in float32 (sim client 0.747, fixtures/text-probe-linepitch.luau: 599 of 600 lines at 1x, 1.5x,
@@ -1155,10 +1139,10 @@ fn text_lines(
                     entry.push(Json::from(glyph.glyph));
                     // The pen at Studio's quarter pixel: the exact pen from the line's start, rounded half up
                     // (glyphs over 32 GUI pixels, 48 px at 1.5x and 32 at 1x: at its whole pixel)
-                    let steps = if !subpixel || glyph_size > 32.0 * pixel_scale { 1.0 } else { 4.0 };
+                    let steps = if glyph_size > 32.0 * pixel_scale { 1.0 } else { 4.0 };
                     let exact = segment_x + glyph.pen - segment_pen + glyph.offset;
                     pens.push((exact, glyph_size, steps, stretch_x));
-                    entry.push(number(if subpixel { (exact * steps + 0.5).floor() / steps } else { whole_glyph_x(segment_x + glyph.pen - segment_pen, glyph.offset) }));
+                    entry.push(number((exact * steps + 0.5).floor() / steps));
                     entry.push(number(round(face_ppem, 5)));
                     if rich {
                         entry.push(Json::from(run_index));
@@ -1446,7 +1430,7 @@ fn reveal_line(line: &Line, cut: LineReveal, glyphs: Json, runs: Option<Json>, r
 }
 
 /// ExportText's fields that do not move with the label (everything but `lines` / `content`).
-fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record, pixel_scale: f64) -> Option<Map<String, Json>> {
+fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record) -> Option<Map<String, Json>> {
     let info = super::text::drawn(record.text.as_ref()?)?;
     let result = &info.layout;
     let x_align = ctx.enum_name(ctx.get(id, K::TextXAlignment as NameId)).unwrap_or("Center").to_string();
@@ -1466,11 +1450,9 @@ fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record
     };
     export.insert("size".into(), scaled(result.size));
     export.insert("textSize".into(), number(info.text_size));
-    // Glyph pens are quarter pixels and the glyphs lightly hinted (Studio 0.747; a scene without this
-    // field has whole-pixel pens and fully hinted glyphs)
-    if text.subpixel || info.world_scale.is_some() {
-        export.insert("subpixel".into(), Json::from(4));
-    }
+    // Glyph pens are quarter pixels and the glyphs lightly hinted (a scene saved before this field has
+    // whole-pixel pens and fully hinted glyphs)
+    export.insert("subpixel".into(), Json::from(4));
     // The glyphs unhinted at their scaled size (`world_text_lines`)
     if info.world_scale.is_some() {
         export.insert("soft".into(), Json::Bool(true));
@@ -1508,14 +1490,6 @@ fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record
     // The FontFace's requested weight (100-900) and style ("normal" / "italic")
     export.insert("weight".into(), number(info.weight));
     export.insert("style".into(), Json::String(info.style.clone()));
-    // (a lone ellipsis stretched from its own floored size instead: `lone_ellipsis`)
-    let quad_scale = match lone_ellipsis(info, pixel_scale) {
-        Some(drawn) => Some(drawn / drawn.floor().max(1.0)).filter(|scale| (scale - 1.0).abs() > 1e-9),
-        None => info.quad_scale,
-    };
-    if let (false, Some(quad_scale)) = (text.subpixel || info.world_scale.is_some(), quad_scale) {
-        export.insert("quadScale".into(), number(quad_scale));
-    }
     // Measured (fixtures/text-probe-selfclip.luau): the object's own ClipsDescendants also cuts its own
     // text (fill, strokes, decorations) to its rect, axis-aligned in screen space even when rotated; a
     // zero-width / zero-height clipping label draws no text. The renderers apply the cut (node rect /
@@ -1530,7 +1504,7 @@ fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record
     if let Some(runs) = &result.runs {
         export.insert("rich".into(), Json::Bool(true));
         let ellipsis = result.lines.iter().any(|line| line.glyphs.last().is_some_and(|glyph| glyph.is_ellipsis()));
-        let mut runs = export_runs(ctx, text, id, runs, &result.lines, ellipsis, (pixel_scale, info.pixel_scale / pixel_scale));
+        let mut runs = export_runs(ctx, text, id, runs, &result.lines, ellipsis);
         // (a <font size> run's glyphs carry their exact ppem in scaled text: no stretch)
         if info.world_scale.is_some() {
             for run in runs.as_array_mut().into_iter().flatten() {
@@ -1783,13 +1757,13 @@ fn export_node(
     }
     geometry(ctx, id, record, matrix, clip, true, &mut node);
     if ctx.is(id, ctx.c.gui_object) {
-        if ctx.is_text_object(id) {
-            if let Some((lines, content)) = text_lines(ctx, out.text, out.registry, id, record, out.pixel_scale, matrix.is_some(), None) {
-                let mut text = text_static(ctx, out.text, id, record, out.pixel_scale).unwrap_or_default();
-                text.insert("lines".into(), lines);
-                text.insert("content".into(), content);
-                node.insert("text".into(), Json::Object(text));
-            }
+        if ctx.is_text_object(id)
+            && let Some((lines, content)) = text_lines(ctx, out.text, out.registry, id, record, out.pixel_scale, matrix.is_some(), None)
+        {
+            let mut text = text_static(ctx, out.text, id, record).unwrap_or_default();
+            text.insert("lines".into(), lines);
+            text.insert("content".into(), content);
+            node.insert("text".into(), Json::Object(text));
         }
         if let Some(scroll) = scroll(ctx, id, record) {
             node.insert("scroll".into(), Json::Object(scroll));
@@ -2287,7 +2261,7 @@ impl Walk<'_, '_, '_, '_> {
                 let layout = &record.text.as_deref().and_then(super::text::drawn).expect("text lines").layout;
                 let reuse_text = reuse_style && entry.text_layout.as_ref().is_some_and(|l| Arc::ptr_eq(l, layout));
                 if !reuse_text || entry.text_static.is_none() {
-                    entry.text_static = text_static(ctx, self.out.text, id, record, self.out.pixel_scale);
+                    entry.text_static = text_static(ctx, self.out.text, id, record);
                 }
                 let mut text = entry.text_static.clone().unwrap_or_default();
                 text.insert("lines".into(), lines);
@@ -3040,21 +3014,6 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
-    /// A pen halfway between two quarter pixels falls by the single-precision sum of the line's start and
-    /// the pen in logical pixels (fixtures/text-probe-tie.luau, layout-text-overflow.luau and
-    /// layout-textpen2.luau at 1.5x): the same pen rounds up in a left-aligned line at 30 px and down in
-    /// a right-aligned one whose box ends at 660 px.
-    /// Whole-pixel text rounds a glyph's offset on its own, (int)(offset + 0.5): a negative one toward zero
-    #[test]
-    fn whole_pixel_glyph_offsets_round_toward_zero() {
-        assert_eq!(super::whole_glyph_x(30.0, -0.516), 30.0);
-        assert_eq!(super::whole_glyph_x(30.0, -1.52), 29.0);
-        assert_eq!(super::whole_glyph_x(30.0, -2.98), 28.0);
-        assert_eq!(super::whole_glyph_x(30.0, -2.5), 28.0);
-        assert_eq!(super::whole_glyph_x(30.0, 0.5), 31.0);
-        assert_eq!(super::whole_glyph_x(29.5, -0.25), 30.0);
-    }
-
     /// A later stretch's start is added to the line's start before its pen (3x, quarter-pixel text: text-probe-richtrunc's centred
     /// two-run lines draw the "o" of "not" at 265 where the pen from the line's start gives 264.75)
     #[test]
@@ -3064,6 +3023,10 @@ mod tests {
         assert_eq!(tie_step(264.875, 3196.0, 3347.0, 3.0, 54.0, 4.0, 0.0, 118.0), 265.0);
     }
 
+    /// A pen halfway between two quarter pixels falls by the single-precision sum of the line's start and
+    /// the pen in logical pixels (fixtures/text-probe-tie.luau, layout-text-overflow.luau and
+    /// layout-textpen2.luau at 1.5x): the same pen rounds up in a left-aligned line at 30 px and down in
+    /// a right-aligned one whose box ends at 660 px.
     #[test]
     fn tied_quarter_pens_round_by_the_line_start() {
         assert_eq!(tie_step(54.625, 30.0, 30.0, 1.5, 30.0, 4.0, 0.0, 0.0), 54.75);

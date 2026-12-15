@@ -1,18 +1,10 @@
-//! Port of runtime/tests/hinted.luau: the hinted truncation-metric cache (cold / warm / corrupt-cache
-//! recovery, R_INTERFACE_HINTED_MAX_SIZE range diagnostics, an unwritable cache, concurrent writers) plus the
-//! glyph raster regression that tools/glyphs/test_rasterize.py ran (frozen Studio i/j crops, now on the
-//! in-process rasterizer, crate::glyphs). Needs the installed Studio fonts; no Python.
-//!
-//! R_INTERFACE_HINTED_MAX_SIZE is process-global (the text engine reads it from the environment), so this file
-//! is its own test binary with a single test. The cache directory is passed through `FontPaths::cache`
-//! (a fresh `out/selftest/hinted-<token>`), away from the normal cache. A new `FontRegistry` stands in
-//! for each `Hinted.Preload` (the Rust port prepares fonts lazily and keeps the loaded metrics in memory).
+//! The glyph raster regression: i/j glyphs of the in-process rasterizer (crate::glyphs) against frozen Studio crops.
+//! Needs the installed Studio fonts.
 
 use std::io::Read;
 use std::path::PathBuf;
 
-use r_interface::engine::text::hinted::sha256_hex;
-use r_interface::engine::text::{FaceId, FontPaths, FontRegistry};
+use r_interface::engine::text::{FontPaths, FontRegistry};
 use r_interface::glyphs::{AtlasEntry, Rasterizer};
 use serde_json::Value;
 
@@ -20,32 +12,6 @@ fn repo() -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let root = std::fs::canonicalize(&root).unwrap_or(root).display().to_string();
     root.trim_start_matches(r"\\?\").replace('\\', "/")
-}
-
-fn entries(directory: &str) -> Vec<String> {
-    let mut names: Vec<String> =
-        std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    names.sort();
-    names
-}
-
-struct Setup {
-    registry: FontRegistry,
-    face: FaceId,
-    path: String,
-    glyph: u32,
-}
-
-/// One `Hinted.Preload`: a fresh registry over the test cache, and SourceSansPro-Regular's ellipsis.
-fn preload(paths: &FontPaths) -> Setup {
-    let mut registry = FontRegistry::new(paths.clone());
-    assert!(registry.content_root().is_some(), "hinted regression requires installed Studio fonts");
-    let face = registry.get_face("rbxasset://fonts/families/SourceSansPro.json", 400.0, "normal").expect("SourceSansPro face");
-    let resolved = registry.face(face).clone();
-    let path = resolved.path.to_string();
-    assert!(path.ends_with("/fonts/SourceSansPro-Regular.ttf"), "unexpected face {path}");
-    let glyph = resolved.font.cmap.get(&0x2026).expect("SourceSansPro has U+2026");
-    Setup { registry, face, path, glyph }
 }
 
 /// PIL's `Image.alpha_composite` alpha channel for a white-on-transparent source over `destination`
@@ -134,82 +100,9 @@ fn base64(text: &str) -> Vec<u8> {
 }
 
 #[test]
-fn hinted_cache() {
+fn dotted_glyphs_match_their_frozen_crops() {
     let root = repo();
-    let token = &sha256_hex(format!("{:?}:{}", std::time::SystemTime::now(), std::process::id()).as_bytes())[..16];
-    let cache = format!("{root}/out/selftest/hinted-{token}");
-    // Keep fault injection away from the normal cache. Single test in this binary: no other thread reads
-    // the environment while it changes.
-    unsafe { std::env::set_var("R_INTERFACE_HINTED_MAX_SIZE", "32") };
-    let mut paths = FontPaths::for_repo(&root);
-    paths.cache = cache.clone();
-    let hinted = format!("{cache}/hinted");
-
-    // Cold
-    let mut setup = preload(&paths);
-    assert_eq!(setup.registry.hinted_advance(setup.face, 30.0, setup.glyph), Some(24.0), "cold hinted advance: {:?}", setup.registry.diagnostics);
-    let names = entries(&hinted);
-    assert_eq!(names.len(), 1, "one font cache and no leftover temporary files: {names:?}");
-    let cached_file = format!("{hinted}/{}", names[0]);
-    let contents = std::fs::read(&cached_file).unwrap();
-    let modified = std::fs::metadata(&cached_file).unwrap().modified().unwrap();
-    let written: Value = serde_json::from_slice(&contents).unwrap();
-    assert_eq!(written["freetype"], "2.14.2");
-    assert_eq!(written["advances"].as_array().map(Vec::len), Some(32));
-
-    // Warm
-    let mut setup = preload(&paths);
-    assert_eq!(setup.registry.hinted_advance(setup.face, 30.0, setup.glyph), Some(24.0), "warm hinted advance: {:?}", setup.registry.diagnostics);
-    assert!(
-        std::fs::read(&cached_file).unwrap() == contents && std::fs::metadata(&cached_file).unwrap().modified().unwrap() == modified,
-        "warm cache rewritten"
-    );
-
-    // Corrupt cache regenerates
-    std::fs::write(&cached_file, "{broken").unwrap();
-    let mut setup = preload(&paths);
-    assert_eq!(setup.registry.hinted_advance(setup.face, 30.0, setup.glyph), Some(24.0), "corrupt cache did not regenerate: {:?}", setup.registry.diagnostics);
-    let regenerated: Value = serde_json::from_slice(&std::fs::read(&cached_file).unwrap()).unwrap();
-    assert_eq!(regenerated["maxSize"].as_f64(), Some(32.0));
-    assert_eq!(std::fs::read(&cached_file).unwrap(), contents, "regeneration is deterministic");
-
-    // Outside R_INTERFACE_HINTED_MAX_SIZE
-    assert_eq!(setup.registry.hinted_advance(setup.face, 33.0, setup.glyph), None);
-    let diagnostic = setup.registry.diagnostics.get(&format!("hinted:{}", setup.path)).cloned().unwrap_or_default();
-    assert!(diagnostic.contains("outside hinted metric range"), "{diagnostic}");
-    setup.registry.diagnostics.clear();
-
-    // An unwritable cache still measures (in memory)
-    let blocked = format!("{cache}/blocked");
-    std::fs::write(&blocked, "not a directory").unwrap();
-    let mut unwritable = paths.clone();
-    unwritable.cache = blocked.clone();
-    let mut setup = preload(&unwritable);
-    assert_eq!(setup.registry.hinted_advance(setup.face, 30.0, setup.glyph), Some(24.0), "{:?}", setup.registry.diagnostics);
-
-    // Concurrent writers of one cache leave one valid file and no temporary files
-    std::fs::remove_file(&cached_file).unwrap();
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                let mut setup = preload(&paths);
-                assert_eq!(setup.registry.hinted_advance(setup.face, 30.0, setup.glyph), Some(24.0));
-            });
-        }
-    });
-    assert_eq!(entries(&hinted), names, "concurrent writes left temporary files");
-    assert_eq!(std::fs::read(&cached_file).unwrap(), contents);
-
-    // A face without U+2026 or "." measures glyph zero, like metrics.py
-    let content = setup.registry.content_root().unwrap().to_string();
-    let fonts = format!("{content}/fonts");
-    let emoji = std::fs::read(format!("{fonts}/TwemojiMozilla.ttf"));
-    if let Ok(bytes) = emoji {
-        let (glyph, advances) = r_interface::glyphs::truncation_advances(&bytes, 4).unwrap();
-        assert_eq!((glyph, advances.len()), (0, 4));
-    }
-
-    dotted_glyphs(&root, &fonts);
-    println!("hinted cache: cold/warm, corrupt-cache recovery, unwritable cache and range diagnostics passed");
-    let _ = std::fs::remove_dir_all(&cache);
+    let registry = FontRegistry::new(FontPaths::for_repo(&root));
+    let content = registry.content_root().expect("this test requires the installed Roblox Studio fonts").to_string();
+    dotted_glyphs(&root, &format!("{content}/fonts"));
 }

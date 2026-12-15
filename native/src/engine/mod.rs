@@ -177,11 +177,11 @@ fn manifest_digest_for(manifest: Option<&Path>) -> Option<String> {
     static DIGESTS: OnceLock<Mutex<ManifestDigestCache>> = OnceLock::new();
     let file = manifest?;
     if let Some(raw) = file.to_str().and_then(boot_pack::lookup_raw_bytes) {
-        return Some(text::hinted::sha256_hex(&raw));
+        return Some(text::digest::sha256_hex(&raw));
     }
     if !lua::modules::is_batch_frozen() {
         let bytes = std::fs::read(file).ok()?;
-        return Some(text::hinted::sha256_hex(&bytes));
+        return Some(text::digest::sha256_hex(&bytes));
     }
     let stamp = files::stamp(file);
     if let Some(st) = stamp {
@@ -193,7 +193,7 @@ fn manifest_digest_for(manifest: Option<&Path>) -> Option<String> {
         }
     }
     let bytes = std::fs::read(file).ok()?;
-    let digest = text::hinted::sha256_hex(&bytes);
+    let digest = text::digest::sha256_hex(&bytes);
     DIGESTS
         .get_or_init(Default::default)
         .lock()
@@ -218,7 +218,7 @@ impl WorkerBundles {
 
     fn expected_with_manifest(&self, key: &str, manifest: Option<&Path>) -> Option<PathBuf> {
         let manifest_digest = manifest_digest_for(manifest)?;
-        let bundle_digest = text::hinted::sha256_hex(format!("{manifest_digest}\0{key}").as_bytes());
+        let bundle_digest = text::digest::sha256_hex(format!("{manifest_digest}\0{key}").as_bytes());
         Some(bundle_cache_path(&self.state, BUNDLE_SCHEMA_VERSION, &bundle_digest))
     }
 
@@ -249,7 +249,7 @@ impl WorkerBundles {
             return reply["file"].as_str().map(PathBuf::from).ok_or_else(|| "the model worker returned no model file".to_string());
         };
 
-        let bundle_digest = text::hinted::sha256_hex(format!("{manifest_digest}\0{key}").as_bytes());
+        let bundle_digest = text::digest::sha256_hex(format!("{manifest_digest}\0{key}").as_bytes());
         let target = bundle_cache_path(&self.state, BUNDLE_SCHEMA_VERSION, &bundle_digest);
         if is_valid_rbxm(&target) {
             return Ok(target);
@@ -540,7 +540,7 @@ mod bundle_tests {
         let manifest = dir.join("manifest.luau");
         let counter = dir.join("calls");
         std::fs::write(&manifest, b"return { a = 1 }").unwrap();
-        let digest = text::hinted::sha256_hex(b"return { a = 1 }");
+        let digest = text::digest::sha256_hex(b"return { a = 1 }");
         let target = catalog_cache_path(&state, CATALOG_SCHEMA_VERSION, &digest);
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
         // Half-written sibling .tmp and truncated target must be ignored and rebuilt cleanly
@@ -561,7 +561,7 @@ mod bundle_tests {
         let manifest = dir.join("manifest.luau");
         let counter = dir.join("calls");
         std::fs::write(&manifest, b"return { shared = true }").unwrap();
-        let digest = text::hinted::sha256_hex(b"return { shared = true }");
+        let digest = text::digest::sha256_hex(b"return { shared = true }");
         let target = catalog_cache_path(&state, CATALOG_SCHEMA_VERSION, &digest);
 
         // Concurrent atomic writes to the exact same key from several threads all succeed
@@ -614,7 +614,7 @@ mod bundle_tests {
         let manifest = dir.join("manifest.luau");
         let counter = dir.join("calls");
         std::fs::write(&manifest, b"return { ver = 1 }").unwrap();
-        let digest = text::hinted::sha256_hex(b"return { ver = 1 }");
+        let digest = text::digest::sha256_hex(b"return { ver = 1 }");
         let old_file = catalog_cache_path(&state, 0, &digest);
         write_catalog_cache(&old_file, 0, &digest, &["Models/Stale".into()]).unwrap();
         // Also verify a current-path file stamped with an older schema version is rejected

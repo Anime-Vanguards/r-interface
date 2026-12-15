@@ -606,7 +606,7 @@ impl FrameStore {
 
     fn scene(&self, path: &Path, scene: &SceneStore) -> Result<()> {
         let bytes = serde_json::to_vec(&scene.to_value())?;
-        let stored = self.directory.join(format!("{}.json", crate::engine::text::hinted::sha256_hex(&bytes)));
+        let stored = self.directory.join(format!("{}.json", crate::engine::text::digest::sha256_hex(&bytes)));
         if !stored.exists() {
             let temporary = self.temporary(&stored);
             fs::write(&temporary, &bytes).with_context(|| format!("Writing {}", temporary.display()))?;

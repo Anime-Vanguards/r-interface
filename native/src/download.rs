@@ -724,7 +724,7 @@ fn record_download(file: &Path, body: &[u8]) -> Result<(), String> {
     if let Some(directory) = record.parent() {
         std::fs::create_dir_all(directory).map_err(|error| format!("creating {}: {error}", directory.display()))?;
     }
-    let sha256 = crate::engine::text::hinted::sha256_hex(body);
+    let sha256 = crate::engine::text::digest::sha256_hex(body);
     write_atomic(&record, format!(r#"{{"sha256":"{sha256}","size":{}}}"#, body.len()).as_bytes())
 }
 
@@ -1890,7 +1890,7 @@ pub(crate) mod tests {
     const ALLOWED: (&str, &str) = (COOKIE_SETTING, "1");
 
     fn sha256(bytes: &[u8]) -> String {
-        crate::engine::text::hinted::sha256_hex(bytes)
+        crate::engine::text::digest::sha256_hex(bytes)
     }
 
     fn record(assets: &Path, name: &str) -> Value {

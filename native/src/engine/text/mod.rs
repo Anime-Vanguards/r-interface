@@ -1,5 +1,5 @@
 //! Text engine (phase 1 of the native engine, notes/rust-engine.md "Text API"): a bit-exact port of
-//! runtime/text (opentype.luau, fonts.luau, hinted.luau, richtext.luau, layout.luau) and of the text
+//! runtime/text (opentype.luau, fonts.luau, richtext.luau, layout.luau) and of the text
 //! measurement in runtime/layout/init.luau (`LayoutText`: TextScaled, UITextSizeConstraint, automatic
 //! width). `native/tests/text_corpus.rs` replays 85 399 cases frozen in `out/golden/text-corpus.json`:
 //! the Luau runtime's results when it was retired, re-recorded where Studio-verified changes of text
@@ -11,7 +11,7 @@
 
 pub mod compose;
 pub mod fonts;
-pub mod hinted;
+pub mod digest;
 pub mod layout;
 pub mod measure;
 /// Luau number semantics (the engine's, which its layout follows too)
@@ -119,17 +119,6 @@ pub struct TextEngine {
     pub(crate) rich_count: usize,
     pub(crate) ellipsis_cache: FxHashMap<(FaceId, u64), Arc<(Vec<Glyph>, f64)>>,
     pub(crate) scratch_codepoints: Vec<utf8::Codepoint>,
-    /// Which of Studio's two text drawings is laid out (`subpixel_setting`): true, pens at quarter pixels
-    /// (what Studio draws); false, every advance a whole pixel.
-    /// `set_subpixel` changes it.
-    pub(crate) subpixel: bool,
-}
-
-/// The text mode an engine starts in: `R_INTERFACE_TEXT_SUBPIXEL` (`on` / `off`), by default what production
-/// Studio 0.750 draws, quarter-pixel pens (docs/text.md "Text modes").
-/// (Read when an engine is made: a batch job has its own, [`variable`].)
-pub fn subpixel_setting() -> bool {
-    subpixel_value(variable("R_INTERFACE_TEXT_SUBPIXEL").as_deref())
 }
 
 /// How this module reads a `R_INTERFACE_*` variable when it is not the process environment's to answer: the
@@ -143,12 +132,6 @@ pub(crate) fn variable(name: &str) -> Option<String> {
         Some(lookup) => lookup(name),
         None => std::env::var(name).ok(),
     }
-}
-
-/// `R_INTERFACE_TEXT_SUBPIXEL`'s meaning (cli/paths.mjs `textSubpixel` reads it the same way): off for `off`,
-/// `disabled`, `false` and `0`; on, the default, otherwise.
-pub fn subpixel_value(value: Option<&str>) -> bool {
-    !matches!(value.map(|value| value.trim().to_ascii_lowercase()).as_deref(), Some("off" | "disabled" | "false" | "0"))
 }
 
 impl TextEngine {
@@ -169,26 +152,6 @@ impl TextEngine {
             rich_count: 0,
             ellipsis_cache: FxHashMap::default(),
             scratch_codepoints: Vec::new(),
-            subpixel: subpixel_setting(),
-        }
-    }
-
-    /// Whether text is laid out for quarter-pixel pens (`subpixel_setting`).
-    pub fn subpixel(&self) -> bool {
-        self.subpixel
-    }
-
-    /// Chooses the text mode; the layouts and shapes cached in the other mode are dropped.
-    pub fn set_subpixel(&mut self, subpixel: bool) {
-        if self.subpixel != subpixel {
-            self.subpixel = subpixel;
-            self.measure_cache.clear();
-            self.measure_count = 0;
-            self.shape_cache.clear();
-            self.shape_count = 0;
-            self.rich_shape_cache.clear();
-            self.rich_count = 0;
-            self.ellipsis_cache.clear();
         }
     }
 

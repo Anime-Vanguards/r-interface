@@ -144,7 +144,7 @@ try {
 	// as a fixture, prints every script in the DataModel
 	const engine = process.env.R_INTERFACE_BIN || await ensureEngine();
 	const env = { ...process.env, R_INTERFACE_BIN: engine, R_INTERFACE_STATE_DIR: at("state"), R_INTERFACE_NO_SERVICE: "1" };
-	for (const key of ["R_INTERFACE_PROJECT", "R_INTERFACE_TEXT_SUBPIXEL", "R_INTERFACE_STUDIO_CAPTURE", "R_INTERFACE_STUDIO"]) delete env[key];
+	for (const key of ["R_INTERFACE_PROJECT", "R_INTERFACE_STUDIO_CAPTURE", "R_INTERFACE_STUDIO"]) delete env[key];
 	// (run from the project's folder, as the story's path relative to it is what Studio used to be asked for)
 	const cli = (args, extraEnv = {}) => new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [path.join(root, "cli", "r-interface.mjs"), ...args], { cwd: dir, windowsHide: true, env: { ...env, ...extraEnv } });

@@ -11,14 +11,15 @@
 // engine mounts the whole tree as instances and reads a script only when it is required, so another
 // tab's module that was never required stays empty: the bundle covers what the story requires when it
 // mounts and runs for --time, plus every file the scan below finds). Eagerly read files (.meta.json,
-// models, project files, snapshots, data/) are included whole. Fonts: every Studio font, the cloud
-// fonts the scenes use and the cloud fallback, with the hinted-metric cache entries of all of them.
-// Images: the scenes', plus every rbxassetid / rbxasset literal of the required sources (what other
+// models, project files, snapshots, data/) are included whole. Fonts: the cloud fonts the scenes use and
+// the cloud fallback.
+// Images: the scenes', plus every rbxassetid literal of the required sources (what other
 // tabs and states show), resolved offline as the native app resolves them (`r-interface assets fetch
 // --offline`, cli/assets.mjs resolveAll), recorded in an image map the module reads (R_INTERFACE_WEB_IMAGES).
 //
-// The bundle holds Roblox Studio's installed fonts, which belong to Roblox or its licensors: a bundle
-// is for your own machine and must never be committed, published or shared.
+// Nothing is copied from a Roblox Studio install: a bundle has none of Studio's built-in fonts or rbxasset:// images, so
+// text in those fonts and those images are not drawn in the page. The stories' own assets are in it: share it only if
+// you may share those.
 //
 // Output (<out>, required, outside this checkout):
 //   index.html          a plain test page (tools/web/serve.mjs serves the directory)
@@ -42,13 +43,8 @@ import { placeOf, placeRoots, readPlaces } from "../../cli/places.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
 const PART_BYTES = 12 * 1024 * 1024;
-// engine/text/fonts.rs FALLBACK_FILES / CLOUD_FALLBACK_FILES (the registry loads the whole chain)
-const FALLBACK_FONTS = ["SourceSansPro-Regular.ttf", "Arimo-Regular.ttf", "RobloxEmoji.ttf", "TwemojiMozilla.ttf", "NotoSansThaiUI-Regular.ttf", "NotoNaskhArabicUI-Regular.ttf", "NotoSansDevanagariUI-Regular.ttf"];
+// engine/text/fonts.rs CLOUD_FALLBACK_FILES (the registry loads the whole chain)
 const CLOUD_FALLBACK_IDS = ["123924484074402"];
-// engine/text/hinted.rs: GENERATOR_VERSION, the compiled-in FreeType, the default size range
-const HINTED_GENERATOR = 1;
-const FREETYPE_VERSION = "2.14.2";
-const HINTED_MAXIMUM = 2048;
 
 const sha256 = data => crypto.createHash("sha256").update(data).digest("hex");
 
@@ -127,7 +123,7 @@ function parseArgs(argv) {
 // later would otherwise be an empty file in the page.
 export async function bundle({ stories, project = defaultProject(), out, place, viewport = "1200x900", scale = 1.5, time = 1, margin = 0, controls = {}, snapshots = true, explore = {}, cloudFallback = false, engine, web, log = message => console.error(message) }) {
 	const { stateDir } = await import(pathToFileURL(path.join(REPO, "cli", "paths.mjs")).href);
-	const { resolveAll, studioContentRoots } = await import(pathToFileURL(path.join(REPO, "cli", "assets.mjs")).href);
+	const { resolveAll } = await import(pathToFileURL(path.join(REPO, "cli", "assets.mjs")).href);
 	const { findNativeApp } = await import(pathToFileURL(path.join(REPO, "tools", "native-app", "config.mjs")).href);
 	const { WEB_DIRECTORY, webModuleStatus } = await import(pathToFileURL(path.join(REPO, "tools", "native-app", "build.mjs")).href);
 	const state = stateDir();
@@ -138,21 +134,19 @@ export async function bundle({ stories, project = defaultProject(), out, place, 
 	if (!fs.existsSync(path.join(web, "r_interface_web.wasm"))) throw new Error(`no web module in ${web}: run \`node tools/native-app/build.mjs --wasm\``);
 	const webStatus = webModuleStatus();
 	if (web === WEB_DIRECTORY && webStatus.state !== "current") log(`r-interface: the web module in ${web} was built from other sources (${webStatus.state}); rebuild with \`node tools/native-app/build.mjs --wasm\``);
-	const studio = studioContentRoots().find(root => fs.existsSync(path.join(root, "content", "fonts")));
-	if (!studio) throw new Error("no Roblox Studio install with content/fonts (fonts and rbxasset:// images come from it)");
 	const files = stories.map(story => path.resolve(fs.existsSync(story) ? story : path.join(project, story)));
 	for (const file of files) if (!fs.existsSync(file)) throw new Error(`no such story: ${file}`);
-	// Never inside this checkout: the bundle holds Roblox Studio's fonts, which must not be committed or published
-	if (!out) throw new Error("--out <dir> is required: a bundle holds Roblox Studio's fonts, so write it outside this checkout");
+	// Never inside this checkout: the bundle holds the stories' assets, which must not be committed
+	if (!out) throw new Error("--out <dir> is required: a bundle holds the stories' assets, so write it outside this checkout");
 	out = path.resolve(out);
 	const inside = path.relative(REPO, out);
-	if (!inside || (!inside.startsWith("..") && !path.isAbsolute(inside))) throw new Error(`${out} is inside this checkout: a bundle holds Roblox Studio's fonts, which must not be committed or published; pick a directory outside it`);
-	log("r-interface: the bundle holds Roblox Studio's installed fonts (Roblox's or licensed to Roblox): keep it on this machine, never commit, publish or share it");
+	if (!inside || (!inside.startsWith("..") && !path.isAbsolute(inside))) throw new Error(`${out} is inside this checkout: a bundle holds the stories' assets, which must not be committed; pick a directory outside it`);
+	log("r-interface: the bundle has no Studio fonts or rbxasset:// images; text in Studio's fonts is not drawn");
 	const [vw, vh] = viewport.split("x").map(Number);
 
 	// Virtual paths: /project (the project), /r-interface (this checkout: data/), /state (the state dir: asset
-	// cache, hinted metrics, snapshots), /studio (the Studio version root)
-	const bases = [[state, "/state"], [project, "/project"], [REPO, "/r-interface"], [path.resolve(studio), "/studio"]];
+	// cache, snapshots)
+	const bases = [[state, "/state"], [project, "/project"], [REPO, "/r-interface"]];
 	const virtual = file => {
 		const absolute = path.resolve(file);
 		for (const [base, target] of bases) {
@@ -254,16 +248,13 @@ export async function bundle({ stories, project = defaultProject(), out, place, 
 	if (snapshotDir) listTree(snapshotDir, () => true);
 	listTree(path.join(REPO, "data"), () => true);
 
-	// 3. Fonts: every Studio font and family file; cloud fonts the scenes use, the cloud fallback and
-	// the cloud font index; hinted metrics for all of them
+	// 3. Fonts: the cloud fonts the scenes use, the cloud fallback and the cloud font index
 	const cloudFonts = new Set();
 	for (const scene of scenes) {
 		for (const font of list(scene.fonts)) {
 			if (font && font.file && path.resolve(font.file).startsWith(path.resolve(state))) cloudFonts.add(path.resolve(font.file));
 		}
 	}
-	listTree(path.join(studio, "content", "fonts"), () => true);
-	listTree(path.join(studio, "ExtraContent", "LuaPackages", "Packages", "_Index", "BuilderIcons"), (full, name) => /\.(ttf|otf|ttc|json)$/i.test(name));
 	const assetDir = path.join(state, "assets");
 	dirs.add(assetDir);
 	for (const entry of fs.existsSync(assetDir) ? fs.readdirSync(assetDir) : []) {
@@ -272,14 +263,6 @@ export async function bundle({ stories, project = defaultProject(), out, place, 
 		listed.add(full);
 		// The cloud fallback (a 16 MB CJK face) only when a scene draws with it or `cloudFallback`
 		if (entry === "fonts.json" || cloudFonts.has(full) || cloudFallback && CLOUD_FALLBACK_IDS.some(id => entry.startsWith(`${id}.`))) include(full);
-	}
-	const fingerprint = sha256(JSON.stringify(["r-interface-hinted", HINTED_GENERATOR, FREETYPE_VERSION, process.env.FREETYPE_PROPERTIES || ""]));
-	const hintedMissing = [];
-	for (const font of [...contents].filter(file => /\.(ttf|otf|ttc)$/i.test(file))) {
-		const key = sha256(`2:${fingerprint}:${HINTED_MAXIMUM}:${sha256(fs.readFileSync(font))}`);
-		const cached = path.join(state, "hinted", `${key}.json`);
-		if (fs.existsSync(cached)) include(cached);
-		else hintedMissing.push(path.basename(font));
 	}
 
 	// 4. Images: the scenes', then every literal of the required sources (other tabs and states)
@@ -300,7 +283,7 @@ export async function bundle({ stories, project = defaultProject(), out, place, 
 			continue;
 		}
 		// (a pinned version's whole spelling, rbxassetid://N&version=V: its own image)
-		for (const match of text.matchAll(/rbxassetid:\/\/\d+(?:&[^\s"'`<>\\]*)?|rbxasset:\/\/[\w\-./@]+\.(?:png|jpg|jpeg)/gi)) uris.add(match[0]);
+		for (const match of text.matchAll(/rbxassetid:\/\/\d+(?:&[^\s"'`<>\\]*)?/gi)) uris.add(match[0]);
 		for (const match of text.matchAll(/"(\d{8,})"|\b(\d{9,})\b/g)) uris.add(`rbxassetid://${match[1] || match[2]}`);
 	}
 	// The engine's own resolver (`r-interface assets fetch --offline`): the cache and local files, as a render finds them
@@ -308,11 +291,14 @@ export async function bundle({ stories, project = defaultProject(), out, place, 
 	const imageMap = {};
 	const sceneMissing = [];
 	for (const [uri, result] of resolved) {
+		// (a built-in image is the Studio install's)
+		if (/^rbxasset:\/\//i.test(uri)) {
+			if (sceneUris.has(uri)) sceneMissing.push(uri);
+			continue;
+		}
 		if (result.file && /^image\//.test(result.mime || "image/")) {
 			include(result.file);
 			imageMap[uri] = virtual(result.file);
-			// export.rs probes @2x / @3x variants of rbxasset images
-			if (/^rbxasset:\/\//i.test(uri)) for (const suffix of ["@2x", "@3x"]) include(result.file.replace(/(\.\w+)$/, `${suffix}$1`));
 		} else if (sceneUris.has(uri)) {
 			imageMap[uri] = { error: result.error || "not an image" };
 			sceneMissing.push(uri);
@@ -347,7 +333,7 @@ export async function bundle({ stories, project = defaultProject(), out, place, 
 	const wasm = fs.readFileSync(path.join(web, "r_interface_web.wasm"));
 	const module = "r-interface-web.gz.wasm";
 	fs.writeFileSync(path.join(out, module), gzipWasm(wasm));
-	const env = { R_INTERFACE_STATE_DIR: "/state", R_INTERFACE_ROBLOX_CONTENT: "/studio/content", R_INTERFACE_WEB_IMAGES: "/r-interface/web-images.json" };
+	const env = { R_INTERFACE_STATE_DIR: "/state", R_INTERFACE_WEB_IMAGES: "/r-interface/web-images.json" };
 	// `bytes`: what the page downloads (compressed), for its progress
 	const bytes = [...parts, module].reduce((sum, name) => sum + fs.statSync(path.join(out, name)).size, 0);
 	const index = { schema: 1, stories: configs, env, bytes, module, dirs: dirList, files: entries, empty, parts };
@@ -364,7 +350,6 @@ export async function bundle({ stories, project = defaultProject(), out, place, 
 		requiredModules: required.size,
 		images: Object.values(imageMap).filter(value => typeof value === "string").length,
 		sceneImagesMissing: sceneMissing,
-		hintedMissing,
 		bytes: {
 			packed: packed.length,
 			parts: parts.map(name => [name, size(name)]),

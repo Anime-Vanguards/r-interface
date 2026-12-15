@@ -927,11 +927,11 @@ assert.throws(() => findEngine(), err => err.message.includes(${JSON.stringify(d
 	const stateDir = path.join(dir, "state");
 	const env = { ...process.env, R_INTERFACE_STATE_DIR: stateDir, R_INTERFACE_NO_SERVICE: "1" };
 	try {
-		const first = spawnSync(process.execPath, ["tools/engine/golden.mjs", "--fast", "--filter", "fast/edit/text-probe-rich@whole", "--rerun"], {
+		const first = spawnSync(process.execPath, ["tools/engine/golden.mjs", "--fast", "--filter", "fast/edit/text-probe-rich", "--rerun"], {
 			cwd: root, encoding: "utf8", windowsHide: true, env,
 		});
 		assert.equal(first.status, 0, `golden in isolated R_INTERFACE_STATE_DIR failed:\n${first.stdout}\n${first.stderr}`);
-		assert.match(first.stdout, /1\/1 identical to the golden output/, first.stdout);
+		assert.match(first.stdout, /\b(\d+)\/\1 identical to the golden output/, first.stdout);
 		assert.doesNotMatch(first.stdout, /could not get cloud font inputs/, first.stdout);
 		// (the frozen inputs golden reads: R_INTERFACE_GOLDEN_INPUTS's, as golden.mjs --inputs, else the checkout's)
 		const inputs = process.env.R_INTERFACE_GOLDEN_INPUTS ? path.resolve(process.env.R_INTERFACE_GOLDEN_INPUTS) : path.join(root, "out", "golden");
@@ -940,7 +940,7 @@ assert.throws(() => findEngine(), err => err.message.includes(${JSON.stringify(d
 			assert.ok(fs.existsSync(path.join(stateDir, "assets")), "cloud fonts must be cached inside R_INTERFACE_STATE_DIR/assets");
 		}
 
-		const second = spawnSync(process.execPath, ["tools/engine/golden.mjs", "--fast", "--filter", "fast/edit/text-probe-rich@whole"], {
+		const second = spawnSync(process.execPath, ["tools/engine/golden.mjs", "--fast", "--filter", "fast/edit/text-probe-rich"], {
 			cwd: root, encoding: "utf8", windowsHide: true, env,
 		});
 		assert.equal(second.status, 0, `golden cached rerun failed:\n${second.stdout}\n${second.stderr}`);

@@ -60,7 +60,7 @@ jobs:
         run: npm ci
       - name: Download FreeType
         run: node tools/native-app/build.mjs --prepare
-      # text_studio, text_hinted and the TextBox editing test measure text with Studio's fonts; seven
+      # text_studio, text_hinted (the glyph crops) and the TextBox editing test measure text with Studio's fonts; seven
       # render tests draw with the GPU, and the runner has none (they crashed the test process).
       # native_snapped_image_pixels_match_canonical_canvas records a hardware GPU's answers at texel ties; its
       # geometry is checked here by render::image_records::tests::hardware_sampled_quads_submit_the_measured_geometry

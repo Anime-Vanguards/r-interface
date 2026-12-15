@@ -91,7 +91,7 @@ r-object-archive = { git = "https://github.com/Anime-Vanguards/r-object", rev = 
 rustc-hash = "2.1.3"
 chrono = "0.4.45"
 # Rust engine text (native/src/engine/text): Studio content lookup like Lune's roblox.studioContentPath,
-# and the SHA-256 keys of the shared hinted-metric cache (.cache/hinted)
+# and SHA-256 keys (src/engine/text/digest.rs)
 roblox_install = "1.2.0"
 sha2 = "0.10.9"
 # The exact versions the emulator pins (its Cargo.toml says why): mlua and mlua-sys bind the C API of the Luau release it

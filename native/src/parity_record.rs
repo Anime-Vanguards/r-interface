@@ -27,8 +27,3 @@ pub(crate) fn record(id: &str, total: usize, misses: &[Miss]) {
     std::fs::create_dir_all(&dir).expect("parity records folder");
     std::fs::write(dir.join(format!("{id}.json")), serde_json::to_string_pretty(&body).expect("record")).expect("parity record");
 }
-
-/// The fixture file of a fixture name as the capture files key them (`layout-f32-lists`, `name@1x`)
-pub(crate) fn fixture(name: &str) -> String {
-    format!("fixtures/{}.luau", name.split('@').next().unwrap_or(name))
-}
