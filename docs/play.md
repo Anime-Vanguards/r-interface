@@ -43,6 +43,11 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
   teleport `Failed to send teleport authorization request` (a reserved server's also fires `OnTeleport` and
   `TeleportInitFailed`). A game shows its teleport failure at once instead of waiting out its own timeout on its
   loading screen. A `--server-harness` answers them instead.
+- **What could not be loaded** is said on stderr when it fails: `r-interface play: asset left out of the world: ...`
+  for the world's, then with a count while frames go on without it, and `r-interface play: image left out of the GUI:
+  <instance>: <asset>: <why>` for a GUI's image, on the screen or on a SurfaceGui or BillboardGui, once. An image still downloading is not said. A headless session loads images
+  when it draws (`screenshot`, or a `step` with `"draw":true`). `stats` has them all under `times.notDrawn`;
+  `R_INTERFACE_PLAY_LEFT_OUT=0` turns it off.
 - **A frame behind:** the world and the GUI of the frame the engine stepped last are drawn, each on a thread of its own,
   while the engine steps the next one. The window shows the engine's frame before the one it just stepped, and a frame
   takes about as long as the slowest of the three instead of their sum. `R_INTERFACE_PLAY_PIPELINE=0` steps each frame, then

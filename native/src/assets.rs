@@ -1331,6 +1331,14 @@ impl AssetStore {
         }
     }
 
+    /// The images the scene shows that failed to load, each with why; a ViewportFrame's picture is none of them
+    pub fn failed_images(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.image_errors.iter().filter(|(uri, _)| viewport_slot(uri).is_none() && self.active_images.contains(*uri)).map(|(uri, message)| {
+            let why = message.strip_prefix("Missing image ").and_then(|rest| rest.strip_prefix(uri.as_str())?.strip_prefix(": "));
+            (uri.as_str(), why.unwrap_or(message))
+        })
+    }
+
     /// Why each image the scene shows failed to load (`Missing image <uri>: <reason>`), in URI order
     pub fn failed_image_messages(&self) -> Vec<&str> {
         let mut failed: Vec<(&String, &String)> = self.image_errors.iter().filter(|(uri, _)| self.active_images.contains(*uri)).collect();

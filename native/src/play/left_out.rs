@@ -1,5 +1,6 @@
 //! What a play run's frames left out, by reason: frames whose draw failed (the window kept showing its last frame, world
-//! and GUI alike), world GUIs r-object drew no texture for, and assets the world drew without. Each reason is said when it
+//! and GUI alike), world GUIs r-object drew no texture for, assets the world drew without, and images the GUI drew without
+//! (each said once: gui_images.rs). Each reason is said when it
 //! first comes, then with its count while it repeats (a frame's every few seconds, the others' every minute: an asset
 //! missing for good would fill the log), and the run's counts go into its frame times
 //! (`r-interface play: frame times`, the session's `stats`) and the overlay. A window whose frames fail on and off looks like a
@@ -23,6 +24,8 @@ pub enum Kind {
     WorldGui,
     /// An asset the world drew without (a mesh, a texture)
     Asset,
+    /// An image a GUI drew without, on the screen or in the world
+    GuiImage,
 }
 
 impl Kind {
@@ -31,6 +34,7 @@ impl Kind {
             Kind::Frame => "frame",
             Kind::WorldGui => "worldGui",
             Kind::Asset => "asset",
+            Kind::GuiImage => "guiImage",
         }
     }
 
@@ -43,6 +47,8 @@ impl Kind {
             (Kind::WorldGui, _) => "world GUIs not drawn",
             (Kind::Asset, 1) => "asset left out of the world",
             (Kind::Asset, _) => "assets left out of the world",
+            (Kind::GuiImage, 1) => "image left out of the GUI",
+            (Kind::GuiImage, _) => "images left out of the GUI",
         }
     }
 }
@@ -219,6 +225,21 @@ impl LeftOut {
         None
     }
 
+    /// The GUI image `uri` that failed for `why`: the line to say when that is new. It failed once, however many frames draw
+    /// without it, so it is counted once, and apart from an image whose id differs (its digits are not masked). `about`: the
+    /// instance that shows it; `clean`: the id and the reason as the log may show them. A replay's [`LeftOut::log`] has none
+    /// of them: the frame a download fails in is no frame's doing.
+    pub fn note_image(&mut self, uri: &str, why: &str, about: impl FnOnce() -> String, clean: impl Fn(&str) -> String) -> Option<String> {
+        if !self.on {
+            return None;
+        }
+        let std::collections::btree_map::Entry::Vacant(entry) = self.tallies.entry((Kind::GuiImage, format!("{uri}: {why}"))) else { return None };
+        let latest = format!("{}: {}: {}", about(), clean(uri), clean(why));
+        let line = format!("r-interface play: {}: {latest}", Kind::GuiImage.noun(1));
+        entry.insert(Tally { total: 1, unsaid: 0, latest });
+        Some(line)
+    }
+
     /// The lines for the reasons that came again since they were last said (`now`): a frame's at most every few seconds,
     /// the others' every minute.
     pub fn due(&mut self, now: Instant) -> Vec<String> {
@@ -343,6 +364,21 @@ mod tests {
         assert_eq!(off.note(Kind::Frame, "x", None), None);
         assert_eq!(off.frames(), 0);
         assert!(off.summary().is_none());
+    }
+
+    #[test]
+    fn a_gui_image_is_said_once_for_each_reason() {
+        let mut left = LeftOut::new(true);
+        left.log();
+        let mut note = |uri: &str, why: &str| left.note_image(uri, why, || "Players.Player.PlayerGui.Hud.Icon".into(), str::to_string);
+        assert_eq!(note("rbxassetid://11", "HTTP 403").as_deref(), Some("r-interface play: image left out of the GUI: Players.Player.PlayerGui.Hud.Icon: rbxassetid://11: HTTP 403"));
+        assert!(note("rbxassetid://12", "HTTP 403").is_some(), "another image, though only its digits differ");
+        assert!(note("rbxassetid://11", "HTTP 403").is_none(), "the same image for the same reason");
+        assert!(note("rbxassetid://11", "HTTP 404").is_some(), "another reason");
+        assert!(left.take().is_empty(), "none in a replay's log");
+        assert!(left.due(Instant::now()).is_empty() && left.due(Instant::now() + Duration::from_secs(600)).is_empty(), "never said again");
+        assert_eq!(left.summary().unwrap()["reasons"].as_array().unwrap().len(), 3);
+        assert_eq!(LeftOut::new(false).note_image("rbxassetid://11", "HTTP 403", String::new, str::to_string), None);
     }
 
     /// A frame whose GUI failed on a text whose glyph was stranded (as every such frame did before r-interface eedb11c, and does

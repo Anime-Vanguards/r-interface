@@ -29,6 +29,7 @@ mod direct;
 mod evals;
 pub mod fetch_log;
 pub mod flag;
+mod gui_images;
 pub mod guis;
 pub mod keys;
 pub mod left_out;
@@ -3151,6 +3152,7 @@ impl Play {
             {
                 eprintln!("{line}");
             }
+            self.note_gui_images();
             for line in self.left_out.due(Instant::now()) {
                 eprintln!("{line}");
             }
@@ -3241,6 +3243,7 @@ impl Play {
         {
             eprintln!("{line}");
         }
+        self.note_gui_images();
         for line in self.left_out.due(Instant::now()) {
             eprintln!("{line}");
         }
@@ -3461,7 +3464,9 @@ impl Play {
     fn draw_gui(&mut self, settle: bool) -> Result<crate::render::gpu::RenderedFrame> {
         let gui = self.gui.as_mut().expect(BACK);
         let presented = present_gui(&mut gui.assets, &self.scene, &mut self.presentation, settle, settle);
-        gui.draw(&presented)
+        let frame = gui.draw(&presented);
+        self.note_gui_images();
+        frame
     }
 }
 

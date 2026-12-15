@@ -168,6 +168,7 @@ fn render(renderer: &mut StoryRenderer, argv: &[String], out: &Path, offline: bo
         Err(error) => Err(error),
     };
     let (mut result, pixels) = renderer.render(&args, out, options, move |_| output, || {})?;
+    super::gui_images::note_world(&result["summary"]);
     let pixels = pixels.ok_or_else(|| anyhow!("r-interface drew no pixels"))?;
     result["width"] = json!(pixels.width);
     result["height"] = json!(pixels.height);
@@ -191,6 +192,7 @@ fn render_model(renderer: &mut StoryRenderer, model: &[u8], args: &[String], off
     };
     let options = RenderOptions { png: true, offline, pixels: true, no_files: true, texture: true, ..Default::default() };
     Some(renderer.render(&args, Path::new(""), options, move |_| output, || {}).and_then(|(mut result, pixels)| {
+        super::gui_images::note_world(&result["summary"]);
         let pixels = pixels.ok_or_else(|| anyhow!("r-interface drew no pixels"))?;
         result["width"] = json!(pixels.width);
         result["height"] = json!(pixels.height);
