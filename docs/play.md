@@ -309,12 +309,15 @@ So that a CDN's passing failure cannot reach an exactness check at all, a refere
 starts from a copy of it in its own `<out>/store` (the reference's is never written) and downloads only what the
 reference did not. A timed replay (`--time`) measures downloads and never starts from it, nor does `--no-seed` (a cold
 run) or `R_INTERFACE_REPLAY_SEED_STORE=0`. `replay.json`'s `store` says which ran (`seeded`, `kept` or `own` and why), where,
-and its size.
+and its size. A seeded replay downloads nothing more (`R_INTERFACE_REPLAY_STORE_ONLY=1`: r-object's and the GUI's asset downloads only, not
+the game's HTTP), so an asset the reference could not download (a CDN's 502 during its run) falls back here as it did there. `--live-downloads` (or `R_INTERFACE_REPLAY_LIVE_DOWNLOADS=1`) still downloads what
+the reference's store lacks, to check against live downloads. Plain play and the app download as always.
 
 A replay also pins the GPU memory budget every room decision reads (r-object's `R_OBJECT_VRAM_BUDGET_MB`): the reference's
 when checked against one, else the GPU's own memory. The budget Windows grants moves with other programs' use; pinned,
-a replay leaves out the same assets whatever else runs. A frame where the system granted less than the pin counts as
-one that left something out for GPU memory (item above). `replay.json`'s `gpu` has the pin, the lowest grant and the
+a replay leaves out the same assets whatever else runs. A frame where the system granted less than the pin while this
+replay used more than 90 % of that grant counts as one that left something out for GPU memory (item above); a reference's
+own grant entries are never read. `replay.json`'s `gpu` has the pin, the lowest grant and the
 frames under it. `R_INTERFACE_REPLAY_GPU_PIN=0`: the system's budget, as the live app always uses.
 
 Headless profile replay releases recording data after handing each sample to the

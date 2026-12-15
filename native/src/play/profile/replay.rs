@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::{Input, MANIFEST, Segment, VERSION, frame_line, full_checkpoint, lines, read_lines, reference::{self, Reference}};
 use crate::play::{DrawAssets, Options, Play, clock_tape, fetch_log, flag, left_out};
 
-const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--assets complete|window] [--against <replay>] [--keep-store] [--no-seed] [--exe <r-interface.exe>]
+const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--assets complete|window] [--against <replay>] [--keep-store] [--no-seed] [--live-downloads] [--exe <r-interface.exe>]
   frames wait for complete assets by default. Window mode streams them during play. Screenshots still wait.
   a frame is a place's (0 the first, a teleport the next) and its number there; a bare number is in the place the profile started in";
 
@@ -109,6 +109,8 @@ struct Args {
     keep_store: bool,
     /// Never start from the reference's store: download as a cold run does
     no_seed: bool,
+    /// Started from the reference's store, still download what it lacks (checked against live downloads)
+    live_downloads: bool,
 }
 
 fn parse(argv: &[String]) -> Result<Args, String> {
@@ -129,6 +131,7 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--against" => args.against = Some(PathBuf::from(value()?)),
             "--keep-store" => args.keep_store = true,
             "--no-seed" => args.no_seed = true,
+            "--live-downloads" => args.live_downloads = true,
             "--time" => args.time = true,
             "--assets" => {
                 args.assets = match value()?.as_str() {
@@ -442,7 +445,9 @@ impl Check {
         let granted = vram.granted >> 20;
         self.gpu.pinned_mb = vram.budget >> 20;
         self.gpu.lowest_granted_mb = Some(self.gpu.lowest_granted_mb.map_or(granted, |lowest| lowest.min(granted)));
-        if vram.granted < vram.budget {
+        // (a grant under the pin matters only once this replay's use passes the room the grant leaves: r-object refuses past 90 % of
+        // its budget; below that the same assets load either way. Windows never grants a whole GPU, so the grant alone says nothing)
+        if vram.granted < vram.budget && vram.usage > vram.granted / 100 * 90 {
             self.gpu.frames_under += 1;
             let key = "the system granted less GPU memory than the pinned budget".to_string();
             self.left_here.entry(at).or_default().insert(("gpu-memory".to_string(), key.clone()));
@@ -481,6 +486,10 @@ impl Check {
 fn replay(args: &Args) -> Result<Value> {
     // (the build, before the run's settings replace this process's: R_INTERFACE_BUILD_COMMIT names its commit)
     let build = flag::build_info();
+    // (the replay's own switches, read before the run's settings replace this process's R_INTERFACE_* variables)
+    let seed_off = std::env::var("R_INTERFACE_REPLAY_SEED_STORE").as_deref() == Ok("0");
+    let gpu_pin_off = std::env::var("R_INTERFACE_REPLAY_GPU_PIN").as_deref() == Ok("0");
+    let live_downloads = args.live_downloads || std::env::var("R_INTERFACE_REPLAY_LIVE_DOWNLOADS").as_deref() == Ok("1");
     let profile = Profile::read(&args.profile)?;
     let profile_id = reference::profile_id(&profile.dir)?;
     let against = args.against.as_deref().map(|dir| Reference::read(dir, &profile_id)).transpose()?;
@@ -574,7 +583,7 @@ fn replay(args: &Args) -> Result<Value> {
     options.download_ahead = requested.effective() == DrawAssets::Window;
     // where its downloads go: a reference's copy for an exactness check, its own kept store, or the settings' (store_plan)
     let reference_store = against.as_ref().map(|reference| reference.dir.join(reference::STORE)).filter(|store| store.is_dir());
-    let plan = store_plan(args.keep_store, args.no_seed, args.time, std::env::var("R_INTERFACE_REPLAY_SEED_STORE").as_deref() == Ok("0"), reference_store.is_some());
+    let plan = store_plan(args.keep_store, args.no_seed, args.time, seed_off, reference_store.is_some());
     let own_store = out.join(reference::STORE);
     let mut store = json!({"mode": match plan { StorePlan::Own(_) => "own", StorePlan::Kept => "kept", StorePlan::Seeded => "seeded" }});
     match &plan {
@@ -595,6 +604,15 @@ fn replay(args: &Args) -> Result<Value> {
             eprintln!("r-interface profile replay: downloads from a copy of the reference's store ({} MB, {})", bytes >> 20, from.display());
             store["from"] = json!(from);
             store["seededBytes"] = json!(bytes);
+            // (and nothing more downloaded: what the reference could not download falls back here as it did there;
+            // --live-downloads or R_INTERFACE_REPLAY_LIVE_DOWNLOADS=1: what it lacks is downloaded, checked against live downloads)
+            if live_downloads {
+                store["downloads"] = json!("live");
+            } else {
+                // SAFETY: set before the replay starts any thread of its own, as apply_env does
+                unsafe { std::env::set_var("R_INTERFACE_REPLAY_STORE_ONLY", "1") };
+                store["downloads"] = json!("off");
+            }
         }
     }
     if !matches!(plan, StorePlan::Own(_)) {
@@ -604,7 +622,7 @@ fn replay(args: &Args) -> Result<Value> {
     }
     // the GPU memory budget every room decision reads, pinned (r-object's R_OBJECT_VRAM_BUDGET_MB): the reference's, else the
     // GPU's own memory, so what a replay leaves out does not follow other programs' use (R_INTERFACE_REPLAY_GPU_PIN=0: the system's)
-    if std::env::var("R_INTERFACE_REPLAY_GPU_PIN").as_deref() != Ok("0") {
+    if !gpu_pin_off {
         let pin = against.as_ref().and_then(|reference| reference.summary["gpu"]["pinnedMB"].as_u64()).filter(|mb| *mb > 0).map_or_else(|| "total".to_string(), |mb| mb.to_string());
         // SAFETY: set before the replay starts any thread of its own, as apply_env does
         unsafe { std::env::set_var("R_OBJECT_VRAM_BUDGET_MB", &pin) };
@@ -1162,6 +1180,9 @@ mod tests {
         assert!(check.left.is_empty(), "nothing pinned, nothing counted");
         check.gpu.pin = Some("total".into());
         check.take_vram(Some(r_object::render::gpu::Vram { usage: 4000 * MB, budget: 16376 * MB, granted: 16376 * MB }), (0, 7500));
+        // (a quiet GPU: Windows grants 15,293 of 16,061 MB, far above the 4 GB in use; not a passing cause)
+        check.take_vram(Some(r_object::render::gpu::Vram { usage: 4000 * MB, budget: 16061 * MB, granted: 15293 * MB }), (0, 7510));
+        assert!(!check.left_here.contains_key(&(0, 7510)));
         check.take_vram(Some(r_object::render::gpu::Vram { usage: 4721 * MB, budget: 16376 * MB, granted: 5178 * MB }), (0, 7521));
         assert_eq!((check.gpu.pinned_mb, check.gpu.lowest_granted_mb, check.gpu.frames_under), (16376, Some(5178), 1));
         let mut shot = json!({});

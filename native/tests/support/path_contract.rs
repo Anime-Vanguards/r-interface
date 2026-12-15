@@ -806,6 +806,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
     // (profile replay: flags, no path)
     "--keep-store",
     "--no-seed",
+    "--live-downloads",
 ];
 
 #[test]

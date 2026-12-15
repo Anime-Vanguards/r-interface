@@ -31,6 +31,38 @@ pub mod flag;
 pub mod guis;
 pub mod keys;
 pub mod left_out;
+
+/// Whether a play's asset downloads are off (r-object's, and the GUI's images): `--offline`, or a replay that must draw from the
+/// store its reference kept and nothing else (`R_INTERFACE_REPLAY_STORE_ONLY=1`, which profile replay sets when it starts from a
+/// reference's store), so an asset the reference could not download falls back here as it did there. The engine's own
+/// `--offline` (the game's HTTP) is not touched by it.
+pub fn assets_offline(offline: bool) -> bool {
+    assets_offline_by(offline, std::env::var("R_INTERFACE_REPLAY_STORE_ONLY").ok().as_deref())
+}
+
+/// [`assets_offline`] by the variable's value: only `1` turns downloads off beside `--offline`
+fn assets_offline_by(offline: bool, store_only: Option<&str>) -> bool {
+    offline || store_only == Some("1")
+}
+
+#[cfg(test)]
+mod assets_offline_tests {
+    /// Plain play and the owner's app download as they always did: only `--offline`, or the variable profile replay alone sets
+    /// for a replay that starts from its reference's store, turns downloads off
+    #[test]
+    fn only_offline_or_a_store_only_replay_turns_downloads_off() {
+        assert!(!super::assets_offline_by(false, None), "plain play downloads");
+        assert!(!super::assets_offline_by(false, Some("0")));
+        assert!(super::assets_offline_by(true, None));
+        assert!(super::assets_offline_by(false, Some("1")));
+        let sources: Vec<String> = ["play/mod.rs", "play/window.rs", "play/stdio.rs", "play/profile/replay.rs"]
+            .iter()
+            .map(|file| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file)).unwrap_or_default())
+            .collect();
+        let setters: Vec<usize> = sources.iter().enumerate().filter(|(_, text)| text.contains("set_var(\"R_INTERFACE_REPLAY_STORE_ONLY\"")).map(|(index, _)| index).collect();
+        assert_eq!(setters, vec![3], "only profile replay sets it");
+    }
+}
 pub mod overlay;
 pub mod profile;
 pub mod standby;
@@ -1968,7 +2000,7 @@ impl Play {
         };
 
         // Discover GPU adapter & read pipeline cache bytes in parallel with engine boot (0 wgpu::Device, 0 VRAM!).
-        let offline_bg = args.offline;
+        let offline_bg = assets_offline(args.offline);
         let adapter_handle = std::thread::Builder::new().name("r-interface-standby-adapter".into()).spawn(move || -> Result<(r_object::render::gpu::GpuAdapter, Option<Vec<u8>>, r_object::r_object_assets::Assets)> {
             let adapter = r_object::render::gpu::GpuAdapter::find()?;
             let cache_bytes = r_object::render::gpu::Gpu::read_pipeline_cache(&adapter);
@@ -1984,7 +2016,7 @@ impl Play {
         crate::luau_profile::install(&host.lua);
         let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
         log_mem("host_mount");
-        let mut assets = AssetStore::new(repo.clone(), args.offline);
+        let mut assets = AssetStore::new(repo.clone(), assets_offline(args.offline));
         if let Some(level) = options.quality {
             assets.set_viewport_quality(level);
         }
@@ -2187,7 +2219,7 @@ impl Play {
         let drawn_log = prefetch_path.with_extension("drawn");
         let logs = std::iter::once(drawn_log.clone()).chain(places.iter().map(|place| ahead::shipped(place))).collect();
         let wanted = ahead::Wanted { logs, places, models: engine::state_dir(&repo).join("model-bundles") };
-        let opening_ahead = opening_ahead(options, &r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), args.offline)), &wanted);
+        let opening_ahead = opening_ahead(options, &r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), assets_offline(args.offline))), &wanted);
         // (which modules a run prefetches moves what its VMs hold, and so when their collectors run: a replay takes the
         // run's list, play::profile)
         let prefetch_list = if play_prefetch_enabled() && boot_pack_guard.is_none() {
@@ -2210,7 +2242,7 @@ impl Play {
         let parallel_gpu = match gpu_boot {
             GpuBoot::Create if parallel_boot_enabled() => {
                 let repo_bg = repo.clone();
-                let offline_bg = args.offline;
+                let offline_bg = assets_offline(args.offline);
                 let handle = std::thread::Builder::new().name("r-interface-gpu-init".into()).spawn(move || -> Result<GpuInit> {
                     let t_gpu = Instant::now();
                     let gpu = Arc::new(r_object::render::gpu::Gpu::new()?);
@@ -2267,7 +2299,7 @@ impl Play {
         let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
         let host_mount_ms = ms(t_mount);
         let t_scene = Instant::now();
-        let mut assets = AssetStore::new(repo.clone(), args.offline);
+        let mut assets = AssetStore::new(repo.clone(), assets_offline(args.offline));
         if let Some(level) = options.quality {
             assets.set_viewport_quality(level);
         }
@@ -2308,7 +2340,7 @@ impl Play {
                 Err(gpu) => {
                     let t_ren = Instant::now();
                     guis::install(&repo, gpu.clone());
-                    let r_object_assets = r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), args.offline));
+                    let r_object_assets = r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), assets_offline(args.offline)));
                     let renderer = r_object::render::Renderer::new(gpu.clone(), r_object_assets)?;
                     let renderer_new_ms = ms(t_ren);
                     let t_gui = Instant::now();
@@ -3699,7 +3731,7 @@ fn warm_assets(options: &Options) -> Result<()> {
     let install: &engine::cli::ServerSetup = &|lua, server| teleports.install(lua, server);
     let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install), prefetch).map_err(anyhow::Error::msg)?;
     let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
-    let mut assets = AssetStore::new(repo, args.offline);
+    let mut assets = AssetStore::new(repo, assets_offline(args.offline));
     let mut scene = SceneStore::default();
     scene.apply(&ready).map_err(anyhow::Error::msg)?;
     if let Some(diagnostics) = ready.get("diagnostics") {
@@ -3722,7 +3754,7 @@ fn warm_assets(options: &Options) -> Result<()> {
             assets.poll();
         }
     }
-    if !args.offline && warm_world_enabled()
+    if !assets_offline(args.offline) && warm_world_enabled()
         && let Err(error) = warm_world(&host.engine, options.fps, &prefetch_path.with_extension("images"))
     {
         eprintln!("r-interface play: warming world assets: {error:#}");

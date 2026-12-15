@@ -75,6 +75,10 @@ impl Reference {
         let mut left: HashMap<At, std::collections::BTreeSet<(String, String)>> = HashMap::new();
         for entry in read_lines::<Value>(&dir.join(LEFT_OUT)) {
             let class = entry["class"].as_str().unwrap_or_default();
+            // (a grant under the pin says what that replay might have left out, not what it did: only this side's counts)
+            if entry["kind"] == "Grant" {
+                continue;
+            }
             if crate::play::left_out::transient(class) {
                 let at = (entry["seg"].as_u64().unwrap_or(0) as u32, entry["frame"].as_u64().unwrap_or(0) as usize);
                 left.entry(at).or_default().insert((class.to_string(), entry["key"].as_str().unwrap_or_default().to_string()));
@@ -196,6 +200,7 @@ mod tests {
         for name in ["checkpoints.jsonl", "output.jsonl"] {
             std::fs::write(replay.join(name), "").unwrap();
         }
+        std::fs::write(replay.join(LEFT_OUT), "{\"seg\":0,\"frame\":7,\"kind\":\"Grant\",\"class\":\"gpu-memory\",\"key\":\"g\"}\n{\"seg\":0,\"frame\":8,\"kind\":\"Asset\",\"class\":\"network\",\"key\":\"n\"}\n").unwrap();
         std::fs::write(replay.join(FRAMES), "{\"seg\":0,\"frame\":388,\"time\":4.84,\"clocks\":\"the client read its clocks 8 fewer times than the run did\"}\n").unwrap();
         std::fs::create_dir_all(replay.join(SHOTS)).unwrap();
         std::fs::write(shot_file(&replay, (0, 3493)), b"png").unwrap();
@@ -203,6 +208,8 @@ mod tests {
         assert_eq!(reference.frames[&(0, 388)], vec![json!({"clocks": "the client read its clocks 8 fewer times than the run did"})]);
         assert_eq!(reference.made_by(), "r-interface 664fe22a26, engine 359ccffd0d, r-object fddfdf9a");
         assert_eq!((reference.end(), reference.end_time()), ((0, 400), (0, 4.9)));
+        assert!(!reference.left.contains_key(&(0, 7)), "a grant entry is the other side's, never read");
+        assert!(reference.left[&(0, 8)].contains(&("network".to_string(), "n".to_string())));
         let shots = reference.shots(&[json!({"seg": 0, "frame": 3493, "file": "shots/s0-f3493.png"}), json!({"seg": 0, "frame": 5371, "file": "shots/s0-f5371.png"})]);
         assert_eq!(shots.len(), 1);
         assert_eq!(shots[0]["file"], json!(shot_file(&replay, (0, 3493))));
