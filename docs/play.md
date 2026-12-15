@@ -357,7 +357,7 @@ that need one ([tools/play](../tools/play/README.md)). The commands and input ev
 | `{"cmd":"frame","dt":0.0167,"events":[...]}` | Input, then a frame. Headless: whole frames of the fixed step covering `dt`, replied with the GUI's scene delta. In a window the events go into its next frame |
 | `{"cmd":"step","frames":n,"dt":0.0167,"events":[...]}` | Headless: `n` whole frames at a fixed `dt` (default `1 / --fps`), the events in the first |
 | `{"cmd":"screenshot","file":"x.png"}` | The frame as a PNG (default `<out>/screenshot-<time>.png`): the GUI over the world; `"layer":"world"` the world alone, `"layer":"gui"` the GUI alone (transparent where it draws nothing) |
-| `{"cmd":"eval","side":"client","source":"return workspace.CurrentCamera.CFrame"}` | Luau on the `client` or the `server` at a game script's identity; its values as JSON (an Instance or a function as its `tostring`) |
+| `{"cmd":"eval","side":"client","source":"return workspace.CurrentCamera.CFrame"}` | Luau on the `client` or the `server` at a game script's identity; its values as JSON (an Instance or a function as its `tostring`). Code that yields (`task.wait`, say) replies `"status":"yielded"` with an `id`; step on, and the reply to the `step` or `frame` it ends in has its result in `evals`: `[{"id":1,"status":"ok","values":[...]}]`, or `"status":"error"` with the `message` ([more](#evals-that-yield)) |
 | `{"cmd":"record","action":"start"}`, `{"cmd":"record","action":"stop","out":"<dir>"}` | A recording `r-object video` draws (below) |
 | `{"cmd":"stats"}` | The frame times so far: p50, p95, p99 and mean of the frame and of each part (`r-engine`, `bridge`, `r-object`, `r-interface`, `present`, and within them `input`, `step`, `gui`, `live`, `draw`); with `"reset":true` the times from then on start from none (to leave the start out) |
 | `{"cmd":"flag","note":"..."}` | A flag's bundle of this moment, as F8 saves it, into `"dir"` or `--flags`; replied with its `bundle.json` and `dir` |
@@ -373,6 +373,20 @@ scenario "GUI/inset button", [tools/play](../tools/play/README.md)).
 Each headless frame's reply carries the frame's moment (`time`) and, when the run wrote any, its new output lines as a
 live session's `output` (`{"lines": [...], "skipped": 0}`; a window prints them instead). With the same commands a
 headless run draws the same frames.
+
+### Evals that yield
+
+```
+{"cmd":"eval","source":"task.wait(1) return 5"}   ->  {"type":"eval","status":"yielded","id":1}
+{"cmd":"step","frames":60}                        ->  {"type":"step","time":...}
+{"cmd":"step","frames":30}                        ->  {"type":"step","time":...,"evals":[{"id":1,"status":"ok","values":[5]}]}
+```
+
+Any number can wait at once, on the client and the server; each has an `id` of its own, and each result is reported once.
+A frame that fails (its reply is an `error`) carries `evals` too. In a window the frames run between the commands: a
+result comes with the reply to the next `step` or `frame` command. Code that never ends is never reported: a `step`
+doesn't wait for it, and `quit` ends the run with no reply for it. When the run teleports, the evals still waiting in the
+place it left end with an error that says so.
 
 ### Recordings
 

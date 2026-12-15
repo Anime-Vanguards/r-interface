@@ -9,7 +9,9 @@
 //!                                                 its dt as a window's does (the display's cadence), not by whole frames
 //!   {"cmd":"screenshot","file":"x.png"?}         the composited frame as a PNG (default `<out>/screenshot-<frame>.png`);
 //!                                                 `"layer":"world"` the world alone, `"layer":"gui"` the GUI alone
-//!   {"cmd":"eval","side":"client"|"server","source":"return ..."}   Luau at a game script's identity, its values as JSON
+//!   {"cmd":"eval","side":"client"|"server","source":"return ..."}   Luau at a game script's identity, its values as JSON.
+//!                                                 Code that yields: `"status":"yielded"` and an `id`, then its result in
+//!                                                 the `evals` of the `step` or `frame` reply it ended in (evals.rs)
 //!   {"cmd":"record","action":"start"|"stop","out":"<dir>"?}   a recording `r-object video` draws
 //!   {"cmd":"stats","reset":true?}   the frame times so far (p50, p95, p99 of each part); `reset`: then from none.
 //!                                                 `notDrawn`: what the frames left out, by reason (play::left_out)
@@ -62,6 +64,15 @@ fn with_output(reply: &mut Value, play: &mut Play) {
     let lines = play.output();
     if !lines.is_empty() {
         reply["output"] = json!({"lines": lines, "skipped": 0});
+    }
+}
+
+/// A frame's or a step's `evals`: the results of the evals that yielded and have ended since the last reply that carried
+/// them, each with the `id` of its `yielded` reply (evals.rs); left out when there is none.
+fn with_evals(reply: &mut Value, play: &mut Play) {
+    let ended = play.ended_evals();
+    if !ended.is_empty() {
+        reply["evals"] = json!(ended);
     }
 }
 
@@ -236,7 +247,9 @@ pub fn window_command(play: &mut Play, command: &Value, out: &Path, stats: &Stat
             for event in command.get("events").and_then(Value::as_array).into_iter().flatten() {
                 play.input(event.clone());
             }
-            json!({"type": "queued", "time": play.time()})
+            let mut queued = json!({"type": "queued", "time": play.time()});
+            with_evals(&mut queued, play);
+            queued
         }
         other => json!({"type": "error", "message": format!("unknown command {other:?}")}),
     }
@@ -252,6 +265,61 @@ pub const FEATURES: [&str; 3] = ["flag", "replay", "sound"];
 pub fn run(options: &Options) -> Result<()> {
     let mut play = Play::open_parallel(options)?;
     serve(&mut play, options, None)
+}
+
+/// One command of a headless session (any but `quit`) and its reply. A frame covers `step` seconds unless the command says.
+pub(super) fn headless_command(play: &mut Play, command: &Value, out: &Path, stats: &Stats, step: f64) -> Value {
+    let name = command.get("cmd").and_then(Value::as_str).unwrap_or("");
+    let result = match common(play, command, out, stats) {
+        Some(result) => result,
+        None => match name {
+            "frame" | "step" => (|| {
+                for event in command.get("events").and_then(Value::as_array).into_iter().flatten() {
+                    play.input(event.clone());
+                }
+                let frames = match name {
+                    "step" => command.get("frames").and_then(Value::as_u64).unwrap_or(1).max(1),
+                    _ => (command.get("dt").and_then(Value::as_f64).unwrap_or(step) / step).round().max(1.0) as u64,
+                };
+                let dt = command.get("dt").and_then(Value::as_f64).filter(|_| name == "step").unwrap_or(step);
+                // (`display`: each frame steps as a window's does, by its dt at the display's cadence: Play::step)
+                let display = command.get("display").and_then(Value::as_bool).unwrap_or(false);
+                let mut last = Value::Null;
+                let mut teleport = None;
+                let draw = command.get("draw").and_then(Value::as_bool).unwrap_or(false);
+                for _ in 0..frames {
+                    let started = std::time::Instant::now();
+                    last = play.step(dt, display)?;
+                    // (a teleport the frames followed: where the run went)
+                    teleport = last.get("teleport").cloned().or(teleport);
+                    // (a headless frame draws only when asked to: a screenshot, or `draw` as a window's frame is drawn,
+                    // a failed draw counted as the window's: play::left_out)
+                    if draw {
+                        let _ = play.draw();
+                    }
+                    let record = play.finish_frame(started.elapsed().as_secs_f64() * 1000.0, false);
+                    stats.push(record.times, record.interval);
+                }
+                let mut result = if name == "frame" { last } else { json!({}) };
+                if !result.is_object() {
+                    result = json!({});
+                }
+                result["type"] = json!(if name == "frame" { result.get("type").and_then(Value::as_str).unwrap_or("frame").to_string() } else { "step".to_string() });
+                result["time"] = json!(play.time());
+                if let Some(teleport) = teleport {
+                    result["teleport"] = teleport;
+                }
+                with_output(&mut result, play);
+                Ok(result)
+            })(),
+            _ => Err(anyhow::anyhow!("unknown command {name:?}")),
+        },
+    };
+    let mut reply = result.unwrap_or_else(|error| json!({"type": "error", "message": format!("{error:#}")}));
+    if matches!(name, "frame" | "step") {
+        with_evals(&mut reply, play);
+    }
+    reply
 }
 
 /// A headless session on `play` (opened, or replayed to a bundle's moment): `ready` (with `first`'s fields), then the
@@ -276,56 +344,10 @@ pub fn serve_with_reader(play: &mut Play, options: &Options, first: Option<Value
     reply(&ready);
     let play = &mut *play;
     for command in commands {
-        let name = command.get("cmd").and_then(Value::as_str).unwrap_or("").to_string();
-        if name == "quit" {
+        if command.get("cmd").and_then(Value::as_str) == Some("quit") {
             break;
         }
-        let result = match common(play, &command, &options.out, &stats) {
-            Some(result) => result,
-            None => match name.as_str() {
-                "frame" | "step" => (|| {
-                    for event in command.get("events").and_then(Value::as_array).into_iter().flatten() {
-                        play.input(event.clone());
-                    }
-                    let frames = match name.as_str() {
-                        "step" => command.get("frames").and_then(Value::as_u64).unwrap_or(1).max(1),
-                        _ => (command.get("dt").and_then(Value::as_f64).unwrap_or(step) / step).round().max(1.0) as u64,
-                    };
-                    let dt = command.get("dt").and_then(Value::as_f64).filter(|_| name == "step").unwrap_or(step);
-                    // (`display`: each frame steps as a window's does, by its dt at the display's cadence: Play::step)
-                    let display = command.get("display").and_then(Value::as_bool).unwrap_or(false);
-                    let mut last = Value::Null;
-                    let mut teleport = None;
-                    let draw = command.get("draw").and_then(Value::as_bool).unwrap_or(false);
-                    for _ in 0..frames {
-                        let started = std::time::Instant::now();
-                        last = play.step(dt, display)?;
-                        // (a teleport the frames followed: where the run went)
-                        teleport = last.get("teleport").cloned().or(teleport);
-                        // (a headless frame draws only when asked to: a screenshot, or `draw` as a window's frame is drawn,
-                        // a failed draw counted as the window's: play::left_out)
-                        if draw {
-                            let _ = play.draw();
-                        }
-                        let record = play.finish_frame(started.elapsed().as_secs_f64() * 1000.0, false);
-                        stats.push(record.times, record.interval);
-                    }
-                    let mut result = if name == "frame" { last } else { json!({}) };
-                    if !result.is_object() {
-                        result = json!({});
-                    }
-                    result["type"] = json!(if name == "frame" { result.get("type").and_then(Value::as_str).unwrap_or("frame").to_string() } else { "step".to_string() });
-                    result["time"] = json!(play.time());
-                    if let Some(teleport) = teleport {
-                        result["teleport"] = teleport;
-                    }
-                    with_output(&mut result, play);
-                    Ok(result)
-                })(),
-                _ => Err(anyhow::anyhow!("unknown command {name:?}")),
-            },
-        };
-        reply(&result.unwrap_or_else(|error| json!({"type": "error", "message": format!("{error:#}")})));
+        reply(&headless_command(play, &command, &options.out, &stats, step));
     }
     Ok(())
 }
@@ -380,7 +402,7 @@ local function Read(Name)
 end
 return Read("Looped") .. ", " .. Read("Once")
 "#;
-            let result = super::super::eval_on(&host.lua, &host.engine, source).unwrap();
+            let result = super::super::eval_on(&host.lua, &host.engine, source, 1).unwrap();
             result["values"][0].as_str().unwrap_or_default().to_string()
         };
         let step = |host: &mut crate::engine::cli::Host, frames: usize| {

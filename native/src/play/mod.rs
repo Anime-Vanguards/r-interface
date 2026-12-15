@@ -26,6 +26,7 @@ pub mod clock_tape;
 pub mod console;
 pub mod desktop;
 mod direct;
+mod evals;
 pub mod fetch_log;
 pub mod flag;
 pub mod guis;
@@ -461,6 +462,8 @@ pub struct Play {
     replayed_server: Option<f64>,
     /// Luau a session ran since the last frame (logged with the next)
     evals: Vec<(String, String)>,
+    /// The evals whose code yielded, until each one's result is reported ([`evals`])
+    yielded: evals::Evals,
     /// The last frames' times ([`Play::finish_frame`]): the overlay's graph and a flag's timings
     history: flag::History,
     /// The options the run was opened with (a flag's bundle keeps them)
@@ -1891,6 +1894,7 @@ impl ParkedPlayRest {
             server_time: None,
             replayed_server: None,
             evals: Vec::new(),
+            yielded: evals::Evals::default(),
             history: flag::History::default(),
             options: self.options,
             reported: 0,
@@ -2565,6 +2569,7 @@ impl Play {
             server_time: None,
             replayed_server: None,
             evals: Vec::new(),
+            yielded: evals::Evals::default(),
             history: flag::History::default(),
             options: options.clone(),
             reported: 0,
@@ -2871,10 +2876,12 @@ impl Play {
         eprintln!("r-interface play: teleporting to {} (place {})", teleport.place, teleport.place_id);
         let mut carried = std::mem::take(&mut self.carried);
         carried.extend(self.output());
+        self.note_ended_evals(Some("the run teleported to another place before the eval ended"));
         self._profile = None;
         let mut next = Play::open(&options, self.gpu.clone()).with_context(|| format!("the teleport to {} (place {})", teleport.place, teleport.place_id))?;
         next.draw_assets = self.draw_assets;
         next.carried = carried;
+        next.yielded = std::mem::take(&mut self.yielded);
         next.segment = self.segment + 1;
         next.earlier = std::mem::take(&mut self.earlier);
         if profile::enabled() {
@@ -2937,6 +2944,7 @@ impl Play {
         if window {
             self.times.present = (interval - (self.times.r_engine + self.times.bridge + self.times.r_object + self.times.r_interface)).max(0.0);
         }
+        self.note_ended_evals(None);
         self.history.push(flag::FrameRecord { frame: self.frame(), time: self.time(), interval, times: self.times, detail: self.detail.clone() });
         self.history.frames().back().expect("pushed above")
     }
@@ -3376,18 +3384,48 @@ impl Play {
     }
 
     /// Runs Luau on the client or the server (`side`) at a game script's identity, as a harness's own code runs: the
-    /// values it returns as JSON (an Instance, a function and the like as their `tostring`), or why it failed.
+    /// values it returns as JSON (an Instance, a function and the like as their `tostring`), or why it failed. Code that
+    /// yields answers `yielded` with an `id`; its result comes later ([`Play::ended_evals`]).
     pub fn eval(&mut self, side: &str, source: &str) -> Result<Value> {
         // (a replay runs it before the same frame)
         self.evals.push((side.to_string(), source.to_string()));
-        match side {
-            "client" => eval_on(&self.host.lua, &self.host.engine.clone(), source),
+        let id = self.yielded.last + 1;
+        let reply = match side {
+            "client" => eval_on(&self.host.lua, &self.host.engine.clone(), source, id),
             "server" => {
                 let source = source.to_string();
-                self.host.engine.with_server(move |lua, server| eval_on(lua, server, &source)).context("no server")?
+                self.host.engine.with_server(move |lua, server| eval_on(lua, server, &source, id)).context("no server")?
             }
             other => bail!("eval: side {other:?} is client or server"),
+        }?;
+        if reply["status"] == "yielded" {
+            self.yielded.last = id;
+            *(if side == "client" { &mut self.yielded.client } else { &mut self.yielded.server }) += 1;
         }
+        Ok(reply)
+    }
+
+    /// Takes in the results of the yielded evals that ended since it last looked: after each frame, so a result's values
+    /// are read as they were then. `closing`: why the place closes, which the ones still waiting end with as their error.
+    fn note_ended_evals(&mut self, closing: Option<&str>) {
+        if self.yielded.client > 0 {
+            let ended = evals::take_ended(&self.host.lua, closing);
+            self.yielded.client -= ended.len();
+            self.yielded.ended.extend(ended);
+        }
+        if self.yielded.server > 0 {
+            let closing = closing.map(str::to_string);
+            let ended = self.host.engine.with_server(move |lua, _| evals::take_ended(lua, closing.as_deref())).unwrap_or_default();
+            self.yielded.server -= ended.len();
+            self.yielded.ended.extend(ended);
+        }
+    }
+
+    /// The results of the yielded evals that ended and were not reported yet: each as [`Play::eval`] gives one, with the
+    /// `id` its `yielded` reply had.
+    pub fn ended_evals(&mut self) -> Vec<Value> {
+        self.note_ended_evals(None);
+        std::mem::take(&mut self.yielded.ended)
     }
 
     /// `record start`: the recording `record stop` writes begins at this frame.
@@ -3665,21 +3703,13 @@ pub struct Drawn<'a> {
     pub gui_generation: u64,
 }
 
-/// [`Play::eval`] on one side's engine.
-fn eval_on(lua: &mlua::Lua, engine: &Rc<Engine>, source: &str) -> Result<Value> {
+/// [`Play::eval`] on one side's engine; `id` is its own if its code yields.
+fn eval_on(lua: &mlua::Lua, engine: &Rc<Engine>, source: &str, id: u64) -> Result<Value> {
     use mlua::prelude::*;
     let environment = engine.lua.borrow().shared.clone().context("the engine's script environment")?;
     let function = lua.load(source).set_name("=r-interface.play.eval").set_environment(environment).into_function().map_err(|error| anyhow!("{error}"))?;
     let call = engine::lua::globals::call(lua, engine, function, LuaMultiValue::new()).map_err(|error| anyhow!("{error}"))?;
-    match call.outcome().map_err(|error| anyhow!("{error}"))? {
-        engine::lua::globals::CallOutcome::Finished(values) => {
-            let tostring: LuaFunction = lua.globals().get("tostring").map_err(|error| anyhow!("{error}"))?;
-            let values: Vec<Value> = values.into_iter().map(|value| lua.from_value::<Value>(value.clone()).unwrap_or_else(|_| tostring.call::<String>(value).map(Value::String).unwrap_or(Value::Null))).collect();
-            Ok(json!({"status": "ok", "values": values}))
-        }
-        engine::lua::globals::CallOutcome::Pending => Ok(json!({"status": "yielded"})),
-        engine::lua::globals::CallOutcome::Failed(message, trace) => Ok(json!({"status": "error", "message": message, "trace": trace})),
-    }
+    evals::reply_to(lua, call, id)
 }
 
 /// Keep images from a shorter visit too. The next update can warm several places
