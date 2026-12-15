@@ -1624,10 +1624,16 @@ impl DrawPreparer {
         let pending = std::mem::take(&mut self.pending);
         let done: Vec<_> = if serial {
             pending.into_iter().map(raster).collect()
+        } else if !largest_first_enabled() {
+            if let Some(pool) = raster_pool() {
+                pool.install(|| pending.into_par_iter().map(raster).collect())
+            } else {
+                pending.into_par_iter().map(raster).collect()
+            }
         } else if let Some(pool) = raster_pool() {
-            pool.install(|| pending.into_par_iter().map(raster).collect())
+            pool.install(|| largest_first(pending, raster_cost, raster))
         } else {
-            pending.into_par_iter().map(raster).collect()
+            largest_first(pending, raster_cost, raster)
         };
         for (id, width, height, format, class, image, text, bytes, key, elapsed) in done {
             self.stats.pixel_bytes_processed += bytes.len() as u64;
@@ -3357,17 +3363,13 @@ impl DrawPreparer {
                 let coverage = if radii.iter().any(|v| *v > 0.) {
                     // Corner radii clamp to half the unsnapped short side (coverage::corner_coverage_region_limited)
                     let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
-                    super::coverage::corner_coverage_region_limited(
-                        r.w as u32,
-                        r.h as u32,
+                    fill_coverage(
+                        [r.w as u32, r.h as u32],
                         radii,
                         limit,
-                        origin[0],
-                        origin[1],
-                        (crop.x - r.x) as i32,
-                        (crop.y - r.y) as i32,
-                        w,
-                        h,
+                        origin,
+                        [(crop.x - r.x) as i32, (crop.y - r.y) as i32],
+                        [w, h],
                     )
                 } else {
                     vec![1.; w as usize * h as usize]
@@ -4843,6 +4845,77 @@ fn solid_fill_pixels(
     bytes
 }
 
+/// corner_coverage_region_limited over a fill's crop (`extent` pixels at `at` in a `size` rect): 1 but in the corners'
+/// bands (corner_band_regions), computed there alone, the same values (test fill_coverage_is_the_whole_regions):
+/// a large gradient panel's was computed for every pixel, one after another, before its rows were shaded in parallel.
+/// R_INTERFACE_FILL_BANDS=0: the whole region.
+fn fill_coverage(size: [u32; 2], radii: [f64; 4], limit: f64, origin: [i32; 2], at: [i32; 2], extent: [u32; 2]) -> Vec<f64> {
+    let region = |l: i32, t: i32, w: u32, h: u32| {
+        super::coverage::corner_coverage_region_limited(size[0], size[1], radii, limit, origin[0], origin[1], l, t, w, h)
+    };
+    let [w, h] = extent;
+    if !fill_bands_enabled() {
+        return region(at[0], at[1], w, h);
+    }
+    let mut coverage = vec![1.; w as usize * h as usize];
+    for [l, t, r, b] in corner_band_regions(size, radii, at, extent) {
+        let part = region(l, t, (r - l) as u32, (b - t) as u32);
+        let (x, pw) = ((l - at[0]) as usize, (r - l) as usize);
+        for (row, values) in part.chunks_exact(pw).enumerate() {
+            let k = ((t - at[1]) as usize + row) * w as usize + x;
+            coverage[k..k + pw].copy_from_slice(values);
+        }
+    }
+    coverage
+}
+
+/// A raster job's rough cost for largest_first: its pixels, times what its kind takes a pixel against a fill's (measured
+/// at 1.5x, FREEZE-1: an image's or text's ~4 to 6 times)
+fn raster_cost(p: &PendingRaster) -> u64 {
+    let pixels = u64::from(p.width) * u64::from(p.height);
+    let kind = match (&p.text, p.image.as_ref().map(|image| image.0.split(':').next().unwrap_or(""))) {
+        (Some(_), _) => 6,
+        (_, Some("stroke" | "stroke-local" | "fill" | "fill-local" | "fill-straight" | "fill-straight-local" | "shadow" | "straight-shadow")) => 1,
+        (_, Some("gradborder-straight" | "gradborder-local")) => 4,
+        _ => 4,
+    };
+    pixels * kind
+}
+
+/// Runs `jobs` on this pool's threads, the most expensive first: each thread takes the next unclaimed one, and a large
+/// job's own rows split as before (sampling::parallel_rows). The results in the jobs' order. A list split in halves
+/// (rayon's own splitting) left a frame's raster step waiting on a thread that held two large jobs: the menu spikes of
+/// the owner profile 000923 took 11 ms where the same jobs largest first take 4 to 5 (FREEZE-1).
+/// R_INTERFACE_RASTER_LARGEST_FIRST=0: split in the list's order.
+fn largest_first<T: Send, R: Send>(jobs: Vec<T>, cost: impl Fn(&T) -> u64, run: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let count = jobs.len();
+    let mut order: Vec<(u64, usize)> = jobs.iter().enumerate().map(|(i, job)| (cost(job), i)).collect();
+    order.sort_by_key(|&(cost, i)| (std::cmp::Reverse(cost), i));
+    let slots: Vec<std::sync::Mutex<Option<T>>> = jobs.into_iter().map(|job| std::sync::Mutex::new(Some(job))).collect();
+    let results: Vec<std::sync::Mutex<Option<R>>> = (0..count).map(|_| std::sync::Mutex::new(None)).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let claim = || {
+        while let Some(&(_, i)) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let job = slots[i].lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(job) = job {
+                let result = run(job);
+                *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+            }
+        }
+    };
+    rayon::scope(|scope| {
+        for _ in 0..rayon::current_num_threads().min(count) {
+            scope.spawn(|_| claim());
+        }
+    });
+    results.into_iter().map(|slot| slot.into_inner().unwrap_or_else(|e| e.into_inner()).expect("every job ran")).collect()
+}
+
+fn largest_first_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_RASTER_LARGEST_FIRST").as_deref() != Ok("0"))
+}
+
 /// The parts of a `size` rect's crop (`extent` pixels from `at`, in the rect's pixels) where a rounded fill's coverage
 /// may be below 1, as [left, top, right, bottom] in the rect's pixels: the rows within `band` of its top and bottom and
 /// the columns within `band` of its sides between them, `band` the largest radius rounded up plus 3. Elsewhere
@@ -5285,4 +5358,61 @@ fn exact_shadow_boxes(scene: &SceneStore, scale: f64) -> HashMap<(u64, usize), [
         }
     }
     exact
+}
+
+#[cfg(test)]
+mod raster_schedule_tests {
+    use super::*;
+
+    /// fill_coverage (the corners' bands alone) is corner_coverage_region_limited over the whole crop, bit for bit:
+    /// radii equal, mixed, past half the size, crops inside and at the edges, origins of either parity
+    #[test]
+    fn fill_coverage_is_the_whole_regions() {
+        let mut state = 0xA076_1D64_78BD_642Fu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for case in 0..2500 {
+            let unit = |v: u64| (v >> 11) as f64 / (1u64 << 53) as f64;
+            let (w, h) = ([1, 2, 5, 17, 60, 143][(next() % 6) as usize], [1, 3, 8, 31, 77, 120][(next() % 6) as usize]);
+            let radius = |v: u64, u: f64| [0.0, 1.0, 6.0, 12.5, 40.0, 300.0, u * 25.0][(v % 7) as usize];
+            let radii = if next() % 2 == 0 { [radius(next(), unit(next())); 4] } else { [0; 4].map(|_: i32| radius(next(), unit(next()))) };
+            let limit = [w.min(h) as f64 / 2.0, w.min(h) as f64 / 2.0 + 0.4, 6.0][(next() % 3) as usize];
+            let origin = [(next() % 7) as i32 - 3, (next() % 7) as i32 - 3];
+            let at = [(next() % w as u64) as i32, (next() % h as u64) as i32];
+            let extent = [1 + (next() % (w as u64 - at[0] as u64)) as u32, 1 + (next() % (h as u64 - at[1] as u64)) as u32];
+            let banded = fill_coverage([w, h], radii, limit, origin, at, extent);
+            let whole = super::super::coverage::corner_coverage_region_limited(w, h, radii, limit, origin[0], origin[1], at[0], at[1], extent[0], extent[1]);
+            let differs = banded.iter().zip(&whole).position(|(a, b)| a.to_bits() != b.to_bits());
+            assert!(banded.len() == whole.len() && differs.is_none(), "case {case} at {differs:?}: {w}x{h} {radii:?} {limit} {origin:?} {at:?} {extent:?}");
+        }
+    }
+
+    /// largest_first runs every job once, the most expensive first, and gives the results in the jobs' own order, also
+    /// when a job splits its own work on the same pool
+    #[test]
+    fn largest_first_keeps_the_jobs_order_and_runs_each_once() {
+        use rayon::prelude::*;
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        let started = std::sync::Mutex::new(Vec::new());
+        let jobs: Vec<u64> = vec![3, 900, 1, 50, 400, 7, 900, 20];
+        let results = pool.install(|| {
+            largest_first(jobs.clone(), |job| *job, |job| {
+                started.lock().unwrap().push(job);
+                // (a job's own rows split on the pool too)
+                (0..job).into_par_iter().map(|i| i % 7).sum::<u64>()
+            })
+        });
+        assert_eq!(results, jobs.iter().map(|job| (0..*job).map(|i| i % 7).sum::<u64>()).collect::<Vec<_>>());
+        let mut ran = started.into_inner().unwrap();
+        assert_eq!(ran[..4].iter().copied().max(), Some(900), "the largest are claimed first: {ran:?}");
+        ran.sort();
+        let mut sorted = jobs.clone();
+        sorted.sort();
+        assert_eq!(ran, sorted, "each job once");
+        assert!(largest_first(Vec::<u64>::new(), |job| *job, |job| job).is_empty());
+    }
 }
