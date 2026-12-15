@@ -120,13 +120,13 @@ pub struct TextEngine {
     pub(crate) ellipsis_cache: FxHashMap<(FaceId, u64), Arc<(Vec<Glyph>, f64)>>,
     pub(crate) scratch_codepoints: Vec<utf8::Codepoint>,
     /// Which of Studio's two text drawings is laid out (`subpixel_setting`): true, pens at quarter pixels
-    /// (Roblox's flag FFlagLegacyTextSubpixelRendering2 on); false, every advance a whole pixel (the flag off).
+    /// (what Studio draws); false, every advance a whole pixel.
     /// `set_subpixel` changes it.
     pub(crate) subpixel: bool,
 }
 
 /// The text mode an engine starts in: `R_INTERFACE_TEXT_SUBPIXEL` (`on` / `off`), by default what production
-/// Roblox draws, quarter-pixel pens: FFlagLegacyTextSubpixelRendering2 on, Studio 0.750 (docs/text.md "Text modes").
+/// Studio 0.750 draws, quarter-pixel pens (docs/text.md "Text modes").
 /// (Read when an engine is made: a batch job has its own, [`variable`].)
 pub fn subpixel_setting() -> bool {
     subpixel_value(variable("R_INTERFACE_TEXT_SUBPIXEL").as_deref())

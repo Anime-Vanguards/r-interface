@@ -1,7 +1,7 @@
 //! The service token: what keeps other programs and user accounts on this machine from driving the render service
 //! (`r-interface serve`, serve.rs: its renders read and write files as the account that started it). The same scheme as
 //! r-engine's `r-engine serve` and r-object's render service; cli/client.mjs and r-object's client of
-//! this service make the proofs, and cli/sim.mjs's capture service checks its own the same way.
+//! this service make the proofs.
 //!
 //! The token is 32 random bytes as hex in `<state dir>/services/service.token`, made by the first service of the state
 //! dir and readable by this account alone (Windows: the file's owner is this account and its only access entry is

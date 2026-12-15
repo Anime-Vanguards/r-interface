@@ -1,6 +1,6 @@
 {
 	"captured": "2026-12-01",
-	"studio": "Roblox 0.747.0.7471481 client (rendered, device scales 1, 1.5 and 2), FFlagLegacyTextSubpixelRendering off",
+	"studio": "Roblox 0.747.0.7471481 client (rendered, device scales 1, 1.5 and 2), whole-pixel text (an engine setting set for the capture)",
 	"how": "fixtures/text-probe-first-read.luau's two parts run as client jobs (its labels in a CoreGui ScreenGui), each capture taken twice, identical; one line per printed line, without its \"first-read \" prefix",
 	"strings": [
 		"",

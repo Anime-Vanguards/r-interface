@@ -144,7 +144,7 @@ try {
 	// as a fixture, prints every script in the DataModel
 	const engine = process.env.R_INTERFACE_BIN || await ensureEngine();
 	const env = { ...process.env, R_INTERFACE_BIN: engine, R_INTERFACE_STATE_DIR: at("state"), R_INTERFACE_NO_SERVICE: "1" };
-	for (const key of ["R_INTERFACE_PROJECT", "R_INTERFACE_COMPARE_CAPTURE", "R_INTERFACE_TEXT_SUBPIXEL", "R_INTERFACE_STUDIO_CAPTURE", "R_INTERFACE_STUDIO", "R_INTERFACE_SIM_FLAGS"]) delete env[key];
+	for (const key of ["R_INTERFACE_PROJECT", "R_INTERFACE_TEXT_SUBPIXEL", "R_INTERFACE_STUDIO_CAPTURE", "R_INTERFACE_STUDIO"]) delete env[key];
 	// (run from the project's folder, as the story's path relative to it is what Studio used to be asked for)
 	const cli = (args, extraEnv = {}) => new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [path.join(root, "cli", "r-interface.mjs"), ...args], { cwd: dir, windowsHide: true, env: { ...env, ...extraEnv } });
@@ -181,7 +181,6 @@ return function() end
 	const present = new Set([expected["src/client/Ui/Hud.story.luau"], "ReplicatedStorage.Shared.Stories.Card.story"]);
 	const seen = { mounts: [], unmounts: 0, quality: "21" };
 	const answer = code => {
-		if (code.includes("GetFastFlag(Name)")) return "LegacyTextSubpixelRendering2=true";
 		if (code.includes("AutoFRMLevel")) return seen.quality;
 		if (code.includes("Input.MouseIconEnabled = false")) return "false";
 		if (code.includes("MouseIconEnabled = true")) return "ok";
@@ -235,11 +234,10 @@ return function() end
 	});
 	await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 	const port = String(server.address().port);
-	const backend = [];
 	const studioEnv = {
 		R_INTERFACE_STUDIO_MCP_PORT: port, R_INTERFACE_STUDIO_LOCK: at("studio.lock"), R_INTERFACE_STUDIO_CAPTURE: "engine",
 	};
-	const compare = (out, ...args) => cli(["compare", ...args, ...backend, "--studio", "FakeStudio", "--viewport", "200x100", "--time", "0", "--no-calibrate", "--no-clock", "--no-snapshots", "--offline", "--json", "--out", at(`out/${out}`)], studioEnv);
+	const compare = (out, ...args) => cli(["compare", ...args, "--studio", "FakeStudio", "--viewport", "200x100", "--time", "0", "--no-calibrate", "--no-clock", "--no-snapshots", "--offline", "--json", "--out", at(`out/${out}`)], studioEnv);
 
 	// --rojo: Studio is asked for the module where the project mounts it, and the compare is scored
 	const hud = await compare("hud", "--rojo", at("game.project.json"), "--story", at("src/client/Ui/Hud.story.luau"));

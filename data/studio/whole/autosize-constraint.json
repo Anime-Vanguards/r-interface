@@ -1,6 +1,6 @@
 {
 	"captured": "2026-11-24",
-	"studio": "Roblox 0.747.0.7471481 client, device scale 1.5, FFlagLegacyTextSubpixelRendering off",
+	"studio": "Roblox 0.747.0.7471481 client, device scale 1.5, whole-pixel text (an engine setting set for the capture)",
 	"how": "node cli/r-interface.mjs compare --fixture fixtures/<name>.luau --viewport 1200x900 --time 0.2 --background 20,20,26: each element below a cell as [x, y, w, h] (AbsolutePosition minus the cell's, AbsoluteSize), text objects with TextBounds [.., tbx, tby]",
 	"fixtures": {
 		"layout-autosize-constraint": {

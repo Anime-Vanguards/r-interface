@@ -1,11 +1,10 @@
-// An `r-interface compare` report is read only with the engine that drew it, and a capture in the other text state
-// than r-interface's text mode is refused (cli/compare.mjs readReport, checkTextState). The offline run draws its
-// ViewportFrames for the graphics quality level of the capture (captureQuality, withCaptureQuality).
+// An `r-interface compare` report is read only with the engine that drew it (cli/compare.mjs readReport). The offline
+// run draws its ViewportFrames for the graphics quality level of the capture (captureQuality, withCaptureQuality).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { captureQuality, checkTextState, engineIdentity, readReport, withCaptureQuality } from "../../cli/compare.mjs";
+import { captureQuality, engineIdentity, readReport, withCaptureQuality } from "../../cli/compare.mjs";
 import { textSubpixel } from "../../cli/paths.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-compare-reports-"));
@@ -27,17 +26,6 @@ try {
 	fs.writeFileSync(engine, "another build");
 	assert.throws(() => readReport(out, engine), /another engine/);
 
-	// Text state: Studio's flag against r-interface's mode
-	assert.doesNotThrow(() => checkTextState("false", false));
-	assert.doesNotThrow(() => checkTextState("true", true));
-	assert.doesNotThrow(() => checkTextState("unknown", false));
-	assert.throws(() => checkTextState("true", false), /--text-subpixel on/);
-	assert.throws(() => checkTextState("false", true), /--text-subpixel off/);
-	// The flag that decides is named: the second one on a build that has it; a value alone is an older capture's first one
-	assert.doesNotThrow(() => checkTextState("LegacyTextSubpixelRendering2=true", true));
-	assert.throws(() => checkTextState("LegacyTextSubpixelRendering2=true", false), /FFlagLegacyTextSubpixelRendering2 true .*--text-subpixel on/);
-	assert.throws(() => checkTextState("LegacyTextSubpixelRendering=false", true), /FFlagLegacyTextSubpixelRendering false .*--text-subpixel off/);
-	assert.throws(() => checkTextState("false", true), /FFlagLegacyTextSubpixelRendering false /);
 	// The mode: quarter pixels unless R_INTERFACE_TEXT_SUBPIXEL turns it off
 	for (const value of ["off", "OFF", "0", "false", " disabled "]) assert.equal(textSubpixel({ R_INTERFACE_TEXT_SUBPIXEL: value }), false, value);
 	for (const value of [undefined, "", "on", "1", "true"]) assert.equal(textSubpixel({ R_INTERFACE_TEXT_SUBPIXEL: value }), true, String(value));
@@ -61,12 +49,6 @@ try {
 	}
 	// A capture from before captures recorded it
 	assert.match(captureQuality({}).line, /no record of it; --recapture reads it.*level 21$/);
-	// The sim's level is the one its session was started with
-	const sim = flags => captureQuality({ capture: { backend: "sim", flags } });
-	assert.deepEqual(sim({ DFIntDebugFRMQualityLevelOverride: "21" }), { level: 21, known: true, line: null });
-	assert.equal(sim({ DFIntDebugFRMQualityLevelOverride: "4" }).level, 4);
-	assert.match(sim({ DFIntDebugFRMQualityLevelOverride: "4" }).line, /^the sim drew at graphics quality level 4 of 21/);
-	assert.deepEqual([sim({ DFIntDebugFRMQualityLevelOverride: "0" }).level, sim({ DFIntDebugFRMQualityLevelOverride: "0" }).known], [21, false]);
 	// The offline run gets it, and the variable is as before afterwards
 	const before = process.env.R_INTERFACE_VIEWPORT_QUALITY;
 	assert.equal(await withCaptureQuality(10, async () => process.env.R_INTERFACE_VIEWPORT_QUALITY), "10");

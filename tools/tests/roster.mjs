@@ -105,7 +105,7 @@ try {
 	assert.equal(usage("render", { fixture: base.fixture, roots: base.roots, "render-client": 93 }, /--render-client picks a client of a loopback run/).status, 64);
 	usage("render", { ...base, "render-client": 5, out: path.join(dir, "unknown") }, /--render-client: no client of the run is user 5 \(its clients: 41, 93\)/);
 	usage("render", { ...base, actions: JSON.stringify([{ type: "click", client: 7, node: "Trade.Accept" }]), out: path.join(dir, "unknown-action") }, /--actions\[0\] \(click\) client: no client of the run is user 7 \(its clients: 41, 93\)/);
-	assert.equal(usage("compare", { ...base, out: path.join(dir, "compare") }, /compare: a --client-profile roster of several clients has no Studio or sim reference yet/).status, 64);
+	assert.equal(usage("compare", { ...base, out: path.join(dir, "compare") }, /compare: a --client-profile roster of several clients has no Studio reference yet/).status, 64);
 	console.log("roster: PASS (examples/trade as Ana and Bo see it, in a process and through the service; a late server check fails the run; unknown ids (in a process and the service's warm paths), non-loopback selectors and compare refused)");
 } finally {
 	await client.stop({ env });

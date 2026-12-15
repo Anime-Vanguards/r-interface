@@ -457,7 +457,7 @@ fn hinted_ellipsis_advance() {
     assert_eq!(engine.fonts.hinted_advance(face, 30.5, glyph), None);
     engine.set_subpixel(true);
     assert_eq!(engine.ellipsis(face, 30.0).1, 23.0);
-    // whole-pixel text (FFlagLegacyTextSubpixelRendering off) uses it again: data/studio/whole/ellipsis.json
+    // whole-pixel text uses it again: data/studio/whole/ellipsis.json
     engine.set_subpixel(false);
     assert_eq!(engine.ellipsis(face, 30.0).1, 24.0);
 }
@@ -538,7 +538,7 @@ fn text_engine_matches_frozen_corpus() {
     replay_corpus(true, include_str!("text-corpus.sha256").trim());
 }
 
-/// The same cases in the whole-pixel text mode (FFlagLegacyTextSubpixelRendering off, what production
+/// The same cases in the whole-pixel text mode (what production
 /// Roblox drew from 2026-11-12 to 2026-12-02): their own frozen output, so neither mode moves unnoticed.
 #[test]
 fn text_engine_matches_frozen_whole_pixel_corpus() {

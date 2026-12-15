@@ -952,7 +952,7 @@ type CachedLine = (Json, Option<Json>, Vec<(f64, f64, f64, f64)>, Vec<f64>);
 ///
 /// A glyph of a rich line's later stretch (a run starting at `stretch`, its whole pixel from the line's start) has the
 /// stretch's start added to the line's start first, the same way, and then its pen within the stretch. Measured at
-/// 3x (sim client 0.747, flag on): 177 of 177 tied pens of fixtures/text-probe-richtrunc.luau,
+/// 3x (a 0.747 client, quarter-pixel text): 177 of 177 tied pens of fixtures/text-probe-richtrunc.luau,
 /// text-probe-graphemes.luau and text-probe-quadties.luau, where the pen from the line's start missed the 11
 /// centred two-run lines' "o" of "not" (264.875 drawn at 265, not 264.75; backlog TX11). A truncation's ellipsis
 /// rounds from its run's stretch too (the 3x W103 line's ellipsis at 265), though its decorations go on from the
@@ -1232,7 +1232,7 @@ fn text_lines(
             }
         }
         let cut = reveal.as_ref().and_then(|lines| lines[index]);
-        // Measured (fixtures/shadow-probe-glow-pens.luau with FFlagLegacyTextSubpixelRendering on, 1.5x): a glyph's
+        // Measured (fixtures/shadow-probe-glow-pens.luau with quarter-pixel text, 1.5x): a glyph's
         // glow quad lies at the line's whole pixel `px` plus the glyph's exact 26.6 pen, not its quarter pixel
         // (render/text.rs field_glow). (A line MaxVisibleGraphemes cuts moves its ellipsis: its glows keep the quarter.)
         if glow_pens && cut.is_none() {
@@ -3055,7 +3055,7 @@ mod tests {
         assert_eq!(super::whole_glyph_x(29.5, -0.25), 30.0);
     }
 
-    /// A later stretch's start is added to the line's start before its pen (3x, flag on: text-probe-richtrunc's centred
+    /// A later stretch's start is added to the line's start before its pen (3x, quarter-pixel text: text-probe-richtrunc's centred
     /// two-run lines draw the "o" of "not" at 265 where the pen from the line's start gives 264.75)
     #[test]
     fn tied_quarter_pens_of_a_later_stretch_round_from_its_start() {

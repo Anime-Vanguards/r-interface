@@ -8,7 +8,7 @@
 //! (tools/studio/measure-text.luau, measure-sweep.luau, measure-wrap.luau, layout-probe-ellipsis3.luau):
 //! text-bounds-1.5x.json 3570/3570, sweep-1.5x.json 4785/4785, wrap-1.5x.json 538/540. The faces with a line
 //! gap were measured on 2026-11-10 (tools/studio/measure-linegap.luau): text-bounds-linegap-1.5x.json
-//! 3059/3060 and text-bounds-linegap-1x.json 3047/3060. data/studio/whole holds the flag-off sets, at 1.5x and (measured
+//! 3059/3060 and text-bounds-linegap-1x.json 3047/3060. data/studio/whole holds the whole-pixel sets, at 1.5x and (measured
 //! in a client on 2026-11-26) at 1x, 2x and 3x.
 
 use std::collections::BTreeMap;
@@ -24,7 +24,7 @@ fn repo() -> String {
 }
 
 /// An engine in the text mode the datasets of data/studio were measured in: Studio with
-/// FFlagLegacyTextSubpixelRendering on (0.746, and 0.747 until 2026-11-12).
+/// quarter-pixel text (0.746, and 0.747 until 2026-11-12).
 fn engine() -> TextEngine {
     let mut engine = TextEngine::new(FontPaths::for_repo(&repo()));
     assert!(engine.fonts.content_root().is_some(), "these tests require the installed Roblox Studio fonts");
@@ -32,7 +32,7 @@ fn engine() -> TextEngine {
     engine
 }
 
-/// An engine in the mode of data/studio/whole: the flag off (Studio 0.747 from 2026-11-12).
+/// An engine in the mode of data/studio/whole: whole-pixel text (Studio 0.747 from 2026-11-12).
 fn whole_engine() -> TextEngine {
     let mut engine = engine();
     engine.set_subpixel(false);
@@ -366,10 +366,10 @@ fn emoji_sequences() {
     assert_eq!(layout("A\u{1F468}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}B"), layout("A\u{1F3DC}B"));
 }
 
-/// The datasets measured again with FFlagLegacyTextSubpixelRendering off (Studio 0.747.0.7471481,
+/// The datasets measured again with whole-pixel text (Studio 0.747.0.7471481,
 /// 2026-11-12, the same probes; data/studio/whole): every advance is a whole pixel and the truncation
 /// ellipsis has FreeType's hinted advance. 2,035 of the 3,808 values of text-bounds-1.5x.json differ from
-/// the flag-on dataset.
+/// the quarter-pixel dataset.
 #[test]
 fn whole_pixel_datasets() {
     let mut engine = line_gap_engine();
@@ -389,8 +389,8 @@ fn whole_pixel_datasets() {
 
 /// The whole-pixel datasets measured again at device scales 1, 2 and 3 (phones run at 2 to 3) in a Roblox
 /// 0.747.0.7471481 client, 2026-11-26: the same probes with the client's PlayerGui for CoreGui and the scale for the
-/// sweep's and the ellipsis probe's 1.5, FFlagTextBoundsRoundUpToLogicalPixels off so the bounds are the exact device
-/// pixels over the scale (production has it on and rounds every TextBounds up to a whole logical pixel; the layout is
+/// sweep's and the ellipsis probe's 1.5, its rounding of TextBounds turned off so the bounds are the exact device
+/// pixels over the scale (a client rounds every TextBounds up to a whole logical pixel; the layout is
 /// the same). The client's 1.5x run of the same probes equals data/studio/whole/*-1.5x.json to the last value.
 /// Every scale matches everywhere. The 1x sets read each TextBounds twice: at 1x the first read after a Text change
 /// can return the previous text's bounds ("Hello" -> "Hello " always, "Hello " -> "Hello  " never), and a single read

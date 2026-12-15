@@ -1,6 +1,6 @@
 {
 	"captured": "2026-12-03",
-	"studio": "Roblox 0.747.0.7471481 client (rendered), device scales 1 and 1.5, FFlagLegacyTextSubpixelRendering off",
+	"studio": "Roblox 0.747.0.7471481 client (rendered), device scales 1 and 1.5, whole-pixel text (an engine setting set for the capture)",
 	"how": "probe.luau run as a job in two sessions each (identical): for 18 texts with two runs of spaces or tabs in four faces, unwrapped, wrapped at 300 px and at 30 px, every ordered pair p -> n written and read twice; the pairs whose first read differs from the second, with both reads and the previous text's",
 	"scales": {
 		"1": [

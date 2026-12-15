@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { runLuau, captureViewport, captureEngine, studioCaptureMethod, luauString, focusStudio, restoreFocus, ensureWholeViewport, DEFAULT_STUDIO } from "./studio.mjs";
 import { withStudioLock } from "./lock.mjs";
-import { OUT_DIR, sharedStatePath, textSubpixel, TEXT_FLAGS } from "./paths.mjs";
+import { OUT_DIR, sharedStatePath, textSubpixel } from "./paths.mjs";
 import { findEngine } from "./engine.mjs";
 import { assetKeyFromUri, withoutCookie } from "./assets.mjs";
 import { execFileSync } from "node:child_process";
@@ -1063,20 +1063,6 @@ export function readReport(dir, executable = findEngine()) {
 	return report;
 }
 
-// Studio's text drawing: the first of TEXT_FLAGS the build has, as "<name>=true" or "<name>=false" ("unknown" when
-// Studio does not tell; GetFastFlag raises an error for a flag the build lacks). Asked at every capture and kept with it
-const TEXT_FLAG_LUAU = `for _, Name in { ${TEXT_FLAGS.map(luauString).join(", ")} } do
-	local ok, value = pcall(function() return game:GetFastFlag(Name) end)
-	if ok and type(value) == "boolean" then return Name .. "=" .. tostring(value) end
-end
-return "unknown"`;
-
-// A kept text flag as { name, on }, null when unknown. Captures from before 2026-12-12 kept the first flag's value alone
-export function textFlagState(flag) {
-	const [, name = TEXT_FLAGS.at(-1), value] = /^(?:(\w+)=)?(true|false)$/.exec(flag) || [];
-	return value ? { name, on: value === "true" } : null;
-}
-
 // The graphics quality level Studio draws at, which decides the edges of its ViewportFrames: below level 18 at a scale
 // under 2 they have fewer samples, from level 16 down one and no outline (docs/viewports.md). Edit mode draws at the
 // Editor Quality Level, or at the Quality Level when that one is Automatic (Studio 0.750, 2026-12-12: with Editor at
@@ -1101,25 +1087,22 @@ async function readQuality(studio) {
 }
 
 const TOP_QUALITY = 21;
-const SIM_QUALITY_FLAG = "DFIntDebugFRMQualityLevelOverride";
 
 // The level the offline run draws a capture's ViewportFrames for, and the line compare prints about it (null at the top
 // level, which every render is drawn for). `capture` is the capture's record: the level Studio answered around the
-// picture ({ before, after }), or the flags of the sim session
+// picture ({ before, after })
 export function captureQuality(capture) {
-	const sim = capture.capture?.backend === "sim";
-	const where = sim ? "the sim" : "Studio";
-	const answers = sim ? [capture.capture.flags?.[SIM_QUALITY_FLAG]] : [capture.quality?.before, capture.quality?.after];
+	const answers = [capture.quality?.before, capture.quality?.after];
 	const said = answers.filter(value => value !== undefined && value !== null);
 	const known = said.filter(value => /^\d+$/.test(value)).map(Number).filter(level => level >= 1 && level <= TOP_QUALITY);
 	if (!known.length) {
-		const why = said.length ? `${where} answered ${[...new Set(said)].join(", then ")}` : sim || capture.quality ? `${where} did not answer` : "this capture has no record of it; --recapture reads it";
-		return { level: TOP_QUALITY, known: false, line: `${where}'s graphics quality level is not known (${why}): ViewportFrames are drawn for level ${TOP_QUALITY}` };
+		const why = said.length ? `Studio answered ${[...new Set(said)].join(", then ")}` : capture.quality ? `Studio did not answer` : "this capture has no record of it; --recapture reads it";
+		return { level: TOP_QUALITY, known: false, line: `Studio's graphics quality level is not known (${why}): ViewportFrames are drawn for level ${TOP_QUALITY}` };
 	}
 	const level = known.at(-1);
 	const moved = known[0] === level ? "" : `, moved from ${known[0]} while it was captured`;
 	if (level === TOP_QUALITY && !moved) return { level, known: true, line: null };
-	return { level, known: true, line: `${where} drew at graphics quality level ${level} of ${TOP_QUALITY}${moved}: ViewportFrames are drawn for level ${level} here too, so their edges can differ from a plain render's` };
+	return { level, known: true, line: `Studio drew at graphics quality level ${level} of ${TOP_QUALITY}${moved}: ViewportFrames are drawn for level ${level} here too, so their edges can differ from a plain render's` };
 }
 
 // Studio draws its mouse icon in the viewport wherever the system cursor last was over Studio's window, which
@@ -1133,17 +1116,9 @@ return tostring(Before)`;
 const mouseIconLuau = enabled => `game:GetService("UserInputService").MouseIconEnabled = ${enabled ? "true" : "false"}
 return "ok"`;
 
-// A capture in the other text state than r-interface's text mode differs in every glyph: refused, with the switch
-export function checkTextState(flag, subpixel = textSubpixel()) {
-	const state = textFlagState(flag);
-	if (!state || state.on === subpixel) return;
-	throw new Error(`Studio draws text with FFlag${state.name} ${state.on} but r-interface is in its ${subpixel ? "quarter" : "whole"}-pixel text mode: `
-		+ `pass --text-subpixel ${state.on ? "on" : "off"} (docs/text.md, "Text modes")`);
-}
-
 export async function compare(args) {
-	// Several clients have no reference to compare with: Studio's or the sim's capture is one client's (native/src/engine/roster.rs)
-	if (rosterClients(args) > 1) throw new UsageError("compare: a --client-profile roster of several clients has no Studio or sim reference yet (the capture is one client's): compare one client, or render the others with r-interface render --render-client");
+	// Several clients have no reference to compare with: Studio's capture is one client's (native/src/engine/roster.rs)
+	if (rosterClients(args) > 1) throw new UsageError("compare: a --client-profile roster of several clients has no Studio reference yet (the capture is one client's): compare one client, or render the others with r-interface render --render-client");
 	const [width, height] = String(args.viewport || "1200x900").split("x").map(Number);
 	const background = args.background ? String(args.background).split(",").map(Number) : [46, 46, 46];
 	const time = Number(args.time || 1);
@@ -1152,7 +1127,7 @@ export async function compare(args) {
 	const roots = args.rootsResolved ? String(args.rootsResolved).split(";").filter(Boolean) : [];
 	const source = args.story || args.model || args.fixture;
 	const name = path.basename(String(source)).replace(/\.(story\.)?luau$|\.rbxmx?$|\.rbx$/, "");
-	const backend = "studio";
+	if (args.capture && args.capture !== "studio") throw new UsageError(`compare: --capture is studio, not ${args.capture}`);
 	const outDir = path.resolve(args.out || path.join(OUT_DIR, "compare", name));
 	// The report is this run's result or nothing: an earlier one must not outlive a run that stops
 	fs.rmSync(path.join(outDir, "report.json"), { force: true });
@@ -1174,13 +1149,10 @@ export async function compare(args) {
 	let dpi = args.dpi ? Number(args.dpi) : undefined;
 	// A Studio the launcher started on a desktop of its own is captured through the engine (cli/studio.mjs
 	// captureEngine), whose screenshot leaves CoreGui out: the mount goes under StarterGui there, which edit mode draws
-	const captureMethod = backend === "studio" ? studioCaptureMethod(studio) : "window";
+	const captureMethod = studioCaptureMethod(studio);
 	const inContainer = luau => captureMethod === "engine" ? luau.replace('local CoreGui = game:GetService("CoreGui")', 'local CoreGui = game:GetService("StarterGui")') : luau;
 	const mountLuau = inContainer(MOUNT_LUAU({ pathParts, width, height, background, time, modelB64, fixtureSource, probes, controls: args.story ? compareControls(args.controls) : null }));
-	const simConfig = null;
-	const captureKey = simConfig
-		? sha1(JSON.stringify({ backend: "sim", version: simConfig.version, dpi: simConfig.dpi, window: simConfig.window, flags: simConfig.flags, network: simConfig.network, ...(simConfig.device ? { device: simConfig.device } : {}), ...(simConfig.coreScripts ? { coreScripts: simConfig.coreScripts } : {}), ...(simConfig.place ? { place: simConfig.place } : {}), mount: sha1(mountLuau) }))
-		: sha1(JSON.stringify({ studio, dpi: dpi || "auto", mount: sha1(mountLuau) }));
+	const captureKey = sha1(JSON.stringify({ studio, dpi: dpi || "auto", mount: sha1(mountLuau) }));
 	const reuse = args.recapture ? { reason: "--recapture" } : reusableCapture(outDir, captureKey);
 	if (!reuse.record && args["reuse-only"]) throw new CaptureNeeded(reuse.reason);
 	const dumpFile = path.join(outDir, "studio-nodes.json");
@@ -1190,13 +1162,11 @@ export async function compare(args) {
 		// The earlier capture, as it was measured
 		const dump = JSON.parse(fs.readFileSync(dumpFile, "utf8"));
 		studioResult = { ...reuse.record.studio, target: dump.target, nodes: dump.nodes };
-		// A capture records Studio's text state since 2026-11-13 (older ones say nothing: "unknown")
-		checkTextState(studioResult.textFlag || "unknown");
 		dpi = dpi || studioResult.dpi || 1.5;
 		calibration = reuse.record.calibration || undefined;
 		colourKeyed = reuse.record.colourKeyed;
 		studioPng = readPng(studioFile);
-		process.stderr.write(`r-interface compare: reusing the ${backend === "sim" ? "sim" : "Studio"} capture from ${reuse.record.capturedAt} (its inputs are unchanged; --recapture captures again)
+		process.stderr.write(`r-interface compare: reusing the Studio capture from ${reuse.record.capturedAt} (its inputs are unchanged; --recapture captures again)
 `);
 	} else {
 		if (reuse.reason !== "no earlier capture") process.stderr.write(`r-interface compare: capturing in Studio: ${reuse.reason}
@@ -1232,10 +1202,8 @@ export async function compare(args) {
 				previousFocus = focusStudio(target.studio.name);
 				if (previousFocus) await new Promise(resolve => setTimeout(resolve, 400));
 			}
-			let mounted, textFlag = "unknown", mouseIcon = null;
+			let mounted, mouseIcon = null;
 			try {
-				textFlag = String((await runLuau(TEXT_FLAG_LUAU, { studio })).text).trim();
-				checkTextState(textFlag);
 				mouseIcon = String((await runLuau(MOUSE_ICON_OFF_LUAU, { studio })).text).trim();
 				mounted = await runLuau(mountLuau, { studio });
 			} catch (error) {
@@ -1247,7 +1215,6 @@ export async function compare(args) {
 			try {
 				// A story that did not mount is not captured (the unmount below still runs)
 				result = checkStudioMount(mountAnswer(mounted.text), { where: "Studio", source: path.basename(String(source)) });
-				result.textFlag = textFlag;
 				const before = await readQuality(studio);
 				if (captureMethod === "engine") {
 					const shot = await captureEngine(Math.ceil(result.viewport[0] * 4), Math.ceil(result.viewport[1] * 4), { studio });
@@ -1344,8 +1311,8 @@ export async function compare(args) {
 	}
 	const report = {
 		source,
-		// Where the reference was captured: { backend: "studio" }, or the sim's build, scale, flags and session
-		capture: studioResult.capture || { backend: "studio" },
+		// Where the reference was captured
+		capture: { backend: "studio" },
 		studio: { status: studioResult.status, failure: studioResult.failure, nodes: studioResult.nodes.length, viewport, placeId: studioResult.placeId, colourKeyed,
 			...(calibration ? { captureStretch: calibration } : {}),
 			...(Object.keys(probes).length ? { probes: studioResult.probes || {}, staleState: staleProbes(probes, studioResult.probes) } : {}) },
@@ -1359,13 +1326,9 @@ export async function compare(args) {
 		files: { studio: studioFile, ours: summary.png, diff: path.join(outDir, "diff.png"), sideBySide: path.join(outDir, "side-by-side.png") },
 	};
 	report.studio.reused = reuse.record ? reuse.record.capturedAt : false;
-	// What drew the r-interface side and in which state Studio drew its side: a report is only read with the engine that
-	// wrote it (readReport), and a capture in the other text state is refused before it gets here
+	// What drew the r-interface side: a report is only read with the engine that wrote it (readReport)
 	report.engine = { ...engineIdentity(), textSubpixel: textSubpixel() };
-	// The text flag the reference was drawn in: read from Studio, or the one the sim session was started with
-	const simFlag = studioResult.capture && studioResult.capture.backend === "sim" ? TEXT_FLAGS.find(name => studioResult.capture.flags[`FFlag${name}`]) : null;
-	const textFlag = textFlagState(simFlag ? `${simFlag}=${studioResult.capture.flags[`FFlag${simFlag}`].toLowerCase()}` : studioResult.textFlag);
-	report.capture = { ...report.capture, ...(studioResult.captureMethod ? { method: studioResult.captureMethod } : {}), capturedAt: reuse.record ? reuse.record.capturedAt : new Date().toISOString(), reused: Boolean(reuse.record), quality: quality.known ? quality.level : "unknown", studioTextFlag: textFlag ? String(textFlag.on) : "unknown", ...(textFlag ? { studioTextFlagName: `FFlag${textFlag.name}` } : {}) };
+	report.capture = { ...report.capture, ...(studioResult.captureMethod ? { method: studioResult.captureMethod } : {}), capturedAt: reuse.record ? reuse.record.capturedAt : new Date().toISOString(), reused: Boolean(reuse.record), quality: quality.known ? quality.level : "unknown" };
 	if (!reuse.record) {
 		// What this capture depends on, for the next compare (reusableCapture)
 		const issues = [];

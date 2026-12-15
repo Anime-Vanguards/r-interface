@@ -166,7 +166,7 @@ pub fn enter(env: Arc<JobEnv>) -> Scope {
 }
 
 /// Whole-pixel text (`R_INTERFACE_TEXT_SUBPIXEL=off`) for this thread's engines until dropped, the process's other
-/// variables as they are: for tests against client data measured with Roblox's text flag off (2026-11-12 to 2026-12-02,
+/// variables as they are: for tests against client data measured with whole-pixel text (2026-11-12 to 2026-12-02,
 /// docs/text.md "Text modes").
 #[cfg(test)]
 pub fn whole_pixel_text() -> Scope {

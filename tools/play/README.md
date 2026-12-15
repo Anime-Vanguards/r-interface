@@ -31,7 +31,7 @@ everything left for play without counting anything twice.
 - `run.mjs` plays the scenarios in `r-interface play --headless --session` and writes what each step read.
 - `data/studio/play/<group>/<name>.json`: what each step read on a headless Roblox 0.747 client running its core
   scripts, on a frame clock, with the events sent through VirtualInputManager. Each scenario played in a session of its
-  own, twice, and its file was written only where the two sessions read the same.
+  own, twice, and its file was written only where the two sessions read the same. No new ones are taken this way.
 - `causes.json`: `{ "<group>/<name>": { "<step label>": [{ "engine", "category", "group", "case" }] } }`. The
   collector checks each against the site it names, and a case that site doesn't have stops the collect. A step's row
   shows only the causes that still fail.

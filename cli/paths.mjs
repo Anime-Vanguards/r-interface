@@ -85,10 +85,6 @@ export const DEFAULT_OUT_DIR = path.join(ROOT, "out");
 // quarter-pixel pens otherwise (the engine reads the same variable: native/src/engine/text/mod.rs subpixel_value)
 export const textSubpixel = (env = process.env) => !["off", "disabled", "false", "0"].includes(String(env.R_INTERFACE_TEXT_SUBPIXEL ?? "").trim().toLowerCase());
 
-// Roblox's server flags for the text drawing, the one that decides it on a build that has both first (docs/text.md
-// "Text modes")
-export const TEXT_FLAGS = ["LegacyTextSubpixelRendering2", "LegacyTextSubpixelRendering"];
-
 // R_INTERFACE_ISOLATED=1 (--isolated): no render service, and the state dir's engine build as it is
 export const isolated = (env = process.env) => env.R_INTERFACE_ISOLATED === "1" || env.R_INTERFACE_ISOLATED === "true";
 // The render service is not used: --isolated, or --no-service / R_INTERFACE_NO_SERVICE=1 alone

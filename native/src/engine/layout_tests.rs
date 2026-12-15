@@ -143,7 +143,7 @@ fn an_automatic_label_keeps_the_lines_its_automatic_frame_was_sized_for() {
 }
 
 /// TextBounds, an automatic label's size and TextService's sizes are the text's logical size rounded up to a whole
-/// logical px (FFlagTextBoundsRoundUpToLogicalPixels, on in production clients): a Roblox 0.747 client at 1.5x
+/// logical px (as production clients do): a Roblox 0.747 client at 1.5x
 /// reports these (text/measure.rs text_bounds; unrounded, "Max Players" is 79.333 px, under UIScale 0.9 72.667).
 /// The client's widths are Source Sans Pro's, so they are checked where Studio's fonts are; without them (CI) the
 /// test font stands in for Source Sans, and the same lines must come out with its widths, each a whole px.

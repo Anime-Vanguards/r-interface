@@ -2422,7 +2422,7 @@ fn field_glow(
         // Device px a texel: the text size / 56
         let k = font_size(font, p.ppem) * p.scale / 56.0;
         // The pen: a quarter-pixel text's glow lies at the line's whole pixel plus the glyph's exact pen, not at its
-        // quarter (shadow-probe-glow-pens with FFlagLegacyTextSubpixelRendering on); a scene without `pens` (saved
+        // quarter (shadow-probe-glow-pens with quarter-pixel text); a scene without `pens` (saved
         // before them, or a line MaxVisibleGraphemes cuts) has the quarter, within 1/8 px of it
         let pen = p.exact.unwrap_or_else(|| p.x + p.quarter.map_or(0.0, |quarter| quarter as f64 / 4.0));
         for (bitmap, rgb, alpha) in layers {
