@@ -10,6 +10,7 @@ mod node_records;
 pub mod packet;
 pub mod paint;
 pub mod path2d;
+mod raster_ahead;
 pub mod sampling;
 mod scene_draw;
 pub mod text;

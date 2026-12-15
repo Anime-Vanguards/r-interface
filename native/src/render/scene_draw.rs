@@ -851,6 +851,8 @@ pub struct DrawPreparer {
     /// Layers whose pixels are rasterized at the end of prepare, all in parallel (texture ids are
     /// assigned when they are queued, so records reference them like any upload)
     pending: Vec<PendingRaster>,
+    /// Those started on the raster pool while the frame's nodes are still drawn (queue_raster)
+    rasters_ahead: Option<super::raster_ahead::RasterAhead<Rastered>>,
     /// Image cache keys queued this frame: a second request shares the first one's texture
     pending_keys: FxHashMap<String, TextureId>,
     /// Text composites queued this frame by quads hash (indices into `pending`)
@@ -1013,13 +1015,21 @@ pub(crate) struct PendingRaster {
     height: u32,
     format: TextureFormat,
     class: TextureClass,
-    job: RasterJob,
+    work: RasterWork,
     /// Stored in the image cache once rasterized
     image: Option<CachedImage>,
     /// Stored in the text cache once rasterized
     text: Option<(super::text::TextStore, super::text::TextPixels)>,
 }
 type RasterJob = Box<dyn FnOnce() -> Vec<u8> + Send>;
+enum RasterWork {
+    /// Run with the frame's others once its nodes are drawn
+    Queued(RasterJob),
+    /// On the raster pool already: its index in DrawPreparer::rasters_ahead
+    Started(usize),
+}
+/// The pixels of a frame's queued layers below which they are rasterized on the GUI thread
+const SERIAL_RASTER_PIXELS: u64 = 32 * 1024;
 /// A queued layer's pixels, their content key and the time its job took
 struct Rastered {
     bytes: LevelBytes,
@@ -1050,6 +1060,7 @@ impl DrawPreparer {
             gpu_image_cache: Default::default(),
             images_left_out: Default::default(),
             pending: Vec::new(),
+            rasters_ahead: None,
             pending_keys: FxHashMap::default(),
             pending_text: FxHashMap::default(),
             layer_textures: FxHashMap::default(),
@@ -1342,6 +1353,7 @@ impl DrawPreparer {
                 // A failed packet never reached the device. Cached upload IDs must not masquerade
                 // as resident on the next successful frame.
                 self.pending.clear();
+                self.rasters_ahead = None;
                 self.pending_keys.clear();
                 self.pending_text.clear();
                 self.pending_coverage.clear();
@@ -1470,13 +1482,13 @@ impl DrawPreparer {
                 }
                 let id = self.texture_id();
                 self.pending_keys.insert(pending.key.clone(), id);
-                self.pending.push(PendingRaster {
+                self.queue_raster(PendingRaster {
                     id,
                     width: pending.width,
                     height: pending.height,
                     format: TextureFormat::Rgba8,
                     class,
-                    job: pending.job,
+                    work: RasterWork::Queued(pending.job),
                     image: Some((pending.key, pending.x, pending.y, pending.premultiplied, pending.source, pending.probation)),
                     text: None,
                 });
@@ -1567,6 +1579,37 @@ impl DrawPreparer {
         self.layer_textures.insert(address, (rgba.clone(), id));
         id
     }
+    /// Queues a layer's job for run_pending. Once the frame's layers are more than the GUI thread would rasterize itself
+    /// they start on the raster pool at once, beside the nodes still to draw: the pool sat idle until the last node was
+    /// drawn, and then the GUI thread waited for it, ~5 ms of each frame that resizes a menu's every layer (FREEZE-1).
+    /// R_INTERFACE_RASTER_AHEAD=0: all started after the last node.
+    fn queue_raster(&mut self, raster: PendingRaster) {
+        self.pending.push(raster);
+        if !raster_ahead_enabled() {
+            return;
+        }
+        let Some(pool) = raster_pool() else { return };
+        if self.rasters_ahead.is_none() {
+            let pixels: u64 = self.pending.iter().map(|p| u64::from(p.width) * u64::from(p.height)).sum();
+            if self.pending.len() < 2 || pixels < SERIAL_RASTER_PIXELS {
+                return;
+            }
+        }
+        let ahead = self.rasters_ahead.get_or_insert_with(super::raster_ahead::RasterAhead::new);
+        // (all of them the first time, then the one just queued)
+        for p in self.pending.iter_mut().rev() {
+            let (kind, cost, width, height) = (raster_kind(p), raster_cost(p), p.width, p.height);
+            match std::mem::replace(&mut p.work, RasterWork::Started(0)) {
+                RasterWork::Queued(job) => {
+                    p.work = RasterWork::Started(ahead.start(pool, cost, Box::new(move || rasterize(kind, width, height, job))));
+                }
+                started => {
+                    p.work = started;
+                    break;
+                }
+            }
+        }
+    }
     /// Rasterizes the queued layers in parallel and registers them like upload() does.
     fn run_pending(&mut self, open: &[DrawBatch]) {
         self.pending_keys.clear();
@@ -1591,7 +1634,14 @@ impl DrawPreparer {
             used.extend([copy.source, copy.destination]);
         }
         let before = self.pending.len();
-        self.pending.retain(|p| used.contains(&p.id));
+        let mut ahead = self.rasters_ahead.take();
+        self.pending.retain(|p| {
+            let drawn = used.contains(&p.id);
+            if !drawn && let (RasterWork::Started(index), Some(ahead)) = (&p.work, ahead.as_mut()) {
+                ahead.cancel(*index);
+            }
+            drawn
+        });
         for p in &self.pending {
             let kind = match (&p.text, p.image.as_ref().map(|image| image.0.split(':').next().unwrap_or(""))) {
                 (Some(_), _) => 0,
@@ -1613,13 +1663,28 @@ impl DrawPreparer {
         let _raster_scope = crate::microprofile::scope_detail("Rasterize layers (parallel)", self.pending.len() as u64);
         use rayon::prelude::*;
         let pixels: u64 = self.pending.iter().map(|p| u64::from(p.width) * u64::from(p.height)).sum();
-        let serial = self.pending.len() == 1 || pixels < 32 * 1024;
+        let serial = self.pending.len() == 1 || pixels < SERIAL_RASTER_PIXELS;
         let raster = |p: PendingRaster| {
-            let done = rasterize(raster_kind(&p), p.width, p.height, p.job);
+            let kind = raster_kind(&p);
+            let done = match p.work {
+                RasterWork::Queued(job) => rasterize(kind, p.width, p.height, job),
+                RasterWork::Started(_) => unreachable!("a layer started ahead is taken from its list"),
+            };
             (p.id, p.width, p.height, p.format, p.class, p.image, p.text, done)
         };
         let pending = std::mem::take(&mut self.pending);
-        let done: Vec<_> = if serial {
+        let done: Vec<_> = if let Some(mut ahead) = ahead {
+            pending
+                .into_iter()
+                .map(|p| match p.work {
+                    RasterWork::Started(index) => {
+                        let done = ahead.take(index, super::sampling::PARALLEL_PIXELS as u64);
+                        (p.id, p.width, p.height, p.format, p.class, p.image, p.text, done)
+                    }
+                    RasterWork::Queued(_) => raster(p),
+                })
+                .collect()
+        } else if serial {
             pending.into_iter().map(raster).collect()
         } else if !largest_first_enabled() {
             if let Some(pool) = raster_pool() {
@@ -1886,13 +1951,13 @@ impl DrawPreparer {
         }
         let id = self.texture_id();
         self.pending_text.entry(hash).or_default().push(self.pending.len());
-        self.pending.push(PendingRaster {
+        self.queue_raster(PendingRaster {
             id,
             width: layout.width,
             height: layout.height,
             format: TextureFormat::Rgba8,
             class: TextureClass::Text,
-            job: pixels.job(),
+            work: RasterWork::Queued(pixels.job()),
             image: None,
             text: Some((store, pixels)),
         });
@@ -3783,6 +3848,7 @@ impl DrawPreparer {
             let raster_for = move |straight: bool| {
                 let kept = kept.clone();
                 move || {
+                    // (made without the raster pool: raster_ahead.rs's rule for a value that jobs wait for)
                     let alpha = kept.get_or_init(|| std::sync::Arc::new(alpha()));
                     if shadow_bands_enabled() {
                         // Each alpha byte's pixel (the colour, premultiplied unless straight), looked up
@@ -4900,6 +4966,11 @@ fn rasterize(kind: &'static str, width: u32, height: u32, job: RasterJob) -> Ras
     let key = content_hash(width, height, &bytes);
     let bytes = if shared_in_job_enabled() { LevelBytes::Shared(bytes.into()) } else { LevelBytes::Owned(bytes) };
     Rastered { bytes, key, elapsed }
+}
+
+fn raster_ahead_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_RASTER_AHEAD").as_deref() != Ok("0"))
 }
 
 fn shared_in_job_enabled() -> bool {
