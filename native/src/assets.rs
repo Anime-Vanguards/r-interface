@@ -80,6 +80,8 @@ struct Job {
     id: u64,
     images: Vec<String>,
     scene: Value,
+    /// The scene's nodes whose ViewportFrame pictures are among `images`: their snapshots are made on the worker
+    viewports: Option<(Vec<Arc<Value>>, ViewportSeen)>,
     signatures: Vec<String>,
     reload: Vec<(AssetId, PathBuf)>,
     diagnostics: Option<Value>,
@@ -631,6 +633,7 @@ impl AssetStore {
                 images: Vec::new(),
                 signatures: signatures.clone(),
                 scene: json!({"fonts":scene.fonts(), "viewport":{"scale":viewport.scale}, "nodes":nodes}),
+                viewports: None,
                 reload: reload.clone(),
                 diagnostics: None,
                 generation: self.generation,
@@ -646,11 +649,21 @@ impl AssetStore {
                 .extend(reload.into_iter().map(|(id, _)| id));
         }
         if !images.is_empty() && self.image_jobs() < 4 {
+            // The ViewportFrames' snapshots are made on the worker, from the nodes the scene shares with it. Here they were
+            // copied twice, and one copy freed: 18 ms of the GUI thread in one frame for a menu's nine (FREEZE-1).
+            let slots: Vec<_> = self.active_images.iter().filter_map(|uri| viewport_slot(uri)).collect();
+            let (viewports, scene) = if viewports_in_job_enabled() {
+                let nodes = scene.ordered_arcs().filter(|(_, node)| viewport_request(node, &images).is_some()).map(|(_, node)| node.clone());
+                (Some((nodes.collect(), viewports_seen)), json!({"viewportSlots": slots}))
+            } else {
+                (None, json!({"viewports": viewport_requests(scene.ordered_nodes(), &images, viewports_seen), "viewportSlots": slots}))
+            };
             let job = Job {
                 id: self.next_job,
                 images: images.clone(),
                 signatures: Vec::new(),
-                scene: json!({"viewports": viewport_requests(scene.ordered_nodes(), &images, viewports_seen), "viewportSlots": self.active_images.iter().filter_map(|uri| viewport_slot(uri)).collect::<Vec<_>>()}),
+                scene,
+                viewports,
                 reload: Vec::new(),
                 diagnostics: None,
                 generation: self.generation,
@@ -898,6 +911,7 @@ impl AssetStore {
             id: self.next_job,
             images: images.clone(),
             scene: Value::Null,
+            viewports: None,
             signatures: signatures.clone(),
             reload: Vec::new(),
             diagnostics: None,
@@ -939,6 +953,7 @@ impl AssetStore {
             id: self.next_job,
             images: Vec::new(),
             scene: Value::Null,
+            viewports: None,
             signatures: Vec::new(),
             reload: Vec::new(),
             diagnostics: Some(diagnostics.clone()),
@@ -1539,17 +1554,25 @@ impl ViewportSeen {
     }
 }
 
+/// R_INTERFACE_VIEWPORTS_IN_JOB=0: an image job's ViewportFrame snapshots are copied on the GUI thread, as before
+fn viewports_in_job_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_VIEWPORTS_IN_JOB").as_deref() != Ok("0"))
+}
+
+/// The picture's uri when `node` is a ViewportFrame whose picture is one of `images`
+fn viewport_request<'a>(node: &'a Value, images: &[String]) -> Option<&'a str> {
+    let uri = node["image"]["uri"].as_str()?;
+    (uri.starts_with("r-interface-viewport://") && images.iter().any(|image| image == uri) && node["viewport"].is_object()).then_some(uri)
+}
+
 /// The snapshots of the ViewportFrames whose images are asked for, by URI, as the 3D worker takes them: what the engine
 /// exported (engine/export/viewport.rs), with the quality level and device scale they are seen at. Those two are the
 /// render's, not the scene's, so the exported snapshot and the URI made of it stay the same at every level.
 pub(crate) fn viewport_requests<'a>(nodes: impl Iterator<Item = &'a Value>, images: &[String], seen: ViewportSeen) -> Value {
     let mut requests = serde_json::Map::new();
     for node in nodes {
-        if let Some(uri) = node["image"]["uri"].as_str()
-            && uri.starts_with("r-interface-viewport://")
-            && images.iter().any(|image| image == uri)
-            && node["viewport"].is_object()
-        {
+        if let Some(uri) = viewport_request(node, images) {
             let mut snapshot = node["viewport"].clone();
             snapshot["quality"] = json!(seen.quality);
             snapshot["deviceScale"] = json!(seen.device_scale);
@@ -2089,7 +2112,10 @@ impl Worker {
             }
             // Images: local files, the asset cache, downloads and the ViewportFrames' 3D worker, through
             // the resolver. The job carries the frames' snapshots and the slots the scene still shows.
-            resolver.set_viewport_snapshots(job.scene["viewports"].clone());
+            resolver.set_viewport_snapshots(match &job.viewports {
+                Some((nodes, seen)) => viewport_requests(nodes.iter().map(|node| &**node), &job.images, *seen),
+                None => job.scene["viewports"].clone(),
+            });
             if let Some(slots) = job.scene["viewportSlots"].as_array() {
                 resolver.retain_viewports(&slots.iter().filter_map(|slot| slot.as_str().and_then(|slot| slot.parse().ok()).or_else(|| slot.as_u64())).collect::<Vec<u64>>());
             }
