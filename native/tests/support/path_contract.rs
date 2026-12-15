@@ -212,29 +212,14 @@ enum Crate {
 /// new command, and a positional read in a parser that used to accept only options.
 const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
     // Every command it dispatches before the storybook's parser must be in paths.rs COMMANDS
-    // (`assert_dispatched_commands_skip_the_project_check`); `cost` hands its arguments to cost.rs. It
+    // (`assert_dispatched_commands_skip_the_project_check`); `cost` only says it was removed. It
     // reads the command's name once more, for the allocator's settings of a batch runner, and first hands
     // C++'s operator new and delete to the allocator (mimalloc_cpp_new.cpp), which reads no argument
     (
         Crate::Native,
         "src/main.rs",
         "fn main()",
-        0xff6b4d9cf5b3915b,
-    ),
-    // `r-interface cost`: its positionals are `compare <before> <after>`, the two reports it reads, which
-    // startup checks (`cost::validate_arguments`); any other word is collected and never read. Its other
-    // paths are options in PATH_OPTIONS, `--compare` (a report it reads) and `--out` among them
-    (
-        Crate::Native,
-        "src/cost.rs",
-        "pub fn cli(",
-        0x87d7e1684da9a166,
-    ),
-    (
-        Crate::Native,
-        "src/cost.rs",
-        "fn run_cli(",
-        0x33120dfd6618d9ab,
+        0x17a651cf056050d1,
     ),
     // `r-interface play` and `r-interface play-standby`: their one positional is the place (a Rojo project file, a folder
     // with a default.project.json, or a place file), read and never written, which startup checks
@@ -312,7 +297,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/story_render.rs",
         "pub fn sequence_cli(",
-        0xb79e2a999922cec1,
+        0xca19482827b7f2d6,
     ),
     (
         Crate::Native,
@@ -469,14 +454,6 @@ fn assert_startup_checks_the_profile_commands() {
     assert!(startup.contains("crate::profile_cli::validate_arguments(command, &argv[3..])"));
 }
 
-/// `cost compare`'s two reports are its only positional paths, and startup checks them.
-fn assert_startup_checks_the_cost_compare_inputs() {
-    let cost = include_str!("../../src/cost.rs");
-    assert!(cost.contains("const COMPARE_INPUTS: [&str; 2] = [\"before\", \"after\"];"));
-    let startup = include_str!("../../src/paths.rs");
-    assert!(startup.contains("crate::cost::validate_arguments(&argv[2..])"));
-}
-
 /// `play`'s place is its only positional path, and startup checks it.
 fn assert_startup_checks_the_play_place() {
     let startup = include_str!("../../src/paths.rs");
@@ -516,14 +493,13 @@ fn assert_dispatched_commands_skip_the_project_check() {
 
 #[test]
 fn every_parser_positional_has_a_path_classification() {
-    // The profile, cost compare and play place paths are the only positional paths. Every other reviewed
+    // The profile and play place paths are the only positional paths. Every other reviewed
     // parser ignores unknown words, rejects them (Clap), or passes them to one of the inventoried
     // parsers.
     assert_profile_commands_are_the_positional_paths();
     assert_clap_declares_only_the_project_positional();
     assert_reviewed_parsers_are_unchanged();
     assert_startup_checks_the_profile_commands();
-    assert_startup_checks_the_cost_compare_inputs();
     assert_startup_checks_the_play_place();
     assert_dispatched_commands_skip_the_project_check();
 }
@@ -680,7 +656,6 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--camera",
     "--client-hz",
     "--code",
-    "--cost",
     "--crop",
     "--cursor",
     "--describe",
@@ -888,7 +863,7 @@ const FIELD_READS: &[FieldReads] = &[
         readers: &["value.get(\"", "number(\"", "flag(\""],
         non_paths: &[
             "fps", "from", "frames", "to", "duration", "crop", "pad", "png", "scenes", "video",
-            "cost", "cursor",
+            "cursor",
         ],
     },
 ];

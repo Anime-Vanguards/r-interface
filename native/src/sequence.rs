@@ -54,8 +54,6 @@ pub struct SequenceOutput {
     pub scenes: bool,
     /// video.mp4 and video-quarter.mp4 (when ffmpeg is there)
     pub video: bool,
-    /// cost.json: deterministic per-frame Roblox UI cost and layout churn (`r-interface sequence --cost`)
-    pub cost: bool,
     /// Draw the platform's default cursor at the scripted pointer position (`r-interface sequence --cursor`)
     pub cursor: bool,
     /// No downloads: images and fonts from the caches only
@@ -134,11 +132,10 @@ pub fn parse_options(value: &Value, offline: bool) -> Result<(SequenceSpec, Sequ
     let crop = value.get("crop").and_then(Value::as_str).filter(|text| !text.trim().is_empty()).map(Crop::parse);
     let pad = number("pad")?.unwrap_or(0.0).max(0.0);
     let flag = |key: &str, default: bool| value.get(key).and_then(Value::as_bool).unwrap_or(default);
-    let cost = flag("cost", false);
     let cursor = flag("cursor", false);
     Ok((
-        SequenceSpec { from, frames: frames as u32, fps, client_hz: None, collect_cost: cost, collect_cursor: cursor },
-        SequenceOutput { fps, crop, pad, png: flag("png", true), scenes: flag("scenes", false), video: flag("video", true), cost, cursor, offline },
+        SequenceSpec { from, frames: frames as u32, fps, collect_cursor: cursor },
+        SequenceOutput { fps, crop, pad, png: flag("png", true), scenes: flag("scenes", false), video: flag("video", true), cursor, offline },
     ))
 }
 
@@ -651,7 +648,6 @@ pub fn draw_frames(
     frames: &mpsc::Receiver<SequenceMessage>,
     out: &Path,
     options: &SequenceOutput,
-    run_mode: &str,
     started: Instant,
 ) -> Result<Value> {
     let first_at = started.elapsed().as_secs_f64();
@@ -664,9 +660,6 @@ pub fn draw_frames(
     let mut scene = SceneStore::default();
     let mut presentation = ScrollPresentation::default();
     let mut trace = Trace::default();
-    let mut cost_acc = options.cost.then(|| {
-        crate::cost::SequenceAccumulator::with_cadence(options.fps, first.client_hz, first.cadence_kind, run_mode)
-    });
     let mut writers: Option<Writers> = None;
     let mut crop: Option<([u32; 4], Option<String>)> = None;
     let mut resolved: std::collections::HashSet<String> = Default::default();
@@ -684,7 +677,6 @@ pub fn draw_frames(
     let mut in_flight: Option<(u32, Option<crate::engine::input::PointerState>, PendingReadback)> = None;
     let (mut unchanged, mut waits, mut draws, mut prepares, mut gpus, mut readbacks) = (0u32, Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut ready = Value::Null;
-    let actual_device = first.device.clone();
     let mut next = Some(*first);
     let mut waited_at = Instant::now();
     // Composites the cursor when `--cursor` is on, delivers the frame's pixels in frame order,
@@ -723,26 +715,12 @@ pub fn draw_frames(
         };
         let drawn_at = Instant::now();
         waits.push(drawn_at.duration_since(waited_at).as_secs_f64());
-        let SequenceFrame { index, time, mut reply, layout, client_frames, layout_churn, pointer, dom_hidden, .. } = frame;
+        let SequenceFrame { index, time, mut reply, pointer } = frame;
         if reply["type"] == "error" {
             bail!("frame {index}: {}", reply["message"].as_str().unwrap_or("the engine failed"));
         }
         let still = index > 0 && reply["unchanged"] == true;
-        let outcome = scene.apply_owned(&mut reply).map_err(|error| anyhow!("frame {index}: {error}"))?;
-        if let Some(acc) = cost_acc.as_mut() {
-            acc.record_frame(
-                index,
-                time,
-                still,
-                outcome.changed_nodes.len(),
-                outcome.removed_nodes.len(),
-                client_frames,
-                &scene,
-                layout,
-                layout_churn,
-                dom_hidden,
-            );
-        }
+        scene.apply_owned(&mut reply).map_err(|error| anyhow!("frame {index}: {error}"))?;
         if index == 0 {
             assets.begin_scene(&scene);
             presentation.update(&scene, None);
@@ -903,31 +881,6 @@ pub fn draw_frames(
         .map(str::to_string)
         .or_else(|| ready.pointer("/delta/header/status").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_else(|| "ok".into());
-    let (cost_file, cost_note) = if let Some(acc) = cost_acc {
-        let mut merged_end = end.clone();
-        if merged_end["diagnostics"].is_null() {
-            merged_end["diagnostics"] = ready["diagnostics"].clone();
-        }
-        if merged_end.get("waiting").is_none()
-            && let Some(at) = ready.pointer("/delta/header/waiting").and_then(Value::as_str)
-        {
-            merged_end["waiting"] = json!(at);
-        }
-        let mut outcome = crate::cost::extract_run_outcome(&merged_end);
-        outcome.status = Some(status_str.clone());
-        let mut report = acc.finish_with_outcome(&outcome);
-        crate::cost::set_report_device(&mut report, &actual_device);
-        let path = out.join("cost.json");
-        crate::cost::write_report(&path, &report).map_err(|e| anyhow!("writing {}: {e}", path.display()))?;
-        let note = if run_mode != "play" {
-            Some("per-frame layoutCpuMs is refused in edit mode (Studio 240 Hz Heartbeat, 4 beats/frame); pass --mode play for 60 Hz client per-frame ms")
-        } else {
-            None
-        };
-        (Some(path), note)
-    } else {
-        (None, None)
-    };
     Ok(json!({
         "status": status_str,
         "failure": end["failure"],
@@ -936,8 +889,6 @@ pub fn draw_frames(
         "times": {"first": times.first(), "last": times.last(), "distinct": distinct_times},
         "framesDir": if options.png { Some(out.join("frames")) } else { None },
         "trace": out.join("trace.json"),
-        "cost": cost_file,
-        "costNote": cost_note,
         "scenesDir": if options.scenes { Some(out.join("scenes")) } else { None },
         "video": video,
         "crop": {"node": node, "pixels": region, "rect": region.iter().map(|value| f64::from(*value) / scale).collect::<Vec<_>>()},
@@ -1045,7 +996,7 @@ mod tests {
     fn a_profiled_sequence_writes_its_profile_before_it_ends() {
         let _profile = one_profile_at_a_time();
         let args = fixture_args(&[]);
-        let spec = SequenceSpec { from: 0.0, frames: 12, fps: 60.0, client_hz: None, collect_cost: false, collect_cursor: false };
+        let spec = SequenceSpec { from: 0.0, frames: 12, fps: 60.0, collect_cursor: false };
         let dir = temp_profile("sequence");
         let config = profiler::Config::new(profiler::Kinds::parse("work,heap,caches").unwrap(), dir.clone());
         let frames = start_fresh_profiled(&args, &spec, Some(config)).unwrap();
@@ -1105,7 +1056,7 @@ mod tests {
         let args = fixture_args(&[]);
         for (from, fps, frames, first_frame, step) in [(0.0167, 60.0, 8u32, 1u32, 1u32), (0.5, 30.0, 4, 30, 2)] {
             let mut scene = SceneStore::default();
-            let messages = capture(&args, &SequenceSpec { from, frames, fps, client_hz: None, collect_cost: false, collect_cursor: false });
+            let messages = capture(&args, &SequenceSpec { from, frames, fps, collect_cursor: false });
             assert_eq!(messages.len(), frames as usize + 1, "every frame, then the end");
             for message in messages {
                 match message {
@@ -1123,7 +1074,7 @@ mod tests {
                 }
             }
         }
-        let times: Vec<f64> = capture(&args, &SequenceSpec { from: 0.0, frames: 5, fps: 144.0, client_hz: None, collect_cost: false, collect_cursor: false })
+        let times: Vec<f64> = capture(&args, &SequenceSpec { from: 0.0, frames: 5, fps: 144.0, collect_cursor: false })
             .into_iter()
             .filter_map(|message| match message {
                 SequenceMessage::Frame(frame) => Some(frame.time),
@@ -1292,7 +1243,7 @@ end
             "--actions".into(), actions,
         ];
         let args = parse(&argv).unwrap();
-        let spec = SequenceSpec { from: 0.0, frames: 8, fps: 10.0, client_hz: None, collect_cost: false, collect_cursor: true };
+        let spec = SequenceSpec { from: 0.0, frames: 8, fps: 10.0, collect_cursor: true };
 
         let frames: Vec<SequenceFrame> = capture(&args, &spec)
             .into_iter()
@@ -1446,7 +1397,7 @@ end
         ];
         let args = parse(&argv).unwrap();
         let run_counts = |collect_cursor: bool| -> (Vec<Option<crate::engine::input::PointerState>>, Value) {
-            let spec = SequenceSpec { from: 0.0, frames: 4, fps: 60.0, client_hz: None, collect_cost: false, collect_cursor };
+            let spec = SequenceSpec { from: 0.0, frames: 4, fps: 60.0, collect_cursor };
             crate::engine::profile::begin(Box::new(|| 0.0), None);
             let messages = capture(&args, &spec);
             let report = crate::engine::profile::finish().unwrap();
@@ -1484,7 +1435,7 @@ end
         // Also run a `--profile` sequence (`start_fresh_profiled`) with `--cursor` off: every frame
         // has `pointer: None` and the profile completes cleanly with no warnings.
         let prof_dir = dir.join("profile");
-        let spec_off = SequenceSpec { from: 0.0, frames: 4, fps: 60.0, client_hz: None, collect_cost: false, collect_cursor: false };
+        let spec_off = SequenceSpec { from: 0.0, frames: 4, fps: 60.0, collect_cursor: false };
         let config = profiler::Config::new(profiler::Kinds::parse("work,heap,caches").unwrap(), prof_dir.clone());
         let frames = start_fresh_profiled(&args, &spec_off, Some(config)).unwrap();
         let mut seen = 0;

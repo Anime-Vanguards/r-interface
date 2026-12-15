@@ -12,8 +12,6 @@ CLI reference for `node cli/r-interface.mjs` (or `npm run r-interface -- <comman
 | `r-interface sweep` | Render every story in the project and group failures by root cause |
 | `r-interface compare --story <file>` | Capture in Roblox Studio and offline, diffing layout rects and pixels ([studio.md](studio.md)) |
 | `r-interface diff --git-ref <ref> --story <file>` | Render a story at `<ref>` vs. your working tree and diff layout + pixels |
-| `r-interface cost --story <file>` | Deterministic UI cost pass: quads/glyphs, overdraw, CanvasGroup RT bytes, hidden DOM, sequence layout churn, and an unmeasured draw/batch model ([cost.md](cost.md)) |
-| `r-interface cost compare <before> <after>` | Deterministic A/B diff between two `cost.json` reports ([cost.md](cost.md)) |
 | `r-interface record --harness <file.luau>` | Run a Luau harness in play mode and record the 3D `Workspace` for `r-object` |
 | `r-interface profile diff <before> <after>` | Compare two engine profiles ([Profiles](#profiles---profile)) |
 | `r-interface profile view <dir> [<dir2>]` | Interactive terminal viewer for a profile or diff ([Profiles](#profiles---profile)) |
@@ -21,7 +19,7 @@ CLI reference for `node cli/r-interface.mjs` (or `npm run r-interface -- <comman
 | `r-interface native` | Launch the interactive desktop storybook ([storybook.md](storybook.md)) |
 | `r-interface doctor [--fix]` / `r-interface clean` / `r-interface selftest` | Check environment, prune output dir, run offline selftests |
 
-In this table `r-interface` is the Node CLI, `node cli/r-interface.mjs` (`npm run r-interface -- <command>`). Its `sweep`, `diff`, `cost`, `play` and `profile` hand their arguments to the `r-interface` binary's own, so release binaries support them identically without Node; `compare`, `stories`, `native`, `doctor`, `clean` and `selftest` are the Node CLI's alone.
+In this table `r-interface` is the Node CLI, `node cli/r-interface.mjs` (`npm run r-interface -- <command>`). Its `sweep`, `diff`, `play` and `profile` hand their arguments to the `r-interface` binary's own, so release binaries support them identically without Node; `compare`, `stories`, `native`, `doctor`, `clean` and `selftest` are the Node CLI's alone.
 
 **Global flags & environment:** `--state-dir <dir>` (`R_INTERFACE_STATE_DIR`), `R_INTERFACE_OUT_DIR`, `--json` (JSON-only stdout), `--isolated`, and `--no-service` ([live-preview.md](live-preview.md#how-a-render-runs)).
 
@@ -74,8 +72,8 @@ node cli/r-interface.mjs sequence --story <file> --from 0 --to 4 --fps 60 --crop
 `r-interface sequence` mounts the story once and captures frames at `from + i / fps`. Whenever `fps` divides 60, frame `i` is pixel-identical to `r-interface render --time <t>`.
 
 - **Range:** `--from` plus `--to` (exclusive), `--frames N`, or `--duration S` (default 1 s); `--fps` (default 60).
-- **Cropping & options:** `--crop <node>` (bounding box on frame 0, rounded to even dimensions for video) or `--crop x,y,w,h`; `--pad px`; `--actions`; `--cursor` (draw the platform's default cursor at scripted pointer positions with hover, text, drag and click states at the device scale; off by default); `--no-png`; `--no-video`; `--scenes` (save every frame's `scene.json`); `--cost` (write per-frame deterministic `cost.json`, [cost.md](cost.md)).
-- **Output (`out/<name>-sequence`):** `frames/00000.png`..., `trace.json` (per-frame position/size/rotation changes), `video.mp4` (H.264 BT.709 via `ffmpeg` from `PATH` or `R_INTERFACE_FFMPEG`), `video-quarter.mp4` (0.25x slow-motion), `cost.json` (with `--cost`), and `summary.json`.
+- **Cropping & options:** `--crop <node>` (bounding box on frame 0, rounded to even dimensions for video) or `--crop x,y,w,h`; `--pad px`; `--actions`; `--cursor` (draw the platform's default cursor at scripted pointer positions with hover, text, drag and click states at the device scale; off by default); `--no-png`; `--no-video`; `--scenes` (save every frame's `scene.json`).
+- **Output (`out/<name>-sequence`):** `frames/00000.png`..., `trace.json` (per-frame position/size/rotation changes), `video.mp4` (H.264 BT.709 via `ffmpeg` from `PATH` or `R_INTERFACE_FFMPEG`), `video-quarter.mp4` (0.25x slow-motion), and `summary.json`.
 
 ## Rojo projects and explicit mounts
 

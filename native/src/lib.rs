@@ -11,10 +11,6 @@ pub mod assets;
 pub mod backdrop;
 #[cfg(feature = "native")]
 pub mod catalog;
-/// `r-interface cost` (also the Node CLI's `cost`): deterministic Roblox UI render-cost pass, CanvasGroup RT accounting,
-/// hidden-in-shown DOM accounting, multi-frame layout churn, and calibrated/refused timing estimates
-#[cfg(feature = "native")]
-pub mod cost;
 /// Scripted cursor compositing for `r-interface sequence --cursor`
 #[cfg(feature = "native")]
 pub mod cursor;

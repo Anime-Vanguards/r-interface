@@ -1496,52 +1496,6 @@ fn try_run_static(args: &Args, need_text: bool, model: Option<&[u8]>) -> Result<
     result.map(Some)
 }
 
-/// A one-shot run with the final layout-pass counters and live-DOM hidden-in-shown accounting (`r-interface cost`).
-#[cfg(feature = "native")]
-pub struct CostRunOutput {
-    pub scene: SceneOutput,
-    pub layout: super::layout::Stats,
-    pub dom_hidden: crate::cost::DomHiddenSummary,
-    pub device: String,
-    pub waiting_in_loop: bool,
-}
-
-/// [`run_once`] for `r-interface cost`: also captures the deterministic full layout-pass counters and walks
-/// the live DOM under enabled ScreenGuis to count `Visible = false` subtrees before teardown.
-#[cfg(feature = "native")]
-pub fn run_once_with_cost(args: &Args) -> Result<CostRunOutput, String> {
-    let started = Instant::now();
-    if let Some(spec) = &args.actions {
-        story::read_actions(spec)?;
-    }
-    let prepared = prepare(args)?;
-    let spec = project_spec(args, &prepared)?;
-    let target = prepared.target;
-    let server = loopback_server(args, &prepared, &spec)?;
-    let engine = story_engine(&prepared, &server)?;
-    let lua = Lua::new();
-    interpret(&lua, &engine);
-    let result = (|| {
-        let project = mount_story_project(&lua, &engine, args, &spec, started, server)?;
-        let source = source_of(args);
-        let (mounted, exec_start) = mount_and_run(&lua, &engine, &project, args, source.as_ref(), target)?;
-        let layout_before = super::layout::stats_snapshot(&engine);
-        let scene = scene_output(&engine, args, &project, &mounted, source.as_ref(), exec_start, true)?;
-        let layout = super::layout::stats_snapshot(&engine).delta_since(&layout_before);
-        let dom_hidden = crate::cost::collect_dom_hidden(&engine, &mounted.roots);
-        Ok(CostRunOutput {
-            scene,
-            layout,
-            dom_hidden,
-            device: engine.options.profile.device.kind().name().to_string(),
-            waiting_in_loop: mounted.wait_in_loop,
-        })
-    })();
-    drop(lua);
-    engine.teardown();
-    result
-}
-
 /// [`run_once`], with `ready` given the story's engine before anything mounts in it (a test gives it fonts of its own)
 fn run_once_with(args: &Args, ready: impl FnOnce(&Engine)) -> Result<SceneOutput, String> {
     let started = Instant::now();
@@ -2277,19 +2231,12 @@ fn run_on(
 
 /// What a sequence captures (`r-interface sequence`, sequence.rs): `frames` frames `1 / fps` s apart, the first at
 /// `from` s (the engine frame nearest it, as `--time`).
-///
-/// When `client_hz` is `Some(hz)` (`r-interface cost`, defaulting to `60.0`), the client clock always advances
-/// in whole `1 / hz` s frames and `fps` only controls how often samples are captured. When `None`
-/// (`r-interface sequence`), legacy cadence applies (whole 60 Hz engine frames when `fps` divides 60, else
-/// display-cadence steps of `1 / fps`).
+/// The clock advances in whole 60 Hz engine frames when `fps` divides 60, else in display-cadence steps of `1 / fps`.
 #[derive(Clone, Debug)]
 pub struct SequenceSpec {
     pub from: f64,
     pub frames: u32,
     pub fps: f64,
-    pub client_hz: Option<f64>,
-    /// Collect per-frame `Layout.Stats` deltas and live-DOM hidden-in-shown counts (`r-interface cost`, `r-interface sequence --cost`)
-    pub collect_cost: bool,
     /// Capture per-frame pointer position and cursor state (`r-interface sequence --cursor`); skipped when false so `--profile` hit counters stay untouched.
     pub collect_cursor: bool,
 }
@@ -2300,20 +2247,8 @@ pub struct SequenceFrame {
     pub index: u32,
     pub time: f64,
     pub reply: Json,
-    pub layout: super::layout::Stats,
-    /// Number of client simulation steps executed to reach this sample (`0`, `1`, `2`, ...).
-    pub client_frames: u32,
-    /// Effective simulation rate in Hz for this sequence (`60.0`, `--client-hz`, or `fps` in display cadence).
-    pub client_hz: f64,
-    /// `"client"` for fixed client frames (`1 / client_hz`) or `"display"` for display-cadence steps (`1 / fps`).
-    pub cadence_kind: &'static str,
-    /// Actual device the engine ran with (the client profile's device kind, e.g. `"desktop"`, `"touch"`, `"gamepad"`, `"phone"`).
-    pub device: String,
-    pub layout_churn: Vec<super::layout::LayoutChurnEntry>,
     /// Pointer position and cursor state at this frame (`r-interface sequence --cursor`).
     pub pointer: Option<super::input::PointerState>,
-    #[cfg(feature = "native")]
-    pub dom_hidden: Option<crate::cost::DomHiddenSummary>,
 }
 
 /// What a sequence's engine half sends its draw half, in order: every frame, then the end
@@ -2348,16 +2283,7 @@ fn run_sequence(
     if !(spec.fps > 0.0 && spec.fps.is_finite()) || spec.frames == 0 {
         return Err(format!("a sequence needs frames (got {}) and a positive fps (got {})", spec.frames, spec.fps));
     }
-    if let Some(hz) = spec.client_hz
-        && !(hz > 0.0 && hz <= 1000.0 && hz.is_finite())
-    {
-        return Err(format!("--client-hz must be above 0 and at most 1000 (got {hz})"));
-    }
     let run_started = Instant::now();
-    if spec.collect_cost {
-        super::layout::set_track_churn(engine, true);
-    }
-    let layout_start = super::layout::stats_snapshot(engine);
     let source = source_of(args);
     let mut mounted = mount_story(lua, engine, &project, args, source.as_ref(), target)?;
     // (a profile's phase from here: the frames, apart from the mount, as `r-engine run` marks them)
@@ -2366,21 +2292,13 @@ fn run_sequence(
         Some(actions) => story::load_actions(lua, actions)?,
         None => Vec::new(),
     };
-    let fixed_client_hz = spec.client_hz;
-    if let Some(hz) = fixed_client_hz {
-        engine.state.borrow_mut().sched.frame_duration = 1.0 / hz;
-    }
     let frame = engine.state.borrow().sched.frame_duration;
     let first = (spec.from.max(0.0) / frame).round();
     // Engine frames per captured frame: whole ones when the rate divides the engine's
     let ratio = 1.0 / (spec.fps * frame);
-    let whole = fixed_client_hz.is_some() || (ratio.round() >= 1.0 && (ratio - ratio.round()).abs() < 1e-6);
-    let effective_hz = fixed_client_hz.unwrap_or_else(|| if whole { 1.0 / frame } else { spec.fps });
-    let cadence_kind: &'static str = if fixed_client_hz.is_some() || whole { "client" } else { "display" };
+    let whole = ratio.round() >= 1.0 && (ratio - ratio.round()).abs() < 1e-6;
     let moment = |index: u32| {
-        if fixed_client_hz.is_some() {
-            first * frame + f64::from(index) / spec.fps
-        } else if whole {
+        if whole {
             (first + f64::from(index) * ratio.round()) * frame
         } else {
             first * frame + f64::from(index) / spec.fps
@@ -2388,22 +2306,7 @@ fn run_sequence(
     };
     let mut timeline = story::Timeline::new(actions);
     let mut whole_frames = |lua: &Lua, engine: &Rc<Engine>, at: f64| super::scheduler::run_until(lua, engine, at);
-    let mut fixed_client_frames = |lua: &Lua, engine: &Rc<Engine>, at: f64| -> LuaResult<()> {
-        loop {
-            let current = engine.state.borrow().sched.now;
-            if current + frame <= at + 1e-9 {
-                super::scheduler::step(lua, engine, Some(frame))?;
-            } else {
-                break;
-            }
-        }
-        Ok(())
-    };
-    let start = if fixed_client_hz.is_some() {
-        timeline.advance(lua, engine, moment(0), spec.frames == 1, &mut story::input_dispatch, &mut fixed_client_frames)
-    } else {
-        timeline.advance(lua, engine, moment(0), spec.frames == 1, &mut story::input_dispatch, &mut whole_frames)
-    };
+    let start = timeline.advance(lua, engine, moment(0), spec.frames == 1, &mut story::input_dispatch, &mut whole_frames);
     mounted.protected(engine, "frame loop", start);
     mounted.settle(lua, engine).map_err(lua_error)?;
     story::add_plugin_widgets(&project, &mut mounted);
@@ -2418,26 +2321,13 @@ fn run_sequence(
     session.sky = args.sky;
     session.run_time = run_started.elapsed().as_secs_f64();
     let ready = session.ready(lua).map_err(lua_error)?;
-    let layout_0 = super::layout::stats_snapshot(engine).delta_since(&layout_start);
-    let layout_churn_0 = if spec.collect_cost { super::layout::take_churn(engine) } else { Vec::new() };
-    let steps_0 = engine.state.borrow().sched.frame as u32;
-    #[cfg(feature = "native")]
-    let dom_hidden_0 = spec.collect_cost.then(|| crate::cost::collect_dom_hidden(engine, &session.story.roots));
     let now = |engine: &Rc<Engine>| engine.state.borrow().sched.now;
     let pointer_0 = spec.collect_cursor.then(|| super::input::get(engine).map(|input| input.pointer_state(engine))).flatten();
     if !sink(SequenceMessage::Frame(Box::new(SequenceFrame {
         index: 0,
         time: now(engine),
         reply: ready,
-        layout: layout_0,
-        client_frames: steps_0,
-        client_hz: effective_hz,
-        cadence_kind,
-        device: engine.options.profile.device.kind().name().to_string(),
-        layout_churn: layout_churn_0,
         pointer: pointer_0,
-        #[cfg(feature = "native")]
-        dom_hidden: dom_hidden_0,
     }))) {
         return Ok(());
     }
@@ -2452,11 +2342,8 @@ fn run_sequence(
         }
         let until = moment(index);
         let last = index + 1 == spec.frames;
-        let layout_before = super::layout::stats_snapshot(engine);
         let steps_before = engine.state.borrow().sched.frame;
-        let result = if fixed_client_hz.is_some() {
-            timeline.advance(lua, engine, until, last, &mut story::input_dispatch, &mut fixed_client_frames)
-        } else if whole {
+        let result = if whole {
             timeline.advance(lua, engine, until, last, &mut story::input_dispatch, &mut whole_frames)
         } else {
             // One render step from the previous frame's moment to this one's, however many actions fall
@@ -2476,27 +2363,13 @@ fn run_sequence(
         }
         let steps = engine.state.borrow().sched.frame.saturating_sub(steps_before) as u32;
         let reply = session.capture(lua, steps);
-        let layout_delta = super::layout::stats_snapshot(engine).delta_since(&layout_before);
-        let layout_churn = if spec.collect_cost { super::layout::take_churn(engine) } else { Vec::new() };
         let pointer = spec.collect_cursor.then(|| super::input::get(engine).map(|input| input.pointer_state(engine))).flatten();
-        let unchanged = reply["unchanged"] == true;
-        #[cfg(feature = "native")]
-        let dom_hidden = (spec.collect_cost && !unchanged)
-            .then(|| crate::cost::collect_dom_hidden(engine, &session.story.roots));
         let sent = Instant::now();
         if !sink(SequenceMessage::Frame(Box::new(SequenceFrame {
             index,
             time: now(engine),
             reply,
-            layout: layout_delta,
-            client_frames: steps,
-            client_hz: effective_hz,
-            cadence_kind,
-            device: engine.options.profile.device.kind().name().to_string(),
-            layout_churn,
             pointer,
-            #[cfg(feature = "native")]
-            dom_hidden,
         }))) {
             return Ok(());
         }

@@ -887,12 +887,6 @@ fn non_scroll_parent_move_counts_moved_descendants_not_scroll_moved() {
     assert_eq!(delta.scroll_moved, 0, "non-scroll parent move must not increment scroll_moved: {delta:?}");
     assert_eq!(delta.scroll_passes, 0, "non-scroll parent move must not increment scroll_passes: {delta:?}");
     assert_eq!(delta.moved, 22, "expected Panel + Wrapper + 20 children moved via same_shape/shift_children: {delta:?}");
-    let ms = crate::cost::desktop_layout_cpu_ms(delta);
-    let expected = crate::cost::CLIENT_LAYOUT_PASS_MS + delta.stored as f64 * crate::cost::CLIENT_LAYOUT_STORED_MS + 22.0 * crate::cost::CLIENT_LAYOUT_MOVED_MS;
-    assert!(
-        (ms - expected).abs() < 1e-12,
-        "non-scroll parent move must price one pass, its stored records and 22 moved records ({expected} ms), not a second scroll pass: got {ms} ms ({delta:?})"
-    );
     drop(lua);
 }
 
@@ -985,10 +979,6 @@ fn a_geometry_write_relays_its_tree_and_a_text_write_does_not() {
     assert_eq!(resize.relaid, 51, "the resized frame's 50 siblings and the grid beside its container: {resize:?}");
     assert_eq!(resize.relaid_under, 4 + 6, "the frames under a sibling and the grid's cells: {resize:?}");
     assert_eq!(resize.relaid_near, 50, "a read lays out the written frame's siblings: {resize:?}");
-    let ms = crate::cost::desktop_layout_cpu_ms(resize);
-    let without = crate::cost::desktop_layout_cpu_ms(super::layout::Stats { relaid: 0, relaid_under: 0, ..resize });
-    let priced = 51.0 * crate::cost::CLIENT_LAYOUT_RELAID_MS + 10.0 * crate::cost::CLIENT_LAYOUT_RELAID_UNDER_MS;
-    assert!((ms - without - priced).abs() < 1e-12, "re-laid records are priced: {ms} vs {without} + {priced}");
     // A Text write in a fixed box: a pass, nothing re-laid
     let text = step("text");
     assert_eq!((text.passes, text.texts, text.relaid, text.relaid_under), (1, 1, 0, 0), "{text:?}");

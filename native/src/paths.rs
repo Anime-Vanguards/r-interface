@@ -412,11 +412,6 @@ pub unsafe fn initialize() -> anyhow::Result<()> {
     {
         crate::profile_cli::validate_arguments(command, &argv[3..]).map_err(anyhow::Error::msg)?;
     }
-    // `cost compare` reads its two reports without an option name
-    #[cfg(feature = "native")]
-    if argv.get(1).is_some_and(|arg| arg == "cost") {
-        crate::cost::validate_arguments(&argv[2..]).map_err(anyhow::Error::msg)?;
-    }
     // `play`'s place has no option name either (a blank one would be the current folder)
     #[cfg(feature = "desktop")]
     if argv.get(1).is_some_and(|arg| arg == "play" || arg == "play-standby")

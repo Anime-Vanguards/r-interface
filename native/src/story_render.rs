@@ -240,8 +240,7 @@ impl StoryRenderer {
         self.draw()?;
         let Self { draw, resolver, .. } = self;
         let draw = draw.as_mut().expect("the GPU device was started above");
-        let run_mode = args.mode.as_deref().unwrap_or("edit");
-        crate::sequence::draw_frames(&mut draw.gpu, &mut draw.preparer, &mut draw.assets, resolver, frame, &frames, out, options, run_mode, started)
+        crate::sequence::draw_frames(&mut draw.gpu, &mut draw.preparer, &mut draw.assets, resolver, frame, &frames, out, options, started)
     }
 
     fn draw(&mut self) -> Result<&mut Draw> {
@@ -747,7 +746,7 @@ fn pretty(value: &Value) -> Vec<u8> {
 }
 
 /// `r-interface sequence --dir <out> [--from s] [--to s | --frames n | --duration s] [--fps n]
-/// [--crop node|x,y,w,h] [--pad px] [--no-png] [--scenes] [--no-video] [--cost] [--cursor] [--offline]
+/// [--crop node|x,y,w,h] [--pad px] [--no-png] [--scenes] [--no-video] [--cursor] [--offline]
 /// [--profile <kinds> [--profile-out <dir>]] <engine arguments>`: one sequence (sequence.rs) in this process, the
 /// engine half in a fresh VM (profiled on its thread: [`crate::sequence::start_fresh_profiled`]). Prints the result as
 /// one JSON line on stdout; returns the exit code.
@@ -772,12 +771,11 @@ pub fn sequence_cli(argv: &[String]) -> i32 {
             "--from" | "--to" | "--frames" | "--duration" | "--fps" | "--crop" | "--pad" => {
                 options.insert(key[2..].to_string(), value.map(Value::String).unwrap_or(Value::Null));
             }
-            "--no-png" | "--no-video" | "--scenes" | "--cost" | "--cursor" | "--offline" => {
+            "--no-png" | "--no-video" | "--scenes" | "--cursor" | "--offline" => {
                 match key {
                     "--no-png" => options.insert("png".into(), Value::Bool(false)),
                     "--no-video" => options.insert("video".into(), Value::Bool(false)),
                     "--scenes" => options.insert("scenes".into(), Value::Bool(true)),
-                    "--cost" => options.insert("cost".into(), Value::Bool(true)),
                     "--cursor" => options.insert("cursor".into(), Value::Bool(true)),
                     _ => {
                         offline = true;
@@ -830,9 +828,6 @@ pub fn sequence_cli(argv: &[String]) -> i32 {
     let code = match result {
         Ok(result) => {
             crate::term::note(&format!("sequence {}; {} frames; {:.3}s -> {}", crate::term::status(result["status"].as_str().unwrap_or("?")), result["frames"], started.elapsed().as_secs_f64(), out.display()));
-            if let Some(note) = result.get("costNote").and_then(Value::as_str) {
-                crate::term::note(&format!("sequence --cost: {note}"));
-            }
             print_result(&result);
             0
         }

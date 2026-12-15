@@ -5,8 +5,7 @@ Reference guides for running `r-interface`, understanding its Studio parity rule
 | Guide | Covers |
 |---|---|
 | [setup.md](setup.md) | Release binaries, verification, build requirements, `r-interface doctor`, state directories, and output roots |
-| [render.md](render.md) | CLI commands: `render`, `sequence`, `cost`, `--git-ref`/`diff`, `--plugin`, `--all-layers`, `sweep`, `record`, `profile`, and `inspect` |
-| [cost.md](cost.md) | Deterministic UI cost accounting (`r-interface cost`, `r-interface cost compare`, `r-interface sequence --cost`), CanvasGroup RT bytes, hidden-DOM traversal, sequence layout churn, and extrapolation/refusal contract |
+| [render.md](render.md) | CLI commands: `render`, `sequence`, `--git-ref`/`diff`, `--plugin`, `--all-layers`, `sweep`, `record`, `profile`, and `inspect` |
 | [storybook.md](storybook.md) | Desktop storybook (`r-interface native`), headless captures, benchmarks, and memory leak inspection |
 | [web.md](web.md) | WebAssembly browser build, asset bundles, and frame-identity testing |
 | [assets.md](assets.md) | Built-in textures, fonts, `rbxassetid://` downloads, Open Cloud API key, cookies, account broker, and Studio image reads |

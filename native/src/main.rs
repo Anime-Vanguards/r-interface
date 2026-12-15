@@ -243,10 +243,9 @@ fn main() -> anyhow::Result<()> {
             r_interface::process::watch_parent("diff");
             std::process::exit(r_interface::diff::cli(&argv[2..]));
         }
-        // `r-interface cost ...`: deterministic Roblox UI cost accounting and A/B diff (cost.rs); the Node CLI's `cost` forwards here
         Some("cost") => {
-            r_interface::process::watch_parent("cost");
-            std::process::exit(r_interface::cost::cli(&argv[2..]));
+            eprintln!("r-interface cost was removed: its draw counts and timings came from GPU captures and profiler traces of an instrumented Roblox client");
+            std::process::exit(64);
         }
         // `r-interface git-ref ...`: a run's sources extracted at a git ref, for `node cli/r-interface.mjs render --git-ref` (gitref.rs)
         Some("git-ref") => {
