@@ -173,9 +173,9 @@ impl Form {
             }
         }
     }
-    /// The squared colour and the opacity at t
-    fn value(&self, t: f64) -> [f64; 4] {
-        let t = match self.tile {
+    /// t where the tile puts it on the list
+    fn tiled(&self, t: f64) -> f64 {
+        match self.tile {
             // (a list cut to the part shown is read where the pixel lies, also before 0 and past 1: its
             // entries there hold the end colours)
             Tile::Clamp if self.cut => t,
@@ -191,7 +191,11 @@ impl Form {
                     m
                 }
             }
-        };
+        }
+    }
+    /// The squared colour and the opacity at t
+    fn value(&self, t: f64) -> [f64; 4] {
+        let t = self.tiled(t);
         if let Some((lo, hi, entries)) = &self.table {
             let u = ((t - lo) / (hi - lo) * (entries.len() - 1) as f64).clamp(0., (entries.len() - 1) as f64);
             let i = (u.floor() as usize).min(entries.len() - 2);
@@ -344,15 +348,18 @@ impl GradientMesh {
                 return field;
             }
         }
+        let palette = (w * h >= PALETTE_PIXELS && palette_enabled()).then(|| Palette::new(&self.form)).flatten();
+        let shade_rows = |rows: &mut [f32], top: usize| match &palette {
+            Some(palette) => self.palette_rows(palette, rows, [x0, y0 + top as f64], w, top * w, &keep),
+            None => self.field_rows(rows, [x0, y0 + top as f64], w, top * w, &keep),
+        };
         // Rows are independent: a large field shades bands of rows in parallel
         if super::sampling::parallel_rows(w * h) {
             use rayon::prelude::*;
             let band = (super::sampling::PARALLEL_PIXELS / w).max(1);
-            field.par_chunks_mut(band * w * 4).enumerate().for_each(|(i, rows)| {
-                self.field_rows(rows, [x0, y0 + (i * band) as f64], w, i * band * w, &keep);
-            });
+            field.par_chunks_mut(band * w * 4).enumerate().for_each(|(i, rows)| shade_rows(rows, i * band));
         } else {
-            self.field_rows(&mut field, [x0, y0], w, 0, &keep);
+            shade_rows(&mut field, 0);
         }
         field
     }
@@ -459,6 +466,116 @@ impl GradientMesh {
             pixel.copy_from_slice(&self.form.shade(p, px as i64, py as i64));
         }
     }
+    /// field_rows() with the colours read from the form's palette
+    fn palette_rows(&self, palette: &Palette, field: &mut [f32], start: [f64; 2], w: usize, offset: usize, keep: &(impl Fn(usize) -> bool + Sync)) {
+        let form = &self.form;
+        match (form.kind, form.tile, form.cut, form.centre) {
+            // (the usual gradient: Form::parameter's and Form::tiled's arithmetic, the row's part of it once a row)
+            (Kind::Linear, Tile::Clamp, false, Some(centre)) => {
+                let [across, down] = form.slope;
+                self.palette_rows_at(palette, field, (start, w, offset), keep, |[x, y]| ((x - centre[0]) * across + (y - centre[1]) * down + 0.5).clamp(0., 1.));
+            }
+            _ => self.palette_rows_at(palette, field, (start, w, offset), keep, |p| form.tiled(form.parameter(p))),
+        }
+    }
+    /// palette_rows() with the list's t at a pixel centre (relative to the rect's origin) from `t`
+    fn palette_rows_at(&self, palette: &Palette, field: &mut [f32], (start, w, offset): ([f64; 2], usize, usize), keep: &(impl Fn(usize) -> bool + Sync), t: impl Fn([f64; 2]) -> f64) {
+        for (y, row) in field.chunks_exact_mut(w * 4).enumerate() {
+            let py = start[1] + y as f64;
+            let dither = &DITHER[(py as i64).rem_euclid(4) as usize];
+            let ly = py + 0.5 - self.origin[1];
+            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                if !keep(offset + y * w + x) {
+                    continue;
+                }
+                let px = start[0] + x as f64;
+                let lit = palette.at(t([px + 0.5 - self.origin[0], ly]));
+                let dither = dither[(px as i64).rem_euclid(4) as usize];
+                for (channel, colour) in pixel.iter_mut().zip(lit.colour) {
+                    // (Form::shade's floor().clamp(0., 255.): the whole part of a colour between the two, no libm call)
+                    *channel = (colour + dither).clamp(0., 255.) as i32 as f32;
+                }
+                pixel[3] = lit.alpha;
+            }
+        }
+    }
+}
+
+/// The smallest field, in pixels, that takes its colours from a palette
+const PALETTE_PIXELS: usize = 4096;
+
+/// R_INTERFACE_GRADIENT_PALETTE=0: every pixel of a field interpolates its keypoints
+fn palette_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_GRADIENT_PALETTE").as_deref() != Ok("0"))
+}
+
+/// Every colour a form's keypoints give: between two keypoints the place is rounded to STEPS steps (knot_value), so a
+/// pixel's colour before the dither is one of STEPS + 1 a pair, or the list's first or last. A turned panel of half a
+/// million pixels took three square roots a pixel, 4 to 6 ms of a menu's opening frames (FREEZE-1).
+struct Palette {
+    /// The keypoints' t
+    times: Vec<f64>,
+    /// The first keypoint's colour, STEPS + 1 for each pair, the last's
+    colours: Vec<Lit>,
+}
+
+/// A colour of 0 to 255 before the dither, and the opacity, as Form::shade makes them
+#[derive(Clone, Copy)]
+struct Lit {
+    colour: [f64; 3],
+    alpha: f32,
+}
+
+impl Palette {
+    /// None for a form read from a table (as many colours as a panel has pixels) or with no keypoint
+    fn new(form: &Form) -> Option<Palette> {
+        if form.table.is_some() || form.knots.is_empty() || form.knots.len() > 24 {
+            return None;
+        }
+        let lit = |value: [f64; 4]| Lit { colour: std::array::from_fn(|c| value[c].max(0.).sqrt() * form.colour[c]), alpha: (value[3] * form.alpha) as f32 };
+        let tail = |k: &[f64; 5]| lit([k[1], k[2], k[3], k[4]]);
+        let mut colours = vec![tail(&form.knots[0])];
+        for pair in form.knots.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            colours.extend((0..=STEPS as usize).map(|step| {
+                let s = step as f64 / STEPS;
+                lit(std::array::from_fn(|c| a[c + 1] + (b[c + 1] - a[c + 1]) * s))
+            }));
+        }
+        colours.push(tail(&form.knots[form.knots.len() - 1]));
+        Some(Palette { times: form.knots.iter().map(|k| k[0]).collect(), colours })
+    }
+    /// The colour at t (knot_value of the same keypoints, then Form::shade's square root and scale)
+    fn at(&self, t: f64) -> &Lit {
+        if t <= self.times[0] {
+            return &self.colours[0];
+        }
+        for (i, pair) in self.times.windows(2).enumerate() {
+            if t <= pair[1] {
+                // (t is past pair[0]: the pair has a width, and the step is 0 to STEPS)
+                let step = ((t - pair[0]) / (pair[1] - pair[0]) * STEPS + 0.5) as usize;
+                return &self.colours[1 + i * (STEPS as usize + 1) + step];
+            }
+        }
+        &self.colours[self.colours.len() - 1]
+    }
+}
+
+/// gpu8(v / 255.) of every whole level v: a field's colours are whole levels, dithered
+pub(super) struct LevelBytes([u8; 256]);
+
+impl LevelBytes {
+    /// gpu8(v as f64 / 255.)
+    pub(super) fn byte(&self, v: f32) -> u8 {
+        let level = v as u8;
+        if level as f32 == v { self.0[level as usize] } else { super::geometry::gpu8(v as f64 / 255.) }
+    }
+}
+
+pub(super) fn level_bytes() -> &'static LevelBytes {
+    static BYTES: std::sync::OnceLock<LevelBytes> = std::sync::OnceLock::new();
+    BYTES.get_or_init(|| LevelBytes(std::array::from_fn(|v| super::geometry::gpu8(v as f64 / 255.))))
 }
 
 /// field() of a whole-pixel box made from repeated parts (GradientMesh::field_by_rows)
@@ -1042,4 +1159,107 @@ pub fn border_gradient_mesh_pixels(parts: &[([f64; 4], GradientMesh)], outer: Re
         }
     }
     out
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    /// Gradients of every kind and tile: turned, moved, scaled, with two to six keypoints (some close enough for the
+    /// table, some lists cut to the part shown) and opacity ramps, on whole and fractional rects of 4096 px and more
+    fn meshes() -> Vec<(GradientMesh, [f64; 4])> {
+        let mut state = 0xD1B5_4A32_D192_ED03u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let unit = |v: u64| (v >> 11) as f64 / (1u64 << 53) as f64;
+        let mut meshes = Vec::new();
+        for _ in 0..1500 {
+            // (evenly spaced, as menus' are, but for one list in six, which is drawn from a table)
+            let pairs = 1 + next() % 5;
+            let mut times: Vec<f64> = (1..pairs).map(|i| i as f64 / pairs as f64).collect();
+            if next() % 6 == 0 {
+                times.push(0.4 + unit(next()) * 0.003);
+            }
+            times.extend([0., 1.]);
+            times.sort_by(f64::total_cmp);
+            let colour: Vec<Vec<f64>> = times.iter().map(|t| vec![*t, unit(next()), unit(next()), unit(next())]).collect();
+            let mut g = serde_json::json!({"color": colour});
+            if next() % 2 == 0 {
+                g["transparency"] = serde_json::json!([[0., unit(next())], [unit(next()), unit(next())], [1., unit(next())]]);
+            }
+            g["type"] = serde_json::json!(["Linear", "Linear", "Linear", "Radial", "Conical", "Elliptical"][(next() % 6) as usize]);
+            g["tile"] = serde_json::json!(["Clamp", "Clamp", "Repeat", "Mirror"][(next() % 4) as usize]);
+            g["rotation"] = serde_json::json!([0., 30., 45., 90., 180., unit(next()) * 720. - 360.][(next() % 6) as usize]);
+            g["offset"] = serde_json::json!([[0., 0.], [unit(next()) - 0.5, unit(next()) - 0.5]][(next() % 2) as usize]);
+            g["scale"] = serde_json::json!([1., 0.5, 2., 0.1 + unit(next()) * 3.][(next() % 4) as usize]);
+            let (w, h) = ([70., 131.5, 300.][(next() % 3) as usize], [64., 60.25, 90.][(next() % 3) as usize]);
+            let raw = [(next() % 50) as f64 + unit(next()), (next() % 50) as f64 - 20., w, h];
+            let bounds = [raw[0].floor() - 2., raw[1].floor() - 2., (raw[0] + w).ceil() + 2., (raw[1] + h).ceil() + 2.];
+            let colour = [unit(next()) * 255., 255., (next() % 256) as f64];
+            let alpha = [255., unit(next()) * 255., 0.][(next() % 3) as usize];
+            meshes.push((gradient_mesh(&g, raw, colour, alpha, bounds), bounds));
+        }
+        meshes
+    }
+
+    /// A field with its palette is every pixel's own shade (Form::shade, which interpolates and takes the roots), bit for
+    /// bit, and most fields have one
+    #[test]
+    fn a_palette_field_is_every_pixels_own_shade() {
+        let (mut pixels, mut palettes) = (0, 0);
+        for (case, (mesh, [x0, y0, x1, y1])) in meshes().into_iter().enumerate() {
+            let w = (x1 - x0) as usize;
+            let mut rows = vec![0.; w * (y1 - y0) as usize * 4];
+            let Some(palette) = Palette::new(&mesh.form) else { continue };
+            palettes += 1;
+            mesh.palette_rows(&palette, &mut rows, [x0, y0], w, 0, &|_| true);
+            for (k, pixel) in rows.chunks_exact(4).enumerate() {
+                let (px, py) = (x0 + (k % w) as f64, y0 + (k / w) as f64);
+                let own = mesh.form.shade([px + 0.5 - mesh.origin[0], py + 0.5 - mesh.origin[1]], px as i64, py as i64);
+                assert!(pixel.iter().zip(&own).all(|(a, b)| a.to_bits() == b.to_bits()), "case {case} pixel {px},{py}: {pixel:?} is not {own:?} ({:?})", mesh.form);
+            }
+            let field = mesh.field([x0, y0, x1, y1]);
+            assert!(field.iter().zip(&rows).all(|(a, b)| a.to_bits() == b.to_bits()), "field(), case {case}");
+            pixels += rows.len() / 4;
+        }
+        assert!(palettes > 300 && pixels > 3_000_000, "{palettes} palettes, {pixels} pixels");
+    }
+
+    /// The table gives gpu8(v / 255.) for whole levels and for anything else a field or an opacity can hold
+    #[test]
+    fn level_bytes_are_gpu8s() {
+        let levels = level_bytes();
+        for v in (0..=255).map(|v| v as f32).chain([0.5, 12.25, 254.999, 255.5, -1., -0., 300., f32::NAN]) {
+            assert_eq!(levels.byte(v), super::super::geometry::gpu8(v as f64 / 255.), "{v}");
+        }
+    }
+
+    /// FREEZE-1 G2's timing of a turned panel's field with and without its palette (cargo test --release-strict --
+    /// --ignored turned_field_speed --nocapture)
+    #[test]
+    #[ignore]
+    fn turned_field_speed() {
+        let g = serde_json::json!({"color": [[0, 0.1, 0.1, 0.2], [0.5, 0.3, 0.2, 0.5], [1, 0.1, 0.1, 0.2]], "rotation": 25});
+        let mesh = gradient_mesh(&g, [0., 0., 1280., 450.], [255.; 3], 255., [0., 0., 1280., 450.]);
+        let mut rows = vec![0f32; 1280 * 450 * 4];
+        let mut best = [f64::MAX; 2];
+        for _ in 0..10 {
+            for (arm, best) in best.iter_mut().enumerate() {
+                let started = std::time::Instant::now();
+                if arm == 0 {
+                    mesh.field_rows(&mut rows, [0., 0.], 1280, 0, &|_| true);
+                } else {
+                    let palette = Palette::new(&mesh.form).unwrap();
+                    mesh.palette_rows(&palette, &mut rows, [0., 0.], 1280, 0, &|_| true);
+                }
+                std::hint::black_box(&rows);
+                *best = best.min(started.elapsed().as_secs_f64() * 1e9 / (1280. * 450.));
+            }
+        }
+        println!("turned field, one thread: each pixel's own {:.2} ns/px, palette {:.2} ns/px", best[0], best[1]);
+    }
 }

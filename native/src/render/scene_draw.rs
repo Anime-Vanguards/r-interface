@@ -3375,17 +3375,19 @@ impl DrawPreparer {
                     vec![1.; w as usize * h as usize]
                 };
                 let mut bytes = vec![0; wu * hu * 4];
+                // (a field's colours are whole levels: their bytes are read from a table)
+                let levels = super::gradients::level_bytes();
                 let shade = |k: usize, pixel: &mut [u8]| {
-                    let alpha = field.as_ref().map_or(a as f64, |v| v[k * 4 + 3] as f64);
-                    pixel[3] = gpu8(alpha / 255. * coverage[k]);
+                    pixel[3] = match &field {
+                        Some(v) if coverage[k] == 1. => levels.byte(v[k * 4 + 3]),
+                        field => gpu8(field.as_ref().map_or(a as f64, |v| v[k * 4 + 3] as f64) / 255. * coverage[k]),
+                    };
                     for c in 0..3 {
-                        pixel[c] = field
-                            .as_ref()
-                            .map_or(quantize(colour[c]), |v| gpu8(v[k * 4 + c] as f64 / 255.));
+                        pixel[c] = field.as_ref().map_or_else(|| quantize(colour[c]), |v| levels.byte(v[k * 4 + c]));
                     }
                 };
-                // Equal inputs shade to equal bytes: a pixel (row) like the one before it, as a gradient varying
-                // along one axis makes every pixel of a row or every row, is copied
+                // Equal inputs shade to equal bytes: a row like the one before it, as a gradient varying along one
+                // axis makes every row, is copied
                 let same = |k: usize, before: usize, n: usize| {
                     coverage[k..k + n] == coverage[before..before + n]
                         && field.as_ref().is_none_or(|v| v[k * 4..(k + n) * 4] == v[before * 4..(before + n) * 4])
@@ -3399,12 +3401,8 @@ impl DrawPreparer {
                             row.copy_from_slice(&done[(j - 1) * wu * 4..]);
                             continue;
                         }
-                        for i in 0..wu {
-                            if i > 0 && same(k + i, k + i - 1, 1) {
-                                row.copy_within((i - 1) * 4..i * 4, i * 4);
-                            } else {
-                                shade(k + i, &mut row[i * 4..i * 4 + 4]);
-                            }
+                        for (i, pixel) in row.chunks_exact_mut(4).enumerate() {
+                            shade(k + i, pixel);
                         }
                     }
                 };
