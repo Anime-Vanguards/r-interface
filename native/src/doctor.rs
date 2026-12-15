@@ -1,13 +1,12 @@
 //! `r-interface doctor [--json]`: what this install uses and what it is missing, each with how to fix it:
 //! the build, the state directory, the Roblox Studio install fonts and textures come from, the account
-//! private assets are downloaded with (never its secret), whether Roblox Studio's signed-in account can be that
-//! account (`R_OBJECT_STUDIO_COOKIE=1`), and r-object, which draws ViewportFrames.
+//! private assets are downloaded with (never its secret), and r-object, which draws ViewportFrames.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::download::{Account, studio_cookie::StudioCookie};
+use crate::download::Account;
 
 /// The checks, as `(name, value, problem)`: a problem says what is missing and how to get it
 pub(crate) fn checks() -> Vec<(&'static str, String, bool)> {
@@ -20,7 +19,6 @@ pub(crate) fn checks() -> Vec<(&'static str, String, bool)> {
     let mut resolver = crate::resolve::Resolver::new(&repo, true);
     let account = match resolver.downloads_mut().account() {
         Account::Broker { .. } => Some("an account broker (its token is never shown)".to_owned()),
-        Account::Studio { store, .. } => Some(format!("the account signed in to Roblox Studio, from the {store} (its cookie is never shown)")),
         Account::Cookie(_) => Some("the account cookie (never shown)".to_owned()),
         Account::BrokerRefused(_) | Account::Public => None,
     };
@@ -32,14 +30,10 @@ pub(crate) fn checks() -> Vec<(&'static str, String, bool)> {
             (Some(Ok(())), None) => "an Open Cloud API key (never shown)".to_owned(),
             (Some(Err(reason)), account) => format!("{}; {reason}", account.unwrap_or("none: public assets only")),
             (None, Some(account)) => account.to_owned(),
-            (None, None) => "none: public assets only (docs/assets.md says how to add one)".to_owned(),
+            (None, None) => "none: public assets only (an Open Cloud API key reads your private ones; a cookie is used only with ROBLOX_ASSET_DELIVERY_USE_COOKIE=1: docs/assets.md)".to_owned(),
         },
         false,
     ));
-    // Roblox Studio's account (R_OBJECT_STUDIO_COOKIE=1): a problem when it is switched on but can't be used
-    let studio_account = crate::download::studio_cookie::lookup(&|name| std::env::var(name).ok());
-    let unusable = !matches!(studio_account, StudioCookie::Off | StudioCookie::Found { .. });
-    checks.push(("studioAccount", studio_account.status(), unusable));
     checks.push(match crate::viewports::executable(&repo) {
         Ok(worker) => match worker_version(&worker) {
             Ok(version) => ("viewports", format!("{} ({version})", worker.display()), false),

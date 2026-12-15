@@ -317,8 +317,9 @@ impl ViewportWorker {
         }
         let mut command = Command::new(&program);
         command.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        // It downloads meshes and textures with an account of its own, never with r-interface's API key
-        crate::download::without_api_key(&mut command);
+        // It downloads meshes and textures itself: with the user's API key, and with an account only when the user
+        // turned that on
+        crate::download::for_viewport_worker(&mut command);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

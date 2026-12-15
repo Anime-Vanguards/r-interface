@@ -251,7 +251,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/play/mod.rs",
         "pub fn parse(",
-        0xbe8aa8ae306d7017,
+        0x6fefe969f93c2973,
     ),
     // `r-interface assets`: its positionals are content URIs, read and never written; it writes only into
     // the state directory, and its one path option, `--repo`, is in PATH_OPTIONS
@@ -259,7 +259,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/download.rs",
         "pub fn cli(",
-        0xf9ad560da591f1fc,
+        0x50f46d7f521b1444,
     ),
     // `r-interface doctor`: no positionals and no path options; it reads the state directory, the Studio
     // install and the worker it finds, and writes nothing
@@ -752,6 +752,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--quality",
     "--quiet",
     "--retries",
+    "--roblox-cookie",
     "--rojo-at",
     "--receive-buffer",
     "--record-side",

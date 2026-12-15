@@ -21,7 +21,7 @@ const repo = path.join(temporary, "renderer");
 const state = path.join(temporary, "state");
 const names = ["ROBLOX_ASSET_DELIVERY_COOKIE", "ROBLOSECURITY", "R_INTERFACE_COOKIE_ENV", "R_INTERFACE_PROJECT", "R_INTERFACE_CACHE_DIR", "R_INTERFACE_STATE_DIR", "R_INTERFACE_STUDIO_MCP_URL", "R_INTERFACE_STUDIO_MCP_PORT", "R_INTERFACE_STUDIO_IMAGES", "R_INTERFACE_STUDIO"];
 const previousEnv = new Map(names.map(name => [name, process.env[name]]));
-const REFUSAL = "asset unavailable from asset delivery (401: Authentication required to access Asset.; private asset, no asset cookie is configured)";
+const REFUSAL = "asset unavailable from asset delivery (401: Authentication required to access Asset.; private asset: set an Open Cloud key in ROBLOX_ASSET_DELIVERY_API_KEY, or turn on a Roblox cookie with ROBLOX_ASSET_DELIVERY_USE_COOKIE=1 (it gives full access to that account))";
 
 // 2 x 1 pixels: opaque red, and green at alpha 0 (its colour must survive)
 const PIXELS = Buffer.from([255, 0, 0, 255, 0, 255, 0, 0]);

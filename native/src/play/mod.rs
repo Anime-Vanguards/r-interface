@@ -202,6 +202,8 @@ impl Options {
                 "--replay" => options.replay = Some(PathBuf::from(value("--replay")?)),
                 "--requests" => options.requests = Some(PathBuf::from(value("--requests")?)),
                 "--warm-assets" => options.warm_assets = true,
+                // The user's explicit leave to use their Roblox cookie: main.rs acts on it before anything starts
+                "--roblox-cookie" => {}
                 "--warm-frames" => {
                     options.warm_frames = value("--warm-frames")?
                         .parse()
@@ -291,7 +293,7 @@ pub(crate) fn validate_arguments(argv: &[String]) -> Result<(), String> {
 
 /// Whether an engine option takes a value (so a word after it is the value, not the place).
 fn takes_value(option: &str) -> bool {
-    !matches!(option, "--offline" | "--verbose" | "--no-snapshots" | "--headless" | "--session" | "--warm-assets" | "--play-profile" | "--no-standby") && option.starts_with("--") && !option.contains('=')
+    !matches!(option, "--offline" | "--verbose" | "--no-snapshots" | "--headless" | "--session" | "--warm-assets" | "--play-profile" | "--no-standby" | "--roblox-cookie") && option.starts_with("--") && !option.contains('=')
 }
 
 /// Where a frame's time went, in milliseconds (the speed report's and the stats overlay's split). The five parts (`r-engine`,

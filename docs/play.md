@@ -79,6 +79,10 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
 The options r-interface's other commands take, with the same names: `--project`, `--place`, `--roots`, `--rojo`, `--mount`,
 `--snapshot`, `--player`, `--device desktop|touch|gamepad|phone`, `--client-profile`, `--viewport WxH` (the GUI's size,
 default 1600x900), `--scale S` (device pixels per GUI pixel, default 1), `--physics on|off`, `--offline`, `--verbose`.
+
+`--roblox-cookie` lets this run use your Roblox cookie or account broker for private assets, as
+`ROBLOX_ASSET_DELIVERY_USE_COOKIE=1` does ([assets.md](assets.md#roblox-cookie-roblosecurity)); without either, none is used. An Open Cloud API key
+reads the GUI's private images here; the world's private meshes and textures don't use it yet.
 And:
 
 | Option | |

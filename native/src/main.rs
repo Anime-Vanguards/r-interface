@@ -180,10 +180,13 @@ fn main() -> anyhow::Result<()> {
     // Release builds fix their repo, state directory and Vulkan loader defaults for this process, its
     // threads and its children. This is the only place they change the environment: on Linux and macOS
     // that must happen before any other thread can read it (see the `paths` module comment). The Open
-    // Cloud API key leaves the environment here too, so no child process inherits it (download.rs).
+    // Cloud API key leaves the environment here too, so no child process inherits it, and so does a Roblox cookie or an
+    // account broker unless the user turned that on: ROBLOX_ASSET_DELIVERY_USE_COOKIE=1, or play's --roblox-cookie (download.rs).
     // SAFETY: nothing above started a thread, and no engine or GPU library has been loaded yet
     unsafe {
         r_interface::download::take_api_key_from_environment();
+        let play = std::env::args().nth(1).as_deref() == Some("play");
+        r_interface::download::drop_account_from_environment(play && std::env::args().any(|arg| arg == "--roblox-cookie"));
         if let Err(error) = r_interface::paths::initialize() {
             return Err(answer_batch_job_startup_error(error));
         }

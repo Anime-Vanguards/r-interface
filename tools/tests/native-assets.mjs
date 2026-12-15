@@ -41,7 +41,7 @@ fs.mkdirSync(home, { recursive: true });
 fs.mkdirSync(repo, { recursive: true });
 function assets(args, { env = {}, input = "" } = {}) {
 	const clean = withoutCookie(process.env);
-	for (const name of Object.keys(clean)) if (/^(?:ROBLOX_BROKER_|R_INTERFACE_COOKIE_ENV$|R_INTERFACE_PROJECT$|R_INTERFACE_STATE_DIR$|R_INTERFACE_CACHE_DIR$|R_INTERFACE_STUDIO)/i.test(name)) delete clean[name];
+	for (const name of Object.keys(clean)) if (/^(?:ROBLOX_BROKER_|ROBLOX_ASSET_DELIVERY_USE_COOKIE$|R_INTERFACE_COOKIE_ENV$|R_INTERFACE_PROJECT$|R_INTERFACE_STATE_DIR$|R_INTERFACE_CACHE_DIR$|R_INTERFACE_STUDIO)/i.test(name)) delete clean[name];
 	const result = spawnSync(engine, ["assets", ...args, "--repo", repo], {
 		cwd: directory, encoding: "utf8", windowsHide: true, input, timeout: 60000,
 		env: { ...clean, R_INTERFACE_STATE_DIR: directory, USERPROFILE: home, HOME: home, ROBLOX_BROKER_CREDENTIALS: path.join(directory, "absent.json"), R_INTERFACE_COOKIE_ENV: path.join(directory, "absent.env"), R_INTERFACE_PROJECT: path.join(directory, "no-project"), R_INTERFACE_STUDIO_IMAGES: "0", ...env },
@@ -69,7 +69,9 @@ try {
 	assert.deepEqual(["88", "88-v3", "88-v", "thumb-Asset-1-150x150-webp", "1234"].map(isAssetKey), [true, true, false, false, true]);
 
 	// The account r-interface reports: which, never its value
-	const access = env => JSON.parse(assets(["account", "--json"], { env }).stdout).access;
+	const allowed = { ROBLOX_ASSET_DELIVERY_USE_COOKIE: "1" };
+	assert.deepEqual(JSON.parse(assets(["account", "--json"], { env: { ROBLOX_ASSET_DELIVERY_COOKIE: "dummy-env-cookie" } }).stdout), { access: null, apiKey: false, cookieSetting: false }, "a cookie is not used without ROBLOX_ASSET_DELIVERY_USE_COOKIE=1");
+	const access = env => JSON.parse(assets(["account", "--json"], { env: { ...allowed, ...env } }).stdout).access;
 	assert.equal(access({}), null);
 	assert.equal(access({ ROBLOX_ASSET_DELIVERY_COOKIE: "dummy-env-cookie" }), "cookie");
 	fs.writeFileSync(path.join(repo, ".env"), "ROBLOSECURITY=dummy-file-cookie\n");
@@ -78,11 +80,12 @@ try {
 	const broker = { ROBLOX_BROKER_URL: "https://broker.example", ROBLOX_BROKER_TOKEN: "dummy-broker-token" };
 	assert.equal(access({ ...broker, ROBLOX_ASSET_DELIVERY_COOKIE: "dummy-env-cookie" }), "broker", "a broker comes before the cookie");
 	assert.equal(access({ ...broker, ROBLOX_BROKER_URL: "http://broker.example", ROBLOX_ASSET_DELIVERY_COOKIE: "dummy-env-cookie" }), null, "a refused broker address does not fall back to the cookie");
-	assert.equal(assets(["account"], { env: broker }).stdout.trim(), "broker");
+	assert.equal(assets(["account"], { env: broker }).stdout.trim(), "none", "nor is a broker, which holds one");
+	assert.equal(assets(["account"], { env: { ...allowed, ...broker } }).stdout.trim(), "broker");
 
 	// The Open Cloud API key: from its variable or the R_INTERFACE_COOKIE_ENV file, asked before the account, and
 	// reported without its value; one that can't be a key is not used
-	const reply = env => JSON.parse(assets(["account", "--json"], { env }).stdout);
+	const reply = env => JSON.parse(assets(["account", "--json"], { env: { ...allowed, ...env } }).stdout);
 	const account = env => {
 		const { access, apiKey } = reply(env);
 		return { access, apiKey };
@@ -93,17 +96,15 @@ try {
 	const cookieFile = path.join(directory, "cookie.env");
 	fs.writeFileSync(cookieFile, ["ROBLOX_ASSET_DELIVERY_COOKIE=dummy-file-cookie", `${API_KEY}="dummy-file-api-key" # the key`, ""].join("\n"));
 	assert.deepEqual(account({ R_INTERFACE_COOKIE_ENV: cookieFile }), { access: "cookie", apiKey: true }, "the key beside the cookie in R_INTERFACE_COOKIE_ENV's file");
-	assert.equal(assets(["account"], { env: { R_INTERFACE_COOKIE_ENV: cookieFile } }).stdout.trim(), "api key, then cookie");
+	assert.equal(assets(["account"], { env: { R_INTERFACE_COOKIE_ENV: cookieFile } }).stdout.trim(), "api key");
+	assert.equal(assets(["account"], { env: { ...allowed, R_INTERFACE_COOKIE_ENV: cookieFile } }).stdout.trim(), "api key, then cookie");
 	assert.equal(assets(["account"], { env: { [API_KEY]: "dummy-env-api-key" } }).stdout.trim(), "api key");
 	assert.deepEqual(account({ [API_KEY]: "dummy env api key" }), { access: null, apiKey: false }, "a key with spaces is not used");
 	assert.deepEqual(account({ ...broker, [API_KEY]: "dummy-env-api-key" }), { access: "broker", apiKey: true });
 
-	// Where the account comes from, and Roblox Studio's account, which is never read here: only its status while
-	// R_OBJECT_STUDIO_COOKIE is anything but 1 (and the selftest's environment never passes the switch on)
-	assert.deepEqual(reply({}), { access: null, apiKey: false, source: null, studio: "off (set R_OBJECT_STUDIO_COOKIE=1)" });
-	for (const value of ["0", "true", "yes"]) assert.equal(reply({ R_OBJECT_STUDIO_COOKIE: value }).studio, "off (set R_OBJECT_STUDIO_COOKIE=1)", value);
-	assert.equal(reply({ ROBLOX_ASSET_DELIVERY_COOKIE: "dummy-env-cookie" }).source, "cookie");
-	assert.equal(reply(broker).source, "broker");
+	// The retired switch for Roblox Studio's account does nothing
+	assert.deepEqual(reply({ R_OBJECT_STUDIO_COOKIE: "1" }), { access: null, apiKey: false, cookieSetting: true });
+	for (const value of ["0", "true", "yes"]) assert.equal(reply({ ROBLOX_ASSET_DELIVERY_USE_COOKIE: value, ROBLOSECURITY: "dummy-env-cookie" }).access, null, value);
 	fs.rmSync(cookieFile);
 
 	// Offline resolution, as a render does it: the cache, thumbnails, local files, decals; no request
@@ -136,7 +137,7 @@ try {
 	assert.ok(fs.readFileSync(pinned.get(versions[0]).file).equals(pinnedPng));
 
 	// Child processes that download nothing get neither the cookie, the token nor the API key
-	assert.deepEqual(withoutCookie({ ROBLOX_BROKER_TOKEN: "a", Roblox_Broker_Token: "b", ROBLOSECURITY: "c", ROBLOX_ASSET_DELIVERY_API_KEY: "d", roblox_asset_delivery_api_key: "e", R_OBJECT_STUDIO_COOKIE: "1", r_object_studio_cookie: "1", ROBLOX_BROKER_URL: "https://env.example", PATH: "kept" }), { ROBLOX_BROKER_URL: "https://env.example", PATH: "kept" });
+	assert.deepEqual(withoutCookie({ ROBLOX_BROKER_TOKEN: "a", Roblox_Broker_Token: "b", ROBLOSECURITY: "c", ROBLOX_ASSET_DELIVERY_API_KEY: "d", roblox_asset_delivery_api_key: "e", ROBLOX_BROKER_URL: "https://env.example", PATH: "kept" }), { ROBLOX_BROKER_URL: "https://env.example", PATH: "kept" });
 	console.log("Native assets: content ids read alike in the CLI and the engine; r-interface assets reports the account and the API key without them and resolves offline (cache, pinned versions, thumbnails, files, decals, fonts) without a request; child environments carry no credential.");
 } finally {
 	assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));

@@ -42,7 +42,7 @@ The old names are not read any more. Rename your settings, files and variables a
 
 **Environment variables.** `RUR_` is `R_INTERFACE_`, and the r-engine and r-object variables r-interface sets or reads
 change the same way: `REE_` is `R_ENGINE_` and `ROR_` is `R_OBJECT_`. For example `RUR_STATE_DIR` is
-`R_INTERFACE_STATE_DIR`, `REE_PROFILE_OUT` is `R_ENGINE_PROFILE_OUT` and `ROR_STUDIO_COOKIE` is `R_OBJECT_STUDIO_COOKIE`.
+`R_INTERFACE_STATE_DIR` and `REE_PROFILE_OUT` is `R_ENGINE_PROFILE_OUT`.
 Two lose a `NATIVE` that only meant the Rust binary:
 
 | Before | Now |

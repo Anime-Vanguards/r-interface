@@ -14,9 +14,9 @@
 //!   Studio MCP bridge configured, the checkout's `node cli/studio-images.mjs store` reads the refused
 //!   ids once and stores them in the cache (docs/assets.md "Images from Studio").
 //!
-//! The account is an account broker or a cookie ([`Account`]), the cookie's last source the account signed in to
-//! Roblox Studio when `R_OBJECT_STUDIO_COOKIE` is `1` ([`studio_cookie`]); an Open Cloud API key ([`ApiKey`]) can come
-//! before either. The cookie is only ever placed in the Cookie header of requests to
+//! Private assets are asked for with the user's Open Cloud API key ([`ApiKey`]). An account ([`Account`]: a Roblox
+//! cookie, or an account broker that holds one) is off unless the user sets `ROBLOX_ASSET_DELIVERY_USE_COOKIE=1`
+//! ([`COOKIE_SETTING`]); without it neither is read. The cookie is only ever placed in the Cookie header of requests to
 //! `https://assetdelivery.roblox.com`, the broker's token only in the Authorization header of requests to
 //! that broker, the API key only in the `x-api-key` header of requests to
 //! `https://apis.roblox.com/asset-delivery-api/v1/assetId/<id>[/version/<version>]`. None of them is printed,
@@ -44,10 +44,6 @@ use serde_json::{Value, json};
 
 use crate::resolve::{AssetRef, Sniffed, sniff};
 
-/// Roblox Studio's signed-in account, the cookie's last source
-pub mod studio_cookie;
-use studio_cookie::StudioCookie;
-
 pub const USER_AGENT: &str = "r-interface/0.1 (offline Roblox UI renderer)";
 const DELIVERY_HOST: &str = "assetdelivery.roblox.com";
 /// Open Cloud: the only host the API key is sent to
@@ -58,9 +54,14 @@ const OPEN_CLOUD_ROUTE: &str = "/asset-delivery-api/v1/assetId/";
 /// The variable (and R_INTERFACE_COOKIE_ENV file entry) that holds an Open Cloud API key for private assets. Not a
 /// `R_INTERFACE_*` name: those are a batch job's settings (engine/cli.rs), which the key must never travel in.
 pub const API_KEY_VARIABLE: &str = "ROBLOX_ASSET_DELIVERY_API_KEY";
-/// The variables that hold a credential or open one (any case): the cookie, the broker's token, the API key, and the
-/// switch that reads Roblox Studio's account (it holds none itself, and a process that downloads nothing needs none)
-pub const CREDENTIAL_VARIABLES: [&str; 5] = ["ROBLOX_ASSET_DELIVERY_COOKIE", "ROBLOSECURITY", "ROBLOX_BROKER_TOKEN", API_KEY_VARIABLE, studio_cookie::SWITCH];
+/// The user's explicit setting that turns the account on (exactly `1`; anything else is off): a Roblox cookie, or the
+/// account broker that holds one. Read from the environment only, never an env file. r-object reads the same one. It
+/// holds no secret itself.
+pub const COOKIE_SETTING: &str = "ROBLOX_ASSET_DELIVERY_USE_COOKIE";
+/// What a refused private asset's error says to do
+const PRIVATE_HINT: &str = "; private asset: set an Open Cloud key in ROBLOX_ASSET_DELIVERY_API_KEY, or turn on a Roblox cookie with ROBLOX_ASSET_DELIVERY_USE_COOKIE=1 (it gives full access to that account)";
+/// The variables that hold a credential (any case): the cookie, the broker's token and the API key
+pub const CREDENTIAL_VARIABLES: [&str; 4] = ["ROBLOX_ASSET_DELIVERY_COOKIE", "ROBLOSECURITY", "ROBLOX_BROKER_TOKEN", API_KEY_VARIABLE];
 /// Requests with the API key for one asset: the first, and the retries after a rate limit (HTTP 429)
 const KEY_ATTEMPTS: u32 = 5;
 /// The longest one rate limit holds requests with the key (Open Cloud counts requests per minute)
@@ -247,7 +248,8 @@ fn is_https(url: &str) -> bool {
 
 // The account
 
-/// How asset delivery's private assets are asked for. An account broker comes before any cookie: with
+/// How asset delivery's private assets are asked for after the API key: not at all ([`Account::Public`]), unless the user
+/// set [`COOKIE_SETTING`]. Then an account broker comes before any cookie: with
 /// broker credentials no cookie is read or sent, and a broker address that is refused does not fall
 /// back to the cookie.
 ///
@@ -255,16 +257,12 @@ fn is_https(url: &str) -> bool {
 ///   `ROBLOX_BROKER_CREDENTIALS` names, else `~/.config/roblox-broker/credentials.json` (`{ "url", "token" }`).
 /// - The cookie (`ROBLOX_ASSET_DELIVERY_COOKIE` or `ROBLOSECURITY`, a `.ROBLOSECURITY` value): a checkout
 ///   build's `.env`, then the environment, then the file `R_INTERFACE_COOKIE_ENV` names.
-/// - Last, only when `R_OBJECT_STUDIO_COOKIE` is `1`: the cookie of the account signed in to Roblox Studio on this
-///   machine, read from where Studio keeps it ([`studio_cookie`]).
 #[derive(Clone, PartialEq, Eq)]
 pub enum Account {
     Broker { url: String, token: String },
     /// A broker is configured but its address is refused: why
     BrokerRefused(String),
     Cookie(String),
-    /// The cookie of Roblox Studio's signed-in account, and where Studio keeps it ("Windows Credential Manager"...)
-    Studio { cookie: String, store: &'static str },
     Public,
 }
 
@@ -275,7 +273,6 @@ impl std::fmt::Debug for Account {
             Account::Broker { url, .. } => write!(formatter, "Broker({url})"),
             Account::BrokerRefused(error) => write!(formatter, "BrokerRefused({error})"),
             Account::Cookie(_) => formatter.write_str("Cookie"),
-            Account::Studio { store, .. } => write!(formatter, "Studio({store})"),
             Account::Public => formatter.write_str("Public"),
         }
     }
@@ -283,45 +280,32 @@ impl std::fmt::Debug for Account {
 
 impl Account {
     /// The account `env` (a variable's value, None when unset) configures. `checkout`: the checkout a
-    /// checkout build runs from, whose `.env` is read; None for a release build.
+    /// checkout build runs from, whose `.env` is read; None for a release build. Without [`COOKIE_SETTING`] it is
+    /// Public, and no cookie or broker file is opened.
     pub fn load(env: &dyn Fn(&str) -> Option<String>, checkout: Option<&Path>) -> Account {
-        Self::load_with(env, checkout, &|| studio_cookie::lookup(env))
-    }
-
-    /// [`Account::load`] with Roblox Studio's account from `studio` ([`studio_cookie::lookup`]: Off unless
-    /// `R_OBJECT_STUDIO_COOKIE` is `1`), asked only when neither a broker nor a cookie is configured
-    fn load_with(env: &dyn Fn(&str) -> Option<String>, checkout: Option<&Path>, studio: &dyn Fn() -> StudioCookie) -> Account {
+        if !cookie_setting(env) {
+            return Account::Public;
+        }
         match load_broker(env) {
             Some(Ok((url, token))) => Account::Broker { url, token },
             Some(Err(error)) => Account::BrokerRefused(error),
-            None => match load_cookie(env, checkout) {
-                Some(cookie) => Account::Cookie(cookie),
-                None => match studio() {
-                    StudioCookie::Found { cookie, store } => Account::Studio { cookie, store },
-                    _ => Account::Public,
-                },
-            },
+            None => load_cookie(env, checkout).map_or(Account::Public, Account::Cookie),
         }
     }
 
-    /// "broker", "cookie" (Roblox Studio's account too), or None (public assets only, or a broker address that is
-    /// refused)
+    /// "broker", "cookie", or None (public assets only, or a broker address that is refused)
     pub fn access(&self) -> Option<&'static str> {
         match self {
             Account::Broker { .. } => Some("broker"),
-            Account::Cookie(_) | Account::Studio { .. } => Some("cookie"),
+            Account::Cookie(_) => Some("cookie"),
             Account::BrokerRefused(_) | Account::Public => None,
         }
     }
+}
 
-    /// Where the account comes from: "broker", "cookie", "studio (<store>)" for Roblox Studio's account (e.g.
-    /// `studio (Windows Credential Manager)`), or None. Never a value.
-    pub fn source(&self) -> Option<String> {
-        match self {
-            Account::Studio { store, .. } => Some(format!("studio ({store})")),
-            other => other.access().map(str::to_string),
-        }
-    }
+/// Whether the user turned the account on ([`COOKIE_SETTING`] is `1`)
+pub fn cookie_setting(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    env(COOKIE_SETTING).as_deref() == Some("1")
 }
 
 /// A variable, None when unset or empty
@@ -526,12 +510,53 @@ pub unsafe fn take_api_key_from_environment() {
     }
 }
 
-/// The environment as the downloader reads it: the API key's variable as r-interface started with it, any
+/// `R_INTERFACE_COOKIE_ENV` as r-interface started with it, once [`drop_account_from_environment`] has taken it out:
+/// the API key may be in that file
+static TAKEN_COOKIE_FILE: OnceLock<Option<String>> = OnceLock::new();
+
+/// Unless the user turned the account on ([`COOKIE_SETTING`]), takes every variable that gives one out of this process's
+/// environment: r-object's downloads, in this process (`r-interface play`) or a child, look for a cookie and a broker
+/// themselves. The broker's default file in the home folder is passed over by naming one that can't exist.
+/// `allow`: the command line turned it on (`r-interface play --roblox-cookie`), for this process and its children.
+///
+/// # Safety
+///
+/// Changes the environment: call it before any other thread can read it (r-interface's `main` does).
+pub unsafe fn drop_account_from_environment(allow: bool) {
+    const GIVES_ONE: [&str; 6] = ["ROBLOX_ASSET_DELIVERY_COOKIE", "ROBLOSECURITY", "ROBLOX_BROKER_TOKEN", "ROBLOX_BROKER_URL", "R_INTERFACE_COOKIE_ENV", "R_OBJECT_COOKIE_ENV"];
+    // SAFETY (each change below): the caller guarantees that no other thread exists yet
+    if allow {
+        unsafe { std::env::set_var(COOKIE_SETTING, "1") };
+    }
+    // Roblox Studio's own account is never read, with the setting or without it
+    let keep = cookie_setting(&|name| std::env::var(name).ok());
+    if !keep {
+        let _ = TAKEN_COOKIE_FILE.set(std::env::var("R_INTERFACE_COOKIE_ENV").ok());
+    }
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if text.eq_ignore_ascii_case("R_OBJECT_STUDIO_COOKIE") || (!keep && GIVES_ONE.iter().any(|gives| text.eq_ignore_ascii_case(gives))) {
+            unsafe { std::env::remove_var(&name) };
+        }
+    }
+    if !keep {
+        // (a path below a file)
+        let absent = std::env::current_exe().unwrap_or_default().join("no-account");
+        unsafe { std::env::set_var("ROBLOX_BROKER_CREDENTIALS", absent) };
+    }
+}
+
+/// The environment as the downloader reads it: the API key's variable and file as r-interface started with them, any
 /// other as it is now
 pub(crate) fn env_variable(name: &str) -> Option<String> {
-    match TAKEN_API_KEY.get() {
-        Some(taken) if name == API_KEY_VARIABLE => taken.clone(),
-        _ => std::env::var(name).ok(),
+    let taken = match name {
+        API_KEY_VARIABLE => TAKEN_API_KEY.get(),
+        "R_INTERFACE_COOKIE_ENV" => TAKEN_COOKIE_FILE.get(),
+        _ => None,
+    };
+    match taken {
+        Some(taken) => taken.clone(),
+        None => std::env::var(name).ok(),
     }
 }
 
@@ -545,6 +570,9 @@ pub(crate) fn configured_api_key() -> Option<Result<ApiKey, String>> {
 pub fn with_api_key(command: &mut Command) -> &mut Command {
     if let Some(Some(key)) = TAKEN_API_KEY.get() {
         command.env(API_KEY_VARIABLE, key);
+    }
+    if let Some(Some(file)) = TAKEN_COOKIE_FILE.get() {
+        command.env("R_INTERFACE_COOKIE_ENV", file);
     }
     command
 }
@@ -621,10 +649,19 @@ pub fn without_account(command: &mut Command) -> &mut Command {
     without(command, &CREDENTIAL_VARIABLES)
 }
 
-/// The API key's variable (any case): kept from a child process that may download with an account of its own
-/// but never with r-interface's key, the ViewportFrame worker (r-object)
-pub fn without_api_key(command: &mut Command) -> &mut Command {
-    without(command, &[API_KEY_VARIABLE])
+/// The ViewportFrame worker's (r-object's) environment: the user's API key for its meshes' and textures' private assets,
+/// never the switch that has it read Roblox Studio's account, and a cookie or broker token only when the user turned
+/// the account on here
+pub fn for_viewport_worker(command: &mut Command) -> &mut Command {
+    without(command, &["R_OBJECT_STUDIO_COOKIE"]);
+    match cookie_setting(&env_variable) {
+        true => without(command, &[API_KEY_VARIABLE]),
+        false => without(command, &CREDENTIAL_VARIABLES),
+    };
+    if let Some(Ok(key)) = configured_api_key() {
+        command.env(API_KEY_VARIABLE, key.secret());
+    }
+    command
 }
 
 fn without<'a>(command: &'a mut Command, names: &[&str]) -> &'a mut Command {
@@ -877,17 +914,19 @@ impl Downloader {
     }
 
     pub fn account(&self) -> &Account {
-        self.account.get_or_init(|| (self.load_account)())
+        self.account.get_or_init(|| {
+            let account = (self.load_account)();
+            if let Some(access) = account.access() {
+                let with = if access == "broker" { "an account broker, which holds a Roblox cookie," } else { "a Roblox cookie" };
+                eprintln!("r-interface: using {with} for assets Roblox refused ({COOKIE_SETTING}=1); it gives full access to that account");
+            }
+            account
+        })
     }
 
     /// "broker", "cookie", or None (public assets only)
     pub fn account_access(&self) -> Option<&'static str> {
         self.account().access()
-    }
-
-    /// Where the account comes from ([`Account::source`]): "broker", "cookie", "studio (<store>)", or None
-    pub fn account_source(&self) -> Option<String> {
-        self.account().source()
     }
 
     fn api_key(&self) -> Option<&Result<ApiKey, String>> {
@@ -987,7 +1026,7 @@ impl Downloader {
             Account::Broker { url: base, token } => {
                 Some(Target { url: format!("{base}/rbx/{DELIVERY_HOST}{route}"), headers: vec![("Authorization", format!("Bearer {token}"))], broker: true })
             }
-            Account::Cookie(cookie) | Account::Studio { cookie, .. } => Some(Target { url, headers: vec![("Cookie", format!(".ROBLOSECURITY={cookie}"))], broker: false }),
+            Account::Cookie(cookie) => Some(Target { url, headers: vec![("Cookie", format!(".ROBLOSECURITY={cookie}"))], broker: false }),
             Account::Public => None,
         })
     }
@@ -1146,7 +1185,7 @@ impl Downloader {
                 .collect::<Vec<_>>()
                 .join(": ");
             let private = matches!(error["code"].as_f64(), Some(code) if code == 401.0 || code == 403.0);
-            let hint = if private && !account_tried { "; private asset, no asset cookie is configured" } else { "" };
+            let hint = if private && !account_tried && key_note.is_empty() { PRIVATE_HINT } else { "" };
             let detail = if detail.is_empty() { format!("HTTP {last_status}") } else { detail };
             return Err(format!("asset {asset} unavailable from asset delivery ({detail}{hint}{key_note})"));
         }
@@ -1649,11 +1688,10 @@ const USAGE: &str = "usage: r-interface assets fetch [--repo <dir>] [--offline] 
 /// arguments are cloud font asset ids (a run's missingFontAssets). `--stdin`: more URIs, one per line.
 /// `--json`: an array of `{uri, file, kind, mime}` / `{uri, error}`. Exits 1 when any failed.
 ///
-/// `r-interface assets account`: how private assets are asked for: "broker", "cookie", "studio (<store>)" (the cookie
-/// of Roblox Studio's signed-in account, `R_OBJECT_STUDIO_COOKIE=1`) or "none", after "api key, then " when an Open Cloud
-/// API key comes first. `--json`: `{"access": "broker" | "cookie" | null, "apiKey": true | false, "source": "broker" |
-/// "cookie" | "studio (<store>)" | null, "studio": <Studio's account: "off (set R_OBJECT_STUDIO_COOKIE=1)", "not found",
-/// "found (<store>)" or "unreadable: <why>">}`. Neither the cookie, the token nor the key is printed.
+/// `r-interface assets account`: how private assets are asked for: "api key", "broker", "cookie", "api key, then cookie"
+/// (or broker) or "none". `--json`: `{"access": "broker" | "cookie" | null, "apiKey": true | false, "cookieSetting":
+/// true | false}`, the last whether `ROBLOX_ASSET_DELIVERY_USE_COOKIE=1` allows an account at all. Neither the cookie, the
+/// token nor the key is printed.
 pub fn cli(args: &[String]) -> i32 {
     let (mut repo, mut offline, mut fonts, mut studio, mut json_output, mut stdin) = (None, false, false, true, false, false);
     let mut uris = Vec::new();
@@ -1685,16 +1723,14 @@ pub fn cli(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("account") => {
             let access = resolver.account_access();
-            let source = resolver.downloads_mut().account_source();
             let api_key = matches!(resolver.downloads_mut().api_key_state(), Some(Ok(())));
             if json_output {
-                let studio = studio_cookie::lookup(&env_variable).status();
-                println!("{}", json!({ "access": access, "apiKey": api_key, "source": source, "studio": studio }));
+                println!("{}", json!({ "access": access, "apiKey": api_key, "cookieSetting": cookie_setting(&env_variable) }));
             } else {
-                match (api_key, source) {
-                    (true, Some(source)) => println!("api key, then {source}"),
+                match (api_key, access) {
+                    (true, Some(access)) => println!("api key, then {access}"),
                     (true, None) => println!("api key"),
-                    (false, source) => println!("{}", source.as_deref().unwrap_or("none")),
+                    (false, access) => println!("{}", access.unwrap_or("none")),
                 }
             }
             0
@@ -1926,6 +1962,9 @@ pub(crate) mod tests {
         move |name: &str| map.get(name).cloned()
     }
 
+    /// The setting that turns the account on
+    const ALLOWED: (&str, &str) = (COOKIE_SETTING, "1");
+
     fn sha256(bytes: &[u8]) -> String {
         crate::engine::text::hinted::sha256_hex(bytes)
     }
@@ -1955,7 +1994,8 @@ pub(crate) mod tests {
         let case = |env: &[(&str, &str)], local_text: Option<&str>, override_text: Option<&str>| -> Option<String> {
             set(&local, local_text);
             set(Path::new(&override_file), override_text);
-            match Account::load(&env_of(env), Some(&checkout)) {
+            let env: Vec<(&str, &str)> = env.iter().copied().chain([ALLOWED]).collect();
+            match Account::load(&env_of(&env), Some(&checkout)) {
                 Account::Cookie(cookie) => Some(cookie),
                 Account::Public => None,
                 other => panic!("no broker is configured: {other:?}"),
@@ -1985,7 +2025,7 @@ pub(crate) mod tests {
         assert_eq!(case(&[], None, None), None);
         // A release build reads no checkout .env
         set(&local, Some("ROBLOX_ASSET_DELIVERY_COOKIE=dummy-local"));
-        assert_eq!(Account::load(&env_of(&[]), None), Account::Public);
+        assert_eq!(Account::load(&env_of(&[ALLOWED]), None), Account::Public);
 
         // Read once: a downloader keeps the account it read first
         let fake = Fake::new(|seen| match seen.url.as_str() {
@@ -1997,7 +2037,7 @@ pub(crate) mod tests {
         let assets = temp.0.join("state").join("assets");
         let mut downloader = Downloader::for_tests(&assets, fake.clone());
         let (env_checkout, env_local) = (checkout.clone(), local.clone());
-        downloader.load_account = Box::new(move || Account::load(&env_of(&[]), Some(&env_checkout)));
+        downloader.load_account = Box::new(move || Account::load(&env_of(&[ALLOWED]), Some(&env_checkout)));
         assert_eq!(downloader.account_access(), Some("cookie"));
         std::fs::write(&env_local, "ROBLOX_ASSET_DELIVERY_COOKIE=dummy-changed").unwrap();
         let fetched = downloader.fetch_asset_id("1", true, false, None).unwrap();
@@ -2021,38 +2061,31 @@ pub(crate) mod tests {
         assert_eq!(fake.seen().len(), 1);
     }
 
-    /// Roblox Studio's account (R_OBJECT_STUDIO_COOKIE=1): the cookie's last source, asked only when nothing else is
-    /// configured, and sent where the cookie goes. Synthetic values only: the real store is never read here.
+    /// The account is off unless the user sets ROBLOX_ASSET_DELIVERY_USE_COOKIE=1: a cookie or a broker that happens to be
+    /// configured is then not used, and a refused asset says what reads it
     #[test]
-    fn studios_account_is_the_cookies_last_source() {
-        let studio = || StudioCookie::Found { cookie: "dummy-studio-cookie".into(), store: "Windows Credential Manager" };
-        let unread = || -> StudioCookie { panic!("Studio's store was read with another account configured") };
-        let on = (studio_cookie::SWITCH, "1");
-        // A cookie or a broker wins, and Studio's store is then not read
-        assert_eq!(Account::load_with(&env_of(&[on, ("ROBLOSECURITY", "dummy-env-cookie")]), None, &unread), Account::Cookie("dummy-env-cookie".into()));
-        let broker = [on, ("ROBLOX_BROKER_URL", "https://env.example"), ("ROBLOX_BROKER_TOKEN", "dummy-env-token")];
-        assert_eq!(Account::load_with(&env_of(&broker), None, &unread).access(), Some("broker"));
-        // Without either: Studio's account, a cookie named by its store
-        let account = Account::load_with(&env_of(&[on]), None, &studio);
-        assert_eq!((account.access(), account.source().as_deref()), (Some("cookie"), Some("studio (Windows Credential Manager)")));
-        assert_eq!(format!("{account:?}"), "Studio(Windows Credential Manager)");
-        // Switched off, not found or unreadable: public assets only
-        for lookup in [StudioCookie::Off, StudioCookie::NotFound, StudioCookie::Unreadable("Windows Credential Manager error 5".into())] {
-            assert_eq!(Account::load_with(&env_of(&[on]), None, &|| lookup.clone()), Account::Public);
+    fn the_account_is_off_without_its_setting() {
+        let temp = Temp::new("cookie-setting");
+        let home = temp.0.join("home");
+        let saved = home.join(".config").join("roblox-broker").join("credentials.json");
+        std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        std::fs::write(&saved, r#"{ "url": "https://saved.example", "token": "dummy-saved-token" }"#).unwrap();
+        std::fs::write(temp.0.join(".env"), "ROBLOSECURITY=dummy-file-cookie").unwrap();
+        let home = home.to_string_lossy().into_owned();
+        let configured = [("ROBLOSECURITY", "dummy-env-cookie"), ("ROBLOX_BROKER_URL", "https://env.example"), ("ROBLOX_BROKER_TOKEN", "dummy-env-token"), ("USERPROFILE", home.as_str()), ("HOME", home.as_str())];
+        assert_eq!(Account::load(&env_of(&configured), Some(&temp.0)), Account::Public);
+        for value in ["", "0", "true", "yes", " 1"] {
+            let env: Vec<(&str, &str)> = configured.iter().copied().chain([(COOKIE_SETTING, value)]).collect();
+            assert_eq!(Account::load(&env_of(&env), Some(&temp.0)), Account::Public, "{value:?}");
         }
-        assert_eq!(Account::load(&env_of(&[(studio_cookie::SWITCH, "0")]), None), Account::Public);
-        // It goes where the cookie goes: asset delivery's request with the account, not the public one or the CDN
-        let fake = Fake::new(|seen| match seen.url.as_str() {
-            url if url.starts_with("https://assetdelivery.roblox.com/") && seen.cookie.is_none() => status(403, &[], ""),
-            url if url.starts_with("https://assetdelivery.roblox.com/") => ok(r#"{"location":"https://cdn.example/image"}"#),
-            _ => ok(png()),
-        });
-        let temp = Temp::new("studio-cookie");
-        let downloader = Downloader::for_tests(&temp.0.join("assets"), fake.clone()).with_account(account);
-        assert_eq!(downloader.account_source().as_deref(), Some("studio (Windows Credential Manager)"));
-        downloader.fetch_asset_id("1", true, false, None).unwrap();
-        let cookies: Vec<Option<String>> = fake.seen().into_iter().map(|seen| seen.cookie).collect();
-        assert_eq!(cookies, [None, Some(".ROBLOSECURITY=dummy-studio-cookie".to_string()), None]);
+        let env: Vec<(&str, &str)> = configured.iter().copied().chain([ALLOWED]).collect();
+        assert_eq!(Account::load(&env_of(&env), Some(&temp.0)).access(), Some("broker"));
+        // A private asset: one bare request, and the answer names the key and the setting
+        let fake = Fake::new(|_| status(403, &[], r#"{"errors":[{"code":403,"message":"User is not authorized to access Asset."}]}"#));
+        let downloader = Downloader::for_tests(&temp.0.join("assets"), fake.clone());
+        let refused = downloader.fetch_asset_id("7", true, false, None).unwrap_err();
+        assert!(refused.contains("ROBLOX_ASSET_DELIVERY_API_KEY") && refused.contains("ROBLOX_ASSET_DELIVERY_USE_COOKIE=1"), "{refused}");
+        assert!(fake.seen().len() == 1 && fake.seen()[0].cookie.is_none());
     }
 
     /// The former tools/tests/asset_broker.mjs: an account broker replaces the cookie
@@ -2080,6 +2113,7 @@ pub(crate) mod tests {
             set(&home_file, saved_text);
             let mut env: Vec<(&str, &str)> = env.to_vec();
             env.extend([("USERPROFILE", home_text.as_str()), ("HOME", home_text.as_str())]);
+            env.push(ALLOWED);
             Account::load(&env_of(&env), None)
         };
         let broker = |url: &str, token: &str| Account::Broker { url: url.into(), token: token.into() };
@@ -2358,7 +2392,7 @@ pub(crate) mod tests {
         every.extend(fake.seen());
         // ...or, with no cookie, the refusal in Open Cloud's words, the key masked
         let refused = fetch(false, "119").unwrap_err();
-        assert_eq!(refused, "asset 119 unavailable from asset delivery (403: User is not authorized to access Asset.; private asset, no asset cookie is configured; Open Cloud with the API key: HTTP 403: PERMISSION_DENIED: key <api key> can't read this asset)");
+        assert_eq!(refused, "asset 119 unavailable from asset delivery (403: User is not authorized to access Asset.; Open Cloud with the API key: HTTP 403: PERMISSION_DENIED: key <api key> can't read this asset)");
         every.extend(fake.seen());
         // A redirect from Open Cloud is not followed, with the key or without it
         fetch(true, "108").unwrap();
@@ -2561,8 +2595,8 @@ pub(crate) mod tests {
         assert!(!limit.paused(now + Duration::from_secs(3540), true));
     }
 
-    /// Child processes that download nothing lose every credential; the ViewportFrame worker loses the API key
-    /// and keeps the account it may download meshes with
+    /// Child processes that download nothing lose every credential; so does the ViewportFrame worker while the account is
+    /// off (as in this test's environment), and it never gets the switch that reads Roblox Studio's account
     #[test]
     fn children_are_started_without_the_credentials() {
         let removed = |command: &Command| -> Vec<String> { command.get_envs().filter(|(_, value)| value.is_none()).map(|(name, _)| name.to_string_lossy().to_ascii_uppercase()).collect() };
@@ -2571,8 +2605,49 @@ pub(crate) mod tests {
         let gone = removed(&plain);
         assert!(CREDENTIAL_VARIABLES.iter().all(|name| gone.contains(&name.to_string())), "{gone:?}");
         let mut worker = Command::new("worker");
-        without_api_key(&mut worker);
-        assert_eq!(removed(&worker), [API_KEY_VARIABLE]);
+        for_viewport_worker(&mut worker);
+        let gone = removed(&worker);
+        assert!(gone.contains(&"R_OBJECT_STUDIO_COOKIE".to_string()), "{gone:?}");
+        if !cookie_setting(&env_variable) {
+            assert!(CREDENTIAL_VARIABLES.iter().all(|name| *name == API_KEY_VARIABLE || gone.contains(&name.to_string())), "{gone:?}");
+        }
+    }
+
+    /// Without the setting no variable that gives a cookie or a broker is left for r-object to find, in this process or a
+    /// child, and the API key's file is still known; with it (or `play --roblox-cookie`) they stay, but never the switch
+    /// for Studio's account. Run in child test processes, since it changes the environment.
+    #[test]
+    fn the_account_leaves_the_environment_at_startup() {
+        const CHILD: &str = "R_INTERFACE_TEST_ACCOUNT_STARTUP";
+        const NAMES: [&str; 5] = ["ROBLOSECURITY", "ROBLOX_ASSET_DELIVERY_COOKIE", "ROBLOX_BROKER_TOKEN", "ROBLOX_BROKER_URL", "R_OBJECT_COOKIE_ENV"];
+        let Some(mode) = std::env::var_os(CHILD) else {
+            for mode in ["off", "setting", "option"] {
+                let mut command = Command::new(std::env::current_exe().unwrap());
+                command.args(["--exact", "download::tests::the_account_leaves_the_environment_at_startup", "--test-threads", "1"]);
+                command.env(CHILD, mode).env_remove(COOKIE_SETTING).env_remove("ROBLOX_BROKER_CREDENTIALS").env("R_OBJECT_STUDIO_COOKIE", "1").env("R_INTERFACE_COOKIE_ENV", "dummy.env");
+                for name in NAMES {
+                    command.env(name, "dummy-value");
+                }
+                if mode == "setting" {
+                    command.env(COOKIE_SETTING, "1");
+                }
+                let output = command.output().unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(output.status.success() && stdout.contains("1 passed"), "{mode}: {stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+            }
+            return;
+        };
+        // SAFETY: this test process runs this one test, on one thread
+        unsafe { drop_account_from_environment(mode == "option") };
+        let kept = mode != "off";
+        for name in NAMES.into_iter().chain(["R_INTERFACE_COOKIE_ENV"]) {
+            assert_eq!(std::env::var_os(name).is_some(), kept, "{name}");
+        }
+        assert_eq!(std::env::var_os("R_OBJECT_STUDIO_COOKIE"), None);
+        assert_eq!(env_variable("R_INTERFACE_COOKIE_ENV").as_deref(), Some("dummy.env"), "the API key's file is still read");
+        let broker = std::env::var_os("ROBLOX_BROKER_CREDENTIALS");
+        assert_eq!(broker.is_some(), !kept);
+        assert!(broker.is_none_or(|file| !Path::new(&file).exists()));
     }
 
     /// r-interface takes the key's variable out of its environment at startup, so no child inherits it; its own
@@ -2677,7 +2752,7 @@ pub(crate) mod tests {
         let refused = resolve("503", false).unwrap_err();
         assert_eq!(
             refused,
-            "asset 503 unavailable from asset delivery (401: Authentication required to access Asset.; private asset, no asset cookie is configured); the cached 503.png is not r-interface's download of it (no matching record in assets/downloaded) and is not used"
+            "asset 503 unavailable from asset delivery (401: Authentication required to access Asset.; private asset: set an Open Cloud key in ROBLOX_ASSET_DELIVERY_API_KEY, or turn on a Roblox cookie with ROBLOX_ASSET_DELIVERY_USE_COOKIE=1 (it gives full access to that account)); the cached 503.png is not r-interface's download of it (no matching record in assets/downloaded) and is not used"
         );
         let offline = resolve("503", true).unwrap();
         assert!(fake.seen().is_empty());
