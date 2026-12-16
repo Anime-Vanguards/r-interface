@@ -1,5 +1,5 @@
 //! UICorner and UIStroke coverage in device space. How an edge covers a pixel is edges.rs's; shadows are shadows.rs's.
-use super::edges::{box_distance, corner_edge, rounded_box_distance, stroke_inner_edge, stroke_outer_edge};
+use super::edges::{box_distance, corner_edge, rounded_box_distance, stroke_cover, stroke_hole, stroke_inner_edge, stroke_outer_edge};
 use super::geometry::{Rect, Transform, apply};
 
 /// The UICorner radius of the quadrant holding the rect-centred point (px, py): radii are (tl, tr, br, bl)
@@ -102,6 +102,7 @@ pub fn border_stroke_alpha(
     let (round, bevel, inner) = (joins != "Miter" && joins != "Bevel", joins == "Bevel", position == "Inner");
     // Pixels farther in than this are in the hole whatever the corners do
     let deep = inward + radii.iter().fold(0.0, |most: f64, r| most.max(*r)) + 3.0 + if bevel { inward } else { 0.0 };
+    let most = stroke_hole(half, inward, bevel && inner);
     let mut out = vec![0.0; size[0] as usize * size[1] as usize];
     for (k, value) in out.iter_mut().enumerate() {
         let (i, j) = (k % size[0] as usize, k / size[0] as usize);
@@ -126,7 +127,7 @@ pub fn border_stroke_alpha(
         }
         let covered = stroke_outer_edge(outside, outer_radius, thickness, scale);
         if covered > 0.0 {
-            *value = (covered * stroke_inner_edge(-hole, inner_radius, thickness, scale)) as f32;
+            *value = stroke_cover(covered, stroke_inner_edge(-hole, inner_radius, thickness, scale), most) as f32;
         }
     }
     out

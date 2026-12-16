@@ -14,6 +14,8 @@ pub mod path2d;
 mod raster_ahead;
 pub mod sampling;
 mod scene_draw;
+#[cfg(test)]
+mod shader_eval;
 pub mod shadows;
 pub mod text;
 mod tiles;

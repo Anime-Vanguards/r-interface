@@ -342,19 +342,37 @@ vec4 paintFloat(int p, vec2 X) {
 // convert back to the same bytes
 
 // Edges: how much of a pixel the edge of a rounded shape or a border stroke covers, one function per kind of edge, the
-// same three as edges.rs (its comments say what each is given). `d` is in device pixels from the pixel's centre to the
-// edge, below 0 on the painted side. For now each is a plain hard edge.
+// same as edges.rs (its comments say what each is given and why). `d` is in device pixels from the pixel's centre
+// to the edge, below 0 on the painted side. The answer is the share of the pixel a box filter puts on the painted
+// side: a ramp from 1 at d = -0.5 to 0 at d = 0.5.
+
+float edgeRamp(float d) {
+	return clamp(0.5 - d, 0.0, 1.0);
+}
 
 float cornerEdge(float d, float radius) {
-	return d < 0.0 ? 1.0 : 0.0;
+	return edgeRamp(d);
 }
 
 float strokeOuterEdge(float d, float radius, float width, float pixelScale) {
-	return d < 0.0 ? 1.0 : 0.0;
+	return edgeRamp(d);
 }
 
 float strokeInnerEdge(float d, float radius, float width, float pixelScale) {
-	return d < 0.0 ? 1.0 : 0.0;
+	return edgeRamp(d);
+}
+
+// A stroke's coverage: the outer shape's share of the pixel less the hole's, which is strokeHole's at most
+float strokeCover(float outer, float inner, float hole) {
+	return max(outer - min(1.0 - inner, hole), 0.0);
+}
+
+// The most of one pixel that a stroke's whole hole can fill (cutCorners: its inner corners are bevelled)
+float strokeHole(vec2 halfSize, float inward, bool cutCorners) {
+	vec2 side = clamp(2.0 * (halfSize - inward), vec2(0.0), vec2(1.0));
+	float most = side.x * side.y;
+	float gap = clamp((halfSize.x + halfSize.y - 3.0 * inward) * 1.4142135623730951, 0.0, 1.0);
+	return cutCorners ? min(most, gap * gap) : most;
 }
 
 float quadrantRadius(vec2 p, vec4 radii) {
@@ -521,17 +539,13 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 	return fromBytes(mulDiv255(layer, mask));
 }
 
-// STROKE (a turned border stroke with a UIGradient; every other one is a layer from coverage.rs border_stroke_alpha,
-// whose geometry this repeats): rect edges (X0, Y0, X1, Y1) in local space, radii, (outward, inward, device px per GUI
-// px, flags: 1 round joins, 2 bevel, 4 inner), inverse (a, b, c, d), (e, f, ox, oy) to local space, (0, alpha, rgb,
-// vertex alpha byte alpha8), (gradient?, 0, 0, 0), gradient paint (source-in over the stroke layer)
-vec4 kindStroke(ivec2 P, vec2 X) {
-	vec4 edges = rec(3), radii = rec(4), prm = rec(5), style = rec(8);
+// The coverage of a border stroke at the point p from its rect's centre (half size halfSize, corner radii (tl, tr,
+// br, bl)), prm = (outward, inward, device px per GUI px, flags: 1 round joins, 2 bevel, 4 inner): the steps of
+// coverage.rs border_stroke_alpha (edges.rs's tests hold the two together)
+float strokeCoverage(vec2 p, vec2 halfSize, vec4 radii, vec4 prm) {
 	float outward = prm.x, inward = prm.y, width = outward + inward;
 	int flags = int(prm.w);
 	bool roundJoin = (flags & 1) != 0, bevel = (flags & 2) != 0, inner = (flags & 4) != 0;
-	vec2 halfSize = (edges.zw - edges.xy) * 0.5;
-	vec2 p = toLocal(rec(6), rec(7), X) - edges.xy - halfSize;
 	float r = quadrantRadius(p, radii);
 	float outerRadius = roundJoin || inner ? r + outward : 0.0;
 	float innerRadius = roundJoin || !inner ? max(r - inward, 0.0) : 0.0;
@@ -548,7 +562,19 @@ vec4 kindStroke(ivec2 P, vec2 X) {
 			hole = max(hole, (3.0 * inward - within) * 0.7071067811865476);
 		}
 	}
-	float a = strokeOuterEdge(outside, outerRadius, width, prm.z) * strokeInnerEdge(-hole, innerRadius, width, prm.z);
+	float most = strokeHole(halfSize, inward, bevel && inner);
+	return strokeCover(strokeOuterEdge(outside, outerRadius, width, prm.z), strokeInnerEdge(-hole, innerRadius, width, prm.z), most);
+}
+
+// STROKE (a turned border stroke with a UIGradient; every other one is a layer from coverage.rs border_stroke_alpha,
+// whose geometry this repeats): rect edges (X0, Y0, X1, Y1) in local space, radii, (outward, inward, device px per GUI
+// px, flags: 1 round joins, 2 bevel, 4 inner), inverse (a, b, c, d), (e, f, ox, oy) to local space, (0, alpha, rgb,
+// vertex alpha byte alpha8), (gradient?, 0, 0, 0), gradient paint (source-in over the stroke layer)
+vec4 kindStroke(ivec2 P, vec2 X) {
+	vec4 edges = rec(3), radii = rec(4), prm = rec(5), style = rec(8);
+	vec2 halfSize = (edges.zw - edges.xy) * 0.5;
+	vec2 p = toLocal(rec(6), rec(7), X) - edges.xy - halfSize;
+	float a = strokeCoverage(p, halfSize, radii, prm);
 	int a8 = int(floor(a * style.w + 0.5));
 	if (a8 <= 0) {
 		DISCARD
