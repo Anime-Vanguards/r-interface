@@ -240,7 +240,7 @@ mod draw {
         let environment = r_object::scene::extract::environment(&document).ok_or("the sky's place has no Lighting")?;
         let scene = r_object::scene::Scene { environment, ..Default::default() };
         let view = r_object::render::ViewRequest { width, height, camera, ..Default::default() };
-        renderer.assets.warm(&r_object::render::downloads(&scene), &r_object::render::transcode_packs);
+        renderer.assets.warm(&r_object::render::downloads(&scene));
         let (images, stats) = renderer.render(&scene, std::slice::from_ref(&view)).map_err(|error| format!("r-object could not draw the sky: {error:#}"))?;
         if !stats.missing.is_empty() {
             return Err(format!("the sky's textures are unavailable: {}", stats.missing.join("; ")));

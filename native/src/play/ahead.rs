@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use r_object::r_object_assets::{Assets, Download, Fetcher, Transcode};
+use r_object::r_object_assets::{Assets, Download, Fetcher};
 
 /// Downloads at once: the window's own share the rest of the connections.
 const THREADS: usize = 8;
@@ -83,7 +83,7 @@ fn run(assets: &Assets, wanted: &Wanted, threads: usize, stop: &AtomicBool) {
     let config = assets.config();
     let drives: Vec<&Path> = std::iter::once(config.state_dir.as_path()).chain(config.store.as_deref()).collect();
     let (done, finished) = mpsc::channel();
-    let fetcher = Fetcher::background(assets, r_object::render::transcode_packs, threads, move |()| _ = done.send(()));
+    let fetcher = Fetcher::background(assets, threads, move |()| _ = done.send(()));
     let mut seen = HashSet::new();
     let mut outstanding = 0;
     let Some((logged, downloads)) = downloads(wanted, named) else {
@@ -173,42 +173,28 @@ fn drawn(logs: &[PathBuf]) -> Vec<(Duration, Download)> {
     lines
 }
 
-const TRANSCODES: [(&str, Transcode); 4] = [
-    ("image", Transcode::Image),
-    ("pack-color", Transcode::PackColor),
-    ("pack-normal", Transcode::PackNormal),
-    ("pack-metalness-roughness", Transcode::PackMetalnessRoughness),
-];
-
 fn line(download: &Download) -> String {
     match download {
         Download::Asset(uri) => format!("asset {uri}"),
-        Download::Mesh(uri) => format!("mesh {uri}"),
-        Download::Transcode(uri, transcode) => {
-            let (name, _) = TRANSCODES.iter().find(|(_, named)| named == transcode).expect("every transcode has a name");
-            format!("{name} {uri}")
-        }
-        // one pack of a transcode (r-object's residency-guided fetch): `<transcode>+<pack> <uri>`
-        Download::TranscodePack(uri, transcode, pack) => {
-            let (name, _) = TRANSCODES.iter().find(|(_, named)| named == transcode).expect("every transcode has a name");
-            format!("{name}+{pack} {uri}")
-        }
     }
 }
+
+/// Kinds that logs written before r-object downloaded every asset as uploaded name; each line is that asset now
+const OLDER_KINDS: [&str; 5] = ["mesh", "image", "pack-color", "pack-normal", "pack-metalness-roughness"];
 
 fn parsed(line: &str) -> Option<(Duration, Download)> {
     let mut fields = line.splitn(3, ' ');
     let at = Duration::from_millis(fields.next()?.parse().ok()?);
     let (kind, uri) = (fields.next()?, fields.next()?.to_string());
-    let download = match kind {
-        "asset" => Download::Asset(uri),
-        "mesh" => Download::Mesh(uri),
-        _ => match kind.split_once('+') {
-            Some((name, pack)) => Download::TranscodePack(uri, TRANSCODES.iter().find(|(named, _)| *named == name)?.1, pack.parse().ok()?),
-            None => Download::Transcode(uri, TRANSCODES.iter().find(|(name, _)| *name == kind)?.1),
-        },
+    // (an older log's one pack of a transcode: `<kind>+<pack>`)
+    let kind = match kind.split_once('+') {
+        Some((kind, pack)) => {
+            pack.parse::<u32>().ok()?;
+            kind
+        }
+        None => kind,
     };
-    Some((at, download))
+    (kind == "asset" || OLDER_KINDS.contains(&kind)).then_some((at, Download::Asset(uri)))
 }
 
 /// Every drive holding `dirs` keeps its free space ([`FLOOR`]). False where free space cannot be read: nothing is
@@ -278,18 +264,18 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("r-interface-ahead-{}", std::process::id()));
         let log = folder.join("place.drawn");
         let at = Duration::from_millis;
-        let mesh = |id: u32| Download::Mesh(format!("rbxassetid://{id}"));
-        let map = Download::Transcode("rbxassetid://7".into(), Transcode::PackMetalnessRoughness);
-        let file = Download::Asset("http://www.roblox.com/asset/?id=9".into());
-        remember(&log, vec![(at(10), mesh(1)), (at(500), map.clone()), (at(900), file.clone())]).unwrap();
-        remember(&log, vec![(at(40), file.clone()), (at(700), map.clone()), (at(800), mesh(2))]).unwrap();
+        let asset = |id: u32| Download::Asset(format!("rbxassetid://{id}"));
+        let (map, file) = (asset(7), Download::Asset("http://www.roblox.com/asset/?id=9".into()));
+        remember(&log, vec![(at(10), asset(1)), (at(500), map.clone()), (at(900), file.clone())]).unwrap();
+        remember(&log, vec![(at(40), file.clone()), (at(700), map.clone()), (at(800), asset(2))]).unwrap();
         let merged = drawn(&[log, folder.join("missing.drawn")]);
         std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(merged, [(at(10), mesh(1)), (at(40), file), (at(500), map), (at(800), mesh(2))]);
+        assert_eq!(merged, [(at(10), asset(1)), (at(40), file), (at(500), map), (at(800), asset(2))]);
         assert_eq!(parsed("12 something rbxassetid://1"), None);
-        // one pack of a transcode reads back as itself
-        let pack = Download::TranscodePack("rbxassetid://8".into(), Transcode::PackColor, 3);
-        assert_eq!(parsed(&format!("5 {}", line(&pack))), Some((at(5), pack)));
+        assert_eq!(parsed(&format!("5 {}", line(&asset(8)))), Some((at(5), asset(8))));
+        // an older log's kinds, a pack of a transcode among them, are each the asset itself
+        assert_eq!(parsed("5 mesh rbxassetid://8"), Some((at(5), asset(8))));
+        assert_eq!(parsed("5 pack-color+3 rbxassetid://8"), Some((at(5), asset(8))));
         assert_eq!(parsed("5 pack-color+x rbxassetid://8"), None);
         assert_eq!(shipped(Path::new("C:/a/lobby.rbxl")), Path::new("C:/a/lobby.rbxl.drawn"));
     }
@@ -314,11 +300,11 @@ mod tests {
         assert!(downloads(&first, named).is_none());
         assert!(read.borrow().is_empty(), "a first visit read {:?}", read.borrow());
         // once a window has drawn: what it drew first, then what the place and the models name
-        remember(&log, vec![(Duration::from_millis(5), Download::Mesh("rbxassetid://7".into()))]).unwrap();
+        remember(&log, vec![(Duration::from_millis(5), Download::Asset("rbxassetid://7".into()))]).unwrap();
         let (logged, next) = downloads(&first, named).expect("a logged visit downloads ahead");
         assert_eq!(logged, 1);
         let next: Vec<Download> = next.collect();
-        assert_eq!(next, [Download::Mesh("rbxassetid://7".into()), Download::Asset("rbxassetid://101".into()), Download::Asset("rbxassetid://102".into())]);
+        assert_eq!(next, [Download::Asset("rbxassetid://7".into()), Download::Asset("rbxassetid://101".into()), Download::Asset("rbxassetid://102".into())]);
         assert_eq!(*read.borrow(), [place, model]);
         let _ = std::fs::remove_dir_all(&folder);
     }

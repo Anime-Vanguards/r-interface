@@ -3751,7 +3751,7 @@ fn warm_world_enabled() -> bool {
 /// Use the same scene conversion and map selection as play. An image from a model
 /// loaded later in the last window may no longer be present at the end of boot.
 fn warm_world(engine: &Rc<Engine>, fps: f64, history: &Path) -> Result<()> {
-    use r_object::r_object_assets::{Assets, Download, Transcode};
+    use r_object::r_object_assets::{Assets, Download};
 
     let recorder = engine::record::Recorder::install(engine, fps);
     recorder.stream_with(engine::record::StreamOptions { skip_screen_gui: typed_delta_active() });
@@ -3761,10 +3761,10 @@ fn warm_world(engine: &Rc<Engine>, fps: f64, history: &Path) -> Result<()> {
     frame.push(&mut live, &mut Default::default())?;
     let mut downloads = r_object::render::downloads(live.frame()?);
     if let Some(images) = load_prefetch_list(history) {
-        downloads.extend(images.into_iter().map(|uri| Download::Transcode(uri, Transcode::Image)));
+        downloads.extend(images.into_iter().map(Download::Asset));
     }
     let assets = Assets::new(r_object::output::asset_config(r_object::output::state_dir(), false));
-    let report = assets.warm(&downloads, &r_object::render::transcode_packs);
+    let report = assets.warm(&downloads);
     eprintln!("r-interface play: world assets, {} cached, {} downloaded, {} unavailable", report.cached, report.downloaded, report.failed);
     Ok(())
 }
