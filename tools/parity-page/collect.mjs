@@ -14,44 +14,153 @@
 // (data/studio/play/). A step that differs links to the failing cases elsewhere that cause it (tools/play/causes.json),
 // on this site or r-engine's or r-object's: --siblings is where their parity.json are (<it>/<repo>/parity.json, a folder or a site;
 // by default this owner's GitHub Pages in CI), and a cause that names a case they don't have stops the collect.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+//
+// What counts as Roblox's answer: a capture counts only when it names an allowed source in its `source` field
+// (ALLOWED_SOURCE: a Studio recording through documented APIs, or the documentation). Every capture taken before that
+// rule, in a client session that sent input through VirtualInputManager, has none: its group or scenario is a miss marked
+// "not measured" until Studio records it again, however well r-interface agrees with it.
+//
+// Documented cases: the Rust tests' docs-<file> records (native/src/engine/input/docs_tests.rs), a case per sentence of
+// Roblox's documentation, every case by name. API coverage: each data/docs/scope-<area>.json is a category with a case per
+// documented member in data/docs/members-<area>.json (tools/parity-page/members.mjs); a member matches only when a
+// documented case that names it as its page passes.
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { captureFile, id, loadCauses, loadScenarios, sameLine, SAME_FRAME, scenarioLine, stepLine } from '../play/scenarios.mjs';
+import { captureFile, id, loadCauses, loadScenarios, sameLine, scenarioLine, stepLine } from '../play/scenarios.mjs';
+import { membersFileOf, scopeFiles } from './members.mjs';
 import { ENGINES, slugs } from './render.mjs';
 import { loadPublished } from '../studio-recordings/run.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLIENT = /Roblox (\d+\.\d+)\.\S+ client/;
 
-// Each category's groups: [record id, name, the client capture it compares with]
+// A capture's source that counts as Roblox's answer (a Studio recording through documented APIs, or the documentation)
+export const ALLOWED_SOURCE = /^(studio-public-api|docs) \S/;
+export const NOT_MEASURED =
+	'not measured: recorded in a Roblox client session that sent input through VirtualInputManager, which is no longer an accepted source; waits for a Studio recording through documented APIs';
+const DOCS = "Roblox's documentation (creator-docs)";
+
+// Each category's groups: [record id, name, the client capture it compares with] for a capture's group, [record id, name]
+// for a group of documented cases (docs-<file>)
 export const CATEGORIES = [
 	{
 		id: 'navigation',
 		name: 'Gamepad navigation',
-		match: 'A press matches when it selects what the client selected.',
+		match: 'A press matches when it selects what the client selected; a documented case when it does what the documentation says.',
 		groups: [
 			['navigation-buttons', 'D-pad presses', 'data/studio/navigation-random-scenes.json'],
 			['navigation-stick', 'Thumbstick pushes', 'data/studio/navigation-stick-scenes.json'],
+			['docs-navigation', 'As documented'],
+		],
+	},
+	{
+		id: 'input-docs',
+		name: 'Input as documented',
+		match: "A case matches when r-interface does what the sentence of Roblox's documentation it quotes says.",
+		roblox: DOCS,
+		groups: [
+			['docs-input', 'GUI input, focus and selection'],
+			['docs-touch', 'Touch'],
+			['docs-user_input', 'UserInputService, ContextActionService and InputObject'],
+			['docs-world_input', 'Tools, click detectors and proximity prompts'],
+		],
+	},
+	{
+		id: 'play-docs',
+		name: 'Play as documented',
+		match: "A case matches when r-interface does what the sentence of Roblox's documentation it quotes says.",
+		roblox: DOCS,
+		groups: [
+			['docs-play_defaults', 'Defaults and limits'],
+			['docs-characters', 'Players and humanoids'],
+			['docs-sound', 'Sound playback'],
 		],
 	},
 ];
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
-function recordedCategories(records) {
-	return CATEGORIES.map((cat) => {
+// A group recorded against a capture that names no allowed source: one case for the whole capture, not measured
+function unmeasuredGroup(name, record, capture, taken) {
+	const scenes = Array.isArray(taken.scenes) ? ` over ${taken.scenes.length} scenes` : '';
+	return { name, total: 1, match: 0, failing: [{ name: `${record.total.toLocaleString('en-US')} results${scenes} (${capture})`, note: NOT_MEASURED, path: capture }], passing: [] };
+}
+
+export function recordedCategories(records, { root = ROOT, categories = CATEGORIES } = {}) {
+	return categories.map((cat) => {
 		const clients = new Set();
 		const groups = cat.groups.map(([recordId, name, capture]) => {
 			const file = join(records, `${recordId}.json`);
 			if (!existsSync(file)) throw new Error(`collect: no ${file}: run the Rust tests with R_INTERFACE_PARITY_RECORDS set`);
 			const record = readJson(file);
-			const client = CLIENT.exec(readJson(join(ROOT, capture)).studio ?? '')?.[1];
+			const group = { name, total: record.total, match: record.match, failing: record.failing, ...(record.passing ? { passing: record.passing } : {}) };
+			if (!capture) return group;
+			const taken = readJson(join(root, capture));
+			if (!ALLOWED_SOURCE.test(taken.source ?? '')) return unmeasuredGroup(name, record, capture, taken);
+			const client = CLIENT.exec(taken.studio ?? '')?.[1];
 			if (!client) throw new Error(`collect: ${capture} does not name the Roblox client it was captured in`);
 			clients.add(client);
-			return { name, total: record.total, match: record.match, failing: record.failing };
+			return group;
 		});
-		return { id: cat.id, name: cat.name, match: cat.match, roblox: `Roblox ${[...clients].sort().join(' and ')} client`, groups };
+		const roblox = cat.roblox ?? (clients.size ? `Roblox ${[...clients].sort().join(' and ')} client` : undefined);
+		return { id: cat.id, name: cat.name, match: cat.match, ...(roblox ? { roblox } : {}), groups };
+	});
+}
+
+// A member's name as the coverage compares it: a method written with a dot (`TextBox.CaptureFocus`) is the same member,
+// and an enum item may be named without its `Enum.` prefix (`UIFlexAlignment.Fill`)
+export const memberKey = (name) => name.replace(':', '.').replace(/^Enum\./, '');
+
+// Every documented case the Rust tests recorded (docs-*.json), by each member it names (its page and its covers): { page: [{ name, path, line, passed, note }] }
+export function documentedCases(records) {
+	const byPage = {};
+	const files = existsSync(records) ? readdirSync(records).filter((x) => /^docs-[a-z0-9_-]+\.json$/.test(x)).sort() : [];
+	for (const f of files) {
+		const record = readJson(join(records, f));
+		for (const [list, passed] of [[record.passing ?? [], true], [record.failing ?? [], false]]) {
+			for (const c of list) {
+				for (const page of new Set([c.page, ...(c.covers ?? [])].filter(Boolean).map(memberKey))) (byPage[page] ??= []).push({ name: c.name, path: c.path, line: c.line, passed, note: c.note });
+			}
+		}
+	}
+	return byPage;
+}
+
+// The API coverage categories: one per data/docs/scope-<area>.json, a case per documented member. A member listed by two
+// groups (in one scope or two) stops the collect, so no member counts twice.
+export function coverageCategories(records, { dir } = {}) {
+	const cases = documentedCases(records);
+	const seen = new Map();
+	return scopeFiles(dir).map((file) => {
+		const scope = readJson(file);
+		const membersFile = membersFileOf(file);
+		if (!existsSync(membersFile)) throw new Error(`collect: no ${membersFile}: run tools/parity-page/members.mjs`);
+		const members = readJson(membersFile);
+		const rel = `data/docs/${basename(membersFile)}`;
+		if (JSON.stringify(members.groups.map((g) => g.name)) !== JSON.stringify(scope.groups.map((g) => g.name))) {
+			throw new Error(`collect: ${rel} does not have ${basename(file)}'s groups: run tools/parity-page/members.mjs`);
+		}
+		const groups = members.groups.map((g) => {
+			const group = { name: g.name, total: 0, match: 0, failing: [], passing: [] };
+			for (const member of g.members) {
+				const where = `${basename(file)} / ${g.name}`;
+				if (seen.has(member)) throw new Error(`collect: ${member} is in ${seen.get(member)} and in ${where}: a member counts in one group only`);
+				seen.set(member, where);
+				group.total++;
+				const found = cases[memberKey(member)] ?? [];
+				const pass = found.find((c) => c.passed);
+				if (pass) {
+					group.match++;
+					group.passing.push({ name: member, path: pass.path, line: pass.line });
+				} else if (found.length) {
+					group.failing.push({ name: member, note: `its documented case fails: ${found[0].note ?? 'differs'}`, path: found[0].path, line: found[0].line });
+				} else group.failing.push({ name: member, note: 'no case', path: rel });
+			}
+			return group;
+		});
+		const { id, name, match, roblox } = scope.category;
+		return { id, name, match, roblox: roblox ? `${roblox}, ${members.source}` : `${DOCS}, ${members.source}`, groups: groups.filter((g) => g.total > 0) };
 	});
 }
 
@@ -94,6 +203,19 @@ export function causeLink(cause, sites) {
 	return { site: cause.engine, href: `${href}#${slugs(cases.map((c) => c.name))[at]}`, label: `${label} › ${cause.case}`, failing: at < group.failing.length };
 }
 
+// The Studio probes queued for Play behaviours no scenario covers (tools/play/studio-probes.luau), one per
+// `Probe("<group>", "<name>", ...)` line: [{ group, name, line }]
+export const PROBES_FILE = 'tools/play/studio-probes.luau';
+export const PROBE_QUEUED = 'not measured: a Studio probe is queued for it (tools/play/studio-probes.luau)';
+export function studioProbes(text) {
+	const out = [];
+	for (const [k, line] of text.split(/\r?\n/).entries()) {
+		const m = /^Probe\("([^"]+)", "([^"]+)", /.exec(line);
+		if (m) out.push({ group: m[1], name: m[2], line: k + 1 });
+	}
+	return out;
+}
+
 // The Play category and its results: a group per scenario group, a case per scenario, a result per step
 export function playCategory(records, sites, { scenarios = loadScenarios(), causes = loadCauses(scenarios), root = ROOT } = {}) {
 	const file = join(records, 'play.json');
@@ -110,14 +232,19 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		const where = { path: 'tools/play/scenarios.json', line: scenarioLine(s, text) };
 		const run = played[id(s)];
 		if (!run) throw new Error(`collect: ${file} has no scenario ${id(s)}: run tools/play/run.mjs on every scenario`);
+		// (r-interface's frame against r-object's draws no Roblox answer: it is no parity case, so it is listed unscored)
+		if (s.needs === 'r-object') {
+			(group.unscored ??= []).push({ name: s.name, reason: "compares r-interface's frame with r-object's, not with Roblox" });
+			continue;
+		}
+		const capture = join(root, captureFile(s));
+		if (!existsSync(capture)) throw new Error(`collect: no capture ${captureFile(s)}: the scenarios need a capture on a Roblox client (tools/play/README.md)`);
+		const taken = readJson(capture);
 		group.total++;
+		if (!ALLOWED_SOURCE.test(taken.source ?? '')) { group.failing.push({ name: s.name, note: NOT_MEASURED, ...where }); continue; }
 		if (run.note) { group.failing.push({ name: s.name, note: run.note, ...where }); continue; }
 		let truth;
-		if (s.needs === 'r-object') truth = s.steps.map((step) => stepLine(step, SAME_FRAME));
-		else {
-			const capture = join(root, captureFile(s));
-			if (!existsSync(capture)) throw new Error(`collect: no capture ${captureFile(s)}: the scenarios need a capture on a Roblox client (tools/play/README.md)`);
-			const taken = readJson(capture);
+		{
 			const client = CLIENT.exec(taken.studio ?? '')?.[1];
 			if (!client) throw new Error(`collect: ${captureFile(s)} does not name the Roblox client it was captured in`);
 			clients.add(client);
@@ -141,9 +268,17 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		else { group.match++; group.passing.push({ name: s.name, ...where }); }
 		((results[s.group] ??= {}))[s.name] = { lines: truth, differ };
 	}
+	const probesPath = join(root, PROBES_FILE);
+	for (const p of existsSync(probesPath) ? studioProbes(readFileSync(probesPath, 'utf8')) : []) {
+		const group = groups.find((g) => g.name === p.group);
+		if (!group) throw new Error(`collect: ${PROBES_FILE}:${p.line} names the group ${p.group}, which scenarios.json does not have`);
+		if ([...group.failing, ...group.passing].some((c) => c.name === p.name)) throw new Error(`collect: ${PROBES_FILE}:${p.line}: ${p.group} already has a case named ${p.name}`);
+		group.total++;
+		group.failing.push({ name: p.name, note: PROBE_QUEUED, path: PROBES_FILE, line: p.line });
+	}
 	const roblox = clients.size ? `Roblox ${[...clients].sort().join(' and ')} client` : 'Roblox client';
 	return {
-		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, groups: groups.filter((g) => g.total > 0) },
+		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, groups: groups.filter((g) => g.total > 0 || g.unscored) },
 		results,
 	};
 }
@@ -233,6 +368,7 @@ export async function collect(records, { repo, commit, measured = new Date().toI
 	categories.push(play.category);
 	const studio = studioCategory(records);
 	categories.push(studio.category);
+	categories.push(...coverageCategories(records));
 	const data = { schema: 1, engine: 'r-interface', repo, commit, version, measured, categories };
 	// (the results file goes with this commit's data alone: build.mjs refuses any other)
 	return { data, results: { schema: 1, engine: 'r-interface', commit, categories: { play: play.results, studio: studio.results } } };

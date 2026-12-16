@@ -31,7 +31,10 @@ everything left for play without counting anything twice.
 - `run.mjs` plays the scenarios in `r-interface play --headless --session` and writes what each step read.
 - `data/studio/play/<group>/<name>.json`: what each step read on a headless Roblox 0.747 client running its core
   scripts, on a frame clock, with the events sent through VirtualInputManager. Each scenario played in a session of its
-  own, twice, and its file was written only where the two sessions read the same. No new ones are taken this way.
+  own, twice, and its file was written only where the two sessions read the same. No new ones are taken this way, and
+  these no longer count as Roblox's answer: a capture counts only once it names an allowed source in a `source` field
+  (`studio-public-api <file>`, a Studio recording through documented APIs). Until Studio records a scenario again, it
+  is a miss marked "not measured" on the page, however well r-interface play agrees with the old capture.
 - `causes.json`: `{ "<group>/<name>": { "<step label>": [{ "engine", "category", "group", "case" }] } }`. The
   collector checks each against the site it names, and a case that site doesn't have stops the collect. A step's row
   shows only the causes that still fail.
@@ -68,6 +71,7 @@ built".
 - **Features r-interface play doesn't have yet** fail at their first step: several players (a scenario that `needs`
   `players`), and sound (`sound`) with an r-interface from before it had it. r-interface play says it has one by listing it in its
   `ready` reply's `features`; the scenario then plays like any other.
-- **The Frame group** compares the world r-interface play draws with `r-object video`'s frame of the same run's recording, drawn with
+- **The Frame group** is no parity case: it compares r-interface play with r-object, not with Roblox, so the page lists it
+  unscored. It compares the world r-interface play draws with `r-object video`'s frame of the same run's recording, drawn with
   the session's network (`--offline` unless `--online`) so both sides draw the same assets. It needs
   r-object (`--r-object <r-object>`), which public CI doesn't build here, so it shows "needs r-object" there.

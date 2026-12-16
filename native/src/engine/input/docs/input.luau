@@ -58,7 +58,7 @@ Case("GuiButton.MouseButton1Click", "the mouse must be in bounds of the GuiButto
 		Up(X + 300, Y, Number)
 		Eq(#Fired, 1, Name .. " released outside")
 	end
-end)
+end, { covers = { "GuiButton.MouseButton2Click" } })
 
 Case("GuiButton.MouseButton1Down", "fires when the user presses their left mouse button down on the GuiButton; MouseButton2Down: their right mouse button", function(Gui)
 	local A = Make(Gui, "TextButton")
@@ -72,7 +72,7 @@ Case("GuiButton.MouseButton1Down", "fires when the user presses their left mouse
 		Up(X, Y, Number)
 		Eq(#Released, 1, "up " .. Number)
 	end
-end)
+end, { covers = { "GuiButton.MouseButton2Down" } })
 
 Case("GuiButton.SecondaryActivated", "Fires when a right-click press-and-release is detected from a mouse", function(Gui)
 	local A = Make(Gui, "TextButton")
@@ -96,7 +96,7 @@ Case("GuiButton", "for gamepads, GuiButton.Activated fires if a GuiButton is sel
 	Frames()
 	Eq(#Fired, 1, "released")
 	Eq(Fired[1][1].KeyCode, Enum.KeyCode.ButtonA)
-end)
+end, { covers = { "GuiButton.Activated" } })
 
 Case("GuiButton.SecondaryActivated", "R3 is detected from a gamepad", function(Gui)
 	local A = Make(Gui, "TextButton")
@@ -164,7 +164,7 @@ Case("GuiObject.Interactable", "When Interactable is set to false, the GuiButton
 	Frames()
 	Click(Centre(A))
 	Eq(#Fired, 1, "behaves normally again")
-end)
+end, { covers = { "Enum.GuiState.NonInteractable" } })
 
 Case("GuiState", "Idle: neither hovered nor pressed; Hover: being hovered over by the user; Press: being pressed/held down by the user. defaults to GuiState.Idle", function(Gui)
 	local A = Make(Gui, "TextButton")
@@ -180,7 +180,7 @@ Case("GuiState", "Idle: neither hovered nor pressed; Hover: being hovered over b
 	Eq(A.GuiState, Enum.GuiState.Hover, "up")
 	Move(X + 400, Y)
 	Eq(A.GuiState, Enum.GuiState.Idle, "left")
-end)
+end, { covers = { "GuiObject.GuiState", "Enum.GuiState.Idle", "Enum.GuiState.Hover", "Enum.GuiState.Press" } })
 
 Case("GuiObject.InputSink", "It defaults to InputSink.None, except on GuiButton objects (ImageButton and TextButton), where it defaults to InputSink.Activate", function()
 	for Class, Want in { Frame = "None", TextLabel = "None", ImageLabel = "None", TextButton = "Activate", ImageButton = "Activate" } do
@@ -242,7 +242,7 @@ Case("GuiButton", "GuiButton.Style defaults to ButtonStyle.Custom; Selected defa
 		Eq(A.HoverHapticEffect, nil)
 		Eq(A.PressHapticEffect, nil)
 	end
-end)
+end, { covers = { "GuiButton.Style", "GuiButton.Selected", "GuiButton.HoverHapticEffect", "GuiButton.PressHapticEffect" } })
 
 Case("BasePlayerGui:GetGuiObjectsAtPosition", "a list of all the GuiObject instances which are occupying that screen position, sorted in the order they appear on screen from top to bottom", function(Gui)
 	local A = Make(Gui, "Frame", { ZIndex = 1 })
@@ -270,7 +270,7 @@ Case("TextBox", "By default, the TextBox.ClearTextOnFocus property is enabled an
 	local B = Field(Gui, { Text = "hello", ClearTextOnFocus = false, Position = UDim2.fromOffset(400, 100) })
 	Click(Centre(B))
 	Eq(B.Text, "hello")
-end)
+end, { covers = { "TextBox.ClearTextOnFocus" } })
 
 Case("TextBox", "a single TextBox can be put in focus by clicking, tapping, or gamepad selection [a click here]. UserInputService:GetFocusedTextBox() can be used to check if any TextBox is in focus", function(Gui)
 	local A, B = Field(Gui), Field(Gui, { Position = UDim2.fromOffset(400, 100) })
@@ -283,7 +283,7 @@ Case("TextBox", "a single TextBox can be put in focus by clicking, tapping, or g
 	B:ReleaseFocus()
 	Frames()
 	Is(not B:IsFocused(), "released")
-end)
+end, { covers = { "UserInputService:GetFocusedTextBox" } })
 
 Case("TextBox.CaptureFocus", "Forces the client to focus on the TextBox... Focused also fires if TextBox focus is forced through TextBox:CaptureFocus()", function(Gui)
 	local A = Field(Gui)
@@ -426,7 +426,7 @@ Case("GuiObject.NextSelectionRight", "sets the GuiObject selected when the user 
 		Press("DPad" .. Key)
 		Eq(GuiService.SelectedObject, Want, Key)
 	end
-end)
+end, { covers = { "GuiObject.NextSelectionDown", "GuiObject.NextSelectionLeft", "GuiObject.NextSelectionUp" } })
 
 Case("GuiObject.NextSelectionRight", "Moving the gamepad selector to the right sets the GuiService.SelectedObject to this object unless the GUI is not GuiObject.Selectable", function(Gui)
 	local Mid, Right = Grid(Gui)
@@ -457,7 +457,7 @@ Case("GuiObject.SelectionGained", "The navigation direction that moved selection
 	Eq(Lost[1][1], (Enum :: any).GuiNavigationDirection.Right, "direction away")
 	Eq(#RightGained, 1, "right gained")
 	Eq(RightGained[1][1], (Enum :: any).GuiNavigationDirection.Right, "direction to")
-end)
+end, { covers = { "GuiObject.SelectionLost", "Enum.GuiNavigationDirection.None", "Enum.GuiNavigationDirection.Right" } })
 
 Case("GuiBase2d.SelectionChanged", "the event bubbles from that GuiObject to all of its ancestors. amISelected: True if the new selection matches the attached GuiBase2d", function(Gui)
 	local Holder = Make(Gui, "Frame", { Position = UDim2.new(), Size = UDim2.fromScale(1, 1) })
@@ -501,7 +501,7 @@ Case("GuiBase2d.SelectionGroup", "SelectionBehavior.Escape (default): tries to f
 	Group.SelectionGroup = false
 	Press("DPadRight")
 	Eq(GuiService.SelectedObject, Outside, "It only has an effect when SelectionGroup is true")
-end)
+end, { covers = { "GuiBase2d.SelectionBehaviorRight", "Enum.SelectionBehavior.Escape", "Enum.SelectionBehavior.Stop" } })
 
 Case("GuiService:Select", "searches all available selectable, visible and on-screen GuiObject that are descendants of selectionParent and sets the GuiService.SelectedObject to the GuiObject with the smallest GuiObject.SelectionOrder", function(Gui)
 	local Mid, Right, Under, Left, Over = Grid(Gui)
@@ -516,7 +516,7 @@ Case("GuiService:Select", "searches all available selectable, visible and on-scr
 	GuiService:Select(Gui)
 	Frames()
 	Eq(GuiService.SelectedObject, Under, "with the first one off screen")
-end)
+end, { covers = { "GuiObject.SelectionOrder" } })
 
 Case("GuiService.AutoSelectGuiEnabled", "the Select button on a gamepad or Backslash will automatically set a GUI as the selected object", function(Gui)
 	Make(Gui, "TextButton")
@@ -553,7 +553,7 @@ Case(Service, "AddSelectionParent: gamepad GUI navigation will only consider sel
 	Grouped = GuiService.SelectedObject
 	GuiService:RemoveSelectionGroup("Pair")
 	Eq(Grouped, B, "AddSelectionTuple")
-end)
+end, { covers = { "GuiService:AddSelectionParent", "GuiService:AddSelectionTuple" } })
 
 -- GuiService and ScreenGui
 
@@ -566,14 +566,14 @@ Case(Service, "PreferredTextSize.Medium (default); PreferredTransparency: A valu
 	Eq(GuiService:IsTenFootInterface(), false)
 	Is(typeof(GuiService.TopbarInset) == "Rect", "TopbarInset is a Rect")
 	Eq(GuiService.ViewportDisplaySize.EnumType, Enum.DisplaySize)
-end)
+end, { covers = { "GuiService.PreferredTextSize", "GuiService.PreferredTransparency", "GuiService.TouchControlsEnabled" } })
 
 Case(Service, "GetInspectMenuEnabled: The feature is enabled by default and can be disabled using the GuiService:SetInspectMenuEnabled() method", function()
 	Eq(GuiService:GetInspectMenuEnabled(), true)
 	GuiService:SetInspectMenuEnabled(false)
 	Eq(GuiService:GetInspectMenuEnabled(), false)
 	GuiService:SetInspectMenuEnabled(true)
-end)
+end, { covers = { "GuiService:GetInspectMenuEnabled", "GuiService:SetInspectMenuEnabled" } })
 
 Case(Service, "GetGameplayPausedNotificationEnabled / SetGameplayPausedNotificationEnabled; GetEmotesMenuOpen / SetEmotesMenuOpen", function()
 	GuiService:SetGameplayPausedNotificationEnabled(false)
@@ -584,7 +584,7 @@ Case(Service, "GetGameplayPausedNotificationEnabled / SetGameplayPausedNotificat
 	Eq(GuiService:GetEmotesMenuOpen(), true)
 	GuiService:SetEmotesMenuOpen(false)
 	Eq(GuiService:GetEmotesMenuOpen(), false)
-end)
+end, { covers = { "GuiService:GetGameplayPausedNotificationEnabled", "GuiService:SetGameplayPausedNotificationEnabled", "GuiService:GetEmotesMenuOpen", "GuiService:SetEmotesMenuOpen" } })
 
 Case("ScreenGui.IgnoreGuiInset", "If this property is false (default), ScreenGui.ScreenInsets is set to CoreUISafeInsets. If this property is changed to true and ScreenInsets is currently set to CoreUISafeInsets, ScreenInsets will be set to DeviceSafeInsets", function()
 	local A = Instance.new("ScreenGui")

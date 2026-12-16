@@ -129,6 +129,11 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
 
 /// Runs `source` with the test hooks; panics with the script's error.
 pub(super) fn run(lua: &Lua, engine: &Rc<Engine>, source: &str) {
+    run_with(lua, engine, source, &|_, _| Ok(()));
+}
+
+/// [`run`] with more globals: `extra` adds them to the script's environment after the test hooks.
+pub(super) fn run_with(lua: &Lua, engine: &Rc<Engine>, source: &str, extra: &dyn Fn(&Lua, &LuaTable) -> LuaResult<()>) {
     let script = {
         let mut state = engine.state.borrow_mut();
         let class = engine.reflection.class_id("ModuleScript").unwrap();
@@ -136,6 +141,7 @@ pub(super) fn run(lua: &Lua, engine: &Rc<Engine>, source: &str) {
     };
     let env = engine_lua::modules::environment(lua, engine, script).expect("environment");
     hooks(lua, engine, &env).expect("hooks");
+    extra(lua, &env).expect("extra globals");
     let function = lua.load(source).set_name("=Test").set_environment(env).into_function().expect("compile");
     let call = engine_lua::globals::call(lua, engine, function, LuaMultiValue::new()).expect("call");
     if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {

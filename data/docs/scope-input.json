@@ -1,0 +1,56 @@
+{
+	"category": {
+		"id": "api-input",
+		"name": "Input and play API",
+		"match": "A documented member matches when a case taken from Roblox's documentation checks it and passes; a member with no such case is a miss.",
+		"roblox": "Roblox's API reference (creator-docs)"
+	},
+	"exclude": [
+		{ "pattern": "Enum\\.KeyCode\\.World\\d+", "reason": "the 96 World keys are codes for non-standard buttons that no keyboard or gamepad here sends" }
+	],
+	"groups": [
+		{ "name": "GuiService", "classes": ["GuiService"] },
+		{ "name": "Gamepad selection on GUI objects", "classes": ["GuiObject", "GuiBase2d", "PlayerGui"], "members": [
+			"GuiObject.Selectable", "GuiObject.SelectionOrder", "GuiObject.SelectionImageObject",
+			"GuiObject.NextSelectionUp", "GuiObject.NextSelectionDown", "GuiObject.NextSelectionLeft", "GuiObject.NextSelectionRight",
+			"GuiObject.SelectionGained", "GuiObject.SelectionLost",
+			"GuiBase2d.SelectionGroup", "GuiBase2d.SelectionBehaviorUp", "GuiBase2d.SelectionBehaviorDown",
+			"GuiBase2d.SelectionBehaviorLeft", "GuiBase2d.SelectionBehaviorRight", "GuiBase2d.SelectionChanged",
+			"PlayerGui.SelectionImageObject"
+		] },
+		{ "name": "Pointer and touch on GUI objects", "classes": ["GuiObject", "BasePlayerGui"], "members": [
+			"GuiObject.Active", "GuiObject.Interactable", "GuiObject.InputSink", "GuiObject.GuiState",
+			"GuiObject.InputBegan", "GuiObject.InputChanged", "GuiObject.InputEnded",
+			"GuiObject.MouseEnter", "GuiObject.MouseLeave", "GuiObject.MouseMoved", "GuiObject.MouseWheelForward", "GuiObject.MouseWheelBackward",
+			"GuiObject.TouchTap", "GuiObject.TouchLongPress", "GuiObject.TouchPan", "GuiObject.TouchPinch", "GuiObject.TouchRotate", "GuiObject.TouchSwipe",
+			"BasePlayerGui:GetGuiObjectsAtPosition"
+		] },
+		{ "name": "GuiButton", "classes": ["GuiButton"] },
+		{ "name": "Text box input", "classes": ["TextBox"], "members": [
+			"TextBox.ClearTextOnFocus", "TextBox.CursorPosition", "TextBox.SelectionStart", "TextBox.MultiLine", "TextBox.ShowNativeInput",
+			"TextBox.TextEditable", "TextBox:CaptureFocus", "TextBox:IsFocused", "TextBox:ReleaseFocus", "TextBox.Focused", "TextBox.FocusLost",
+			"TextBox.ReturnPressedFromOnScreenKeyboard"
+		] },
+		{ "name": "UserInputService", "classes": ["UserInputService"] },
+		{ "name": "ContextActionService", "classes": ["ContextActionService"] },
+		{ "name": "InputObject", "classes": ["InputObject"] },
+		{ "name": "Mouse", "classes": ["Mouse"] },
+		{ "name": "Input actions", "classes": ["InputContext", "InputAction", "InputBinding"] },
+		{ "name": "Gamepads, haptics and VR", "classes": ["GamepadService", "HapticService", "VRService"] },
+		{ "name": "Camera", "classes": ["Camera"] },
+		{ "name": "Humanoid", "classes": ["Humanoid"] },
+		{ "name": "Player", "classes": ["Player"] },
+		{ "name": "Players", "classes": ["Players"] },
+		{ "name": "Starter containers and player scripts", "classes": ["StarterPlayer", "StarterGui", "PlayerScripts", "ReplicatedFirst"] },
+		{ "name": "PlayerGui", "classes": ["PlayerGui"], "members": ["PlayerGui.CurrentScreenOrientation", "PlayerGui.ScreenOrientation"] },
+		{ "name": "Teleport", "classes": ["TeleportService", "TeleportOptions", "TeleportAsyncResult"] },
+		{ "name": "Sound", "classes": ["Sound", "SoundService", "SoundGroup", "SoundEffect"] },
+		{ "name": "Audio API", "classes": ["AudioPlayer", "AudioDeviceOutput", "AudioEmitter", "AudioListener", "Wire"] },
+		{ "name": "World input", "classes": ["ClickDetector", "ProximityPrompt", "ProximityPromptService", "Tool", "BackpackItem", "DragDetector"] },
+		{ "name": "Keys and input types", "enums": ["KeyCode", "UserInputType", "UserInputState", "ModifierKey", "PreferredInput", "SwipeDirection", "InputActionType", "ContextActionPriority", "GuiState"] },
+		{ "name": "Camera and movement modes", "enums": ["CameraType", "CameraMode", "ComputerCameraMovementMode", "TouchCameraMovementMode", "DevComputerCameraMovementMode", "DevTouchCameraMovementMode", "DevComputerMovementMode", "DevTouchMovementMode", "ComputerMovementMode", "TouchMovementMode", "MouseBehavior", "DevCameraOcclusionMode"] },
+		{ "name": "Selection and core GUI enums", "enums": ["SelectionBehavior", "GuiNavigationDirection", "CoreGuiType", "ScreenOrientation"] },
+		{ "name": "Humanoid states", "enums": ["HumanoidStateType"] },
+		{ "name": "Teleport and prompt enums", "enums": ["TeleportResult", "TeleportState", "ProximityPromptStyle", "ProximityPromptInputType", "ProximityPromptExclusivity", "RollOffMode"] }
+	]
+}

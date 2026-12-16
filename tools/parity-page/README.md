@@ -11,6 +11,10 @@ r-object, r-interface) publishes its own site; the tabs at the top of every page
 - `collect.mjs`: this repository's part. It reads what CI's parity tests wrote and writes `parity.json` (and, in r-engine,
   the probes' results; in r-interface, the Play scenarios' steps, `tools/play/README.md`). The comment at its top says which
   tests, and what a case and a match are. r-engine and r-interface test theirs in `collect.test.mjs`.
+- `members.mjs` (r-interface): the documented API an "API coverage" category counts. Each `data/docs/scope-<area>.json`
+  names classes, members and enums; `members.mjs --docs <creator-docs checkout>` writes their documented members to
+  `data/docs/members-<area>.json` (names only). A member matches only when a case taken from the documentation names it
+  (its page, or its `covers`) and passes; every other member is a miss.
 - `render.mjs`, `build.mjs`, `page.css`, `page.js`, `test.mjs`: the site itself. They are the same in all three
   repositories, so change them in all three together.
 

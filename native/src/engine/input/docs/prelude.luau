@@ -5,7 +5,6 @@ local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
 local TextService = game:GetService("TextService")
 local PlayerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
-local Passed, Failures = 0, {}
 
 local function New(Class, Props, Parent)
 	local Object = Instance.new(Class)
@@ -110,8 +109,18 @@ local function Log(Event, List, Name)
 	return List
 end
 
+-- A case: the documented member it checks (`Page`), the docs' sentence (`Quote`) and its body. `Options` is "font" (it
+-- needs a font) or a table: { font = true, known = "<why r-interface differs>", covers = { "<other member>", ... } }.
+-- A known case counts as a miss on the parity page and fails the test once it passes; `covers` names the other
+-- documented members it checks, for the page's API coverage. Each case's result goes to docs_tests.rs through `Record`;
+-- a font case with no font is recorded as not run.
 local function Case(Page, Quote, Body, Options)
-	if Options == "font" and not HasFont then
+	local Opts = if type(Options) == "table" then Options else { font = Options == "font" }
+	-- (a helper that makes cases passes its caller's line as `line`)
+	local Line = Opts.line or debug.info(2, "l")
+	local Covers = if Opts.covers then table.concat(Opts.covers, ",") else nil
+	if Opts.font and not HasFont then
+		Record(Page, Quote, Line, false, "not run: no font on this runner", Opts.known, true, Covers)
 		return
 	end
 	local Gui = New("ScreenGui", { Name = "Case", ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, PlayerGui)
@@ -125,16 +134,7 @@ local function Case(Page, Quote, Body, Options)
 		Gui:Destroy()
 		Frames()
 	end)
-	if Ok then
-		Passed += 1
-	else
-		table.insert(Failures, string.format("[%s] %s\n    %s", Page, Quote, tostring(Message)))
-	end
+	Record(Page, Quote, Line, Ok, if Ok then nil else tostring(Message), Opts.known, false, Covers)
 end
 
-local function Report()
-	if #Failures > 0 then
-		error(string.format("%d of %d fail:\n%s", #Failures, #Failures + Passed, table.concat(Failures, "\n")), 0)
-	end
-	print(Passed .. " pass")
-end
+local function Report() end

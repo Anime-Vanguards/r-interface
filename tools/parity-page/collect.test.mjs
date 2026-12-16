@@ -10,7 +10,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine, clientJob } from '../play/scenarios.mjs';
 import { playsOffline, videoArgs } from '../play/run.mjs';
-import { causeLink, playCategory } from './collect.mjs';
+import { causeLink, coverageCategories, memberKey, NOT_MEASURED, playCategory, PROBE_QUEUED, PROBES_FILE, recordedCategories, studioProbes } from './collect.mjs';
+import { membersFileOf, parseReference, scopeFiles } from './members.mjs';
 import { renderSite, validate, validateResults } from './render.mjs';
 
 // What r-engine's site publishes, cut down: a probe group and a physics group
@@ -54,16 +55,17 @@ function kit({ played, causes = {} }) {
 	};
 	mkdirSync(join(root, 'tools', 'play'), { recursive: true });
 	writeFileSync(join(root, 'tools', 'play', 'scenarios.json'), JSON.stringify(scenarios, null, '\t'));
-	const capture = (s, lines) => {
+	const capture = (s, lines, source = 'studio-public-api data/studio/play/x.json') => {
 		mkdirSync(join(root, captureFile(s), '..'), { recursive: true });
-		writeFileSync(join(root, captureFile(s)), JSON.stringify({ studio: 'Roblox 0.747.0.7471481 client', lines }));
+		writeFileSync(join(root, captureFile(s)), JSON.stringify({ studio: 'Roblox 0.747.0.7471481 client', ...(source ? { source } : {}), lines }));
 	};
 	capture(scenarios.scenarios[0], ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00']);
 	capture(scenarios.scenarios[1], ['walks: Running', 'moves: root at 0.00 3.00 -1.00']);
+	capture(scenarios.scenarios[2], ['x: a touch device']);
 	const records = join(root, 'records');
 	mkdirSync(records);
 	writeFileSync(join(records, 'play.json'), JSON.stringify({ schema: 1, scenarios: played }));
-	return { root, records, scenarios, causes };
+	return { root, records, scenarios, causes, capture };
 }
 
 test('Play: a scenario is a case, its steps its results, compared within each step\'s tolerance', () => {
@@ -204,4 +206,166 @@ test('the CLI writes the data and the results apart', () => {
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test('Play: a capture that names no allowed source is not measured, however well r-interface agrees with it', () => {
+	const played = {
+		'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] },
+		'Boot/walks': { lines: ['walks: Running', 'moves: root at 0.00 3.00 -1.00'] },
+		'Input/studio': { note: 'needs Studio' },
+	};
+	const k = kit({ played });
+	try {
+		k.capture(k.scenarios.scenarios[0], ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'], null);
+		k.capture(k.scenarios.scenarios[2], ['x: a touch device'], null);
+		const { category, results } = playCategory(k.records, sites(), { ...k, causes: {} });
+		assert.deepEqual(category.groups.map((g) => [g.name, g.match, g.total]), [['Boot', 1, 2], ['Input', 0, 1]]);
+		assert.deepEqual(category.groups[0].failing, [{ name: 'joins', note: NOT_MEASURED, path: 'tools/play/scenarios.json', line: 8 }]);
+		// (the source decides before r-interface play's own note does)
+		assert.equal(category.groups[1].failing[0].note, NOT_MEASURED);
+		assert.equal(results.Boot.joins, undefined);
+		assert.deepEqual(results.Boot.walks.differ, []);
+	} finally {
+		rmSync(k.root, { recursive: true, force: true });
+	}
+});
+
+test('Play: a scenario compared with r-object rather than Roblox is listed unscored, in no count', () => {
+	const k = kit({ played: { 'Boot/joins': { lines: [] }, 'Boot/walks': { lines: [] }, 'Input/studio': { note: 'x' }, 'Frame/live': { lines: ['a: same frame'] } } });
+	try {
+		const scenarios = structuredClone(k.scenarios);
+		scenarios.groups.push('Frame');
+		scenarios.scenarios.push({ group: 'Frame', name: 'live', needs: 'r-object', frames: 1, events: [], steps: [{ f: 0, label: 'a' }] });
+		writeFileSync(join(k.root, 'tools', 'play', 'scenarios.json'), JSON.stringify(scenarios, null, '\t'));
+		const frame = playCategory(k.records, sites(), { ...k, scenarios, causes: {} }).category.groups.find((g) => g.name === 'Frame');
+		assert.deepEqual(frame, { name: 'Frame', total: 0, match: 0, failing: [], passing: [], unscored: [{ name: 'live', reason: "compares r-interface's frame with r-object's, not with Roblox" }] });
+	} finally {
+		rmSync(k.root, { recursive: true, force: true });
+	}
+});
+
+test('a recorded group whose capture names no allowed source is one case, not measured; a documented group lists every case', () => {
+	const root = mkdtempSync(join(tmpdir(), 'r-interface-collect-groups-'));
+	try {
+		const records = join(root, 'records');
+		mkdirSync(records);
+		mkdirSync(join(root, 'data'));
+		writeFileSync(join(root, 'data', 'old.json'), JSON.stringify({ studio: 'Roblox 0.747.0.1 client', scenes: [1, 2, 3] }));
+		writeFileSync(join(root, 'data', 'new.json'), JSON.stringify({ studio: 'Roblox 0.750.0.1 client', source: 'studio-public-api data/new.json' }));
+		writeFileSync(join(records, 'old.json'), JSON.stringify({ total: 7201, match: 7201, failing: [] }));
+		writeFileSync(join(records, 'new.json'), JSON.stringify({ total: 2, match: 1, failing: [{ name: 'b' }] }));
+		const passing = [{ name: 'GuiService.SelectedObject: x', page: 'GuiService.SelectedObject', path: 'p', line: 3 }];
+		writeFileSync(join(records, 'docs-x.json'), JSON.stringify({ total: 2, match: 1, failing: [{ name: 'y', page: 'GuiService:Select', note: 'not run: no font on this runner' }], passing }));
+		const [cat] = recordedCategories(records, { root, categories: [{ id: 'c', name: 'C', match: 'm', groups: [['old', 'Old', 'data/old.json'], ['new', 'New', 'data/new.json'], ['docs-x', 'Docs']] }] });
+		assert.equal(cat.roblox, 'Roblox 0.750 client');
+		assert.deepEqual(cat.groups[0], { name: 'Old', total: 1, match: 0, failing: [{ name: '7,201 results over 3 scenes (data/old.json)', note: NOT_MEASURED, path: 'data/old.json' }], passing: [] });
+		assert.deepEqual([cat.groups[1].match, cat.groups[1].total], [1, 2]);
+		assert.deepEqual(cat.groups[2].passing, passing);
+		assert.equal(cat.groups[2].failing[0].note, 'not run: no font on this runner');
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('API coverage: a member matches only when a documented case that names it passes, and counts in one group only', () => {
+	const root = mkdtempSync(join(tmpdir(), 'r-interface-collect-coverage-'));
+	try {
+		const records = join(root, 'records');
+		const dir = join(root, 'docs');
+		mkdirSync(records);
+		mkdirSync(dir);
+		writeFileSync(join(records, 'docs-a.json'), JSON.stringify({
+			total: 3,
+			match: 1,
+			passing: [{ name: 's1', page: 'GuiService.SelectedObject', path: 'a.luau', line: 4 }],
+			failing: [{ name: 's2', page: 'GuiService:Select', path: 'a.luau', line: 9, note: 'it selects nothing' }, { name: 's3', page: 'GuiService.SelectedObject', path: 'a.luau', line: 12, note: 'x' }],
+		}));
+		const scope = { category: { id: 'api-x', name: 'X API', match: 'm' }, groups: [{ name: 'GuiService', classes: ['GuiService'] }] };
+		writeFileSync(join(dir, 'scope-x.json'), JSON.stringify(scope));
+		writeFileSync(join(dir, 'members-x.json'), JSON.stringify({ source: 'creator-docs@abc', groups: [{ name: 'GuiService', members: ['GuiService.SelectedObject', 'GuiService:Select', 'GuiService.MenuIsOpen'] }] }));
+		const [cat] = coverageCategories(records, { dir });
+		assert.equal(cat.roblox, "Roblox's documentation (creator-docs), creator-docs@abc");
+		const [g] = cat.groups;
+		assert.deepEqual([g.match, g.total], [1, 3]);
+		assert.deepEqual(g.passing, [{ name: 'GuiService.SelectedObject', path: 'a.luau', line: 4 }]);
+		assert.deepEqual(g.failing, [
+			{ name: 'GuiService:Select', note: 'its documented case fails: it selects nothing', path: 'a.luau', line: 9 },
+			{ name: 'GuiService.MenuIsOpen', note: 'no case', path: 'data/docs/members-x.json' },
+		]);
+		// (a member in two scopes, or a members file behind its scope, stops the collect)
+		writeFileSync(join(dir, 'scope-y.json'), JSON.stringify({ ...scope, category: { id: 'api-y', name: 'Y', match: 'm' } }));
+		writeFileSync(join(dir, 'members-y.json'), JSON.stringify({ source: 'creator-docs@abc', groups: [{ name: 'GuiService', members: ['GuiService:Select'] }] }));
+		assert.throws(() => coverageCategories(records, { dir }), /GuiService:Select is in scope-x\.json \/ GuiService and in scope-y\.json \/ GuiService/);
+		writeFileSync(join(dir, 'members-y.json'), JSON.stringify({ source: 'creator-docs@abc', groups: [{ name: 'Other', members: [] }] }));
+		assert.throws(() => coverageCategories(records, { dir }), /members-y\.json does not have scope-y\.json's groups/);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('every scope file has the members file members.mjs writes for it: the same groups, from a pinned creator-docs commit', () => {
+	for (const file of scopeFiles()) {
+		const scope = JSON.parse(readFileSync(file, 'utf8'));
+		const members = JSON.parse(readFileSync(membersFileOf(file), 'utf8'));
+		assert.deepEqual(members.groups.map((g) => g.name), scope.groups.map((g) => g.name), file);
+		assert.match(members.source, /^creator-docs@[0-9a-f]{40}$/, file);
+		assert.ok(members.groups.every((g) => g.members.length > 0), file);
+	}
+});
+
+test('members.mjs reads a reference file\'s members, tags, deprecation and security', () => {
+	const yaml = [
+		'name: X', 'type: class', 'tags: []', 'properties:',
+		'  - name: X.A', '    summary: |', '      text', '    tags: []', "    deprecation_message: ''", '    security:', '      read: None', '      write: PluginSecurity',
+		'  - name: X.B', '    tags:', '      - Hidden', '      - NotScriptable', "    deprecation_message: ''", '    security:', '      read: RobloxScriptSecurity',
+		'methods:', '  - name: X:C', '    tags:', '      - Deprecated', '    deprecation_message: |', '      Old.', '    security: None',
+		'events: []', 'callbacks: []',
+	].join('\n');
+	assert.deepEqual(parseReference(yaml), [
+		{ name: 'X.A', kind: 'properties', tags: [], deprecated: false, security: 'None' },
+		{ name: 'X.B', kind: 'properties', tags: ['Hidden', 'NotScriptable'], deprecated: false, security: 'RobloxScriptSecurity' },
+		{ name: 'X:C', kind: 'methods', tags: ['Deprecated'], deprecated: true, security: 'None' },
+	]);
+});
+
+test('members.mjs drops the quotes creator-docs puts around a name, and an enum item counts with or without Enum.', () => {
+	const yaml = ['name: AutomaticSize', 'type: enum', 'items:', "  - name: 'Y'", '    summary: |', '      text', '    tags: []', '  - name: "N"', '    tags: []'].join('\n');
+	assert.deepEqual(parseReference(yaml).map((m) => m.name), ['Y', 'N']);
+	assert.equal(memberKey('Enum.UIFlexAlignment.Fill'), memberKey('UIFlexAlignment.Fill'));
+	assert.equal(memberKey('TextBox:CaptureFocus'), memberKey('TextBox.CaptureFocus'));
+	for (const file of scopeFiles()) assert.doesNotMatch(readFileSync(membersFileOf(file), 'utf8'), /\.['"]/, file);
+});
+
+test('Play: each queued Studio probe is a case of its group, not measured', () => {
+	const k = kit({ played: { 'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] }, 'Boot/walks': { lines: [] }, 'Input/studio': { note: 'x' } } });
+	try {
+		writeFileSync(join(k.root, PROBES_FILE), ['local Probes = {}', 'Probe("Boot", "loads", "https://x", "none", function()', '\treturn "y"', 'end)', 'return Probes'].join('\n'));
+		const boot = playCategory(k.records, sites(), { ...k, causes: {} }).category.groups.find((g) => g.name === 'Boot');
+		assert.deepEqual([boot.match, boot.total], [1, 3]);
+		assert.deepEqual(boot.failing.at(-1), { name: 'loads', note: PROBE_QUEUED, path: PROBES_FILE, line: 2 });
+		writeFileSync(join(k.root, PROBES_FILE), 'Probe("Nowhere", "x", "u", "none", function() end)\n');
+		assert.throws(() => playCategory(k.records, sites(), { ...k, causes: {} }), /names the group Nowhere/);
+		writeFileSync(join(k.root, PROBES_FILE), 'Probe("Boot", "joins", "u", "none", function() end)\n');
+		assert.throws(() => playCategory(k.records, sites(), { ...k, causes: {} }), /Boot already has a case named joins/);
+	} finally {
+		rmSync(k.root, { recursive: true, force: true });
+	}
+});
+
+test('the queued Studio probes name Play groups, each name once, each with a docs source', () => {
+	const text = readFileSync(join(ROOT, PROBES_FILE), 'utf8');
+	const probes = studioProbes(text);
+	const groups = new Set(loadScenarios().groups);
+	assert.ok(probes.length > 0);
+	for (const p of probes) assert.ok(groups.has(p.group), `${PROBES_FILE}:${p.line}: ${p.group}`);
+	assert.equal(new Set(probes.map((p) => `${p.group}/${p.name}`)).size, probes.length);
+	// (every Probe line is one the collect reads: a call it can't read would never count)
+	assert.equal(probes.length, text.split('\n').filter((l) => /^\s*Probe\(/.test(l)).length);
+	// (each probe's source is a reference page, named or written out, and no probe drives input from a script)
+	const docs = new Set([...text.matchAll(/^local ([A-Z_]+) = "https:\/\/create\.roblox\.com\/docs\/[^"]+"$/gm)].map((m) => m[1]));
+	for (const line of text.split(/\r?\n/).filter((l) => /^Probe\(/.test(l))) {
+		const source = /^Probe\("[^"]+", "[^"]+", ([A-Z_]+|"[^"]+")/.exec(line)?.[1] ?? '';
+		assert.ok(docs.has(source) || /^"https:\/\/create\.roblox\.com\/docs\//.test(source), `${PROBES_FILE}: ${line.slice(0, 80)}`);
+	}
+	assert.doesNotMatch(text, /VirtualInputManager\s*[:.]/);
 });
