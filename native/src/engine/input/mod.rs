@@ -35,6 +35,8 @@ mod walk;
 pub mod world;
 
 #[cfg(test)]
+mod docs_tests;
+#[cfg(test)]
 mod tests;
 
 use std::{
@@ -99,6 +101,10 @@ names!(
     PointerAction, MouseBehavior, MouseDeltaSensitivity,
     Adornee, AlwaysOnTop, MaxDistance, StudsOffset, ExtentsOffset, StudsOffsetWorldSpace, ExtentsOffsetWorldSpace, SizeOffset,
     Size, CFrame, FieldOfView, PrimaryPart, PivotOffset, WorldPivot,
+    InputSink, AnchorPoint,
+    DragSpace, DragRelativity, BoundingBehavior, ReferenceUIInstance,
+    SetDragStyleFunction, AddConstraintFunction,
+    SelectionModeDragSpeed, SelectionModeRotateSpeed,
 );
 
 macro_rules! classes {
@@ -381,6 +387,8 @@ pub struct Input {
     /// The Draggable objects' drags, topmost first, and the UIDragDetector's (both when a press reaches both: measured, T2)
     drag: RefCell<Vec<drag::Active>>,
     detecting: RefCell<Option<drag::Active>>,
+    /// The functions scripts gave UIDragDetectors
+    drag_functions: RefCell<FxHashMap<InstanceId, drag::Functions>>,
     /// Instances the input holds strongly (the Luau tables keep them alive): pinned in the dom
     pinned: RefCell<FxHashSet<InstanceId>>,
     /// Reused scratch set for `sync_pins`
@@ -720,6 +728,7 @@ impl Input {
             text: textbox::TextState::default(),
             drag: RefCell::default(),
             detecting: RefCell::new(None),
+            drag_functions: RefCell::default(),
             pinned: RefCell::default(),
             held_scratch: RefCell::default(),
             legacy: RefCell::new(None),
@@ -3517,6 +3526,7 @@ fn install_hooks(engine: &Rc<Engine>, input: &Rc<Input>) {
             input.let_go.borrow_mut().remove(&id);
             input.press_look.borrow_mut().remove(&id);
             input.release_look.borrow_mut().remove(&id);
+            input.drag_functions.borrow_mut().remove(&id);
         }
     }));
 }
@@ -4266,6 +4276,11 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
                 Ok(none())
             }));
         }
+    }
+
+    // UIDragDetector
+    if let Some(detector) = c.UIDragDetector {
+        drag::install(&mut behaviors, detector, input);
     }
 
     // TextBox

@@ -128,7 +128,7 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
 }
 
 /// Runs `source` with the test hooks; panics with the script's error.
-fn run(lua: &Lua, engine: &Rc<Engine>, source: &str) {
+pub(super) fn run(lua: &Lua, engine: &Rc<Engine>, source: &str) {
     let script = {
         let mut state = engine.state.borrow_mut();
         let class = engine.reflection.class_id("ModuleScript").unwrap();
@@ -1808,7 +1808,7 @@ assert(Joined == Client, Joined)
     );
 }
 
-fn start_with(width: f64, height: f64, mode: &str, device: Option<r_engine::client_profile::DeviceKind>) -> (Lua, Rc<Engine>) {
+pub(super) fn start_with(width: f64, height: f64, mode: &str, device: Option<r_engine::client_profile::DeviceKind>) -> (Lua, Rc<Engine>) {
     let mut options = crate::engine::options();
     options.profile.device.viewport = Some((width, height));
     options.profile.device.kind = device;
