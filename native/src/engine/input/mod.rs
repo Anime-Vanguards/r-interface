@@ -335,6 +335,8 @@ pub struct Input {
     touched: RefCell<Vec<InstanceId>>,
     /// GuiService.SelectedObject and a selected button held by Return
     selected: Cell<Option<InstanceId>>,
+    /// Whether the selected object was Selectable when it was selected ([`selection_valid`])
+    selected_selectable: Cell<bool>,
     /// Whether anything was selected this session yet, and whether the mouse sent input yet (a keyboard-and-mouse client's
     /// first selection by a script: `first_selection`)
     selected_once: Cell<bool>,
@@ -705,6 +707,7 @@ impl Input {
             last_input_type: Cell::new(None),
             touched: RefCell::default(),
             selected: Cell::new(None),
+            selected_selectable: Cell::new(false),
             selected_once: Cell::new(false),
             mouse_input: Cell::new(false),
             quiet_selection: Cell::new(None),
@@ -3727,6 +3730,7 @@ fn select(cx: &Cx, gui_service: InstanceId, target: Option<InstanceId>, directio
     let starts = may_start && target.is_some() && old.is_none() && i.navigation_enabled.get();
     cx.set_silent(gui_service, i.n.SelectedObject, target.map_or(Value::Nil, Value::Instance));
     i.selected.set(target);
+    i.selected_selectable.set(target.is_some_and(|t| matches!(styled::get(&cx.engine.state.borrow(), t, i.n.Selectable), Some(Value::Bool(true)))));
     i.selection_hover.set(true);
     // (a watch still armed this frame follows the selection: the new object's first change, its own Hover too, spends it)
     if i.watch.get().is_some() {
@@ -3790,12 +3794,16 @@ fn select(cx: &Cx, gui_service: InstanceId, target: Option<InstanceId>, directio
 /// (measured, U04 removal / removal2 / validity / select_invalid, two 0.747 sessions each): it is in the DataModel under an
 /// enabled LayerCollector, it and every GuiObject above it are Visible and Interactable, and it is Selectable. A centre covered by
 /// a button or outside a clipping Frame does not matter; the screen is judged when the check settles ([`settle_selection`]).
+/// An object that was Selectable when it was selected stays so when Selectable is turned off: documented (GuiObject.Selectable),
+/// "setting this to false when a GUI is selected will not deselect it nor change the value of the GuiService.SelectedObject
+/// property"; one selected while not Selectable (a TextLabel) is still refused.
 fn selection_valid(input: &Input, state: &State, id: InstanceId) -> bool {
     let Some(instance) = state.dom.get(id) else { return false };
     if instance.has(flags::DESTROYED) || !input.class_is(instance.class, input.c.GuiObject) {
         return false;
     }
-    if !matches!(styled::get(state, id, input.n.Selectable), Some(Value::Bool(true))) {
+    let kept = input.selected.get() == Some(id) && input.selected_selectable.get();
+    if !kept && !matches!(styled::get(state, id, input.n.Selectable), Some(Value::Bool(true))) {
         return false;
     }
     let mut current = Some(id);

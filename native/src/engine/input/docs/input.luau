@@ -437,6 +437,15 @@ Case("GuiObject.NextSelectionRight", "Moving the gamepad selector to the right s
 	Is(GuiService.SelectedObject ~= Right, "an object that is not Selectable")
 end)
 
+Case("GuiObject.Selectable", "setting this to false when a GUI is selected will not deselect it nor change the value of the GuiService.SelectedObject property", function(Gui)
+	local Mid = Grid(Gui)
+	Select(Mid)
+	Eq(GuiService.SelectedObject, Mid, "selected")
+	Mid.Selectable = false
+	Frames(3)
+	Eq(GuiService.SelectedObject, Mid, "after Selectable false")
+end)
+
 Case("GuiObject.SelectionGained", "The navigation direction that moved selection to this object, or GuiNavigationDirection.None if selection did not change through navigation input", function(Gui)
 	local Mid, Right = Grid(Gui)
 	local Gained, Lost, RightGained = Log(Mid.SelectionGained, {}), Log(Mid.SelectionLost, {}), Log(Right.SelectionGained, {})

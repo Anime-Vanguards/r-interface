@@ -2375,7 +2375,9 @@ local function Dropped(Change, Undo)
 	return Selected and Selected.Name or "nil"
 end
 Check("made invisible", Dropped(function() A.Visible = false end, function() A.Visible = true end), "nil")
-Check("made unselectable", Dropped(function() A.Selectable = false end, function() A.Selectable = true end), "nil")
+-- (documented, GuiObject.Selectable: "setting this to false when a GUI is selected will not deselect it nor change the value of the
+-- GuiService.SelectedObject property")
+Check("made unselectable", Dropped(function() A.Selectable = false end, function() A.Selectable = true end), "A")
 Check("moved off screen", Dropped(function() A.Position = UDim2.fromOffset(350, 700) end, function() A.Position = UDim2.fromOffset(350, 50) end), "nil")
 Check("made inactive", Dropped(function() A.Active = false end, function() A.Active = true end), "A")
 local L = Make("TextLabel", "L", 10, 10, 50, 20)
@@ -9205,7 +9207,11 @@ fn selection_case(name: &str, source: &str, mouse: Option<(f64, f64)>, skip: &[&
         }
         None => line,
     };
-    let kept = |line: &String| !skip.iter().any(|s| line.starts_with(s));
+    // (a selected object made unselectable stays selected, as documented (GuiObject.Selectable: "setting this to false when a GUI is
+    // selected will not deselect it nor change the value of the GuiService.SelectedObject property"): those lines are left out;
+    // docs/input.luau checks them)
+    let unselectable = |line: &String| line.split(" | ").next().is_some_and(|head| head.contains("unselectable"));
+    let kept = |line: &String| !skip.iter().any(|s| line.starts_with(s)) && !unselectable(line);
     let got: Vec<String> = env.raw_get::<LuaTable>("Result").expect("Result").sequence_values::<String>().map(|l| marks(l.unwrap())).filter(kept).collect();
     let client: Vec<String> =
         data["cases"][name].as_array().expect("case").iter().map(|l| marks(l.as_str().unwrap().to_string())).filter(kept).collect();
