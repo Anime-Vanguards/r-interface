@@ -212,9 +212,11 @@ Sign.Parent = workspace
         std::fs::write(client.join("Guis.client.luau"), source.replace("GOOD", &good)).unwrap();
         let argv = [dir.to_string_lossy().into_owned(), "--viewport".into(), "160x120".into(), "--offline".into(), "--headless".into()];
         let mut play = Play::open_parallel(&Options::parse(&argv).unwrap()).expect("the place opens");
+        // (only the images this test made: Roblox's own top bar draws Studio's textures too, which a machine without Studio
+        // lacks and reports as it should)
         let images = |play: &Play| -> Vec<(u64, String)> {
             let summary = play.left_out().summary().unwrap();
-            let reasons = summary["reasons"].as_array().unwrap().iter().filter(|reason| reason["kind"] == "guiImage");
+            let reasons = summary["reasons"].as_array().unwrap().iter().filter(|reason| reason["kind"] == "guiImage" && reason["reason"].as_str().unwrap().contains(".PlayerGui.Hud."));
             let mut images: Vec<_> = reasons.map(|reason| (reason["count"].as_u64().unwrap(), reason["reason"].as_str().unwrap().to_string())).collect();
             images.sort();
             images
