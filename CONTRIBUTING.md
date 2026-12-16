@@ -2,6 +2,36 @@
 
 Thanks for contributing. This guide explains how pull requests are merged, how to build and test locally, and what we can accept.
 
+## Sources
+
+These rules hold for every change to this repository: code, data, tests and docs, whoever or whatever writes it.
+Read them before you write code.
+
+A change may rest only on:
+- Roblox's public documentation, API reference and DevForum posts.
+- Open-source code under a license that fits GPL-2.0-or-later, with its notice kept.
+- General literature (textbooks, papers, articles) that is not known to be patented by Roblox.
+- What an unmodified Roblox Studio, run and signed in normally, does through its documented scripting and plugin APIs.
+- Your own design.
+
+A change may never rest on:
+- Engine flags: reading or overriding them (FFlag, FInt and the like), FLog or DFLog channels, log files, or any log other than
+  Studio's Output window.
+- Reading, searching, dumping, disassembling or decompiling a Roblox program or its memory.
+- Hooks, injected code, patched programs, or a simulator or harness that runs Studio or a Roblox client with any of them, and
+  anything captured with one.
+- Code, shaders, tables, fonts, textures or other data copied from a Roblox install or program.
+- Roblox's Next Generation Physics Solver (its papers, patents and notes), a two-stage primal solver (a velocity or position
+  solve, then a second stage that corrects constraint error from constraint Jacobians and Hessians), or the Augmented Vertex
+  Block Descent method.
+- The Roblox sign-in stored by Studio or a browser. Never read it, and add no new use of a Roblox cookie.
+
+Not sure about a source? Treat it as not allowed, and ask in an issue before you use it.
+
+Each commit names its source in one trailer line: `Source: docs <url>`, `Source: studio-public-api <capture file>`,
+`Source: open-source <repo@rev, license>` or `Source: own` (your own design, speed work, refactor or tooling). A pull
+request says the same in its description. A pull request that rests on anything in the second list is closed.
+
 ## How pull requests are merged
 
 This repository is synced automatically from the maintainers' internal repository, so `main` advances only via sync commits.
@@ -57,11 +87,13 @@ Parity PRs must include:
 - The Roblox Studio version and graphics settings compared against.
 - A minimal, self-contained scene or script built from scratch (`Instance.new`, small `.rbxm`, etc.).
 - Before-and-after measurements or images side by side with Studio.
+- Where the behaviour comes from, as a `Source:` line: the documentation's URL, the Studio capture's file, or the repository, revision and license. `Source: own` is for a design of our own.
 
-Never copy code, shaders, lookup tables, or assets out of Roblox binaries or install directories. Fit constants to what Studio shows through its documented scripting and plugin APIs instead.
+Measurements, and the rules they lead to, come only from the sources in [Sources](#sources): never copy code, shaders, lookup tables, or assets out of Roblox binaries or install directories.
 
 ## What we cannot accept
 
+- Anything that rests on a source [Sources](#sources) rules out.
 - Assets, models, places, images, meshes, fonts, or text you do not own or cannot legally share (including Roblox game assets or Roblox's shipped fonts/textures). Fixtures must build their own scenes.
 - Code copied, decompiled, or reverse-engineered from Roblox binaries, or code incompatible with GPL-2.0-or-later.
 - Telemetry or network calls to hosts other than the Roblox endpoints already used.

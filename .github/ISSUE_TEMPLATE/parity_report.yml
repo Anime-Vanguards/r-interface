@@ -50,3 +50,5 @@ body:
           required: true
         - label: I searched existing issues and this isn't a duplicate.
           required: true
+        - label: Studio's result comes from Studio run normally, through its documented scripting and plugin APIs, with no engine flags, injected tools or modified install.
+          required: true

@@ -2,6 +2,36 @@
 
 Instructions for AI coding agents working in this repository; humans may find them useful too. `CLAUDE.md` imports this file.
 
+## Sources
+
+These rules hold for every change to this repository: code, data, tests and docs, whoever or whatever writes it.
+Read them before you write code.
+
+A change may rest only on:
+- Roblox's public documentation, API reference and DevForum posts.
+- Open-source code under a license that fits GPL-2.0-or-later, with its notice kept.
+- General literature (textbooks, papers, articles) that is not known to be patented by Roblox.
+- What an unmodified Roblox Studio, run and signed in normally, does through its documented scripting and plugin APIs.
+- Your own design.
+
+A change may never rest on:
+- Engine flags: reading or overriding them (FFlag, FInt and the like), FLog or DFLog channels, log files, or any log other than
+  Studio's Output window.
+- Reading, searching, dumping, disassembling or decompiling a Roblox program or its memory.
+- Hooks, injected code, patched programs, or a simulator or harness that runs Studio or a Roblox client with any of them, and
+  anything captured with one.
+- Code, shaders, tables, fonts, textures or other data copied from a Roblox install or program.
+- Roblox's Next Generation Physics Solver (its papers, patents and notes), a two-stage primal solver (a velocity or position
+  solve, then a second stage that corrects constraint error from constraint Jacobians and Hessians), or the Augmented Vertex
+  Block Descent method.
+- The Roblox sign-in stored by Studio or a browser. Never read it, and add no new use of a Roblox cookie.
+
+Not sure about a source? Treat it as not allowed, and ask in an issue before you use it.
+
+Each commit names its source in one trailer line: `Source: docs <url>`, `Source: studio-public-api <capture file>`,
+`Source: open-source <repo@rev, license>` or `Source: own` (your own design, speed work, refactor or tooling). A pull
+request says the same in its description. A pull request that rests on anything in the second list is closed.
+
 ## What this is
 
 r-interface renders Roblox UI offline: it runs a story (UI Labs / Vide), a Luau module, a saved `.rbxm` tree or a
@@ -50,7 +80,7 @@ engine binary frozen while `native/` is being edited; `--no-service` skips the r
 - **One change per PR.** Keep diffs focused. Don't reformat files you aren't otherwise changing.
 - **Tests come with every behavior change.** A new test should fail without the fix. Run the full test command before you finish, and report what you ran and what it printed.
 - **Match the surrounding style.** Tabs in JavaScript and Luau, rustfmt's four spaces in Rust, the existing naming and module layout. Don't add dependencies without saying why in the PR. `native/Cargo.toml`'s requirements are Cargo's compatible ones (`x.y.z`), so a program that embeds r-interface can take newer releases of the crates it shares with it; only mlua and mlua-sys are exact (`=x.y.z`: they bind the engine's vendored VM). `native/Cargo.lock` carries the tested versions (builds are `--locked`; don't `cargo update` it in passing), and a weekly CI job tests the newest compatible ones.
-- **Parity claims need measurements.** When a change is meant to match Roblox Studio, say what was measured (Studio version, the scene, the numbers before and after). Never copy code, shaders, tables or other data out of Roblox's binaries or installed files.
+- **Parity claims need measurements from an allowed source.** Only the sources in "Sources" above. When a change is meant to match Roblox Studio, say what was measured (Studio version, the scene, the numbers before and after), and end the commit with a `Source:` line.
 - **Only content you're allowed to share.** No models, places, images, meshes, fonts or text from Roblox games or from Roblox itself. Tests and fixtures build their own scenes.
 - **No secrets or personal data.** Never write cookies (`.ROBLOSECURITY`), tokens, keys, local user paths, machine names or emails into code, tests, logs, commits or PR text.
 - **Network access stays as it is.** Don't add calls to services other than the Roblox endpoints the code already uses.
