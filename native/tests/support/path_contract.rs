@@ -362,20 +362,20 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         0x73d661f9db8ad9ac,
     ),
     // (`--identity <2|4|5>` a number, `--physics on|off` and `--http-enabled true|false` switches,
-    // `--physics-solver legacy|nextgen` and `--unemulated report|error` names)
+    // `--unemulated report|error` a name)
     (
         Crate::Engine,
         "src/launch.rs",
         "pub fn accept(",
-        0x37de1b20cea235cb,
+        0x18387e94c65f31b1,
     ),
     // (options alone: `--max-output-bytes` among them, a byte count; `--record-side client:<userId>` a user id;
-    // `--receive-buffer` a switch)
+    // `--receive-buffer` and `--host-clock` switches)
     (
         Crate::Engine,
         "src/record/run.rs",
         "pub fn parse(",
-        0x4dff527a60e581ec,
+        0x65e1dba73f79e7f1,
     ),
     (
         Crate::Engine,
@@ -676,6 +676,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--headless",
     "--help",
     "--host",
+    "--host-clock",
     "--http-enabled",
     "--identity",
     "--idle",
@@ -709,7 +710,6 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--offline",
     "--pad",
     "--physics",
-    "--physics-solver",
     "--place-id",
     "--place-name",
     "--placeholders",
