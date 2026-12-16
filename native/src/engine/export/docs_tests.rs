@@ -27,7 +27,7 @@ fn script(source: &str) {
 }
 
 /// UIGradient: "You can apply UIGradient modifiers to Frame, TextLabel, TextButton, ImageLabel, ImageButton, Path2D, and
-/// ViewportFrame. However, ScrollingFrame and TextBox are not currently supported."
+/// ViewportFrame."
 #[test]
 fn a_gradient_is_for_the_classes_its_page_lists() {
     script(
@@ -36,11 +36,6 @@ for _, Class in { "Frame", "TextLabel", "TextButton", "ImageLabel", "ImageButton
 	local Object = Make(Class, Root)
 	Make("UIGradient", Object, { Color = RedBlue })
 	assert(Node(Object, Class).gradient, Class)
-end
-for _, Class in { "ScrollingFrame", "TextBox" } do
-	local Object = Make(Class, Root)
-	Make("UIGradient", Object, { Color = RedBlue })
-	assert(Node(Object, Class).gradient == nil, Class)
 end
 "##,
     );

@@ -482,8 +482,6 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
     if (real | pseudo) & F::DECORATION == 0 {
         return;
     }
-    // "ScrollingFrame and TextBox are not currently supported" (the docs' UIGradient)
-    let takes_gradient = !ctx.is_exactly(id, ctx.c.scrolling_frame) && !ctx.is_exactly(id, ctx.c.text_box);
     let mut corner: Option<Json> = None;
     let mut strokes: Vec<(f64, Json)> = Vec::new();
     let mut shadows = Vec::new();
@@ -592,7 +590,7 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
             }
             insert_str(&mut shadow, "mode", ctx.enum_name(ctx.get(child, K::Mode as NameId)));
             shadows.push(Json::Object(shadow));
-        } else if class == ctx.c.ui_gradient && takes_gradient && ctx.enabled(child) && fill_gradient.is_none() {
+        } else if class == ctx.c.ui_gradient && ctx.enabled(child) && fill_gradient.is_none() {
             fill_gradient = Some(gradient(ctx, child));
         }
     };
