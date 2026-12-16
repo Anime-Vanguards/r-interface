@@ -21,6 +21,8 @@ pub mod input;
 pub mod inspect;
 pub mod order;
 pub mod roster;
+#[cfg(feature = "native")]
+pub mod script_assets;
 pub mod session;
 pub mod sky;
 pub mod story;

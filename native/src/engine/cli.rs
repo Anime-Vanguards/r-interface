@@ -1070,10 +1070,8 @@ impl Host {
         }
         // (a play run's client loads what a client loads, as the server above)
         if args.play && !args.offline {
-            super::animation::enable(&engine, super::animation::Loading { directories: Vec::new(), download: true });
-            if args.live_fetches {
-                super::fetches::prepare(&engine);
-            }
+            #[cfg(feature = "native")]
+            super::script_assets::load(&engine, args.live_fetches);
         }
         let lua = Lua::new();
         interpret(&lua, &engine);
@@ -1596,10 +1594,9 @@ fn loopback_server_with_prefetch(
             super::lua::modules::use_prefetch(engine, prefetch.clone());
         }
         if downloads {
-            super::animation::enable(engine, super::animation::Loading { directories: Vec::new(), download: true });
-            if live_fetches {
-                super::fetches::prepare(engine);
-            }
+            #[cfg(feature = "native")]
+            super::script_assets::load(engine, live_fetches);
+            let _ = (engine, live_fetches);
         }
     };
     let answers = args.play && args.server_harness.is_none();

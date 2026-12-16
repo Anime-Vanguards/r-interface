@@ -23,6 +23,11 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
   controls), PlayerScriptsLoader, RbxCharacterSounds and a character's Animate, each where the place has none of its own.
   The engine reads them from your Roblox Studio install (`R_INTERFACE_ROBLOX_CONTENT` names its `content` folder) and says once
   when it finds none. A client profile with `"playerScripts": false` leaves them out.
+- **Assets that scripts load** (the animations the default Animate plays, a game's own, sounds, the images and meshes
+  scripts read) are downloaded without signing in, so the public ones need no setup; one that is not public is said in
+  the output. `--offline` downloads none, and an animation then plays with no length. `R_ENGINE_ASSET_WORKER` names a
+  program that downloads them instead
+  ([its protocol](https://github.com/Anime-Vanguards/r-engine/blob/main/docs/engine.md#external-asset-worker-protocol-r_engine_asset_worker)).
 - **Physics** is on (`--physics off` turns it off). The client moves its own character, as a Roblox client does: the
   PlayerModule's controls walk it through `Player:Move` (WASD, a stick, the touch thumbstick) and the camera follows.
 - **Unemulated members:** what a script uses and the engine does not emulate answers a stand-in value and is reported once;

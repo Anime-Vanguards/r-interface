@@ -858,6 +858,19 @@ impl Downloader {
         }
     }
 
+    /// A downloader of `repo`'s asset cache that has only what anyone can: it reads no account and no API key, and asks no
+    /// Studio.
+    pub fn public(repo: &Path) -> Self {
+        Self {
+            #[cfg(test)]
+            transport: tests::stand_in(repo),
+            load_account: Box::new(|| Account::Public),
+            load_api_key: Box::new(|| None),
+            studio: Studio::Off,
+            ..Self::new(repo)
+        }
+    }
+
     /// Reads refused images from Studio (when a bridge is configured), or never
     pub fn set_studio(&mut self, enabled: bool) {
         if !enabled {
@@ -1806,6 +1819,14 @@ pub(crate) mod tests {
     fn path(url: &str) -> &str {
         let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
         rest.find('/').map_or("/", |at| &rest[at..])
+    }
+
+    /// What [`Downloader::public`] of a repo asks in a test, instead of the network; a repo with none gets no answer
+    pub(crate) static STAND_INS: Mutex<Vec<(PathBuf, Arc<Fake>)>> = Mutex::new(Vec::new());
+
+    pub(super) fn stand_in(repo: &Path) -> Arc<dyn Transport> {
+        let named = STAND_INS.lock().unwrap().iter().find(|(held, _)| held == repo).map(|(_, fake)| fake.clone());
+        named.unwrap_or_else(|| Fake::new(|_| Err("no network in this test".into())))
     }
 
     /// A clock that moves only when waited on, and remembers each wait

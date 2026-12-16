@@ -3711,7 +3711,7 @@ pub struct Drawn<'a> {
 }
 
 /// [`Play::eval`] on one side's engine; `id` is its own if its code yields.
-fn eval_on(lua: &mlua::Lua, engine: &Rc<Engine>, source: &str, id: u64) -> Result<Value> {
+pub(crate) fn eval_on(lua: &mlua::Lua, engine: &Rc<Engine>, source: &str, id: u64) -> Result<Value> {
     use mlua::prelude::*;
     let environment = engine.lua.borrow().shared.clone().context("the engine's script environment")?;
     let function = lua.load(source).set_name("=r-interface.play.eval").set_environment(environment).into_function().map_err(|error| anyhow!("{error}"))?;
