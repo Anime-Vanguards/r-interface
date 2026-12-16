@@ -4,8 +4,8 @@
 //! arguments of an `r-interface render` child. A render here is what `node cli/r-interface.mjs render --no-service` does: the child writes
 //! the output directory, then summary.json is made from it (summary.rs).
 //!
-//! The global options of cli/paths.mjs are read too: `--state-dir <dir>` and `--text-subpixel on|off` reach the
-//! children through their environment, `--isolated` and `--no-service` change nothing (no render service is used).
+//! The global options of cli/paths.mjs are read too: `--state-dir <dir>` reaches the children through their environment,
+//! `--isolated` and `--no-service` change nothing (no render service is used), and the removed `--text-subpixel` is refused.
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -176,8 +176,8 @@ impl Args {
     }
 }
 
-/// The global options of cli/paths.mjs, taken out of `argv`: `--state-dir <dir>` (`=` too), `--text-subpixel on|off`,
-/// `--isolated`, `--no-service`; what they set reaches the children as environment variables
+/// The global options of cli/paths.mjs, taken out of `argv`: `--state-dir <dir>` (`=` too), `--isolated`, `--no-service`;
+/// what they set reaches the children as environment variables. The removed `--text-subpixel` is refused.
 fn global_options(argv: &[String]) -> Result<(Vec<String>, Vec<(&'static str, Option<String>)>), Failure> {
     let mut rest = Vec::new();
     let mut env: Vec<(&'static str, Option<String>)> = Vec::new();
