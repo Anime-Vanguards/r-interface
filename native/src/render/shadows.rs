@@ -15,7 +15,7 @@ use super::edges::{corner_edge, rounded_box_distance};
 /// of it, a third of a level of an 8-bit alpha
 const CUT: f64 = 3.0;
 /// The normal distribution's share below -CUT, and what the cut keeps of it
-const TAIL: f64 = 0.001_349_898_031_630_094_5;
+const TAIL: f64 = 0.001_349_898_031_630_094_6;
 const KEPT: f64 = 1.0 - 2.0 * TAIL;
 
 /// How far past its box's sides a shadow of `blur` (BlurRadius in device pixels) can paint, in device pixels: its layer
@@ -31,7 +31,7 @@ pub fn shadow_reach(blur: f64) -> f64 {
 /// this leaves: 1 less the share of its hole.
 pub fn shadow_share(p: [f64; 2], half: [f64; 2], radii: [f64; 4], blur: f64) -> f64 {
     let radii = radii.map(|r| r.max(0.0).min(half[0].min(half[1])));
-    if !(blur > 0.0) {
+    if blur.is_nan() || blur <= 0.0 {
         // The bare shape, as its frame's own edge paints it
         return corner_edge(rounded_box_distance(p, half, radii), quadrant_radius(p[0], p[1], radii));
     }
@@ -67,7 +67,7 @@ pub fn glow_share(distance: f64, blur: f64) -> f64 {
     if distance.is_nan() {
         return 0.0;
     }
-    if !(blur > 0.0) {
+    if blur.is_nan() || blur <= 0.0 {
         return corner_edge(distance, 0.0);
     }
     Filter::new(blur).inside(-distance)
@@ -197,8 +197,8 @@ impl Filter {
 
 /// Gauss-Legendre's 8 points and weights over -1 to 1, the half above 0
 const GAUSS: [(f64, f64); 4] = [
-    (0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
-    (0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
+    (0.183_434_642_495_649_8, 0.362_683_783_378_362),
+    (0.525_532_409_916_329, 0.313_706_645_877_887_3),
     (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
     (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
 ];
