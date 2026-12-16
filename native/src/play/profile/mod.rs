@@ -1179,11 +1179,19 @@ mod tests {
         for page in held.chunks_mut(4096) {
             page[0] = 1;
         }
+        // (Windows thread times tick in ~15.6 ms steps and a loaded machine can leave the thread under one tick in a fixed
+        // spin: it spins at least 60 ms and until the thread's time has risen, 5 s at most)
+        let thread_ms = |counters: &crate::memtrace::ProcessCounters| counters.thread_user_ms + counters.thread_kernel_ms;
         let spun = Instant::now();
-        while spun.elapsed() < std::time::Duration::from_millis(60) {
-            std::hint::black_box(&held);
+        let mut after = crate::memtrace::process_counters().unwrap();
+        while spun.elapsed() < std::time::Duration::from_millis(60)
+            || (thread_ms(&after) <= thread_ms(&before) && spun.elapsed() < std::time::Duration::from_secs(5))
+        {
+            for _ in 0..10_000 {
+                std::hint::black_box(&held);
+            }
+            after = crate::memtrace::process_counters().unwrap();
         }
-        let after = crate::memtrace::process_counters().unwrap();
         assert!(after.faults.wrapping_sub(before.faults) >= 8192, "{before:?} {after:?}");
         assert!(after.thread_user_ms + after.thread_kernel_ms > before.thread_user_ms + before.thread_kernel_ms, "{before:?} {after:?}");
         drop(held);
