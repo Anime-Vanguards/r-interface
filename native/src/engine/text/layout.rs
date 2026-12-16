@@ -1710,7 +1710,9 @@ impl TextEngine {
                 height = lines[index].default_size;
             }
             if index > 0 {
-                top += lines[index - 1].height * line_factor;
+                // (in float32, as a client spaces lines: LineHeight 0.8 is stored as 0.800000012, and three 20 px lines are 52
+                // high, not 52.0000005 rounded up to 53; Studio 0.751, ui-text/wrap-align Lines1-3)
+                top = f32r(top + f32r(lines[index - 1].height * line_factor));
             }
             lines[index].top = top;
             lines[index].height = height;

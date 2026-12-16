@@ -72,6 +72,42 @@ fn run_in(source: &str, pixel_scale: f64, until: f64, fonts: Option<&crate::engi
     lines
 }
 
+/// LineHeight spaces a label's lines in float32, as a client does: LineHeight 0.8 is kept as 0.800000012, so three
+/// 20 px SourceSans lines are 52 high, not 52.0000005 rounded up to 53 (Studio 0.751, recording
+/// ui-text/wrap-align/2026-12-16-115245-8efa20: Lines1-3 TextBounds 132, 52; only the height is this test's). It needs
+/// Studio's fonts.
+#[test]
+fn line_height_spaces_lines_in_float32() {
+    if crate::engine::text::fonts::discover_content_root().is_none() {
+        eprintln!("no Studio fonts: left out");
+        return;
+    }
+    for pixel_scale in [1.0, 1.25, 1.5, 2.0] {
+        let lines = run(
+            r#"
+            return function(Target)
+                for Index, Alignment in { Enum.TextYAlignment.Top, Enum.TextYAlignment.Center, Enum.TextYAlignment.Bottom } do
+                    local L = Instance.new("TextLabel")
+                    L.Font = Enum.Font.SourceSans
+                    L.TextSize = 20
+                    L.LineHeight = 0.8
+                    L.TextYAlignment = Alignment
+                    L.Text = "First line\nSecond, longer line\n3"
+                    L.Size = UDim2.fromOffset(300, 100)
+                    L.Parent = Target
+                    print("bounds", Index, L.TextBounds.Y)
+                end
+            end
+        "#,
+            pixel_scale,
+            0.2,
+        );
+        for index in 1..=3 {
+            assert!(lines.contains(&format!("print: bounds {index} 52")), "at {pixel_scale}: {lines:#?}");
+        }
+    }
+}
+
 /// A wrapped AutomaticSize Y label in an AutomaticSize Y frame keeps every line it was measured with. The frame's
 /// height comes back from the label's bounds through float32 local units and the UIScale; the final pass lays the
 /// label out again in that height, a few float32 roundings below the line it was measured to hold (87 px of text
