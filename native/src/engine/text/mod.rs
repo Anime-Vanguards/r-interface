@@ -19,6 +19,8 @@ pub use r_engine::gui::num;
 pub mod opentype;
 pub mod reveal;
 pub mod richtext;
+#[cfg(test)]
+mod richtext_docs_tests;
 pub mod utf8;
 
 use std::sync::Arc;

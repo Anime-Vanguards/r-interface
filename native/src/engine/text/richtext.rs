@@ -458,8 +458,8 @@ pub fn parse(fonts: &mut FontRegistry, source: &[u8]) -> (Vec<Run>, bool) {
                         }
                         next.stroke = Some(Stroke {
                             color: Some(color(b"color")?.unwrap_or([0.0, 0.0, 0.0])),
-                            thickness: number(b"thickness", number_value)?.unwrap_or(1.0),
-                            transparency: number(b"transparency", number_value)?.unwrap_or(0.0),
+                            thickness: number(b"thickness", number_value)?.or(number(b"th", number_value)?).unwrap_or(1.0),
+                            transparency: number(b"transparency", number_value)?.or(number(b"tr", number_value)?).unwrap_or(0.0),
                             joins: text_of(joins),
                         });
                     }
