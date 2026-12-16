@@ -24,6 +24,6 @@ Reference guides for running `r-interface`, understanding its Studio parity rule
 
 ## How the Studio rules were measured
 
-Every layout, text, input, and rendering rule in `r-interface` is measured black-box rather than copied: a minimal fixture in `fixtures/` (or probe in `tools/studio/`) builds a scene from scratch, Roblox Studio renders it at 1.5x device scale, `r-interface compare` captures Studio's viewport losslessly and diffs against `r-interface`, and scripts in `tools/analysis/` fit the exact arithmetic. Fixture names cited throughout these guides are the scenes verifying each rule.
+The layout, text, input, and rendering rules in `r-interface` are fitted to what Studio shows, not copied from Roblox: a minimal fixture in `fixtures/` (or probe in `tools/studio/`) builds a scene from scratch, Roblox Studio renders it at 1.5x device scale, `r-interface compare` captures Studio's viewport losslessly and diffs against `r-interface`, and scripts in `tools/analysis/` fit the exact arithmetic. Fixture names cited throughout these guides are the scenes verifying each rule.
 
 Code comments occasionally reference private measurement logs (`notes/*.md`, rounds 1–11) and internal fixtures. Those logs are not published; the guides here document the rules they established.

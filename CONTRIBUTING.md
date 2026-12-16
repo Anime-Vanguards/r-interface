@@ -58,7 +58,7 @@ Parity PRs must include:
 - A minimal, self-contained scene or script built from scratch (`Instance.new`, small `.rbxm`, etc.).
 - Before-and-after measurements or images side by side with Studio.
 
-Never copy code, shaders, lookup tables, or assets out of Roblox binaries or install directories. Fit constants from black-box measurements instead.
+Never copy code, shaders, lookup tables, or assets out of Roblox binaries or install directories. Fit constants to what Studio shows through its documented scripting and plugin APIs instead.
 
 ## What we cannot accept
 
