@@ -373,7 +373,7 @@
 			"status": "ok"
 		},
 		"fast/edit/layout-autosize-aspect4": {
-			"digest": "a1b68e7fe4903c80eb466e62ad4bbeed01dfe70aa43a457a737231753b21a06e",
+			"digest": "4ffb2b93af109cdf7877871d72f1c1e6226b6b571d97c52598f2221770bde3af",
 			"status": "ok"
 		},
 		"fast/edit/layout-autosize-aspect5": {
@@ -389,11 +389,11 @@
 			"status": "ok"
 		},
 		"fast/edit/layout-autosize-aspect8": {
-			"digest": "37fe9d4556c320854b60073c17e6bb7eba63129e5d156db61c7995a4c79a131b",
+			"digest": "c68566885bb0e235cecfdbeb7c290cbf6ea67692fd6783ee1c8e61f3d998e87b",
 			"status": "ok"
 		},
 		"fast/edit/layout-autosize-aspect9": {
-			"digest": "9217beacc62d48a4e356bc70453f5c4d9ce52367335114bf27e2dc3e18d7b421",
+			"digest": "6d9eb1c027f86bcb1850360993c1da646d6f50aedeacdfa2a43eb23f9ce6022c",
 			"status": "ok"
 		},
 		"fast/edit/layout-autosize-constraint": {
@@ -413,7 +413,7 @@
 			"status": "ok"
 		},
 		"fast/edit/layout-autosize-prompt": {
-			"digest": "126a7cac71c02c0aee30705ea219a0e523540dd6d8180b765f49f391eaeaebf3",
+			"digest": "19c0d5afc0a23d3802f442f42394d026c4a39d983d8ef2fffb765df5bfd322ec",
 			"status": "ok"
 		},
 		"fast/edit/layout-autotext-linefit": {
@@ -469,7 +469,7 @@
 			"status": "ok"
 		},
 		"fast/edit/layout-flex": {
-			"digest": "b8ac39e3b0aca3fffcfc47a3f59cd9f80956973e7bfabf2e9a03cc92df6166c5",
+			"digest": "57fa056f2127a5fca539e59d9e8e9828b7a8d39f114b69edfb134b53846f8921",
 			"status": "ok"
 		},
 		"fast/edit/layout-list": {
@@ -1121,7 +1121,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-linepitch": {
-			"digest": "6a63bf95b50003ba7325c434b6843236aac4697b5c4e89dfeda3892bf76bdbef",
+			"digest": "cfed84d27e8f2b2ed2f0f23117d9abf695bc8a66ee987c6aae4cb1865ef12b2c",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-mode": {
@@ -1129,7 +1129,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-overlap": {
-			"digest": "d0a52017fcd7e3550bf49481db2582ce23eb3e7022f9e02cf996b578636fd15c",
+			"digest": "32866cfd5e7ebb625759c5662108157855baaf1ca32a23c69a77cc7258aed4a5",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-place": {
@@ -4273,7 +4273,7 @@
 			"status": "live"
 		}
 	},
-	"recorded": "2026-12-16T19:17:35.101Z",
+	"recorded": "2026-12-16T19:51:56.847Z",
 	"fonts": {
 		"frozen": "2026-10-09T23:43:34.099Z",
 		"studio": "version-2366ba214ec740ca",
