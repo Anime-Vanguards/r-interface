@@ -105,6 +105,8 @@ names!(
     DragSpace, DragRelativity, BoundingBehavior, ReferenceUIInstance,
     SetDragStyleFunction, AddConstraintFunction,
     SelectionModeDragSpeed, SelectionModeRotateSpeed,
+    AddSelectionParent, AddSelectionTuple, RemoveSelectionGroup,
+    CurrentPage, FillDirection,
 );
 
 macro_rules! classes {
@@ -387,6 +389,10 @@ pub struct Input {
     /// The Draggable objects' drags, topmost first, and the UIDragDetector's (both when a press reaches both: measured, T2)
     drag: RefCell<Vec<drag::Active>>,
     detecting: RefCell<Option<drag::Active>>,
+    /// The selected button a held ButtonR3 or Alt+Return activates when it is let go (SecondaryActivated), and the key
+    secondary_pressed: Cell<Option<(EnumItemId, InstanceId)>>,
+    /// GuiService's selection groups by name, in the order they were added (AddSelectionParent, AddSelectionTuple)
+    selection_groups: RefCell<Vec<(Str, navigation::SelectionGroup)>>,
     /// The functions scripts gave UIDragDetectors
     drag_functions: RefCell<FxHashMap<InstanceId, drag::Functions>>,
     /// Instances the input holds strongly (the Luau tables keep them alive): pinned in the dom
@@ -728,6 +734,8 @@ impl Input {
             text: textbox::TextState::default(),
             drag: RefCell::default(),
             detecting: RefCell::new(None),
+            secondary_pressed: Cell::new(None),
+            selection_groups: RefCell::default(),
             drag_functions: RefCell::default(),
             pinned: RefCell::default(),
             held_scratch: RefCell::default(),
@@ -990,7 +998,18 @@ impl Cx<'_> {
 
     /// Whether a finger that comes down on `id` stops there: it is Active, or has a UIDragDetector (measured, T2)
     fn sinks_touch(&self, id: InstanceId) -> bool {
-        self.is_true(id, self.i.n.Active) || drag::has_detector(self, id)
+        self.is_true(id, self.i.n.Active) || self.input_sink(id, true) || drag::has_detector(self, id)
+    }
+
+    /// Whether `id`'s InputSink keeps an input from what is behind it, as documented (GuiObject.InputSink): All every input,
+    /// Activate a mouse button's or finger's press and release (`activates`). A GuiButton and a TextBox hold Activate from the
+    /// start and take those inputs themselves, so there it adds nothing.
+    fn input_sink(&self, id: InstanceId, activates: bool) -> bool {
+        match self.enum_name(id, self.i.n.InputSink).as_str() {
+            "All" => true,
+            "Activate" => activates && !self.is(id, self.i.c.GuiButton) && !self.is(id, self.i.c.TextBox),
+            _ => false,
+        }
     }
 
     fn touch_device(&self) -> bool {
@@ -1147,10 +1166,11 @@ fn set_position(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
 }
 
 /// Whether the mouse stops at `id`: it is Active (a ScrollingFrame only with ScrollingEnabled: measured, T1) or has a
-/// UIDragDetector (measured, T2)
-fn sinks_mouse(cx: &Cx, id: InstanceId) -> bool {
+/// UIDragDetector (measured, T2), or its InputSink takes the input (`activates`: a button's press or release)
+fn sinks_mouse(cx: &Cx, id: InstanceId, activates: bool) -> bool {
     (cx.is_true(id, cx.i.n.Active) && !(cx.class_name_is(id, cx.i.c.ScrollingFrame) && cx.is_false(id, cx.i.n.ScrollingEnabled)))
         || drag::has_detector(cx, id)
+        || cx.input_sink(id, activates)
 }
 
 /// What a mouse movement to a point meets
@@ -1180,7 +1200,7 @@ impl Met {
 
     /// Whether the movement stops at `id`: it is Active, or the focused TextBox (measured, T2)
     fn sinks(&self, cx: &Cx, id: InstanceId) -> bool {
-        (sinks_mouse(cx, id) || cx.i.text.focused.get() == Some(id)) && !self.unsinking.contains(&id)
+        (sinks_mouse(cx, id, false) || cx.i.text.focused.get() == Some(id)) && !self.unsinking.contains(&id)
     }
 
     /// Which of them the movement reaches, as if no frame kept it
@@ -1900,7 +1920,7 @@ fn press_reach(
 
 /// Whether `under` stops a press or release of `button` as an Active object (a TextBox stops the left button by its rect, too)
 fn active_to(cx: &Cx, under: &Under, button: f64) -> bool {
-    sinks_mouse(cx, under.id) && (button != 1.0 || under.area != Area::TextBox || under.rect)
+    sinks_mouse(cx, under.id, true) && (button != 1.0 || under.area != Area::TextBox || under.rect)
 }
 
 /// Whether an Active object under a press or release of `button` processes it
@@ -2420,7 +2440,7 @@ fn wheel(cx: &Cx, event: &Json) -> LuaResult<()> {
     let list: Vec<InstanceId> = under.iter().filter(|u| u.shape).map(|u| u.id).collect();
     // (the ScreenGuis below one with an Active object under the cursor get nothing of it, nor scroll: measured, OT3, T1)
     let ranks = walk::Ranks::new(cx);
-    let mut reach = walk::walk_past(cx, &ranks, &list, &[], &|o| sinks_mouse(cx, o), None, false);
+    let mut reach = walk::walk_past(cx, &ranks, &list, &[], &|o| sinks_mouse(cx, o, false), None, false);
     let met: Vec<InstanceId> = under.iter().map(|u| u.id).filter(|&id| reach.handles(ranks.of(cx, id))).collect();
     let shift = modifiers(cx, event).shift;
     let (taker, failed, tried) = scrolling::route(cx, &met, notches, shift, event.get("presentationTaker"));
@@ -2504,7 +2524,7 @@ fn wheel(cx: &Cx, event: &Json) -> LuaResult<()> {
     // nothing to scroll or at the end of its range counts, Active or not; ScrollingEnabled = false does not)
     // (the focused TextBox under the cursor does not take it: measured, U01 and r-engine issue 74's kit, four sessions)
     let focused = textbox::focused_box(cx);
-    let processed = list.iter().any(|&id| sinks_mouse(cx, id) && Some(id) != focused) || cx.scroller_under(&met);
+    let processed = list.iter().any(|&id| sinks_mouse(cx, id, false) && Some(id) != focused) || cx.scroller_under(&met);
     // What the GUI did not take goes to the bindings; what neither took fires the legacy Mouse's WheelForward / Backward before
     // UserInputService's event and turns the InputActions bound to KeyCode.MouseWheel after it (measured, U01; r-engine's
     // services::input_actions::deliver_wheel)
@@ -2540,6 +2560,7 @@ fn key_code_of(engine: &Engine, name: Option<&Json>) -> Option<EnumItemId> {
 pub(crate) struct Modifiers {
     pub shift: bool,
     pub ctrl: bool,
+    pub alt: bool,
 }
 
 fn modifiers(cx: &Cx, event: &Json) -> Modifiers {
@@ -2553,7 +2574,7 @@ fn modifiers(cx: &Cx, event: &Json) -> Modifiers {
         Some(Json::Null) | None => held(left, right),
         Some(value) => value == &Json::Bool(true),
     };
-    Modifiers { shift: flag("shift", "LeftShift", "RightShift"), ctrl: flag("ctrl", "LeftControl", "RightControl") }
+    Modifiers { shift: flag("shift", "LeftShift", "RightShift"), ctrl: flag("ctrl", "LeftControl", "RightControl"), alt: flag("alt", "LeftAlt", "RightAlt") }
 }
 
 /// Measured: a key press reaches the objects under the cursor (InputBegan / InputEnded with the
@@ -2577,7 +2598,9 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
     // InputActions with gameProcessed false, the box keeps its focus)
     let typing = input_type == "Keyboard" && textbox::focused_box(cx).is_some();
     // (KeypadEnter is no activation: the selected button stays, the bindings and InputActions get it, measured U01)
-    let activation_key = code_name == "Return" || code_name == "ButtonA";
+    // (Alt+Return is SecondaryActivated, as ButtonR3 is: documented, GuiButton.SecondaryActivated)
+    let alternate = code_name == "Return" && modifiers(cx, event).alt;
+    let activation_key = (code_name == "Return" && !alternate) || code_name == "ButtonA";
     let selected = cx.i.selected.get();
     // (a selected button's ButtonA activates it over a focused TextBox too; Return goes to the box: measured, U01)
     let can_activate = activation_key && selected.is_some_and(|s| cx.is(s, cx.i.c.GuiButton) && cx.alive(s)) && !typing;
@@ -2616,7 +2639,16 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         if !typing {
             used = navigate_key(cx, &code_name)? || used;
         }
+        match code_name.as_str() {
+            "ButtonL1" => turn_page_with_bumper(cx, -1),
+            "ButtonR1" => turn_page_with_bumper(cx, 1),
+            _ => {}
+        }
         let activation = can_activate;
+        if (alternate || code_name == "ButtonR3") && !typing && navigating(cx) {
+            cx.i.secondary_pressed.set(selected.filter(|&s| cx.is(s, cx.i.c.GuiButton)).map(|s| (code, s)));
+            used = used || alternate;
+        }
         let mut receivers = Vec::new();
         // Measured: Return on a selected button fires MouseButton1Down at the button's centre and
         // the button gets the key's InputBegan; the key is processed
@@ -2673,11 +2705,16 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         } else {
             cx.set_input(object, "End", position, Some(vector3(0.0, 0.0, 0.0)));
         }
-        let pressed = if activation_key { cx.i.key_pressed.get() } else { None };
+        // (a Return pressed without Alt lets its button go, whatever Alt does since)
+        let pressed = if activation_key || code_name == "Return" { cx.i.key_pressed.get() } else { None };
+        let secondary = cx.i.secondary_pressed.get().filter(|&(key, _)| key == code).map(|(_, button)| button);
+        if secondary.is_some() {
+            cx.i.secondary_pressed.set(None);
+        }
         // The GUI's releases (measured, U01): a focused TextBox's keyboard keys (one pressed before the focus too), the
         // selected button's activation, the navigation keys with a selection; a key released after the focus ended goes on
         // (with a button selected Return's release is the button's, also when the press went to a TextBox: U01)
-        let taken = typing || pressed.is_some() || can_activate || navigation_release_processed(cx, &code_name);
+        let taken = typing || pressed.is_some() || can_activate || navigation_release_processed(cx, &code_name) || (secondary.is_some() && input_type == "Keyboard");
         if let Some(button) = pressed {
             // Measured order: MouseButton1Up (centre), InputEnded, MouseButton1Click, Activated
             cx.i.key_pressed.set(None);
@@ -2697,6 +2734,9 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
                 let count = activation_count(cx, button);
                 cx.fire(button, n.Activated, vec![Value::Instance(object), Value::Number(count)]);
             }
+        }
+        if let Some(button) = secondary.filter(|&b| cx.alive(b) && cx.i.selected.get() == Some(b)) {
+            cx.fire(button, n.SecondaryActivated, vec![Value::Instance(object)]);
         }
         cx.flush_states();
         let processed = taken || context_actions::deliver(cx, object)? || bound_click(cx, object, false, input_type != "Keyboard")?;
@@ -2745,7 +2785,8 @@ fn legacy_key(cx: &Cx, code: EnumItemId) -> Value {
 fn navigate_key(cx: &Cx, code_name: &str) -> LuaResult<bool> {
     let Some(gui_service) = cx.service("GuiService") else { return Ok(false) };
     let selected = cx.i.selected.get().filter(|&s| cx.alive(s));
-    if code_name == "ButtonSelect" {
+    // (BackSlash as ButtonSelect: documented, GuiService.AutoSelectGuiEnabled)
+    if code_name == "ButtonSelect" || code_name == "BackSlash" {
         if !cx.i.auto_select_enabled.get() {
             return Ok(false);
         }
@@ -2767,10 +2808,49 @@ fn navigate_key(cx: &Cx, code_name: &str) -> LuaResult<bool> {
     if !cx.i.navigation_enabled.get() {
         return Ok(false);
     }
+    if let Some(page) = turn_selected_page(cx, from, dir) {
+        if cx.is_true(page, cx.i.n.Selectable) {
+            set_selected(cx, gui_service, Some(page), dir.item())?;
+        }
+        return Ok(true);
+    }
     if let Some(target) = cx.navigate(from, dir) {
         set_selected(cx, gui_service, Some(target), dir.item())?;
     }
     Ok(true)
+}
+
+/// A navigation press along the pages of a UIPageLayout with GamepadInputEnabled, from a page that is selected: the page it turns
+/// to, as documented ("gamepad directional navigation moves between pages"). None: `from` is no such page, or none is that way
+fn turn_selected_page(cx: &Cx, from: InstanceId, dir: navigation::Dir) -> Option<InstanceId> {
+    let parent = cx.engine.state.borrow().dom.get(from)?.parent?;
+    let layout = super::layout::page_layout(cx.engine, parent)?;
+    let (vertical, step) = match dir {
+        navigation::Dir::Up => (true, -1),
+        navigation::Dir::Down => (true, 1),
+        navigation::Dir::Left => (false, -1),
+        navigation::Dir::Right => (false, 1),
+    };
+    if vertical != (cx.enum_name(layout, cx.i.n.FillDirection) == "Vertical") || !super::layout::turn_page_by(cx.engine, parent, step, false)? {
+        return None;
+    }
+    cx.get(layout, cx.i.n.CurrentPage).and_then(|page| page.as_instance())
+}
+
+/// A gamepad's L1 (`step` -1) or R1 (1) turns the pages of a UIPageLayout with GamepadInputEnabled, as documented. Which of
+/// several is not: the innermost around the selected object, else the topmost drawn
+fn turn_page_with_bumper(cx: &Cx, step: i64) {
+    let owners: Vec<InstanceId> = {
+        let state = cx.engine.state.borrow();
+        let selected = cx.i.selected.get().filter(|&s| state.dom.get(s).is_some());
+        std::iter::successors(selected, |&id| state.dom.at(id).parent).collect()
+    };
+    let drawn = cx.i.draw_order(cx.engine);
+    for id in owners.into_iter().chain(drawn.iter().rev().map(|entry| entry.id)) {
+        if super::layout::turn_page_by(cx.engine, id, step, false).is_some() {
+            return;
+        }
+    }
 }
 
 /// Whether the client's GUI navigation holds its inputs (Thumbstick1 and the D-pad's releases processed, the bindings below
@@ -3808,6 +3888,7 @@ fn keyboard_and_mouse_play(cx: &Cx) -> bool {
 }
 
 fn lowest_selectable(cx: &Cx, parent: InstanceId) -> Option<InstanceId> {
+    cx.update_layout();
     let gui_children = |id: InstanceId| {
         let state = cx.engine.state.borrow();
         let mut children = cx.i.gui_children(&state, id);
@@ -3820,7 +3901,8 @@ fn lowest_selectable(cx: &Cx, parent: InstanceId) -> Option<InstanceId> {
         if cx.is_false(id, cx.i.n.Visible) {
             continue;
         }
-        if cx.is_true(id, cx.i.n.Selectable) {
+        // (documented: "selectable, visible and on-screen")
+        if cx.is_true(id, cx.i.n.Selectable) && cx.rect_of(id).is_none_or(|rect| !cx.off_screen(&rect)) {
             let order = match cx.get(id, cx.i.n.SelectionOrder) {
                 Some(Value::Number(order)) => order,
                 _ => 0.0,
@@ -4087,6 +4169,35 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             let cx = Cx { lua, engine, i: &i };
             if let Some(target) = lowest_selectable(&cx, parent) {
                 set_selected(&cx, id, Some(target), "None")?;
+            }
+            Ok(none())
+        }));
+    }
+
+    // GuiService:AddSelectionParent / AddSelectionTuple / RemoveSelectionGroup (documented): while one of a group's objects is
+    // selected, navigation finds the group's alone
+    if let Some(gui_service) = c.GuiService {
+        for (name, parent) in [(n.AddSelectionParent, true), (n.AddSelectionTuple, false)] {
+            let i = input.clone();
+            behaviors.add_method(gui_service, name, method(move |_, _, _, args| {
+                let LuaValue::String(label) = args.get(1) else { return Ok(none()) };
+                let label = Str::new(&label.as_bytes());
+                let objects: Vec<InstanceId> = args.0.iter().skip(2).filter_map(super::lua::instance_id).collect();
+                let group = match objects.first() {
+                    Some(&first) if parent => navigation::SelectionGroup::Parent(first),
+                    None if parent => return Ok(none()),
+                    _ => navigation::SelectionGroup::Tuple(objects),
+                };
+                let mut groups = i.selection_groups.borrow_mut();
+                groups.retain(|(other, _)| other.as_bytes() != label.as_bytes());
+                groups.push((label, group));
+                Ok(none())
+            }));
+        }
+        let i = input.clone();
+        behaviors.add_method(gui_service, n.RemoveSelectionGroup, method(move |_, _, _, args| {
+            if let LuaValue::String(label) = args.get(1) {
+                i.selection_groups.borrow_mut().retain(|(other, _)| other.as_bytes() != &*label.as_bytes());
             }
             Ok(none())
         }));

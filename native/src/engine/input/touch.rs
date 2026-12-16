@@ -621,7 +621,7 @@ fn finger_moved(cx: &Cx, id: u32, x: f64, y: f64, frame: u64, last: bool) -> Lua
     let ranks = Ranks::new(cx);
     // (a UIDragDetector's object that is not Active stops a finger that comes down on it, not one that moves or lifts there:
     // measured, T2)
-    let active = |o: InstanceId| cx.is_true(o, n.Active);
+    let active = |o: InstanceId| cx.is_true(o, n.Active) || cx.input_sink(o, false);
     let mut walk = walk::walk_past(cx, &ranks, &met, &ghosts, &active, drag.map(|d| Holder { frame: d.frame, stops: true }), true);
     for o in moved_reach(cx, &ranks, &list) {
         // (measured: a TextBox gets no MouseMoved from a finger)
@@ -985,7 +985,7 @@ pub(crate) fn up(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
     let ranks = Ranks::new(cx);
     // (measured: a ScrollingFrame that still holds a tap keeps it from the objects below it in its ScreenGui, not from
     // lower ScreenGuis, whose objects under the point get InputEnded hovered or not)
-    let active = |o: InstanceId| cx.is_true(o, n.Active);
+    let active = |o: InstanceId| cx.is_true(o, n.Active) || cx.input_sink(o, true);
     let walk = walk::walk_past(cx, &ranks, &met, &ghosts, &active, finger.drag.map(|d| Holder { frame: d.frame, stops: dragging }), true);
     let receivers = walk.receivers();
     match touch_button(cx, &ranks, &list) {

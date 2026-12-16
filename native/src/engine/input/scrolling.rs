@@ -378,7 +378,7 @@ fn resume_motion(input: &Input, id: InstanceId, position: V2, target: V2, veloci
     );
 }
 
-fn refresh_presentation(engine: &Engine, input: &Input, state: &State, id: InstanceId) {
+fn refresh_presentation(engine: &Engine, input: &Input, state: &State, id: InstanceId, toggled: bool) {
     let scroll = &input.scroll;
     let Some(current) = scroll.presented(id) else { return };
     let (max_x, max_y, direction, supported, position, paused_ok) = with_view_in(engine, input, state, |v| {
@@ -392,13 +392,13 @@ fn refresh_presentation(engine: &Engine, input: &Input, state: &State, id: Insta
         || current.position != position
     {
         // A disabled browser-owned scroller hands its last accepted spring back to the runtime,
-        // where Step pauses it. Geometry or script-position changes still cancel.
+        // where Step pauses it. Geometry or script-position changes still cancel, but for the range
+        // the bars take when ScrollingEnabled shows or hides them (`toggled`).
         let paused = current.owned
             && current.eligible
             && !supported
             && paused_ok
-            && current.max_x == max_x
-            && current.max_y == max_y
+            && (toggled || (current.max_x == max_x && current.max_y == max_y))
             && current.direction == direction
             && current.position == position;
         reset_presentation(engine, input, state, id);
@@ -443,7 +443,7 @@ pub(crate) fn property_changed(engine: &Engine, input: &Input, state: &mut State
         reset_presentation(engine, input, state, id);
     } else if name == n.ScrollingEnabled {
         crate::engine::layout::ensure_with_state(engine, state, id);
-        refresh_presentation(engine, input, state, id);
+        refresh_presentation(engine, input, state, id, true);
     }
 }
 
@@ -570,7 +570,7 @@ fn apply_presentation(cx: &Cx, packet: &Json, wheel_only: bool, commit_queued: b
                 continue;
             }
             ensure(engine, id);
-            refresh_presentation(engine, cx.i, &engine.state.borrow(), id);
+            refresh_presentation(engine, cx.i, &engine.state.borrow(), id, false);
             let Some(current) = scroll.presented(id) else { continue };
             if !current.owned {
                 continue;
@@ -593,7 +593,7 @@ fn apply_presentation(cx: &Cx, packet: &Json, wheel_only: bool, commit_queued: b
         let Some(id) = proxy else { continue };
         presentation_state(engine, cx.i, &engine.state.borrow(), id);
         ensure(engine, id);
-        refresh_presentation(engine, cx.i, &engine.state.borrow(), id);
+        refresh_presentation(engine, cx.i, &engine.state.borrow(), id, false);
         let (epoch, position, velocity, target) =
             match (sequence(sample.get("epoch")), pair(sample.get("position")), pair(sample.get("velocity")), pair(sample.get("target"))) {
                 (Some(e), Some(p), Some(v), Some(t)) => (e, p, v, t),
@@ -775,7 +775,7 @@ pub(crate) fn snapshot_with_cache(cx: &Cx, use_cache: bool) -> Option<Json> {
     for id in frames {
         let state = engine.state.borrow();
         presentation_state(engine, cx.i, &state, id);
-        refresh_presentation(engine, cx.i, &state, id);
+        refresh_presentation(engine, cx.i, &state, id, false);
         let current = scroll.presented(id).unwrap();
         let (position, mut velocity, mut target) = (current.position, current.velocity, current.target);
         if let Some(motion) = scroll.motion(id).filter(|_| !current.owned) {

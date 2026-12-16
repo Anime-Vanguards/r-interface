@@ -36,6 +36,36 @@ fn docs_case_from_a_file() {
 }
 
 #[test]
+fn layout_as_documented() {
+    docs(include_str!("docs/layout.luau"), false);
+}
+
+#[test]
+fn lists_grids_and_tables_as_documented() {
+    docs(include_str!("docs/lists.luau"), false);
+}
+
+#[test]
+fn pages_and_scrolling_as_documented() {
+    docs(include_str!("docs/pages_and_scrolling.luau"), false);
+}
+
+#[test]
+fn text_as_documented() {
+    docs(include_str!("docs/text.luau"), false);
+}
+
+#[test]
+fn input_focus_and_selection_as_documented() {
+    docs(include_str!("docs/input.luau"), false);
+}
+
+#[test]
 fn drag_detectors_as_documented() {
     docs(include_str!("docs/drag.luau"), false);
+}
+
+#[test]
+fn touch_as_documented() {
+    docs(include_str!("docs/touch.luau"), true);
 }

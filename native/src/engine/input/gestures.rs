@@ -280,6 +280,11 @@ impl Gestures {
                 Kind::Swipe(velocity) => (n.TouchSwipe, vec![direction(cx, velocity), Value::Number(1.0)]),
                 Kind::Drag(velocity) => (n.TouchDrag, vec![direction(cx, velocity), Value::Number(1.0)]),
             };
+            if let Kind::Swipe(velocity) = event.kind
+                && let Value::EnumItem(way) = direction(cx, velocity)
+            {
+                turn_page(cx, &event, &cx.engine.reflection.enum_item_info(way).name);
+            }
             let target = self.target(cx, &event);
             if let Some(target) = target.filter(|_| !matches!(event.kind, Kind::Drag(_))) {
                 cx.fire(target, signal, args.clone());
@@ -296,16 +301,7 @@ impl Gestures {
     /// The topmost Active GuiObject at the gesture's point (the mean of its positions): any for a tap, else one in a
     /// ScreenGui where a script connected a GuiObject's gesture signal
     fn target(&self, cx: &Cx, event: &Event) -> Option<InstanceId> {
-        let count = event.positions.len();
-        if count == 0 {
-            return None;
-        }
-        let (mut x, mut y) = (0.0f32, 0.0f32);
-        for &(px, py) in &event.positions {
-            x += px;
-            y += py;
-        }
-        let (x, y) = ((x / count as f32) as f64, (y / count as f32) as f64);
+        let (x, y) = point(event)?;
         let tap = matches!(event.kind, Kind::Tap);
         cx.hit_list(x, y + cx.inset()).into_iter().filter(|&id| cx.is_true(id, cx.i.n.Active)).find(|&id| tap || self.listens(cx, cx.root_of(id)))
     }
@@ -547,4 +543,37 @@ fn direction(cx: &Cx, (x, y): (f32, f32)) -> Value {
         "Up"
     };
     cx.item("SwipeDirection", name)
+}/// The mean of a gesture's positions
+fn point(event: &Event) -> Option<(f64, f64)> {
+    let count = event.positions.len();
+    if count == 0 {
+        return None;
+    }
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    for &(px, py) in &event.positions {
+        x += px;
+        y += py;
+    }
+    Some(((x / count as f32) as f64, (y / count as f32) as f64))
 }
+
+/// A swipe turns the pages of the innermost UIPageLayout with TouchInputEnabled under it, along its FillDirection, as documented:
+/// the pages follow the finger, so a swipe to the left (up) brings the next
+fn turn_page(cx: &Cx, event: &Event, way: &str) {
+    let Some((x, y)) = point(event) else { return };
+    let (vertical, step) = match way {
+        "Left" => (false, 1),
+        "Right" => (false, -1),
+        "Up" => (true, 1),
+        "Down" => (true, -1),
+        _ => return,
+    };
+    for id in cx.hit_list(x, y + cx.inset()) {
+        let Some(layout) = crate::engine::layout::page_layout(cx.engine, id) else { continue };
+        if vertical == (cx.enum_name(layout, cx.i.n.FillDirection) == "Vertical") && crate::engine::layout::turn_page_by(cx.engine, id, step, true).is_some() {
+            return;
+        }
+    }
+}
+
+

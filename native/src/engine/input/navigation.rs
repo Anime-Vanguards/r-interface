@@ -396,7 +396,8 @@ impl Cx<'_> {
     }
 
     fn navigate_with(&self, from: InstanceId, dir: Dir, choose: impl Fn(&Rect, &[(InstanceId, Rect)]) -> Option<InstanceId>) -> Option<InstanceId> {
-        let candidates = self.selectables();
+        let mut candidates = self.selectables();
+        self.keep_to_groups(from, &mut candidates);
         let next = match dir {
             Dir::Up => "NextSelectionUp",
             Dir::Down => "NextSelectionDown",
@@ -436,6 +437,24 @@ impl Cx<'_> {
             }
         }
         choose(&a, &others)
+    }
+
+    /// Leaves of `candidates` those of the selection groups `from` is in (GuiService:AddSelectionParent / AddSelectionTuple); all
+    /// when it is in none
+    fn keep_to_groups(&self, from: InstanceId, candidates: &mut Vec<(InstanceId, Rect)>) {
+        let groups = self.i.selection_groups.borrow();
+        if groups.is_empty() {
+            return;
+        }
+        let state = self.engine.state.borrow();
+        let holds = |group: &SelectionGroup, id: InstanceId| match group {
+            SelectionGroup::Parent(parent) => state.dom.get(*parent).is_some() && state.dom.is_descendant_of(id, *parent),
+            SelectionGroup::Tuple(objects) => objects.contains(&id),
+        };
+        let own: Vec<&SelectionGroup> = groups.iter().map(|(_, group)| group).filter(|group| holds(group, from)).collect();
+        if !own.is_empty() {
+            candidates.retain(|&(id, _)| own.iter().any(|group| holds(group, id)));
+        }
     }
 
     /// ButtonSelect with nothing selected: the lowest SelectionOrder, then the highest layer (DisplayOrder, then the
@@ -491,6 +510,13 @@ impl Cx<'_> {
         }
         (display, path)
     }
+}
+
+/// What a name given to GuiService:AddSelectionParent or AddSelectionTuple groups
+pub enum SelectionGroup {
+    /// The descendants of an object
+    Parent(InstanceId),
+    Tuple(Vec<InstanceId>),
 }
 
 #[cfg(test)]

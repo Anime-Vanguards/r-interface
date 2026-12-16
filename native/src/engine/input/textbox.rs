@@ -39,7 +39,7 @@ use crate::engine::{
     instance as core,
     layout::Layout,
     lua::{none, raise, values},
-    services::{Behaviors, SetterFn},
+    services::{Behaviors, GetterFn, SetterFn},
     text::layout::{XAlign, line_pen},
     text::utf8::codepoints,
     value::{Str, Value},
@@ -641,6 +641,7 @@ pub(crate) fn focus(cx: &Cx, id: InstanceId, capture: bool, input_object: Option
     }
     let n = &cx.i.n;
     cx.i.text.focused.set(Some(id));
+    crate::engine::layout::set_focused_box(cx.engine, Some(id));
     cx.i.text.holds_mouse.set(true);
     cx.i.text.last_blink_visible.set(None);
     cx.fire(id, n.Focused, Vec::new());
@@ -664,6 +665,7 @@ pub(crate) fn unfocus(cx: &Cx, id: InstanceId, enter_pressed: bool, input_object
     }
     let n = &cx.i.n;
     cx.i.text.focused.set(None);
+    crate::engine::layout::set_focused_box(cx.engine, None);
     cx.i.text.drag_anchor.set(None);
     let mut args = vec![Value::Bool(enter_pressed)];
     if let Some(object) = input_object {
@@ -1140,6 +1142,19 @@ pub(crate) fn text_changed(engine: &Engine, input: &Input, state: &mut State, id
 /// Script API: CaptureFocus, ReleaseFocus, IsFocused, the CursorPosition setter.
 pub(crate) fn install(behaviors: &mut Behaviors, text_box: ClassId, input: &Rc<Input>) {
     let n = &input.n;
+    // (documented: -1 while the box is not being edited. One never edited nor written holds the property's default, 1, as does a
+    // focused one whose caret is at the start)
+    let i = input.clone();
+    let getter: GetterFn = Rc::new(move |_, engine, id| {
+        let editing = i.focused_text_box(engine) == Some(id);
+        let state = engine.state.borrow();
+        let held = match state.dom.at(id).stored(i.n.CursorPosition) {
+            None if !editing => None,
+            _ => state.dom.raw_get(id, i.n.CursorPosition).and_then(Value::as_number),
+        };
+        Ok(LuaValue::Number(held.unwrap_or(-1.0)))
+    });
+    behaviors.add_getter(text_box, n.CursorPosition, getter);
     let i = input.clone();
     behaviors.add_method(text_box, n.CaptureFocus, Rc::new(move |lua, engine, id, _| {
         let cx = Cx { lua, engine, i: &i };
