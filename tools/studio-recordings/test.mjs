@@ -1,0 +1,104 @@
+// node --test tools/studio-recordings/test.mjs: the published Studio recordings (README.md here), how a run compares them
+// and how the parity page counts them (tools/parity-page/collect.mjs studioCategory).
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { deflateSync } from 'node:zlib';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, parseEnvelope, sameValue } from './run.mjs';
+import { studioCategory } from '../parity-page/collect.mjs';
+import { validate, validateResults } from '../parity-page/render.mjs';
+
+test('every published scene is well formed and carries the fixture it is compared with', () => {
+	const published = loadPublished();
+	assert.ok(published.length > 0, 'data/studio/recordings/ has scenes');
+	for (const { area, scene, data } of published) {
+		const at = `${area}/${scene}`;
+		assert.equal(data.schema, 1, at);
+		assert.ok(typeof data.question === 'string' && data.question, `${at}: a question`);
+		assert.ok(data.fixture.includes(`"${data.run_id}"`), `${at}: the fixture prints with its run id`);
+		assert.ok(Array.isArray(data.viewport) && data.viewport.length === 2, `${at}: a viewport`);
+		if (!data.recorded) {
+			assert.ok(typeof data.why === 'string' && data.why, `${at}: says why it has no recording`);
+			assert.equal(data.rows, undefined, `${at}: no values without a recording`);
+			continue;
+		}
+		assert.match(data.recorded.studio, /^Roblox Studio \d+\.\d+/, `${at}: names the Studio it was recorded in`);
+		assert.match(data.recorded.folder, new RegExp(`^${area}/${scene}/\\d{4}-\\d\\d-\\d\\d-`), `${at}: names its recording folder`);
+		assert.ok(Array.isArray(data.rows) && data.rows.length > 0 && data.rows.every((r) => Array.isArray(r) && r.length === 2 && typeof r[0] === 'string'), `${at}: values as [key, value]`);
+		assert.equal(new Set(data.rows.map((r) => r[0])).size, data.rows.length, `${at}: each key once`);
+	}
+});
+
+test('values match exactly at float32 precision, in Studio\'s order', () => {
+	assert.ok(sameValue([441.666687, 335], [441.66668701171875, 335]));
+	assert.ok(!sameValue([441.666687, 335], [441.666656, 335]));
+	assert.ok(sameValue('a', 'a') && !sameValue(true, 'true'));
+	const r = compareRows([['a', 1], ['b', [1, 2]], ['c', 'x']], new Map([['a', 1], ['b', [1, 3]], ['d', 0]]));
+	assert.deepEqual(r, { total: 3, match: 1, differ: [[1, [1, 3]], [2, null]], extra: ['d'] });
+});
+
+test('a result is read back piece by piece and checked', () => {
+	const body = JSON.stringify({ rows: [['A.AbsoluteSize', [10, 20]]] });
+	const half = Math.ceil(body.length / 2);
+	const pieces = [body.slice(0, half), body.slice(half)];
+	const lines = [`noise @@H R1 0/2 ${crc32(body)} ${Buffer.byteLength(body)}`, ...pieces.map((p, i) => `@@H R1 ${i + 1}/2 ${crc32(p)} ${p}`), '@@H R2 0/1 00000000 3'];
+	assert.deepEqual(parseEnvelope(lines.join('\n'), 'R1'), JSON.parse(body));
+	assert.throws(() => parseEnvelope(lines.join('\n').replace(pieces[1], pieces[1].replace('20', '21')), 'R1'), /damaged/);
+	assert.throws(() => parseEnvelope(lines.slice(0, 2).join('\n'), 'R1'), /missing/);
+	assert.throws(() => parseEnvelope('', 'R1'), /no result/);
+});
+
+function png(width, height, rgba) {
+	const rows = [];
+	for (let y = 0; y < height; y++) rows.push(Buffer.from([0]), Buffer.from(rgba.subarray(y * width * 4, (y + 1) * width * 4)));
+	const chunk = (kind, body) => { const len = Buffer.alloc(4); len.writeUInt32BE(body.length); return Buffer.concat([len, Buffer.from(kind, 'latin1'), body, Buffer.alloc(4)]); };
+	const head = Buffer.alloc(13);
+	head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head[8] = 8; head[9] = 6;
+	return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('pixels match within 2/255 per channel, and a missing pixel is a miss', () => {
+	const studio = decodePng(png(2, 1, Buffer.from([10, 10, 10, 255, 200, 0, 0, 255])));
+	assert.deepEqual(comparePixels(studio, { width: 2, height: 1, data: Buffer.from([12, 8, 10, 255, 196, 0, 0, 255]) }), { total: 2, match: 1, worst: 4 });
+	assert.deepEqual(comparePixels(studio, { width: 1, height: 1, data: Buffer.from([10, 10, 10, 255]) }), { total: 2, match: 1, worst: 255 });
+});
+
+test('the page counts unrecorded and unchecked scenes as misses, and a scene\'s values as its results', () => {
+	const fixture = 'print("PUB")';
+	const base = { schema: 1, question: 'q', viewport: [10, 10], run_id: 'PUB', fixture };
+	const published = [
+		{ area: 'ui-layout', scene: 'one', file: 'data/studio/recordings/ui-layout/one.json', data: { ...base, recorded: { studio: 'Roblox Studio 0.751.1', folder: 'ui-layout/one/2026-12-16-x' }, rows: [['A', 1], ['B', 2]] } },
+		{ area: 'ui-layout', scene: 'two', file: 'data/studio/recordings/ui-layout/two.json', data: { ...base, recorded: { studio: 'Roblox Studio 0.751.1', folder: 'ui-layout/two/2026-12-16-x' }, rows: [['A', 1]] } },
+		{ area: 'ui-draw', scene: 'paint', file: 'data/studio/recordings/ui-draw/paint.json', data: { ...base, wants_pixels: true, recorded: null, why: 'not recorded in Studio yet' } },
+		{ area: 'ui-text', scene: 'words', file: 'data/studio/recordings/ui-text/words.json', data: { ...base, recorded: { studio: 'Roblox Studio 0.751.1', folder: 'ui-text/words/2026-12-16-x' }, rows: [['T', 3]], pixels: { file: 'words.studio.png', scale: 1 } } },
+	];
+	const records = mkdtempSync(join(tmpdir(), 'r-interface-studio-collect-'));
+	try {
+		const scenes = {
+			'ui-layout/one': { values: { total: 2, match: 1, differ: [[1, 3]], extra: [] } },
+			'ui-layout/two': { values: { total: 1, match: 1, differ: [], extra: [] } },
+			'ui-draw/paint': { note: 'not recorded in Studio yet' },
+			'ui-text/words': { values: { note: 'not checked: no fonts' }, pixels: { note: 'not checked: no fonts' } },
+		};
+		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, scenes }));
+		const { category, results } = studioCategory(records, { published });
+		const byName = Object.fromEntries(category.groups.map((g) => [g.name, g]));
+		assert.deepEqual(Object.keys(byName), ['Layout', 'Drawing', 'Text']);
+		assert.deepEqual([byName.Layout.total, byName.Layout.match], [2, 1]);
+		assert.deepEqual(byName.Layout.failing, [{ name: 'one', match: 1, total: 2, unit: 'values', path: 'data/studio/recordings/ui-layout/one.json' }]);
+		assert.deepEqual(byName.Layout.passing, [{ name: 'two', path: 'data/studio/recordings/ui-layout/two.json' }]);
+		// (an unrecorded pixel scene is two misses: its values and its picture)
+		assert.deepEqual([byName.Drawing.total, byName.Drawing.match, byName.Drawing.failing.map((f) => f.name)], [2, 0, ['paint', 'paint (pixels)']]);
+		assert.deepEqual([byName.Text.total, byName.Text.match], [2, 0]);
+		assert.deepEqual(results.Layout.one, { lines: ['A: 1', 'B: 2'], differ: [[1, 'B: 3']] });
+		const data = { schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] };
+		assert.deepEqual(validate(data), []);
+		assert.deepEqual(validateResults(data, { schema: 1, engine: 'r-interface', commit: 'abc', categories: { studio: results } }), []);
+		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, scenes: { 'ui-layout/one': scenes['ui-layout/one'] } }));
+		assert.throws(() => studioCategory(records, { published }), /has no scene ui-layout\/two/);
+	} finally {
+		rmSync(records, { recursive: true, force: true });
+	}
+});

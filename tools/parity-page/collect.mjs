@@ -19,6 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { captureFile, id, loadCauses, loadScenarios, sameLine, SAME_FRAME, scenarioLine, stepLine } from '../play/scenarios.mjs';
 import { ENGINES, slugs } from './render.mjs';
+import { loadPublished } from '../studio-recordings/run.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLIENT = /Roblox (\d+\.\d+)\.\S+ client/;
@@ -147,6 +148,62 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 	};
 }
 
+// The Studio recordings category (tools/studio-recordings/README.md): a group per area, a case per scene's values and one
+// per scene's pixels, each scene's values as its results. A scene with no current recording, or one this run could not
+// check, is a miss with a note: nothing counts as a match without Studio's recorded value.
+const STUDIO_AREAS = { 'ui-layout': 'Layout', 'ui-text': 'Text', 'ui-richtext': 'Rich text', 'ui-draw': 'Drawing', 'ui-image': 'Images', 'ui-style': 'Styles' };
+export function studioCategory(records, { published = loadPublished() } = {}) {
+	const file = join(records, 'studio-recordings.json');
+	if (!existsSync(file)) throw new Error(`collect: no ${file}: run tools/studio-recordings/run.mjs`);
+	const ran = readJson(file).scenes ?? {};
+	const versions = new Set();
+	const groups = new Map();
+	const results = {};
+	const show = (key, value) => `${key}: ${JSON.stringify(value)}`;
+	for (const { area, scene, file: path, data } of published) {
+		const name = STUDIO_AREAS[area] ?? area;
+		if (!groups.has(name)) groups.set(name, { name, total: 0, match: 0, failing: [], passing: [] });
+		const group = groups.get(name);
+		const run = ran[`${area}/${scene}`];
+		if (!run) throw new Error(`collect: ${file} has no scene ${area}/${scene}: run tools/studio-recordings/run.mjs on every scene`);
+		const score = (caseName, outcome, lines) => {
+			group.total++;
+			if (outcome.note) { group.failing.push({ name: caseName, note: outcome.note, path }); return; }
+			if (outcome.match < outcome.total) group.failing.push({ name: caseName, match: outcome.match, total: outcome.total, unit: outcome.unit, path });
+			else { group.match++; group.passing.push({ name: caseName, path }); }
+			if (lines) ((results[name] ??= {}))[caseName] = lines;
+		};
+		if (!data.recorded) {
+			score(scene, { note: data.why });
+			if (data.wants_pixels) score(`${scene} (pixels)`, { note: data.why });
+			continue;
+		}
+		versions.add(data.recorded.studio);
+		const values = run.values ?? { note: run.note ?? 'not run' };
+		const lines = values.note ? null : { lines: data.rows.map(([key, value]) => show(key, value)), differ: values.differ.map(([i, ours]) => [i, ours === null ? null : show(data.rows[i][0], ours)]) };
+		score(scene, values.note ? values : { ...values, unit: 'values' }, lines);
+		if (data.pixels || data.wants_pixels) {
+			const pixels = run.pixels ?? { note: data.pixels ? 'not run' : 'recorded without its pixels' };
+			score(`${scene} (pixels)`, pixels.note ? pixels : { ...pixels, unit: 'pixels' });
+		}
+	}
+	return {
+		category: {
+			id: 'studio',
+			name: 'Studio recordings',
+			match: 'A scene matches when every value it reads (positions, sizes, text bounds and more) is exactly Studio\'s, and its picture when no pixel is more than 2/255 from Studio\'s capture.',
+			roblox: versions.size ? [...versions].sort().join(' and ') : 'Roblox Studio',
+			how: [
+				'Each scene is one Luau file that builds an interface from scratch and reads documented properties back. The same file runs in an ordinary Roblox Studio, driven through its documented MCP server and scripting APIs, and in r-interface.',
+				'Studio\'s answers are kept with the repository (data/studio/recordings/), each naming the recording it comes from. A value has to be equal at 32-bit float precision, the precision Roblox stores it at.',
+				'Scenes that are written but not recorded in Studio yet are counted as misses, and so are scenes this run could not check (text needs Roblox\'s fonts; pictures need a renderer).',
+			],
+			groups: [...groups.values()],
+		},
+		results,
+	};
+}
+
 export async function collect(records, { repo, commit, measured = new Date().toISOString(), siblings, sites } = {}) {
 	const version = readJson(join(ROOT, 'package.json')).version ?? null;
 	const categories = recordedCategories(records);
@@ -159,9 +216,11 @@ export async function collect(records, { repo, commit, measured = new Date().toI
 	sites = { ...sites, "r-interface": { categories } };
 	const play = playCategory(records, sites, { scenarios, causes });
 	categories.push(play.category);
+	const studio = studioCategory(records);
+	categories.push(studio.category);
 	const data = { schema: 1, engine: 'r-interface', repo, commit, version, measured, categories };
 	// (the results file goes with this commit's data alone: build.mjs refuses any other)
-	return { data, results: { schema: 1, engine: 'r-interface', commit, categories: { play: play.results } } };
+	return { data, results: { schema: 1, engine: 'r-interface', commit, categories: { play: play.results, studio: studio.results } } };
 }
 
 async function main(argv) {
