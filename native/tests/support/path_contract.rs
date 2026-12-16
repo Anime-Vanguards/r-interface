@@ -654,7 +654,6 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--boot-frames",
     "--boot-max-frames",
     "--camera",
-    "--client-hz",
     "--code",
     "--crop",
     "--cursor",

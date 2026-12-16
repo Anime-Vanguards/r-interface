@@ -181,7 +181,7 @@ started from the arguments would already be writing there.
 
 These options take a path, and each must be followed by a value:
 
-- Inputs: `--repo`, `--project`, `--place`, `--story`, `--scene`, `--compare`, `--batch`,
+- Inputs: `--repo`, `--project`, `--place`, `--story`, `--scene`, `--batch`,
   `--fixture`, `--module`, `--model`, `--harness`, `--actions`, `--plugin`, `--load`,
   `--animations`, `--frame-times`, `--snapshot`, `--snapshot-dir`, `--mount` and `--instance`.
 - Outputs: `--out`, `--dir`, `--profile-out`, `--dump-scene` and `--dependencies`.

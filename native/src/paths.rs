@@ -200,7 +200,6 @@ const PATH_OPTIONS: &[&str] = &[
     "--snapshot",
     "--story",
     "--scene",
-    "--compare",
     "--batch",
     "--fixture",
     "--module",
