@@ -505,12 +505,25 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
             if !ctx.enabled(child) {
                 return;
             }
-            // (a pseudo-instance has no children)
-            let stroke_gradient = child
-                .instance()
-                .filter(|&stroke| ctx.layout.real_child_flags(ctx.state, stroke) & F::UI_GRADIENT != 0)
-                .and_then(|stroke| ctx.children(stroke).iter().copied().filter(|&g| ctx.is_exactly(g, ctx.c.ui_gradient) && ctx.enabled(g)).last())
-                .map(|g| gradient(ctx, g.into()));
+            // (a real stroke's UIGradient child, else the one a style gives it (`UIStroke::UIGradient`); a stroke a style gives
+            // the element, the UIGradient a style gives under it (`::UIStroke::UIGradient`, r-engine styles::pseudo_nested): "Some
+            // nested instances are supported, including UIGradient under UIStroke", the docs' StyleRule.Selector)
+            let styled_gradient = |list: &'_ [styles::Pseudo], parent: Option<u64>| {
+                list.iter().rev().find(|g| Some(g.class) == ctx.c.ui_gradient && g.parent == parent && ctx.enabled(PartRef::Pseudo(g))).map(|g| gradient(ctx, PartRef::Pseudo(g)))
+            };
+            let stroke_gradient = match child {
+                PartRef::Instance(stroke) => ctx
+                    .children(stroke)
+                    .iter()
+                    .copied()
+                    .rev()
+                    .filter(|_| ctx.layout.real_child_flags(ctx.state, stroke) & F::UI_GRADIENT != 0)
+                    .find(|&g| ctx.is_exactly(g, ctx.c.ui_gradient) && ctx.enabled(g))
+                    .map(|g| gradient(ctx, g.into()))
+                    .or_else(|| styled_gradient(styles::pseudo(ctx.state, stroke), None)),
+                PartRef::Pseudo(p) => styled_gradient(styles::pseudo_nested(ctx.state, id), Some(p.key)),
+                PartRef::MissingPseudo(_) => None,
+            };
             // Measured (fixtures/stroke-misc.luau, stroke-text-e.luau): ScaledSize thickness is a
             // fraction of the shorter side (of the text size for text strokes). The text size is the
             // UIScale'd whole size the text is laid out at, floor(TextSize x UIScale) (TextScaled's /

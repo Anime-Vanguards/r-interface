@@ -404,6 +404,77 @@ assert(Capped.AbsoluteSize == Vector2.new(200, 200), "no constraint")
 "##, &[]);
 }
 
+/// The docs' StyleRule.Selector, `::` row: "Multiple instances can be created for StyleQuery and UIStroke by aliasing the instance
+/// with a name selector" (`::UIStroke #Outer`), and "Some nested instances are supported, including UIGradient under UIStroke": two
+/// aliased strokes both draw, a `::UIGradient` nested in a `::UIStroke` rule (or `::UIStroke::UIGradient`) fills that stroke and not
+/// the frame, and a real UIStroke takes a styled gradient (`UIStroke::UIGradient`).
+/// Source: docs https://create.roblox.com/docs/reference/engine/classes/StyleRule#Selector
+#[test]
+fn aliased_strokes_and_a_strokes_styled_gradient_draw() {
+    let mut styled = options(800.0, 600.0, 1.0);
+    styled.mode = "play".into();
+    run(styled, r##"
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "G"
+Gui.IgnoreGuiInset = true
+local Sheet = Instance.new("StyleSheet")
+Sheet.Parent = Gui
+local Link = Instance.new("StyleLink")
+Link.StyleSheet = Sheet
+Link.Parent = Gui
+local function Rule(Selector, Properties, Parent)
+	local R = Instance.new("StyleRule")
+	R.Selector = Selector
+	R:SetProperties(Properties)
+	R.Parent = Parent or Sheet
+	return R
+end
+Rule(".Two::UIStroke #Outer", { Thickness = 6, Color = Color3.fromRGB(255, 0, 0) })
+Rule(".Two::UIStroke #Inner", { Thickness = 2, Color = Color3.fromRGB(0, 0, 255) })
+local Stroke = Rule(".Fade::UIStroke", { Thickness = 4 })
+Rule("::UIGradient", { Rotation = 45 }, Stroke)
+Rule(".Chain::UIStroke::UIGradient", { Rotation = 90 })
+Rule("UIStroke::UIGradient", { Rotation = 30 })
+local function Make(Name, Tag, X)
+	local O = Instance.new("Frame")
+	O.Name = Name
+	O.Position = UDim2.fromOffset(X, 20)
+	O.Size = UDim2.fromOffset(100, 60)
+	if Tag then
+		O:AddTag(Tag)
+	end
+	O.Parent = Gui
+	return O
+end
+local Two = Make("Two", "Two", 20)
+local Fade = Make("Fade", "Fade", 160)
+local Chain = Make("Chain", "Chain", 300)
+local Real = Make("Real", nil, 440)
+local RealStroke = Instance.new("UIStroke")
+RealStroke.Thickness = 3
+RealStroke.Parent = Real
+Gui.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+StepDisplay(1 / 60)
+StepDisplay(1 / 60)
+
+local Scene = Check(Gui, "aliased")
+local Node = Scene.nodes[Id(Two)]
+assert(Node.strokes and #Node.strokes == 2, `two aliased strokes: {Node.strokes and #Node.strokes}`)
+local Thick = {}
+for _, S in Node.strokes do
+	table.insert(Thick, S.thickness)
+end
+table.sort(Thick)
+assert(Thick[1] == 2 and Thick[2] == 6, `each with its own values: {Thick[1]} {Thick[2]}`)
+for Name, Turned in { Fade = 45, Chain = 90, Real = 30 } do
+	local Of = Scene.nodes[Id(Gui[Name])]
+	assert(Of.strokes and #Of.strokes == 1 and Of.strokes[1].gradient, `{Name}: the stroke's gradient`)
+	assert(Of.strokes[1].gradient.rotation == Turned, `{Name}: {Of.strokes[1].gradient.rotation}`)
+	assert(Of.gradient == nil, `{Name}: the frame itself has no gradient`)
+end
+"##, &[]);
+}
+
 #[test]
 fn viewport_models_and_external_cameras_update() {
     run(crate::engine::options(), r#"
