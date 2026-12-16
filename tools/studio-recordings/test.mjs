@@ -1,12 +1,12 @@
 // node --test tools/studio-recordings/test.mjs: the published Studio recordings (README.md here), how a run compares them
 // and how the parity page counts them (tools/parity-page/collect.mjs studioCategory).
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { comparePixels, compareRows, crc32, decodePng, loadPublished, parseEnvelope, sameValue } from './run.mjs';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, parseEnvelope, ROOT, sameValue } from './run.mjs';
 import { studioCategory } from '../parity-page/collect.mjs';
 import { validate, validateResults } from '../parity-page/render.mjs';
 
@@ -85,7 +85,9 @@ test('the page counts unrecorded and unchecked scenes as misses, and a scene\'s 
 		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, scenes }));
 		const { category, results } = studioCategory(records, { published });
 		const byName = Object.fromEntries(category.groups.map((g) => [g.name, g]));
-		assert.deepEqual(Object.keys(byName), ['Layout', 'Drawing', 'Text']);
+		assert.deepEqual(Object.keys(byName), ['Layout', 'Drawing', 'Text', 'Older text captures']);
+		assert.equal(byName['Older text captures'].match, 0);
+		assert.ok(byName['Older text captures'].failing.every((f) => /^not measured/.test(f.note) && existsSync(join(ROOT, f.path))));
 		assert.deepEqual([byName.Layout.total, byName.Layout.match], [2, 1]);
 		assert.deepEqual(byName.Layout.failing, [{ name: 'one', match: 1, total: 2, unit: 'values', path: 'data/studio/recordings/ui-layout/one.json' }]);
 		assert.deepEqual(byName.Layout.passing, [{ name: 'two', path: 'data/studio/recordings/ui-layout/two.json' }]);

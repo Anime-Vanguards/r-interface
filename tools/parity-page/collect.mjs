@@ -151,6 +151,19 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 // The Studio recordings category (tools/studio-recordings/README.md): a group per area, a case per scene's values and one
 // per scene's pixels, each scene's values as its results. A scene with no current recording, or one this run could not
 // check, is a miss with a note: nothing counts as a match without Studio's recorded value.
+// Older text captures that r-interface's text tests (native/tests/text_studio.rs, text_hinted.rs) compare with. None
+// names an allowed source (a Studio recording through documented APIs), so each is one miss, not measured, until the
+// harness records its question again.
+export const OLDER_CAPTURES = [
+	['data/studio/text-bounds-1.5x.json', 'Text bounds at 1.5x'],
+	['data/studio/text-bounds-linegap-1.5x.json', 'Line gaps at 1.5x'],
+	['data/studio/text-bounds-linegap-1x.json', 'Line gaps at 1x'],
+	['data/studio/wrap-1.5x.json', 'Wrapping and TextScaled at 1.5x'],
+	['data/studio/sweep-1.5x.json', 'Font and size sweep at 1.5x'],
+	['data/studio/ellipsis.json', 'Truncation ellipsis'],
+	['data/studio/dotted-glyphs.json', 'Dotted glyphs'],
+];
+const OLDER_NOTE = 'not measured: captured before the source rules, with no Studio recording through documented APIs behind it; waits for the harness to record it again';
 const STUDIO_AREAS = { 'ui-layout': 'Layout', 'ui-text': 'Text', 'ui-richtext': 'Rich text', 'ui-draw': 'Drawing', 'ui-image': 'Images', 'ui-style': 'Styles' };
 export function studioCategory(records, { published = loadPublished() } = {}) {
 	const file = join(records, 'studio-recordings.json');
@@ -187,6 +200,7 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 			score(`${scene} (pixels)`, pixels.note ? pixels : { ...pixels, unit: 'pixels' });
 		}
 	}
+	const older = { name: 'Older text captures', total: OLDER_CAPTURES.length, match: 0, failing: OLDER_CAPTURES.map(([path, name]) => ({ name, note: OLDER_NOTE, path })), passing: [] };
 	return {
 		category: {
 			id: 'studio',
@@ -197,8 +211,9 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 				'Each scene is one Luau file that builds an interface from scratch and reads documented properties back. The same file runs in an ordinary Roblox Studio, driven through its documented MCP server and scripting APIs, and in r-interface.',
 				'Studio\'s answers are kept with the repository (data/studio/recordings/), each naming the recording it comes from. A value has to be equal at 32-bit float precision, the precision Roblox stores it at.',
 				'Scenes that are written but not recorded in Studio yet are counted as misses, and so are scenes this run could not check (text needs Roblox\'s fonts; pictures need a renderer).',
+				'Older text captures that r-interface\'s tests still compare with, taken before these rules, count as misses too: nothing shows they came from an ordinary Studio through documented APIs.',
 			],
-			groups: [...groups.values()],
+			groups: [...groups.values(), older],
 		},
 		results,
 	};
