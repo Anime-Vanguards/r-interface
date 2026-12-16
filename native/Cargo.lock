@@ -2171,7 +2171,7 @@ dependencies = [
 [[package]]
 name = "luau0-src"
 version = "0.22.0+luau750"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=db9e3b61d06f5670ea705921f3e10d3ddb00982a#db9e3b61d06f5670ea705921f3e10d3ddb00982a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=450b4c1ada441b4314b662d80bc2f8aacae91a12#450b4c1ada441b4314b662d80bc2f8aacae91a12"
 dependencies = [
  "cc",
 ]
@@ -2179,7 +2179,7 @@ dependencies = [
 [[package]]
 name = "lune-roblox"
 version = "0.3.4"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=db9e3b61d06f5670ea705921f3e10d3ddb00982a#db9e3b61d06f5670ea705921f3e10d3ddb00982a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=450b4c1ada441b4314b662d80bc2f8aacae91a12#450b4c1ada441b4314b662d80bc2f8aacae91a12"
 dependencies = [
  "glam",
  "lune-utils",
@@ -2196,7 +2196,7 @@ dependencies = [
 [[package]]
 name = "lune-utils"
 version = "0.3.4"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=db9e3b61d06f5670ea705921f3e10d3ddb00982a#db9e3b61d06f5670ea705921f3e10d3ddb00982a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=450b4c1ada441b4314b662d80bc2f8aacae91a12#450b4c1ada441b4314b662d80bc2f8aacae91a12"
 dependencies = [
  "console",
  "dunce",
@@ -2336,7 +2336,7 @@ dependencies = [
 [[package]]
 name = "mlua-sys"
 version = "0.13.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=db9e3b61d06f5670ea705921f3e10d3ddb00982a#db9e3b61d06f5670ea705921f3e10d3ddb00982a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=450b4c1ada441b4314b662d80bc2f8aacae91a12#450b4c1ada441b4314b662d80bc2f8aacae91a12"
 dependencies = [
  "cc",
  "cfg-if 1.0.5",
@@ -3140,8 +3140,8 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "r-engine"
-version = "0.29.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=db9e3b61d06f5670ea705921f3e10d3ddb00982a#db9e3b61d06f5670ea705921f3e10d3ddb00982a"
+version = "0.30.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=450b4c1ada441b4314b662d80bc2f8aacae91a12#450b4c1ada441b4314b662d80bc2f8aacae91a12"
 dependencies = [
  "base64 0.13.1",
  "cc",
@@ -3152,8 +3152,8 @@ dependencies = [
  "mlua",
  "mlua-sys",
  "png 0.18.1",
- "r-object-archive 0.24.0",
- "r-object-mesh 0.24.0",
+ "r-object-archive",
+ "r-object-mesh",
  "rayon",
  "rbx_binary 3.0.1",
  "rbx_dom_weak",
@@ -3172,8 +3172,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-profile-view"
-version = "0.29.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=db9e3b61d06f5670ea705921f3e10d3ddb00982a#db9e3b61d06f5670ea705921f3e10d3ddb00982a"
+version = "0.30.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=450b4c1ada441b4314b662d80bc2f8aacae91a12#450b4c1ada441b4314b662d80bc2f8aacae91a12"
 dependencies = [
  "fontdue",
  "png 0.18.1",
@@ -3209,7 +3209,7 @@ dependencies = [
  "r-engine",
  "r-engine-profile-view",
  "r-object",
- "r-object-archive 0.24.0",
+ "r-object-archive",
  "r-object-assets",
  "raw-window-handle",
  "rayon",
@@ -3248,10 +3248,10 @@ dependencies = [
  "parking_lot",
  "png 0.18.1",
  "pollster",
- "r-object-archive 0.28.0",
+ "r-object-archive",
  "r-object-assets",
  "r-object-image",
- "r-object-mesh 0.28.0",
+ "r-object-mesh",
  "rayon",
  "rbx_binary 3.0.1",
  "rbx_dom_weak",
@@ -3262,20 +3262,6 @@ dependencies = [
  "serde_json",
  "wgpu",
  "windows-sys 0.61.2",
- "zstd",
-]
-
-[[package]]
-name = "r-object-archive"
-version = "0.24.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=8685a50464bab12cfbde320339b501f40e92a382#8685a50464bab12cfbde320339b501f40e92a382"
-dependencies = [
- "blake3",
- "crc32fast",
- "lz4_flex 0.13.2",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
  "zstd",
 ]
 
@@ -3316,17 +3302,6 @@ dependencies = [
  "flate2",
  "image",
  "png 0.18.1",
- "thiserror 2.0.21",
- "zstd",
-]
-
-[[package]]
-name = "r-object-mesh"
-version = "0.24.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=8685a50464bab12cfbde320339b501f40e92a382#8685a50464bab12cfbde320339b501f40e92a382"
-dependencies = [
- "draco-core",
- "lz4_flex 0.13.2",
  "thiserror 2.0.21",
  "zstd",
 ]
