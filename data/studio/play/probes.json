@@ -1,0 +1,62 @@
+{
+	"source": "studio-public-api each probe's recordings",
+	"studio": "Roblox Studio 0.751.630.7511057",
+	"probes": {
+		"Camera/the camera starts as Custom following the Humanoid": {
+			"line": "Custom, subject Humanoid",
+			"recordings": [
+				"parity/play_probe_008/2026-12-17-173527-7a7652",
+				"parity/play_probe_008/2026-12-17-174559-ffce30"
+			]
+		},
+		"Character/a jump rises to JumpHeight 7.2 (UseJumpPower false)": {
+			"line": "JumpHeight 7.20 UseJumpPower true, rose 7.27",
+			"recordings": [
+				"parity/play_probe_017/2026-12-17-173531-f8f614",
+				"parity/play_probe_017/2026-12-17-174606-e5fc6f"
+			]
+		},
+		"Character/Humanoid:MoveTo reaches its point and fires MoveToFinished": {
+			"line": "reached true, 0.90 from the goal",
+			"recordings": [
+				"parity/play_probe_019/2026-12-17-173532-9e4c46",
+				"parity/play_probe_019/2026-12-17-174606-98423a"
+			]
+		},
+		"Character/MoveTo gives up after 8 seconds when it cannot reach": {
+			"line": "reached false after 8.1 s",
+			"recordings": [
+				"parity/play_probe_020/2026-12-17-173533-401c9e",
+				"parity/play_probe_020/2026-12-17-174607-699ca3"
+			]
+		},
+		"Character/MoveDirection while walking forward": {
+			"line": "MoveDirection 0.00 0.00 -1.00",
+			"recordings": [
+				"parity/play_probe_021/2026-12-17-173534-4b44db",
+				"parity/play_probe_021/2026-12-17-174607-36d746"
+			]
+		},
+		"Character/AutoRotate false keeps the facing while walking sideways": {
+			"line": "turned 1.000",
+			"recordings": [
+				"parity/play_probe_022/2026-12-17-173535-b2f90d",
+				"parity/play_probe_022/2026-12-17-174608-ba6e93"
+			]
+		},
+		"Character/the states a jump passes through": {
+			"line": "Jumping Freefall Landed Running",
+			"recordings": [
+				"parity/play_probe_023/2026-12-17-173536-6f6ff5",
+				"parity/play_probe_023/2026-12-17-174609-84968e"
+			]
+		},
+		"Character/SetStateEnabled(Jumping, false) stops a jump": {
+			"line": "rose 0.00",
+			"recordings": [
+				"parity/play_probe_024/2026-12-17-173537-1c71b2",
+				"parity/play_probe_024/2026-12-17-174609-3ad1b6"
+			]
+		}
+	}
+}
