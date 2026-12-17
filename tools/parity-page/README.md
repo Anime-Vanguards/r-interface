@@ -23,8 +23,9 @@ r-object, r-interface) publishes its own site; the tabs at the top of every page
 
 The workflow (`.github/workflows/ci.yml`) runs the tests with a records folder set, then `collect.mjs` and
 `build.mjs`, and keeps the site as the `parity-page` artifact. On a push to main the `pages` job publishes it. That
-job checks out nothing and has only `pages: write` and `id-token: write`. A failed publish does not fail the run, and
-the repository variable `PARITY_PAGE=off` turns publishing off.
+job checks out nothing and has only `pages: write` and `id-token: write`. A failed publish does not fail the run: it
+leaves an error at the top of the run's page, and the live page stays as it was. The repository variable
+`PARITY_PAGE=off` turns publishing off.
 
 A push to main that changes this folder also starts `.github/workflows/parity-page.yml`, which rebuilds the site
 from the `parity.json` and `results.json.gz` it already publishes and puts it live in a minute or two, without waiting
