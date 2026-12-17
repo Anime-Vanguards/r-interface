@@ -240,7 +240,7 @@ Case("ProximityPrompt.PromptShown", "This event triggers when the prompt becomes
 	Part:Destroy()
 	Restore()
 	Eq(#Seen, 1, "PromptShown events with the character in range")
-end, { known = "r-interface shows no ProximityPrompt: PromptShown never fires with the character in range", covers = { "ProximityPrompt.MaxActivationDistance" } })
+end, { covers = { "ProximityPrompt.MaxActivationDistance" } })
 Case("ProximityPrompt.Enabled", "This property indicates whether or this ProximityPrompt should be shown", function()
 	local _, Restore = Character(Vector3.new(0, 3, 6))
 	local Part = Wall()

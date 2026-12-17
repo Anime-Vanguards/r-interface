@@ -36,7 +36,7 @@ Case("Frame.Style", "Custom: It has no padding; elements with the position UDim2
 		At(Child, Style[2], Style[2], nil, nil, tostring(Style[1]))
 		Box:Destroy()
 	end
-end, { known = "r-interface gives no FrameStyle any padding: a child at (0, 0) sits at the frame's top-left for every style" })
+end)
 
 -- Images
 
@@ -149,7 +149,7 @@ Case("UIGradient.Scale", "Note that Scale is clamped to a minimum of 0.001 to av
 	Float(Gradient.Scale, 0.001, "0")
 	Gradient.Scale = -2
 	Float(Gradient.Scale, 0.001, "-2")
-end, { known = "r-interface keeps the written Scale (0 reads back as 0), not the 0.001 minimum" })
+end)
 
 -- UIShadow
 

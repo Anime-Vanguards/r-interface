@@ -129,13 +129,13 @@ Case("InputBinding.PressedThreshold", "This property must be greater than or equ
 	B.ReleasedThreshold = 0.4
 	B.PressedThreshold = 0.1
 	Near(B.PressedThreshold, 0.4, "PressedThreshold", 1e-6)
-end, { known = "r-interface does not clamp PressedThreshold to ReleasedThreshold: 0.1 stays 0.1 below 0.4" })
+end)
 Case("InputBinding.ReleasedThreshold", "This property must be less than or equal to PressedThreshold or else it will be clamped to PressedThreshold", function(Gui)
 	local _, _, B = Action(Gui, Bool, { KeyCode = Enum.KeyCode.ButtonR2 })
 	B.PressedThreshold = 0.5
 	B.ReleasedThreshold = 0.9
 	Near(B.ReleasedThreshold, 0.5, "ReleasedThreshold", 1e-6)
-end, { known = "r-interface does not clamp ReleasedThreshold to PressedThreshold: 0.9 stays 0.9 above 0.5" })
+end)
 Case("InputBinding.PrimaryModifier", "The InputBinding will only trigger the parent InputAction if this input is pressed prior to KeyCode", function(Gui)
 	local _, A = Action(Gui, Bool, { KeyCode = Enum.KeyCode.E, PrimaryModifier = Enum.KeyCode.LeftShift })
 	local Seen = Signals(A)

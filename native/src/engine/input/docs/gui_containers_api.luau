@@ -206,7 +206,7 @@ Case("SurfaceGui.PixelsPerStud", "This property determines the density of pixels
 		Frames()
 		Near(Surface.AbsoluteSize, Vector2.new(320, 160), "80 px per stud")
 	end)
-end, { known = NoSurface })
+end)
 
 Case("SurfaceGui.CanvasSize", "When set to FixedSize, the SurfaceGui renders with a fixed size set through CanvasSize: the size of a \"virtual screen\" in \"virtual pixels\" which makes SurfaceGuis pixel-to-pixel compatible with ScreenGuis", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)

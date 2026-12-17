@@ -84,7 +84,7 @@ Case("GuiBase2d.AutoLocalize", "When set to true, localization will be applied t
 	Box.AutoLocalize = true
 	Frames(2)
 	Eq(A.LocalizedText, "Howdy", "with AutoLocalize true up the chain")
-end, { covers = { "GuiBase2d.RootLocalizationTable", "TextLabel.LocalizedText" }, known = "r-interface doesn't localize: LocalizedText stays the label's own text" })
+end, { covers = { "GuiBase2d.RootLocalizationTable", "TextLabel.LocalizedText" } })
 
 Case("GuiBase2d.RootLocalizationTable", "If there is no translation available in the referenced table, it will look for a translation in the parent of that table, if it is also a LocalizationTable", function(Gui)
 	local Parent = Howdy()
@@ -97,7 +97,7 @@ Case("GuiBase2d.RootLocalizationTable", "If there is no translation available in
 	local Got = A.LocalizedText
 	Parent:Destroy()
 	Eq(Got, "Howdy")
-end, { covers = { "GuiBase2d.AutoLocalize", "TextLabel.LocalizedText" }, known = "r-interface doesn't localize: LocalizedText stays the label's own text" })
+end, { covers = { "GuiBase2d.AutoLocalize", "TextLabel.LocalizedText" } })
 
 -- GuiObject and ZIndexBehavior
 
@@ -504,5 +504,5 @@ Case("Enum.SurfaceGuiSizingMode.PixelsPerStud", "Renders with a variable size ba
 	Part:Destroy()
 	Near(Got, Vector2.new(200, 100), "a 4 x 2 face at 50 px a stud")
 	Near(Later, Vector2.new(300, 100), "a 6 x 2 face")
-end, { covers = { "SurfaceGui.SizingMode", "SurfaceGui.PixelsPerStud" }, known = "r-interface sizes the SurfaceGui by its CanvasSize (300 x 150) under PixelsPerStud too" })
+end, { covers = { "SurfaceGui.SizingMode", "SurfaceGui.PixelsPerStud" } })
 

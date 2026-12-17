@@ -17,7 +17,7 @@ Case("GamepadService:EnableGamepadCursor", "This function enables the gamepad cu
 	Frames()
 	Eq(On, true, "after EnableGamepadCursor")
 	Eq(GamepadService.GamepadCursorEnabled, false, "after DisableGamepadCursor")
-end, { known = "r-interface's GamepadCursorEnabled stays false after EnableGamepadCursor(nil)", covers = { "GamepadService:DisableGamepadCursor", "GamepadService.GamepadCursorEnabled" } })
+end, { covers = { "GamepadService:DisableGamepadCursor", "GamepadService.GamepadCursorEnabled" } })
 Case("GamepadService:EnableGamepadCursor", "Not a GuiObject: Cursor does not appear, errors", function()
 	local Ok = pcall(function()
 		GamepadService:EnableGamepadCursor(Instance.new("Folder") :: any)
@@ -26,7 +26,7 @@ Case("GamepadService:EnableGamepadCursor", "Not a GuiObject: Cursor does not app
 	GamepadService:DisableGamepadCursor()
 	Is(not Ok, "EnableGamepadCursor(Folder) errors")
 	Eq(On, false, "the cursor after the error")
-end, { known = "r-interface's EnableGamepadCursor does not error for a Folder" })
+end)
 Case("HapticService:GetMotor", "This will not return anything if SetMotor() has not been called prior", function()
 	local Got = table.pack(HapticService:GetMotor(Enum.UserInputType.Gamepad3, Enum.VibrationMotor.Large))
 	Is(Got.n == 0 or Got[1] == nil, "GetMotor returned " .. tostring(Got[1]))
@@ -39,7 +39,7 @@ Case("HapticEffect:GetWaveformKeys", "This method only works when Type is Haptic
 	end)
 	Is(not Ok, "GetWaveformKeys on a GameplayCollision effect errors")
 	Is(string.find(tostring(Message), "HapticEffect.Type is not Custom", 1, true) ~= nil, "message: " .. tostring(Message))
-end, { known = "r-interface's GetWaveformKeys does not error on a GameplayCollision effect", covers = { "HapticEffect.Type" } })
+end, { covers = { "HapticEffect.Type" } })
 Case("HapticEffect:GetWaveformKeys", "A custom effect with no keys set returns an empty array. Each call returns a new array. Editing that array does not change the effect", function()
 	local Effect = Instance.new("HapticEffect") :: any
 	Effect.Type = (Enum :: any).HapticEffectType.Custom
@@ -50,7 +50,7 @@ Case("HapticEffect:GetWaveformKeys", "A custom effect with no keys set returns a
 	Is(One ~= Two, "a new array each call")
 	table.clear(One)
 	Eq(#Effect:GetWaveformKeys(), 1, "keys after clearing a returned array")
-end, { known = "r-interface's SetWaveformKeys keeps no keys: GetWaveformKeys returns an empty array after it" })
+end)
 Case("HapticEffect:GetWaveformKeys", "Keys are FloatCurveKey objects sorted by time", function()
 	local Effect = Instance.new("HapticEffect") :: any
 	Effect.Type = (Enum :: any).HapticEffectType.Custom
@@ -65,4 +65,4 @@ Case("HapticEffect:GetWaveformKeys", "Keys are FloatCurveKey objects sorted by t
 	Eq(Keys[2].Time, 100, "second time")
 	Eq(Keys[3].Time, 200, "third time")
 	Eq(Keys[2].Interpolation, Enum.KeyInterpolationMode.Constant, "a key keeps its interpolation")
-end, { known = "r-interface's SetWaveformKeys keeps no keys: GetWaveformKeys returns an empty array after it", covers = { "HapticEffect:SetWaveformKeys" } })
+end, { covers = { "HapticEffect:SetWaveformKeys" } })

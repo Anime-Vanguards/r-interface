@@ -72,7 +72,7 @@ Case("Camera.CameraSubject", "CameraSubject cannot be set to nil. Attempting to 
 	C.CameraSubject = Before
 	Part:Destroy()
 	Eq(Got, Part)
-end, { known = "r-interface sets CameraSubject to nil instead of keeping the previous subject" })
+end)
 Case("Camera.ViewportSize", "ViewportSize returns the dimensions of the device safe area on the current screen. This area is a rectangle which includes the Roblox top bar area", function()
 	local Whole = New("ScreenGui", { ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets }, PlayerGui)
 	Frames()
@@ -118,7 +118,7 @@ for _, Pair in {
 end
 Default("Player.CharacterAppearanceId", "By default, this property is the UserId", function()
 	return Player.CharacterAppearanceId
-end, Player.UserId, { known = "r-interface's local player has CharacterAppearanceId 0, not its UserId" })
+end, Player.UserId)
 
 -- StarterPlayer
 Default("StarterPlayer.CameraMode", "Third person mode (default)", function()
@@ -139,7 +139,7 @@ Case("StarterPlayer.CharacterJumpPower", "minimum of 0, and maximum of 1000", fu
 	StarterPlayer.CharacterJumpPower = Before
 	Eq(High, 1000, "above")
 	Eq(Low, 0, "below")
-end, { known = "r-interface does not clamp StarterPlayer.CharacterJumpPower: 5000 stays 5000" })
+end)
 Default("StarterPlayer.CharacterMaxSlopeAngle", "It defaults to 89", function()
 	return StarterPlayer.CharacterMaxSlopeAngle
 end, 89)
@@ -248,7 +248,7 @@ end, 0)
 Default("ProximityPromptService.MaxIndicatorsVisible", "This property defaults to 16", function()
 	return (game:GetService("ProximityPromptService") :: any).MaxIndicatorsVisible
 end, 16)
-Clamped("ProximityPromptService.MaxIndicatorsVisible", "and is clamped to the range [0, 64]", Service("ProximityPromptService"), "MaxIndicatorsVisible", 0, 64, { known = "r-interface does not clamp MaxIndicatorsVisible: 1064 stays 1064" })
+Clamped("ProximityPromptService.MaxIndicatorsVisible", "and is clamped to the range [0, 64]", Service("ProximityPromptService"), "MaxIndicatorsVisible", 0, 64)
 Default("DragDetector.ApplyAtCenterOfMass", "When false (default), constraint force is applied at the point the user clicks on", function()
 	return Instance.new("DragDetector").ApplyAtCenterOfMass
 end, false)
@@ -275,7 +275,7 @@ Default("InputBinding.Type", "When set to InputBindingType.Automatic (default)",
 -- Teleport and VR
 Default("TeleportOptions.ForcePublicServer", "It defaults to false", function()
 	return (Instance.new("TeleportOptions") :: any).ForcePublicServer
-end, false, { known = "r-interface has no TeleportOptions.ForcePublicServer" })
+end, false)
 Default("VRService.ControllerModels", "Defaults to VRControllerModelMode.Transparent", function()
 	return (game:GetService("VRService") :: any).ControllerModels
 end, (Enum :: any).VRControllerModelMode.Transparent)

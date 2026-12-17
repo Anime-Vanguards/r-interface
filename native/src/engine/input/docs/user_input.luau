@@ -62,7 +62,7 @@ Case("UserInputService.MouseDeltaSensitivity", "This property has a maximum valu
 	UIS.MouseDeltaSensitivity = Before
 	Eq(High, 10, "maximum")
 	Eq(Low, 0, "minimum")
-end, { known = "r-interface does not clamp MouseDeltaSensitivity: 50 stays 50" })
+end)
 
 Case("UserInputService:GetMouseDelta", "returns the change ... only if the mouse has been locked using the MouseBehavior property; otherwise the returned Vector2 values will be 0", function()
 	Move(100, 100)
@@ -270,16 +270,16 @@ Case("UserInputService:GetStringForKeyCode", "KeyCode Q: QWERTY return Q; W: W",
 end)
 Case("UserInputService:GetStringForKeyCode", "KeyCode Equals: QWERTY return =", function()
 	Eq(UIS:GetStringForKeyCode(Enum.KeyCode.Equals), "=")
-end, { known = "r-interface returns \"Equals\", the key code's name" })
+end)
 Case("UserInputService:GetStringForKeyCode", "KeyCode At: QWERTY return 2 because @ is typed with Shift 2", function()
 	Eq(UIS:GetStringForKeyCode(Enum.KeyCode.At), "2")
-end, { known = "r-interface returns \"At\", the key code's name" })
+end)
 Case("UserInputService:GetStringForKeyCode", "When format is set to KeyCodeStringFormat.Abbreviated, the method returns shortened key names suitable for compact UI elements, for example \"LCtrl\" instead of \"LeftControl\", \"Bksp\" instead of \"Backspace\", or \"Esc\" instead of \"Escape\"", function()
 	local Short = (Enum :: any).KeyCodeStringFormat.Abbreviated
 	Eq((UIS :: any):GetStringForKeyCode(Enum.KeyCode.LeftControl, Short), "LCtrl", "LeftControl")
 	Eq((UIS :: any):GetStringForKeyCode(Enum.KeyCode.Backspace, Short), "Bksp", "Backspace")
 	Eq((UIS :: any):GetStringForKeyCode(Enum.KeyCode.Escape, Short), "Esc", "Escape")
-end, { known = "r-interface ignores the format and returns \"LeftControl\"", covers = { "Enum.KeyCodeStringFormat.Abbreviated" } })
+end, { covers = { "Enum.KeyCodeStringFormat.Abbreviated" } })
 
 -- ContextActionService
 Case("ContextActionService", "If two actions are bound to the same input, the most recently bound will take priority. When the most recent action is unbound, the one bound before that takes control again", function()

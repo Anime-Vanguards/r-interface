@@ -34,7 +34,7 @@ Case("TeleportOptions.ForcePublicServer", "Like the routing fields below, this p
 	Is(not pcall(function()
 		A.ForcePublicServer = true
 	end), "ForcePublicServer after ReservedServerId errors")
-end, { known = "r-interface has no TeleportOptions.ForcePublicServer" })
+end)
 Case("TeleportOptions:GetTeleportData", "This function returns the teleport data stored in the TeleportOptions instance by TeleportOptions:SetTeleportData()", function()
 	local A = Options()
 	A:SetTeleportData({ placeId = 1818, note = "x", list = { 1, 2, 3 } })

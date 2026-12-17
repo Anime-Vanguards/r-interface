@@ -81,7 +81,7 @@ Case("TextLabel.OpenTypeFeaturesError", "Failed to parse features. / Unsupported
 		Frames()
 		Eq(A.OpenTypeFeaturesError, Want, Features)
 	end
-end, { known = "OpenTypeFeaturesError stays empty for every OpenTypeFeatures string" })
+end)
 
 Case("TextButton.OpenTypeFeatures", "Whitespace around each tag is ignored. Defaults to an empty string", function(Gui)
 	for _, Class in Others do
@@ -106,7 +106,7 @@ Case("TextButton.OpenTypeFeaturesError", "Read-only message produced when a tag 
 			A.OpenTypeFeaturesError = "x"
 		end), Class .. " read-only")
 	end
-end, { covers = { "TextBox.OpenTypeFeaturesError" }, known = "OpenTypeFeaturesError stays empty for every OpenTypeFeatures string" })
+end, { covers = { "TextBox.OpenTypeFeaturesError" } })
 
 Case("TextLabel.Text", "This property may contain newline characters. Similarly, this property may contain a tab character, but it will render as a space instead", function(Gui)
 	for _, Class in Classes do
