@@ -143,7 +143,8 @@ test('the scenarios are well formed, each probe exists, and each scenario has a 
 		const path = join(ROOT, captureFile(s));
 		assert.ok(existsSync(path), `no capture for ${id(s)}: ${captureFile(s)}`);
 		const capture = JSON.parse(readFileSync(path, 'utf8'));
-		assert.match(capture.studio, /^Roblox 0\.747\.\S+ client$/, captureFile(s));
+		// (an older capture is a 0.747 client's; one from an allowed source names the build that recorded it)
+		assert.match(capture.studio, ALLOWED_SOURCE.test(capture.source ?? '') ? /^Roblox \d+\.\d+\.\S+ client$/ : /^Roblox 0\.747\.\S+ client$/, captureFile(s));
 		// (a capture from an allowed source must have the scenario's steps; an older one is not measured whatever it holds,
 		// and a scenario may move on from it, as the ones whose keys became documented calls did)
 		if (ALLOWED_SOURCE.test(capture.source ?? '')) assert.deepEqual(capture.lines.map((line, k) => line.startsWith(`${s.steps[k].label}: `)), s.steps.map(() => true), captureFile(s));

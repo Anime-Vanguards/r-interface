@@ -1,12 +1,21 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_world_input_click_detector/2026-12-17-202155-8ce727",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-17",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_world_input_click_detector/2026-12-17-202155-8ce727",
+		"parity/play_world_input_click_detector/2026-12-17-223859-960068"
+	],
 	"lines": [
 		"the pointer hovers the wall's ClickDetector: CLICK hover Target",
 		"the Mouse points at the wall: Target at 0.0 7.6 -29.5",
 		"a click reaches the client's detector: MOUSE Button1Down on Target; CLICK click Target",
-		"and the server's: nothing"
+		"and the server's: SRV click Target"
 	]
 }

@@ -1,8 +1,17 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-05",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_teleport_plain_join/2026-12-17-202155-7c0b8a",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-17",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_teleport_plain_join/2026-12-17-202155-7c0b8a",
+		"parity/play_teleport_plain_join/2026-12-17-230459-c097f9"
+	],
 	"lines": [
 		"a player who joined, not teleported, has no teleport data: data nil, arriving gui none, private server no"
 	]

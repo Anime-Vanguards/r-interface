@@ -1,8 +1,17 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_input_text_box/2026-12-17-202154-23400b",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-17",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_input_text_box/2026-12-17-202154-23400b",
+		"parity/play_input_text_box/2026-12-17-230119-ab425e"
+	],
 	"lines": [
 		"a click focuses the box: GUI Focused Box",
 		"typed text goes in: \"hi\", focused",

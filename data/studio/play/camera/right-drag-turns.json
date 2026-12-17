@@ -1,11 +1,20 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_camera_right_drag_turns/2026-12-17-202155-1b07f4",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-17",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_camera_right_drag_turns/2026-12-17-202155-1b07f4",
+		"parity/play_camera_right_drag_turns/2026-12-17-230145-187137"
+	],
 	"lines": [
-		"a right press locks the pointer: at 640 360, LockCurrentPosition, icon on",
+		"a right press locks the pointer: at 960 540, LockCurrentPosition, icon on",
 		"dragging turns the camera: at -8.09 9.61 7.85, looking 0.67 -0.34 -0.65",
-		"letting go frees it: at 640 360, Default, icon on"
+		"letting go frees it: at 960 540, Default, icon on"
 	]
 }

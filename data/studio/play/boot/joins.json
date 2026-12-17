@@ -1,8 +1,17 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_boot_joins/2026-12-17-202154-c21841",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-17",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_boot_joins/2026-12-17-202154-c21841",
+		"parity/play_boot_joins/2026-12-17-230028-6ffb08"
+	],
 	"lines": [
 		"the place loads: parts Floor, Ladder, Prompt, SpawnLocation, Target",
 		"the character spawns: R15, a root, health 100 / 100, 16 parts",
