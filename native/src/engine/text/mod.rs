@@ -1,9 +1,7 @@
 //! Text engine (phase 1 of the native engine, notes/rust-engine.md "Text API"): a bit-exact port of
 //! runtime/text (opentype.luau, fonts.luau, richtext.luau, layout.luau) and of the text
 //! measurement in runtime/layout/init.luau (`LayoutText`: TextScaled, UITextSizeConstraint, automatic
-//! width). `native/tests/text_corpus.rs` replays 85 399 cases frozen in `out/golden/text-corpus.json`:
-//! the Luau runtime's results when it was retired, re-recorded where Studio-verified changes of text
-//! measurement moved them since.
+//! width). Whether it measures as Studio does is tests/text_studio.rs's matter and the harness recordings'.
 //!
 //! Entry point: [`TextEngine`] (font registry + the Luau caches). One per engine; not thread-safe
 //! (`&mut self`), results are shared `Arc`s: equal inputs return the identical `Arc` while cached, as the
@@ -128,7 +126,7 @@ pub struct TextEngine {
 
 /// How this module reads a `R_INTERFACE_*` variable when it is not the process environment's to answer: the
 /// engine's lookup (engine/env.rs, which installs it when a batch job first runs on a thread: such a
-/// job's variables are its own). Unset where this module is built on its own (tests/text_corpus.rs).
+/// job's variables are its own). Unset, the process environment answers.
 pub static VARIABLE: std::sync::OnceLock<fn(&str) -> Option<String>> = std::sync::OnceLock::new();
 
 /// The variable `name` as the run on this thread has it
