@@ -1,0 +1,222 @@
+{
+	"$comment": "How each probe of studio-probes.luau runs, the same in Studio and in r-interface play (README.md). place: the test place (playground unless named); setup: what the server does first (probe-setups.luau); tol: how far a number in its line may be off, as a scenario step's; sound: it makes a sound; left: why nothing records it yet.",
+	"Camera/CameraType Fixed while the character walks": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Camera/CameraType Attach while the character walks": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Camera/CameraType Watch while the character walks": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Camera/CameraType Track while the character walks": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Camera/CameraType Follow while the character walks": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Camera/CameraType Orbital while the character walks": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Camera/CameraType Scriptable while the character walks": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Camera/Focus follows the CameraSubject, and not under Scriptable": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Camera/Humanoid.CameraOffset moves the default camera": {
+		"place": "roblox-scripts",
+		"tol": 0.02
+	},
+	"Camera/the wheel zooms between CameraMinZoomDistance and CameraMaxZoomDistance": {
+		"place": "roblox-scripts",
+		"tol": 0.02
+	},
+	"Camera/CameraMode LockFirstPerson puts the camera in the head and locks the mouse": {
+		"place": "roblox-scripts",
+		"tol": 0.02
+	},
+	"Camera/DevComputerCameraMode Follow turns the camera with the character": {
+		"place": "roblox-scripts",
+		"tol": 0.02
+	},
+	"Camera/DevCameraOcclusionMode Zoom pulls the camera in front of a wall behind it": {
+		"place": "roblox-scripts",
+		"tol": 0.3,
+		"setup": "wall behind"
+	},
+	"Camera/Shift lock: Shift locks the mouse to the centre and turns the character with the camera": {
+		"place": "roblox-scripts",
+		"tol": 0.02
+	},
+	"Character/WalkSpeed 16 walks 16 studs a second": {
+		"tol": 0.3
+	},
+	"Character/a jump rises to JumpHeight 7.2 (UseJumpPower false)": {
+		"tol": 0.3
+	},
+	"Character/Humanoid:Move walks relative to the camera when asked": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Character/Humanoid:MoveTo reaches its point and fires MoveToFinished": {
+		"tol": 0.3
+	},
+	"Character/MoveTo gives up after 8 seconds when it cannot reach": {
+		"tol": 0.3,
+		"setup": "wall ahead"
+	},
+	"Character/MoveDirection while walking forward": {
+		"tol": 0.02
+	},
+	"Character/AutoRotate false keeps the facing while walking sideways": {
+		"tol": 0.02
+	},
+	"Character/SetStateEnabled(Jumping, false) stops a jump": {
+		"tol": 0.3
+	},
+	"Character/Humanoid:ChangeState(Jumping) jumps": {
+		"tol": 0.3
+	},
+	"Character/Sit and a Seat": {
+		"setup": "seat"
+	},
+	"Character/PlatformStand stops the Humanoid's controls": {
+		"tol": 0.3
+	},
+	"Character/Health 0: Died, then a new character after RespawnTime": {
+		"tol": 0.3,
+		"setup": "health 0"
+	},
+	"Character/arrow keys walk as WASD do": {
+		"place": "roblox-scripts",
+		"tol": 0.02
+	},
+	"Character/DevComputerMovementMode ClickToMove walks to a clicked point": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Roblox's player scripts/PlayerScripts:RegisterComputerMovementMode adds a choice for the player": {
+		"place": "roblox-scripts"
+	},
+	"Roblox's player scripts/the touch jump button and thumbstick follow DevTouchMovementMode": {
+		"place": "roblox-scripts",
+		"left": "needs a touch screen"
+	},
+	"Roblox's player scripts/GuiService.TouchControlsEnabled false hides the touch controls": {
+		"place": "roblox-scripts",
+		"left": "needs a touch screen"
+	},
+	"Roblox's player scripts/the default camera on a gamepad: Thumbstick2 turns it": {
+		"place": "roblox-scripts",
+		"left": "needs a gamepad"
+	},
+	"Roblox's player scripts/the gamepad left stick walks and ButtonA jumps": {
+		"place": "roblox-scripts",
+		"left": "needs a gamepad"
+	},
+	"Input/Mouse.UnitRay, Mouse.Origin and ViewportPointToRay start at the camera's position, or on its near plane": {
+		"tol": 0.02
+	},
+	"Input/Mouse.Hit and Target over a part, and TargetFilter": {
+		"tol": 0.02
+	},
+	"World input/ProximityPrompt.HoldDuration: Triggered only after the hold": {
+		"setup": "near the prompt"
+	},
+	"World input/ProximityPrompt hides beyond MaxActivationDistance": {
+		"setup": "near the prompt"
+	},
+	"Boot/Players.CharacterAutoLoads false spawns no character": {
+		"left": "needs a place with CharacterAutoLoads false"
+	},
+	"Sound/a playing Sound's TimePosition advances and Ended fires": {
+		"tol": 0.02,
+		"sound": true
+	},
+	"Sound/Looped repeats and DidLoop fires": {
+		"sound": true
+	},
+	"Sound/PlaybackSpeed 2 halves the time to Ended": {
+		"tol": 0.02,
+		"sound": true
+	},
+	"Sound/Pause keeps TimePosition and Resume continues": {
+		"tol": 0.02,
+		"sound": true
+	},
+	"Sound/a Sound in a part is quieter far away (RollOffMode Inverse)": {
+		"setup": "speaker",
+		"sound": true,
+		"left": "reads nothing yet"
+	},
+	"Teleport/TeleportAsync in a Studio play test fails with TeleportInitFailed": {
+		"setup": "teleport"
+	},
+	"Several players/each client sees the other join and its character": {
+		"left": "needs two clients"
+	},
+	"Several players/PlayerRemoving fires on the other client when one leaves": {
+		"left": "needs two clients"
+	},
+	"Several players/another player's character moves on this client as on its own": {
+		"left": "needs two clients"
+	},
+	"World input/an equipped Tool's Handle sits by its Grip in the character's hand": {
+		"tol": 0.02,
+		"setup": "tool"
+	},
+	"World input/ProximityPrompt.ClickablePrompt: a click on the prompt triggers it": {
+		"setup": "near the prompt"
+	},
+	"Character/Humanoid.Running reports the walking speed": {
+		"tol": 0.3
+	},
+	"Character/Humanoid.Climbing reports the climbing speed on a truss": {
+		"tol": 0.3,
+		"setup": "truss"
+	},
+	"Character/a standing character's root is HipHeight plus half its height above the floor": {
+		"tol": 0.02
+	},
+	"Character/Humanoid.Touched fires walking into a part, and never for the character's own parts": {
+		"setup": "wall near"
+	},
+	"Character/Player:Move walks the character": {
+		"place": "roblox-scripts",
+		"tol": 0.3
+	},
+	"Character/a respawn's CharacterRemoving, CharacterAdded and Character order": {
+		"setup": "respawn"
+	},
+	"Sound/PlayOnRemove plays a Sound when it is destroyed": {
+		"sound": true
+	},
+	"Sound/PlaybackRegion bounds where a Sound plays": {
+		"tol": 0.02,
+		"sound": true
+	},
+	"Sound/AudioPlayer.IsPlaying while a Play is scheduled, and after Cancel": {
+		"sound": true
+	},
+	"GUI/Escape opens the menu (MenuOpened) and Escape again closes it (MenuClosed)": {
+		"left": "VirtualInput refuses Escape"
+	},
+	"Input/TouchRotate's rotation for a quarter turn of two fingers, in degrees or radians": {
+		"left": "needs a touch screen"
+	},
+	"Input/TouchTapInWorld for a tap on the world and on a button": {
+		"left": "needs a touch screen"
+	},
+	"Input/the delay from touch-down to TouchLongPress Begin": {
+		"left": "needs a touch screen"
+	}
+}

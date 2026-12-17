@@ -1,0 +1,73 @@
+-- What the server does just before a probe of studio-probes.luau runs on the client (probe-cases.json's `setup`), the same in
+-- a Studio play test (the server's data model) and in r-interface play (the session's eval on the server). Whoever runs it
+-- adds a line that calls one of these. What a probe waits for (a death, a respawn, a teleport) comes 4 s later, once the
+-- client listens.
+local Players = game:GetService("Players")
+local Player = Players:GetPlayers()[1]
+local Character = Player.Character
+local Root = Character:FindFirstChild("HumanoidRootPart")
+local Look = Vector3.new(Root.CFrame.LookVector.X, 0, Root.CFrame.LookVector.Z).Unit
+local Base = Vector3.new(Root.Position.X, 0, Root.Position.Z)
+
+local function Block(Name, Class, Size, Center)
+	local Made = Instance.new(Class)
+	Made.Name = Name
+	Made.Anchored = true
+	Made.Size = Size
+	Made.CFrame = CFrame.lookAt(Center, Center + Look)
+	Made.Parent = workspace
+	return Made
+end
+
+local Setups = {}
+Setups["wall behind"] = function()
+	Block("ProbeWall", "Part", Vector3.new(12, 12, 1), Base - Look * 6 + Vector3.new(0, 6, 0))
+end
+Setups["wall ahead"] = function()
+	Block("ProbeWall", "Part", Vector3.new(80, 12, 1), Base).CFrame = CFrame.new(Base + Vector3.new(0, 6, -10))
+end
+Setups["wall near"] = function()
+	Block("ProbeWall", "Part", Vector3.new(8, 8, 1), Base + Look * 3.5 + Vector3.new(0, 4, 0))
+end
+Setups["seat"] = function()
+	Block("ProbeSeat", "Seat", Vector3.new(2, 1, 2), Base + Look * 4 + Vector3.new(0, 0.5, 0))
+end
+Setups["truss"] = function()
+	Block("ProbeTruss", "TrussPart", Vector3.new(2, 20, 2), Base + Look * 3 + Vector3.new(0, 10, 0))
+end
+Setups["speaker"] = function()
+	local Sound = Instance.new("Sound")
+	Sound.SoundId = "rbxasset://sounds/uuhhh.mp3"
+	Sound.Looped = true
+	Sound.Parent = Block("ProbeSpeaker", "Part", Vector3.new(2, 2, 2), Base + Look * 50 + Vector3.new(0, 2, 0))
+	Sound:Play()
+end
+Setups["tool"] = function()
+	local Tool = Instance.new("Tool")
+	Tool.Name = "ProbeTool"
+	local Handle = Instance.new("Part")
+	Handle.Name = "Handle"
+	Handle.Size = Vector3.new(1, 1, 4)
+	Handle.Parent = Tool
+	Tool.Parent = Player:FindFirstChildOfClass("Backpack")
+end
+Setups["near the prompt"] = function()
+	Character:PivotTo(CFrame.new(-30, 4, -4))
+end
+Setups["health 0"] = function()
+	task.delay(4, function()
+		Character:FindFirstChildOfClass("Humanoid").Health = 0
+	end)
+end
+Setups["respawn"] = function()
+	task.delay(4, function()
+		Player:LoadCharacter()
+	end)
+end
+Setups["teleport"] = function()
+	task.delay(4, function()
+		pcall(function()
+			game:GetService("TeleportService"):TeleportAsync(game.PlaceId, { Player })
+		end)
+	end)
+end

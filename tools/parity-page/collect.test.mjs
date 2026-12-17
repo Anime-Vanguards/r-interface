@@ -377,6 +377,33 @@ test('Play: each queued Studio probe is a case of its group, not measured', () =
 	}
 });
 
+test('Play: a probe Studio answered is compared as a step is, within its tolerance', () => {
+	const key = 'Boot/loads';
+	const boot = (line, { tol = 0.3, ran = { [key]: { line } }, source = 'studio-public-api x' } = {}) => {
+		const k = kit({ played: { 'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] }, 'Boot/walks': { lines: [] }, 'Input/studio': { note: 'x' } } });
+		try {
+			writeFileSync(join(k.root, PROBES_FILE), 'Probe("Boot", "loads", "https://x", "none", function()\n');
+			writeFileSync(join(k.root, 'tools/play/probe-cases.json'), JSON.stringify({ [key]: { tol } }));
+			writeFileSync(join(k.root, 'data/studio/play/probes.json'), JSON.stringify({ source, studio: 'Roblox Studio 0.751.630.1', probes: { [key]: { line: 'rose 7.20' } } }));
+			const record = JSON.parse(readFileSync(join(k.records, 'play.json'), 'utf8'));
+			writeFileSync(join(k.records, 'play.json'), JSON.stringify({ ...record, probes: ran }));
+			const { category, results } = playCategory(k.records, sites(), { ...k, causes: {} });
+			const group = category.groups.find((g) => g.name === 'Boot');
+			return { passes: group.passing.some((c) => c.name === 'loads'), failing: group.failing.find((c) => c.name === 'loads'), result: results.Boot.loads };
+		} finally {
+			rmSync(k.root, { recursive: true, force: true });
+		}
+	};
+	assert.deepEqual(boot('rose 7.31'), { passes: true, failing: undefined, result: { lines: ['rose 7.20'], differ: [] } });
+	assert.deepEqual(boot('rose 7.80').result, { lines: ['rose 7.20'], differ: [[0, 'rose 7.80']] });
+	assert.equal(boot('rose 7.21', { tol: 0 }).passes, false);
+	assert.equal(boot('fell 7.20').passes, false);
+	assert.deepEqual(boot('', { ran: { [key]: { error: 'no line' } } }).result.differ, [[0, 'error no line']]);
+	assert.equal(boot('', { ran: { [key]: { note: 'needs Studio' } } }).failing.note, 'needs Studio');
+	assert.throws(() => boot('', { ran: {} }), /has no probe Boot\/loads/);
+	assert.throws(() => boot('rose 7.20', { source: 'a simulator' }), /names no allowed source/);
+});
+
 test('the queued Studio probes name Play groups, each name once, each with a docs source', () => {
 	const text = readFileSync(join(ROOT, PROBES_FILE), 'utf8');
 	const probes = studioProbes(text);
@@ -386,7 +413,7 @@ test('the queued Studio probes name Play groups, each name once, each with a doc
 	assert.equal(new Set(probes.map((p) => `${p.group}/${p.name}`)).size, probes.length);
 	// (every Probe line is one the collect reads: a call it can't read would never count)
 	assert.equal(probes.length, text.split('\n').filter((l) => /^\s*Probe\(/.test(l)).length);
-	// (each probe's source is a reference page, named or written out, and no probe drives input from a script)
+	// (each probe's source is a reference page, named or written out, and input comes only from the documented CreateVirtualInput)
 	const docs = new Set([...text.matchAll(/^local ([A-Z_]+) = "https:\/\/create\.roblox\.com\/docs\/[^"]+"$/gm)].map((m) => m[1]));
 	for (const line of text.split(/\r?\n/).filter((l) => /^Probe\(/.test(l))) {
 		const source = /^Probe\("[^"]+", "[^"]+", ([A-Z_]+|"[^"]+")/.exec(line)?.[1] ?? '';

@@ -28,6 +28,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PROBES_CAPTURE, PROBES_FILE, loadProbeCapture, studioProbes } from '../play/probe-cases.mjs';
 import { captureFile, id, loadCauses, loadScenarios, sameLine, scenarioLine, stepLine } from '../play/scenarios.mjs';
 import { membersFileOf, scopeFiles } from './members.mjs';
 import { ENGINES, slugs } from './render.mjs';
@@ -35,6 +36,7 @@ import { loadPublished } from '../studio-recordings/run.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLIENT = /Roblox (\d+\.\d+)\.\S+ client/;
+const STUDIO = /Roblox Studio (\d+\.\d+)\./;
 
 // A capture's source that counts as Roblox's answer (a Studio recording through documented APIs, one maintainers made with our
 // own automation tool, or the documentation)
@@ -258,24 +260,17 @@ export function causeLink(cause, sites) {
 	return { site: cause.engine, href: `${href}#${slugs(cases.map((c) => c.name))[at]}`, label: `${label} › ${cause.case}`, failing: at < group.failing.length };
 }
 
-// The Studio probes queued for Play behaviours no scenario covers (tools/play/studio-probes.luau), one per
-// `Probe("<group>", "<name>", ...)` line: [{ group, name, line }]
-export const PROBES_FILE = 'tools/play/studio-probes.luau';
+// The Studio probes for Play behaviours no scenario covers (tools/play/studio-probes.luau), a case each. One that Studio has
+// answered (data/studio/play/probes.json) matches when r-interface play's line reads as Studio's, as a scenario's step does;
+// every other one is a miss.
+export { PROBES_FILE, studioProbes };
 export const PROBE_QUEUED = 'not measured: a Studio probe is queued for it (tools/play/studio-probes.luau)';
-export function studioProbes(text) {
-	const out = [];
-	for (const [k, line] of text.split(/\r?\n/).entries()) {
-		const m = /^Probe\("([^"]+)", "([^"]+)", /.exec(line);
-		if (m) out.push({ group: m[1], name: m[2], line: k + 1 });
-	}
-	return out;
-}
 
 // The Play category and its results: a group per scenario group, a case per scenario, a result per step
 export function playCategory(records, sites, { scenarios = loadScenarios(), causes = loadCauses(scenarios), root = ROOT } = {}) {
 	const file = join(records, 'play.json');
 	if (!existsSync(file)) throw new Error(`collect: no ${file}: run tools/play/run.mjs`);
-	const played = readJson(file).scenarios ?? {};
+	const { scenarios: played = {}, probes: ran = {} } = readJson(file);
 	const clients = new Set();
 	let automation = 0;
 	const results = {};
@@ -326,12 +321,28 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		((results[s.group] ??= {}))[s.name] = { lines: truth, differ };
 	}
 	const probesPath = join(root, PROBES_FILE);
+	const casesPath = join(root, 'tools', 'play', 'probe-cases.json');
+	const cases = existsSync(casesPath) ? readJson(casesPath) : {};
+	const answers = loadProbeCapture(root);
+	if (answers && !ALLOWED_SOURCE.test(answers.source ?? '')) throw new Error(`collect: ${PROBES_CAPTURE} names no allowed source`);
 	for (const p of existsSync(probesPath) ? studioProbes(readFileSync(probesPath, 'utf8')) : []) {
 		const group = groups.find((g) => g.name === p.group);
 		if (!group) throw new Error(`collect: ${PROBES_FILE}:${p.line} names the group ${p.group}, which scenarios.json does not have`);
 		if ([...group.failing, ...group.passing].some((c) => c.name === p.name)) throw new Error(`collect: ${PROBES_FILE}:${p.line}: ${p.group} already has a case named ${p.name}`);
 		group.total++;
-		group.failing.push({ name: p.name, note: PROBE_QUEUED, path: PROBES_FILE, line: p.line });
+		const where = { path: PROBES_FILE, line: p.line };
+		const key = `${p.group}/${p.name}`;
+		const truth = answers?.probes?.[key]?.line;
+		if (truth === undefined) { group.failing.push({ name: p.name, note: PROBE_QUEUED, ...where }); continue; }
+		const run = ran[key];
+		if (!run) throw new Error(`collect: ${file} has no probe ${key}: run tools/play/run.mjs on every recorded probe`);
+		clients.add(STUDIO.exec(answers.studio ?? '')[1]);
+		if (run.note) { group.failing.push({ name: p.name, note: run.note, ...where }); continue; }
+		const ours = run.line ?? `error ${run.error}`;
+		const same = sameLine(truth, ours, cases[key]?.tol);
+		if (same) { group.match++; group.passing.push({ name: p.name, ...where }); }
+		else group.failing.push({ name: p.name, match: 0, total: 1, unit: 'lines', ...where });
+		((results[p.group] ??= {}))[p.name] = { lines: [truth], differ: same ? [] : [[0, ours]] };
 	}
 	const roblox = clients.size ? `Roblox ${[...clients].sort().join(' and ')} client` : 'Roblox client';
 	return {

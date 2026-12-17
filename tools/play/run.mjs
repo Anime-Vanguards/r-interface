@@ -12,17 +12,24 @@
 // frame 0's steps.
 // A scenario that needs what this run lacks (Roblox's player scripts without --roblox-content, r-object's video without
 // --r-object, a feature r-interface play does not have yet) gets a note, or its first step says what is missing.
+//
+// After the scenarios it plays every probe of studio-probes.luau that Studio has answered (probe-cases.mjs), each in a session
+// of its own: the probe's setup on the server, then the probe on the client, whose one line is kept. --probes plays every
+// probe that can run, recorded or not; --only takes a probe's <group>/<name> too.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
+import { loadProbeCapture, loadProbes, probeId, probeText, setupText } from './probe-cases.mjs';
 import { HERE, NEEDS, PLACES, ROOT, SAME_FRAME, id, loadScenarios, rInterfaceEvent, stepLine } from './scenarios.mjs';
 
-const USAGE = 'usage: run.mjs --engine <r-interface> --out <play.json> [--only <group/name>,...] [--roblox-content <dir>] [--r-object <r-object>] [--keep <dir>] [--online]';
+const USAGE = 'usage: run.mjs --engine <r-interface> --out <play.json> [--only <group/name>,...] [--roblox-content <dir>] [--r-object <r-object>] [--keep <dir>] [--online] [--probes]';
 const READY_FRAMES = 1800;
 const TIMEOUT_MS = 240_000;
+// The longest a probe may take, in frames at 60 a second (one waits 200 s for Player.Idled)
+const PROBE_FRAMES = 15_000;
 
 // One r-interface play session: send(command) resolves with its reply
 export function session(engine, argv, env) {
@@ -111,7 +118,7 @@ export async function firstFrame(game, probe) {
 async function play(s, opts, probes) {
 	if (s.needs === 'studio' && !opts.robloxContent) return { note: NEEDS.studio };
 	if (s.needs === 'r-object' && !opts.rObject) return { note: NEEDS["r-object"] };
-	const viewport = (s.viewport ?? [1280, 720]).join('x');
+	const viewport = (s.viewport ?? [1920, 1080]).join('x');
 	const out = mkdtempSync(join(opts.keep ?? tmpdir(), 'play-'));
 	const argv = [PLACES[s.place ?? 'playground'], '--headless', '--session', '--fps', '60', '--viewport', viewport, '--out', out];
 	if (s.device === 'touch') argv.push('--device', 'touch');
@@ -170,11 +177,48 @@ async function play(s, opts, probes) {
 	}
 }
 
+// Plays one probe; returns { line } or { note } / { error }
+async function playProbe(p, opts, probes) {
+	if (p.place === 'roblox-scripts' && !opts.robloxContent) return { note: NEEDS.studio };
+	const out = mkdtempSync(join(opts.keep ?? tmpdir(), 'probe-'));
+	const argv = [PLACES[p.place], '--headless', '--session', '--fps', '60', '--viewport', '1920x1080', '--out', out];
+	if (!opts.online && p.place !== 'roblox-scripts') argv.push('--offline');
+	const env = { ...process.env };
+	if (opts.robloxContent) env.R_INTERFACE_ROBLOX_CONTENT = opts.robloxContent;
+	const game = session(opts.engine, argv, env);
+	try {
+		const ready = await game.ready;
+		if (ready.type !== 'ready') return { error: short(ready.message ?? JSON.stringify(ready)) };
+		const first = await firstFrame(game, async (call) => evalClient(game, `${probes}\nreturn ${call}`));
+		if (first.error) return { error: first.error };
+		const setup = setupText(p);
+		if (setup) {
+			const made = await game.send({ cmd: 'eval', side: 'server', source: setup });
+			if (made.status !== 'ok') return { error: `its setup: ${short(made.message ?? made.status)}` };
+			await game.send({ cmd: 'step', frames: 2 });
+		}
+		let result = await game.send({ cmd: 'eval', side: 'client', source: probeText(p, 'return __Run()') });
+		const waiting = result.id;
+		for (let frames = 0; result.status === 'yielded'; frames += 10) {
+			if (frames >= PROBE_FRAMES) return { error: `no line after ${PROBE_FRAMES} frames` };
+			const reply = await game.send({ cmd: 'step', frames: 10 });
+			if (reply.type === 'error') return { error: short(reply.message) };
+			result = (reply.evals ?? []).find((e) => e.id === waiting) ?? result;
+		}
+		return result.status === 'ok' ? { line: String(result.values?.[0]) } : { error: short(result.message ?? result.status) };
+	} catch (error) {
+		return { error: short(error.message) };
+	} finally {
+		await game.close();
+		if (!opts.keep) rmSync(out, { recursive: true, force: true });
+	}
+}
+
 // A frame step: the world r-interface play drew at that frame against `r-object video`'s frame of the run's recording at that moment
 async function compareFrames(game, shots, s, lines, out, opts) {
 	const recording = join(out, 'recording');
 	await game.send({ cmd: 'record', action: 'stop', out: recording });
-	const viewport = (s.viewport ?? [1280, 720]).join('x');
+	const viewport = (s.viewport ?? [1920, 1080]).join('x');
 	const video = join(out, 'video');
 	mkdirSync(video, { recursive: true });
 	const result = spawnSync(opts.rObject, videoArgs(recording, shots.map((shot) => shot.time), viewport, video, playsOffline(s, opts)),
@@ -239,7 +283,7 @@ async function main(argv) {
 	const opts = {};
 	for (let i = 0; i < argv.length; i++) {
 		const key = argv[i].replace(/^--/, '');
-		if (key === 'online') { opts.online = true; continue; }
+		if (key === 'online' || key === 'probes') { opts[key] = true; continue; }
 		if (!['engine', 'out', 'only', 'roblox-content', 'r-object', 'keep'].includes(key) || argv[i + 1] === undefined) throw new Error(`${USAGE} (bad argument ${argv[i]})`);
 		opts[key.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = argv[++i];
 	}
@@ -250,7 +294,7 @@ async function main(argv) {
 	const file = loadScenarios();
 	const probes = readFileSync(join(HERE, 'probes.luau'), 'utf8');
 	const only = opts.only ? new Set(opts.only.split(',')) : null;
-	const record = { schema: 1, scenarios: {} };
+	const record = { schema: 1, scenarios: {}, probes: {} };
 	const built = hasPlay(opts.engine);
 	for (const s of file.scenarios) {
 		if (only && !only.has(id(s))) continue;
@@ -259,6 +303,14 @@ async function main(argv) {
 		record.scenarios[id(s)] = result;
 		const shown = result.note ?? result.error ?? `${result.lines.filter((l) => l !== null).length} / ${s.steps.length} steps read`;
 		console.log(`${id(s)}: ${shown} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
+	}
+	const recorded = loadProbeCapture()?.probes ?? {};
+	for (const p of loadProbes()) {
+		if (only ? !only.has(probeId(p)) : p.left || !(opts.probes || recorded[probeId(p)])) continue;
+		const started = Date.now();
+		const result = built ? await playProbe(p, opts, probes) : { error: 'r-interface play is not built' };
+		record.probes[probeId(p)] = result;
+		console.log(`${probeId(p)}: ${result.line ?? result.note ?? `error ${result.error}`} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
 	}
 	mkdirSync(join(opts.out, '..'), { recursive: true });
 	writeFileSync(opts.out, `${JSON.stringify(record, null, '\t')}\n`);

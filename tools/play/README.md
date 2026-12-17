@@ -47,6 +47,18 @@ Beside the Play row, the page scores input and play against Roblox's documentati
 "Input and play enum values"; that lookup covers no enum item in the "Input and play API" row, where an item counts only
 once a behaviour case names it (a KeyCode in an `InputBegan` case, a CameraType in a camera walk).
 
+## Probes
+
+`studio-probes.luau` holds the behaviours no scenario covers, a case each in their Play group. A probe runs on the client once its
+character has stood for a second and returns one line. It sends its own keys and mouse through the documented
+`UserInputService:CreateVirtualInput()`, so the same text runs in a Studio play test and in r-interface play. `probe-cases.json` says how each
+runs: its place, what the server does first (`probe-setups.luau`), how far a number may be off (`tol`, as a step's), and why nothing
+records it yet (`left`). `data/studio/play/probes.json` holds Studio's lines, each from takes that agree within that tolerance.
+`run.mjs` plays every recorded probe (`--probes`: every one that can run), and a probe matches when r-interface play's line reads as
+Studio's. One without a line from Studio is a miss.
+
+A scenario and a probe run at a 1920x1080 viewport unless the scenario names another: the view the Studio recordings are taken at.
+
 ## How a step is read
 
 Frame 0 is the first frame after which `Probe.ready()` holds: the character is in the world, the place's log is

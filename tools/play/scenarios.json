@@ -42,8 +42,8 @@
 		{
 			"group": "Input", "name": "wheel", "frames": 12,
 			"events": [
-				{ "f": 2, "mouse": "move", "x": 640, "y": 360 },
-				{ "f": 4, "wheel": 1, "x": 640, "y": 360 }, { "f": 8, "wheel": -1, "x": 640, "y": 360 }
+				{ "f": 2, "mouse": "move", "x": 960, "y": 540 },
+				{ "f": 4, "wheel": 1, "x": 960, "y": 540 }, { "f": 8, "wheel": -1, "x": 960, "y": 540 }
 			],
 			"steps": [
 				{ "f": 6, "probe": "log", "args": ["client", "UIS"], "label": "a wheel notch forward" },
@@ -62,7 +62,7 @@
 			"events": [
 				{ "f": 2, "mouse": "move", "x": 140, "y": 130 },
 				{ "f": 6, "mouse": "down", "button": 1, "x": 140, "y": 130 }, { "f": 8, "mouse": "up", "button": 1, "x": 140, "y": 130 },
-				{ "f": 12, "mouse": "move", "x": 640, "y": 600 }
+				{ "f": 12, "mouse": "move", "x": 960, "y": 900 }
 			],
 			"steps": [
 				{ "f": 4, "probe": "log", "args": ["client", "GUI"], "label": "the pointer enters the button" },
@@ -158,14 +158,14 @@
 		{
 			"group": "Camera", "name": "right-drag turns", "frames": 32,
 			"events": [
-				{ "f": 2, "mouse": "move", "x": 640, "y": 360 },
-				{ "f": 4, "mouse": "down", "button": 2, "x": 640, "y": 360 },
+				{ "f": 2, "mouse": "move", "x": 960, "y": 540 },
+				{ "f": 4, "mouse": "down", "button": 2, "x": 960, "y": 540 },
 				{ "f": 6, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 8, "mouse": "delta", "dx": 10, "dy": 0 },
 				{ "f": 10, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 12, "mouse": "delta", "dx": 10, "dy": 0 },
 				{ "f": 14, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 16, "mouse": "delta", "dx": 10, "dy": 0 },
 				{ "f": 18, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 20, "mouse": "delta", "dx": 10, "dy": 0 },
 				{ "f": 22, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 24, "mouse": "delta", "dx": 10, "dy": 0 },
-				{ "f": 26, "mouse": "up", "button": 2, "x": 640, "y": 360 }
+				{ "f": 26, "mouse": "up", "button": 2, "x": 960, "y": 540 }
 			],
 			"steps": [
 				{ "f": 5, "probe": "mouse", "label": "a right press locks the pointer" },
@@ -176,9 +176,9 @@
 		{
 			"group": "Camera", "name": "wheel zooms", "frames": 18,
 			"events": [
-				{ "f": 2, "mouse": "move", "x": 640, "y": 360 },
-				{ "f": 4, "wheel": 1, "x": 640, "y": 360 },
-				{ "f": 10, "wheel": -1, "x": 640, "y": 360 }, { "f": 11, "wheel": -1, "x": 640, "y": 360 }
+				{ "f": 2, "mouse": "move", "x": 960, "y": 540 },
+				{ "f": 4, "wheel": 1, "x": 960, "y": 540 },
+				{ "f": 10, "wheel": -1, "x": 960, "y": 540 }, { "f": 11, "wheel": -1, "x": 960, "y": 540 }
 			],
 			"steps": [
 				{ "f": 8, "probe": "view", "tol": 0.02, "label": "a notch forward zooms in" },
@@ -232,7 +232,7 @@
 				{ "f": 28, "act": "client:hud-below-bar" },
 				{ "f": 30, "mouse": "move", "x": 140, "y": 170 },
 				{ "f": 32, "mouse": "down", "button": 1, "x": 140, "y": 170 }, { "f": 34, "mouse": "up", "button": 1, "x": 140, "y": 170 },
-				{ "f": 36, "mouse": "move", "x": 640, "y": 600 }
+				{ "f": 36, "mouse": "move", "x": 960, "y": 900 }
 			],
 			"steps": [
 				{ "f": 0, "probe": "button", "label": "a button at offset 100 in a ScreenGui that ignores the inset" },
@@ -256,8 +256,8 @@
 		{
 			"group": "World input", "name": "click detector", "frames": 22,
 			"events": [
-				{ "f": 2, "mouse": "move", "x": 640, "y": 200 },
-				{ "f": 6, "mouse": "down", "button": 1, "x": 640, "y": 200 }, { "f": 8, "mouse": "up", "button": 1, "x": 640, "y": 200 }
+				{ "f": 2, "mouse": "move", "x": 960, "y": 300 },
+				{ "f": 6, "mouse": "down", "button": 1, "x": 960, "y": 300 }, { "f": 8, "mouse": "up", "button": 1, "x": 960, "y": 300 }
 			],
 			"steps": [
 				{ "f": 4, "probe": "log", "args": ["client", "CLICK"], "label": "the pointer hovers the wall's ClickDetector" },
@@ -279,8 +279,8 @@
 			"group": "World input", "name": "tool", "frames": 28,
 			"events": [
 				{ "f": 2, "key": "One", "down": true }, { "f": 3, "key": "One", "down": false },
-				{ "f": 10, "mouse": "move", "x": 640, "y": 200 },
-				{ "f": 12, "mouse": "down", "button": 1, "x": 640, "y": 200 }, { "f": 14, "mouse": "up", "button": 1, "x": 640, "y": 200 }
+				{ "f": 10, "mouse": "move", "x": 960, "y": 300 },
+				{ "f": 12, "mouse": "down", "button": 1, "x": 960, "y": 300 }, { "f": 14, "mouse": "up", "button": 1, "x": 960, "y": 300 }
 			],
 			"steps": [
 				{ "f": 8, "probe": "tool", "label": "1 equips the tool" },
@@ -290,7 +290,7 @@
 		},
 		{
 			"group": "World input", "name": "mouse hit", "frames": 8,
-			"events": [{ "f": 2, "mouse": "move", "x": 640, "y": 200 }, { "f": 5, "mouse": "move", "x": 640, "y": 650 }],
+			"events": [{ "f": 2, "mouse": "move", "x": 960, "y": 300 }, { "f": 5, "mouse": "move", "x": 960, "y": 975 }],
 			"steps": [
 				{ "f": 4, "probe": "hit", "tol": 0.5, "label": "the Mouse hits the wall" },
 				{ "f": 7, "probe": "hit", "tol": 0.5, "label": "and then the floor" }
@@ -355,14 +355,14 @@
 		{
 			"group": "Roblox's player scripts", "name": "right-drag turns", "place": "roblox-scripts", "needs": "studio", "frames": 32,
 			"events": [
-				{ "f": 2, "mouse": "move", "x": 640, "y": 360 },
-				{ "f": 4, "mouse": "down", "button": 2, "x": 640, "y": 360 },
+				{ "f": 2, "mouse": "move", "x": 960, "y": 540 },
+				{ "f": 4, "mouse": "down", "button": 2, "x": 960, "y": 540 },
 				{ "f": 6, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 8, "mouse": "delta", "dx": 10, "dy": 0 },
 				{ "f": 10, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 12, "mouse": "delta", "dx": 10, "dy": 0 },
 				{ "f": 14, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 16, "mouse": "delta", "dx": 10, "dy": 0 },
 				{ "f": 18, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 20, "mouse": "delta", "dx": 10, "dy": 0 },
 				{ "f": 22, "mouse": "delta", "dx": 10, "dy": 0 }, { "f": 24, "mouse": "delta", "dx": 10, "dy": 0 },
-				{ "f": 26, "mouse": "up", "button": 2, "x": 640, "y": 360 }
+				{ "f": 26, "mouse": "up", "button": 2, "x": 960, "y": 540 }
 			],
 			"steps": [
 				{ "f": 5, "probe": "mouse", "label": "a right press locks the pointer" },
@@ -372,7 +372,7 @@
 		},
 		{
 			"group": "Roblox's player scripts", "name": "wheel zooms", "place": "roblox-scripts", "needs": "studio", "frames": 30,
-			"events": [{ "f": 2, "mouse": "move", "x": 640, "y": 360 }, { "f": 4, "wheel": 1, "x": 640, "y": 360 }],
+			"events": [{ "f": 2, "mouse": "move", "x": 960, "y": 540 }, { "f": 4, "wheel": 1, "x": 960, "y": 540 }],
 			"steps": [
 				{ "f": 28, "probe": "view", "tol": 0.02, "label": "a notch forward zooms in" }
 			]
@@ -380,13 +380,13 @@
 		{
 			"group": "Roblox's player scripts", "name": "first person", "place": "roblox-scripts", "needs": "studio", "frames": 60,
 			"events": [
-				{ "f": 2, "mouse": "move", "x": 640, "y": 360 },
-				{ "f": 4, "wheel": 1, "x": 640, "y": 360 }, { "f": 6, "wheel": 1, "x": 640, "y": 360 },
-				{ "f": 8, "wheel": 1, "x": 640, "y": 360 }, { "f": 10, "wheel": 1, "x": 640, "y": 360 },
-				{ "f": 12, "wheel": 1, "x": 640, "y": 360 }, { "f": 14, "wheel": 1, "x": 640, "y": 360 },
-				{ "f": 16, "wheel": 1, "x": 640, "y": 360 }, { "f": 18, "wheel": 1, "x": 640, "y": 360 },
-				{ "f": 20, "wheel": 1, "x": 640, "y": 360 }, { "f": 22, "wheel": 1, "x": 640, "y": 360 },
-				{ "f": 24, "wheel": 1, "x": 640, "y": 360 }, { "f": 26, "wheel": 1, "x": 640, "y": 360 }
+				{ "f": 2, "mouse": "move", "x": 960, "y": 540 },
+				{ "f": 4, "wheel": 1, "x": 960, "y": 540 }, { "f": 6, "wheel": 1, "x": 960, "y": 540 },
+				{ "f": 8, "wheel": 1, "x": 960, "y": 540 }, { "f": 10, "wheel": 1, "x": 960, "y": 540 },
+				{ "f": 12, "wheel": 1, "x": 960, "y": 540 }, { "f": 14, "wheel": 1, "x": 960, "y": 540 },
+				{ "f": 16, "wheel": 1, "x": 960, "y": 540 }, { "f": 18, "wheel": 1, "x": 960, "y": 540 },
+				{ "f": 20, "wheel": 1, "x": 960, "y": 540 }, { "f": 22, "wheel": 1, "x": 960, "y": 540 },
+				{ "f": 24, "wheel": 1, "x": 960, "y": 540 }, { "f": 26, "wheel": 1, "x": 960, "y": 540 }
 			],
 			"steps": [
 				{ "f": 55, "probe": "head", "tol": 0.01, "label": "zooming all the way in hides the head" },

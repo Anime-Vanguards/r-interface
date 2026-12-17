@@ -48,6 +48,70 @@ local function Waits(Seconds)
 	until os.clock() >= Until
 end
 
+-- Input: the documented UserInputService:CreateVirtualInput(), the same calls in Studio and in r-interface play. Positions are
+-- the window's pixels, the top bar included (VirtualInput.ScreenInsets None, its default)
+local Virtual
+local function Input()
+	Virtual = Virtual or UserInputService:CreateVirtualInput()
+	return Virtual
+end
+
+local function Press(Code)
+	Input():SendKey(true, Code, false)
+end
+
+local function Release(Code)
+	Input():SendKey(false, Code, false)
+end
+
+local function Key(Code, Seconds)
+	Press(Code)
+	Waits(Seconds or 0.1)
+	Release(Code)
+	Waits(0.1)
+end
+
+local function Point(At)
+	Input():SendMousePosition(At)
+	Waits(0.1)
+end
+
+local function Click(At, Button)
+	Point(At)
+	Input():SendMouseButton(At, Button or Enum.UserInputType.MouseButton1, true)
+	Waits(0.1)
+	Input():SendMouseButton(At, Button or Enum.UserInputType.MouseButton1, false)
+	Waits(0.1)
+end
+
+local function Wheel(At, Notches)
+	for _ = 1, math.abs(Notches) do
+		Input():SendPointerAction(At, { Wheel = math.sign(Notches) })
+		Waits(0.03)
+	end
+end
+
+local function Middle()
+	return workspace.CurrentCamera.ViewportSize / 2
+end
+
+-- Where a point of the world is on the screen
+local function OnScreen(Position)
+	local At = workspace.CurrentCamera:WorldToViewportPoint(Position)
+	return Vector2.new(At.X, At.Y)
+end
+
+-- A part of the client's own
+local function Part(Name, Size, Frame)
+	local P = Instance.new("Part")
+	P.Name = Name
+	P.Anchored = true
+	P.Size = Size
+	P.CFrame = Frame
+	P.Parent = workspace
+	return P
+end
+
 local CAMERA = "https://create.roblox.com/docs/reference/engine/classes/Camera"
 local CAMERA_TYPE = "https://create.roblox.com/docs/reference/engine/enums/CameraType"
 local HUMANOID = "https://create.roblox.com/docs/reference/engine/classes/Humanoid"
@@ -132,7 +196,15 @@ Probe("Camera", "Humanoid.CameraOffset moves the default camera", HUMANOID, "non
 end)
 Probe("Camera", "the wheel zooms between CameraMinZoomDistance and CameraMaxZoomDistance", PLAYER, "mouse: 40 wheel notches back, then 40 forward", function()
 	local C = Camera()
-	return string.format("min %.2f max %.2f, at %.2f from the subject", Player.CameraMinZoomDistance, Player.CameraMaxZoomDistance, (C.CFrame.Position - C.Focus.Position).Magnitude)
+	local function Distance()
+		return (C.CFrame.Position - C.Focus.Position).Magnitude
+	end
+	Wheel(Middle(), -40)
+	Waits(1.5)
+	local Far = Distance()
+	Wheel(Middle(), 40)
+	Waits(1.5)
+	return string.format("min %.2f max %.2f, at %.2f after 40 notches back, at %.2f after 40 forward", Player.CameraMinZoomDistance, Player.CameraMaxZoomDistance, Far, Distance())
 end)
 Probe("Camera", "CameraMode LockFirstPerson puts the camera in the head and locks the mouse", PLAYER, "none", function()
 	Player.CameraMode = Enum.CameraMode.LockFirstPerson
@@ -142,28 +214,41 @@ Probe("Camera", "CameraMode LockFirstPerson puts the camera in the head and lock
 end)
 Probe("Camera", "DevComputerCameraMode Follow turns the camera with the character", STARTER_PLAYER, "keyboard: hold D 1 s", function()
 	Player.DevComputerCameraMode = Enum.DevComputerCameraMovementMode.Follow
+	Waits(0.2)
 	local Look = Camera().CFrame.LookVector
-	Waits(1.2)
+	Key(Enum.KeyCode.D, 1)
 	return string.format("turned %.3f", Camera().CFrame.LookVector:Dot(Look))
 end)
 Probe("Camera", "DevCameraOcclusionMode Zoom pulls the camera in front of a wall behind it", PLAYER, "server: a wall 6 studs behind the character", function()
 	return string.format("%s, %.2f from the subject", Player.DevCameraOcclusionMode.Name, (Camera().CFrame.Position - Camera().Focus.Position).Magnitude)
 end)
 Probe("Camera", "Shift lock: Shift locks the mouse to the centre and turns the character with the camera", STARTER_PLAYER, "keyboard: Shift, then mouse: move 200 px right", function()
-	return string.format("mouse %s, facing %s", UserInputService.MouseBehavior.Name, V(Root().CFrame.LookVector))
+	Key(Enum.KeyCode.LeftShift)
+	Waits(0.2)
+	local Locked = UserInputService.MouseBehavior.Name
+	if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
+		Input():SendMouseDelta(Vector2.new(200, 0))
+	end
+	Waits(0.5)
+	local Look = Camera().CFrame.LookVector
+	local Flat = Vector3.new(Look.X, 0, Look.Z).Unit
+	return string.format("mouse %s, facing along the camera %.2f", Locked, Root().CFrame.LookVector:Dot(Flat))
 end)
 
 -- Character controls
 Probe("Character", "WalkSpeed 16 walks 16 studs a second", HUMANOID, "none: the probe walks with Humanoid:Move", function()
-	Walk(0.5)
+	-- (away from the test place's wall, 30 studs in front of the spawn)
+	local Back = Vector3.new(0, 0, 1)
+	Walk(0.5, Back)
 	local Start = Root().Position
-	Walk(2)
+	Walk(2, Back)
 	return string.format("speed %.2f, %.2f studs in 2 s", Humanoid().WalkSpeed, (Root().Position - Start).Magnitude)
 end)
 Probe("Character", "a jump rises to JumpHeight 7.2 (UseJumpPower false)", HUMANOID, "none: the probe sets Humanoid.Jump", function()
 	local Floor, Top = Root().Position.Y, Root().Position.Y
 	Jump()
-	for _ = 1, 90 do
+	local Until = os.clock() + 1.5
+	while os.clock() < Until do
 		task.wait()
 		Top = math.max(Top, Root().Position.Y)
 	end
@@ -217,7 +302,8 @@ Probe("Character", "SetStateEnabled(Jumping, false) stops a jump", HUMANOID, "no
 	Humanoid():SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
 	local Floor, Top = Root().Position.Y, Root().Position.Y
 	Jump()
-	for _ = 1, 60 do
+	local Until = os.clock() + 1
+	while os.clock() < Until do
 		task.wait()
 		Top = math.max(Top, Root().Position.Y)
 	end
@@ -248,13 +334,28 @@ Probe("Character", "Health 0: Died, then a new character after RespawnTime", PLA
 	return string.format("died %s, respawn after %.1f s (RespawnTime %.1f)", tostring(Died ~= nil), os.clock() - T, Players.RespawnTime)
 end)
 Probe("Character", "arrow keys walk as WASD do", STARTER_PLAYER, "keyboard: hold Up 1 s, then Left 1 s", function()
-	return "MoveDirection " .. V(Humanoid().MoveDirection)
+	Press(Enum.KeyCode.Up)
+	Waits(0.5)
+	local Up = Humanoid().MoveDirection
+	Release(Enum.KeyCode.Up)
+	Waits(0.3)
+	local Pass = pcall(Press, Enum.KeyCode.Down)
+	Waits(0.5)
+	local Down = Humanoid().MoveDirection
+	if Pass then
+		Release(Enum.KeyCode.Down)
+	end
+	return string.format("Up %s, Down %s", V(Up), V(Down))
 end)
 Probe("Character", "DevComputerMovementMode ClickToMove walks to a clicked point", STARTER_PLAYER, "mouse: click the floor 10 studs ahead", function()
 	Player.DevComputerMovementMode = Enum.DevComputerMovementMode.ClickToMove
+	Waits(0.5)
 	local Start = Root().Position
-	Waits(2)
-	return "moved " .. V(Root().Position - Start)
+	local Goal = Vector3.new(Start.X, 0, Start.Z - 10)
+	Click(OnScreen(Goal))
+	Waits(3)
+	local Left = Root().Position - Goal
+	return string.format("%.1f studs from the clicked point, from %.1f", Vector3.new(Left.X, 0, Left.Z).Magnitude, 10)
 end)
 
 -- Roblox's player scripts (the PlayerModule a client adds when StarterPlayerScripts has none)
@@ -285,13 +386,37 @@ Probe("Input", "a desktop client's devices", UIS, "none", function()
 	return string.format("keyboard %s mouse %s touch %s gamepad %s, preferred %s", tostring(UserInputService.KeyboardEnabled), tostring(UserInputService.MouseEnabled), tostring(UserInputService.TouchEnabled), tostring(UserInputService.GamepadEnabled), UserInputService.PreferredInput.Name)
 end)
 Probe("Input", "GetLastInputType after a key and a mouse move", UIS, "keyboard: Q; mouse: move 10 px", function()
-	return "last " .. UserInputService:GetLastInputType().Name
+	Key(Enum.KeyCode.Q)
+	local A = UserInputService:GetLastInputType().Name
+	Point(Vector2.new(400, 300))
+	Point(Vector2.new(410, 300))
+	return string.format("last %s after the key, %s after the move", A, UserInputService:GetLastInputType().Name)
 end)
 Probe("Input", "gameProcessedEvent is true for a click on a TextButton and false on the world", UIS, "mouse: click the button, then the floor", function()
-	return "see the PlayLog's InputBegan lines"
+	local G = Instance.new("ScreenGui")
+	G.IgnoreGuiInset = true
+	local B = Instance.new("TextButton")
+	B.Position = UDim2.fromOffset(600, 300)
+	B.Size = UDim2.fromOffset(100, 40)
+	B.Parent = G
+	G.Parent = Player.PlayerGui
+	Waits(0.1)
+	local Seen = {}
+	local C = UserInputService.InputBegan:Connect(function(Made, Processed)
+		if Made.UserInputType == Enum.UserInputType.MouseButton1 then
+			table.insert(Seen, tostring(Processed))
+		end
+	end)
+	Click(Vector2.new(650, 320))
+	Click(Vector2.new(900, 800))
+	C:Disconnect()
+	G:Destroy()
+	return "button then world " .. table.concat(Seen, " ")
 end)
 Probe("Input", "GetMouseLocation counts from the window's top-left, the top bar included", UIS, "mouse: move to 400 300", function()
-	return "at " .. tostring(UserInputService:GetMouseLocation())
+	Point(Vector2.new(400, 300))
+	local M = Player:GetMouse()
+	return string.format("at %s, Mouse.X and Y %d %d", tostring(UserInputService:GetMouseLocation()), M.X, M.Y)
 end)
 Probe("Input", "MouseIconEnabled false hides the cursor", UIS, "none", function()
 	UserInputService.MouseIconEnabled = false
@@ -302,39 +427,101 @@ Probe("GUI", "PlayerGui.ScreenOrientation and CurrentScreenOrientation on a desk
 	return string.format("ScreenOrientation %s, CurrentScreenOrientation %s, StarterGui %s", Gui.ScreenOrientation.Name, Gui.CurrentScreenOrientation.Name, game:GetService("StarterGui").ScreenOrientation.Name)
 end)
 Probe("Input", "Mouse.UnitRay, Mouse.Origin and ViewportPointToRay start at the camera's position, or on its near plane", MOUSE, "mouse: move to 250 350", function()
-	local Mouse = game:GetService("Players").LocalPlayer:GetMouse()
-	local Camera = workspace.CurrentCamera
-	local Viewport = Camera:ViewportPointToRay(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2, 5)
-	return string.format("ray origin %s, Origin %s, camera %s, NearPlaneZ %.3f, ViewportPointToRay depth 5 origin %s", tostring(Mouse.UnitRay.Origin), tostring(Mouse.Origin.Position), tostring(Camera.CFrame.Position), Camera.NearPlaneZ, tostring(Viewport.Origin))
+	Point(Vector2.new(250, 350))
+	local Mouse = Player:GetMouse()
+	local C = workspace.CurrentCamera
+	local Ray = C:ViewportPointToRay(C.ViewportSize.X / 2, C.ViewportSize.Y / 2, 5)
+	local function From(Position)
+		return (Position - C.CFrame.Position).Magnitude
+	end
+	return string.format("from the camera: UnitRay %.3f, Origin %.3f, ViewportPointToRay at depth 5 %.3f; NearPlaneZ %.3f", From(Mouse.UnitRay.Origin), From(Mouse.Origin.Position), From(Ray.Origin), C.NearPlaneZ)
 end)
 Probe("Input", "MouseDeltaSensitivity scales GetMouseDelta while the mouse is locked", UIS, "mouse: lock to centre, move 100 px", function()
-	return string.format("sensitivity %.2f, delta %s", UserInputService.MouseDeltaSensitivity, tostring(UserInputService:GetMouseDelta()))
+	local Deltas, Read = {}, {}
+	local C = UserInputService.InputChanged:Connect(function(Made)
+		if Made.UserInputType == Enum.UserInputType.MouseMovement and Made.Delta.X ~= 0 then
+			table.insert(Deltas, string.format("%.2f", Made.Delta.X))
+		end
+	end)
+	for _, Sensitivity in { 1, 0.5, 2 } do
+		UserInputService.MouseDeltaSensitivity = Sensitivity
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		Waits(0.2)
+		table.clear(Deltas)
+		Input():SendMouseDelta(Vector2.new(100, 0))
+		Waits(0.2)
+		Read[Sensitivity] = table.concat(Deltas, " ")
+	end
+	C:Disconnect()
+	UserInputService.MouseDeltaSensitivity = 1
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	return string.format("100 px gives Delta %s at 1, %s at 0.5, %s at 2", Read[1], Read[0.5], Read[2])
 end)
 Probe("Input", "ContextActionService: an action bound later with the same priority takes the key first", CAS, "keyboard: Q", function()
 	local Order = {}
-	ContextActionService:BindAction("First", function()
-		table.insert(Order, "First")
-		return Enum.ContextActionResult.Pass
-	end, false, Enum.KeyCode.Q)
-	ContextActionService:BindAction("Second", function()
-		table.insert(Order, "Second")
-		return Enum.ContextActionResult.Pass
-	end, false, Enum.KeyCode.Q)
-	Waits(1)
-	return table.concat(Order, " ")
+	for _, Name in { "First", "Second" } do
+		ContextActionService:BindAction(Name, function(_, State)
+			if State ~= Enum.UserInputState.Cancel then
+				table.insert(Order, Name .. " " .. State.Name)
+			end
+			return Enum.ContextActionResult.Pass
+		end, false, Enum.KeyCode.Q)
+	end
+	Waits(0.1)
+	Key(Enum.KeyCode.Q)
+	ContextActionService:UnbindAction("First")
+	ContextActionService:UnbindAction("Second")
+	return table.concat(Order, ", ")
 end)
 Probe("Input", "ContextActionService: Sink stops lower actions and UserInputService still hears the key", CAS, "keyboard: E", function()
-	return "see the PlayLog"
+	local Seen = {}
+	ContextActionService:BindAction("Lower", function()
+		table.insert(Seen, "Lower")
+		return Enum.ContextActionResult.Pass
+	end, false, Enum.KeyCode.J)
+	ContextActionService:BindAction("Upper", function(_, State)
+		if State == Enum.UserInputState.Begin then
+			table.insert(Seen, "Upper")
+		end
+		return Enum.ContextActionResult.Sink
+	end, false, Enum.KeyCode.J)
+	Waits(0.1)
+	table.clear(Seen)
+	local C = UserInputService.InputBegan:Connect(function(Made, Processed)
+		table.insert(Seen, string.format("InputBegan %s processed %s", Made.KeyCode.Name, tostring(Processed)))
+	end)
+	Key(Enum.KeyCode.J)
+	C:Disconnect()
+	ContextActionService:UnbindAction("Upper")
+	ContextActionService:UnbindAction("Lower")
+	return table.concat(Seen, ", ")
 end)
 Probe("Input", "a held key repeats no InputBegan", UIS, "keyboard: hold Q 1 s", function()
-	return "see the PlayLog's InputBegan count"
+	local Began, Ended = 0, 0
+	local A = UserInputService.InputBegan:Connect(function()
+		Began += 1
+	end)
+	local B = UserInputService.InputEnded:Connect(function()
+		Ended += 1
+	end)
+	Key(Enum.KeyCode.Q, 1)
+	A:Disconnect()
+	B:Disconnect()
+	return string.format("held 1 s: %d InputBegan, %d InputEnded", Began, Ended)
 end)
 Probe("Input", "Mouse.Hit and Target over a part, and TargetFilter", MOUSE, "mouse: point at the wall", function()
+	local Back = workspace:FindFirstChild("Target") or Part("Back", Vector3.new(24, 12, 1), CFrame.new(0, 6, -30))
+	local Front = Part("Front", Vector3.new(4, 4, 1), CFrame.new(0, 8, -20))
+	Waits(0.2)
 	local M = Player:GetMouse()
-	local Target = M.Target and M.Target.Name or "nil"
-	M.TargetFilter = M.Target
-	task.wait()
-	return string.format("target %s, then %s", Target, M.Target and M.Target.Name or "nil")
+	Point(OnScreen(Front.Position))
+	local First, Hit = M.Target and M.Target.Name or "nil", M.Hit.Position.Z
+	M.TargetFilter = Front
+	Waits(0.1)
+	local Second, Behind = M.Target and M.Target.Name or "nil", M.Hit.Position.Z
+	M.TargetFilter = nil
+	Front:Destroy()
+	return string.format("target %s at z %.2f, filtered %s at z %.2f", First, Hit, if Second == Back.Name then "the wall behind" else Second, Behind)
 end)
 Probe("Input", "Mouse.Icon replaces the cursor image", MOUSE, "none", function()
 	Player:GetMouse().Icon = "rbxasset://textures/ArrowCursor.png"
@@ -343,20 +530,101 @@ end)
 
 -- World input
 Probe("World input", "ClickDetector.MaxActivationDistance (32 by default) stops clicks from further away", CLICK, "mouse: click the wall from 40 studs", function()
-	return "see the PlayServer log"
+	local Wall = workspace:FindFirstChild("Target") or Part("Wall", Vector3.new(24, 12, 1), CFrame.new(0, 6, -30))
+	local D = Wall:FindFirstChildOfClass("ClickDetector") or Instance.new("ClickDetector", Wall)
+	local Default = Instance.new("ClickDetector").MaxActivationDistance
+	local Clicks = 0
+	local C = D.MouseClick:Connect(function()
+		Clicks += 1
+	end)
+	local Away = (Root().Position - Wall.Position).Magnitude
+	local Counts = {}
+	for _, Distance in { math.floor(Away) - 5, math.ceil(Away) + 5 } do
+		D.MaxActivationDistance = Distance
+		Waits(0.2)
+		Clicks = 0
+		Click(OnScreen(Wall.Position))
+		Waits(0.2)
+		table.insert(Counts, Clicks)
+	end
+	C:Disconnect()
+	return string.format("default %.0f; %d clicks from 5 studs too far, %d from 5 studs inside", Default, Counts[1], Counts[2])
 end)
 Probe("World input", "ProximityPrompt.HoldDuration: Triggered only after the hold", PROMPT, "keyboard: hold E for half the HoldDuration, then all of it", function()
-	return "see the PlayLog"
+	local Prompt = workspace:FindFirstChildWhichIsA("ProximityPrompt", true)
+	Prompt.HoldDuration = 1
+	local Seen = {}
+	for _, Name in { "PromptButtonHoldBegan", "PromptButtonHoldEnded", "Triggered" } do
+		(Prompt :: any)[Name]:Connect(function()
+			table.insert(Seen, Name)
+		end)
+	end
+	Waits(0.5)
+	Key(Enum.KeyCode.E, 0.4)
+	Waits(0.3)
+	local Short = table.concat(Seen, " ")
+	table.clear(Seen)
+	Key(Enum.KeyCode.E, 1.4)
+	Waits(0.3)
+	return string.format("held 0.4 s: %s; held 1.4 s: %s", Short, table.concat(Seen, " "))
 end)
 Probe("World input", "ProximityPrompt hides beyond MaxActivationDistance", PROMPT, "keyboard: walk away with S", function()
-	return "see the PlayLog's PromptHidden"
+	local Prompt = workspace:FindFirstChildWhichIsA("ProximityPrompt", true)
+	local Seen = {}
+	Prompt.PromptShown:Connect(function()
+		table.insert(Seen, "shown")
+	end)
+	Prompt.PromptHidden:Connect(function()
+		table.insert(Seen, "hidden")
+	end)
+	local Away = (Root().Position - Prompt.Parent.Position).Magnitude
+	for _, Distance in { Away - 1, Away + 1, Away - 1 } do
+		Prompt.MaxActivationDistance = Distance
+		Waits(0.5)
+	end
+	return "a stud too far, inside, too far again: " .. (if #Seen > 0 then table.concat(Seen, " ") else "nothing")
 end)
 Probe("World input", "Tool.RequiresHandle false equips a Tool without a Handle", TOOL, "keyboard: 1", function()
-	local Tool = Player.Character:FindFirstChildOfClass("Tool")
-	return "equipped " .. (Tool and Tool.Name or "nothing")
+	local Out = {}
+	for _, Requires in { false, true } do
+		local T = Instance.new("Tool")
+		T.Name = "Bare"
+		T.RequiresHandle = Requires
+		local Equipped = 0
+		T.Equipped:Connect(function()
+			Equipped += 1
+		end)
+		T.Parent = Player.Backpack
+		Humanoid():EquipTool(T)
+		Waits(0.3)
+		table.insert(Out, string.format("RequiresHandle %s: in the character %s, Equipped %d", tostring(Requires), tostring(T.Parent == Player.Character), Equipped))
+		T:Destroy()
+		Waits(0.1)
+	end
+	return table.concat(Out, "; ")
 end)
 Probe("World input", "Tool.ManualActivationOnly stops a click from activating it", TOOL, "keyboard: 1; mouse: click", function()
-	return "see the PlayLog"
+	local Out = {}
+	for _, Manual in { false, true } do
+		local T = Instance.new("Tool")
+		T.RequiresHandle = false
+		T.ManualActivationOnly = Manual
+		local Count = 0
+		T.Activated:Connect(function()
+			Count += 1
+		end)
+		T.Parent = Player.Backpack
+		Humanoid():EquipTool(T)
+		Waits(0.3)
+		Click(Vector2.new(900, 800))
+		local Clicked = Count
+		T:Activate()
+		Waits(0.1)
+		table.insert(Out, string.format("ManualActivationOnly %s: a click %d, Activate() %d", tostring(Manual), Clicked, Count - Clicked))
+		T:Destroy()
+		Waits(0.1)
+	end
+	return table.concat(Out, "; ")
 end)
 
 -- GUI and boot
@@ -378,7 +646,17 @@ Probe("Boot", "ReplicatedFirst:RemoveDefaultLoadingScreen and game.Loaded", REPL
 	return "IsLoaded " .. tostring(game:IsLoaded())
 end)
 Probe("Boot", "StarterPlayerScripts and StarterCharacterScripts are copied", STARTER_PLAYER, "none", function()
-	return string.format("player scripts %d, character scripts %s", #Player.PlayerScripts:GetChildren(), tostring(Player.Character:FindFirstChild("Animate") ~= nil))
+	local function Copied(From, To)
+		local Missing = {}
+		for _, Item in From:GetChildren() do
+			if not To:FindFirstChild(Item.Name) then
+				table.insert(Missing, Item.Name)
+			end
+		end
+		return string.format("%d of %d", #From:GetChildren() - #Missing, #From:GetChildren())
+	end
+	local Starter = game:GetService("StarterPlayer")
+	return string.format("player scripts %s, character scripts %s", Copied(Starter.StarterPlayerScripts, Player.PlayerScripts), Copied(Starter.StarterCharacterScripts, Player.Character))
 end)
 Probe("Boot", "Players.CharacterAutoLoads false spawns no character", PLAYERS, "server: CharacterAutoLoads false before the join", function()
 	Waits(3)
@@ -419,7 +697,26 @@ Probe("Sound", "PlaybackSpeed 2 halves the time to Ended", SOUND, "none", functi
 	return string.format("%.2f s for %.2f", os.clock() - T, S.TimeLength)
 end)
 Probe("Sound", "Pause keeps TimePosition and Resume continues", SOUND, "none", function()
-	return "see the probe's TimePosition lines"
+	local S = Instance.new("Sound")
+	S.SoundId = "rbxasset://sounds/uuhhh.mp3"
+	S.Looped = true
+	S.Parent = SoundService
+	if not S.IsLoaded then
+		S.Loaded:Wait()
+	end
+	S:Play()
+	Waits(0.2)
+	S:Pause()
+	Waits(0.1)
+	local At = S.TimePosition
+	Waits(0.3)
+	local Held = S.TimePosition - At
+	S:Resume()
+	Waits(0.1)
+	local Playing = S.IsPlaying
+	local On = S.TimePosition ~= At
+	S:Destroy()
+	return string.format("paused moved %.3f, paused past the start %s, resumed playing %s, moved on %s", Held, tostring(At > 0), tostring(Playing), tostring(On))
 end)
 Probe("Sound", "a Sound in a part is quieter far away (RollOffMode Inverse)", SOUND, "server: a part 50 studs away with a playing Sound", function()
 	return "see SoundService's listener"
@@ -491,8 +788,16 @@ Probe("World input", "ProximityPrompt.ClickablePrompt: a click on the prompt tri
 	Prompt.Triggered:Connect(function()
 		N += 1
 	end)
-	Waits(3)
-	return string.format("triggered %d times, ClickablePrompt %s", N, tostring(Prompt.ClickablePrompt))
+	local Out = {}
+	for _, Clickable in { true, false } do
+		Prompt.ClickablePrompt = Clickable
+		Waits(0.5)
+		N = 0
+		Click(OnScreen(Prompt.Parent.Position))
+		Waits(0.3)
+		table.insert(Out, string.format("ClickablePrompt %s: %d", tostring(Clickable), N))
+	end
+	return "triggered by a click, " .. table.concat(Out, ", ")
 end)
 
 -- Character
@@ -758,30 +1063,42 @@ end)
 Probe("Input", "GuiObject.InputChanged for the mouse wheel over a frame", GUI_OBJECT, "mouse: over the probe's frame, 3 wheel notches", function()
 	local G = Instance.new("ScreenGui")
 	local F = Instance.new("Frame")
-	F.Size = UDim2.fromScale(1, 1)
+	F.Position = UDim2.fromOffset(600, 300)
+	F.Size = UDim2.fromOffset(300, 300)
 	F.Parent = G
 	G.Parent = Player.PlayerGui
+	Waits(0.1)
+	Point(Vector2.new(700, 450))
 	local Kinds = {}
-	F.InputChanged:Connect(function(Input)
-		table.insert(Kinds, Input.UserInputType.Name)
+	F.InputChanged:Connect(function(Made)
+		table.insert(Kinds, string.format("%s %.0f", Made.UserInputType.Name, Made.Position.Z))
 	end)
-	Waits(3)
+	Wheel(Vector2.new(700, 450), 2)
+	Wheel(Vector2.new(700, 450), -1)
+	Waits(0.1)
 	G:Destroy()
 	return "InputChanged " .. (if #Kinds > 0 then table.concat(Kinds, ", ") else "none")
 end)
 Probe("Input", "GuiButton.Modal frees a mouse locked to the centre", GUI_BUTTON, "mouse: move 200 px right with MouseBehavior LockCenter and a visible Modal button", function()
 	local G = Instance.new("ScreenGui")
 	local B = Instance.new("TextButton")
+	B.Size = UDim2.fromOffset(100, 40)
 	B.Modal = true
 	B.Parent = G
 	G.Parent = Player.PlayerGui
 	UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-	local Before = UserInputService:GetMouseLocation()
-	Waits(3)
-	local After = UserInputService:GetMouseLocation()
+	Waits(0.3)
+	local Out = {}
+	for _, Shown in { true, false } do
+		B.Visible = Shown
+		Waits(0.3)
+		Point(Middle() + Vector2.new(200, 0))
+		table.insert(Out, string.format("%s: %.0f px from the centre", if Shown then "Modal shown" else "hidden", (UserInputService:GetMouseLocation() - Middle()).Magnitude))
+	end
 	local Behavior = UserInputService.MouseBehavior.Name
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 	G:Destroy()
-	return string.format("MouseBehavior %s, the cursor moved %.0f px", Behavior, (After - Before).Magnitude)
+	return string.format("MouseBehavior %s, %s", Behavior, table.concat(Out, ", "))
 end)
 
 return Probes
