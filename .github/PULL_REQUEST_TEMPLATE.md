@@ -4,7 +4,7 @@
 
 ## Where it comes from
 
-<!-- One line, as the commit trailer: `Source: docs <url>`, `Source: studio-public-api <capture file>`, `Source: open-source <repo@rev, license>` or `Source: own`. -->
+<!-- One line, as the commit trailer: `Source: docs <url>`, `Source: studio-public-api <capture file>`, `Source: studio-automation <capture file>` (maintainers only), `Source: open-source <repo@rev, license>` or `Source: own`. -->
 
 Source:
 
