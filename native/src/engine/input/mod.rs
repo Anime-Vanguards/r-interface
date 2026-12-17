@@ -4002,41 +4002,76 @@ fn method(f: impl Fn(&Lua, &Rc<Engine>, InstanceId, &Args) -> Ret + 'static) -> 
     Rc::new(f)
 }
 
-/// The UserInputService:CreateVirtualInput() object: scripted input through the same dispatcher.
+/// The UserInputService:CreateVirtualInput() object: scripted input through the same dispatcher. What it refuses is the
+/// reference's (VirtualInput.yaml); the texts of the two errors that name VirtualInput::SendKey's bound keys and
+/// VirtualInput::SendMouseDelta, and which keys those are, are Studio's (studio-public-api parity/virtual_input_keys,
+/// parity/virtual_input_mouse). Pan and Pinch are not sent.
 const VIRTUAL_INPUT: &str = r#"
-local Dispatch, MouseLocation = ...
+local Deliver, MouseLocation, UserInputService = ...
+local GuiService = game:GetService("GuiService")
+-- The keys a play test's core scripts keep
+local Bound = { Tab = true, Escape = true, One = true, F7 = true, F9 = true, ButtonB = true, ButtonStart = true, DPadUp = true, Thumbstick1 = true }
+-- "meaningful only for text-manipulation keys ... Passing true for any other key throws a runtime error"
+local Repeats = { Backspace = true, Delete = true, Left = true, Right = true, Up = true, Down = true }
+local Buttons = { MouseButton1 = 1, MouseButton2 = 2, MouseButton3 = 3 }
 return function()
-	local Virtual = {}
-	local function Point(Position)
+	local Virtual = { ClassName = "VirtualInput", ScreenInsets = Enum.ScreenInsets.None }
+	local function Point(Position, Method)
 		local X, Y = MouseLocation()
-		return (Position and Position.X) or X, (Position and Position.Y) or Y
+		if not Position then
+			return X, Y
+		end
+		X, Y = Position.X, Position.Y
+		-- (the reference: not finite, or beyond 1,000,000 px on either axis; NaN fails the comparison too)
+		if not (math.abs(X) <= 1e6 and math.abs(Y) <= 1e6) then
+			error("VirtualInput::" .. Method .. ": position is not finite or is out of range.", 3)
+		end
+		if Virtual.ScreenInsets == Enum.ScreenInsets.CoreUISafeInsets then
+			local Inset = GuiService:GetGuiInset()
+			X, Y = X + Inset.X, Y + Inset.Y
+		end
+		return X, Y
 	end
 	function Virtual.SendMousePosition(_, Position)
-		local X, Y = Point(Position)
-		Dispatch({ type = "move", x = X, y = Y })
+		local X, Y = Point(Position, "SendMousePosition")
+		Deliver({ type = "move", x = X, y = Y })
 	end
 	function Virtual.SendMouseButton(_, Position, InputType, IsDown, _Repeat)
-		local X, Y = Point(Position)
+		local X, Y = Point(Position, "SendMouseButton")
 		local Name = if type(InputType) == "string" then InputType else (InputType and InputType.Name) or "MouseButton1"
-		local Button = if Name == "MouseButton2" then 2 elseif Name == "MouseButton3" then 3 else 1
-		Dispatch({ type = if IsDown then "down" else "up", button = Button, x = X, y = Y })
+		local Button = Buttons[Name]
+		if not Button then
+			error("VirtualInput::SendMouseButton: " .. Name .. " is not a mouse button.", 2)
+		end
+		if UserInputService:IsMouseButtonPressed(Enum.UserInputType[Name]) == (IsDown == true) then
+			error("VirtualInput::SendMouseButton: " .. Name .. " is already in the requested state.", 2)
+		end
+		Deliver({ type = if IsDown then "down" else "up", button = Button, x = X, y = Y })
 	end
 	function Virtual.SendMouseDelta(_, Delta)
-		local X, Y = MouseLocation()
-		Dispatch({ type = "move", x = X + ((Delta and Delta.X) or 0), y = Y + ((Delta and Delta.Y) or 0) })
+		if UserInputService.MouseBehavior == Enum.MouseBehavior.Default then
+			error("VirtualInput::SendMouseDelta: cursor is not locked.", 2)
+		end
+		Deliver({ type = "move", dx = (Delta and Delta.X) or 0, dy = (Delta and Delta.Y) or 0 })
 	end
-	function Virtual.SendKey(_, IsPressed, KeyCode, _IsRepeat)
+	function Virtual.SendKey(_, IsPressed, KeyCode, IsRepeat)
 		local Name = if type(KeyCode) == "string" then KeyCode else (KeyCode and KeyCode.Name)
-		Dispatch({ type = "key", key = Name, down = IsPressed == true })
+		if Bound[Name] then
+			error("VirtualInput::SendKey: key is permanently bound to a CoreGUI core action. VirtualInput cannot process this key.", 2)
+		end
+		if IsRepeat and not Repeats[Name] then
+			error("VirtualInput::SendKey: isRepeatedKey is only for text-manipulation keys.", 2)
+		end
+		Deliver({ type = "key", key = Name, down = IsPressed == true })
 	end
 	function Virtual.SendTextInput(_, Text)
-		Dispatch({ type = "text", text = Text })
+		Deliver({ type = "text", text = Text })
 	end
 	function Virtual.SendPointerAction(_, Position, Action)
-		local X, Y = Point(Position)
+		local X, Y = Point(Position, "SendPointerAction")
 		local Wheel = type(Action) == "table" and tonumber(Action.Wheel) or 0
 		if Wheel ~= 0 then
-			Dispatch({ type = "wheel", notches = Wheel, x = X, y = Y })
+			Deliver({ type = "wheel", notches = Wheel, x = X, y = Y })
 		end
 	end
 	return setmetatable(Virtual, { __tostring = function()
@@ -4132,7 +4167,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             }
         }));
         let i = input.clone();
-        behaviors.add_method(uis, n.CreateVirtualInput, method(move |lua, engine, _, _| {
+        behaviors.add_method(uis, n.CreateVirtualInput, method(move |lua, engine, service, _| {
             let weak_input = Rc::downgrade(&i);
             let e = engine.clone();
             let dispatch = lua.create_function(move |lua, event: LuaValue| {
@@ -4150,7 +4185,13 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             let location = lua.create_function(move |_, ()| {
                 Ok(weak_input.upgrade().map_or((0.0, 0.0), |input| input.mouse_location()))
             })?;
-            let factory: LuaFunction = lua.load(VIRTUAL_INPUT).set_name("=r-interface.input").call((dispatch, location))?;
+            // (in the environment a game script has: `game`, `Enum` and the base library)
+            let shared = engine.lua.borrow().shared.clone();
+            let mut chunk = lua.load(VIRTUAL_INPUT).set_name("=r-interface.input");
+            if let Some(shared) = shared {
+                chunk = chunk.set_environment(shared);
+            }
+            let factory: LuaFunction = chunk.call((dispatch, location, instance_value(lua, engine, service)?))?;
             Ok(values([factory.call::<LuaValue>(())?]))
         }));
     }
