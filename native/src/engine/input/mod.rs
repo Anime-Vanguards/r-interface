@@ -95,7 +95,7 @@ names!(
     ResetScrollVelocity, ClearInertialScrolling, CaptureFocus, ReleaseFocus, IsFocused,
     BindAction, BindActionAtPriority, UnbindAction, UnbindAllActions, SetTitle, SetPosition, SetImage, SetDescription,
     GetBoundActionInfo, GetAllBoundActionInfo, Select, Selectable, SelectionOrder, PreferredInput,
-    IsGamepadButtonDown, GetGamepadConnected, GetImageForKeyCode, MouseIcon, MouseIconEnabled,
+    IsGamepadButtonDown, GetGamepadConnected, GetImageForKeyCode, MouseIcon, MouseIconEnabled, CursorIcon, ActivatedCursorIcon,
     MinDragAngle, MaxDragAngle, DragRotation, TouchStarted, TouchMoved, TouchEnded, AutomaticSize,
     SelectionChanged, GuiNavigationEnabled, AutoSelectGuiEnabled, ElasticBehavior, GetButton, TouchControlsEnabled,
     ModalEnabled, TouchTap, TouchLongPress, TouchPan, TouchPinch, TouchRotate, TouchSwipe, TouchDrag,
@@ -176,6 +176,8 @@ pub struct PointerState {
     pub y: f64,
     pub kind: PointerKind,
     pub pressed: bool,
+    /// The image shown instead of `kind`'s: a UIDragDetector's CursorIcon or ActivatedCursorIcon over its parent,
+    /// UserInputService.MouseIcon where no object has a cursor of its own
     pub custom_icon: Option<String>,
 }
 
@@ -253,7 +255,7 @@ const BUTTON_TYPES: [&str; 3] = ["MouseButton1", "MouseButton2", "MouseButton3"]
 const HIT_DIRECT: &[&str] = &[
     "DisplayOrder", "Enabled", "ZIndexBehavior", "ZIndex", "Rotation", "AutomaticSize", "CanvasPosition",
     "ClipsDescendants", "Visible", "CornerRadius", "TopLeftRadius", "TopRightRadius", "BottomRightRadius",
-    "BottomLeftRadius",
+    "BottomLeftRadius", "ClipToDeviceSafeArea", "ScreenInsets",
 ];
 
 /// A draw order the hit tests walk (`hit_order`, `drawn`)
@@ -416,6 +418,9 @@ pub struct Input {
     /// True if a mouse button went down since the last `clear_frame_click`, so zero-hold `click`
     /// actions still register a pressed state on the frame they occur (`r-interface sequence --cursor`).
     clicked_this_frame: Cell<bool>,
+    /// A UIDragDetector's drag ended where the mouse is: what it moved is under the mouse, which the hover learns at the next move
+    /// (`pointer_state`)
+    drag_dropped: Cell<bool>,
     /// The thumbsticks (Thumbstick1, Thumbstick2): position, and whether a push may move the selection (`stick`)
     sticks: Cell<[(f32, f32, bool); 2]>,
     /// The gamepad's buttons and sticks since the last input step, one slot per input object in the order each first came:
@@ -599,8 +604,15 @@ impl Cx<'_> {
         self.engine.reflection.enum_item(enum_name, item).map_or(Value::Nil, Value::EnumItem)
     }
 
+    /// How far below the screen's top edge an InputObject's Position counts from: the core UI safe area's corner, under the top
+    /// bar and a cutout above it (r-engine's `Device::core_corner`)
     pub fn inset(&self) -> f64 {
-        self.engine.options.profile.device.topbar_inset()
+        self.engine.options.profile.device.core_corner().1
+    }
+
+    /// How far right of the screen's left edge it counts from: a cutout there
+    pub fn left(&self) -> f64 {
+        self.engine.options.profile.device.core_corner().0
     }
 
     /// Game:GetService(name)
@@ -750,6 +762,7 @@ impl Input {
             touch_shown: Cell::new(true),
             keyboard_used: Cell::new(false),
             clicked_this_frame: Cell::new(false),
+            drag_dropped: Cell::new(false),
             sticks: Cell::new([(0.0, 0.0, true); 2]),
             pad: RefCell::default(),
             held: RefCell::default(),
@@ -780,13 +793,14 @@ impl Input {
         let touch = matches!(device, "touch" | "phone");
         let gamepad = device == "gamepad";
         let icon_enabled = self.mouse_icon_enabled(engine);
-        let custom_icon = services::get_service(engine, engine.world().game, "UserInputService").ok().and_then(|uis| {
+        let icon_of = |id: InstanceId, name: NameId| {
             let state = engine.state.borrow();
-            match state.dom.get(uis)?.stored(self.n.MouseIcon) {
+            match state.dom.get(id)?.stored(name) {
                 Some(Value::String(s)) if !s.to_str_lossy().is_empty() => Some(s.to_str_lossy().into_owned()),
                 _ => None,
             }
-        });
+        };
+        let mut custom_icon = services::get_service(engine, engine.world().game, "UserInputService").ok().and_then(|uis| icon_of(uis, self.n.MouseIcon));
         let pressed = !self.presses.borrow().is_empty() || self.touches.any_down() || self.clicked_this_frame.get();
         // (a playing gamepad client's own pointer is in the frame already: chrome.rs draws it)
         let drawn = gamepad && crate::engine::chrome::shown(engine);
@@ -804,9 +818,12 @@ impl Input {
         let kind = if touch {
             PointerKind::Touch
         } else {
-            let hovered = if mouse.pending { self.hit_at(engine, mouse.x, mouse.y) } else { self.hovered() };
+            let hovered = if mouse.pending || self.drag_dropped.get() { self.hit_at(engine, mouse.x, mouse.y) } else { self.hovered() };
             let drag_active = !self.drag.borrow().is_empty() || self.detecting.borrow().is_some();
             if drag_active && !gamepad {
+                // ("Sets the cursor icon to display when the mouse is activated over the parent of this UIDragDetector. If this
+                // property is left blank, the detector will use the default icon.")
+                custom_icon = self.detecting.borrow().as_ref().and_then(|active| active.detector).and_then(|detector| icon_of(detector, self.n.ActivatedCursorIcon));
                 PointerKind::DragActive
             } else {
                 let state = engine.state.borrow();
@@ -815,22 +832,27 @@ impl Input {
                 for &id in &hovered {
                     let Some(inst) = state.dom.get(id) else { continue };
                     if !gamepad && !edit_mode {
-                        let has_drag = inst.children.iter().any(|&child| {
+                        let detector = inst.children.iter().copied().find(|&child| {
                             state.dom.get(child).is_some_and(|c| {
                                 Some(c.class) == self.c.UIDragDetector
                                     && !matches!(styled::get(&state, child, self.n.Enabled), Some(Value::Bool(false)))
                             })
                         });
-                        if has_drag {
+                        if let Some(detector) = detector {
+                            custom_icon = icon_of(detector, self.n.CursorIcon);
                             kind = PointerKind::DragHover;
                             break;
                         }
                     }
                     if self.class_is(inst.class, self.c.TextBox) {
+                        // (UserInputService.MouseIcon: "While the cursor hovers over certain UI objects such as an ImageButton,
+                        // TextButton, TextBox, or ProximityPrompt, this image will be overridden and temporarily ignored")
+                        custom_icon = None;
                         kind = if gamepad { PointerKind::GamepadHover } else { PointerKind::Text };
                         break;
                     }
                     if self.class_is(inst.class, self.c.GuiButton) {
+                        custom_icon = None;
                         kind = if gamepad { PointerKind::GamepadHover } else { PointerKind::Hover };
                         break;
                     }
@@ -1130,11 +1152,12 @@ impl Cx<'_> {
         let mouse = self.i.mouse.get();
         let inset = self.inset();
         // (whole px, floored: a touch at fractions reports them floored, measured P6d)
-        legacy.raw_set("X", mouse.x.floor())?;
+        legacy.raw_set("X", (mouse.x - self.left()).floor())?;
         legacy.raw_set("Y", (mouse.y - inset).floor())?;
-        let (width, height) = self.engine.profile().device.viewport();
+        let profile = self.engine.profile();
+        let (width, height) = profile.device.safe_size();
         legacy.raw_set("ViewSizeX", width)?;
-        legacy.raw_set("ViewSizeY", height - inset)?;
+        legacy.raw_set("ViewSizeY", height - profile.device.topbar_inset())?;
         Ok(())
     }
 
@@ -1279,6 +1302,7 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
     mouse.processed_x = x;
     mouse.processed_y = y;
     mouse.pending = false;
+    cx.i.drag_dropped.set(false);
     mouse.inside = true;
     mouse.entered = true;
     mouse.positioned = true;
@@ -1287,7 +1311,7 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
     // (a move takes hidden objects' hover again: visibility_changed)
     cx.i.hidden_idle.borrow_mut().clear();
     cx.update_legacy_mouse()?;
-    cx.set_input(movement, if begins { "Begin" } else { "Change" }, vector3(x, y - cx.inset(), 0.0), Some(vector3(dx, dy, 0.0)));
+    cx.set_input(movement, if begins { "Begin" } else { "Change" }, vector3(x - cx.left(), y - cx.inset(), 0.0), Some(vector3(dx, dy, 0.0)));
     let primary = cx.i.presses.borrow().iter().any(|(key, _)| *key == 1.0);
     drag::settle(cx, x, y);
     let ranks = walk::Ranks::new(cx);
@@ -1746,7 +1770,7 @@ fn leave(cx: &Cx) -> LuaResult<()> {
     }
     let n = &cx.i.n;
     let movement = cx.input_object("MouseMovement", "MouseMovement");
-    cx.set_input(movement, "End", vector3(mouse.x, mouse.y - cx.inset(), 0.0), Some(vector3(0.0, 0.0, 0.0)));
+    cx.set_input(movement, "End", vector3(mouse.x - cx.left(), mouse.y - cx.inset(), 0.0), Some(vector3(0.0, 0.0, 0.0)));
     mouse.inside = false;
     cx.i.mouse.set(mouse);
     let ranks = walk::Ranks::new(cx);
@@ -1824,7 +1848,7 @@ fn button_type(button: f64) -> &'static str {
 fn position_delta(cx: &Cx, object: InstanceId, x: f64, y: f64) -> (Value, Value) {
     // An InputObject's state is None only from its creation to its first input: nothing sets it back to None.
     let fresh = cx.enum_name(object, cx.i.n.UserInputState) == "None";
-    let corner = dom::Vector3::new(0.0, -cx.inset() as f32, 0.0);
+    let corner = dom::Vector3::new(0.0 - cx.left() as f32, -cx.inset() as f32, 0.0);
     let previous = if fresh {
         corner
     } else {
@@ -1833,7 +1857,7 @@ fn position_delta(cx: &Cx, object: InstanceId, x: f64, y: f64) -> (Value, Value)
             _ => dom::Vector3::new(0.0, 0.0, 0.0),
         }
     };
-    let position = dom::Vector3::new(x as f32, (y - cx.inset()) as f32, 0.0);
+    let position = dom::Vector3::new((x - cx.left()) as f32, (y - cx.inset()) as f32, 0.0);
     let delta = dom::Vector3::new(position.x - previous.x, position.y - previous.y, position.z - previous.z);
     (Value::Vector3(position), Value::Vector3(delta))
 }
@@ -2416,7 +2440,7 @@ fn bound_click(cx: &Cx, object: InstanceId, down: bool, gamepad: bool) -> LuaRes
     for _ in 0..times {
         let taken = if gamepad {
             let click = cx.input_object(BOUND_CLICK, "MouseButton1");
-            cx.set_input(click, if down { "Begin" } else { "End" }, vector3(mouse.x, mouse.y - cx.inset(), 0.0), Some(vector3(0.0, 0.0, 0.0)));
+            cx.set_input(click, if down { "Begin" } else { "End" }, vector3(mouse.x - cx.left(), mouse.y - cx.inset(), 0.0), Some(vector3(0.0, 0.0, 0.0)));
             let sunk = context_actions::deliver(cx, click)?;
             if !sunk {
                 legacy_button(cx, 1.0, down)?;
@@ -2457,7 +2481,7 @@ fn wheel(cx: &Cx, event: &Json) -> LuaResult<()> {
     }
     let n = &cx.i.n;
     let object = cx.input_object("MouseWheel", "MouseWheel");
-    cx.set_input(object, "Change", vector3(x, y - cx.inset(), notches), Some(vector3(0.0, 0.0, 0.0)));
+    cx.set_input(object, "Change", vector3(x - cx.left(), y - cx.inset(), notches), Some(vector3(0.0, 0.0, 0.0)));
 
     // A ScrollingFrame is under the wheel by its unturned, unrounded rect (measured, OT3; `met`): where its shape does not
     // hold the point it scrolls and fires MouseWheelForward / Backward but no Input* event
@@ -2613,7 +2637,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
     let object = cx.input_object(&format!("Key:{code_name}"), input_type);
     cx.set(object, n.KeyCode, Value::EnumItem(code));
     let mouse = cx.i.mouse.get();
-    let position = if mouse.placed { vector3(mouse.x, mouse.y - cx.inset(), 0.0) } else { vector3(0.0, 0.0, 0.0) };
+    let position = if mouse.placed { vector3(mouse.x - cx.left(), mouse.y - cx.inset(), 0.0) } else { vector3(0.0, 0.0, 0.0) };
     cx.set_last_input_type(input_type);
     if input_type == "Keyboard" {
         cx.keyboard_used()?;
@@ -4346,9 +4370,10 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             // The point is in the space of InputObject.Position and Mouse.Y: below the topbar inset
             // (whole ones: a 0.747 client rounds a fraction to the nearest, a half up)
             let whole = |index| (args.number(index).unwrap_or(f64::NAN) + 0.5).floor();
-            let (x, y) = (whole(1), whole(2) + engine.options.profile.device.topbar_inset());
+            let (left, top) = engine.options.profile.device.core_corner();
+            let (x, y) = (whole(1) + left, whole(2) + top);
             let order = i.drawn_order(engine);
-            let found: Vec<InstanceId> = {
+            let mut found: Vec<InstanceId> = {
                 let state = engine.state.borrow();
                 let layout_guard = engine.layout().borrow();
                 let layout = layout_guard.as_ref();
@@ -4361,7 +4386,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
                         _ => roots.push((entry.root, index, index + 1)),
                     }
                 }
-                // (a BillboardGui's objects are not listed: unmeasured, as before they took input)
+                // (the BillboardGuis' objects come after: `boards` below)
                 roots.retain(|&(root, _, _)| {
                     !matches!(state.dom.raw_get(root, i.n.Enabled), Some(Value::Bool(false)))
                         && (root == id || state.dom.is_descendant_of(root, id))
@@ -4392,6 +4417,18 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
                 }
                 found
             };
+            // ("all the GuiObject instances which are occupying that screen position": the BillboardGuis' too, under every
+            // ScreenGui and whatever their Active, as r-engine finds them)
+            if let Some(billboard) = i.c.BillboardGui.filter(|&class| engine.state.borrow_mut().dom.count_of_class(class) > 0) {
+                let all = r_engine::gui::hit::objects_at(engine, id, args.number(1).unwrap_or(f64::NAN), args.number(2).unwrap_or(f64::NAN));
+                let state = engine.state.borrow();
+                let boards = |&object: &InstanceId| {
+                    std::iter::successors(Some(object), |&id| state.dom.at(id).parent)
+                        .find(|&id| i.class_is(state.dom.at(id).class, i.c.LayerCollector))
+                        .is_some_and(|layer| state.dom.at(layer).class == billboard)
+                };
+                found.extend(all.into_iter().filter(boards));
+            }
             let table = lua.create_table()?;
             for found in found {
                 table.raw_push(instance_value(lua, engine, found)?)?;

@@ -109,11 +109,55 @@ local function Log(Event, List, Name)
 	return List
 end
 
+-- What the screen shows: draws `Gui` over `Background` (black unless given) and returns a function that gives the colour
+-- `X`, `Y` px from an object's top-left corner, as { red, green, blue } from 0 to 255. `Rendered` (the URI of an image file)
+-- stands for the picture r-object renders of a ViewportFrame's world
+local function Draw(Gui, Background, Rendered)
+	local Under = Background or Color3.new()
+	local Bytes, Width, Height = DrawScreen(Gui, Under.R, Under.G, Under.B, Rendered)
+	local Inset = (GuiService:GetGuiInset())
+	-- (an object's corner is read once a picture: where it was when it was drawn)
+	local Corners = {}
+	return function(Object, X, Y)
+		local Corner = Corners[Object]
+		if not Corner then
+			Corner = Object.AbsolutePosition + Inset
+			Corners[Object] = Corner
+		end
+		local Place = Corner + Vector2.new(X, Y)
+		local Column, Row = math.floor(Place.X), math.floor(Place.Y)
+		if Column < 0 or Row < 0 or Column >= Width or Row >= Height then
+			error(string.format("no pixel at %s", tostring(Place)), 2)
+		end
+		local Start = (Row * Width + Column) * 4
+		return { buffer.readu8(Bytes, Start), buffer.readu8(Bytes, Start + 1), buffer.readu8(Bytes, Start + 2) }
+	end
+end
+
+local function Channels(Colour)
+	return if typeof(Colour) == "Color3" then { Colour.R * 255, Colour.G * 255, Colour.B * 255 } else Colour
+end
+
+-- The furthest apart a channel of two colours is, out of 255 ({ red, green, blue } or a Color3 each)
+local function Apart(A, B)
+	local One, Two = Channels(A), Channels(B)
+	return math.max(math.abs(One[1] - Two[1]), math.abs(One[2] - Two[2]), math.abs(One[3] - Two[3]))
+end
+
+-- A drawn colour is `Want` to within `Slack` a channel (2 of 255 unless given: the rounding of a blend)
+local function Drawn(Got, Want, What, Slack)
+	if Apart(Got, Want) > (Slack or 2) then
+		local Wanted = Channels(Want)
+		error(string.format("%s: drawn %d, %d, %d, want %.0f, %.0f, %.0f", What or "colour", Got[1], Got[2], Got[3], Wanted[1], Wanted[2], Wanted[3]), 2)
+	end
+end
+
 -- A case: the documented member it checks (`Page`), the docs' sentence (`Quote`) and its body. `Options` is "font" (it
--- needs a font) or a table: { font = true, known = "<why r-interface differs>", covers = { "<other member>", ... } }.
+-- needs a font) or a table: { font = true (or "studio": Studio's own fonts, not any font), draw = true (it looks at drawn pixels), known = "<why r-interface differs>",
+-- covers = { "<other member>", ... } }.
 -- A known case counts as a miss on the parity page and fails the test once it passes; `covers` names the other
 -- documented members it checks, for the page's API coverage. Each case's result goes to docs_tests.rs through `Record`;
--- a font case with no font is recorded as not run.
+-- a font case with no font is recorded as not run, as is a drawn one on a machine that can't draw.
 local function Case(Page, Quote, Body, Options)
 	local Opts = if type(Options) == "table" then Options else { font = Options == "font" }
 	-- (a helper that makes cases passes its caller's line as `line`)
@@ -121,6 +165,15 @@ local function Case(Page, Quote, Body, Options)
 	local Covers = if Opts.covers then table.concat(Opts.covers, ",") else nil
 	if Opts.font and not HasFont then
 		Record(Page, Quote, Line, false, "not run: no font on this runner", Opts.known, true, Covers)
+		return
+	end
+	if Opts.font == "studio" and not HasStudioFonts then
+		Record(Page, Quote, Line, false, "not run: Studio's fonts aren't on this runner", Opts.known, true, Covers)
+		return
+	end
+	local Why = if Opts.draw then CannotDraw() else nil
+	if Why then
+		Record(Page, Quote, Line, false, "not run: this runner can't draw (" .. Why .. ")", Opts.known, true, Covers)
 		return
 	end
 	local Gui = New("ScreenGui", { Name = "Case", ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, PlayerGui)

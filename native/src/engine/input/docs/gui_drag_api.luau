@@ -211,3 +211,56 @@ Case("UIDragDetector.SelectionModeRotateSpeed", "This value must be positive and
 	D.SelectionModeRotateSpeed = -5
 	Eq(D.SelectionModeRotateSpeed, 0, "below 0")
 end)
+
+-- Cursor icons (Pointer(): the cursor r-interface draws over a recording; no API reads a client's)
+
+for _, Of in { { "CursorIcon", "ActivatedCursorIcon" }, { "CursorIconContent", "ActivatedCursorIconContent" } } do
+	local Hovered, Activated = Of[1], Of[2]
+	local function Image(Name, Id)
+		return if string.find(Name, "Content$") then Content.fromUri(Id) else Id
+	end
+
+	Case(Detector .. "." .. Hovered, "Sets the cursor icon to display when the mouse is hovered over the parent of this UIDragDetector", function(Gui)
+		local A, D = Make(Gui, { [Hovered] = Image(Hovered, "rbxassetid://101") })
+		local X, Y = Centre(A)
+		Move(X, Y)
+		Eq(select(2, Pointer()), "rbxassetid://101", "over the parent")
+		Move(X + 200, Y + 150)
+		Eq(select(2, Pointer()), nil, "off it")
+		D.Enabled = false
+		Move(X, Y)
+		Eq(select(2, Pointer()), nil, "over it with the detector disabled")
+	end)
+
+	Case(Detector .. "." .. Hovered, "If this property is left blank, the detector will use the default icon", function(Gui)
+		local A = Make(Gui)
+		Move(Centre(A))
+		local Kind, Icon = Pointer()
+		Eq(Kind, "DragHover", "the detector's default icon")
+		Eq(Icon, nil, "no image of a script's")
+	end)
+
+	Case(Detector .. "." .. Activated, "Sets the cursor icon to display when the mouse is activated over the parent of this UIDragDetector", function(Gui)
+		local A = Make(Gui, { [Hovered] = Image(Hovered, "rbxassetid://101"), [Activated] = Image(Activated, "rbxassetid://102") })
+		local X, Y = Centre(A)
+		Move(X, Y)
+		Eq(select(2, Pointer()), "rbxassetid://101", "hovered, not activated")
+		Down(X, Y)
+		Eq(select(2, Pointer()), "rbxassetid://102", "pressed")
+		Move(X + 30, Y + 20)
+		Eq(select(2, Pointer()), "rbxassetid://102", "dragged")
+		Up(X + 30, Y + 20)
+		Eq(select(2, Pointer()), "rbxassetid://101", "let go, still over it")
+	end)
+
+	Case(Detector .. "." .. Activated, "If this property is left blank, the detector will use the default icon", function(Gui)
+		local A = Make(Gui, { [Hovered] = Image(Hovered, "rbxassetid://101") })
+		local X, Y = Centre(A)
+		Move(X, Y)
+		Down(X, Y)
+		local Kind, Icon = Pointer()
+		Up(X, Y)
+		Eq(Kind, "DragActive", "the detector's default activated icon")
+		Eq(Icon, nil, "not the CursorIcon")
+	end)
+end

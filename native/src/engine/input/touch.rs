@@ -515,7 +515,7 @@ pub(crate) fn frame_start(cx: &Cx) {
 fn gesture(cx: &Cx, id: u32, phase: gestures::Phase, (x, y): (f64, f64), frame: u64, last: bool) {
     let time = cx.i.touches.event_time(frame);
     cx.i.gestures.frame_start(frame, time);
-    cx.i.gestures.dispatch(id, phase, (x as f32, (y - cx.inset()) as f32), time, last);
+    cx.i.gestures.dispatch(id, phase, ((x - cx.left()) as f32, (y - cx.inset()) as f32), time, last);
 }
 
 /// The waiting moves as frame `frame`'s (before a finger goes down or lifts, a client handles a frame's touch events
@@ -840,7 +840,7 @@ pub(crate) fn down(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
     cx.follow(x, y)?;
     cx.i.clicked_this_frame.set(true);
     let (object, value) = cx.touch_object();
-    cx.set_input(object, "Begin", vector3(x, y - cx.inset(), 0.0), Some(vector3(0.0, 0.0, 0.0)));
+    cx.set_input(object, "Begin", vector3(x - cx.left(), y - cx.inset(), 0.0), Some(vector3(0.0, 0.0, 0.0)));
     let Met { list, met, ghosts } = Met::at(cx, x, y);
     let ranks = Ranks::new(cx);
     // The ScrollingFrame that holds the touch is one under it in the ScreenGuis the touch reaches (an Active object above
@@ -971,7 +971,7 @@ pub(crate) fn up(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
     let n = &cx.i.n;
     cx.follow(x, y)?;
     let object = finger.object;
-    cx.set_input(object, "End", vector3(x, y - cx.inset(), 0.0), Some(vector3(0.0, 0.0, 0.0)));
+    cx.set_input(object, "End", vector3(x - cx.left(), y - cx.inset(), 0.0), Some(vector3(0.0, 0.0, 0.0)));
     let holds = cx.i.touches.holder.get() == Some(id);
     let mut dragged = Vec::new();
     if holds {
@@ -1169,8 +1169,10 @@ fn geometry(cx: &Cx, frame: InstanceId) -> Geometry {
     let max = scrolling::range(cx, frame);
     let window = cx.vector2(frame, cx.i.n.AbsoluteWindowSize);
     let direction = cx.enum_name(frame, cx.i.n.ScrollingDirection);
-    let elastic = cx.enum_name(frame, cx.i.n.ElasticBehavior) != "Never";
-    Geometry { max, window, allow: (direction != "Y" && max.0 > 0.0, direction != "X" && max.1 > 0.0), elastic }
+    let behavior = cx.enum_name(frame, cx.i.n.ElasticBehavior);
+    // ("Scrolling is always elastic, even when there isn't content available to scroll to": Enum.ElasticBehavior.Always)
+    let always = behavior == "Always";
+    Geometry { max, window, allow: (direction != "Y" && (always || max.0 > 0.0), direction != "X" && (always || max.1 > 0.0)), elastic: behavior != "Never" }
 }
 
 /// What a finger at a point meets: the objects whose shapes hold it (`list`), and with them (`met`) the ScrollingFrames whose

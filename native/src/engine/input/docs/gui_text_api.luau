@@ -116,7 +116,18 @@ Case("TextLabel.Text", "This property may contain newline characters. Similarly,
 		local Two = Text(Gui, { Text = "a\nb" }, Class).TextBounds
 		Is(Two.Y > Space.Y * 1.5, Class .. " a newline makes a second line: " .. Space.Y .. " and " .. Two.Y)
 	end
-end, { font = true, covers = { "TextButton.Text", "TextBox.Text" }, known = "a tab is wider than a space (\"a\\tb\" 31 px, \"a b\" 21 px at size 20)" })
+end, { font = true, covers = { "TextButton.Text", "TextBox.Text" }, known = "a tab is wider than a space (\"a\\tb\" 31 px, \"a b\" 21 px at size 20); a Studio probe asks (ui-text/tabs)" })
+
+for _, Class in Classes do
+	Case(Class .. ".Text", "This property may contain newline characters", function(Gui)
+		local A = Text(Gui, { Text = "one\ntwo\nthree" }, Class)
+		Eq(A.Text, "one\ntwo\nthree", "kept")
+		Eq(A.ContentText, "one\ntwo\nthree", "rendered")
+		local One, Widest = Text(Gui, { Text = "one" }, Class).TextBounds, Text(Gui, { Text = "three" }, Class).TextBounds
+		Is(A.TextBounds.Y > One.Y * 2.5, "three lines of " .. One.Y .. " px in " .. A.TextBounds.Y)
+		Eq(A.TextBounds.X, Widest.X, "as wide as the widest line")
+	end, { font = true })
+end
 
 Case("TextLabel.TextYAlignment", "this property won't affect the read-only properties TextBounds and TextFits", function(Gui)
 	for _, Class in Classes do

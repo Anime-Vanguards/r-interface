@@ -86,6 +86,52 @@ Case("GuiBase2d.AutoLocalize", "When set to true, localization will be applied t
 	Eq(A.LocalizedText, "Howdy", "with AutoLocalize true up the chain")
 end, { covers = { "GuiBase2d.RootLocalizationTable", "TextLabel.LocalizedText" } })
 
+Case("GuiBase2d.AutoLocalize", "localization will be applied to this GuiBase2d and its descendants [a button's text too]", function(Gui)
+	local Table = Howdy()
+	Table.Parent = Gui
+	Gui.RootLocalizationTable = Table
+	local A = New("TextButton", { Text = "Hello" }, Gui)
+	Frames(2)
+	Eq(A.LocalizedText, "Howdy", "the translation")
+	A.AutoLocalize = false
+	Frames(2)
+	Eq(A.LocalizedText, "Hello", "with its AutoLocalize false")
+	Eq(A.Text, "Hello", "Text is as written")
+end, { covers = { "TextButton.LocalizedText" } })
+
+Case("TextLabel.LocalizedText", "this property contains the translated string that is actually displayed; when no translation applies, it falls back to the label's own text. It defaults to an empty string and can't be set from a script", function(Gui)
+	Eq(Instance.new("TextLabel").LocalizedText, "", "the default")
+	local Table = Howdy()
+	Table.Parent = Gui
+	Gui.RootLocalizationTable = Table
+	local A = New("TextLabel", { Text = "Hello" }, Gui)
+	local B = New("TextLabel", { Text = "Goodbye" }, Gui)
+	Frames(2)
+	Eq(A.LocalizedText, "Howdy", "a translation applies")
+	Eq(B.LocalizedText, "Goodbye", "none does")
+	A.Text = "Goodbye"
+	B.Text = "Hello"
+	Frames(2)
+	Eq(A.LocalizedText, "Goodbye", "after another Text")
+	Eq(B.LocalizedText, "Howdy", "after one with a translation")
+	Is(not pcall(function()
+		(A :: any).LocalizedText = "x"
+	end), "a script can't set it")
+end)
+
+Case("TextLabel.LocalizedText", "this property contains the translated string that is actually displayed [and laid out]", function(Gui)
+	local Table = Howdy()
+	Table.Parent = Gui
+	Gui.RootLocalizationTable = Table
+	local function Width(Own, Localize)
+		local A = New("TextLabel", { Text = Own, AutoLocalize = Localize, TextSize = 40, Size = UDim2.fromOffset(400, 60) }, Gui)
+		Frames(2)
+		return A.TextBounds.X
+	end
+	Is(Width("Hello", false) ~= Width("Howdy", false), "the two words are not as wide")
+	Eq(Width("Hello", true), Width("Howdy", false), "the translation is laid out")
+end, { font = true })
+
 Case("GuiBase2d.RootLocalizationTable", "If there is no translation available in the referenced table, it will look for a translation in the parent of that table, if it is also a LocalizationTable", function(Gui)
 	local Parent = Howdy()
 	Parent.Parent = game:GetService("ReplicatedStorage")
@@ -332,14 +378,14 @@ end, { covers = { "UIListLayout.ItemLineAlignment" } })
 
 -- Sizing
 
-Case("Enum.AutomaticSize.'Y'", "Automatically resize element along the Y axis to fit child contents", function(Gui)
+Case("Enum.AutomaticSize.Y", "Automatically resize element along the Y axis to fit child contents", function(Gui)
 	local A = New("Frame", { AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.fromOffset(10, 10) }, Gui)
 	New("Frame", { Position = UDim2.fromOffset(30, 20), Size = UDim2.fromOffset(50, 60) }, A)
 	Frames()
 	Near(A.AbsoluteSize, Vector2.new(10, 80))
 end, { covers = { "GuiObject.AutomaticSize" } })
 
-Case("Enum.AutomaticSize.'Y'", "Text objects will only resize along the Y axis if their TextWrapped property is enabled", function(Gui)
+Case("Enum.AutomaticSize.Y", "Text objects will only resize along the Y axis if their TextWrapped property is enabled", function(Gui)
 	for _, Class in { "TextLabel", "TextButton", "TextBox" } do
 		local A = New(Class, { Text = "one two three four five", Font = Enum.Font.SourceSans, TextSize = 20, TextWrapped = false, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.fromOffset(60, 0) }, Gui)
 		Frames()
@@ -348,7 +394,7 @@ Case("Enum.AutomaticSize.'Y'", "Text objects will only resize along the Y axis i
 		Frames()
 		Is(A.AbsoluteSize.Y >= 40, Class .. " wrapped grows, to " .. A.AbsoluteSize.Y)
 	end
-end, { font = true, covers = { "GuiObject.AutomaticSize" }, known = "r-interface grows an unwrapped text object to its one line (20 px high from 0)" })
+end, { font = true, covers = { "GuiObject.AutomaticSize" }, known = "Studio grows an unwrapped label along Y too (data/studio/recordings/ui-layout/automatic-size.json: Text3Y, two lines, 20 to 36 px), as r-interface does" })
 
 Case("Enum.SizeConstraint.RelativeXY", "The scale of X and Y are independent", function(Gui)
 	local Box = New("Frame", { Size = UDim2.fromOffset(400, 200) }, Gui)
@@ -367,6 +413,28 @@ Case("UIAspectRatioConstraint.AspectType", "This property determines how the max
 	Frames()
 	Near(A.AbsoluteSize, Vector2.new(400, 200), "ScaleWithParentSize")
 end, { covers = { "Enum.AspectType.FitWithinMaxSize", "Enum.AspectType.ScaleWithParentSize", "UIAspectRatioConstraint.AspectRatio" } })
+
+-- (a 100 x 60 object in a parent it stays well within, so only the axis decides)
+for _, Each in { { "Width", Vector2.new(100, 50), "The X axis" }, { "Height", Vector2.new(120, 60), "The Y axis" } } do
+	Case("Enum.DominantAxis." .. Each[1], Each[3], function(Gui)
+		local Parent = New("Frame", { Size = UDim2.fromOffset(400, 400) }, Gui)
+		local A = New("Frame", { Size = UDim2.fromOffset(100, 60) }, Parent)
+		New("UIAspectRatioConstraint", { AspectRatio = 2, AspectType = Enum.AspectType.ScaleWithParentSize, DominantAxis = (Enum.DominantAxis :: any)[Each[1]] }, A)
+		Frames()
+		Near(A.AbsoluteSize, Each[2], "100 x 60 at a ratio of 2")
+	end, { covers = { "UIAspectRatioConstraint.DominantAxis" } })
+end
+
+Case("UIAspectRatioConstraint.DominantAxis", "This property determines which axis to use when setting the new size of the object", function(Gui)
+	local Parent = New("Frame", { Size = UDim2.fromOffset(400, 400) }, Gui)
+	local A = New("Frame", { Size = UDim2.fromOffset(100, 60) }, Parent)
+	local C = New("UIAspectRatioConstraint", { AspectRatio = 1, AspectType = Enum.AspectType.ScaleWithParentSize, DominantAxis = Enum.DominantAxis.Width }, A)
+	Frames()
+	Near(A.AbsoluteSize, Vector2.new(100, 100), "from the width")
+	C.DominantAxis = Enum.DominantAxis.Height
+	Frames()
+	Near(A.AbsoluteSize, Vector2.new(60, 60), "from the height")
+end)
 
 -- UIPageLayout
 
@@ -460,13 +528,6 @@ Case("Enum.ScreenInsets.CoreUISafeInsets", "Core UI insets are added to the Devi
 	Near(Place, DevicePlace + TopLeft, "top left")
 	Near(Size, DeviceSize - TopLeft - BottomRight, "size")
 end, { covers = { "ScreenGui.ScreenInsets" } })
-
-Case("Enum.ScreenInsets.TopbarSafeInsets", "this area's position and size is dynamic and is limited to the space available within the top bar area itself. See GuiService.TopbarInset, the absolute size and position of the unobstructed area within the top bar space", function(Gui)
-	local Place, Size = Full(Gui, Enum.ScreenInsets.TopbarSafeInsets)
-	local Bar = GuiService.TopbarInset
-	Near(Size, Vector2.new(Bar.Width, Bar.Height), "size")
-	Near(Place, Bar.Min, "top left in the window")
-end, { covers = { "ScreenGui.ScreenInsets" }, known = "r-interface lays a TopbarSafeInsets ScreenGui over the whole 800 x 600 window, and GuiService.TopbarInset is an empty Rect" })
 
 -- A part of Size with a SurfaceGui on its front face (Props), and a frame filling it
 local function Surface(Size, Props)

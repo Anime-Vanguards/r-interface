@@ -1,0 +1,201 @@
+//! The order a line's glyphs are drawn in: the Unicode Bidirectional Algorithm (UAX #9), which Enum.TextDirection.Auto names
+//! ("Automatically determines text direction from the first strong directional character using the Unicode Bidirectional
+//! Algorithm"), with the paragraph's base direction forced by LeftToRight and RightToLeft ("regardless of the text content").
+//!
+//! Text is laid out in the order it is written: the lines break there, and their widths, TextBounds and alignment do not depend on
+//! its direction. [`order`] then puts each line's glyphs in the order they are drawn in, from left to right, with pens that follow
+//! it. The crate unicode-bidi gives the levels; this module adds what UAX #9 leaves to the program that draws: the whitespace a line
+//! ends with (L1), marks kept on their base (L3) and mirrored brackets (L4). Letters that join (Arabic) keep the shapes the
+//! layout gave them.
+
+use r_engine::gui::text::TextDirection;
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
+
+use super::fonts::FaceId;
+use super::layout::{Glyph, Line, is_space};
+
+/// The brackets drawn mirrored in right-to-left text (Unicode's BidiMirroring.txt, the ones of everyday text)
+const MIRRORED: [(char, char); 6] = [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>'), ('«', '»'), ('‹', '›')];
+
+fn mirrored(code: u32) -> Option<u32> {
+    let code = char::from_u32(code)?;
+    MIRRORED.iter().find_map(|&(open, close)| if code == open { Some(close) } else { (code == close).then_some(open) }).map(u32::from)
+}
+
+fn class(code: u32) -> BidiClass {
+    char::from_u32(code).map_or(BidiClass::ON, bidi_class)
+}
+
+/// Whether a paragraph is drawn in another order than it is written in: it runs right to left, or something in it does
+fn turns(glyphs: &[Glyph], direction: TextDirection) -> bool {
+    use BidiClass::{AL, R, RLE, RLI, RLO};
+    // (no character below Hebrew's block goes right to left)
+    direction == TextDirection::RightToLeft || glyphs.iter().any(|glyph| glyph.code >= 0x590 && matches!(class(glyph.code), R | AL | RLE | RLI | RLO))
+}
+
+/// The level of each glyph of a paragraph, and the paragraph's own
+fn levels(glyphs: &[Glyph], direction: TextDirection) -> (Vec<Level>, Level) {
+    let mut text = String::with_capacity(glyphs.len());
+    let mut starts = Vec::with_capacity(glyphs.len());
+    for glyph in glyphs {
+        starts.push(text.len());
+        text.push(char::from_u32(glyph.code).unwrap_or(char::REPLACEMENT_CHARACTER));
+    }
+    let base = match direction {
+        TextDirection::Auto => None,
+        TextDirection::LeftToRight => Some(Level::ltr()),
+        TextDirection::RightToLeft => Some(Level::rtl()),
+    };
+    let info = BidiInfo::new(&text, base);
+    let own = info.paragraphs.first().map(|paragraph| paragraph.level).or(base).unwrap_or(Level::ltr());
+    (starts.into_iter().map(|start| info.levels[start]).collect(), own)
+}
+
+/// Puts the glyphs of each line in the order they are drawn in. `owners` names each line's paragraph; `glyph_of` gives a face's glyph
+/// for a code point (a mirrored bracket's).
+pub(super) fn order(lines: &mut [Line], owners: &[usize], paragraphs: &[Vec<Glyph>], direction: TextDirection, glyph_of: &mut dyn FnMut(FaceId, u32) -> Option<u32>) {
+    let mut resolved: Option<(usize, Vec<Level>, Level)> = None;
+    for (line, &owner) in lines.iter_mut().zip(owners) {
+        let Some(paragraph) = paragraphs.get(owner) else { continue };
+        if line.glyphs.is_empty() || !turns(paragraph, direction) {
+            continue;
+        }
+        if resolved.as_ref().is_none_or(|(held, ..)| *held != owner) {
+            let (found, own) = levels(paragraph, direction);
+            resolved = Some((owner, found, own));
+        }
+        let Some((_, levels, own)) = &resolved else { continue };
+        order_line(line, paragraph, levels, *own, glyph_of);
+    }
+}
+
+fn order_line(line: &mut Line, paragraph: &[Glyph], levels: &[Level], own: Level, glyph_of: &mut dyn FnMut(FaceId, u32) -> Option<u32>) {
+    // (the whitespace a wrapped line ends with hangs past its end: it draws nothing and is not in the line's width)
+    let hanging = if line.paragraph_end || line.truncated { 0 } else { line.glyphs.iter().rev().take_while(|glyph| is_space(glyph.code)).count() };
+    let count = line.glyphs.len() - hanging;
+    let glyphs = &line.glyphs[..count];
+    // The level of each glyph: its place in the paragraph is found by its pen (a truncation's ellipsis has none, and takes the paragraph's)
+    let mut place = 0;
+    let mut own_levels: Vec<Level> = glyphs
+        .iter()
+        .map(|glyph| {
+            if glyph.is_ellipsis() {
+                return own;
+            }
+            let found = (place..paragraph.len()).find(|&at| paragraph[at].pen == glyph.pen && paragraph[at].code == glyph.code);
+            place = found.map_or(place, |at| at + 1);
+            found.map_or(own, |at| levels[at])
+        })
+        .collect();
+    // L1: tabs, and the whitespace before one or at the line's end, are at the paragraph's level
+    let mut ends = true;
+    for (glyph, level) in glyphs.iter().zip(&mut own_levels).rev() {
+        let tab = class(glyph.code) == BidiClass::S;
+        if tab || ends && is_space(glyph.code) {
+            *level = own;
+        }
+        ends = tab || ends && is_space(glyph.code);
+    }
+    // L3: a mark stays with the glyph it is on, and an ellipsis is one piece
+    let mut pieces: Vec<std::ops::Range<usize>> = Vec::with_capacity(count);
+    for (at, glyph) in glyphs.iter().enumerate() {
+        match pieces.last_mut() {
+            Some(piece) if class(glyph.code) == BidiClass::NSM && !glyphs[at - 1].is_ellipsis() || glyph.is_ellipsis() && glyphs[at - 1].is_ellipsis() => piece.end = at + 1,
+            _ => pieces.push(at..at + 1),
+        }
+    }
+    let piece_levels: Vec<Level> = pieces.iter().map(|piece| own_levels[piece.start]).collect();
+    let mut drawn = Vec::with_capacity(line.glyphs.len());
+    let (mut x, mut pen) = (0.0, 0.0);
+    for at in BidiInfo::reorder_visual(&piece_levels) {
+        let piece = &glyphs[pieces[at].clone()];
+        let (first, last) = (piece[0], piece[piece.len() - 1]);
+        let ellipsis = first.is_ellipsis();
+        // (an ellipsis keeps pens below zero, which tell it from text; before the text they end at zero, where the text's start)
+        let shift = if !ellipsis {
+            pen - first.pen
+        } else if drawn.is_empty() {
+            -last.end
+        } else {
+            0.0
+        };
+        for glyph in piece {
+            let mut copy = *glyph;
+            copy.x = x;
+            copy.pen += shift;
+            copy.end += shift;
+            // L4
+            if piece_levels[at].is_rtl()
+                && let Some(code) = mirrored(glyph.code)
+                && let Some(other) = glyph_of(glyph.face, code)
+            {
+                copy.glyph = other;
+                copy.code = code;
+            }
+            x += glyph.advance;
+            drawn.push(copy);
+        }
+        if !ellipsis {
+            pen += last.end - first.pen;
+        }
+    }
+    for glyph in &line.glyphs[count..] {
+        let mut copy = *glyph;
+        (copy.x, copy.pen, copy.end) = (x, pen, pen + glyph.end - glyph.pen);
+        pen = copy.end;
+        drawn.push(copy);
+    }
+    line.glyphs = drawn;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A paragraph of 10 px glyphs (marks 0 px wide), laid out on one line, as it is drawn; `brackets` have a mirrored glyph
+    fn drawn(text: &str, direction: TextDirection) -> String {
+        let mut pen = 0.0;
+        let glyphs: Vec<Glyph> = text
+            .chars()
+            .enumerate()
+            .map(|(at, c)| {
+                let advance = if bidi_class(c) == BidiClass::NSM { 0.0 } else { 10.0 };
+                let glyph = Glyph { glyph: c as u32, face: 0, x: pen, x_offset: 0.0, advance, cluster: at as u32 + 1, code: c as u32, size: 10.0, run: 0, pen, end: pen + advance, offset: 0.0 };
+                pen += advance;
+                glyph
+            })
+            .collect();
+        let width = pen;
+        let mut line = [Line { glyphs: glyphs.clone(), width, first: 1, last: glyphs.len(), paragraph_end: true, split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0 }];
+        order(&mut line, &[0], &[glyphs], direction, &mut |_, code| Some(code));
+        let mut at = 0.0;
+        for glyph in &line[0].glyphs {
+            assert_eq!((glyph.x, glyph.pen), (at, at), "{text:?}: the glyphs follow each other");
+            at += glyph.advance;
+        }
+        assert_eq!((at, line[0].width), (width, width), "{text:?} keeps its width");
+        line[0].glyphs.iter().filter_map(|glyph| char::from_u32(glyph.glyph)).collect()
+    }
+
+    /// Auto: the first strong character decides (P2, P3), digits are not strong; a forced direction does not read the text
+    #[test]
+    fn the_base_direction_is_the_first_strong_characters_or_the_forced_one() {
+        use TextDirection::{Auto, LeftToRight, RightToLeft};
+        assert_eq!(drawn("abc!", Auto), "abc!");
+        assert_eq!(drawn("אבג!", Auto), "!גבא");
+        assert_eq!(drawn("1 abc אב!", Auto), "1 abc בא!");
+        assert_eq!(drawn("אב abc!", Auto), "!abc בא");
+        assert_eq!(drawn("אבג!", LeftToRight), "גבא!");
+        assert_eq!(drawn("abc!", RightToLeft), "!abc");
+    }
+
+    /// Numbers in right-to-left text read left to right (W2, I1, I2), brackets are mirrored (L4), marks stay on their letter (L3)
+    #[test]
+    fn numbers_brackets_and_marks_in_right_to_left_text() {
+        use TextDirection::{Auto, RightToLeft};
+        assert_eq!(drawn("אב 123 גד", Auto), "דג 123 בא");
+        assert_eq!(drawn("א(ב)ג", Auto), "ג(ב)א");
+        assert_eq!(drawn("(abc)", RightToLeft), "(abc)");
+        assert_eq!(drawn("א\u{5B8}ב", Auto), "בא\u{5B8}");
+    }
+}

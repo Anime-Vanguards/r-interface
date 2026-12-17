@@ -478,12 +478,12 @@ fn geometry_of(input: &Input, engine: &Engine, state: &State, layout: &Layout, i
         .iter()
         .map(|line| {
             let left = line_pen(alignment, content_x, content_w, line.width, result.rich, false, pixel_scale);
-            LineBox {
-                top: top + line.top,
-                height: line.height,
-                left,
-                glyphs: line.glyphs.iter().map(|g| GlyphBox { cluster: g.cluster as f64, x: g.x, advance: g.advance }).collect(),
+            let mut glyphs: Vec<GlyphBox> = line.glyphs.iter().map(|g| GlyphBox { cluster: g.cluster as f64, x: g.x, advance: g.advance }).collect();
+            // (in the order the text is written in; a line with right-to-left text draws them in another: text/direction.rs)
+            if glyphs.windows(2).any(|pair| pair[0].cluster > pair[1].cluster) {
+                glyphs.sort_by(|a, b| a.cluster.total_cmp(&b.cluster));
             }
+            LineBox { top: top + line.top, height: line.height, left, glyphs }
         })
         .collect();
     let value = match crate::engine::styled::get(state, id, input.n.Text) {
@@ -1084,7 +1084,7 @@ pub(crate) fn visual(input: &Input, engine: &Engine, state: &State, layout: &Lay
         let (end_x, end_line) = caret_place(&geo, to, to == cursor_raw && on_opener(&input.text, id, to));
         for index in start_line..=end_line {
             let Some(current) = geo.lines.get(index - 1) else { continue };
-            let line_end = current.left + current.glyphs.last().map_or(0.0, |g| g.x + g.advance);
+            let line_end = current.left + current.glyphs.iter().map(|g| g.x + g.advance).fold(0.0, f64::max);
             let x0 = if index == start_line { start_x } else { current.left };
             let x1 = if index == end_line { end_x } else { line_end };
             if x1 > x0 {

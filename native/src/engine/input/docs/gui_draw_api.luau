@@ -176,7 +176,7 @@ Case("UIShadow.ZIndex", "Since all shadows are rendered below the parent instanc
 		Shadow.ZIndex = 3
 	end)
 	Is(Shadow.ZIndex < 0, "after writing 3, ZIndex " .. tostring(Shadow.ZIndex) .. " is negative")
-end, { known = "r-interface accepts a positive UIShadow.ZIndex (3 reads back as 3)" })
+end, { known = "r-interface accepts a positive UIShadow.ZIndex (3 reads back as 3); a Studio probe asks (ui-draw/shadow-zindex)" })
 
 -- Path2D
 

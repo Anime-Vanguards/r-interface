@@ -50,7 +50,7 @@ Case("ScrollingFrame.AutomaticCanvasSize", "When this property is set to an Enum
 		end
 		A:Destroy()
 	end
-end, { covers = { "ScrollingFrame.AbsoluteCanvasSize", "Enum.AutomaticSize.'Y'" } })
+end, { covers = { "ScrollingFrame.AbsoluteCanvasSize", "Enum.AutomaticSize.Y" } })
 
 Case("ScrollingFrame.TopImageContent (default)", "Defaults to the built-in scroll bar top cap texture (rbxasset://textures/ui/Scroll/scroll-top.png)", function()
 	Eq(Instance.new(Scroll).TopImageContent.Uri, "rbxasset://textures/ui/Scroll/scroll-top.png")
@@ -81,7 +81,7 @@ Case("Enum.ScrollingDirection.X", "The canvas can only be scrolled along the X a
 	Eq(Got.Y, 0, "Y")
 end, { covers = { "ScrollingFrame.ScrollingDirection" } })
 
-Case("Enum.ScrollingDirection.'Y'", "The canvas can only be scrolled along the Y axis", function(Gui)
+Case("Enum.ScrollingDirection.Y", "The canvas can only be scrolled along the Y axis", function(Gui)
 	local Got = Dragged(Gui, Enum.ScrollingDirection.Y, -40, -60)
 	Is(Got.Y > 0, "scrolled along Y, to " .. tostring(Got))
 	Eq(Got.X, 0, "X")
@@ -118,7 +118,7 @@ Case("Enum.ElasticBehavior.Always", "Scrolling is always elastic, even when ther
 	local Got, Rest = Pulled(Gui, E.Always, 0)
 	Is(Got > 0, "pulled past the top of a canvas that fits, by " .. Got)
 	Near(Rest, 0, "back at rest")
-end, { covers = { "ScrollingFrame.ElasticBehavior" }, known = "r-interface doesn't pull a canvas that fits: it stays at the top under Always" })
+end, { covers = { "ScrollingFrame.ElasticBehavior" } })
 
 Case("Enum.ElasticBehavior.Never", "Scrolling is never elastic and the canvas will never scroll beyond its bounds", function(Gui)
 	local Got = Pulled(Gui, E.Never, 300)

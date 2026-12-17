@@ -76,6 +76,8 @@ struct TouchNames {
     z_index: NameId,
     z_index_behavior: NameId,
     automatic_size: NameId,
+    /// SafeAreaCompatibility: how every object of its ScreenGui draws (export.rs `fullscreen_extension`)
+    safe_area: Option<NameId>,
     /// GeometryProperties: changes that keep the appearance (style version)
     geometry: FxHashSet<NameId>,
 }
@@ -161,6 +163,7 @@ impl Versions {
                 z_index: K::ZIndex as NameId,
                 z_index_behavior: K::ZIndexBehavior as NameId,
                 automatic_size: K::AutomaticSize as NameId,
+                safe_area: reflection.name_id("SafeAreaCompatibility"),
                 geometry,
             },
             gui_base2d: reflection.class_id("GuiBase2d"),
@@ -282,7 +285,7 @@ impl Versions {
         if name == Some(self.names.automatic_size) {
             self.invalidate_automatic_content(reflection, state, id);
         }
-        if name == Some(self.names.name) {
+        if name == Some(self.names.name) || (name.is_some() && name == self.names.safe_area) {
             self.invalidate_tree(state, id);
         }
         if name == Some(self.names.z_index) || name == Some(self.names.z_index_behavior) {

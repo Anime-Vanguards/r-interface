@@ -104,6 +104,8 @@ resvg = "0.45.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.145", features = ["float_roundtrip"] }
 tokio = { version = "1.48.0", features = ["rt", "sync", "time"], optional = true }
+# The order right-to-left text is drawn in (src/engine/text/direction.rs)
+unicode-bidi = "0.3.18"
 # Asset downloads (src/download.rs, native only): HTTPS through rustls with its bundled root certificates,
 # no OpenSSL or system TLS library, the same client r-object downloads with
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "gzip"], optional = true }

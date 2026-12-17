@@ -169,13 +169,17 @@ pub(crate) fn image_point_sampler() -> wgpu::SamplerDescriptor<'static> {
 }
 
 impl HeadlessGpu {
+    /// The GPU, else the system's software adapter; that one at once with `R_INTERFACE_SOFTWARE_GPU=1`, to draw here as a
+    /// machine without a GPU (a CI runner) does.
     pub async fn new() -> Result<Self> {
+        let software = std::env::var("R_INTERFACE_SOFTWARE_GPU").is_ok_and(|value| value == "1");
         let options = wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: None,
-            force_fallback_adapter: false,
+            force_fallback_adapter: software,
         };
-        let adapter = match native_vulkan(&options).await {
+        let hardware = if software { None } else { native_vulkan(&options).await };
+        let adapter = match hardware {
             Some(adapter) => adapter,
             None => {
                 let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());

@@ -12,6 +12,7 @@
 pub mod compose;
 pub mod fonts;
 pub mod digest;
+mod direction;
 pub mod layout;
 pub mod measure;
 /// Luau number semantics (the engine's, which its layout follows too)
@@ -29,7 +30,7 @@ use rustc_hash::FxHashMap;
 
 pub use fonts::{Face, FaceId, FontPaths, FontRegistry};
 pub use layout::{
-    Glyph, LayoutParams, Line, TextLayout, Truncate, XAlign, glyph_advance, is_space, line_pen, line_pen_cut, ppem, quad_size_for, rich_scaled_pixels,
+    Glyph, LayoutParams, Line, TextDirection, TextLayout, Truncate, XAlign, glyph_advance, is_space, line_pen, line_pen_cut, ppem, quad_size_for, rich_scaled_pixels,
     rich_size_for, scales, size_for, snap_pixel,
 };
 pub use opentype::Font;
@@ -74,6 +75,7 @@ pub(crate) struct MeasureKey<'a> {
     pub box_width: u64,
     pub line_factor: u64,
     pub truncate: Truncate,
+    pub direction: TextDirection,
     /// A plain TextBox's wrap (`LayoutParams::box_wrap`)
     pub box_wrap: bool,
     pub empty_height: u64,
@@ -89,6 +91,7 @@ pub(crate) struct MeasureEntry {
     text: Box<[u8]>,
     numbers: [u64; 9],
     truncate: Truncate,
+    direction: TextDirection,
     value: Arc<TextLayout>,
 }
 
@@ -179,6 +182,7 @@ impl TextEngine {
             .find(|entry| {
                 entry.numbers == numbers
                     && entry.truncate == key.truncate
+                    && entry.direction == key.direction
                     && &*entry.family == key.family
                     && &*entry.style == key.style
                     && &*entry.cache_key == key.cache_key
@@ -201,6 +205,7 @@ impl TextEngine {
             text: key.text.into(),
             numbers: Self::measure_numbers(key),
             truncate: key.truncate,
+            direction: key.direction,
             value,
         });
     }

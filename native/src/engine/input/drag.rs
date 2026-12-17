@@ -565,6 +565,7 @@ pub(crate) fn release(cx: &Cx, x: f64, y: f64) -> Vec<InstanceId> {
 /// The UIDragDetector's drag ends: with DragEnd if it hears the release ([`detected`])
 pub(crate) fn release_detected(cx: &Cx, heard: bool, x: f64, y: f64) {
     let detected = cx.i.detecting.borrow_mut().take();
+    cx.i.drag_dropped.set(detected.is_some());
     if let Some(detector) = detected.and_then(|active| active.detector).filter(|_| heard) {
         cx.fire(detector, cx.i.n.DragEnd, vec![vector2(x, y)]);
     }

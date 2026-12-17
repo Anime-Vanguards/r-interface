@@ -1815,9 +1815,18 @@ assert(Joined == Client, Joined)
 }
 
 pub(super) fn start_with(width: f64, height: f64, mode: &str, device: Option<r_engine::client_profile::DeviceKind>) -> (Lua, Rc<Engine>) {
+    start_on(mode, |held| {
+        held.viewport = Some((width, height));
+        held.kind = device;
+    })
+}
+
+/// [`start_with`] on the device `set` makes of one without a top bar
+pub(super) fn start_on(mode: &str, set: impl FnOnce(&mut r_engine::client_profile::Device)) -> (Lua, Rc<Engine>) {
     let mut options = crate::engine::options();
-    options.profile.device.viewport = Some((width, height));
-    options.profile.device.kind = device;
+    options.profile.device.topbar_inset = None;
+    options.profile.device.kind = None;
+    set(&mut options.profile.device);
     options.mode = mode.to_string();
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();

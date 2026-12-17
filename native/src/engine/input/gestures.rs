@@ -309,7 +309,7 @@ impl Gestures {
     fn target(&self, cx: &Cx, event: &Event) -> Option<InstanceId> {
         let (x, y) = point(event)?;
         let tap = matches!(event.kind, Kind::Tap);
-        cx.hit_list(x, y + cx.inset()).into_iter().filter(|&id| cx.is_true(id, cx.i.n.Active)).find(|&id| tap || self.listens(cx, cx.root_of(id)))
+        cx.hit_list(x + cx.left(), y + cx.inset()).into_iter().filter(|&id| cx.is_true(id, cx.i.n.Active)).find(|&id| tap || self.listens(cx, cx.root_of(id)))
     }
 
     /// Whether a script connected a GuiObject's gesture signal in ScreenGui `root` (sticky: the client goes on after a
@@ -574,7 +574,7 @@ fn turn_page(cx: &Cx, event: &Event, way: &str) {
         "Down" => (true, -1),
         _ => return,
     };
-    for id in cx.hit_list(x, y + cx.inset()) {
+    for id in cx.hit_list(x + cx.left(), y + cx.inset()) {
         let Some(layout) = crate::engine::layout::page_layout(cx.engine, id) else { continue };
         if vertical == (cx.enum_name(layout, cx.i.n.FillDirection) == "Vertical") && crate::engine::layout::turn_page_by(cx.engine, id, step, true).is_some() {
             return;

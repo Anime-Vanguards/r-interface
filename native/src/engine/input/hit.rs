@@ -957,7 +957,11 @@ impl Input {
             };
             let start = out.len();
             // (a BillboardGui that clips its content: to its own rect, in its layout's space)
-            let clip = place.filter(|place| place.clips).map(|place| [0.0, 0.0, place.laid_out[0], place.laid_out[1]]);
+            // and a ScreenGui's to the device safe area (ClipToDeviceSafeArea)
+            let clip = match place {
+                Some(place) => place.clips.then(|| [0.0, 0.0, place.laid_out[0], place.laid_out[1]]),
+                None => layout.safe_clip(state, root),
+            };
             let mut tree = Item { entry: None, z: 0.0, sequence: 0, group: false, children: Vec::new() };
             collect.visit(root, &mut tree, &mut out, None, clip, None, Inherit::default());
             pool = collect.pool;

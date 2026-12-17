@@ -63,7 +63,7 @@ impl CursorRenderer {
             draw_touch_contact(rgba, frame_w, frame_h, px, py, scale);
             return;
         }
-        // Custom UserInputService.MouseIcon (centered, 1x logical pixels scaled by device scale).
+        // UserInputService.MouseIcon or a UIDragDetector's own icon (centered, 1x logical pixels scaled by device scale).
         if let Some(uri) = &pointer.custom_icon {
             if let Some((w, h, data)) = self.load_uri(resolver, uri) {
                 let sprite = Sprite {

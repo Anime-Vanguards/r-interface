@@ -1376,8 +1376,9 @@ fn text_reveal(ctx: &Ctx, text: &TextEngine, id: InstanceId, result: &TextLayout
     if max < 0.0 {
         return None;
     }
-    let mut source = match ctx.get(id, K::Text as NameId) {
-        Some(Value::String(s)) => s.as_bytes(),
+    let mut source = match (ctx.layout.localized(id), ctx.get(id, K::Text as NameId)) {
+        (Some(shown), _) => shown.as_bytes(),
+        (None, Some(Value::String(s))) => s.as_bytes(),
         _ => b"",
     };
     if source.is_empty() && ctx.is(id, ctx.c.text_box) {
@@ -1613,12 +1614,46 @@ fn appearance(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Record, path
     node
 }
 
+/// The whole screen, for an object whose background is drawn over it: "If the total area of any descendant GuiObject within the
+/// ScreenGui (including any applied border or UIStroke) covers the device's safe area both horizontally and vertically, its
+/// background area will be expanded to cover the fullscreen area" (the docs of Enum.SafeAreaCompatibility.FullscreenExtension).
+/// Its content keeps its place; an image is part of the background. Only on a screen with cutouts, and not for a turned object
+/// (the docs don't say).
+fn fullscreen_extension(ctx: &Ctx, id: InstanceId, record: &Record, matrix: &Option<Transform>) -> Option<[f64; 4]> {
+    let layout = ctx.layout;
+    if layout.safe_insets == [0.0; 4] || matrix.is_some() || !ctx.is(id, ctx.c.gui_object) {
+        return None;
+    }
+    let outside = match ctx.enum_name(ctx.get(id, K::BorderMode as NameId)) {
+        Some("Middle") => 0.5,
+        Some("Inset") => 0.0,
+        _ => 1.0,
+    };
+    let mut reach = ctx.number(id, K::BorderSizePixel as NameId).unwrap_or(0.0) * outside;
+    for &child in ctx.children(id) {
+        if ctx.is_exactly(child, ctx.c.ui_stroke) && !matches!(ctx.get(child, K::Enabled as NameId), Some(Value::Bool(false))) {
+            reach = reach.max(ctx.number(child, K::Thickness as NameId).unwrap_or(0.0));
+        }
+    }
+    let reach = reach * record.scale;
+    let [x, y, w, h] = layout.safe_area();
+    let covers = record.x - reach <= x && record.y - reach <= y && record.x + record.w + reach >= x + w && record.y + record.h + reach >= y + h;
+    if !covers {
+        return None;
+    }
+    let layer = ctx.reflection.class_id("LayerCollector");
+    let root = std::iter::successors(ctx.state.dom.at(id).parent, |&id| ctx.state.dom.at(id).parent).find(|&id| ctx.is(id, layer))?;
+    let extension = ctx.enum_name(ctx.get_opt(root, ctx.reflection.name_id("SafeAreaCompatibility"))) != Some("None");
+    (extension && ctx.class_name(root) == "ScreenGui").then_some([0.0, 0.0, layout.viewport_width, layout.viewport_height])
+}
+
 /// ExportNode's geometry: rect, rotation, matrix, clip, absolute, visible, scale.
 /// (`placement` false leaves out matrix and clip: a patch whose matrix and clip did not change.)
 /// Returns the DYNAMIC_KEYS bits of the keys it inserted.
 fn geometry(ctx: &Ctx, id: InstanceId, record: &Record, matrix: &Option<Transform>, clip: Option<[f64; 4]>, placement: bool, node: &mut Map<String, Json>) -> u16 {
     let mut keys = KEY_RECT | KEY_ROTATION | KEY_VISIBLE;
-    node.insert("rect".into(), numbers(&[float32(record.x), float32(record.y), float32(record.w), float32(record.h)]));
+    let [x, y, w, h] = fullscreen_extension(ctx, id, record, matrix).unwrap_or([record.x, record.y, record.w, record.h]);
+    node.insert("rect".into(), numbers(&[float32(x), float32(y), float32(w), float32(h)]));
     let rotation = record.own_rotation.unwrap_or_else(|| ctx.number(id, K::Rotation as NameId).unwrap_or(0.0));
     node.insert("rotation".into(), number(rotation));
     if let Some(m) = matrix.filter(|_| placement) {
@@ -2805,7 +2840,9 @@ fn traverse(ctx: &Ctx, out: &mut Export, roots: &[InstanceId], mut cache: Option
         walk.node(root, root_record, None, &None, None, z, None);
         let mut flat = Vec::new();
         let mut tree = Vec::new();
-        walk.visit(root, serial, &mut flat, &mut tree, None, None, Cull::No, false, root_owners.as_ref());
+        // (ScreenGui.ClipToDeviceSafeArea, on a screen with cutouts)
+        let clip = ctx.layout.safe_clip(ctx.state, root);
+        walk.visit(root, serial, &mut flat, &mut tree, None, clip, Cull::No, false, root_owners.as_ref());
         nodes.append(&mut walk.nodes);
         let reach = walk.canvas.map(|canvas| canvas.reach());
         let draw = if !enabled {

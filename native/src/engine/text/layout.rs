@@ -96,7 +96,7 @@ pub struct TextLayout {
 }
 
 /// Enum.TextTruncate (the engine's: its layout passes it on)
-pub use r_engine::gui::text::Truncate;
+pub use r_engine::gui::text::{TextDirection, Truncate};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum XAlign {
@@ -130,6 +130,7 @@ pub struct LayoutParams<'a> {
     pub max_height: Option<f64>,
     pub line_height: Option<f64>,
     pub truncate: Truncate,
+    pub direction: TextDirection,
     pub scale: Option<f64>,
     pub pixel_size: Option<f64>,
     pub effective_size: Option<f64>,
@@ -158,6 +159,7 @@ impl<'a> LayoutParams<'a> {
             max_height: None,
             line_height: None,
             truncate: Truncate::None,
+            direction: TextDirection::Auto,
             scale: None,
             pixel_size: None,
             effective_size: None,
@@ -1626,6 +1628,7 @@ impl TextEngine {
         hasher.u64(opt_bits(box_width));
         hasher.u64(line_factor.to_bits());
         hasher.u64(truncate as u64);
+        hasher.u64(params.direction as u64);
         hasher.u64(u64::from(box_wrap));
         hasher.u64(opt_bits(empty_height));
         let min_line = prepared.map_or(0.0, |prepared| prepared.min_line);
@@ -1642,6 +1645,7 @@ impl TextEngine {
             box_width: opt_bits(box_width),
             line_factor: line_factor.to_bits(),
             truncate,
+            direction: params.direction,
             box_wrap,
             empty_height: opt_bits(empty_height),
             min_line: min_line.to_bits(),
@@ -1875,6 +1879,8 @@ impl TextEngine {
         if let Some(empty_height) = empty_height {
             height = empty_height;
         }
+        // (the last step: nothing above depends on the order the glyphs are drawn in)
+        super::direction::order(&mut lines, &owners, paragraphs, params.direction, &mut |face, code| self.fonts.face(face).font.cmap.lookup(code));
         let result = Arc::new(TextLayout {
             lines,
             fits,

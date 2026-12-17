@@ -6,10 +6,8 @@
 -- a case for the member, whose behaviour it does not show
 local Camera = workspace.CurrentCamera
 
--- (why r-interface misses the cases on parts)
-local NoSurface = "r-interface does not size a SurfaceGui from its part's face: AbsoluteSize stays the 800 x 600 screen"
-local NoBillboard = "r-interface does not place a BillboardGui at its adornee: AbsolutePosition stays 0, 0 whatever the part, adornee or offsets"
-local NoDistance = "r-interface does not measure a BillboardGui's distance from the camera: CurrentDistance stays 0"
+-- (why r-interface misses the cases on a new SurfaceGui's defaults)
+local NewSurface = "a new SurfaceGui's defaults in the API data r-interface has: SizingMode FixedSize, MaxDistance 0, ClipsDescendants false; a Studio probe asks (ui-world/defaults)"
 
 -- A number property, read back as a 32-bit float
 local function Float(Got, Want, What)
@@ -105,6 +103,93 @@ Case("VideoFrame.Resolution", "This property gets the original source resolution
 	ReadOnly(Video, "Resolution", Vector2.new(640, 360))
 end)
 
+-- A VideoFrame in `Gui` with a `Seconds` s video of 640 x 360, loaded
+local function Film(Gui, Seconds, Props)
+	local File = VideoFile(Seconds, 640, 360)
+	local Video = New("VideoFrame", { Size = UDim2.fromOffset(160, 90), Video = File }, nil)
+	for Name, Value in Props or {} do
+		Video[Name] = Value
+	end
+	Video.Parent = Gui
+	Frames(3)
+	return Video, File
+end
+
+Case("VideoFrame.Loaded", "This event fires when the VideoFrame.Video is loaded", function(Gui)
+	local File = VideoFile(2, 640, 360)
+	local Video = New("VideoFrame", { Size = UDim2.fromOffset(160, 90) }, Gui)
+	local Seen = Log(Video.Loaded, {})
+	Frames(3)
+	Eq(#Seen, 0, "with no video")
+	Video.Video = File
+	Frames(3)
+	Eq(#Seen, 1, "once the video is loaded")
+	Eq(Seen[1][1], File, "with the video's content ID")
+	Eq(Video.IsLoaded, true, "IsLoaded is true then")
+	Eq(Video.TimeLength, 2, "the length of the video in seconds")
+	Eq(Video.Resolution, Vector2.new(640, 360), "the original source resolution of the video file")
+	Video.Video = ""
+	Frames(3)
+	Eq(Video.IsLoaded, false, "IsLoaded with the video taken out")
+	Eq(Video.TimeLength, 0, "TimeLength of a video that is not loaded")
+end, { covers = { "VideoFrame.IsLoaded", "VideoFrame.TimeLength", "VideoFrame.Resolution" } })
+
+Case("VideoFrame.TimePosition", "This property indicates the progress in seconds of the VideoFrame.Video. It can be changed to move the playback position of the video both before and during playback", function(Gui)
+	local Video = Film(Gui, 10)
+	Eq(Video.TimePosition, 0, "before it plays")
+	Video:Play()
+	Frames(60)
+	Near(Video.TimePosition, 1, "after a second", 0.06)
+	Video.TimePosition = 5
+	Frames(60)
+	Near(Video.TimePosition, 6, "a second after it was moved to 5 during playback", 0.06)
+	Video:Pause()
+	Frames(30)
+	Near(Video.TimePosition, 6, "paused", 0.06)
+	Video.TimePosition = 3
+	Video:Play()
+	Frames(60)
+	Near(Video.TimePosition, 4, "a second after a start from 3", 0.06)
+end)
+
+Case("VideoFrame.Ended", "This event fires when the VideoFrame.Video has completed playback and stopped", function(Gui)
+	local Video, File = Film(Gui, 0.5)
+	local Seen = Log(Video.Ended, {})
+	Video:Play()
+	Frames(20)
+	Eq(#Seen, 0, "a third of a second into half a second")
+	Frames(20)
+	Eq(#Seen, 1, "past its length")
+	Eq(Seen[1][1], File, "with the video's content ID")
+	Eq(Video.Playing, false, "stopped")
+	Frames(60)
+	Eq(#Seen, 1, "once")
+end)
+
+Case("VideoFrame.Looped", "This property sets whether or not the VideoFrame.Video repeats once it has finished when it is playing", function(Gui)
+	local Once, Again = Film(Gui, 0.5), Film(Gui, 0.5, { Looped = true })
+	local Ended = { Log(Once.Ended, {}), Log(Again.Ended, {}) }
+	Once:Play()
+	Again:Play()
+	Frames(45)
+	Eq(Once.Playing, false, "Looped false has finished")
+	Eq(#Ended[1], 1, "Looped false: Ended")
+	Eq(Again.Playing, true, "Looped true plays on")
+	Eq(#Ended[2], 0, "Looped true: no Ended")
+	Near(Again.TimePosition, 0.25, "a quarter of a second into its second round", 0.06)
+end)
+
+Case("VideoFrame.DidLoop", "An event that fires whenever the VideoFrame.Video loops. Returns the content ID of the video", function(Gui)
+	local Video, File = Film(Gui, 0.5, { Looped = true })
+	local Seen = Log(Video.DidLoop, {})
+	Video:Play()
+	Frames(20)
+	Eq(#Seen, 0, "in its first round")
+	Frames(80)
+	Eq(#Seen, 3, "after 100 frames of 1/60 s")
+	Eq(Seen[3][1], File, "the content ID")
+end)
+
 Case("VideoFrame.RollOffMaxDistance (default)", "Defaults to 10000", function()
 	Float(Instance.new("VideoFrame").RollOffMaxDistance, 10000)
 end)
@@ -178,11 +263,11 @@ end)
 
 Case("SurfaceGui.ClipsDescendants", "When set to true (default), portions of GuiObjects that fall outside of the SurfaceGui canvas borders will not be drawn", function()
 	Eq(Instance.new("SurfaceGui").ClipsDescendants, true)
-end, { known = "r-interface's new SurfaceGui has ClipsDescendants false" })
+end, { known = NewSurface })
 
 Case("SurfaceGui.MaxDistance", "A value of 0 means there is no limit and it will render infinitely far away. The default value of 1000 works fine for most cases", function()
 	Float(Instance.new("SurfaceGui").MaxDistance, 1000)
-end, { known = "r-interface's new SurfaceGui has MaxDistance 0" })
+end, { known = NewSurface })
 
 Case("SurfaceGui.SizingMode", "When set to Enum.SurfaceGuiSizingMode.PixelsPerStud (default), the SurfaceGui renders with a variable size based on PixelsPerStud and the surface's size in studs", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
@@ -193,7 +278,7 @@ Case("SurfaceGui.SizingMode", "When set to Enum.SurfaceGuiSizingMode.PixelsPerSt
 		Frames()
 		Near(Surface.AbsoluteSize, Vector2.new(200, 100), "a 4 x 2 stud face at 50 px per stud")
 	end)
-end, { covers = { "SurfaceGui.PixelsPerStud" }, known = "r-interface's new SurfaceGui has SizingMode FixedSize, and a PixelsPerStud one is not sized from its face (AbsoluteSize stays 800 x 600)" })
+end, { covers = { "SurfaceGui.PixelsPerStud" }, known = NewSurface })
 
 Case("SurfaceGui.PixelsPerStud", "This property determines the density of pixels used for each world-space stud to render the contents of the SurfaceGui", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
@@ -226,28 +311,31 @@ end, { covers = { "SurfaceGui.SizingMode" } })
 Case("SurfaceGuiBase.Face", "NormalId face of the SurfaceGui parent (or its Adornee) upon which to apply the SurfaceGui", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
 		local Block = Part(Made, { Size = Vector3.new(4, 2, 6), Position = Vector3.new(0, 5, 0) })
-		local Surface = New("SurfaceGui", { Face = Enum.NormalId.Front, PixelsPerStud = 50, Adornee = Block }, PlayerGui)
+		local Surface = New("SurfaceGui", { Face = Enum.NormalId.Front, SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud, PixelsPerStud = 50, Adornee = Block }, PlayerGui)
 		table.insert(Made, Surface)
 		Frames()
 		Near(Surface.AbsoluteSize, Vector2.new(200, 100), "the 4 x 2 stud front face")
 		Surface.Face = Enum.NormalId.Right
 		Frames()
 		Near(Surface.AbsoluteSize, Vector2.new(300, 100), "the 6 x 2 stud right face")
+		Block.Size = Vector3.new(4, 3, 2)
+		Frames()
+		Near(Surface.AbsoluteSize, Vector2.new(100, 150), "the same face of a resized part")
 	end)
-end, { covers = { "SurfaceGui.PixelsPerStud" }, known = NoSurface })
+end, { covers = { "SurfaceGui.PixelsPerStud", "SurfaceGui.SizingMode" } })
 
 Case("SurfaceGuiBase.Adornee", "BasePart on which to apply the SurfaceGui, overriding the default parent association", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
 		local Small = Part(Made, { Size = Vector3.new(4, 2, 1), Position = Vector3.new(-6, 5, 0) })
 		local Big = Part(Made, { Size = Vector3.new(8, 4, 1), Position = Vector3.new(6, 5, 0) })
-		local Surface = New("SurfaceGui", { Face = Enum.NormalId.Front, PixelsPerStud = 50 }, Small)
+		local Surface = New("SurfaceGui", { Face = Enum.NormalId.Front, SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud, PixelsPerStud = 50 }, Small)
 		Frames()
 		Near(Surface.AbsoluteSize, Vector2.new(200, 100), "on its parent")
 		Surface.Adornee = Big
 		Frames()
 		Near(Surface.AbsoluteSize, Vector2.new(400, 200), "on its adornee")
 	end)
-end, { known = NoSurface })
+end)
 
 -- BillboardGui
 
@@ -261,7 +349,7 @@ end)
 
 Case("BillboardGui.ClipsDescendants", "When set to true (default), portions of GuiObjects that fall outside of the BillboardGui canvas borders will not be drawn", function()
 	Eq(Instance.new("BillboardGui").ClipsDescendants, true)
-end, { known = "r-interface's new BillboardGui has ClipsDescendants false" })
+end, { known = "a new BillboardGui's ClipsDescendants is false in the API data r-interface has; a Studio probe asks (ui-world/defaults)" })
 
 Case("BillboardGui.MaxDistance (default)", "A value of 0 or inf (default) means there is no limit and it will render infinitely far away", function()
 	Eq(Instance.new("BillboardGui").MaxDistance, math.huge)
@@ -275,7 +363,34 @@ Case("BillboardGui.SizeOffset (default)", "0, 0: The default in which UI will be
 	Eq(Instance.new("BillboardGui").SizeOffset, Vector2.zero)
 end)
 
--- A billboard of 200 x 100 px in the player's GUI on `Adornee`, kept in `Made`
+-- The first and last screen px of the row and of the column through an object's middle that it occupies, by
+-- PlayerGui:GetGuiObjectsAtPosition ("returns a list of all the GuiObject instances which are occupying that screen position"):
+-- its top-left corner and its size. A BillboardGui's own AbsolutePosition doesn't say where it is on the screen: posts on the
+-- Developer Forum read 0, 0 for every billboard (devforum.roblox.com/t/billboardguiabsoluteposition-to-display-the-on-screen-position/16052)
+local function OnScreen(Object)
+	local function Holds(X, Y)
+		return table.find(PlayerGui:GetGuiObjectsAtPosition(X, Y), Object) ~= nil
+	end
+	local function Reach(X, Y, AlongX, AlongY)
+		while Holds(X + AlongX, Y + AlongY) do
+			X, Y = X + AlongX, Y + AlongY
+		end
+		return X, Y
+	end
+	for Y = 5, 560, 15 do
+		for X = 5, 795, 15 do
+			if Holds(X, Y) then
+				local Left, Right = Reach(X, Y, -1, 0), Reach(X, Y, 1, 0)
+				local _, Top = Reach(X, Y, 0, -1)
+				local _, Bottom = Reach(X, Y, 0, 1)
+				return Vector2.new(Left, Top), Vector2.new(Right - Left, Bottom - Top)
+			end
+		end
+	end
+	error(Object:GetFullName() .. " is nowhere on the screen", 2)
+end
+
+-- A billboard of 200 x 100 px in the player's GUI on `Adornee`, kept in `Made`, and a frame that fills it
 local function Billboard(Made, Adornee, Props)
 	local Board = New("BillboardGui", { Size = UDim2.fromOffset(200, 100), Adornee = Adornee }, nil)
 	for Name, Value in Props or {} do
@@ -283,12 +398,17 @@ local function Billboard(Made, Adornee, Props)
 	end
 	Board.Parent = PlayerGui
 	table.insert(Made, Board)
-	return Board
+	return Board, New("Frame", { Size = UDim2.fromScale(1, 1) }, Board)
 end
 
--- An offset billboard sits somewhere else on screen than the same billboard without the offset
+-- Where the frame that fills a billboard is on the screen: its corner
+local function Place(Fill)
+	return (OnScreen(Fill))
+end
+
+-- An offset billboard (its frame) sits somewhere else on screen than the same billboard without the offset
 local function Moves(Offset, Base)
-	Is((Offset.AbsolutePosition - Base.AbsolutePosition).Magnitude > 10, "the offset moves the billboard: both at " .. tostring(Base.AbsolutePosition))
+	Is((Place(Offset) - Place(Base)).Magnitude > 10, "the offset moves the billboard: both at " .. tostring(Place(Base)))
 end
 
 Case("BillboardGui.Size", "Controls the size that the BillboardGui will have on screen. While the offset components work the same, the scale components are used as stud sizes in 3D space", function()
@@ -301,6 +421,35 @@ Case("BillboardGui.Size", "Controls the size that the BillboardGui will have on 
 		Near(Child.AbsoluteSize, Vector2.new(100, 50), "a child at half scale")
 	end)
 end)
+
+Case("BillboardGui.Size", "While the offset components work the same, the scale components are used as stud sizes in 3D space: a billboard 4 x 2 studs is as large on screen as a part's 4 x 2 stud face there", function()
+	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
+		local Block = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, 0) })
+		local _, Fill = Billboard(Made, Block, { Size = UDim2.fromScale(4, 2) })
+		for _, Depth in { 20, 10 } do
+			Camera.CFrame = CFrame.lookAt(Vector3.new(0, 5, Depth), Vector3.new(0, 5, 0))
+			Frames()
+			local Corner, Size = OnScreen(Fill)
+			local TopLeft, BottomRight = Camera:WorldToScreenPoint(Vector3.new(-2, 6, 0)), Camera:WorldToScreenPoint(Vector3.new(2, 4, 0))
+			Near(Corner, Vector2.new(TopLeft.X, TopLeft.Y), "its corner, " .. Depth .. " studs away", 2)
+			Near(Size, Vector2.new(BottomRight.X - TopLeft.X, BottomRight.Y - TopLeft.Y), "its size, " .. Depth .. " studs away", 2)
+		end
+	end)
+end)
+
+Case("BillboardGui.MaxDistance", "Controls how far away the BillboardGui can be displayed before it stops rendering", function()
+	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
+		local Block = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, 0) })
+		local _, Fill = Billboard(Made, Block, { MaxDistance = 30 })
+		Frames()
+		OnScreen(Fill)
+		Camera.CFrame = CFrame.lookAt(Vector3.new(0, 5, 40), Vector3.new(0, 5, 0))
+		Frames()
+		Is(not pcall(OnScreen, Fill), "nowhere on the screen from 40 studs away")
+	end)
+end)
+
+local NoDistance = "r-interface leaves CurrentDistance at 0 until it is measured in Studio (ui-world/surface-billboard-values asks)"
 
 Case("BillboardGui.CurrentDistance", "The current distance in studs that the BillboardGui is from the player's camera (ReadOnly)", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
@@ -328,7 +477,7 @@ Case("BillboardGui.CurrentDistance", "A changed event does not fire for this pro
 		Eq(#StillSeen, 0, "DistanceStep 0")
 		Is(#SteppedSeen > 0, "DistanceStep 1 fires a changed event")
 	end)
-end, { covers = { "BillboardGui.DistanceStep" }, known = NoDistance .. ", so no changed event fires" })
+end, { covers = { "BillboardGui.DistanceStep" }, known = NoDistance })
 
 Case("BillboardGui.DistanceStep", "Determines the size CurrentDistance increments and decrements in studs as the player's camera moves closer and further from the BillboardGui", function()
 	World(Vector3.new(0, 5, 20.4), Vector3.new(0, 5, 0), function(Made)
@@ -344,7 +493,7 @@ end, { covers = { "BillboardGui.CurrentDistance" }, known = NoDistance })
 Case("BillboardGui.SizeOffset", "A 2D offset in size-relative units that acts like an anchor point. 0.5, 0.5: UI will anchor at the bottom left. 0.5, -0.5: top left. -0.5, 0.5: top right. -0.5, -0.5: bottom right", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
 		local Block = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, 0) })
-		local Centred = Billboard(Made, Block)
+		local _, Centred = Billboard(Made, Block)
 		local Boards = {
 			{ Vector2.new(0.5, 0.5), Vector2.new(100, -50), "bottom left" },
 			{ Vector2.new(0.5, -0.5), Vector2.new(100, 50), "top left" },
@@ -352,28 +501,30 @@ Case("BillboardGui.SizeOffset", "A 2D offset in size-relative units that acts li
 			{ Vector2.new(-0.5, -0.5), Vector2.new(-100, 50), "bottom right" },
 		}
 		for _, Each in Boards do
-			Each[4] = Billboard(Made, Block, { SizeOffset = Each[1] })
+			_, Each[4] = Billboard(Made, Block, { SizeOffset = Each[1] })
 		end
 		Frames()
+		local Anchor = Camera:WorldToScreenPoint(Block.Position)
+		Near(Place(Centred) + Vector2.new(100, 50), Vector2.new(Anchor.X, Anchor.Y), "0, 0: its centre on the part", 1.5)
 		for _, Each in Boards do
-			Near(Each[4].AbsolutePosition - Centred.AbsolutePosition, Each[2], "anchored at its " .. Each[3])
+			Near(Place(Each[4]) - Place(Centred), Each[2], "anchored at its " .. Each[3], 1.5)
 		end
 	end)
-end, { known = NoBillboard })
+end)
 
 Case("BillboardGui.StudsOffsetWorldSpace", "This property determines how the BillboardGui is offset from its Adornee in studs, relative to the global axes", function()
 	-- (the camera is turned so that camera and global axes differ)
 	World(Vector3.new(12, 9, 16), Vector3.new(0, 5, 0), function(Made)
 		local Low = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, 0) })
 		local High = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(1, 8, 0) })
-		local Offset = Billboard(Made, Low, { StudsOffsetWorldSpace = Vector3.new(1, 3, 0) })
-		local Moved = Billboard(Made, High)
-		local Base = Billboard(Made, Low)
+		local _, Offset = Billboard(Made, Low, { StudsOffsetWorldSpace = Vector3.new(1, 3, 0) })
+		local _, Moved = Billboard(Made, High)
+		local _, Base = Billboard(Made, Low)
 		Frames()
 		Moves(Offset, Base)
-		Near(Offset.AbsolutePosition, Moved.AbsolutePosition, "offset (1, 3, 0) against a part moved by (1, 3, 0)", 0.05)
+		Near(Place(Offset), Place(Moved), "offset (1, 3, 0) against a part moved by (1, 3, 0)", 1.5)
 	end)
-end, { known = NoBillboard })
+end)
 
 Case("BillboardGui.StudsOffset", "This property determines how the BillboardGui is offset from its Adornee in studs, relative to the Camera orientation", function()
 	World(Vector3.new(12, 9, 16), Vector3.new(0, 5, 0), function(Made)
@@ -381,66 +532,89 @@ Case("BillboardGui.StudsOffset", "This property determines how the BillboardGui 
 		local Shift = Turn.RightVector * 2 + Turn.UpVector * 1
 		local Low = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, 0) })
 		local Away = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, 0) + Shift })
-		local Offset = Billboard(Made, Low, { StudsOffset = Vector3.new(2, 1, 0) })
-		local Moved = Billboard(Made, Away)
-		local Base = Billboard(Made, Low)
+		local _, Offset = Billboard(Made, Low, { StudsOffset = Vector3.new(2, 1, 0) })
+		local _, Moved = Billboard(Made, Away)
+		local _, Base = Billboard(Made, Low)
 		Frames()
 		Moves(Offset, Base)
-		Near(Offset.AbsolutePosition, Moved.AbsolutePosition, "offset (2, 1, 0) against a part moved 2 studs right and 1 up of the camera", 0.05)
+		Near(Place(Offset), Place(Moved), "offset (2, 1, 0) against a part moved 2 studs right and 1 up of the camera", 1.5)
 	end)
-end, { known = NoBillboard })
+end)
 
 Case("BillboardGui.ExtentsOffsetWorldSpace", "This property determines how the BillboardGui is offset from its Adornee, relative to the global axes, in units half the dimensions of the model's axis-aligned bounding box", function()
 	World(Vector3.new(12, 9, 16), Vector3.new(0, 5, 0), function(Made)
 		local Block = Part(Made, { Size = Vector3.new(4, 6, 2), Position = Vector3.new(0, 5, 0) })
-		local Extents = Billboard(Made, Block, { ExtentsOffsetWorldSpace = Vector3.new(1, 1, 0) })
-		local Studs = Billboard(Made, Block, { StudsOffsetWorldSpace = Vector3.new(2, 3, 0) })
-		local Base = Billboard(Made, Block)
+		local _, Extents = Billboard(Made, Block, { ExtentsOffsetWorldSpace = Vector3.new(1, 1, 0) })
+		local _, Studs = Billboard(Made, Block, { StudsOffsetWorldSpace = Vector3.new(2, 3, 0) })
+		local _, Base = Billboard(Made, Block)
 		Frames()
 		Moves(Extents, Base)
-		Near(Extents.AbsolutePosition, Studs.AbsolutePosition, "extents (1, 1, 0) of a 4 x 6 x 2 part against studs (2, 3, 0)", 0.05)
+		Near(Place(Extents), Place(Studs), "extents (1, 1, 0) of a 4 x 6 x 2 part against studs (2, 3, 0)", 1.5)
 	end)
-end, { covers = { "BillboardGui.StudsOffsetWorldSpace" }, known = NoBillboard })
+end, { covers = { "BillboardGui.StudsOffsetWorldSpace" } })
 
 Case("BillboardGui.ExtentsOffset", "This property determines how the BillboardGui is offset from its Adornee, relative to the Camera orientation, in units half the dimensions of the model's Camera-aligned bounding box", function()
 	-- (the camera looks straight down -Z, so its axes are the global ones and the part's box is camera-aligned)
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
 		local Block = Part(Made, { Size = Vector3.new(4, 6, 2), Position = Vector3.new(0, 5, 0) })
-		local Extents = Billboard(Made, Block, { ExtentsOffset = Vector3.new(1, -1, 0) })
-		local Studs = Billboard(Made, Block, { StudsOffset = Vector3.new(2, -3, 0) })
-		local Base = Billboard(Made, Block)
+		local _, Extents = Billboard(Made, Block, { ExtentsOffset = Vector3.new(1, -1, 0) })
+		local _, Studs = Billboard(Made, Block, { StudsOffset = Vector3.new(2, -3, 0) })
+		local _, Base = Billboard(Made, Block)
 		Frames()
 		Moves(Extents, Base)
-		Near(Extents.AbsolutePosition, Studs.AbsolutePosition, "extents (1, -1, 0) of a 4 x 6 x 2 part against studs (2, -3, 0)", 0.05)
+		Near(Place(Extents), Place(Studs), "extents (1, -1, 0) of a 4 x 6 x 2 part against studs (2, -3, 0)", 1.5)
 	end)
-end, { covers = { "BillboardGui.StudsOffset" }, known = NoBillboard })
+end, { covers = { "BillboardGui.StudsOffset" } })
 
-Case("BillboardGui.Adornee", "Sets the target BasePart or Attachment that the BillboardGui is positioned relative to, overriding the parent part or attachment", function()
+Case("BillboardGui.Adornee", "Sets the target part or attachment that the BillboardGui is positioned relative to", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
 		local Left = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(-5, 5, 0) })
 		local Right = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(5, 5, 0) })
-		local OnParent = New("BillboardGui", { Size = UDim2.fromOffset(200, 100) }, Right)
-		local Overridden = New("BillboardGui", { Size = UDim2.fromOffset(200, 100), Adornee = Right }, Left)
-		local OnLeft = New("BillboardGui", { Size = UDim2.fromOffset(200, 100) }, Left)
-		Frames()
-		Near(Overridden.AbsolutePosition, OnParent.AbsolutePosition, "on its adornee, not its parent", 0.05)
-		Is((OnLeft.AbsolutePosition - OnParent.AbsolutePosition).Magnitude > 50, "the two parts' billboards are apart")
+		local Board, Fill = Billboard(Made, Left)
+		local Mark = New("Attachment", { Position = Vector3.new(0, 4, 0) }, Right)
+		for What, On in { ["a part"] = Left, ["another part"] = Right, ["an attachment"] = Mark } do
+			Board.Adornee = On
+			Frames()
+			local Corner, Size = OnScreen(Fill)
+			local Point = Camera:WorldToScreenPoint(if On == Mark then Mark.WorldPosition else On.Position)
+			Near(Corner + Size / 2, Vector2.new(Point.X, Point.Y), "centred on " .. What, 1.5)
+		end
 	end)
-end, { known = NoBillboard })
+end)
+
+Case("BillboardGui.Adornee", "Sets the target BasePart or Attachment that the BillboardGui is positioned relative to, overriding the parent part or attachment", function()
+	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
+		-- (a billboard in a part: its parent's place until it has an adornee. GetGuiObjectsAtPosition lists what the PlayerGui
+		-- holds, so its distance tells which part it is on)
+		local Far = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, -10) })
+		local Near_ = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, 10) })
+		local Held = New("BillboardGui", { Size = UDim2.fromOffset(200, 100) }, Near_)
+		Frames()
+		Near(Held.CurrentDistance, 10, "on its parent")
+		Held.Adornee = Far
+		Frames()
+		Near(Held.CurrentDistance, 30, "on its adornee, not its parent")
+	end)
+end, { known = "a billboard in a part shows a script where it is by its CurrentDistance alone, which r-interface leaves at 0" })
 
 Case("BillboardGui.Active", "If the BillboardGui contains a GuiButton, that button will become clickable only if Active is set to true on both the BillboardGui and the button", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
 		local Block = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, 0) })
 		local Board = Billboard(Made, Block, { Active = true })
-		local Button = New("TextButton", { Text = "", Size = UDim2.fromScale(1, 1) }, Board)
+		local Button = New("TextButton", { Text = "", Size = UDim2.fromScale(1, 1), ZIndex = 2 }, Board)
 		local Clicks = Log(Button.Activated, {}, "Activated")
 		Frames()
-		local X, Y = Centre(Button)
-		Click(X, Y)
+		local Corner, Size = OnScreen(Button)
+		local Middle = Corner + Size / 2 + (GuiService:GetGuiInset())
+		Click(Middle.X, Middle.Y)
 		Eq(#Clicks, 1, "Active on both")
 		Board.Active = false
 		Frames()
-		Click(X, Y)
+		Click(Middle.X, Middle.Y)
 		Eq(#Clicks, 1, "Active off on the billboard")
+		Board.Active, Button.Active = true, false
+		Frames()
+		Click(Middle.X, Middle.Y)
+		Eq(#Clicks, 1, "Active off on the button")
 	end)
-end, { known = "r-interface does not place a BillboardGui at its adornee or hit-test its buttons: a click at the button's centre reaches nothing" })
+end)

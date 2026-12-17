@@ -99,10 +99,14 @@ export const CATEGORIES = [
 			['docs-gui_layout_api', 'GuiObject and GuiBase2d properties'],
 			['docs-lists', 'List, grid and table layouts'],
 			['docs-pages_and_scrolling', 'Page layouts and scrolling frames'],
+			['docs-gui_topbar_api', 'Top bar and screen insets'],
+			['docs-gui_safe_area_api', 'Screens with cutouts'],
 			['docs-gui_scroll_api', 'ScrollingFrame properties'],
 			['docs-text', 'Text and rich text'],
 			['docs-gui_text_api', 'Text properties, fonts and TextService'],
 			['docs-gui_draw_api', 'Corners, strokes, gradients, images and drawing'],
+			['docs-gui_render_api', 'Frames, borders and images as drawn'],
+			['docs-gui_effects_api', 'Strokes, gradients, shadows, paths and text as drawn'],
 			['docs-gui_containers_api', 'ScreenGui, SurfaceGui, BillboardGui and other containers'],
 			['docs-gui_styles_api', 'Style sheets and style rules'],
 			['docs-drag', 'Dragging'],
@@ -342,7 +346,7 @@ export const OLDER_CAPTURES = [
 	['data/studio/dotted-glyphs.json', 'Dotted glyphs'],
 ];
 const OLDER_NOTE = 'not measured: captured before the source rules, with no Studio recording through documented APIs behind it; waits for the harness to record it again';
-const STUDIO_AREAS = { 'ui-layout': 'Layout', 'ui-text': 'Text', 'ui-richtext': 'Rich text', 'ui-draw': 'Drawing', 'ui-image': 'Images', 'ui-style': 'Styles' };
+const STUDIO_AREAS = { 'ui-layout': 'Layout', 'ui-text': 'Text', 'ui-richtext': 'Rich text', 'ui-draw': 'Drawing', 'ui-image': 'Images', 'ui-style': 'Styles', 'ui-world': 'World GUIs' };
 export function studioCategory(records, { published = loadPublished() } = {}) {
 	const file = join(records, 'studio-recordings.json');
 	if (!existsSync(file)) throw new Error(`collect: no ${file}: run tools/studio-recordings/run.mjs`);
