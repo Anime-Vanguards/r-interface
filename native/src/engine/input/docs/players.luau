@@ -1,0 +1,303 @@
+-- The local player, Players, StarterPlayer, StarterGui and PlayerGui as Roblox's API reference states them
+-- (create.roblox.com/docs/reference/engine/classes/Player, /Players, /StarterPlayer, /StarterGui, /PlayerGui): a case
+-- per documented rule, the reference's sentence as its quote. Read-only means the reference tags the property ReadOnly
+-- or says scripts cannot set it; a write to it errors.
+local Players = game:GetService("Players")
+local StarterPlayer = game:GetService("StarterPlayer")
+local StarterGui = game:GetService("StarterGui")
+local Player = Players.LocalPlayer
+
+-- Writing `Value` to `Object[Name]` errors
+local function Refuses(Object, Name, Value)
+	return not pcall(function()
+		(Object :: any)[Name] = Value
+	end)
+end
+
+-- A case that the property is read-only, holding a value of `Kind` (a typeof name, or the Enum it belongs to)
+local function ReadOnly(Page, Quote, Object, Name, Kind, Write, Options)
+	local Opts = table.clone(Options or {})
+	Opts.line = debug.info(2, "l")
+	Case(Page, Quote, function()
+		local Value = (Object :: any)[Name]
+		if type(Kind) == "string" then
+			Eq(typeof(Value), Kind, "type")
+		else
+			Eq(typeof(Value), "EnumItem", "type")
+			Eq(Value.EnumType, Kind, "enum")
+		end
+		Is(Refuses(Object, Name, Write), "writing " .. Name .. " errors")
+		Eq((Object :: any)[Name], Value, "after the write")
+	end, Opts)
+end
+
+-- A model in the workspace holding a humanoid (no Neck joint: RequiresNeck off keeps it alive)
+local function Rig()
+	local Model = New("Model", { Name = "Rig" }, workspace)
+	New("Humanoid", { RequiresNeck = false }, Model)
+	for _, Name in { "Head", "Torso", "HumanoidRootPart" } do
+		New("Part", { Name = Name, Anchored = true, Position = Vector3.new(0, 500, 0) }, Model)
+	end
+	return Model
+end
+
+-- Runs `Body(Model)` with a fresh rig as the local player's character, then puts the old character back
+local function AsCharacter(Body)
+	local Old = Player.Character
+	local Model = Rig()
+	Player.Character = Model
+	Frames()
+	local Ok, Err = pcall(Body, Model)
+	Player.Character = Old
+	Model:Destroy()
+	Frames()
+	if not Ok then
+		error(Err, 0)
+	end
+end
+
+-- Player
+ReadOnly(
+	"Player.AccountAge",
+	"This property describes how long ago a player's account was registered in days. It is set using the SetAccountAge() method, which cannot be accessed by scripts",
+	Player,
+	"AccountAge",
+	"number",
+	12345
+)
+Case("Player.AccountAge", "It is set using the SetAccountAge() method, which cannot be accessed by scripts", function()
+	Is(Player.AccountAge >= 0, "an age in days is not negative")
+	Is(not pcall(function()
+		(Player :: any):SetAccountAge(12345)
+	end), "SetAccountAge from a script errors")
+end)
+Case("Player.AutoJumpEnabled", "When the player joins the experience, the StarterPlayer.AutoJumpEnabled value determines the initial state of this property", function()
+	Eq(Player.AutoJumpEnabled, StarterPlayer.AutoJumpEnabled, "Player.AutoJumpEnabled")
+end, { covers = { "StarterPlayer.AutoJumpEnabled" }, known = "r-interface's local player has AutoJumpEnabled false, not StarterPlayer's true" })
+Case("Player.Character", "This property contains a reference to a Model containing a Humanoid, body parts, scripts, and other objects required for simulating the player's avatar in-experience", function()
+	AsCharacter(function(Model)
+		Eq(Player.Character, Model, "Character after setting it")
+		Eq(Players:GetPlayerFromCharacter(Model), Player, "GetPlayerFromCharacter")
+	end)
+end)
+Case("Player:ClearCharacterAppearance", "This method removes all Accessory, Shirt, Pants, CharacterMesh, and BodyColors from the given player's Character", function()
+	AsCharacter(function(Model)
+		local Accessory = New("Accessory", {}, Model)
+		New("Part", { Name = "Handle" }, Accessory)
+		local Removed = { Accessory, New("Shirt", {}, Model), New("Pants", {}, Model), New("CharacterMesh", {}, Model), New("BodyColors", {}, Model) }
+		local Face = New("Decal", { Name = "face" }, Model.Head)
+		Player:ClearCharacterAppearance()
+		Frames()
+		local Left = {}
+		for _, Each in Removed do
+			if Each.Parent ~= nil then
+				table.insert(Left, Each.ClassName)
+			end
+		end
+		Eq(table.concat(Left, ", "), "", "left in the character")
+		Eq(Face.Parent, Model.Head, "the face (it remains unchanged)")
+		Eq(Model.Torso.Parent, Model, "a body part")
+	end)
+end, { known = "r-interface's ClearCharacterAppearance removes nothing: the Accessory, Shirt, Pants, CharacterMesh and BodyColors stay" })
+Case("Player:ClearCharacterAppearance", "This method does nothing if the player does not have a Character", function()
+	local Old = Player.Character
+	Player.Character = nil
+	local Ok = pcall(function()
+		Player:ClearCharacterAppearance()
+	end)
+	Player.Character = Old
+	Is(Ok, "ClearCharacterAppearance with no character does not error")
+end)
+ReadOnly(
+	"Player.DeviceTrustLevel",
+	"This read-only property holds the Enum.PlayerDeviceTrustLevel of the player's device",
+	Player,
+	"DeviceTrustLevel",
+	(Enum :: any).PlayerDeviceTrustLevel,
+	nil
+)
+Case("Player.FollowUserId", "This property contains the UserId of the user that a player followed into the experience, or 0 if the player did not follow anyone in", function()
+	Eq(Player.FollowUserId, 0, "a player who followed no one in")
+	Is(Refuses(Player, "FollowUserId", 1), "writing FollowUserId errors")
+end)
+Case("Player.GameplayPaused", "This property indicates if the player is currently in a pause state in a place with StreamingEnabled activated", function()
+	Eq(workspace.StreamingEnabled, false, "this place streams nothing")
+	Eq((Player :: any).GameplayPaused, false, "GameplayPaused without streaming")
+end)
+ReadOnly(
+	"Player.HasRobloxSubscription",
+	"This read-only property is true when the player has an active Roblox subscription (the flagship Roblox membership), and false otherwise. It is set by the server and cannot be changed by scripts",
+	Player,
+	"HasRobloxSubscription",
+	"boolean",
+	true
+)
+Case("Player.LocaleId", "It holds a string with the two letter code, for example en-us", function()
+	local Id = (Player :: any).LocaleId
+	Eq(typeof(Id), "string", "type")
+	Is(string.match(Id, "^%a%a") ~= nil, "starts with a two letter code: " .. Id)
+	Is(Refuses(Player, "LocaleId", "xx-xx"), "writing LocaleId errors")
+end, { known = "r-interface's local player has an empty LocaleId" })
+Case("Player.PartyId", "If the player is not in a party, this value is an empty string", function()
+	Eq((Player :: any).PartyId, "", "PartyId outside a party")
+	Is(Refuses(Player, "PartyId", "x"), "writing PartyId errors")
+end)
+Case("Player.Presence", "It changes to Enum.PlayerPresence.Connected once the player's device has finished loading the experience and nothing else is shown in front of it", function()
+	Eq((Player :: any).Presence, (Enum :: any).PlayerPresence.Connected, "Presence of a loaded client")
+	Is(Refuses(Player, "Presence", (Enum :: any).PlayerPresence.Loading), "writing Presence errors")
+end, { known = "r-interface has no Player.Presence" })
+Case("Player:AddReplicationFocus", "This method should only be called on the server. It has no effect when called from a LocalScript", function()
+	local Part = New("Part", { Anchored = true }, workspace)
+	local Before = Player.ReplicationFocus
+	local Ok = pcall(function()
+		Player:AddReplicationFocus(Part)
+		Player:RemoveReplicationFocus(Part)
+	end)
+	local After = Player.ReplicationFocus
+	Part:Destroy()
+	Is(Ok, "AddReplicationFocus and RemoveReplicationFocus on the client do not error")
+	Eq(After, Before, "ReplicationFocus")
+end, { covers = { "Player:RemoveReplicationFocus", "Player.ReplicationFocus" } })
+Case("Player.RespawnLocation", "If set, the player will respawn at the given SpawnLocation", function()
+	local Spawn = New("SpawnLocation", { Anchored = true }, workspace)
+	local Part = New("Part", { Anchored = true }, workspace)
+	local Before = Player.RespawnLocation
+	Player.RespawnLocation = Spawn
+	local Set = Player.RespawnLocation
+	local Refused = Refuses(Player, "RespawnLocation", Part)
+	Player.RespawnLocation = Before
+	Spawn:Destroy()
+	Part:Destroy()
+	Eq(Set, Spawn, "RespawnLocation after setting a SpawnLocation")
+	Is(Refused, "a Part that is not a SpawnLocation is refused")
+end)
+Case("Player.User", "Engine APIs that accept user ID parameters also accept User values directly", function()
+	local User = (Player :: any).User
+	Is(User ~= nil, "the local player has a User")
+	Eq(Players:GetPlayerByUserId(User), Player, "GetPlayerByUserId(Player.User)")
+	Is(Refuses(Player, "User", nil), "writing User errors")
+end, { known = "r-interface's Players:GetPlayerByUserId(Player.User) returns nil" })
+Case("Player:GetJoinData", "Only present if the player teleports to the current place and a server calls the teleport function", function()
+	local Data = Player:GetJoinData()
+	Eq(typeof(Data), "table", "GetJoinData's result")
+	Eq(Data.SourcePlaceId, nil, "SourcePlaceId of a player who did not teleport")
+	Eq(Data.SourceGameId, nil, "SourceGameId of a player who did not teleport")
+	Eq(Data.Members, nil, "Members of a player who did not teleport in a group")
+end)
+Case("Player:GetNetworkPing", "Returns the round-trip, isolated network latency of the player in seconds", function()
+	local Ping = Player:GetNetworkPing()
+	Eq(typeof(Ping), "number", "type")
+	Is(Ping >= 0, "a latency is not negative")
+end)
+Case("Player:IsVerified", "Note that the method can only be called on the backend server. Calling it client-side results in an error", function()
+	Is(not pcall(function()
+		Player:IsVerified()
+	end), "IsVerified on the client errors")
+end, { known = "r-interface's Player:IsVerified does not error on the client" })
+for _, Pair in {
+	{ "CameraMaxZoomDistance", "CameraMinZoomDistance", "If this value is set to a lower value than CameraMinZoomDistance, it will be increased to CameraMinZoomDistance", 10, 5, 10 },
+	{ "CameraMinZoomDistance", "CameraMaxZoomDistance", "If this value is set to a higher value than CameraMaxZoomDistance, it will be decreased to CameraMaxZoomDistance", 20, 30, 20 },
+} do
+	local Name, Other, Quote, OtherValue, Write, Want = table.unpack(Pair)
+	for _, Object in { Player, StarterPlayer } do
+		Case(Object.ClassName .. "." .. Name, Quote, function()
+			local Before, BeforeOther = (Object :: any)[Name], (Object :: any)[Other]
+			-- (set both apart first, so the other one is where the case puts it)
+			;(Object :: any).CameraMinZoomDistance = 0.5
+			;(Object :: any).CameraMaxZoomDistance = 400
+			;(Object :: any)[Other] = OtherValue
+			;(Object :: any)[Name] = Write
+			local Got = (Object :: any)[Name]
+			;(Object :: any).CameraMinZoomDistance = 0.5
+			;(Object :: any).CameraMaxZoomDistance = 400
+			;(Object :: any)[Other] = BeforeOther
+			;(Object :: any)[Name] = Before
+			Eq(Got, Want, Name .. " set to " .. Write .. " with " .. Other .. " " .. OtherValue)
+		end, { line = debug.info(1, "l"), known = "r-interface does not clamp " .. Object.ClassName .. "." .. Name .. " to " .. Other })
+	end
+end
+
+-- Players
+Case("Players.BanningEnabled", "This property cannot be set through developer-facing Luau and must be set in Studio through the Players properties window", function()
+	local Value = (Players :: any).BanningEnabled
+	Eq(typeof(Value), "boolean", "type")
+	Is(Refuses(Players, "BanningEnabled", not Value), "writing BanningEnabled errors")
+end, { known = "r-interface refuses to read BanningEnabled from a script (needs PluginOrOpenCloud); the reference lists its read security as None" })
+ReadOnly("Players.BubbleChat", "This property indicates whether or not bubble chat is enabled. It is set with the Players:SetChatStyle() method", Players, "BubbleChat", "boolean", true)
+ReadOnly("Players.ClassicChat", "Indicates whether or not classic chat is enabled. This property is set by the Players:SetChatStyle() method", Players, "ClassicChat", "boolean", true)
+Case("Players:SetChatStyle", "Since this item is protected, attempting to use it in a Script or LocalScript will cause an error", function()
+	Is(not pcall(function()
+		(Players :: any):SetChatStyle(Enum.ChatStyle.Bubble)
+	end), "SetChatStyle errors")
+end, { covers = { "Players.BubbleChat", "Players.ClassicChat" } })
+Case("Players.MaxPlayers", "This property determines the maximum number of players that can be in a server. This property can only be set through a specific place's settings", function()
+	Is(Players.MaxPlayers >= #Players:GetPlayers(), "MaxPlayers holds the players in this server: " .. Players.MaxPlayers)
+	Is(Refuses(Players, "MaxPlayers", 3), "writing MaxPlayers errors")
+end)
+Case("Players.PreferredPlayers", "This number will be less than the maximum number of players (Players.MaxPlayers) supported by the experience", function()
+	Is(Players.PreferredPlayers < Players.MaxPlayers, string.format("PreferredPlayers %d below MaxPlayers %d", Players.PreferredPlayers, Players.MaxPlayers))
+	Is(Refuses(Players, "PreferredPlayers", 3), "writing PreferredPlayers errors")
+end)
+
+-- StarterPlayer
+Case("StarterPlayer.AllowCustomAnimations", "As such, this value cannot be changed from within the game", function()
+	local Value = (StarterPlayer :: any).AllowCustomAnimations
+	Eq(typeof(Value), "boolean", "type")
+	Is(Refuses(StarterPlayer, "AllowCustomAnimations", not Value), "writing AllowCustomAnimations errors")
+end)
+
+-- StarterGui
+Case("StarterGui:SetCoreGuiEnabled", "This function sets whether the CoreGui element associated with the given Enum.CoreGuiType is enabled or disabled", function()
+	local Before = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack)
+	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+	local Off = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack)
+	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true)
+	local On = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack)
+	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, Before)
+	Eq(Off, false, "Backpack after disabling it")
+	Eq(On, true, "Backpack after enabling it")
+end, { covers = { "StarterGui:GetCoreGuiEnabled" } })
+Case("StarterGui:GetCoreGuiEnabled", "This function returns whether the given Enum.CoreGuiType is enabled, or if it has been disabled using StarterGui:SetCoreGuiEnabled()", function()
+	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+	local List = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.PlayerList)
+	local Health = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Health)
+	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, true)
+	Eq(List, false, "PlayerList after disabling it")
+	Eq(Health, true, "Health, which was not disabled")
+end)
+Case("StarterGui:GetCoreGuiEnabled", "Note that setting \"TopbarEnabled\" to false using SetCore() hides all CoreGuiTypes but does not affect the result of this function", function()
+	local Ok = pcall(function()
+		StarterGui:SetCore("TopbarEnabled", false)
+	end)
+	local Got = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack)
+	pcall(function()
+		StarterGui:SetCore("TopbarEnabled", true)
+	end)
+	Is(Ok, "SetCore(\"TopbarEnabled\", false) works")
+	Eq(Got, true, "Backpack with the top bar off")
+end, { covers = { "StarterGui:SetCore" } })
+Case("StarterGui:GetCore", "Many of these also register an equivalent SetCore() function (these are marked with an asterisk)", function()
+	StarterGui:SetCore("BadgesNotificationsActive", false)
+	local Off = StarterGui:GetCore("BadgesNotificationsActive")
+	StarterGui:SetCore("BadgesNotificationsActive", true)
+	local On = StarterGui:GetCore("BadgesNotificationsActive")
+	Eq(Off, false, "BadgesNotificationsActive after SetCore false")
+	Eq(On, true, "BadgesNotificationsActive after SetCore true")
+end, { covers = { "StarterGui:SetCore" } })
+
+-- PlayerGui
+ReadOnly(
+	"PlayerGui.CurrentScreenOrientation",
+	"Unlike the writable PlayerGui.ScreenOrientation property, which requests a preferred orientation mode, PlayerGui.CurrentScreenOrientation is read-only",
+	PlayerGui,
+	"CurrentScreenOrientation",
+	Enum.ScreenOrientation,
+	Enum.ScreenOrientation.Portrait
+)
+Case("PlayerGui.ScreenOrientation", "Changing it requests that the device lock to, or follow, a particular orientation (for example Portrait or LandscapeSensor)", function()
+	local Before = PlayerGui.ScreenOrientation
+	PlayerGui.ScreenOrientation = Enum.ScreenOrientation.Portrait
+	local Got = PlayerGui.ScreenOrientation
+	PlayerGui.ScreenOrientation = Before
+	Eq(Got, Enum.ScreenOrientation.Portrait, "ScreenOrientation after setting Portrait")
+end)

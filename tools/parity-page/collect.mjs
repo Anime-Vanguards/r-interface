@@ -66,6 +66,8 @@ export const CATEGORIES = [
 			['docs-world_input', 'Tools, click detectors and proximity prompts'],
 			['docs-input_actions', 'Input actions, contexts and bindings'],
 			['docs-devices', 'Gamepad cursor and haptics'],
+			['docs-input_service', 'UserInputService, ContextActionService, Mouse and GuiService members'],
+			['docs-world_objects', 'Prompts, click and drag detectors, tools'],
 		],
 	},
 	{
@@ -76,8 +78,11 @@ export const CATEGORIES = [
 		groups: [
 			['docs-play_defaults', 'Defaults and limits'],
 			['docs-characters', 'Players and humanoids'],
+			['docs-players', 'Players, starter containers and PlayerGui'],
+			['docs-humanoid_camera', 'Humanoid, camera, teleport and VR members'],
 			['docs-camera', 'Camera projection and fields of view'],
 			['docs-sound', 'Sound playback'],
+			['docs-audio', 'Audio API and sound groups'],
 			['docs-teleport', 'Teleport options'],
 		],
 	},

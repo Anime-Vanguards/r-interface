@@ -206,3 +206,28 @@ fn drag_detector_properties_as_documented() {
 fn enum_items_as_documented() {
     docs(Some("enums"), include_str!("docs/enums.luau"), false);
 }
+
+#[test]
+fn prompts_detectors_and_tools_as_documented() {
+    docs(Some("world_objects"), include_str!("docs/world_objects.luau"), false);
+}
+
+#[test]
+fn input_services_as_documented() {
+    docs(Some("input_service"), include_str!("docs/input_service.luau"), false);
+}
+
+#[test]
+fn players_and_starter_containers_as_documented() {
+    docs(Some("players"), include_str!("docs/players.luau"), false);
+}
+
+#[test]
+fn humanoid_camera_teleport_and_vr_as_documented() {
+    docs(Some("humanoid_camera"), include_str!("docs/humanoid_camera.luau"), false);
+}
+
+#[test]
+fn audio_api_as_documented() {
+    docs(Some("audio"), include_str!("docs/audio.luau"), false);
+}
