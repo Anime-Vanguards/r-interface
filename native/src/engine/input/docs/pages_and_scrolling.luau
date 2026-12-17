@@ -27,7 +27,7 @@ Case(Page, "Animated defaults to true; Circular defaults to false; EasingDirecti
 	Eq(A.ScrollWheelInputEnabled, true, "ScrollWheelInputEnabled")
 	Eq(A.TouchInputEnabled, true, "TouchInputEnabled")
 	Eq(A.TweenTime, 1, "TweenTime")
-end)
+end, { covers = { "UIPageLayout.Animated", "UIPageLayout.Circular", "UIPageLayout.EasingDirection", "UIPageLayout.EasingStyle", "UIPageLayout.GamepadInputEnabled", "UIPageLayout.ScrollWheelInputEnabled", "UIPageLayout.TouchInputEnabled", "UIPageLayout.TweenTime" } })
 
 Case("UIPageLayout.CurrentPage", "If no page has been explicitly navigated to, it defaults to the first visible GuiObject sibling in layout order", function(Gui)
 	local Layout, Made = Pages(Gui, 3)
@@ -201,7 +201,7 @@ end)
 Case("UIPageLayout", "FillDirection.Vertical puts pages in a single column", function(Gui)
 	local _, Made = Pages(Gui, 2, { FillDirection = V })
 	Near(Made[2].AbsolutePosition - Made[1].AbsolutePosition, Vector2.new(0, 100))
-end)
+end, { covers = { "UIGridStyleLayout.FillDirection", "Enum.FillDirection.Vertical" } })
 
 local function Scroller(Gui, Props)
 	local A = New(Scroll, { Position = UDim2.fromOffset(100, 100), Size = UDim2.fromOffset(200, 100), ScrollBarThickness = 10, BorderSizePixel = 0 }, nil)
@@ -221,7 +221,7 @@ Case(Scroll, "Defaults to ElasticBehavior.WhenScrollable, ScrollBarInset.None, S
 	Eq(A.ScrollingDirection, Enum.ScrollingDirection.XY)
 	Eq(A.VerticalScrollBarPosition, Enum.VerticalScrollBarPosition.Right)
 	Eq(A.TopImage, "rbxasset://textures/ui/Scroll/scroll-top.png")
-end)
+end, { covers = { "ScrollingFrame.ElasticBehavior", "ScrollingFrame.HorizontalScrollBarInset", "ScrollingFrame.VerticalScrollBarInset", "ScrollingFrame.ScrollingDirection", "ScrollingFrame.VerticalScrollBarPosition" } })
 
 Case("ScrollingFrame.AbsoluteWindowSize", "the frame's GuiBase2d.AbsoluteSize minus the space occupied by any currently visible scroll bar gutters. If no scroll bars are visible, this equals the frame's absolute size", function(Gui)
 	local Inset = Enum.ScrollBarInset.ScrollBar
@@ -245,7 +245,7 @@ Case("ScrollBarInset", "None: The canvas will never be inset; ScrollBar: only if
 		Frames()
 		Near(B.AbsoluteSize.X, Want[2], Name .. " without a bar")
 	end
-end)
+end, { covers = { "ScrollingFrame.VerticalScrollBarInset", "Enum.ScrollBarInset.None", "Enum.ScrollBarInset.ScrollBar", "Enum.ScrollBarInset.Always" } })
 
 Case("ScrollingFrame.HorizontalScrollBarInset", "this inset reduces the canvas height", function(Gui)
 	local A = Scroller(Gui, { CanvasSize = UDim2.fromOffset(300, 0), HorizontalScrollBarInset = Enum.ScrollBarInset.Always })
@@ -295,7 +295,7 @@ Case("ui/scrolling-frames", "The frame's CanvasSize is taller than its overall h
 	local B = Scroller(Gui, { CanvasSize = UDim2.fromOffset(0, 100), Position = UDim2.fromOffset(400, 100) })
 	Wheel(B, -1)
 	Eq(B.CanvasPosition, Vector2.zero, "a canvas that fits")
-end)
+end, { covers = { "ScrollingFrame.CanvasSize" } })
 
 Case("ScrollingFrame.ScrollingEnabled", "Determines whether scrolling is allowed on the frame. If false, no scroll bars will be rendered", function(Gui)
 	local A = Scroller(Gui, { CanvasSize = UDim2.fromOffset(0, 300), ScrollingEnabled = false, VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar })
@@ -329,7 +329,7 @@ Case("ui/scrolling-frames", "The frame's scroll bars reflect the current canvas 
 	Up(Origin.X + 195, Origin.Y + 85)
 	Frames(5)
 	Near(A.CanvasPosition.Y, 300, "the bar's whole way is the canvas's whole way", 12)
-end)
+end, { covers = { "ScrollingFrame.CanvasPosition" } })
 
 Case("ScrollingFrame.ResetScrollVelocity", "Resets the inertial scroll velocity of the ScrollingFrame to 0 on both axes", function(Gui)
 	local A = Scroller(Gui, { CanvasSize = UDim2.fromOffset(0, 300) })

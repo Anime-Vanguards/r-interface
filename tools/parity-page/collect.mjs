@@ -81,6 +81,26 @@ export const CATEGORIES = [
 			['docs-teleport', 'Teleport options'],
 		],
 	},
+	{
+		id: 'gui-docs',
+		name: 'GUI as documented',
+		match: "A case matches when r-interface lays out, draws or styles GUI the way the sentence of Roblox's documentation it quotes says.",
+		roblox: DOCS,
+		groups: [
+			['docs-layout', 'Layout, sizing and constraints'],
+			['docs-gui_layout_api', 'GuiObject and GuiBase2d properties'],
+			['docs-lists', 'List, grid and table layouts'],
+			['docs-pages_and_scrolling', 'Page layouts and scrolling frames'],
+			['docs-gui_scroll_api', 'ScrollingFrame properties'],
+			['docs-text', 'Text and rich text'],
+			['docs-gui_text_api', 'Text properties, fonts and TextService'],
+			['docs-gui_draw_api', 'Corners, strokes, gradients, images and drawing'],
+			['docs-gui_containers_api', 'ScreenGui, SurfaceGui, BillboardGui and other containers'],
+			['docs-gui_styles_api', 'Style sheets and style rules'],
+			['docs-drag', 'Dragging'],
+			['docs-gui_drag_api', 'UIDragDetector properties'],
+		],
+	},
 ];
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));

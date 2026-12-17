@@ -22,7 +22,7 @@ Case(Label, "LineHeight defaulting to 1.0; OpenTypeFeatures defaults to an empty
 		Eq(A.TextDirection, Enum.TextDirection.Auto, Class .. ".TextDirection")
 		Eq(A.TextTruncate, Enum.TextTruncate.None, Class .. ".TextTruncate")
 	end
-end)
+end, { covers = { "TextLabel.LineHeight", "TextLabel.OpenTypeFeatures", "TextLabel.TextDirection", "TextLabel.TextTruncate" } })
 
 Case("TextLabel.ContentText", "RichText false: <b>Hello,<br/> world!</b>", function(Gui)
 	for _, Class in Classes do
@@ -132,7 +132,7 @@ Case("TextTruncate", "Word boundaries are respected if possible [AtEnd]... the t
 	Is(Wide.None > 210, "None runs over: " .. Wide.None)
 	Is(Wide.AtEnd <= 210 and Wide.SplitWord <= 210, "truncated text stays inside")
 	Is(Wide.AtEnd < Wide.SplitWord, "AtEnd " .. Wide.AtEnd .. " keeps whole words, SplitWord " .. Wide.SplitWord)
-end, "font")
+end, { font = true, covers = { "TextLabel.TextTruncate", "Enum.TextTruncate.None", "Enum.TextTruncate.AtEnd", "Enum.TextTruncate.SplitWord" } })
 
 Case("TextLabel.TextWrap", "determines whether or not text should wrap [TextWrap]; determines the color of text [TextColor]", function()
 	for _, Class in Classes do
@@ -171,13 +171,13 @@ Case(Rich, "you must include both an opening and closing tag around the formatte
 	} do
 		Eq(Shown(Gui, Source), Want, Source)
 	end
-end)
+end, { covers = { "TextLabel.RichText" } })
 
 Case(Rich, "Font weight can be a case-insensitive string name including Thin, ExtraLight, Light, Regular, Medium, SemiBold, Bold, ExtraBold, or Heavy; it can also be a number in factors of 100 between 100 and 900", function(Gui)
 	for _, Weight in { "Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Heavy", "hEaVy", "100", "200", "300", "400", "500", "600", "700", "800", "900" } do
 		Eq(Shown(Gui, '<font weight="' .. Weight .. '">a</font>'), "a", Weight)
 	end
-end)
+end, { covers = { "TextLabel.RichText" } })
 
 Case(Rich, "Escape forms: &lt; &gt; &quot; &apos; &amp;", function(Gui)
 	for Source, Want in {
@@ -189,26 +189,26 @@ Case(Rich, "Escape forms: &lt; &gt; &quot; &apos; &amp;", function(Gui)
 	} do
 		Eq(Shown(Gui, Source), Want, Source)
 	end
-end)
+end, { covers = { "TextLabel.RichText" } })
 
 Case(Rich, "New line occurs after this sentence.<br />Next sentence...", function(Gui)
 	local One = Text(Gui, { RichText = true, Text = "First." })
 	for _, Tag in { "<br />", "<br/>" } do
 		Is(Text(Gui, { RichText = true, Text = "First." .. Tag .. "Next" }).TextBounds.Y > One.TextBounds.Y * 1.5, Tag)
 	end
-end, "font")
+end, { font = true, covers = { "TextLabel.RichText" } })
 
 Case(Rich, "<font size> sets the size of its text", function(Gui)
 	local A = Text(Gui, { RichText = true, Text = '<font size="40">Ab</font>', TextSize = 10 })
 	Near(A.TextBounds.Y, 40, "height", 1)
-end, "font")
+end, { font = true, covers = { "TextLabel.RichText" } })
 
 Case(Rich, "<uppercase>Uppercase</uppercase> makes words read loudly! <uc>Uppercase</uc>", function(Gui)
 	local Want = Text(Gui, { Text = "UPPERCASE" }).TextBounds
 	for _, Tag in { "uppercase", "uc" } do
 		Eq(Text(Gui, { RichText = true, Text = "<" .. Tag .. ">Uppercase</" .. Tag .. ">" }).TextBounds, Want, Tag)
 	end
-end, "font")
+end, { font = true, covers = { "TextLabel.RichText" } })
 
 Case(Rich, "<smallcaps> </smallcaps> <sc> </sc>", function(Gui)
 	local Big = Text(Gui, { Text = "DIVA" }).TextBounds.X
@@ -216,7 +216,7 @@ Case(Rich, "<smallcaps> </smallcaps> <sc> </sc>", function(Gui)
 		local Width = Text(Gui, { RichText = true, Text = "<" .. Tag .. ">diva</" .. Tag .. ">" }).TextBounds.X
 		Is(Width < Big, Tag .. " is smaller than capitals")
 	end
-end, "font")
+end, { font = true, covers = { "TextLabel.RichText" } })
 
 Case("TextBox.RichText", "when the TextBox has this property enabled and the box gains focus, the player will be able to edit and interact with the complete XML string. When focus is lost, the text will automatically parse and render the tags as rich text", function(Gui)
 	local A = Text(Gui, { RichText = true, Text = "<b>Hi</b>", ClearTextOnFocus = false }, "TextBox")

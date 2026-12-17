@@ -31,7 +31,7 @@ Case(List, "FillDirection.Horizontal arranges objects from left to right, while 
 	All(Items, { { 0, 0, 50, 20 }, { 50, 0, 70, 40 }, { 120, 0, 30, 30 } }, "horizontal")
 	Items = Lay(Gui, List, { FillDirection = V }, Three)
 	All(Items, { { 0, 0, 50, 20 }, { 0, 20, 70, 40 }, { 0, 60, 30, 30 } }, "vertical")
-end)
+end, { covers = { "UIGridStyleLayout.FillDirection", "Enum.FillDirection.Horizontal", "Enum.FillDirection.Vertical" } })
 
 Case("UIGridStyleLayout.SortOrder", "If two children share the same GuiObject.LayoutOrder, whichever was added sooner to the parent object takes precedence", function(Gui)
 	local Box = New("Frame", { Size = UDim2.fromOffset(400, 200) }, Gui)
@@ -63,12 +63,12 @@ Case(Flex, "To reverse elements... negate each value to form an order of 0, -1, 
 	At(Items[3], 0, 0)
 	At(Items[2], 30, 0)
 	At(Items[1], 100, 0)
-end)
+end, { covers = { "GuiObject.LayoutOrder" } })
 
 Case(Flex, "a horizontally-filled list with VerticalAlignment of Center centrally aligns the list's siblings with each other and centers the list vertically in its container", function(Gui)
 	local Items = Lay(Gui, List, { FillDirection = H, VerticalAlignment = Enum.VerticalAlignment.Center, HorizontalAlignment = Enum.HorizontalAlignment.Right }, Three)
 	All(Items, { { 250, 90 }, { 300, 80 }, { 370, 85 } })
-end)
+end, { covers = { "UIGridStyleLayout.VerticalAlignment", "Enum.VerticalAlignment.Center" } })
 
 Case("UIListLayout.Padding", "a scale (percentage of the parent's size in the current direction) or an offset (static spacing value similar to pixel size)", function(Gui)
 	local Items = Lay(Gui, List, { FillDirection = H, Padding = UDim.new(0.1, 5) }, Three)
@@ -216,13 +216,13 @@ end)
 Case(Grid, "adding elements to a row one-by-one until the next element would not fit. It then continues adding elements in the next row", function(Gui)
 	local Items = Lay(Gui, Grid, { CellSize = UDim2.fromOffset(100, 30), CellPadding = UDim2.fromOffset(10, 5) }, Five, 330)
 	All(Items, { { 0, 0, 100, 30 }, { 110, 0, 100, 30 }, { 220, 0, 100, 30 }, { 0, 35, 100, 30 }, { 110, 35, 100, 30 } })
-end)
+end, { covers = { "UIGridLayout.CellSize" } })
 
 Case(Grid, "CellPadding (default {0, 5},{0, 5}); CellSize (default {0, 100},{0, 100})", function()
 	local A = Instance.new(Grid)
 	Eq(A.CellPadding, UDim2.fromOffset(5, 5))
 	Eq(A.CellSize, UDim2.fromOffset(100, 100))
-end)
+end, { covers = { "UIGridLayout.CellPadding", "UIGridLayout.CellSize" } })
 
 Case("UIGridLayout.CellSize", "this size can be both in a percentage of the parent container's size and raw pixel offset", function(Gui)
 	local Items = Lay(Gui, Grid, { CellSize = UDim2.new(0.25, -5, 0.5, -10), CellPadding = UDim2.new(0.01, 1, 0, 10) }, Five)
@@ -344,7 +344,7 @@ Case("ui/grid-table-layouts", "if an object has a UISizeConstraint with a MinSiz
 	Frames()
 	Is(Cell[1][1].AbsoluteSize.X >= 120, "header")
 	Eq(Cell[2][1].AbsoluteSize.X, Cell[1][1].AbsoluteSize.X)
-end)
+end, { covers = { "UISizeConstraint.MinSize" } })
 
 Case("ui/grid-table-layouts", "if the MaxSize property restricts a cell's size from filling the allotted space of a row or column that is wider than the cell, the object aligns to the top-left of the cell", function(Gui)
 	local Cell = Cells(Gui, Fill, 2, 2)
@@ -352,7 +352,7 @@ Case("ui/grid-table-layouts", "if the MaxSize property restricts a cell's size f
 	Frames()
 	Near(Cell[2][2].AbsoluteSize, Vector2.new(30, 10))
 	Eq(Cell[2][2].AbsolutePosition, Vector2.new(Cell[1][2].AbsolutePosition.X, Cell[2][1].AbsolutePosition.Y))
-end)
+end, { covers = { "UISizeConstraint.MaxSize" } })
 
 Case("ui/grid-table-layouts", "a TextLabel of size UDim2.new(0.25, 0, 0.1, 0) will create a table cell of 25% width and 10% height inside the parent container", function(Gui)
 	local Box = New("Frame", { Size = UDim2.fromOffset(400, 200) }, Gui)

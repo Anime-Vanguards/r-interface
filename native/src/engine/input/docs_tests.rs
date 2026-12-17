@@ -166,3 +166,38 @@ fn gamepad_cursor_and_haptics_as_documented() {
 fn teleport_options_as_documented() {
     docs(Some("teleport"), include_str!("docs/teleport.luau"), false);
 }
+
+#[test]
+fn gui_base_properties_as_documented() {
+    docs(Some("gui_layout_api"), include_str!("docs/gui_layout_api.luau"), false);
+}
+
+#[test]
+fn scrolling_frame_properties_as_documented() {
+    docs(Some("gui_scroll_api"), include_str!("docs/gui_scroll_api.luau"), true);
+}
+
+#[test]
+fn text_properties_and_fonts_as_documented() {
+    docs(Some("gui_text_api"), include_str!("docs/gui_text_api.luau"), false);
+}
+
+#[test]
+fn gui_drawing_as_documented() {
+    docs(Some("gui_draw_api"), include_str!("docs/gui_draw_api.luau"), false);
+}
+
+#[test]
+fn gui_containers_as_documented() {
+    docs(Some("gui_containers_api"), include_str!("docs/gui_containers_api.luau"), false);
+}
+
+#[test]
+fn style_sheets_as_documented() {
+    docs(Some("gui_styles_api"), include_str!("docs/gui_styles_api.luau"), false);
+}
+
+#[test]
+fn drag_detector_properties_as_documented() {
+    docs(Some("gui_drag_api"), include_str!("docs/gui_drag_api.luau"), false);
+}

@@ -5,11 +5,11 @@ Case(Position, "UDim.Scale values represent a percentage of the container's size
 	local A = New("Frame", { Position = UDim2.new(0.25, 10, 0.5, -20), Size = UDim2.new(0.5, 8, 0.25, 4) }, Box)
 	Frames()
 	At(A, 110, 80, 208, 54)
-end)
+end, { covers = { "GuiObject.Position", "GuiObject.Size" } })
 
 Case(Position, "The default GuiObject.AnchorPoint values are (0, 0)", function()
 	Eq(Instance.new("Frame").AnchorPoint, Vector2.zero)
-end)
+end, { covers = { "GuiObject.AnchorPoint" } })
 
 Case(Position, "any changes to its position or size both move and scale outward from this point", function(Gui)
 	local A = New("Frame", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.fromOffset(200, 100), Size = UDim2.fromOffset(40, 20) }, Gui)
@@ -18,7 +18,7 @@ Case(Position, "any changes to its position or size both move and scale outward 
 	A.Size = UDim2.fromOffset(80, 60)
 	Frames()
 	At(A, 160, 40, 80, 60)
-end)
+end, { covers = { "GuiObject.AnchorPoint", "GuiObject.Position", "GuiObject.Size" } })
 
 Case("GuiObject.Rotation", "Rotation is relative to the center of the object, not the GuiObject.AnchorPoint", function(Gui)
 	local A = New("TextButton", { Position = UDim2.fromOffset(100, 100), Size = UDim2.fromOffset(200, 20), Rotation = 90 }, Gui)
@@ -42,7 +42,7 @@ Case("SizeConstraint", "RelativeXX: The scale of X is shared with Y. RelativeYY:
 	Frames()
 	At(A, 0, 0, 200, 100, "RelativeXX")
 	At(B, 0, 0, 100, 50, "RelativeYY")
-end)
+end, { covers = { "GuiObject.SizeConstraint", "Enum.SizeConstraint.RelativeXX", "Enum.SizeConstraint.RelativeYY" } })
 
 Case("GuiObject.Visible", "When this property is false, the GuiObject will be ignored by layout structures such as UIListLayout, UIGridLayout, and UITableLayout", function(Gui)
 	for _, Class in { "UIListLayout", "UIGridLayout", "UITableLayout" } do
@@ -73,13 +73,13 @@ Case(Modifiers, "it proportionally scales the object and all of its children", f
 	New("UIScale", { Scale = 2 }, A)
 	Frames()
 	At(B, 20, 10, 80, 40)
-end)
+end, { covers = { "UIScale.Scale" } })
 
 Case(Modifiers, "By default, it is set to AutomaticSize.None", function()
 	for _, Class in { "Frame", "TextLabel", "TextButton", "TextBox", "ImageLabel", "ImageButton", "ScrollingFrame", "CanvasGroup" } do
 		Eq(Instance.new(Class).AutomaticSize, Enum.AutomaticSize.None, Class)
 	end
-end)
+end, { covers = { "GuiObject.AutomaticSize", "Enum.AutomaticSize.None" } })
 
 Case(Modifiers, "automatically resizes a parent GuiObject to the size of its descendants", function(Gui)
 	for _, Class in { "Frame", "ImageLabel", "ImageButton", "CanvasGroup", "TextButton" } do
@@ -96,21 +96,21 @@ Case(Modifiers, "automatically resizes a parent GuiObject to the size of its des
 			A:Destroy()
 		end
 	end
-end)
+end, { covers = { "GuiObject.AutomaticSize", "Enum.AutomaticSize.X", "Enum.AutomaticSize.XY" } })
 
 Case(Modifiers, "the object's Size property controls its minimum size. This means that the GuiObject cannot resize smaller than its core size along any axis", function(Gui)
 	local A = New("Frame", { AutomaticSize = Enum.AutomaticSize.XY, Size = UDim2.fromOffset(100, 0) }, Gui)
 	New("Frame", { Size = UDim2.fromOffset(50, 60) }, A)
 	Frames()
 	Near(A.AbsoluteSize, Vector2.new(100, 60))
-end)
+end, { covers = { "GuiObject.AutomaticSize" } })
 
 Case(Modifiers, "takes the GuiObject.AnchorPoint property into consideration when resizing content", function(Gui)
 	local A = New("Frame", { AutomaticSize = Enum.AutomaticSize.X, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromOffset(400, 100), Size = UDim2.fromOffset(0, 20) }, Gui)
 	New("Frame", { Size = UDim2.fromOffset(150, 10) }, A)
 	Frames()
 	At(A, 250, 90, 150, 20)
-end)
+end, { covers = { "GuiObject.AutomaticSize" } })
 
 Case(Modifiers, "when text overflows the width and wraps, the label expands vertically", function(Gui)
 	for _, Class in { "TextLabel", "TextButton", "TextBox" } do
@@ -120,7 +120,7 @@ Case(Modifiers, "when text overflows the width and wraps, the label expands vert
 		Is(A.TextBounds.Y >= 60 and A.AbsoluteSize.Y >= A.TextBounds.Y - 0.01, Class .. " holds its lines")
 		Is(A.TextFits, Class .. " TextFits")
 	end
-end, "font")
+end, { font = true, covers = { "GuiObject.AutomaticSize", "TextLabel.TextWrapped" } })
 
 Case("UIPadding", "either as a pixel amount (UDim.Offset) or percentage of the parent's size (UDim.Scale)", function(Gui)
 	local A = New("Frame", { Size = UDim2.fromOffset(400, 200) }, Gui)
@@ -128,7 +128,7 @@ Case("UIPadding", "either as a pixel amount (UDim.Offset) or percentage of the p
 	local B = New("Frame", { Size = UDim2.fromScale(1, 1) }, A)
 	Frames()
 	At(B, 45, 20, 340, 130)
-end)
+end, { covers = { "UIPadding.PaddingLeft", "UIPadding.PaddingRight", "UIPadding.PaddingTop", "UIPadding.PaddingBottom" } })
 
 Case("UISizeConstraint", "the constrained object cannot scale to be larger than 200x200 pixels or smaller than 100x100 pixels", function(Gui)
 	local A = New("Frame", {}, Gui)
@@ -138,7 +138,7 @@ Case("UISizeConstraint", "the constrained object cannot scale to be larger than 
 		Frames()
 		Near(A.AbsoluteSize, Vector2.new(Try[3], Try[4]), Try[1] .. "x" .. Try[2])
 	end
-end)
+end, { covers = { "UISizeConstraint.MaxSize", "UISizeConstraint.MinSize" } })
 
 Case("UISizeConstraint", "if the object with this constraint is also under the control of a UILayout such as UIGridLayout, the constraint determines the object's minimum/maximum size and overwrites any size the layout would apply", function(Gui)
 	for _, Class in { "UIListLayout", "UIGridLayout", "UIPageLayout" } do
@@ -150,7 +150,7 @@ Case("UISizeConstraint", "if the object with this constraint is also under the c
 		Near(A.AbsoluteSize, Vector2.new(40, 30), Class)
 		Box:Destroy()
 	end
-end)
+end, { covers = { "UISizeConstraint.MinSize", "UISizeConstraint.MaxSize" } })
 
 Case("UITextSizeConstraint.MaxTextSize", "It will scale upwards with the GuiObject's size until the max size is reached, at which point it will stay constant", function(Gui)
 	for _, Class in { "TextLabel", "TextButton", "TextBox" } do
@@ -173,7 +173,7 @@ Case(Modifiers, "Even when the TextLabel becomes smaller, the font never becomes
 		Frames()
 		Near(A.TextBounds.Y, Try[2], "at " .. Try[1], 1)
 	end
-end, "font")
+end, { font = true, covers = { "UITextSizeConstraint.MinTextSize", "UITextSizeConstraint.MaxTextSize", "TextLabel.TextScaled" } })
 
 Case("UIAspectRatioConstraint", "setting the constraint's AspectRatio property to 2 (2:1) keeps the frame's width at twice that of its height. Similarly, 0.5 (0.5:1) keeps the frame's width at half that of its height", function(Gui)
 	local A = New("Frame", { Size = UDim2.fromOffset(300, 300) }, Gui)
@@ -183,11 +183,11 @@ Case("UIAspectRatioConstraint", "setting the constraint's AspectRatio property t
 	C.AspectRatio = 0.5
 	Frames()
 	Near(A.AbsoluteSize, Vector2.new(150, 300))
-end)
+end, { covers = { "UIAspectRatioConstraint.AspectRatio" } })
 
 Case("UIAspectRatioConstraint", "the default of 1 (1:1)", function()
 	Eq(Instance.new("UIAspectRatioConstraint").AspectRatio, 1)
-end)
+end, { covers = { "UIAspectRatioConstraint.AspectRatio" } })
 
 Case("AspectType.FitWithinMaxSize", "The object will be the maximum size possible within its own GuiBase2d.AbsoluteSize", function(Gui)
 	local Box = New("Frame", { Size = UDim2.fromOffset(400, 300) }, Gui)

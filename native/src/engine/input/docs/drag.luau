@@ -44,7 +44,7 @@ Case(Detector, "DragAxis (1, 0); ReferenceUIInstance nil; Min/MaxDragTranslation
 	Eq(D.UIDragSpeedAxisMapping, (Enum :: any).UIDragSpeedAxisMapping.XY)
 	Eq(D.Enabled, true)
 	Eq(D.DragStyle, Style.TranslatePlane, "2D motion by default")
-end)
+end, { covers = { "UIDragDetector.DragAxis", "UIDragDetector.ReferenceUIInstance", "UIDragDetector.MinDragTranslation", "UIDragDetector.MaxDragTranslation", "UIDragDetector.MinDragAngle", "UIDragDetector.MaxDragAngle", "UIDragDetector.BoundingBehavior", "UIDragDetector.ResponseStyle", "UIDragDetector.UIDragSpeedAxisMapping" } })
 
 Case("UIDragDetectorResponseStyle.Offset", "Move by the UDim.Offset values of the detector's parent's GuiObject.Position value", function(Gui)
 	local A = Make(Gui, {}, { Position = UDim2.new(0.25, 0, 0.25, 0) })
@@ -142,7 +142,7 @@ Case(Detector, "DragStart fires when a user starts dragging; DragContinue fires 
 	Eq(Order2[1], "DragStart")
 	Eq(Order2[2], "DragContinue")
 	Eq(Order2[#Order2], "DragEnd")
-end)
+end, { covers = { "UIDragDetector.DragStart", "UIDragDetector.DragContinue", "UIDragDetector.DragEnd" } })
 
 Case("UIDragDetector.BoundingUI", "will not allow the bounds of the parent GuiObject to be dragged outside the bounds of the BoundingUI instance", function(Gui)
 	local A, D, Box = Make(Gui)
