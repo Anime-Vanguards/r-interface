@@ -146,3 +146,23 @@ fn sound_playback_as_documented() {
 fn world_input_as_documented() {
     docs(Some("world_input"), include_str!("docs/world_input.luau"), false);
 }
+
+#[test]
+fn camera_as_documented() {
+    docs(Some("camera"), include_str!("docs/camera.luau"), false);
+}
+
+#[test]
+fn input_actions_as_documented() {
+    docs(Some("input_actions"), include_str!("docs/input_actions.luau"), false);
+}
+
+#[test]
+fn gamepad_cursor_and_haptics_as_documented() {
+    docs(Some("devices"), include_str!("docs/devices.luau"), false);
+}
+
+#[test]
+fn teleport_options_as_documented() {
+    docs(Some("teleport"), include_str!("docs/teleport.luau"), false);
+}

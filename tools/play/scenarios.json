@@ -110,28 +110,28 @@
 		},
 		{
 			"group": "Character", "name": "walk", "frames": 75,
-			"events": [{ "f": 10, "key": "W", "down": true }, { "f": 40, "key": "W", "down": false }],
+			"events": [{ "f": 10, "act": "client:walk-forward" }, { "f": 40, "act": "client:walk-stop" }],
 			"steps": [
 				{ "f": 9, "probe": "root", "tol": 0.05, "label": "it starts on the spawn" },
-				{ "f": 30, "probe": "humanoid", "tol": 0.02, "label": "W walks forward" },
+				{ "f": 30, "probe": "humanoid", "tol": 0.02, "label": "it walks forward" },
 				{ "f": 40, "probe": "root", "tol": 0.3, "label": "it has walked half a second" },
-				{ "f": 70, "probe": "root", "tol": 0.3, "label": "it stops when W is let go" },
+				{ "f": 70, "probe": "root", "tol": 0.3, "label": "it stops when the walk stops" },
 				{ "f": 70, "probe": "humanoid", "tol": 0.02, "label": "and stands" }
 			]
 		},
 		{
 			"group": "Character", "name": "turn", "frames": 65,
-			"events": [{ "f": 10, "key": "D", "down": true }, { "f": 40, "key": "D", "down": false }],
+			"events": [{ "f": 10, "act": "client:walk-right" }, { "f": 40, "act": "client:walk-stop" }],
 			"steps": [
-				{ "f": 30, "probe": "humanoid", "tol": 0.02, "label": "D walks right" },
+				{ "f": 30, "probe": "humanoid", "tol": 0.02, "label": "it walks right" },
 				{ "f": 60, "probe": "facing", "tol": 0.05, "label": "it turns to face where it walked" }
 			]
 		},
 		{
 			"group": "Character", "name": "jump", "frames": 95,
-			"events": [{ "f": 10, "key": "Space", "down": true }, { "f": 12, "key": "Space", "down": false }],
+			"events": [{ "f": 10, "act": "client:jump" }],
 			"steps": [
-				{ "f": 20, "probe": "humanoid", "tol": 0.02, "label": "Space jumps" },
+				{ "f": 20, "probe": "humanoid", "tol": 0.02, "label": "it jumps" },
 				{ "f": 20, "probe": "root", "tol": 0.3, "label": "it rises" },
 				{ "f": 90, "probe": "humanoid", "tol": 0.02, "label": "it lands" },
 				{ "f": 90, "probe": "log", "args": ["client", "HUM"], "label": "through the jump's states" }
@@ -139,17 +139,17 @@
 		},
 		{
 			"group": "Character", "name": "climb", "frames": 115,
-			"events": [{ "f": 1, "act": "climb" }, { "f": 30, "key": "W", "down": true }, { "f": 100, "key": "W", "down": false }],
+			"events": [{ "f": 1, "act": "climb" }, { "f": 30, "act": "client:walk-forward" }, { "f": 100, "act": "client:walk-stop" }],
 			"steps": [
 				{ "f": 29, "probe": "root", "tol": 0.1, "label": "it stands before the ladder" },
-				{ "f": 80, "probe": "humanoid", "tol": 0.02, "label": "W climbs the ladder" },
+				{ "f": 80, "probe": "humanoid", "tol": 0.02, "label": "walking into the ladder climbs it" },
 				{ "f": 100, "probe": "root", "tol": 1, "label": "it is higher" },
 				{ "f": 110, "probe": "log", "args": ["client", "HUM"], "label": "through the climb's states" }
 			]
 		},
 		{
 			"group": "Camera", "name": "follows", "frames": 55,
-			"events": [{ "f": 10, "key": "W", "down": true }, { "f": 40, "key": "W", "down": false }],
+			"events": [{ "f": 10, "act": "client:walk-forward" }, { "f": 40, "act": "client:walk-stop" }],
 			"steps": [
 				{ "f": 0, "probe": "view", "tol": 0.02, "label": "the camera starts behind the character" },
 				{ "f": 50, "probe": "view", "tol": 0.3, "label": "it follows the character" }
@@ -268,10 +268,10 @@
 		},
 		{
 			"group": "World input", "name": "proximity prompt", "frames": 62,
-			"events": [{ "f": 1, "act": "prompt" }, { "f": 40, "key": "E", "down": true }, { "f": 42, "key": "E", "down": false }],
+			"events": [{ "f": 1, "act": "prompt" }, { "f": 40, "act": "client:prompt-hold-begin" }, { "f": 42, "act": "client:prompt-hold-end" }],
 			"steps": [
 				{ "f": 38, "probe": "log", "args": ["client", "PROMPT"], "label": "the prompt shows near its part" },
-				{ "f": 50, "probe": "log", "args": ["client", "PROMPT"], "label": "E triggers it" },
+				{ "f": 50, "probe": "log", "args": ["client", "PROMPT"], "label": "holding the prompt triggers it" },
 				{ "f": 60, "probe": "log", "args": ["server", "SRV"], "label": "and the server sees it" }
 			]
 		},
@@ -345,7 +345,7 @@
 		},
 		{
 			"group": "Roblox's player scripts", "name": "camera follows", "place": "roblox-scripts", "needs": "studio", "frames": 85,
-			"events": [{ "f": 40, "key": "W", "down": true }, { "f": 70, "key": "W", "down": false }],
+			"events": [{ "f": 40, "act": "client:walk-forward" }, { "f": 70, "act": "client:walk-stop" }],
 			"steps": [
 				{ "f": 0, "probe": "camera", "label": "CameraModule follows the Humanoid" },
 				{ "f": 35, "probe": "view", "tol": 0.05, "label": "from behind the character" },
@@ -415,7 +415,7 @@
 		},
 		{
 			"group": "Roblox's player scripts", "name": "animations", "place": "roblox-scripts", "needs": "studio", "frames": 70,
-			"events": [{ "f": 10, "key": "W", "down": true }, { "f": 40, "key": "W", "down": false }],
+			"events": [{ "f": 10, "act": "client:walk-forward" }, { "f": 40, "act": "client:walk-stop" }],
 			"steps": [
 				{ "f": 30, "probe": "tracks", "label": "walking plays the walk animation" },
 				{ "f": 65, "probe": "tracks", "label": "standing plays the idle one" }

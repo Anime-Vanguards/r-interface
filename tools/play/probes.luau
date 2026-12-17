@@ -352,6 +352,36 @@ function Probe.act(Name)
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false)
 	elseif Name == "client:show-all" then
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
+	elseif Name == "client:walk-forward" or Name == "client:walk-right" then
+		-- (Humanoid:Move each frame, bound after the default control script so it wins over that script's own Move: the
+		-- Humanoid:Move reference, "calling this function every frame using RunService:BindToRenderStep()")
+		local Direction = if Name == "client:walk-right" then Vector3.new(1, 0, 0) else Vector3.new(0, 0, -1)
+		game:GetService("RunService"):BindToRenderStep("PlayWalk", Enum.RenderPriority.Character.Value, function()
+			local Humanoid = Me.Character and Me.Character:FindFirstChildOfClass("Humanoid")
+			if Humanoid then
+				Humanoid:Move(Direction, true)
+			end
+		end)
+	elseif Name == "client:walk-stop" then
+		game:GetService("RunService"):UnbindFromRenderStep("PlayWalk")
+		local Humanoid = Me.Character and Me.Character:FindFirstChildOfClass("Humanoid")
+		if Humanoid then
+			Humanoid:Move(Vector3.zero)
+		end
+	elseif Name == "client:jump" then
+		-- (Humanoid.Jump: what the default controls set for Space)
+		Me.Character:FindFirstChildOfClass("Humanoid").Jump = true
+	elseif Name == "client:prompt-hold-begin" or Name == "client:prompt-hold-end" then
+		-- (ProximityPrompt:InputHoldBegin and InputHoldEnd: the reference's calls for a prompt's own button)
+		local Prompt = workspace:FindFirstChildWhichIsA("ProximityPrompt", true)
+		if not Prompt then
+			return "act: no ProximityPrompt"
+		end
+		if Name == "client:prompt-hold-begin" then
+			Prompt:InputHoldBegin()
+		else
+			Prompt:InputHoldEnd()
+		end
 	elseif Name == "client:hud-device-safe" or Name == "client:hud-below-bar" then
 		local Hud = Me:FindFirstChildOfClass("PlayerGui"):FindFirstChild("PlayHud")
 		if Name == "client:hud-device-safe" then

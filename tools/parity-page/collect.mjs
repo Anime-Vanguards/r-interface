@@ -64,6 +64,8 @@ export const CATEGORIES = [
 			['docs-touch', 'Touch'],
 			['docs-user_input', 'UserInputService, ContextActionService and InputObject'],
 			['docs-world_input', 'Tools, click detectors and proximity prompts'],
+			['docs-input_actions', 'Input actions, contexts and bindings'],
+			['docs-devices', 'Gamepad cursor and haptics'],
 		],
 	},
 	{
@@ -74,7 +76,9 @@ export const CATEGORIES = [
 		groups: [
 			['docs-play_defaults', 'Defaults and limits'],
 			['docs-characters', 'Players and humanoids'],
+			['docs-camera', 'Camera projection and fields of view'],
 			['docs-sound', 'Sound playback'],
+			['docs-teleport', 'Teleport options'],
 		],
 	},
 ];

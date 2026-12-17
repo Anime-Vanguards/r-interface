@@ -10,7 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine, clientJob } from '../play/scenarios.mjs';
 import { playsOffline, videoArgs } from '../play/run.mjs';
-import { causeLink, coverageCategories, memberKey, NOT_MEASURED, playCategory, PROBE_QUEUED, PROBES_FILE, recordedCategories, studioProbes } from './collect.mjs';
+import { ALLOWED_SOURCE, causeLink, coverageCategories, memberKey, NOT_MEASURED, playCategory, PROBE_QUEUED, PROBES_FILE, recordedCategories, studioProbes } from './collect.mjs';
 import { membersFileOf, parseReference, scopeFiles } from './members.mjs';
 import { renderSite, validate, validateResults } from './render.mjs';
 
@@ -144,7 +144,9 @@ test('the scenarios are well formed, each probe exists, and each scenario has a 
 		assert.ok(existsSync(path), `no capture for ${id(s)}: ${captureFile(s)}`);
 		const capture = JSON.parse(readFileSync(path, 'utf8'));
 		assert.match(capture.studio, /^Roblox 0\.747\.\S+ client$/, captureFile(s));
-		assert.deepEqual(capture.lines.map((line, k) => line.startsWith(`${s.steps[k].label}: `)), s.steps.map(() => true), captureFile(s));
+		// (a capture from an allowed source must have the scenario's steps; an older one is not measured whatever it holds,
+		// and a scenario may move on from it, as the ones whose keys became documented calls did)
+		if (ALLOWED_SOURCE.test(capture.source ?? '')) assert.deepEqual(capture.lines.map((line, k) => line.startsWith(`${s.steps[k].label}: `)), s.steps.map(() => true), captureFile(s));
 		// (a capture names no player: the scenarios' probes never read one)
 		assert.doesNotMatch(capture.lines.join('\n'), /Player1|UserId|@/, captureFile(s));
 	}

@@ -13,7 +13,9 @@ everything left for play without counting anything twice.
 
 - `scenarios.json`: the groups and the scenarios. A scenario has a `group`, a `name`, `frames`, its `events` (each at
   frame `f`: a `key`, a `mouse` move, delta, `down` or `up`, a `wheel` notch, a gamepad `pad` connect, `button` or
-  `stick`, a `touch`, typed `text`, or an `act` the place's scripts carry out) and its `steps` (each at frame `f`: a
+  `stick`, a `touch`, typed `text`, or an `act` the place's scripts carry out; a `client:` act runs on the client, such as
+  `client:walk-forward` and `client:walk-stop` (Humanoid:Move each frame), `client:jump` (Humanoid.Jump) and
+  `client:prompt-hold-begin`/`-end` (ProximityPrompt:InputHoldBegin/End), so Studio can record those scenarios with no input) and its `steps` (each at frame `f`: a
   `label`, a `probe` with its `args`, and `tol`, how far each number in its line may be off). `place` (`playground` or
   `roblox-scripts`), `device` (`touch`), `viewport`, `clients` and `needs` (`studio`, `r-object`, `sound` or `players`)
   are optional.

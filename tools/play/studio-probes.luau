@@ -66,16 +66,42 @@ local CLICK = "https://create.roblox.com/docs/reference/engine/classes/ClickDete
 local TOOL = "https://create.roblox.com/docs/reference/engine/classes/Tool"
 
 -- Camera: each CameraType while the character walks forward for a second (W held), what the camera did
+-- Walks the character for `Seconds`, forward relative to the camera unless `Direction` says otherwise: Humanoid:Move
+-- each frame, bound after the default control script so it wins over that script's own Move (the Humanoid:Move
+-- reference: "calling this function every frame using RunService:BindToRenderStep()")
+local function Walk(Seconds, Direction)
+	local RunService = game:GetService("RunService")
+	local Name = "ProbeWalk"
+	RunService:BindToRenderStep(Name, Enum.RenderPriority.Character.Value, function()
+		local H = Humanoid()
+		if H then
+			H:Move(Direction or Vector3.new(0, 0, -1), true)
+		end
+	end)
+	Waits(Seconds)
+	RunService:UnbindFromRenderStep(Name)
+	local H = Humanoid()
+	if H then
+		H:Move(Vector3.zero)
+	end
+end
+
+-- Makes the character jump without a key: Humanoid.Jump, which the default controls set for Space
+local function Jump()
+	Humanoid().Jump = true
+end
+
 local function CameraTypeWalk(Kind)
 	return function()
 		local C = Camera()
 		C.CameraType = Enum.CameraType[Kind]
 		local Before, Look = C.CFrame.Position, C.CFrame.LookVector
-		Waits(1.2)
+		Walk(1)
+		Waits(0.2)
 		return string.format("moved %s, turned %.3f", V(C.CFrame.Position - Before), C.CFrame.LookVector:Dot(Look))
 	end
 end
-local WALK = "keyboard: hold W 1 s after the type is set"
+local WALK = "none: the probe walks the character 1 s with Humanoid:Move after the type is set"
 Probe("Camera", "CameraType Fixed while the character walks", CAMERA_TYPE, WALK, CameraTypeWalk("Fixed"))
 Probe("Camera", "CameraType Attach while the character walks", CAMERA_TYPE, WALK, CameraTypeWalk("Attach"))
 Probe("Camera", "CameraType Watch while the character walks", CAMERA_TYPE, WALK, CameraTypeWalk("Watch"))
@@ -87,12 +113,14 @@ Probe("Camera", "the camera starts as Custom following the Humanoid", CAMERA, "n
 	local C = Camera()
 	return string.format("%s, subject %s", C.CameraType.Name, C.CameraSubject and C.CameraSubject.ClassName or "nil")
 end)
-Probe("Camera", "Focus follows the CameraSubject, and not under Scriptable", CAMERA, "keyboard: hold W 1 s twice", function()
+Probe("Camera", "Focus follows the CameraSubject, and not under Scriptable", CAMERA, "none: the probe walks with Humanoid:Move", function()
 	local C = Camera()
+	Walk(1)
 	local A = (C.Focus.Position - Root().Position).Magnitude
 	C.CameraType = Enum.CameraType.Scriptable
 	local Held = C.Focus.Position
-	Waits(1.2)
+	Walk(1)
+	Waits(0.2)
 	return string.format("custom %.2f from the root, scriptable focus moved %.2f", A, (C.Focus.Position - Held).Magnitude)
 end)
 Probe("Camera", "Humanoid.CameraOffset moves the default camera", HUMANOID, "none", function()
@@ -126,13 +154,15 @@ Probe("Camera", "Shift lock: Shift locks the mouse to the centre and turns the c
 end)
 
 -- Character controls
-Probe("Character", "WalkSpeed 16 walks 16 studs a second", HUMANOID, "keyboard: hold W 2 s", function()
+Probe("Character", "WalkSpeed 16 walks 16 studs a second", HUMANOID, "none: the probe walks with Humanoid:Move", function()
+	Walk(0.5)
 	local Start = Root().Position
-	Waits(2)
+	Walk(2)
 	return string.format("speed %.2f, %.2f studs in 2 s", Humanoid().WalkSpeed, (Root().Position - Start).Magnitude)
 end)
-Probe("Character", "a jump rises to JumpHeight 7.2 (UseJumpPower false)", HUMANOID, "keyboard: Space once", function()
+Probe("Character", "a jump rises to JumpHeight 7.2 (UseJumpPower false)", HUMANOID, "none: the probe sets Humanoid.Jump", function()
 	local Floor, Top = Root().Position.Y, Root().Position.Y
+	Jump()
 	for _ = 1, 90 do
 		task.wait()
 		Top = math.max(Top, Root().Position.Y)
@@ -158,27 +188,35 @@ Probe("Character", "MoveTo gives up after 8 seconds when it cannot reach", HUMAN
 	local Reached = Humanoid().MoveToFinished:Wait()
 	return string.format("reached %s after %.1f s", tostring(Reached), os.clock() - T)
 end)
-Probe("Character", "MoveDirection while walking forward", HUMANOID, "keyboard: hold W", function()
-	return "MoveDirection " .. V(Humanoid().MoveDirection)
+Probe("Character", "MoveDirection while walking forward", HUMANOID, "none: the probe walks with Humanoid:Move", function()
+	local Got
+	task.delay(0.5, function()
+		Got = Humanoid().MoveDirection
+	end)
+	Walk(1)
+	return "MoveDirection " .. V(Got)
 end)
-Probe("Character", "AutoRotate false keeps the facing while walking sideways", HUMANOID, "keyboard: hold D 1 s", function()
+Probe("Character", "AutoRotate false keeps the facing while walking sideways", HUMANOID, "none: the probe walks sideways with Humanoid:Move", function()
 	Humanoid().AutoRotate = false
 	local Look = Root().CFrame.LookVector
-	Waits(1.2)
+	Walk(1, Vector3.new(1, 0, 0))
+	Waits(0.2)
 	return string.format("turned %.3f", Root().CFrame.LookVector:Dot(Look))
 end)
-Probe("Character", "the states a jump passes through", HUMANOID, "keyboard: Space once", function()
+Probe("Character", "the states a jump passes through", HUMANOID, "none: the probe sets Humanoid.Jump", function()
 	local Seen = {}
 	local C = Humanoid().StateChanged:Connect(function(_, New)
 		table.insert(Seen, New.Name)
 	end)
+	Jump()
 	Waits(2)
 	C:Disconnect()
 	return table.concat(Seen, " ")
 end)
-Probe("Character", "SetStateEnabled(Jumping, false) stops Space from jumping", HUMANOID, "keyboard: Space once", function()
+Probe("Character", "SetStateEnabled(Jumping, false) stops a jump", HUMANOID, "none: the probe sets Humanoid.Jump", function()
 	Humanoid():SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
 	local Floor, Top = Root().Position.Y, Root().Position.Y
+	Jump()
 	for _ = 1, 60 do
 		task.wait()
 		Top = math.max(Top, Root().Position.Y)
@@ -196,10 +234,11 @@ Probe("Character", "Sit and a Seat", HUMANOID, "server: a Seat 4 studs ahead", f
 	Waits(0.5)
 	return string.format("%s, Sit %s", Humanoid():GetState().Name, tostring(Humanoid().Sit))
 end)
-Probe("Character", "PlatformStand stops the Humanoid's controls", HUMANOID, "keyboard: hold W 1 s", function()
+Probe("Character", "PlatformStand stops the Humanoid's controls", HUMANOID, "none: the probe walks with Humanoid:Move", function()
 	Humanoid().PlatformStand = true
 	local Start = Root().Position
-	Waits(1.2)
+	Walk(1)
+	Waits(0.2)
 	return string.format("%s, moved %.2f", Humanoid():GetState().Name, (Root().Position - Start).Magnitude)
 end)
 Probe("Character", "Health 0: Died, then a new character after RespawnTime", PLAYERS, "server: set Health 0", function()
@@ -262,10 +301,11 @@ Probe("GUI", "PlayerGui.ScreenOrientation and CurrentScreenOrientation on a desk
 	local Gui = game:GetService("Players").LocalPlayer.PlayerGui
 	return string.format("ScreenOrientation %s, CurrentScreenOrientation %s, StarterGui %s", Gui.ScreenOrientation.Name, Gui.CurrentScreenOrientation.Name, game:GetService("StarterGui").ScreenOrientation.Name)
 end)
-Probe("Input", "Mouse.UnitRay and Mouse.Origin start at the camera's position, or on its near plane", MOUSE, "mouse: move to 250 350", function()
+Probe("Input", "Mouse.UnitRay, Mouse.Origin and ViewportPointToRay start at the camera's position, or on its near plane", MOUSE, "mouse: move to 250 350", function()
 	local Mouse = game:GetService("Players").LocalPlayer:GetMouse()
 	local Camera = workspace.CurrentCamera
-	return string.format("ray origin %s, Origin %s, camera %s, NearPlaneZ %.3f", tostring(Mouse.UnitRay.Origin), tostring(Mouse.Origin.Position), tostring(Camera.CFrame.Position), Camera.NearPlaneZ)
+	local Viewport = Camera:ViewportPointToRay(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2, 5)
+	return string.format("ray origin %s, Origin %s, camera %s, NearPlaneZ %.3f, ViewportPointToRay depth 5 origin %s", tostring(Mouse.UnitRay.Origin), tostring(Mouse.Origin.Position), tostring(Camera.CFrame.Position), Camera.NearPlaneZ, tostring(Viewport.Origin))
 end)
 Probe("Input", "MouseDeltaSensitivity scales GetMouseDelta while the mouse is locked", UIS, "mouse: lock to centre, move 100 px", function()
 	return string.format("sensitivity %.2f, delta %s", UserInputService.MouseDeltaSensitivity, tostring(UserInputService:GetMouseDelta()))
