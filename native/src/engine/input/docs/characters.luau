@@ -264,4 +264,22 @@ Case("Humanoid.Died", "This event fires when the Humanoid dies, usually when Hum
 	Model:Destroy()
 	Eq(#Seen, 1, "Died events")
 	Eq(State, Enum.HumanoidStateType.Dead, "state")
-end, { known = "r-interface does not fire Humanoid.Died when Health is set to 0" })
+end, { known = "r-interface fires no Humanoid.Died on a client for a rig that was anchored since it was made: it takes such a rig for one this client does not move" })
+Case("Humanoid.Died", "This could be caused either by disconnecting their head from their Humanoid.Torso, or directly setting the health property", function()
+	local Model, Humanoid = Rig("R6")
+	for _, Part in Model:GetChildren() do
+		if Part:IsA("BasePart") then
+			Part.Anchored = false
+		end
+	end
+	local Seen = Log(Humanoid.Died, {})
+	Frames(2)
+	local Alive = #Seen
+	Humanoid.Health = 0
+	Frames(3)
+	local State = Humanoid:GetState()
+	Model:Destroy()
+	Eq(Alive, 0, "Died events while alive")
+	Eq(#Seen, 1, "Died events")
+	Eq(State, Enum.HumanoidStateType.Dead, "state")
+end, { covers = { "Humanoid.Health" } })

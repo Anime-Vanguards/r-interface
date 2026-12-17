@@ -443,7 +443,7 @@ Case("Humanoid.Seated", "If the character is sitting down, the active parameter 
 end, { known = "r-interface's Seat:Sit does not seat the humanoid: Seated does not fire", covers = { "Humanoid.Sit", "Humanoid.SeatPart" } })
 Case("StarterPlayer.AutoJumpEnabled", "This property is copied from the StarterPlayer to a Player when they join the game", function()
 	Eq(Player.AutoJumpEnabled, StarterPlayer.AutoJumpEnabled, "Player.AutoJumpEnabled")
-end, { known = "r-interface's Player.AutoJumpEnabled is false while StarterPlayer.AutoJumpEnabled is true", covers = { "Player.AutoJumpEnabled" } })
+end, { covers = { "Player.AutoJumpEnabled" } })
 
 -- Camera: fields of view and projection
 Case("Camera.FieldOfViewMode", "Used by Camera.FieldOfViewMode, which defaults to Enum.FieldOfViewMode.Vertical", function()

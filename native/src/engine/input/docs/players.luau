@@ -73,7 +73,7 @@ Case("Player.AccountAge", "It is set using the SetAccountAge() method, which can
 end)
 Case("Player.AutoJumpEnabled", "When the player joins the experience, the StarterPlayer.AutoJumpEnabled value determines the initial state of this property", function()
 	Eq(Player.AutoJumpEnabled, StarterPlayer.AutoJumpEnabled, "Player.AutoJumpEnabled")
-end, { covers = { "StarterPlayer.AutoJumpEnabled" }, known = "r-interface's local player has AutoJumpEnabled false, not StarterPlayer's true" })
+end, { covers = { "StarterPlayer.AutoJumpEnabled" } })
 Case("Player.Character", "This property contains a reference to a Model containing a Humanoid, body parts, scripts, and other objects required for simulating the player's avatar in-experience", function()
 	AsCharacter(function(Model)
 		Eq(Player.Character, Model, "Character after setting it")

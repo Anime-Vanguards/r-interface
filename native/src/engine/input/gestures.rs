@@ -293,6 +293,12 @@ impl Gestures {
             let mut args = args;
             args.push(Value::Bool(target.is_some()));
             cx.fire_uis(signal, args);
+            // (a tap no GuiObject took: a ClickDetector's MouseClick, "on TouchEnabled platforms, when the player taps")
+            if matches!(event.kind, Kind::Tap) && target.is_none()
+                && let Some((x, y)) = point(&event)
+            {
+                r_engine::world::interact::tap(cx.engine, (x as f32, (y + cx.inset()) as f32));
+            }
             crate::engine::scheduler::flush_deferred(cx.lua, cx.engine)?;
         }
         Ok(())

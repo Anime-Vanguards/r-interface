@@ -31,6 +31,8 @@ fn docs(file: Option<&str>, source: &str, touch: bool) {
 /// [`docs`], with Studio's fonts when `studio` and they are installed, else with the test's own (as CI has no Studio)
 fn docs_with(file: Option<&str>, source: &str, touch: bool, studio: bool) {
     let (lua, engine) = start_with(800.0, 600.0, "play", touch.then_some(r_engine::client_profile::DeviceKind::Touch));
+    // (a run joins its player once its project is mounted: the fields StarterPlayer sets)
+    r_engine::lua::globals::join_local_player(&engine);
     let font = studio && crate::engine::text::fonts::discover_content_root().is_some();
     let own = !font && crate::assets::tests::test_font().is_some();
     if own {
@@ -150,6 +152,11 @@ fn sound_playback_as_documented() {
 #[test]
 fn world_input_as_documented() {
     docs(Some("world_input"), include_str!("docs/world_input.luau"), false);
+}
+
+#[test]
+fn detectors_and_prompts_as_documented() {
+    docs(Some("detectors_and_prompts"), include_str!("docs/detectors_and_prompts.luau"), false);
 }
 
 #[test]

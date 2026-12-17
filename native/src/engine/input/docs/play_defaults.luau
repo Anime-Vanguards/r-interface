@@ -101,20 +101,20 @@ Default("Player.AgeChecked", "The default value is AgeCheckStatus.Unchecked", fu
 	return (Player :: any).AgeChecked
 end, (Enum :: any).AgeCheckStatus.Unchecked)
 for _, Pair in {
-	{ "CameraMaxZoomDistance", "CameraMaxZoomDistance", "r-interface's local player has CameraMaxZoomDistance 0, not StarterPlayer's 400" },
-	{ "CameraMinZoomDistance", "CameraMinZoomDistance", "r-interface's local player has CameraMinZoomDistance 0, not StarterPlayer's 0.5" },
+	{ "CameraMaxZoomDistance", "CameraMaxZoomDistance" },
+	{ "CameraMinZoomDistance", "CameraMinZoomDistance" },
 	{ "DevComputerCameraMode", "DevComputerCameraMovementMode" },
 	{ "DevComputerMovementMode", "DevComputerMovementMode" },
 	{ "DevTouchCameraMode", "DevTouchCameraMovementMode" },
 	{ "DevTouchMovementMode", "DevTouchMovementMode" },
-	{ "DevEnableMouseLock", "EnableMouseLockOption", "r-interface's local player has DevEnableMouseLock false, not StarterPlayer's true" },
-	{ "HealthDisplayDistance", "HealthDisplayDistance", "r-interface's local player has HealthDisplayDistance 0, not StarterPlayer's 100" },
-	{ "NameDisplayDistance", "NameDisplayDistance", "r-interface's local player has NameDisplayDistance 0, not StarterPlayer's 100" },
+	{ "DevEnableMouseLock", "EnableMouseLockOption" },
+	{ "HealthDisplayDistance", "HealthDisplayDistance" },
+	{ "NameDisplayDistance", "NameDisplayDistance" },
 	{ "CanLoadCharacterAppearance", "LoadCharacterAppearance" },
 } do
 	Default("Player." .. Pair[1], "The default value of this property is set by StarterPlayer." .. Pair[2], function()
 		return (Player :: any)[Pair[1]]
-	end, (StarterPlayer :: any)[Pair[2]], { known = Pair[3] })
+	end, (StarterPlayer :: any)[Pair[2]])
 end
 Default("Player.CharacterAppearanceId", "By default, this property is the UserId", function()
 	return Player.CharacterAppearanceId

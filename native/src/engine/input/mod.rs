@@ -50,6 +50,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value as Json, json};
 
 use crate::engine::GuiEngine;
+use r_engine::world::interact;
 use self::hit::{Area, Under};
 use super::{
     ClassId, Engine, InstanceId, NameId, Reflection, State,
@@ -976,6 +977,11 @@ impl Cx<'_> {
     }
 
     fn set_last_input_type(&self, type_name: &str) {
+        interact::prompt_input(self.engine, match type_name {
+            "Touch" => interact::PromptInput::Touch,
+            name if name.starts_with("Gamepad") => interact::PromptInput::Gamepad,
+            _ => interact::PromptInput::Keyboard,
+        });
         let Some(item) = self.engine.reflection.enum_item("UserInputType", type_name) else { return };
         // Before any input the type is the device's own (GetLastInputType's fallback): a first input of that type is no
         // change, so a touch client's first tap fires no LastInputTypeChanged (0.747 client, play recording Input/touch)
@@ -1316,9 +1322,12 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
     cx.set_last_input_type("MouseMovement");
     // A move the GUI did not take goes to the bindings; the legacy Mouse.Move comes before UserInputService's event, sunk or
     // not (measured, r-engine issue 74's kit and U01)
+    let over_gui = processed;
     let processed = processed || context_actions::deliver(cx, movement)?;
     cx.fire_legacy("Move", Vec::new())?;
     cx.fire_uis(if begins { n.InputBegan } else { n.InputChanged }, vec![Value::Instance(movement), Value::Bool(processed)]);
+    // (what the mouse is over in the 3D world: ClickDetectors, behind the GUI that takes it)
+    interact::pointer(cx.engine, (!over_gui).then_some((x as f32, y as f32)));
     Ok(())
 }
 
@@ -1763,6 +1772,7 @@ fn leave(cx: &Cx) -> LuaResult<()> {
     }
     cx.flush_states();
     cx.fire_uis(n.InputEnded, vec![Value::Instance(movement), Value::Bool(false)]);
+    interact::pointer(cx.engine, None);
     Ok(())
 }
 
@@ -2081,16 +2091,27 @@ fn button_down(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<b
     if !processed {
         legacy_button(cx, button, true)?;
     }
+    // (documented: "The bound activation button fires MouseClick" as well, and "UserInputService.InputBegan will fire before
+    // ClickDetector events")
     if bound {
+        world_button(cx, button, true, processed);
         return Ok(processed);
     }
     cx.fire_uis(n.InputBegan, vec![Value::Instance(object), Value::Bool(processed)]);
+    world_button(cx, button, true, processed);
     // Measured: a press the GUI processed (a GuiButton or TextBox takes it, an Active object is under it) or a binding sank
     // never reaches an InputAction
     if !processed {
         deliver_to_actions(cx, button_key(cx, button), true);
     }
     Ok(processed)
+}
+
+/// MouseButton1 or MouseButton2 over the 3D world: its ClickDetectors, unless the GUI or a binding took it (`processed`)
+fn world_button(cx: &Cx, button: f64, down: bool, processed: bool) {
+    if button <= 2.0 {
+        interact::button(cx.engine, button == 2.0, down, processed);
+    }
 }
 
 /// The legacy Mouse's Button1Down / Up and Button2Down / Up (the middle button has none)
@@ -2360,6 +2381,7 @@ fn button_up(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<boo
     if !bound {
         cx.fire_uis(n.InputEnded, vec![Value::Instance(object), Value::Bool(processed)]);
     }
+    world_button(cx, button, false, processed);
     for id in unreached {
         cx.i.released_idle.borrow_mut().insert(id);
         if cx.alive(id) {
@@ -2696,6 +2718,8 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         if !used && !chrome {
             deliver_to_actions(cx, Some(code), true);
         }
+        // (a shown ProximityPrompt's key, and the Ctrl that keeps a click from a tool)
+        interact::key(cx.engine, code, true, used || chrome);
     } else {
         let index = cx.i.keys_down.borrow().iter().position(|(k, _)| *k == code);
         let Some(index) = index else { return Ok(()) };
@@ -2749,6 +2773,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         cx.fire_uis(n.InputEnded, vec![Value::Instance(object), Value::Bool(processed)]);
         // (a release reaches only what the key holds, so one a TextBox took releases nothing)
         deliver_to_actions(cx, Some(code), false);
+        interact::key(cx.engine, code, false, false);
     }
     Ok(())
 }
@@ -3904,7 +3929,16 @@ fn lowest_selectable(cx: &Cx, parent: InstanceId) -> Option<InstanceId> {
         children
     };
     let mut best: Option<(f64, InstanceId)> = None;
+    // (documented: called on "an instance selectionParent that is the PlayerGui or a descendant of it", it searches the GuiObjects
+    // "that are descendants of selectionParent": those in the enabled ScreenGuis and other LayerCollectors below it too)
     let mut stack = gui_children(parent);
+    if !cx.is(parent, cx.i.c.GuiObject) && !cx.is(parent, cx.i.c.LayerCollector) {
+        let state = cx.engine.state.borrow();
+        let holders = state.dom.descendants(parent).into_iter().filter(|&id| cx.i.class_is(state.dom.at(id).class, cx.i.c.LayerCollector));
+        let shown: Vec<InstanceId> = holders.filter(|&id| state.dom.boolean(id, cx.i.n.Enabled) != Some(false)).collect();
+        drop(state);
+        stack.splice(0..0, shown.into_iter().rev().flat_map(gui_children));
+    }
     while let Some(id) = stack.pop() {
         if cx.is_false(id, cx.i.n.Visible) {
             continue;
@@ -4141,6 +4175,8 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             behaviors.add_getter(uis, n.MouseIconEnabled, getter);
         }
         let connected = engine.options.profile.device.kind().name() == "gamepad";
+        // (GetStringForKeyCode names its buttons as an Xbox controller's, as GetImageForKeyCode below draws them)
+        engine.gamepad_brand.set(connected.then_some(services::GamepadBrand::Xbox));
         // Where a connected controller's glyphs live in Studio's content (Xbox art, the default)
         behaviors.add_method(uis, n.GetImageForKeyCode, method(move |lua, engine, _, args| {
             let code = enum_arg(args.get(1)).map(|item| engine.reflection.enum_item_info(item).name.to_string()).unwrap_or_default();

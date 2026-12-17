@@ -111,7 +111,8 @@ Case("UserInputService.MouseBehavior", "if the mouse is locked, InputChanged wil
 	end)
 	local Ok, Message = pcall(function()
 		Frames()
-		Send({ type = "move", x = 430, y = 320 })
+		-- (a locked mouse has no position to send: the window reports its motion)
+		Send({ type = "move", dx = 30, dy = 20 })
 		Frames()
 		Is(#Deltas >= 1, "InputChanged fired")
 		local Delta = Deltas[#Deltas]
@@ -120,7 +121,7 @@ Case("UserInputService.MouseBehavior", "if the mouse is locked, InputChanged wil
 	C:Disconnect()
 	UIS.MouseBehavior = Enum.MouseBehavior.Default
 	Is(Ok, Message)
-end, { known = "with LockCenter, r-interface's InputChanged passes a delta of 0, 0 for a 30, 20 px move", covers = { "UserInputService.InputChanged", "InputObject.Delta" } })
+end, { covers = { "UserInputService.InputChanged", "InputObject.Delta" } })
 
 Case("UserInputService:IsKeyDown", "returns true if a particular key is pressed on a keyboard, otherwise returns false", function()
 	Eq(UIS:IsKeyDown(Enum.KeyCode.Q), false, "before")
@@ -262,7 +263,18 @@ Case("UserInputService:SetNavigationGamepad", "sets whether the specified gamepa
 	Eq(On, true, "set")
 	Eq(Listed, true, "listed")
 	Eq(UIS:IsNavigationGamepad(Enum.UserInputType.Gamepad2), false, "cleared")
-end, { covers = { "UserInputService:IsNavigationGamepad", "UserInputService:GetNavigationGamepads" }, known = "r-interface's IsNavigationGamepad stays false after SetNavigationGamepad(Gamepad2, true)" })
+end, { covers = { "UserInputService:IsNavigationGamepad", "UserInputService:GetNavigationGamepads" }, known = "r-interface's GetNavigationGamepads leaves out Gamepad2, which is not connected (the reference lists gamepads that are connected and enabled)" })
+Case("UserInputService:GetNavigationGamepads", "This method returns an array of gamepads that are connected and enabled for GuiObject navigation", function()
+	local Connected = UIS:GetConnectedGamepads()
+	UIS:SetNavigationGamepad(Enum.UserInputType.Gamepad3, true)
+	local On = UIS:IsNavigationGamepad(Enum.UserInputType.Gamepad3)
+	local List = UIS:GetNavigationGamepads()
+	UIS:SetNavigationGamepad(Enum.UserInputType.Gamepad3, false)
+	Eq(table.find(Connected, Enum.UserInputType.Gamepad3), nil, "Gamepad3 is not connected")
+	Eq(On, true, "allowed to navigate")
+	Eq(table.find(List, Enum.UserInputType.Gamepad3), nil, "enabled but not connected")
+	Eq(UIS:IsNavigationGamepad(Enum.UserInputType.Gamepad3), false, "cleared")
+end, { covers = { "UserInputService:SetNavigationGamepad", "UserInputService:IsNavigationGamepad" } })
 
 Case("UserInputService:GetStringForKeyCode", "KeyCode Q: QWERTY return Q; W: W", function()
 	Eq(UIS:GetStringForKeyCode(Enum.KeyCode.Q), "Q", "Q")

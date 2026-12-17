@@ -64,6 +64,7 @@ export const CATEGORIES = [
 			['docs-touch', 'Touch'],
 			['docs-user_input', 'UserInputService, ContextActionService and InputObject'],
 			['docs-world_input', 'Tools, click detectors and proximity prompts'],
+			['docs-detectors_and_prompts', 'Rules between several detectors and prompts'],
 			['docs-input_actions', 'Input actions, contexts and bindings'],
 			['docs-devices', 'Gamepad cursor and haptics'],
 			['docs-input_service', 'UserInputService, ContextActionService, Mouse and GuiService members'],

@@ -153,7 +153,7 @@ Case("GuiService.SelectedObject", "If you would like to determine when this prop
 	local Changes = {}
 	local Connection = GuiService.Changed:Connect(function(Name)
 		if Name == "SelectedObject" then
-			table.insert(Changes, GuiService.SelectedObject)
+			table.insert(Changes, { GuiService.SelectedObject })
 		end
 	end)
 	Select(Mid)
@@ -161,10 +161,10 @@ Case("GuiService.SelectedObject", "If you would like to determine when this prop
 	Select(nil)
 	Connection:Disconnect()
 	Eq(#Changes, 3, "a change each")
-	Eq(Changes[1], Mid)
-	Eq(Changes[2], Right)
-	Eq(Changes[3], nil)
-end, { known = "r-interface fires GuiService.Changed for SelectedObject 2 times, not 3, for a select, a D-pad move and a deselect" })
+	Eq(Changes[1][1], Mid)
+	Eq(Changes[2][1], Right)
+	Eq(Changes[3][1], nil)
+end)
 
 for _, Way in { "Up", "Down", "Left" } do
 	Case("GuiBase2d.SelectionBehavior" .. Way, "Escape (default) allows the selection to move to a GuiObject outside the group in the [" .. Way:lower() .. "] direction if no suitable button is found inside. Stop constrains the selection to the group", function(Gui)
@@ -228,7 +228,7 @@ Case("GuiService:Select", "When called on an instance selectionParent that is th
 	GuiService:Select(Gui)
 	Frames()
 	Eq(GuiService.SelectedObject, Near, "the smallest SelectionOrder")
-end, { known = "r-interface's GuiService:Select(PlayerGui) selects nothing" })
+end)
 
 Case("GuiService.AutoSelectGuiEnabled", "Disabling this means that GUI navigation will still work if GuiNavigationEnabled is enabled, but you will have to set SelectedObject manually to start navigation", function(Gui)
 	local Mid, Right = Grid(Gui)
