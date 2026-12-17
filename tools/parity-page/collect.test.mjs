@@ -263,6 +263,12 @@ test('a recorded group whose capture names no allowed source is one case, not me
 		assert.deepEqual(cat.groups[0], { name: 'Old', total: 1, match: 0, failing: [{ name: '7,201 results over 3 scenes (data/old.json)', note: NOT_MEASURED, path: 'data/old.json' }], passing: [] });
 		assert.deepEqual([cat.groups[1].match, cat.groups[1].total], [1, 2]);
 		assert.deepEqual(cat.groups[2].passing, passing);
+		// (our own automation tool's capture counts too, and the page says what recorded it)
+		assert.equal(cat.how, undefined);
+		writeFileSync(join(root, 'data', 'new.json'), JSON.stringify({ studio: 'Roblox 0.751.0.1 client', source: 'studio-automation automation/new' }));
+		const [tool] = recordedCategories(records, { root, categories: [{ id: 'c', name: 'C', match: 'm', groups: [['new', 'New', 'data/new.json']] }] });
+		assert.deepEqual([tool.groups[0].match, tool.groups[0].total], [1, 2]);
+		assert.match(tool.how[0], /^1 of the captures here was recorded by maintainers with our own automation tool, which injects code/);
 		assert.equal(cat.groups[2].failing[0].note, 'not run: no font on this runner');
 	} finally {
 		rmSync(root, { recursive: true, force: true });

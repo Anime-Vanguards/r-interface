@@ -35,7 +35,8 @@ everything left for play without counting anything twice.
   scripts, on a frame clock, with the events sent through VirtualInputManager. Each scenario played in a session of its
   own, twice, and its file was written only where the two sessions read the same. No new ones are taken this way, and
   these no longer count as Roblox's answer: a capture counts only once it names an allowed source in a `source` field
-  (`studio-public-api <file>`, a Studio recording through documented APIs). Until Studio records a scenario again, it
+  (`studio-public-api <file>`, a Studio recording through documented APIs, or `studio-automation <file>`, one
+  maintainers made with our own automation tool, which the page names as such). Until Studio records a scenario again, it
   is a miss marked "not measured" on the page, however well r-interface play agrees with the old capture.
 - `causes.json`: `{ "<group>/<name>": { "<step label>": [{ "engine", "category", "group", "case" }] } }`. The
   collector checks each against the site it names, and a case that site doesn't have stops the collect. A step's row

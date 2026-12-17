@@ -16,7 +16,8 @@
 // by default this owner's GitHub Pages in CI), and a cause that names a case they don't have stops the collect.
 //
 // What counts as Roblox's answer: a capture counts only when it names an allowed source in its `source` field
-// (ALLOWED_SOURCE: a Studio recording through documented APIs, or the documentation). Every capture taken before that
+// (ALLOWED_SOURCE: a Studio recording through documented APIs, one maintainers made with our own automation tool, or the
+// documentation). Every capture taken before that
 // rule, in a client session that sent input through VirtualInputManager, has none: its group or scenario is a miss marked
 // "not measured" until Studio records it again, however well r-interface agrees with it.
 //
@@ -35,8 +36,13 @@ import { loadPublished } from '../studio-recordings/run.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLIENT = /Roblox (\d+\.\d+)\.\S+ client/;
 
-// A capture's source that counts as Roblox's answer (a Studio recording through documented APIs, or the documentation)
-export const ALLOWED_SOURCE = /^(studio-public-api|docs) \S/;
+// A capture's source that counts as Roblox's answer (a Studio recording through documented APIs, one maintainers made with our
+// own automation tool, or the documentation)
+export const ALLOWED_SOURCE = /^(studio-public-api|studio-automation|docs) \S/;
+// Whether a capture came from our own automation tool. The page says so, and never calls it an ordinary Studio.
+const automated = (source) => /^studio-automation \S/.test(source ?? '');
+const AUTOMATION_TOOL = 'our own automation tool, which injects code to start and drive Studio and measures only through documented scripting APIs, ordinary input and screen captures';
+const automationNote = (count, what) => `${count} of the ${what} here ${count === 1 ? 'was' : 'were'} recorded by maintainers with ${AUTOMATION_TOOL}.`;
 export const NOT_MEASURED =
 	'not measured: recorded in a Roblox client session that sent input through VirtualInputManager, which is no longer an accepted source; waits for a Studio recording through documented APIs';
 const DOCS = "Roblox's documentation (creator-docs)";
@@ -133,6 +139,7 @@ function unmeasuredGroup(name, record, capture, taken) {
 export function recordedCategories(records, { root = ROOT, categories = CATEGORIES } = {}) {
 	return categories.map((cat) => {
 		const clients = new Set();
+		let automation = 0;
 		const groups = cat.groups.map(([recordId, name, capture]) => {
 			const file = join(records, `${recordId}.json`);
 			if (!existsSync(file)) throw new Error(`collect: no ${file}: run the Rust tests with R_INTERFACE_PARITY_RECORDS set`);
@@ -141,13 +148,14 @@ export function recordedCategories(records, { root = ROOT, categories = CATEGORI
 			if (!capture) return group;
 			const taken = readJson(join(root, capture));
 			if (!ALLOWED_SOURCE.test(taken.source ?? '')) return unmeasuredGroup(name, record, capture, taken);
+			if (automated(taken.source)) automation++;
 			const client = CLIENT.exec(taken.studio ?? '')?.[1];
 			if (!client) throw new Error(`collect: ${capture} does not name the Roblox client it was captured in`);
 			clients.add(client);
 			return group;
 		});
 		const roblox = cat.roblox ?? (clients.size ? `Roblox ${[...clients].sort().join(' and ')} client` : undefined);
-		return { id: cat.id, name: cat.name, match: cat.match, ...(roblox ? { roblox } : {}), groups };
+		return { id: cat.id, name: cat.name, match: cat.match, ...(roblox ? { roblox } : {}), ...(automation ? { how: [automationNote(automation, 'captures')] } : {}), groups };
 	});
 }
 
@@ -269,6 +277,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 	if (!existsSync(file)) throw new Error(`collect: no ${file}: run tools/play/run.mjs`);
 	const played = readJson(file).scenarios ?? {};
 	const clients = new Set();
+	let automation = 0;
 	const results = {};
 	const text = readFileSync(join(root, 'tools', 'play', 'scenarios.json'), 'utf8');
 	// (every cause is checked, a failing step or not, so a dead one never waits for its step to fail)
@@ -289,6 +298,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		const taken = readJson(capture);
 		group.total++;
 		if (!ALLOWED_SOURCE.test(taken.source ?? '')) { group.failing.push({ name: s.name, note: NOT_MEASURED, ...where }); continue; }
+		if (automated(taken.source)) automation++;
 		if (run.note) { group.failing.push({ name: s.name, note: run.note, ...where }); continue; }
 		let truth;
 		{
@@ -325,7 +335,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 	}
 	const roblox = clients.size ? `Roblox ${[...clients].sort().join(' and ')} client` : 'Roblox client';
 	return {
-		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, groups: groups.filter((g) => g.total > 0 || g.unscored) },
+		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, ...(automation ? { how: [automationNote(automation, 'measured scenarios')] } : {}), groups: groups.filter((g) => g.total > 0 || g.unscored) },
 		results,
 	};
 }
@@ -352,6 +362,7 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 	if (!existsSync(file)) throw new Error(`collect: no ${file}: run tools/studio-recordings/run.mjs`);
 	const ran = readJson(file).scenes ?? {};
 	const versions = new Set();
+	let recorded = 0, automation = 0;
 	const groups = new Map();
 	const results = {};
 	const show = (key, value) => `${key}: ${JSON.stringify(value)}`;
@@ -374,6 +385,9 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 			continue;
 		}
 		versions.add(data.recorded.studio);
+		recorded++;
+		// (our own automation tool's recordings say so: recorded.source "studio-automation <folder>")
+		if (automated(data.recorded.source)) automation++;
 		const values = run.values ?? { note: run.note ?? 'not run' };
 		const lines = values.note ? null : { lines: data.rows.map(([key, value]) => show(key, value)), differ: values.differ.map(([i, ours]) => [i, ours === null ? null : show(data.rows[i][0], ours)]) };
 		score(scene, values.note ? values : { ...values, unit: 'values' }, lines);
@@ -390,7 +404,9 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 			match: 'A scene matches when every value it reads (positions, sizes, text bounds and more) is exactly Studio\'s, and its picture when no pixel is more than 2/255 from Studio\'s capture.',
 			roblox: versions.size ? [...versions].sort().join(' and ') : 'Roblox Studio',
 			how: [
-				'Each scene is one Luau file that builds an interface from scratch and reads documented properties back. The same file runs in an ordinary Roblox Studio, driven through its documented MCP server and scripting APIs, and in r-interface.',
+				automation
+					? `Each scene is one Luau file that builds an interface from scratch and reads documented properties back. The same file runs in Roblox Studio and in r-interface. ${recorded - automation} of the ${recorded} recorded scenes ran in an ordinary Roblox Studio, driven through its documented MCP server and scripting APIs. Maintainers recorded the other ${automation} with ${AUTOMATION_TOOL}.`
+					: 'Each scene is one Luau file that builds an interface from scratch and reads documented properties back. The same file runs in an ordinary Roblox Studio, driven through its documented MCP server and scripting APIs, and in r-interface.',
 				'Studio\'s answers are kept with the repository (data/studio/recordings/), each naming the recording it comes from. A value has to be equal at 32-bit float precision, the precision Roblox stores it at.',
 				'Scenes that are written but not recorded in Studio yet are counted as misses, and so are scenes this run could not check (text needs Roblox\'s fonts; pictures need a renderer).',
 				'Older text captures that r-interface\'s tests still compare with, taken before these rules, count as misses too: nothing shows they came from an ordinary Studio through documented APIs.',
