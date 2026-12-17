@@ -201,3 +201,8 @@ fn style_sheets_as_documented() {
 fn drag_detector_properties_as_documented() {
     docs(Some("gui_drag_api"), include_str!("docs/gui_drag_api.luau"), false);
 }
+
+#[test]
+fn enum_items_as_documented() {
+    docs(Some("enums"), include_str!("docs/enums.luau"), false);
+}

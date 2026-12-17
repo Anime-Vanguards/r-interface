@@ -14,7 +14,10 @@ r-object, r-interface) publishes its own site; the tabs at the top of every page
 - `members.mjs` (r-interface): the documented API an "API coverage" category counts. Each `data/docs/scope-<area>.json`
   names classes, members and enums; `members.mjs --docs <creator-docs checkout>` writes their documented members to
   `data/docs/members-<area>.json` (names only). A member matches only when a case taken from the documentation names it
-  (its page, or its `covers`) and passes; every other member is a miss.
+  (its page, or its `covers`) and passes; every other member is a miss. `--enum-cases input` writes
+  `native/src/engine/input/docs/enums.luau`, a case per enum item of `scope-input.json` with the value the reference gives
+  it; run it again after changing that scope's enums. Those cases score their own row only: a value check is a lookup,
+  so an enum item counts in API coverage only once a behaviour case names it (`LOOKUP_RECORDS` in `collect.mjs`).
 - `render.mjs`, `build.mjs`, `page.css`, `page.js`, `test.mjs`: the site itself. They are the same in all three
   repositories, so change them in all three together.
 

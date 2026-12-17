@@ -41,6 +41,11 @@ everything left for play without counting anything twice.
   collector checks each against the site it names, and a case that site doesn't have stops the collect. A step's row
   shows only the causes that still fail.
 
+Beside the Play row, the page scores input and play against Roblox's documentation (`native/src/engine/input/docs/`,
+`tools/parity-page/README.md`). An enum item's documented Value, Name and EnumType are checked on a row of their own,
+"Input and play enum values"; that lookup covers no enum item in the "Input and play API" row, where an item counts only
+once a behaviour case names it (a KeyCode in an `InputBegan` case, a CameraType in a camera walk).
+
 ## How a step is read
 
 Frame 0 is the first frame after which `Probe.ready()` holds: the character is in the world, the place's log is

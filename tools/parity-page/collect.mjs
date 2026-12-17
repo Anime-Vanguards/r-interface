@@ -101,6 +101,13 @@ export const CATEGORIES = [
 			['docs-gui_drag_api', 'UIDragDetector properties'],
 		],
 	},
+	{
+		id: 'input-enums',
+		name: 'Input and play enum values',
+		match: "An item matches when it exists in r-interface with the value, name and enum Roblox's API reference gives it.",
+		roblox: DOCS,
+		groups: [['docs-enums', 'Enum items of the input and play APIs']],
+	},
 ];
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
@@ -137,9 +144,13 @@ export function recordedCategories(records, { root = ROOT, categories = CATEGORI
 export const memberKey = (name) => name.replace(':', '.').replace(/^Enum\./, '');
 
 // Every documented case the Rust tests recorded (docs-*.json), by each member it names (its page and its covers): { page: [{ name, path, line, passed, note }] }
+// Records of lookup-table checks (an enum item's Value, Name and EnumType): they score their own row but cover no member in
+// an API coverage row, where an item counts only once a behaviour case names it
+export const LOOKUP_RECORDS = new Set(['docs-enums']);
+
 export function documentedCases(records) {
 	const byPage = {};
-	const files = existsSync(records) ? readdirSync(records).filter((x) => /^docs-[a-z0-9_-]+\.json$/.test(x)).sort() : [];
+	const files = existsSync(records) ? readdirSync(records).filter((x) => /^docs-[a-z0-9_-]+\.json$/.test(x) && !LOOKUP_RECORDS.has(x.slice(0, -5))).sort() : [];
 	for (const f of files) {
 		const record = readJson(join(records, f));
 		for (const [list, passed] of [[record.passing ?? [], true], [record.failing ?? [], false]]) {

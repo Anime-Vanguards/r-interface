@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine, clientJob } from '../play/scenarios.mjs';
 import { playsOffline, videoArgs } from '../play/run.mjs';
 import { ALLOWED_SOURCE, causeLink, coverageCategories, memberKey, NOT_MEASURED, playCategory, PROBE_QUEUED, PROBES_FILE, recordedCategories, studioProbes } from './collect.mjs';
-import { membersFileOf, parseReference, scopeFiles } from './members.mjs';
+import { enumCases, membersFileOf, parseReference, scopeFiles } from './members.mjs';
 import { renderSite, validate, validateResults } from './render.mjs';
 
 // What r-engine's site publishes, cut down: a probe group and a physics group
@@ -285,6 +285,8 @@ test('API coverage: a member matches only when a documented case that names it p
 		const scope = { category: { id: 'api-x', name: 'X API', match: 'm' }, groups: [{ name: 'GuiService', classes: ['GuiService'] }] };
 		writeFileSync(join(dir, 'scope-x.json'), JSON.stringify(scope));
 		writeFileSync(join(dir, 'members-x.json'), JSON.stringify({ source: 'creator-docs@abc', groups: [{ name: 'GuiService', members: ['GuiService.SelectedObject', 'GuiService:Select', 'GuiService.MenuIsOpen'] }] }));
+		// (an enum value check is a lookup, not a behaviour: it covers nothing)
+		writeFileSync(join(records, 'docs-enums.json'), JSON.stringify({ total: 1, match: 1, passing: [{ name: 'e', page: 'GuiService.MenuIsOpen', path: 'e.luau', line: 1 }], failing: [] }));
 		const [cat] = coverageCategories(records, { dir });
 		assert.equal(cat.roblox, "Roblox's documentation (creator-docs), creator-docs@abc");
 		const [g] = cat.groups;
@@ -331,11 +333,26 @@ test('members.mjs reads a reference file\'s members, tags, deprecation and secur
 });
 
 test('members.mjs drops the quotes creator-docs puts around a name, and an enum item counts with or without Enum.', () => {
-	const yaml = ['name: AutomaticSize', 'type: enum', 'items:', "  - name: 'Y'", '    summary: |', '      text', '    tags: []', '  - name: "N"', '    tags: []'].join('\n');
-	assert.deepEqual(parseReference(yaml).map((m) => m.name), ['Y', 'N']);
+	const yaml = ['name: AutomaticSize', 'type: enum', 'items:', "  - name: 'Y'", '    summary: |', '      text', '    value: 2', '    tags: []', '  - name: "N"', '    tags: []'].join('\n');
+	assert.deepEqual(parseReference(yaml).map((m) => [m.name, m.value]), [['Y', 2], ['N', undefined]]);
 	assert.equal(memberKey('Enum.UIFlexAlignment.Fill'), memberKey('UIFlexAlignment.Fill'));
 	assert.equal(memberKey('TextBox:CaptureFocus'), memberKey('TextBox.CaptureFocus'));
 	for (const file of scopeFiles()) assert.doesNotMatch(readFileSync(membersFileOf(file), 'utf8'), /\.['"]/, file);
+});
+
+test('members.mjs --enum-cases writes a case per usable enum item with its documented value, once per enum', () => {
+	const docs = mkdtempSync(join(tmpdir(), 'enum-cases-'));
+	try {
+		const dir = join(docs, 'content', 'en-us', 'reference', 'engine', 'enums');
+		mkdirSync(dir, { recursive: true });
+		const item = (name, value, extra = []) => [`  - name: ${name}`, '    summary: |', '      text', `    value: ${value}`, '    tags: []', ...extra];
+		writeFileSync(join(dir, 'Side.yaml'), ['name: Side', 'type: enum', 'items:', ...item('Left', 0), ...item('Right', 1), ...item('Old', 2, ["    deprecation_message: |", '      Gone.']), ...item('Skip', 3)].join('\n'));
+		const scope = { groups: [{ enums: ['Side'] }, { enums: ['Side'] }], exclude: [{ pattern: 'Enum\\.Side\\.Skip' }] };
+		const lines = enumCases([scope], docs, 'abc').split('\n').filter((l) => l.startsWith('Item('));
+		assert.deepEqual(lines, ['Item("Side", "Left", 0)', 'Item("Side", "Right", 1)']);
+	} finally {
+		rmSync(docs, { recursive: true, force: true });
+	}
 });
 
 test('Play: each queued Studio probe is a case of its group, not measured', () => {
