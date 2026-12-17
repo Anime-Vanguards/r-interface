@@ -456,4 +456,271 @@ Probe("Several players", "another player's character moves on this client as on 
 	return "see the other character's root"
 end)
 
+-- Batch 4's docs cases left these to Studio: the reference names the behaviour but gives no value a script can check
+-- offline, or r-interface's answer differs from one reading of the docs (docs/world_objects.luau, players.luau,
+-- humanoid_camera.luau, audio.luau, input_service.luau)
+local GUI_SERVICE = "https://create.roblox.com/docs/reference/engine/classes/GuiService"
+local DRAG_DETECTORS = "https://create.roblox.com/docs/ui/3D-drag-detectors"
+local SOUND_SERVICE = "https://create.roblox.com/docs/reference/engine/classes/SoundService"
+local AUDIO_PLAYER = "https://create.roblox.com/docs/reference/engine/classes/AudioPlayer"
+local AUDIO_EMITTER = "https://create.roblox.com/docs/reference/engine/classes/AudioEmitter"
+
+local function Try(Read)
+	local Ok, Got = pcall(Read)
+	return if Ok then tostring(Got) else "errors"
+end
+
+-- World input
+Probe("World input", "a new DragDetector's Orientation and Axis, and its Axis after Orientation 0 0 90", DRAG_DETECTORS, "none", function()
+	local D = Instance.new("DragDetector")
+	local Orientation, Axis = D.Orientation, D.Axis
+	D.Orientation = Vector3.new(0, 0, 90)
+	return string.format("orientation %s, axis %s; after 0 0 90 axis %s", V(Orientation), V(Axis), V(D.Axis))
+end)
+Probe("World input", "an equipped Tool's Handle sits by its Grip in the character's hand", TOOL, "server: a Tool named ProbeTool with a 1 by 1 by 4 Handle in the Backpack", function()
+	local T = Player.Backpack:WaitForChild("ProbeTool", 10)
+	Humanoid():EquipTool(T)
+	Waits(0.5)
+	local Hand = Player.Character:FindFirstChild("RightHand") or Player.Character:FindFirstChild("Right Arm")
+	local Rel = Hand.CFrame:ToObjectSpace(T.Handle.CFrame)
+	return string.format("%s: handle at %s, look %s", Hand.Name, V(Rel.Position), V(Rel.LookVector))
+end)
+Probe("World input", "ProximityPrompt.ClickablePrompt: a click on the prompt triggers it", PROMPT, "server: a prompt on a part 4 studs ahead; mouse: click the prompt", function()
+	local Prompt = workspace:FindFirstChildWhichIsA("ProximityPrompt", true)
+	local N = 0
+	Prompt.Triggered:Connect(function()
+		N += 1
+	end)
+	Waits(3)
+	return string.format("triggered %d times, ClickablePrompt %s", N, tostring(Prompt.ClickablePrompt))
+end)
+
+-- Character
+Probe("Character", "the spawned Humanoid's AutoJumpEnabled is the player's and StarterPlayer's", HUMANOID, "none", function()
+	return string.format("humanoid %s, player %s, starter %s", tostring(Humanoid().AutoJumpEnabled), tostring(Player.AutoJumpEnabled), tostring(game:GetService("StarterPlayer").AutoJumpEnabled))
+end)
+Probe("Character", "Humanoid.Running reports the walking speed", HUMANOID, "none: the probe walks with Humanoid:Move", function()
+	local Top = 0
+	local C = Humanoid().Running:Connect(function(Speed)
+		Top = math.max(Top, Speed)
+	end)
+	Walk(1)
+	C:Disconnect()
+	return string.format("top Running speed %.2f, WalkSpeed %.2f", Top, Humanoid().WalkSpeed)
+end)
+Probe("Character", "Humanoid.Climbing reports the climbing speed on a truss", HUMANOID, "server: a TrussPart 2 studs ahead; the probe walks into it with Humanoid:Move", function()
+	local Top = 0
+	local C = Humanoid().Climbing:Connect(function(Speed)
+		Top = math.max(Top, Speed)
+	end)
+	Walk(2)
+	C:Disconnect()
+	return string.format("top Climbing speed %.2f, WalkSpeed %.2f", Top, Humanoid().WalkSpeed)
+end)
+Probe("Character", "a standing character's root is HipHeight plus half its height above the floor", HUMANOID, "none", function()
+	local R = Root()
+	local Params = RaycastParams.new()
+	Params.FilterDescendantsInstances = { Player.Character }
+	Params.FilterType = Enum.RaycastFilterType.Exclude
+	local Hit = workspace:Raycast(R.Position, Vector3.new(0, -50, 0), Params)
+	return string.format("%s: HipHeight %.3f, root height %.3f, above the floor %.3f", Humanoid().RigType.Name, Humanoid().HipHeight, R.Size.Y, if Hit then R.Position.Y - Hit.Position.Y else -1)
+end)
+Probe("Character", "ChangeState(StrafingNoPhysics) and the state a few frames later", HUMANOID, "none", function()
+	Humanoid():ChangeState(Enum.HumanoidStateType.StrafingNoPhysics)
+	local Now = Humanoid():GetState().Name
+	Waits(0.2)
+	return string.format("right after %s, 0.2 s later %s", Now, Humanoid():GetState().Name)
+end)
+Probe("Character", "Humanoid.Touched fires walking into a part, and never for the character's own parts", HUMANOID, "server: an anchored part named ProbeWall 3 studs ahead; the probe walks into it with Humanoid:Move", function()
+	local Own, Wall = 0, 0
+	local C = Humanoid().Touched:Connect(function(Other)
+		if Other:IsDescendantOf(Player.Character) then
+			Own += 1
+		elseif Other.Name == "ProbeWall" then
+			Wall += 1
+		end
+	end)
+	Walk(1.5)
+	C:Disconnect()
+	return string.format("touched the wall %d times, own parts %d", Wall, Own)
+end)
+Probe("Character", "Player:Move walks the character", PLAYER, "none", function()
+	local Start = Root().Position
+	Player:Move(Vector3.new(0, 0, -1), false)
+	Waits(1)
+	local Dir = Humanoid().MoveDirection
+	Player:Move(Vector3.zero, false)
+	return string.format("moved %s, MoveDirection %s", V(Root().Position - Start), V(Dir))
+end)
+Probe("Character", "a respawn's CharacterRemoving, CharacterAdded and Character order", PLAYER, "server: Player:LoadCharacter()", function()
+	local Order = {}
+	local Old = Player.Character
+	Player.CharacterRemoving:Once(function(C)
+		table.insert(Order, "removing " .. tostring(C == Old) .. ", Character is old " .. tostring(Player.Character == Old))
+	end)
+	Player.CharacterAdded:Once(function(C)
+		table.insert(Order, "added, Character is new " .. tostring(Player.Character == C))
+	end)
+	Player.CharacterAdded:Wait()
+	Waits(0.1)
+	return table.concat(Order, "; ")
+end)
+
+-- Boot
+Probe("Boot", "Player.Idled fires after two minutes with no input, then again", PLAYER, "none: 200 s with no input", function()
+	local Times = {}
+	local Start = os.clock()
+	local C = Player.Idled:Connect(function(Seconds)
+		table.insert(Times, string.format("%.0f s (idle %.0f)", os.clock() - Start, Seconds))
+	end)
+	Waits(200)
+	C:Disconnect()
+	return "Idled at " .. (if #Times > 0 then table.concat(Times, ", ") else "never")
+end)
+Probe("Boot", "Player:GetCameraState on a client", PLAYER, "none", function()
+	return "GetCameraState " .. Try(function()
+		return (Player :: any):GetCameraState()
+	end)
+end)
+
+-- Sound
+Probe("Sound", "a new Sound's playback and roll-off defaults", SOUND, "none", function()
+	local S = Instance.new("Sound")
+	return string.format("Volume %.3f, PlaybackSpeed %.3f, Looped %s, RollOffMinDistance %.2f, RollOffMaxDistance %.2f, RollOffMode %s", S.Volume, S.PlaybackSpeed, tostring(S.Looped), S.RollOffMinDistance, S.RollOffMaxDistance, S.RollOffMode.Name)
+end)
+Probe("Sound", "SoundService's defaults", SOUND_SERVICE, "none", function()
+	local S = SoundService :: any
+	local Parts = {}
+	for _, Name in { "AmbientReverb", "RolloffScale", "DistanceFactor", "DopplerScale", "DefaultListenerLocation", "AcousticSimulationEnabled", "CharacterSoundsUseNewApi" } do
+		table.insert(Parts, Name .. " " .. Try(function()
+			local Got = S[Name]
+			return if typeof(Got) == "EnumItem" then Got.Name else Got
+		end))
+	end
+	return table.concat(Parts, ", ")
+end)
+Probe("Sound", "PlayOnRemove plays a Sound when it is destroyed", SOUND, "none", function()
+	local S = Instance.new("Sound")
+	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+	S.PlayOnRemove = true
+	S.Parent = workspace
+	local Played = false
+	S.Played:Connect(function()
+		Played = true
+	end)
+	Waits(0.5)
+	S:Destroy()
+	Waits(0.5)
+	return "Played fired " .. tostring(Played)
+end)
+Probe("Sound", "PlaybackRegion bounds where a Sound plays", SOUND, "none", function()
+	local S = Instance.new("Sound")
+	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+	S.Parent = SoundService
+	if not S.IsLoaded then
+		S.Loaded:Wait()
+	end
+	S.PlaybackRegionsEnabled = true
+	S.PlaybackRegion = NumberRange.new(0.05, 0.1)
+	local Start = os.clock()
+	S:Play()
+	local First = S.TimePosition
+	S.Ended:Wait()
+	return string.format("length %.3f, started at %.3f, ended after %.3f s", S.TimeLength, First, os.clock() - Start)
+end)
+Probe("Sound", "ListenerType after SetListener", SOUND_SERVICE, "none", function()
+	SoundService:SetListener(Enum.ListenerType.CFrame, CFrame.new(1, 2, 3))
+	local A = Try(function()
+		return (SoundService :: any).ListenerType.Name
+	end)
+	SoundService:SetListener(Enum.ListenerType.ObjectPosition, workspace.Terrain)
+	local B = Try(function()
+		return (SoundService :: any).ListenerType.Name
+	end)
+	SoundService:SetListener(Enum.ListenerType.Camera)
+	return string.format("after CFrame %s, after ObjectPosition %s", A, B)
+end)
+Probe("Sound", "a new AudioPlayer's defaults", AUDIO_PLAYER, "none", function()
+	local P = Instance.new("AudioPlayer") :: any
+	local Parts = {}
+	for _, Name in { "AutoLoad", "Looping", "Volume", "PlaybackSpeed", "TimeLength", "TimePosition", "PlaybackRegion", "LoopRegion" } do
+		table.insert(Parts, Name .. " " .. Try(function()
+			return P[Name]
+		end))
+	end
+	return table.concat(Parts, ", ")
+end)
+Probe("Sound", "AudioPlayer.IsPlaying while a Play is scheduled, and after Cancel", AUDIO_PLAYER, "none", function()
+	local P = Instance.new("AudioPlayer")
+	P.Parent = SoundService
+	local Id = P:Play(SoundService:GetMixerTime() + 10)
+	local Scheduled = P.IsPlaying
+	P:Cancel(Id)
+	return string.format("IsPlaying scheduled %s, after Cancel %s", tostring(Scheduled), tostring(P.IsPlaying))
+end)
+Probe("Sound", "AudioEmitter and AudioListener AcousticSimulationEnabled defaults", AUDIO_EMITTER, "none", function()
+	return string.format("emitter %s, listener %s", Try(function()
+		return (Instance.new("AudioEmitter") :: any).AcousticSimulationEnabled
+	end), Try(function()
+		return (Instance.new("AudioListener") :: any).AcousticSimulationEnabled
+	end))
+end)
+
+-- Input and GUI
+Probe("Input", "GuiService.ViewportDisplaySize for this window", GUI_SERVICE, "none: at two window sizes if the harness can set them", function()
+	return string.format("%s at %s", game:GetService("GuiService").ViewportDisplaySize.Name, tostring(Camera().ViewportSize))
+end)
+Probe("Input", "GuiService.SelectedObject clears when the selected button leaves the screen", GUI_SERVICE, "none", function()
+	local GuiService = game:GetService("GuiService")
+	local G = Instance.new("ScreenGui")
+	local B = Instance.new("TextButton")
+	B.Size = UDim2.fromOffset(100, 40)
+	B.Parent = G
+	G.Parent = Player.PlayerGui
+	GuiService.SelectedObject = B
+	Waits(0.1)
+	local Before = GuiService.SelectedObject == B
+	B.Position = UDim2.fromOffset(-5000, 0)
+	Waits(0.2)
+	local After = GuiService.SelectedObject == B
+	G:Destroy()
+	return string.format("selected %s, still selected off screen %s", tostring(Before), tostring(After))
+end)
+Probe("Input", "device sensor getters on a desktop client", UIS, "none", function()
+	local Parts = {}
+	for _, Name in { "GetDeviceAcceleration", "GetDeviceGravity", "GetDeviceRotation" } do
+		table.insert(Parts, Name .. " " .. Try(function()
+			local O = (UserInputService :: any)[Name](UserInputService)
+			return if typeof(O) == "Instance" then string.format("%s %s", O.UserInputType.Name, V(O.Position)) else O
+		end))
+	end
+	return table.concat(Parts, "; ")
+end)
+Probe("Input", "gamepad getters with no gamepad connected", UIS, "none", function()
+	return string.format("connected %d, GetGamepadState %s, GamepadSupports ButtonA %s, GetImageForKeyCode ButtonA %s", #UserInputService:GetConnectedGamepads(), Try(function()
+		return #UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
+	end), Try(function()
+		return UserInputService:GamepadSupports(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonA)
+	end), Try(function()
+		return UserInputService:GetImageForKeyCode(Enum.KeyCode.ButtonA)
+	end))
+end)
+Probe("GUI", "GuiService.ReducedMotionEnabled and TopbarInset on a default client", GUI_SERVICE, "none", function()
+	local GuiService = game:GetService("GuiService")
+	local R = GuiService.TopbarInset
+	return string.format("reduced motion %s, top bar inset %.0f %.0f to %.0f %.0f", tostring(GuiService.ReducedMotionEnabled), R.Min.X, R.Min.Y, R.Max.X, R.Max.Y)
+end)
+Probe("GUI", "Escape opens the menu (MenuOpened) and Escape again closes it (MenuClosed)", GUI_SERVICE, "keyboard: Escape, then Escape", function()
+	local GuiService = game:GetService("GuiService")
+	local Seen = {}
+	GuiService.MenuOpened:Connect(function()
+		table.insert(Seen, "opened")
+	end)
+	GuiService.MenuClosed:Connect(function()
+		table.insert(Seen, "closed")
+	end)
+	Waits(3)
+	return "events " .. (if #Seen > 0 then table.concat(Seen, ", ") else "none")
+end)
+
 return Probes
