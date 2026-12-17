@@ -1,12 +1,13 @@
 // node --test tools/studio-recordings/test.mjs: the published Studio recordings (README.md here), how a run compares them
 // and how the parity page counts them (tools/parity-page/collect.mjs studioCategory).
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { comparePixels, compareRows, crc32, decodePng, loadPublished, parseEnvelope, ROOT, sameValue } from './run.mjs';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, parseEnvelope, ROOT, sameValue } from './run.mjs';
+import { faceOf, LIST, prepareFonts } from './fonts.mjs';
 import { studioCategory } from '../parity-page/collect.mjs';
 import { validate, validateResults } from '../parity-page/render.mjs';
 
@@ -103,4 +104,37 @@ test('the page counts unrecorded and unchecked scenes as misses, and a scene\'s 
 	} finally {
 		rmSync(records, { recursive: true, force: true });
 	}
+});
+
+test('the open fonts come from one pinned revision, checked by SHA-256, with their licenses', async () => {
+	const list = JSON.parse(readFileSync(LIST, 'utf8'));
+	assert.match(list.revision, /^[0-9a-f]{40}$/);
+	assert.deepEqual(list.families.map((f) => [f.family, f.license.id]), [['SourceSansPro', 'OFL-1.1'], ['Montserrat', 'OFL-1.1'], ['Arimo', 'Apache-2.0'], ['RobotoMono', 'Apache-2.0']]);
+	assert.deepEqual(faceOf('SemiBoldItalic'), { weight: 600, style: 'italic' });
+	assert.deepEqual(faceOf('Italic'), { weight: 400, style: 'italic' });
+	assert.throws(() => faceOf('Wide'), /no weight/);
+	const out = mkdtempSync(join(tmpdir(), 'r-interface-open-fonts-'));
+	try {
+		const sha256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'; // of "abc"
+		const small = { repository: 'o/r', revision: 'R', families: [{ family: 'Fam', folder: 'ofl/fam', license: { id: 'OFL-1.1', file: 'OFL.txt', sha256 }, files: { 'static/Fam-Bold.ttf': sha256 } }] };
+		const asked = [];
+		const get = async (url) => { asked.push(url); return Buffer.from('abc'); };
+		await prepareFonts(out, { list: small, get });
+		assert.deepEqual(asked.sort(), ['https://raw.githubusercontent.com/o/r/R/ofl/fam/OFL.txt', 'https://raw.githubusercontent.com/o/r/R/ofl/fam/static/Fam-Bold.ttf']);
+		assert.deepEqual(JSON.parse(readFileSync(join(out, 'fonts/families/Fam.json'), 'utf8')), { name: 'Fam', faces: [{ name: 'Bold', weight: 700, style: 'normal', assetId: 'rbxasset://fonts/Fam-Bold.ttf' }] });
+		assert.ok(existsSync(join(out, 'fonts/Fam-Bold.ttf')) && existsSync(join(out, 'licenses/Fam-OFL.txt')));
+		await prepareFonts(out, { list: small, get });
+		assert.equal(asked.length, 2, 'files already there are not downloaded again');
+		rmSync(join(out, 'fonts/Fam-Bold.ttf'));
+		await assert.rejects(prepareFonts(out, { list: small, get: async () => Buffer.from('abd') }), /not the file fonts.json names/);
+	} finally {
+		rmSync(out, { recursive: true, force: true });
+	}
+});
+
+test('a family this machine lacks is named, so its scene is not checked', () => {
+	assert.deepEqual(missingFonts({ fonts: [{ key: 'rbxasset://fonts/families/BuilderSans.json', message: 'm' }, { key: 'rbxasset://fonts/families/BuilderSans.json|700|normal', message: 'm' }] }), ['BuilderSans']);
+	assert.deepEqual(missingFonts({ fonts: [] }), []);
+	assert.deepEqual(missingFonts({ fonts: {} }), []);
+	assert.deepEqual(missingFonts(undefined), []);
 });

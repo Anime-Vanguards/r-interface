@@ -408,7 +408,8 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 					? `Each scene is one Luau file that builds an interface from scratch and reads documented properties back. The same file runs in Roblox Studio and in r-interface. ${recorded - automation} of the ${recorded} recorded scenes ran in an ordinary Roblox Studio, driven through its documented MCP server and scripting APIs. Maintainers recorded the other ${automation} with ${AUTOMATION_TOOL}.`
 					: 'Each scene is one Luau file that builds an interface from scratch and reads documented properties back. The same file runs in an ordinary Roblox Studio, driven through its documented MCP server and scripting APIs, and in r-interface.',
 				'Studio\'s answers are kept with the repository (data/studio/recordings/), each naming the recording it comes from. A value has to be equal at 32-bit float precision, the precision Roblox stores it at.',
-				'Scenes that are written but not recorded in Studio yet are counted as misses, and so are scenes this run could not check (text needs Roblox\'s fonts; pictures need a renderer).',
+				'Scenes that are written but not recorded in Studio yet are counted as misses, and so are scenes this run could not check (text needs its fonts; pictures need a renderer and Studio\'s picture).',
+				'CI measures text with open fonts (Source Sans Pro, Montserrat, Arimo and Roboto Mono), downloaded from github.com/google/fonts at one pinned revision. A scene that uses another font, such as Builder Sans, can\'t be checked there and counts as a miss.',
 				'Older text captures that r-interface\'s tests still compare with, taken before these rules, count as misses too: nothing shows they came from an ordinary Studio through documented APIs.',
 			],
 			groups: [...groups.values(), older],

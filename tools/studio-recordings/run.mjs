@@ -6,9 +6,9 @@
 //       [--pixels] [--keep <dir>]
 //
 // A value matches when it is exactly Studio's at float32 precision (Roblox's Vector2 and UDim2 hold float32). A scene
-// with text is only run where Roblox's fonts are installed (R_INTERFACE_ROBLOX_CONTENT or a Studio install): without them
-// every text measures 0 px wide, so on such a machine the scene is recorded as not checked, which the page counts as a
-// miss. With --pixels, a pixel scene is also drawn at the recording's scale and its pixels compared: they match when no
+// with text is only run where its fonts are: a Studio install, or fonts.mjs's open fonts in R_INTERFACE_ROBLOX_CONTENT. Without
+// any, every text measures 0 px wide, and a family that is missing is measured in another one, so on such a machine the
+// scene is recorded as not checked, which the page counts as a miss. With --pixels, a pixel scene is also drawn at the recording's scale and its pixels compared: they match when no
 // channel of any pixel differs from Studio's by more than 2/255.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -167,8 +167,16 @@ function render(engine, entry, work, pixels) {
 	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...png, '--offline', '--time', '1'], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true });
 	const scene = JSON.parse(readFileSync(join(out, 'scene.json'), 'utf8'));
 	const value = parseEnvelope((scene.diagnostics?.output ?? []).map((o) => o.message).join('\n'), data.run_id);
-	return { rows: new Map(value.rows ?? []), png: pixels ? join(out, 'render.png') : null };
+	return { rows: new Map(value.rows ?? []), png: pixels ? join(out, 'render.png') : null, missing: missingFonts(scene.diagnostics) };
 }
+
+// The font families a render drew or measured in another font because this machine has no file for them, by name
+export function missingFonts(diagnostics) {
+	// (an empty list is written as {})
+	const families = (Array.isArray(diagnostics?.fonts) ? diagnostics.fonts : []).map(({ key }) => /^rbxasset:\/\/fonts\/families\/(.+)\.json/.exec(key)?.[1] ?? key);
+	return [...new Set(families)].sort();
+}
+const notHere = (missing) => `not checked: this machine has no ${missing.join(', ')} font, so its text would be measured in another one`;
 
 // One scene's record: { values: { total, match, differ, extra } | { note }, pixels?: { total, match, worst } | { note } }
 export function runScene(engine, entry, { work, fonts, pixels }) {
@@ -180,7 +188,8 @@ export function runScene(engine, entry, { work, fonts, pixels }) {
 	}
 	const record = {};
 	try {
-		record.values = compareRows(data.rows, render(engine, entry, work, false).rows);
+		const { rows, missing } = render(engine, entry, work, false);
+		record.values = missing.length ? { note: notHere(missing) } : compareRows(data.rows, rows);
 	} catch (error) {
 		record.values = { note: `r-interface failed: ${String(error.message).split('\n')[0]}` };
 	}
@@ -190,9 +199,8 @@ export function runScene(engine, entry, { work, fonts, pixels }) {
 		else if (!existsSync(capture)) record.pixels = { note: "not checked: Studio's capture is kept out of this copy of the repository" };
 		else {
 			try {
-				const { png } = render(engine, entry, work, true);
-				const studio = decodePng(readFileSync(capture));
-				record.pixels = comparePixels(studio, decodePng(readFileSync(png)));
+				const { png, missing } = render(engine, entry, work, true);
+				record.pixels = missing.length ? { note: notHere(missing) } : comparePixels(decodePng(readFileSync(capture)), decodePng(readFileSync(png)));
 			} catch (error) {
 				record.pixels = { note: `not drawn: ${String(error.message).split('\n')[0]}` };
 			}

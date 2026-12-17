@@ -90,8 +90,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/play/run.mjs --engine native/target/release/r-interface.exe --out "${{ runner.temp }}/parity-records/play.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # (the scenes' open fonts, for this command alone: the steps around it run as on a machine without fonts)
+          node tools/studio-recordings/fonts.mjs --out "${{ runner.temp }}/open-fonts"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:R_INTERFACE_ROBLOX_CONTENT = "${{ runner.temp }}/open-fonts"
           node tools/studio-recordings/run.mjs --engine native/target/release/r-interface.exe --out "${{ runner.temp }}/parity-records/studio-recordings.json" --pixels
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:R_INTERFACE_ROBLOX_CONTENT = $null
           node tools/parity-page/collect.mjs --records "${{ runner.temp }}/parity-records" --out "${{ runner.temp }}/parity.json" --results "${{ runner.temp }}/results.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/parity-page/build.mjs --data "${{ runner.temp }}/parity.json" --results "${{ runner.temp }}/results.json" --out $env:SITE

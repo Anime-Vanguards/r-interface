@@ -85,6 +85,16 @@ truncation widths) for the tests. `data/studio/dotted-glyphs.json` also holds sm
 glyphs as Studio drew them in Montserrat and Fredoka One, both under the SIL Open Font License 1.1. No
 font files are included.
 
+## Fonts downloaded by CI (not in this repository or a release)
+
+The parity page's run downloads these from github.com/google/fonts, with their license texts
+(`tools/studio-recordings/fonts.mjs`, revision and checksums in `fonts.json`):
+
+| Fonts | License |
+|---|---|
+| Source Sans Pro, Montserrat | OFL-1.1 |
+| Arimo, Roboto Mono | Apache-2.0 |
+
 ## Crate list
 
 | Crate | Version | License |
