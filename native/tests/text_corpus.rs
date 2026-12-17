@@ -50,6 +50,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
+use r_engine::gui::text::TextDirection;
 use text::{FontPaths, LayoutParams, SizeConstraint, TextEngine, TextLayout, TextObject, Truncate, XAlign};
 
 fn number(value: Option<&Value>) -> Option<f64> {
@@ -376,6 +377,8 @@ fn run_case(engine: &mut TextEngine, faces: &mut Faces, case: &Map<String, Value
                 text_size: opt(params, "ts").unwrap(),
                 line_height: opt(params, "lh").unwrap(),
                 truncate: Truncate::from_name(string(params, "tr")),
+                // (the order the text is drawn in: its lines and sizes, which the corpus checks, do not depend on it)
+                direction: TextDirection::Auto,
                 constraint,
                 box_wrap: false,
                 billboard: false,
