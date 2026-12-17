@@ -243,3 +243,13 @@ fn humanoid_camera_teleport_and_vr_as_documented() {
 fn audio_api_as_documented() {
     docs(Some("audio"), include_str!("docs/audio.luau"), false);
 }
+
+#[test]
+fn gui_pointer_input_as_documented() {
+    docs(Some("gui_pointer_input"), include_str!("docs/gui_pointer_input.luau"), false);
+}
+
+#[test]
+fn touches_and_gestures_as_documented() {
+    docs(Some("touch_and_gui_input"), include_str!("docs/touch_and_gui_input.luau"), true);
+}

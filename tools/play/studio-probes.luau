@@ -723,4 +723,65 @@ Probe("GUI", "Escape opens the menu (MenuOpened) and Escape again closes it (Men
 	return "events " .. (if #Seen > 0 then table.concat(Seen, ", ") else "none")
 end)
 
+-- Batch 6's touch and GUI input cases left these to Studio (docs/touch_and_gui_input.luau, gui_pointer_input.luau)
+local GUI_OBJECT = "https://create.roblox.com/docs/reference/engine/classes/GuiObject"
+local GUI_BUTTON = "https://create.roblox.com/docs/reference/engine/classes/GuiButton"
+Probe("Input", "TouchRotate's rotation for a quarter turn of two fingers, in degrees or radians", UIS, "touch: two fingers turn a quarter turn about their centre", function()
+	local Last = "none"
+	UserInputService.TouchRotate:Connect(function(_, Rotation, Velocity, State)
+		Last = string.format("rotation %.3f, velocity %.3f, %s", Rotation, Velocity, State.Name)
+	end)
+	Waits(3)
+	return Last
+end)
+Probe("Input", "TouchTapInWorld for a tap on the world and on a button", UIS, "touch: tap the floor, then a TextButton", function()
+	local Seen = {}
+	UserInputService.TouchTapInWorld:Connect(function(_, ProcessedByUI)
+		table.insert(Seen, "processedByUI " .. tostring(ProcessedByUI))
+	end)
+	Waits(3)
+	return "TouchTapInWorld " .. (if #Seen > 0 then table.concat(Seen, ", ") else "never")
+end)
+Probe("Input", "the delay from touch-down to TouchLongPress Begin", GUI_OBJECT, "touch: hold a finger on the screen 2 s", function()
+	local Down, Began
+	UserInputService.TouchStarted:Connect(function()
+		Down = Down or os.clock()
+	end)
+	UserInputService.TouchLongPress:Connect(function(_, State)
+		if State == Enum.UserInputState.Begin then
+			Began = Began or os.clock()
+		end
+	end)
+	Waits(3)
+	return if Down and Began then string.format("Begin after %.2f s", Began - Down) else "no long press"
+end)
+Probe("Input", "GuiObject.InputChanged for the mouse wheel over a frame", GUI_OBJECT, "mouse: over the probe's frame, 3 wheel notches", function()
+	local G = Instance.new("ScreenGui")
+	local F = Instance.new("Frame")
+	F.Size = UDim2.fromScale(1, 1)
+	F.Parent = G
+	G.Parent = Player.PlayerGui
+	local Kinds = {}
+	F.InputChanged:Connect(function(Input)
+		table.insert(Kinds, Input.UserInputType.Name)
+	end)
+	Waits(3)
+	G:Destroy()
+	return "InputChanged " .. (if #Kinds > 0 then table.concat(Kinds, ", ") else "none")
+end)
+Probe("Input", "GuiButton.Modal frees a mouse locked to the centre", GUI_BUTTON, "mouse: move 200 px right with MouseBehavior LockCenter and a visible Modal button", function()
+	local G = Instance.new("ScreenGui")
+	local B = Instance.new("TextButton")
+	B.Modal = true
+	B.Parent = G
+	G.Parent = Player.PlayerGui
+	UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+	local Before = UserInputService:GetMouseLocation()
+	Waits(3)
+	local After = UserInputService:GetMouseLocation()
+	local Behavior = UserInputService.MouseBehavior.Name
+	G:Destroy()
+	return string.format("MouseBehavior %s, the cursor moved %.0f px", Behavior, (After - Before).Magnitude)
+end)
+
 return Probes

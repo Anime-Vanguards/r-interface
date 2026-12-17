@@ -68,6 +68,8 @@ export const CATEGORIES = [
 			['docs-devices', 'Gamepad cursor and haptics'],
 			['docs-input_service', 'UserInputService, ContextActionService, Mouse and GuiService members'],
 			['docs-world_objects', 'Prompts, click and drag detectors, tools'],
+			['docs-gui_pointer_input', 'GUI pointer input, TextBox focus and action bindings'],
+			['docs-touch_and_gui_input', 'Touches and gestures'],
 		],
 	},
 	{
