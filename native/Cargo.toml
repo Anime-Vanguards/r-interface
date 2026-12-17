@@ -76,10 +76,10 @@ r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", r
 # `r-interface play`'s world (src/play/): r-object's renderer and its live scene, drawing on the window's device
 # (both on wgpu 27), at a commit of its private repository that the public one holds; none of its default features (the
 # team's x264 and collision view)
-r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "4dc1e5db310ebf27897d36f37b0f3f4260b9cc71", default-features = false, optional = true }
+r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "d412c617eeeee1b84f8adabee83236b6ec5f81b4", default-features = false, optional = true }
 # The pace of the downloads from Roblox, one for the process and the same as r-object's
 # (RateLimit::shared): always at r-object's rev
-r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "4dc1e5db310ebf27897d36f37b0f3f4260b9cc71", optional = true }
+r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "d412c617eeeee1b84f8adabee83236b6ec5f81b4", optional = true }
 # `r-interface play`'s gamepads (src/play/window.rs): buttons and sticks on Windows, macOS and Linux (MIT OR Apache-2.0)
 gilrs = { version = "0.11.0", optional = true }
 rbx_binary = "2.0.1"
