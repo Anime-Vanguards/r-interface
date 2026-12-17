@@ -25,8 +25,13 @@ type Reported = (String, String, u32, bool, Option<String>, Option<String>, bool
 /// them and panics with every surprise. A text case needs a font: without Studio's and without a test font
 /// (R_INTERFACE_TEST_FONT) `HasFont` is false and it is recorded as not run, a miss.
 fn docs(file: Option<&str>, source: &str, touch: bool) {
+    docs_with(file, source, touch, true);
+}
+
+/// [`docs`], with Studio's fonts when `studio` and they are installed, else with the test's own (as CI has no Studio)
+fn docs_with(file: Option<&str>, source: &str, touch: bool, studio: bool) {
     let (lua, engine) = start_with(800.0, 600.0, "play", touch.then_some(r_engine::client_profile::DeviceKind::Touch));
-    let font = crate::engine::text::fonts::discover_content_root().is_some();
+    let font = studio && crate::engine::text::fonts::discover_content_root().is_some();
     let own = !font && crate::assets::tests::test_font().is_some();
     if own {
         use crate::engine::{GuiEngine, text::TextEngine};
@@ -180,6 +185,13 @@ fn scrolling_frame_properties_as_documented() {
 #[test]
 fn text_properties_and_fonts_as_documented() {
     docs(Some("gui_text_api"), include_str!("docs/gui_text_api.luau"), false);
+}
+
+/// The same cases with the test's own fonts, as a runner without Studio has them (they record nothing): Font.Code is
+/// monospace there too
+#[test]
+fn text_properties_and_fonts_as_documented_without_studio() {
+    docs_with(None, include_str!("docs/gui_text_api.luau"), false, false);
 }
 
 #[test]

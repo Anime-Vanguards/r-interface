@@ -3328,14 +3328,24 @@ end
 
 /// Fonts of a test's own under `directory`: a frozen font set (as R_INTERFACE_FONT_ROOT names one) whose only face is the
 /// test font in the place of the face every family without files of its own falls back to (Source Sans Pro Regular),
-/// so a test's labels draw the same glyphs on a machine with no Studio install
+/// so a test's labels draw the same glyphs on a machine with no Studio install. Font.Code's family (Inconsolata) gets a
+/// monospace face of its own, egui's bundled Hack, as a Studio install has one: in the shared fallback it would measure
+/// proportionally.
 #[cfg(test)]
 pub(crate) fn own_fonts(directory: &std::path::Path, repo: &std::path::Path) -> crate::engine::text::FontPaths {
     let font = crate::assets::tests::test_font().expect("the labels need a TrueType font: set R_INTERFACE_TEST_FONT");
     let fonts = directory.join("fonts");
     let faces = fonts.join("studio").join("content").join("fonts");
-    std::fs::create_dir_all(&faces).unwrap();
+    std::fs::create_dir_all(faces.join("families")).unwrap();
     std::fs::copy(font, faces.join("SourceSansPro-Regular.ttf")).unwrap();
+    #[cfg(feature = "desktop")]
+    {
+        let definitions = egui::FontDefinitions::default();
+        let hack = definitions.font_data.get("Hack").expect("egui's default fonts include Hack");
+        std::fs::write(faces.join("TestMono-Regular.ttf"), &hack.font[..]).unwrap();
+        let family = r#"{"name":"Inconsolata","faces":[{"name":"Regular","weight":400,"style":"normal","assetId":"rbxasset://fonts/TestMono-Regular.ttf"}]}"#;
+        std::fs::write(faces.join("families").join("Inconsolata.json"), family).unwrap();
+    }
     let fonts = Some(fonts.to_string_lossy().replace('\\', "/"));
     crate::engine::text::FontPaths { fonts, ..crate::engine::text::FontPaths::for_repo(&repo.to_string_lossy()) }
 }
