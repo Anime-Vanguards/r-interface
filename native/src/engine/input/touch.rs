@@ -871,7 +871,11 @@ pub(crate) fn down(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
     // when a ScrollingFrame holds the finger
     let processed = list.iter().any(|&o| active(o)) || candidate.is_some();
     match button {
-        Some(button) => cx.fire(button, n.MouseButton1Down, event_point(x, y)),
+        Some(button) => {
+            // (a prompt's button holds its prompt: prompts.rs)
+            crate::engine::prompts::press(cx.engine, button, crate::engine::prompts::Pointer::Finger(id));
+            cx.fire(button, n.MouseButton1Down, event_point(x, y));
+        }
         None if !blocks_legacy(cx, &list) => cx.fire_legacy("Button1Down", Vec::new())?,
         None => {}
     }
@@ -976,6 +980,8 @@ pub(crate) fn up(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
     let Some(finger) = finger else {
         return cx.follow(x, y);
     };
+    // (the prompt the finger holds is let go: prompts.rs)
+    crate::engine::prompts::release(cx.engine, crate::engine::prompts::Pointer::Finger(id));
     let n = &cx.i.n;
     cx.follow(x, y)?;
     let object = finger.object;

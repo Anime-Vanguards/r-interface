@@ -650,6 +650,7 @@ impl Cx<'_> {
     pub fn update_layout(&self) {
         // (Roblox's own GUI as it is drawn, so that its buttons take the input where they are: chrome.rs)
         crate::engine::chrome::prepare(self.engine);
+        crate::engine::prompts::prepare(self.engine);
         super::layout::update_all(self.engine);
     }
 }
@@ -2031,6 +2032,8 @@ fn press_sink(cx: &Cx, button: f64, sink: InstanceId, x: f64, y: f64, object: In
         }
         if button == 1.0 {
             cx.i.armed.borrow_mut().insert(sink);
+            // (a prompt's button holds its prompt: prompts.rs)
+            crate::engine::prompts::press(cx.engine, sink, crate::engine::prompts::Pointer::Mouse);
         }
         cx.i.touch(sink);
         let event = if button == 1.0 { n.MouseButton1Down } else { n.MouseButton2Down };
@@ -2281,6 +2284,10 @@ fn button_up(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<boo
         index.map(|index| presses.remove(index).1)
     };
     drag::settle(cx, x, y);
+    if button == 1.0 {
+        // (the prompt the press holds is let go wherever the release is: prompts.rs)
+        crate::engine::prompts::release(cx.engine, crate::engine::prompts::Pointer::Mouse);
+    }
     let ranks = walk::Ranks::new(cx);
     // (the ScreenGui of the object a UIDragDetector drags, when the release ends its drag)
     let detected = drag::detected(cx, &ranks).filter(|_| button == 1.0).map(|(_, rank)| rank);

@@ -233,6 +233,33 @@ working. The slots, as measured in a Studio 0.750 Play session:
 Not done: the hotbar's other keys (Backspace drops a `CanBeDropped` tool, the backquote key opens the inventory) and the
 fewer slots a small or touch screen has.
 
+### Roblox's prompt UI
+
+A shown `ProximityPrompt` whose `Style` is `Default` is drawn as a client's core scripts draw it (measured in a Studio 0.751
+play test at device scale 1.5, frame by frame): a dark panel 72 px tall, centred where the prompt's part, attachment or
+model's `PrimaryPart` is on the screen, moved right by `UIOffset.X` and up by `UIOffset.Y`, the same size at any distance.
+At its left a grey disc 48 px across holds the key's frame with the key's name in it (`Ctrl` for the Control keys; a long
+name such as `KeypadFive` runs past the frame, as in a client), or the arrow of `Return`, `Tab`, `Shift` or `Backspace`.
+Right of it `ActionText` in white, and `ObjectText` in grey on the line above (there whether `ActionText` is set or not); no
+rich text. The panel is 72 px wide with neither text, else 96 px plus the wider text.
+
+It moves as a client's does: it fades in over 0.2 s as its texts slide in from 32 px left, its key over 0.06 s, and goes the
+same way backwards. A press of a prompt whose `HoldDuration` is 0 triggers it and hides it until it is let go. A hold fades
+the panel and the texts, grows the disc to 64 px and fills a ring round it clockwise from the top over `HoldDuration`; as it
+triggers the prompt hides until the release. Let go early, the panel comes back and the ring empties over 0.5 s. Which
+prompts show is r-engine's (`MaxActivationDistance`, `RequiresLineOfSight`, `Exclusivity`, the service's limits). A `Custom`
+prompt is the game's to draw and is not drawn.
+
+With `ClickablePrompt` (and always on a touch screen, as the guide says of phones and tablets) a click or a tap on the panel
+presses the prompt as its key does: `Triggered` at once, or after `HoldDuration` while the button stays down; the release lets
+go. The press is the GUI's: a `ClickDetector` under the panel gets no click, and `UserInputService` reports the press as
+processed. The panel is drawn under every `ScreenGui` of the game's, as a client draws its BillboardGuis, and a game's button
+over it takes the click first. It is a `ScreenGui` outside the DataModel, `ProximityPrompts`, that no game script can find.
+The key's frame, the arrows and the ring are read from your Roblox install at run time; without one the panel, the disc and
+the texts are drawn and they are not. Not measured, and r-interface's own: the gamepad's and the touch screen's look (the
+install's picture of the gamepad's button or of a tap in the disc), the look under the mouse, and how several prompts on one
+part stack.
+
 ## The Sky backdrop (`--background sky`)
 
 A client draws its GUI over the game's world, and where the world is empty, over the sky. `--background sky` draws that

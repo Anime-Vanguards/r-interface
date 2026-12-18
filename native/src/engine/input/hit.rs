@@ -595,6 +595,8 @@ impl Input {
                 result.push(id);
             }
         }
+        // (Roblox's prompts, under every ScreenGui of the game's by their DisplayOrder, as they are drawn: prompts.rs)
+        result.extend(crate::engine::prompts::input_roots(engine));
         let chrome = crate::engine::chrome::input_roots(engine);
         let order = |id: InstanceId| state.dom.raw_get(id, self.n.DisplayOrder).and_then(Value::as_number).unwrap_or(0.0);
         let layers = engine.gui.layer_order.borrow();

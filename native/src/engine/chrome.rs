@@ -1776,13 +1776,13 @@ pub fn luau_number(value: f64) -> String {
 // ---------------------------------------------------------------------------------------------------------------
 // The tree
 
-struct Writer<'a> {
-    engine: &'a Engine,
+pub(super) struct Writer<'a> {
+    pub(super) engine: &'a Engine,
 }
 
 impl Writer<'_> {
     /// A property write with the engine's notifications (layout), when the value changes
-    fn set(&self, id: InstanceId, property: &str, value: Value) {
+    pub(super) fn set(&self, id: InstanceId, property: &str, value: Value) {
         let Some(name) = self.engine.reflection.name_id(property) else { return };
         if self.engine.state.borrow().dom.raw_get(id, name).is_some_and(|old| old.same(&value)) {
             return;
@@ -1791,11 +1791,11 @@ impl Writer<'_> {
     }
 }
 
-fn udim2(sx: f64, ox: f64, sy: f64, oy: f64) -> Value {
+pub(super) fn udim2(sx: f64, ox: f64, sy: f64, oy: f64) -> Value {
     Value::UDim2(dom::UDim2::new(dom::UDim::new(sx as f32, ox.round() as i32), dom::UDim::new(sy as f32, oy.round() as i32)))
 }
 
-fn colour((r, g, b): (f32, f32, f32)) -> Value {
+pub(super) fn colour((r, g, b): (f32, f32, f32)) -> Value {
     Value::Color3(dom::Color3::new(r, g, b))
 }
 
@@ -1808,16 +1808,16 @@ enum OwnIcon {
     Close,
 }
 
-struct Builder<'a> {
-    engine: &'a Engine,
+pub(super) struct Builder<'a> {
+    pub(super) engine: &'a Engine,
 }
 
 impl Builder<'_> {
-    fn item(&self, enum_name: &str, name: &str) -> Value {
+    pub(super) fn item(&self, enum_name: &str, name: &str) -> Value {
         self.engine.reflection.enum_item(enum_name, name).map_or(Value::Nil, Value::EnumItem)
     }
 
-    fn font(&self, family: &str, weight: &str) -> Value {
+    pub(super) fn font(&self, family: &str, weight: &str) -> Value {
         match (self.engine.reflection.enum_item("FontWeight", weight), self.engine.reflection.enum_item("FontStyle", "Normal")) {
             (Some(weight), Some(style)) => Value::Font(Rc::new(FontValue { family: Str::from(family), weight, style })),
             _ => Value::Nil,
@@ -1826,7 +1826,7 @@ impl Builder<'_> {
 
     /// An instance of `class` named `name` with `properties`, in `parent` (the engine's notifications run for the move);
     /// one without a parent is pinned (kept while the engine holds it outside the tree)
-    fn make(&self, class: &str, name: &str, parent: Option<InstanceId>, properties: Vec<(&str, Value)>) -> Option<InstanceId> {
+    pub(super) fn make(&self, class: &str, name: &str, parent: Option<InstanceId>, properties: Vec<(&str, Value)>) -> Option<InstanceId> {
         let engine = self.engine;
         let class: ClassId = engine.reflection.class_id(class)?;
         let id = {
@@ -1853,7 +1853,7 @@ impl Builder<'_> {
     }
 
     /// A UICorner of `scale` / `offset` at every corner (the four radii a script's CornerRadius writes)
-    fn corner(&self, parent: InstanceId, scale: f64, offset: f64) -> Option<InstanceId> {
+    pub(super) fn corner(&self, parent: InstanceId, scale: f64, offset: f64) -> Option<InstanceId> {
         let radius = || Value::UDim(dom::UDim::new(scale as f32, offset as i32));
         self.make("UICorner", "UICorner", Some(parent), vec![
             ("TopLeftRadius", radius()),
@@ -2138,7 +2138,7 @@ impl Tree {
 }
 
 impl Builder<'_> {
-    fn set_now(&self, id: InstanceId, property: &str, value: Value) {
+    pub(super) fn set_now(&self, id: InstanceId, property: &str, value: Value) {
         if let Some(name) = self.engine.reflection.name_id(property) {
             core::raw_set_silent(&mut self.engine.state.borrow_mut(), &self.engine.reflection, id, name, value);
         }

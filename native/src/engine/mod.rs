@@ -20,6 +20,7 @@ pub mod golden;
 pub mod input;
 pub mod inspect;
 pub mod order;
+pub mod prompts;
 pub mod roster;
 #[cfg(feature = "native")]
 pub mod script_assets;
@@ -68,6 +69,8 @@ pub struct Gui {
     pub draw_scale: std::cell::Cell<Option<f64>>,
     /// Roblox's own GUI on a playing client's screen (chrome.rs): the core GUI switches the game set, the instances drawn
     pub chrome: chrome::Chrome,
+    /// Roblox's own ProximityPrompt UI (prompts.rs): the prompts drawn and the ones a pointer holds
+    pub prompts: prompts::Prompts,
 }
 
 impl Extension for Gui {
@@ -106,6 +109,7 @@ impl Layer for GuiLayer {
         }
         input::install(engine);
         chrome::install(engine);
+        prompts::install(engine);
     }
 }
 

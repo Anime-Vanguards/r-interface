@@ -2903,10 +2903,12 @@ fn traverse(ctx: &Ctx, out: &mut Export, roots: &[InstanceId], mut cache: Option
         } else {
             flat
         };
-        let player_gui = ctx.c.player_gui.is_some_and(|class| {
-            std::iter::successors(ctx.state.dom.at(root).parent, |&id| ctx.state.dom.at(id).parent).any(|id| ctx.class(id) == class)
-        });
-        let roblox = super::chrome::is_root(ctx.engine, root);
+        let prompts = super::prompts::is_root(ctx.engine, root);
+        let player_gui = prompts
+            || ctx.c.player_gui.is_some_and(|class| {
+                std::iter::successors(ctx.state.dom.at(root).parent, |&id| ctx.state.dom.at(id).parent).any(|id| ctx.class(id) == class)
+            });
+        let roblox = prompts || super::chrome::is_root(ctx.engine, root);
         layers.push(Layer { root: serial, display_order, draw, global, player_gui, roblox, world, reach, viewports });
     }
     if let Some((index, node)) = selection_highlight(ctx, out, &layers) {
@@ -3047,8 +3049,10 @@ pub(crate) fn drawn_roots(engine: &Engine, roots: &[InstanceId]) -> Vec<Instance
         }
     }
     let mut drawn = super::layers::with_nested(engine, &drawn);
-    // (Roblox's own GUI on a playing client's screen, in the CoreGui pass: chrome.rs)
+    // (Roblox's own GUI on a playing client's screen, in the CoreGui pass: chrome.rs; its prompts under the game's ScreenGuis, in the
+    // PlayerGui pass: prompts.rs)
     drawn.extend(super::chrome::roots(engine));
+    drawn.extend(super::prompts::roots(engine));
     drawn
 }
 
