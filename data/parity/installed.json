@@ -3,9 +3,9 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "7f91083162490752c416160b88e82a5a7d312f2d",
+			"commit": "9f446147cd61335fe0ed7e9273cfcb37eecde3e6",
 			"pins": {
-				"r-engine": "1e5353026a72c20e77aa9be1b266e0161ee65684"
+				"r-engine": "96d310d0839aec8677be5d1c7fed0d0ffeff1480"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
@@ -25,17 +25,17 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "7f91083162490752c416160b88e82a5a7d312f2d",
+			"commit": "9f446147cd61335fe0ed7e9273cfcb37eecde3e6",
 			"pins": {
-				"r-engine": "1e5353026a72c20e77aa9be1b266e0161ee65684"
+				"r-engine": "96d310d0839aec8677be5d1c7fed0d0ffeff1480"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
 			"sources": {
-				"native/src/engine/input/docs/modes.luau": "9cd924cfbad4a6b561030f2b867b3a18ba2afb857570cd8a71f3bc63c1d7460d",
+				"native/src/engine/input/docs/modes.luau": "7d9dd1f220238fd78f4cdfcb05e3dfb5be9815ef694eed354494d559fff9f6a9",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "31810d75ca01b2e364bf54d7cd7a2c55a8cd239f3aed53c86dba3c48c9925209",
-				"native/src/engine/input": "89e8c200b9e2583a89492b0fe16e51dd85692aae5e88d5771f1092ae9a3b8185",
+				"native/src/engine/input": "dac1ced16546b7f04262a05446ff33256fb96f680614fa14bb7ade28742fd2dc",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
 			},
@@ -112,6 +112,9 @@
 				"DevComputerMovementMode.Scriptable: Disables all default controls and allows you to script your own control scheme": {
 					"result": "pass"
 				},
+				"KeyCode.ButtonR3: Gamepad `R3` button.": {
+					"result": "pass"
+				},
 				"GuiButton.Modal: Unless there is a visible GUI present with the GuiButton.Modal property set to true, the mouse will be locked and the user's camera will turn as the mouse moves": {
 					"result": "fail",
 					"note": "a visible Modal button leaves the mouse locked in first person"
@@ -131,9 +134,9 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "7f91083162490752c416160b88e82a5a7d312f2d",
+			"commit": "9f446147cd61335fe0ed7e9273cfcb37eecde3e6",
 			"pins": {
-				"r-engine": "1e5353026a72c20e77aa9be1b266e0161ee65684"
+				"r-engine": "96d310d0839aec8677be5d1c7fed0d0ffeff1480"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
@@ -141,7 +144,7 @@
 				"native/src/engine/input/docs/modes_touch.luau": "3731a68f39bf3a6df81cd7bdb2314b53bd9ed165f0343500fb1b4e48499e42f3",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "31810d75ca01b2e364bf54d7cd7a2c55a8cd239f3aed53c86dba3c48c9925209",
-				"native/src/engine/input": "89e8c200b9e2583a89492b0fe16e51dd85692aae5e88d5771f1092ae9a3b8185",
+				"native/src/engine/input": "dac1ced16546b7f04262a05446ff33256fb96f680614fa14bb7ade28742fd2dc",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
 			},
