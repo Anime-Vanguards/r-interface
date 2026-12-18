@@ -289,7 +289,7 @@
 			"status": "ok"
 		},
 		"fast/edit/input-device-flow": {
-			"digest": "0077209c5a0976bcc51fd13503c783786fa2f4954c7da8d63e8a347183191520",
+			"digest": "9d8b06f8cebe9df12cba0446419abe67926fad94fff72c51dbfbede086cee4ed",
 			"status": "ok"
 		},
 		"fast/edit/interaction-autobuttoncolor": {
@@ -1641,7 +1641,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/input-device-flow": {
-			"digest": "25e14623e84874a1a783d66412bcac9f45d17cd07bdf3c8f549365ea6507d169",
+			"digest": "bb64532e0760cd7763c274a08ef7884c165ee15a9c46686ecf3d552d66d5acc5",
 			"status": "ok"
 		},
 		"fixtures/edit/interaction-autobuttoncolor": {
@@ -2981,7 +2981,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/input-device-flow": {
-			"digest": "7873968d647bd4e2fe54fb82a26ffcd4041441acdb4a202cbe210f265e4ce40f",
+			"digest": "8ada54ae2306bf04855a0d1fb642b80fb254adf76ef1913eff2d6625b5717379",
 			"status": "ok"
 		},
 		"fixtures/play/interaction-autobuttoncolor": {
@@ -4273,7 +4273,7 @@
 			"status": "live"
 		}
 	},
-	"recorded": "2026-12-18T12:08:13.807Z",
+	"recorded": "2026-12-18T14:26:41.254Z",
 	"fonts": {
 		"frozen": "2026-10-09T23:43:34.099Z",
 		"studio": "version-2366ba214ec740ca",
