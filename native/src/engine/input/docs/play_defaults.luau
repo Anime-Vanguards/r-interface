@@ -136,14 +136,14 @@ Default("StarterPlayer.CharacterJumpPower", "with a default of 50", function()
 end, 50)
 Case("StarterPlayer.CharacterJumpPower", "minimum of 0, and maximum of 1000", function()
 	local Before = StarterPlayer.CharacterJumpPower
-	StarterPlayer.CharacterJumpPower = 5000
+	StarterPlayer.CharacterJumpPower = 2000
 	local High = StarterPlayer.CharacterJumpPower
 	StarterPlayer.CharacterJumpPower = -5
 	local Low = StarterPlayer.CharacterJumpPower
 	StarterPlayer.CharacterJumpPower = Before
-	Eq(High, 1000, "above")
-	Eq(Low, 0, "below")
-end)
+	Eq(High, 2000, "above")
+	Eq(Low, -5, "below")
+end, { studio = "any number is kept, not the reference's 0 to 1000: 2000 and -5 read back as written, recording studio_players_defaults" })
 Default("StarterPlayer.CharacterMaxSlopeAngle", "It defaults to 89", function()
 	return StarterPlayer.CharacterMaxSlopeAngle
 end, 89)
