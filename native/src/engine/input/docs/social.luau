@@ -211,3 +211,70 @@ Served("TeleportAsyncResult.ReservedServerAccessCode", "This field is populated 
 		Is(New.ReservedServerAccessCode ~= "", "a new server's code")
 	end,
 }, { covers = { "TeleportAsyncResult.PrivateServerId" } })
+
+-- The stages of a teleport, on the server and on the player's client
+Served("Player.OnTeleport", "Represents each stage of a player teleport as reported by the Player.OnTeleport event. RequestedFromServer: The server has requested that the client teleport. Started: The client has started attempting to teleport. InProgress: The teleport is currently in progress", {
+	Server = function()
+		OnRequest(function() end)
+		local Player = Joined()
+		Until(function()
+			return Told("listening")
+		end, "the client")
+		local Heard = {}
+		Player.OnTeleport:Connect(function(State, PlaceId)
+			table.insert(Heard, State.Name .. " " .. PlaceId)
+		end)
+		TeleportService:TeleportAsync(7, { Player })
+		Until(function()
+			return #Heard >= 3
+		end, "three states on the server (" .. table.concat(Heard, ", ") .. ")")
+		Eq(table.concat(Heard, ", "), "RequestedFromServer 7, Started 7, InProgress 7", "the states on the server")
+	end,
+	Client = function()
+		local Heard = {}
+		Players.LocalPlayer.OnTeleport:Connect(function(State, PlaceId)
+			table.insert(Heard, State.Name .. " " .. PlaceId)
+		end)
+		Tell("listening", true)
+		Until(function()
+			return #Heard >= 3
+		end, "three states (" .. table.concat(Heard, ", ") .. ")")
+		Eq(table.concat(Heard, ", "), "RequestedFromServer 7, Started 7, InProgress 7", "the states on the client")
+	end,
+}, { covers = { "Enum.TeleportState.RequestedFromServer", "Enum.TeleportState.Started", "Enum.TeleportState.InProgress" } })
+Served("TeleportState.Failed", "The teleport failed. TeleportResult.Failure: The teleport failed for an unknown reason", {
+	Server = function()
+		OnRequest(function()
+			return "something went wrong"
+		end)
+		local Player = Joined()
+		Until(function()
+			return Told("listening")
+		end, "the client")
+		local Results = {}
+		TeleportService.TeleportInitFailed:Connect(function(Who, Result, Message, PlaceId)
+			table.insert(Results, { Who, Result, Message, PlaceId })
+		end)
+		local Ok = pcall(TeleportService.TeleportAsync, TeleportService, 7, { Player }, Reserved("00000000-0000-4000-8000-000000000001"))
+		Until(function()
+			return #Results >= 1
+		end, "TeleportInitFailed")
+		Eq(Ok, false, "whether the call returns")
+		Eq(#Results, 1, "TeleportInitFailed's times")
+		Eq(Results[1][1], Player, "its player")
+		Eq(Results[1][2], Enum.TeleportResult.Failure, "its result")
+		Eq(Results[1][3], "something went wrong", "its message")
+		Eq(Results[1][4], 7, "its place")
+	end,
+	Client = function()
+		local State
+		Players.LocalPlayer.OnTeleport:Connect(function(Now)
+			State = Now
+		end)
+		Tell("listening", true)
+		Until(function()
+			return State
+		end, "OnTeleport")
+		Eq(State, Enum.TeleportState.Failed, "OnTeleport's state on the client")
+	end,
+}, { covers = { "Enum.TeleportResult.Failure", "TeleportService.TeleportInitFailed" } })
