@@ -1806,6 +1806,20 @@ fn leave(cx: &Cx) -> LuaResult<()> {
 // Mouse buttons
 
 
+/// Text typed into the focused TextBox: LastInputType becomes TextInput and UserInputService.InputChanged fires once, processed, with
+/// an InputObject of UserInputType TextInput, KeyCode None, UserInputState Change. An unmodified Studio 0.751 play test printed
+/// that for VirtualInput:SendTextInput("ab") into a focused TextBox, two sessions alike (recording
+/// parity/states_and_navigation/2026-12-18-181935-a6ff26).
+fn text_input(cx: &Cx) -> LuaResult<()> {
+    let n = &cx.i.n;
+    let object = cx.input_object("TextInput", "TextInput");
+    cx.set(object, n.KeyCode, cx.item("KeyCode", "None"));
+    cx.set_input(object, "Change", vector3(0.0, 0.0, 0.0), Some(vector3(0.0, 0.0, 0.0)));
+    cx.set_last_input_type("TextInput");
+    cx.fire_uis(n.InputChanged, vec![Value::Instance(object), Value::Bool(true)]);
+    Ok(())
+}
+
 /// A gamepad's buttons, D-pad and sticks arrive as that gamepad's, a keyboard's keys as Keyboard. A key VirtualInput::SendKey sent
 /// (`virtual`) on a device with a keyboard and no gamepad connected ([`Input::sent_keys_are_keyboard`]) is a keyboard's, whatever its
 /// KeyCode: Keyboard, Delta 0, IsKeyDown, in an unmodified Studio 0.751.630.7511057 play test on a PC (recording
@@ -3263,7 +3277,11 @@ impl Input {
                 Some("key") => key(&cx, event)?,
                 Some("text") => {
                     if let Some(Json::String(text)) = event.get("text") {
+                        let focused = textbox::focused_box(&cx).is_some();
                         textbox::type_text(&cx, text.as_bytes());
+                        if focused {
+                            text_input(&cx)?;
+                        }
                     }
                 }
                 Some("paste") if matches!(event.get("text"), Some(Json::String(_))) => {

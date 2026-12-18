@@ -670,3 +670,36 @@ Case("GuiService:SendNotification", "returns a unique identifier string for the 
 	Eq(GuiService:DismissNotification(First), false, "DismissNotification(first) again")
 	GuiService:DismissNotification(Second)
 end, { covers = { "GuiService:DismissNotification" } })
+
+-- Text typed into a focused TextBox through VirtualInput:SendTextInput: an unmodified Studio 0.751 play test printed LastInputType
+-- TextInput, then one InputChanged of a TextInput InputObject (KeyCode None, Change), processed, two sessions alike (recording
+-- parity/states_and_navigation/2026-12-18-181935-a6ff26)
+Case("UserInputType.TextInput", "Input of Text into a text-based GuiObject. Normally this is only a TextBox", function(Gui)
+	local Box = New("TextBox", { Size = UDim2.fromOffset(300, 50), Position = UDim2.fromOffset(200, 200), Text = "" }, Gui)
+	Frames(3)
+	local Seen = {}
+	local Connections = {}
+	for _, Name in { "InputBegan", "InputChanged", "InputEnded" } do
+		table.insert(Connections, UIS[Name]:Connect(function(Input, Processed)
+			table.insert(Seen, `{Name} {Input.UserInputType.Name} {Input.KeyCode.Name} {Input.UserInputState.Name} processed={Processed}`)
+		end))
+	end
+	table.insert(Connections, UIS.LastInputTypeChanged:Connect(function(Type)
+		table.insert(Seen, `LastInputType {Type.Name}`)
+	end))
+	Try(function()
+		Box:CaptureFocus()
+		Frames(3)
+		Is(Box:IsFocused(), "the box has the focus")
+		UIS:CreateVirtualInput():SendTextInput("ab")
+		Frames(5)
+		Eq(Box.Text, "ab", "the box's Text")
+		Eq(table.concat(Seen, "; "), "LastInputType TextInput; InputChanged TextInput None Change processed=true", "what UserInputService reported")
+	end, function()
+		for _, Connection in Connections do
+			Connection:Disconnect()
+		end
+		Box:ReleaseFocus()
+	end)
+end)
+
