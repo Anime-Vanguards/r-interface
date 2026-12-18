@@ -673,3 +673,31 @@ Case("GuiButton.Modal", "If true while the GUI element is visible, the mouse wil
 	end
 	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 end)
+
+-- (what the screen shows of the button's middle at rest, under the mouse and pressed: its BackgroundColor3 stays as it was set)
+Case("GuiButton.AutoButtonColor", "If true, the button will automatically change color when the mouse hovers over or clicks on it. If false, the button will not change", function(Gui)
+	local Colour = Color3.fromRGB(200, 40, 40)
+	local Seen = {}
+	for _, Auto in { true, false } do
+		local Button = New("TextButton", { Text = "", AutoButtonColor = Auto, BorderSizePixel = 0, BackgroundColor3 = Colour, Position = UDim2.fromOffset(100, 100), Size = UDim2.fromOffset(100, 50) }, Gui)
+		Move(20, 20)
+		Frames(3)
+		local Rest = Draw(Gui)(Button, 50, 25)
+		Move(150, 125)
+		Frames(3)
+		local Hover = Draw(Gui)(Button, 50, 25)
+		Send({ type = "down", x = 150, y = 125, button = 1 })
+		Frames(3)
+		local Pressed = Draw(Gui)(Button, 50, 25)
+		Send({ type = "up", x = 150, y = 125, button = 1 })
+		Frames(3)
+		Eq(Button.BackgroundColor3, Colour, `BackgroundColor3 with AutoButtonColor {Auto}`)
+		Seen[Auto] = { table.concat(Rest, ","), table.concat(Hover, ","), table.concat(Pressed, ",") }
+		Button:Destroy()
+	end
+	Is(Seen[true][2] ~= Seen[true][1], `with AutoButtonColor true, hovered {Seen[true][2]} against {Seen[true][1]} at rest`)
+	Is(Seen[true][3] ~= Seen[true][1], `with AutoButtonColor true, pressed {Seen[true][3]} against {Seen[true][1]} at rest`)
+	Eq(Seen[false][2], Seen[false][1], "with AutoButtonColor false, hovered against at rest")
+	Eq(Seen[false][3], Seen[false][1], "with AutoButtonColor false, pressed against at rest")
+end)
+
