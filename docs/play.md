@@ -43,11 +43,10 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
   the server plays plays on the client too), and a recording's sound log carries them to `r-object video`'s sound track
   ([below](#recordings)). Nothing is heard while the place plays.
 - **Teleports** of the player to another place of the project go there ([below](#teleports)). Any other fails as it
-  does in a Studio session that reaches no web: `TeleportAsync` of a reserved server (by access code, or a new one) and
-  `ReserveServer` (in a run of no project's places) raise `HTTP unknown error (HttpError: ConnectFail)`, any other
-  teleport `Failed to send teleport authorization request` (a reserved server's also fires `OnTeleport` and
-  `TeleportInitFailed`). A game shows its teleport failure at once instead of waiting out its own timeout on its
-  loading screen. A `--server-harness` answers them instead.
+  does in a Studio play test: `TeleportAsync` raises `Unable to look up the experience of the teleport destination.`,
+  to a reserved server too, and fires neither `OnTeleport` nor `TeleportInitFailed`; `ReserveServer` (in a run of no
+  project's places) raises `HTTP unknown error (HttpError: ConnectFail)`. A game's call fails at once instead of
+  waiting out its own timeout on its loading screen. A `--server-harness` answers them instead.
 - **What could not be loaded** is said on stderr when it fails: `r-interface play: asset left out of the world: ...`
   for the world's, then with a count while frames go on without it, and `r-interface play: image left out of the GUI:
   <instance>: <asset>: <why>` for a GUI's image, on the screen or on a SurfaceGui or BillboardGui, once. An image still downloading is not said. A headless session loads images

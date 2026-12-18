@@ -1552,12 +1552,12 @@ fn a_display_frames_server_step_stands_or_steps_the_loopback_server() {
     let _ = std::fs::remove_file(fixture);
 }
 
-/// A play run's server answers its scripts' teleports as a Studio session that reaches no web does (cli.rs
-/// `answer_teleports_as_studio`, the emulator's `teleport_requests` captures): a plain teleport is refused its
-/// authorization, a new reserved server's and `ReserveServer` cannot reach the web. Unanswered, the emulator let them
-/// through and a game waited out its own timeout on its teleport screen.
+/// A play run's server answers its scripts' teleports as a Studio play test's does (cli.rs
+/// `answer_teleports_as_studio`): a teleport, a new reserved server's too, cannot look up its destination, and
+/// `ReserveServer` cannot reach the web. Unanswered, the emulator let them through and a game waited out its own
+/// timeout on its teleport screen.
 #[test]
-fn a_play_runs_teleports_fail_as_in_a_studio_session_without_the_web() {
+fn a_play_runs_teleports_fail_as_in_a_studio_play_test() {
     let dir = std::env::temp_dir().join(format!("r-interface-play-teleports-{}", std::process::id()));
     let scripts = dir.join("ServerScriptService");
     std::fs::create_dir_all(&scripts).unwrap();
@@ -1595,8 +1595,8 @@ end)
     drop(host);
     let _ = std::fs::remove_dir_all(&dir);
     for expected in [
-        "plain false Failed to send teleport authorization request",
-        "reserved false HTTP unknown error (HttpError: ConnectFail)",
+        "plain false Unable to look up the experience of the teleport destination.",
+        "reserved false Unable to look up the experience of the teleport destination.",
         "reserve false HTTP unknown error (HttpError: ConnectFail)",
     ] {
         assert!(lines.iter().any(|line| line == expected), "no {expected:?} in {lines:?}");

@@ -1619,13 +1619,14 @@ fn loopback_server_with_prefetch(
     Ok(Some(Loopback { server, options: prepared.options.clone() }))
 }
 
-/// What a play run's server answers its scripts' teleports with: Studio 0.747's errors for a session that reaches no web
-/// (the emulator's `tools/parity` captures `teleport_requests` and `loopback/teleport_failed`). A teleport naming a reserved
-/// server (by access code, or a new one) and `ReserveServer` fail to reach it; any other teleport is refused its
-/// authorization. A play run has no other place to go, and with no answer the emulator lets a teleport through and the
-/// player stays, so a game waits out its own timeout on its teleport screen; refused, it shows its failure at once. A
-/// failed teleport that names a reserved server fires `OnTeleport` and `TeleportInitFailed` too, as the emulator's
-/// request does. The place's data store, memory store and messaging requests go through as before. r-interface play's own handler
+/// What a play run's server answers its scripts' teleports with: a Studio play test's answer to a `TeleportAsync`, which
+/// raises "Unable to look up the experience of the teleport destination." and fires neither `OnTeleport` nor
+/// `TeleportInitFailed`, to a reserved server too (Studio 0.751.630, recorded through documented APIs: the recording
+/// `docs_input_play_4` of a play test's server). No such recording has `ReserveServer` and the service's other
+/// requests yet: they keep the older answer, a failure to reach the web. A play run has no other place to go, and with
+/// no answer the emulator lets a teleport through and the player stays, so a game waits out its own timeout on its
+/// teleport screen; refused, its call raises at once. The place's data store, memory store and messaging requests go
+/// through as before. r-interface play's own handler
 /// (play/teleport.rs) takes its place and falls back on it for a teleport it does not follow.
 fn answer_teleports_as_studio(server: &super::Emulator) -> Result<(), String> {
     answer_teleports_on(&server.lua)
@@ -1637,30 +1638,16 @@ fn answer_teleports_on(lua: &Lua) -> Result<(), String> {
     on_request.call::<()>(studio_teleports(lua)?).map_err(|error| error.to_string())
 }
 
-/// The handler [`answer_teleports_as_studio`] installs, made in `lua` (a server's VM): Studio's answer to a teleport request
-/// with no web, nil for any other request
+/// The handler [`answer_teleports_as_studio`] installs, made in `lua` (a server's VM): a Studio play test's answer to a
+/// teleport request, nil for any other request
 pub fn studio_teleports(lua: &Lua) -> Result<LuaFunction, String> {
     const HANDLER: &str = r#"
-local NO_WEB, REFUSED = "HTTP unknown error (HttpError: ConnectFail)", "Failed to send teleport authorization request"
-local function Field(Options, Name)
-	local Ok, Value = pcall(function() return Options[Name] end)
-	return Ok and Value
-end
+local NO_WEB, NO_EXPERIENCE = "HTTP unknown error (HttpError: ConnectFail)", "Unable to look up the experience of the teleport destination."
 return function(Request)
 	if Request.Service ~= "TeleportService" then
 		return nil
 	end
-	if Request.Method ~= "TeleportAsync" then
-		return NO_WEB
-	end
-	local Options = Request.Options
-	if typeof(Options) == "Instance" and Options:IsA("TeleportOptions") then
-		local Code, Id = Field(Options, "ReservedServerAccessCode"), Field(Options, "ReservedServerId")
-		if (type(Code) == "string" and Code ~= "") or (type(Id) == "string" and Id ~= "") or Field(Options, "ShouldReserveServer") == true then
-			return NO_WEB
-		end
-	end
-	return REFUSED
+	return if Request.Method == "TeleportAsync" then NO_EXPERIENCE else NO_WEB
 end
 "#;
     lua.load(HANDLER).set_name("=r-interface play: teleports").eval().map_err(|error| error.to_string())

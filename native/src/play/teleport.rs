@@ -11,9 +11,8 @@
 //! `joinData` holds the source place, the players teleported together and their teleport data (`Player:GetJoinData()` on the
 //! new server, `TeleportService:GetLocalPlayerTeleportData()` on the client). Any other teleport request (a place id no place
 //! of the project has, a teleport without the playing player, `ReserveServer` in a run of no project's places) gets the
-//! answer a play run's server gives with no handler of r-interface play's: Studio's for a session that reaches no web
-//! (engine/cli.rs `studio_teleports`). The request raises, and where the options name a reserved server `OnTeleport`
-//! (Failed) and `TeleportInitFailed` fire.
+//! answer a play run's server gives with no handler of r-interface play's: a Studio play test's (engine/cli.rs
+//! `studio_teleports`). The request raises, and neither `OnTeleport` nor `TeleportInitFailed` fires.
 //!
 //! A place's id is the game's own data, read as the engine reads it for a run of that place: r-interface.json's `placeIds` for the
 //! place's root, else the Studio project's `studioPlaceId`. Only a project's places are candidates (`--project` and its
@@ -331,7 +330,7 @@ mod tests {
     }
 
     /// A made-up project of two places (a lobby and a match, by their roots' place ids in r-interface.json), the lobby's server
-    /// script teleporting the player: a place id no place has fails as with no web (TeleportInitFailed fires), the handler follows the
+    /// script teleporting the player: a place id no place has fails as in a Studio play test (the call raises, TeleportInitFailed stays quiet), the handler follows the
     /// teleport to the match with the options' data, and asks the --requests module first
     #[test]
     fn the_server_teleports_the_player_to_a_place_of_the_project() {
@@ -396,8 +395,8 @@ end)
         let _ = std::fs::remove_dir_all(&directory);
         let printed = |start: &str| lines.iter().find(|line| line.starts_with(start)).cloned().unwrap_or_else(|| panic!("no {start:?} line: {lines:?}"));
         assert_eq!(printed("store "), "store false the stand-in's answer");
-        assert_eq!(printed("nowhere "), "nowhere false HTTP unknown error (HttpError: ConnectFail)");
-        assert_eq!(printed("init failed "), "init failed Enum.TeleportResult.Failure 3003 HTTP unknown error (HttpError: ConnectFail)");
+        assert_eq!(printed("nowhere "), "nowhere false Unable to look up the experience of the teleport destination.");
+        assert!(!lines.iter().any(|line| line.starts_with("init failed ")), "TeleportInitFailed fired: {lines:?}");
         assert_eq!(printed("teleported "), "teleported true true");
         let teleport = followed.unwrap_or_else(|| panic!("no teleport followed: {lines:?}"));
         assert_eq!((teleport.place.as_str(), teleport.place_id, teleport.members.len()), (place, 2002.0, 1));
