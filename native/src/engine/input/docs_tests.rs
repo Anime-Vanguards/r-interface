@@ -668,6 +668,11 @@ fn touch_input_types_as_documented() {
     docs(Some("input_types_touch"), include_str!("docs/input_types_touch.luau"), true);
 }
 
+#[test]
+fn virtual_keys_as_documented() {
+    docs(Some("virtual_keys"), include_str!("docs/virtual_keys.luau"), false);
+}
+
 #[cfg(feature = "desktop")]
 #[test]
 fn window_keys_as_documented() {

@@ -75,6 +75,11 @@ impl Devices {
         Self { pads: RefCell::default(), micro: RefCell::default(), preferred: Cell::new(None), focused: Cell::new(true), rotation: Cell::new([0.0; 3]) }
     }
 
+    /// Whether any gamepad is connected
+    pub(super) fn any_connected(&self) -> bool {
+        !self.pads.borrow().is_empty()
+    }
+
     fn connected(&self, pad: u8) -> bool {
         self.pads.borrow().contains(&pad)
     }

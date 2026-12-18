@@ -81,6 +81,7 @@ export const CATEGORIES = [
 			['docs-input_service', 'UserInputService, ContextActionService, Mouse and GuiService members'],
 			['docs-cursor', 'Cursor images and the selection picture'],
 			['docs-keys', 'Keys and gamepad buttons pressed in the window'],
+			['docs-virtual_keys', 'Keys sent through UserInputService:CreateVirtualInput()'],
 			['docs-input_types', 'Kinds of input, modifier keys and input actions of the mouse'],
 			['docs-input_types_touch', 'Kinds of input on a touch device'],
 			['docs-world_objects', 'Prompts, click and drag detectors, tools'],

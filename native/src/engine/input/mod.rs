@@ -1802,9 +1802,15 @@ fn leave(cx: &Cx) -> LuaResult<()> {
 // Mouse buttons
 
 
-/// A gamepad's buttons, D-pad and sticks arrive as that gamepad's, a keyboard's keys as Keyboard.
-fn key_input_type(code_name: &str, event: &Json) -> &'static str {
-    if devices::GAMEPAD_KEYS.contains(&code_name) || devices::MICRO_KEYS.contains(&code_name) { devices::pad_type(devices::pad_number(event)) } else { "Keyboard" }
+/// A gamepad's buttons, D-pad and sticks arrive as that gamepad's, a keyboard's keys as Keyboard. A key VirtualInput::SendKey sent
+/// (`virtual`) on a device with a keyboard and no gamepad connected ([`Input::sent_keys_are_keyboard`]) is a keyboard's, whatever its
+/// KeyCode: Keyboard, Delta 0, IsKeyDown, in an unmodified Studio 0.751.630.7511057 play test on a PC (recording
+/// parity/virtual_input_keys/2026-12-17-170653-5f63cd). With a gamepad connected it stays that gamepad's, as a 0.747 Studio session had
+/// it (notes/interaction.md, "Device state in captures"); a device without a keyboard is not measured and keeps it a gamepad's too.
+fn key_input_type(code_name: &str, event: &Json, sent_keys_are_keyboard: bool) -> &'static str {
+    if event.get("virtual") == Some(&Json::Bool(true)) && sent_keys_are_keyboard {
+        "Keyboard"
+    } else if devices::GAMEPAD_KEYS.contains(&code_name) || devices::MICRO_KEYS.contains(&code_name) { devices::pad_type(devices::pad_number(event)) } else { "Keyboard" }
 }
 
 /// Hands a replayed key or mouse button going down or up to the engine's InputActions (r-engine's
@@ -2674,7 +2680,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
     let Some(code) = key_code_of(cx.engine, event.get("key")) else { return Ok(()) };
     let n = &cx.i.n;
     let code_name = cx.engine.reflection.enum_item_info(code).name.to_string();
-    let input_type = key_input_type(&code_name, event);
+    let input_type = key_input_type(&code_name, event, cx.i.sent_keys_are_keyboard(cx.engine));
     let is_pad = input_type != "Keyboard";
     let object = if is_pad { cx.pad_object(devices::pad_number(event), &code_name) } else { cx.input_object(&format!("Key:{code_name}"), input_type) };
     cx.set(object, n.KeyCode, Value::EnumItem(code));
@@ -2715,7 +2721,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         // Measured (a connected gamepad's button in a client): Position (0, 0, 1) and Delta (0, 0, 1) going
         // down, (0, 0, 0) and (0, 0, -1) coming up; a keyboard key's Position is the mouse's. A trigger moves first
         // ([`trigger_moved`]), and its Begin's Delta is then 0.
-        if is_trigger(&code_name) {
+        if is_pad && is_trigger(&code_name) {
             trigger_moved(cx, object, 1.0)?;
             cx.set_input(object, "Begin", vector3(0.0, 0.0, 1.0), Some(vector3(0.0, 0.0, 0.0)));
         } else if is_pad {
@@ -2791,7 +2797,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         let index = cx.i.keys_down.borrow().iter().position(|(_, down)| *down == object);
         let Some(index) = index else { return Ok(()) };
         cx.i.keys_down.borrow_mut().remove(index);
-        if is_trigger(&code_name) {
+        if is_pad && is_trigger(&code_name) {
             trigger_moved(cx, object, 0.0)?;
             cx.set_input(object, "End", vector3(0.0, 0.0, 0.0), Some(vector3(0.0, 0.0, 0.0)));
         } else if is_pad {
@@ -3023,7 +3029,7 @@ fn queue_pad(cx: &Cx, event: &Json) -> bool {
         Some("key") => {
             let Some(code) = key_code_of(cx.engine, event.get("key")) else { return false };
             let name = cx.engine.reflection.enum_item_info(code).name.to_string();
-            if key_input_type(&name, event) == "Keyboard" {
+            if key_input_type(&name, event, cx.i.sent_keys_are_keyboard(cx.engine)) == "Keyboard" {
                 return false;
             }
             name
@@ -3143,6 +3149,12 @@ fn settle_presentation(lua: &Lua, engine: &Rc<Engine>) -> LuaResult<()> {
 }
 
 impl Input {
+    /// Whether a gamepad's KeyCode VirtualInput::SendKey sends arrives as a keyboard's ([`key_input_type`]): on a device with a keyboard
+    /// while no gamepad is connected
+    fn sent_keys_are_keyboard(&self, engine: &Engine) -> bool {
+        engine.options.profile.device.keyboard_enabled() && !self.devices.any_connected()
+    }
+
     /// A session frame's event ([`super::session::Session`]) on a playing client: true when it waits for the frame's input
     /// step (`take_movement`), after the frame's simulation and Heartbeat and before the render-step bindings, where a client
     /// takes it. A keyboard's key (a gamepad's button waits in `queue_pad`) and typed or pasted text wait; so does every event
@@ -3161,7 +3173,7 @@ impl Input {
         let hold = match kind {
             Some("control") => false,
             _ if !held.is_empty() => true,
-            Some("key") => key_code_of(engine, event.get("key")).is_some_and(|code| key_input_type(&engine.reflection.enum_item_info(code).name, event) == "Keyboard"),
+            Some("key") => key_code_of(engine, event.get("key")).is_some_and(|code| key_input_type(&engine.reflection.enum_item_info(code).name, event, self.sent_keys_are_keyboard(engine)) == "Keyboard"),
             Some("text" | "paste") => true,
             _ => false,
         };
@@ -4115,7 +4127,8 @@ return function()
 		if IsRepeat and not Repeats[Name] then
 			error("VirtualInput::SendKey: isRepeatedKey is only for text-manipulation keys.", 2)
 		end
-		Deliver({ type = "key", key = Name, down = IsPressed == true })
+		-- (`virtual`: with no gamepad connected a gamepad's KeyCode arrives as a keyboard's, key_input_type)
+		Deliver({ type = "key", key = Name, down = IsPressed == true, virtual = true })
 	end
 	function Virtual.SendTextInput(_, Text)
 		Deliver({ type = "text", text = Text })
