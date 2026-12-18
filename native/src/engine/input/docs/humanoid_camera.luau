@@ -837,7 +837,7 @@ Free("Humanoid.Touched", "This event fires when one of the humanoid's limbs come
 	end
 	Is(Seen, "it fires for a part that falls on the head")
 	Eq(Seen[2], Model.Head, "humanoidPart")
-end, nil, "r-engine fires no Humanoid.Touched for a part that falls on the rig's head (Studio does, with the Head: recording docs_input_play_3)")
+end)
 Free("Humanoid.Touched", "This event will not fire when limbs belonging to the Humanoid come into contact with themselves", function(Humanoid, Root, Model)
 	local Own = 0
 	Humanoid.Touched:Connect(function(Part)

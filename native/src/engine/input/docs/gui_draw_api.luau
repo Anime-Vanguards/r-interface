@@ -36,7 +36,7 @@ Case("Frame.Style", "Custom: It has no padding; elements with the position UDim2
 		At(Child, Style[2], Style[2], nil, nil, tostring(Style[1]))
 		Box:Destroy()
 	end
-end)
+end, { known = "Studio pads less than the docs: 34/3 px for the Chat styles and 8 for RobloxSquare, RobloxRound and DropShadow in a 100 x 40 frame, and a share of a smaller frame (recordings ui-layout/frame-style-padding and frame-style-heights); r-engine follows them, and a 200 x 200 frame's padding is not measured yet" })
 
 -- Images
 

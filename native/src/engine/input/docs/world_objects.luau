@@ -398,8 +398,10 @@ Case("ProximityPrompt.HoldDuration", "This property indicates the duration, in s
 	local Ended = Names(Seen)
 	Restore()
 	Eq(Early, "PromptButtonHoldBegan", "events 0.1 s into a 0.25 s hold")
-	Eq(Late, "PromptButtonHoldBegan,Triggered", "events 0.6 s into it")
-	Eq(Ended, "PromptButtonHoldBegan,Triggered,PromptButtonHoldEnded,TriggerEnded", "events after the hold ends")
+	-- (the hold ends as the prompt triggers, and letting go then fires TriggerEnded alone: a Studio 0.751 play test of a 1 s
+	-- prompt held 1.4 s, recording parity/diag_diag-play/2026-12-18-094400-b1ea8a)
+	Eq(Late, "PromptButtonHoldBegan,PromptButtonHoldEnded,Triggered", "events 0.6 s into it")
+	Eq(Ended, "PromptButtonHoldBegan,PromptButtonHoldEnded,Triggered,TriggerEnded", "events after the hold ends")
 end, { covers = { "ProximityPrompt:InputHoldBegin", "ProximityPrompt:InputHoldEnd", "ProximityPrompt.PromptButtonHoldBegan", "ProximityPrompt.PromptButtonHoldEnded", "ProximityPrompt.Triggered", "ProximityPrompt.TriggerEnded" } })
 Case("ProximityPromptService.PromptButtonHoldBegan", "This event triggers when the player begins holding down the KeyboardKeyCode key/button on a prompt with a non-zero HoldDuration", function()
 	local Prompt, Seen, Restore = PromptScene({ HoldDuration = 1, RequiresLineOfSight = false })
