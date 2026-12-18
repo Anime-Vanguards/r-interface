@@ -835,6 +835,7 @@
 	],
 	"pixels": {
 		"file": "richtext-layout.studio.png",
-		"scale": 1.5
+		"scale": 1.5,
+		"folder": "pictures"
 	}
 }

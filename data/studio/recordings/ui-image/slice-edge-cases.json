@@ -690,6 +690,7 @@
 	],
 	"pixels": {
 		"file": "slice-edge-cases.studio.png",
-		"scale": 1.4999999713442171
+		"scale": 1.4999999713442171,
+		"folder": "pictures"
 	}
 }

@@ -421,6 +421,7 @@
 	],
 	"pixels": {
 		"file": "frame-defaults.studio.png",
-		"scale": 1.5
+		"scale": 1.5,
+		"folder": "pictures"
 	}
 }

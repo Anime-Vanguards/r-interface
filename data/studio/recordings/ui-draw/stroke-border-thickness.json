@@ -276,6 +276,7 @@
 	],
 	"pixels": {
 		"file": "stroke-border-thickness.studio.png",
-		"scale": 1.5
+		"scale": 1.5,
+		"folder": "pictures"
 	}
 }

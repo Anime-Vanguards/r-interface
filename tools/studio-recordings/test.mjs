@@ -1,9 +1,10 @@
 // node --test tools/studio-recordings/test.mjs: the published Studio recordings (README.md here), how a run compares them
 // and how the parity page counts them (tools/parity-page/collect.mjs studioCategory).
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, parseEnvelope, ROOT, sameValue, textRefusal } from './run.mjs';
@@ -190,5 +191,20 @@ test('a picture whose text was drawn the other way is refused, and one that does
 		assert.deepEqual(validate({ schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] }), []);
 	} finally {
 		rmSync(records, { recursive: true, force: true });
+	}
+});
+
+test('the public repository holds exactly the Studio pictures data/studio/pictures.json approves, each listed for the export', () => {
+	const root = new URL('../../', import.meta.url);
+	const approved = JSON.parse(readFileSync(new URL('data/studio/pictures.json', root), 'utf8')).approved;
+	const binaries = new Set(JSON.parse(readFileSync(new URL('.oss/export.json', root), 'utf8')).binaries);
+	const pictures = fileURLToPath(new URL('data/studio/pictures/', root));
+	const held = existsSync(pictures) ? readdirSync(pictures).flatMap((area) => readdirSync(join(pictures, area)).map((f) => `${area}/${f.replace(/\.studio\.png$/, '')}`)) : [];
+	assert.deepEqual([...held].sort(), [...approved].sort(), 'data/studio/pictures/ holds the approved pictures and nothing else');
+	for (const name of approved) {
+		assert.ok(binaries.has(`data/studio/pictures/${name}.studio.png`), `${name}: listed under binaries in .oss/export.json`);
+		const [area, scene] = name.split('/');
+		const published = loadPublished().find((p) => p.area === area && p.scene === scene);
+		assert.equal(published?.data.pixels?.folder, 'pictures', `${name}: its scene's file finds it in data/studio/pictures/`);
 	}
 });

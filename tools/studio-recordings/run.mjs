@@ -20,6 +20,8 @@ import { CONTROL, CONTROL_FIXTURE, textDrawing } from './text-drawing.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const PUBLISHED = join(ROOT, 'data', 'studio', 'recordings');
+// Studio's pictures the public repository holds (data/studio/pictures.json); a scene's file names them with pixels.folder
+export const PICTURES = join(ROOT, 'data', 'studio', 'pictures');
 export const PIXEL_SLACK = 2;
 const USAGE = 'usage: run.mjs --engine <r-interface> --out <studio-recordings.json> [--only <area/scene>,...] [--pixels] [--keep <dir>]';
 
@@ -216,7 +218,7 @@ export function runScene(engine, entry, { work, fonts, pixels, text = () => null
 		record.values = { note: `r-interface failed: ${String(error.message).split('\n')[0]}` };
 	}
 	if (data.pixels) {
-		const capture = join(PUBLISHED, entry.area, data.pixels.file);
+		const capture = join(data.pixels.folder === 'pictures' ? PICTURES : PUBLISHED, entry.area, data.pixels.file);
 		if (!pixels) record.pixels = { note: 'not checked: run without --pixels' };
 		else if (!existsSync(capture)) record.pixels = { note: "not checked: Studio's capture is kept out of this copy of the repository" };
 		else {

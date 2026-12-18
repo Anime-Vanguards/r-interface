@@ -852,6 +852,7 @@
 	],
 	"pixels": {
 		"file": "stroke-transparency-color.studio.png",
-		"scale": 1.5
+		"scale": 1.5,
+		"folder": "pictures"
 	}
 }

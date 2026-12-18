@@ -346,6 +346,7 @@
 	],
 	"pixels": {
 		"file": "basic-draw.studio.png",
-		"scale": 1.5
+		"scale": 1.5,
+		"folder": "pictures"
 	}
 }

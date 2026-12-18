@@ -294,6 +294,7 @@
 	],
 	"pixels": {
 		"file": "stroke-border-corner.studio.png",
-		"scale": 1.5
+		"scale": 1.5,
+		"folder": "pictures"
 	}
 }

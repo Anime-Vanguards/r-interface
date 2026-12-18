@@ -1482,6 +1482,7 @@
 	],
 	"pixels": {
 		"file": "image-color-transparency.studio.png",
-		"scale": 1.4999999713442171
+		"scale": 1.4999999713442171,
+		"folder": "pictures"
 	}
 }

@@ -538,6 +538,7 @@
 	],
 	"pixels": {
 		"file": "tags-mark.studio.png",
-		"scale": 1.5
+		"scale": 1.5,
+		"folder": "pictures"
 	}
 }
