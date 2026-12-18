@@ -211,6 +211,26 @@ test('the CLI writes the data and the results apart', () => {
 	}
 });
 
+test('Play: a capture from an allowed source must name the build that recorded it, or the collect stops', () => {
+	const played = { 'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] }, 'Boot/walks': { lines: [] }, 'Input/studio': { note: 'needs Studio' } };
+	const k = kit({ played });
+	try {
+		const joins = join(k.root, captureFile(k.scenarios.scenarios[0]));
+		const lines = ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'];
+		const source = 'studio-public-api parity/play_boot_joins/x';
+		for (const studio of [undefined, '', 'Roblox Studio', 'a client']) {
+			writeFileSync(joins, JSON.stringify({ ...(studio === undefined ? {} : { studio }), source, lines }));
+			assert.throws(() => playCategory(k.records, sites(), { ...k, causes: {} }), /does not name the Roblox client/, JSON.stringify(studio));
+		}
+		writeFileSync(joins, JSON.stringify({ studio: 'Roblox 0.751.630.7511057 client', source, lines }));
+		const { category } = playCategory(k.records, sites(), { ...k, causes: {} });
+		// (the kit's other captures name 0.747)
+		assert.equal(category.roblox, 'Roblox 0.747 and 0.751 client');
+	} finally {
+		rmSync(k.root, { recursive: true, force: true });
+	}
+});
+
 test('Play: a capture that names no allowed source is not measured, however well r-interface agrees with it', () => {
 	const played = {
 		'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] },
