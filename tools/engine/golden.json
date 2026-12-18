@@ -597,11 +597,11 @@
 			"status": "ok"
 		},
 		"fast/edit/probe-scheduler": {
-			"digest": "24acb75cfccc8449ab7828222f98322f230ee8c4ec086f3bf3526f55d86f4731",
+			"digest": "4a21ef1b11d8fc5c2f0baa7b22f73d43a9581f96251840d3a6a98db45a2c5cf4",
 			"status": "ok"
 		},
 		"fast/edit/probe-services": {
-			"digest": "329fe64912aea0b2592834856d93efbbe14aff3860cf30de75d34fa036e6ee6d",
+			"digest": "4271016be886749f2cfcc3f39303632293591e44309bf20ceee0faef173dde7b",
 			"status": "ok"
 		},
 		"fast/edit/rects": {
@@ -1949,11 +1949,11 @@
 			"status": "ok"
 		},
 		"fixtures/edit/probe-scheduler": {
-			"digest": "d8380f569f4635241bf35187ec46744f5b05b7afd36cd77f01922c717669729a",
+			"digest": "bad0d8b56634755b19b96bf4da8492c5c4be4b5af9b651bb1b7c0b0ea047490e",
 			"status": "ok"
 		},
 		"fixtures/edit/probe-services": {
-			"digest": "6cae5864a7ea7724d5c59684bac3e1d07e086719e3beff0e2c8b6fd1d9ec1db7",
+			"digest": "403f6f34dc1641d78dec6a6692e4c54ad2178589c02fa36362955dd6a15b7ea3",
 			"status": "ok"
 		},
 		"fixtures/edit/rects": {
@@ -3289,11 +3289,11 @@
 			"status": "ok"
 		},
 		"fixtures/play/probe-scheduler": {
-			"digest": "79951e2d3bf37fa3aa8f2f848f7399907931776af5ce8450ab7d8b8b26e59c03",
+			"digest": "e1923386fadae70d4e2bb3a2fc827fac178f157732d984a698b69ab37a4d32f8",
 			"status": "ok"
 		},
 		"fixtures/play/probe-services": {
-			"digest": "e7db4d76a3d0bc1849d9a148d5c21f63fad5fc4cf56b440a4492e958a046c2f8",
+			"digest": "297ff048725661aea9dbd6da6b1768905d0455319faff8aa8aaa34b100e363b0",
 			"status": "ok"
 		},
 		"fixtures/play/rects": {
@@ -4273,7 +4273,7 @@
 			"status": "live"
 		}
 	},
-	"recorded": "2026-12-18T03:24:15.273Z",
+	"recorded": "2026-12-18T08:20:15.425Z",
 	"fonts": {
 		"frozen": "2026-10-09T23:43:34.099Z",
 		"studio": "version-2366ba214ec740ca",
