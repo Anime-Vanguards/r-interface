@@ -449,8 +449,6 @@ Case("BillboardGui.MaxDistance", "Controls how far away the BillboardGui can be 
 	end)
 end)
 
-local NoDistance = "r-interface leaves CurrentDistance at 0 until it is measured in Studio (ui-world/surface-billboard-values asks)"
-
 Case("BillboardGui.CurrentDistance", "The current distance in studs that the BillboardGui is from the player's camera (ReadOnly)", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
 		local Block = Part(Made, { Size = Vector3.new(2, 2, 2), Position = Vector3.new(0, 5, 0) })
@@ -462,7 +460,7 @@ Case("BillboardGui.CurrentDistance", "The current distance in studs that the Bil
 		Near(Board.CurrentDistance, 35, "35 studs away", 0.01)
 		ReadOnly(Board, "CurrentDistance", 3)
 	end)
-end, { known = NoDistance })
+end)
 
 Case("BillboardGui.CurrentDistance", "A changed event does not fire for this property unless DistanceStep is more than 0", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
@@ -477,7 +475,7 @@ Case("BillboardGui.CurrentDistance", "A changed event does not fire for this pro
 		Eq(#StillSeen, 0, "DistanceStep 0")
 		Is(#SteppedSeen > 0, "DistanceStep 1 fires a changed event")
 	end)
-end, { covers = { "BillboardGui.DistanceStep" }, known = NoDistance })
+end, { covers = { "BillboardGui.DistanceStep" } })
 
 Case("BillboardGui.DistanceStep", "Determines the size CurrentDistance increments and decrements in studs as the player's camera moves closer and further from the BillboardGui", function()
 	World(Vector3.new(0, 5, 20.4), Vector3.new(0, 5, 0), function(Made)
@@ -488,7 +486,7 @@ Case("BillboardGui.DistanceStep", "Determines the size CurrentDistance increment
 		Near(Got / 4, math.round(Got / 4), "CurrentDistance " .. tostring(Got) .. " in steps of 4", 1e-4)
 		Is(math.abs(Got - 20.4) <= 4, "CurrentDistance " .. tostring(Got) .. " within a step of 20.4")
 	end)
-end, { covers = { "BillboardGui.CurrentDistance" }, known = NoDistance })
+end, { covers = { "BillboardGui.CurrentDistance" } })
 
 Case("BillboardGui.SizeOffset", "A 2D offset in size-relative units that acts like an anchor point. 0.5, 0.5: UI will anchor at the bottom left. 0.5, -0.5: top left. -0.5, 0.5: top right. -0.5, -0.5: bottom right", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
@@ -595,7 +593,7 @@ Case("BillboardGui.Adornee", "Sets the target BasePart or Attachment that the Bi
 		Frames()
 		Near(Held.CurrentDistance, 30, "on its adornee, not its parent")
 	end)
-end, { known = "a billboard in a part shows a script where it is by its CurrentDistance alone, which r-interface leaves at 0" })
+end)
 
 Case("BillboardGui.Active", "If the BillboardGui contains a GuiButton, that button will become clickable only if Active is set to true on both the BillboardGui and the button", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
