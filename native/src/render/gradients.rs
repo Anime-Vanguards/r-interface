@@ -755,7 +755,11 @@ pub fn gradient_mesh(
         })
         .collect();
     let gaps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    let even = gaps.iter().all(|gap| (gap - gaps[0]).abs() < 1e-6 * (window[1] - window[0]));
+    // A list with a hard stop is drawn from the table even when its keypoints are evenly spaced, so the stop ramps over
+    // one entry: 1.17 px on a 600 px bar, red then 246 0 70, 69 0 245, blue (ui-draw/gradient-keypoints and
+    // gradient-transparency 2026-12-18, the SameTime and HardStep bars)
+    let stop = form.knots.windows(2).any(|pair| pair[0][0] == pair[1][0]);
+    let even = !stop && gaps.iter().all(|gap| (gap - gaps[0]).abs() < 1e-6 * (window[1] - window[0]));
     // An evenly spaced list is drawn from its keypoints, in 256 steps between two of them (the colour 5 px
     // into a 21 px step of a strip that shows 1 / 16 of black to white is the step's, not the place's). Any
     // other list is drawn from the table: a dark keypoint between two bright ones is as bright as the two
@@ -796,6 +800,13 @@ mod tests {
         assert_eq!(pixel(49), &[255., 0., 0., 255.], "the last pixel before the stop is red");
         assert_eq!(pixel(50), &[0., 0., 255., 255.], "the first pixel past it is blue");
         assert_eq!(pixel(75), &[0., 0., 255., 255.], "blue on to the end, not red blending into blue");
+        // On a 600 px bar the stop ramps over one of the table's 511 gaps, 1.17 px: Studio draws 246 0 70 then 69 0 245
+        let wide = gradient_vertex_field(&g, [0., 0., 600., 1.], [0., 0., 600., 1.], [255.; 3], 255.);
+        let at = |x: usize| [wide[x * 4], wide[x * 4 + 2]];
+        assert_eq!(at(298), [255., 0.], "red before the ramp");
+        assert!((at(299)[0] - 246.).abs() <= 1. && (at(299)[1] - 70.).abs() <= 1., "mostly red at the stop: {:?}", at(299));
+        assert!((at(300)[0] - 69.).abs() <= 1. && (at(300)[1] - 245.).abs() <= 1., "mostly blue past it: {:?}", at(300));
+        assert_eq!(at(301), [0., 255.], "blue after the ramp");
     }
     #[test]
     fn constant_field() {
