@@ -438,6 +438,30 @@ for Item, Quote in {
 		Eq(Later, Enum.HumanoidStateType.Running, "its state two seconds after")
 	end)
 end
+-- (Swimming: the same client with the character standing on a floor, a 40-stud block of Terrain water filled around its root, two
+-- sessions alike, recording automation/client/humanoid_states_water/20261218T163533: StateChanged Running>Swimming, Swimming at 0.25 s
+-- and still at 3 s)
+State("Swimming", "The Humanoid is currently swimming in Terrain water", function(Humanoid, Root)
+	local States = {}
+	local Connection = Humanoid.StateChanged:Connect(function(Old, New)
+		table.insert(States, `{Old.Name}>{New.Name}`)
+	end)
+	Eq(Humanoid:GetState(), Enum.HumanoidStateType.Running, "its state before the water")
+	local At = Root.Position
+	workspace.Terrain:FillBlock(CFrame.new(At), Vector3.new(40, 40, 40), Enum.Material.Water)
+	local Ok, Message = pcall(function()
+		Frames(15)
+		Eq(Humanoid:GetState(), Enum.HumanoidStateType.Swimming, "its state 0.25 s after the water")
+		Frames(165)
+		Eq(Humanoid:GetState(), Enum.HumanoidStateType.Swimming, "its state 3 s after")
+		Eq(table.concat(States, ", "), "Running>Swimming", "the states StateChanged reports")
+	end)
+	Connection:Disconnect()
+	workspace.Terrain:FillBlock(CFrame.new(At), Vector3.new(40, 40, 40), Enum.Material.Air)
+	if not Ok then
+		error(Message, 0)
+	end
+end, "r-engine keeps the water (ReadVoxels reads Water) but its humanoid does not swim in it: it stays Running")
 State("Seated", "The Humanoid is currently sitting in a Seat or VehicleSeat. Check the Humanoid.Sit property", function(Humanoid)
 	local Got = Log(Humanoid.Seated, {})
 	Humanoid.Sit = true
