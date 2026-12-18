@@ -653,7 +653,8 @@ Probe("Boot", "StarterPlayerScripts and StarterCharacterScripts are copied", STA
 				table.insert(Missing, Item.Name)
 			end
 		end
-		return string.format("%d of %d", #From:GetChildren() - #Missing, #From:GetChildren())
+		-- (whether each one is there, not how many: Studio's own play test adds scripts of its own to the place's)
+		return if #Missing == 0 then "all there" else "missing " .. table.concat(Missing, " ")
 	end
 	local Starter = game:GetService("StarterPlayer")
 	return string.format("player scripts %s, character scripts %s", Copied(Starter.StarterPlayerScripts, Player.PlayerScripts), Copied(Starter.StarterCharacterScripts, Player.Character))
@@ -837,8 +838,10 @@ Probe("Character", "ChangeState(StrafingNoPhysics) and the state a few frames la
 	return string.format("right after %s, 0.2 s later %s", Now, Humanoid():GetState().Name)
 end)
 Probe("Character", "Humanoid.Touched fires walking into a part, and never for the character's own parts", HUMANOID, "server: an anchored part named ProbeWall 3 studs ahead; the probe walks into it with Humanoid:Move", function()
-	local Own, Wall = 0, 0
-	local C = Humanoid().Touched:Connect(function(Other)
+	-- (whether it fires and with what, not how often: the count of contacts is the physics solver's)
+	local Own, Wall, Limbs = 0, 0, true
+	local C = Humanoid().Touched:Connect(function(Other, Limb)
+		Limbs = Limbs and typeof(Limb) == "Instance" and Limb:IsA("BasePart") and Limb:IsDescendantOf(Player.Character)
 		if Other:IsDescendantOf(Player.Character) then
 			Own += 1
 		elseif Other.Name == "ProbeWall" then
@@ -847,7 +850,7 @@ Probe("Character", "Humanoid.Touched fires walking into a part, and never for th
 	end)
 	Walk(1.5)
 	C:Disconnect()
-	return string.format("touched the wall %d times, own parts %d", Wall, Own)
+	return string.format("touched the wall %s, each with a part of the character %s, own parts %d", tostring(Wall > 0), tostring(Limbs), Own)
 end)
 Probe("Character", "Player:Move walks the character", PLAYER, "none", function()
 	local Start = Root().Position
@@ -1099,6 +1102,28 @@ Probe("Input", "GuiButton.Modal frees a mouse locked to the centre", GUI_BUTTON,
 	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 	G:Destroy()
 	return string.format("MouseBehavior %s, %s", Behavior, table.concat(Out, ", "))
+end)
+
+Probe("World input", "ProximityPrompt.ClickablePrompt set while the prompt is hidden: a click on the prompt triggers it", PROMPT, "server: a prompt on a part 4 studs ahead; mouse: click the prompt", function()
+	local Prompt = workspace:FindFirstChildWhichIsA("ProximityPrompt", true)
+	local N = 0
+	Prompt.Triggered:Connect(function()
+		N += 1
+	end)
+	local Out = {}
+	for _, Clickable in { true, false } do
+		-- (set while the prompt is hidden, so that it is shown anew with the setting)
+		Prompt.Enabled = false
+		Waits(0.3)
+		Prompt.ClickablePrompt = Clickable
+		Prompt.Enabled = true
+		Waits(0.5)
+		N = 0
+		Click(OnScreen(Prompt.Parent.Position))
+		Waits(0.3)
+		table.insert(Out, string.format("ClickablePrompt %s: %d", tostring(Clickable), N))
+	end
+	return "triggered by a click, " .. table.concat(Out, ", ")
 end)
 
 return Probes

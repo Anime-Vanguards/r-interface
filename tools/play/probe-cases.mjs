@@ -7,7 +7,8 @@ import { HERE, PLACES, ROOT } from './scenarios.mjs';
 
 export const PROBES_FILE = 'tools/play/studio-probes.luau';
 export const PROBES_CAPTURE = 'data/studio/play/probes.json';
-const FIELDS = { place: 'string', setup: 'string', tol: 'number', sound: 'boolean', left: 'string' };
+// (note: why the case reads what it reads, for whoever changes it)
+const FIELDS = { place: 'string', setup: 'string', tol: 'number', sound: 'boolean', left: 'string', note: 'string' };
 
 // One probe per `Probe("<group>", "<name>", ...)` line: [{ n, group, name, line }]
 export function studioProbes(text) {

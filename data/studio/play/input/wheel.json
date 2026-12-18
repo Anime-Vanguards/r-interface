@@ -1,10 +1,30 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
-	"takes": 2,
+	"source": "studio-public-api parity/play_input_wheel/2026-12-17-230054-2e7e26",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-17",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
+	"takes": 4,
+	"recordings": [
+		"parity/play_input_wheel/2026-12-17-230054-2e7e26",
+		"parity/play_input_wheel/2026-12-18-060247-429267",
+		"parity/play_input_wheel/2026-12-18-081740-bb976b",
+		"parity/play_input_wheel/2026-12-18-092514-f6a74f"
+	],
+	"odd": [
+		{
+			"recording": "parity/play_input_wheel/2026-12-17-202154-4f0bff",
+			"lines": [
+				"a wheel notch forward: UIS LastInputType MouseWheel; UIS InputChanged MouseWheel None Change at 960.00 482.00 1.00 delta 0.00 0.00 sunk false; UIS PointerAction wheel 1.00 pan 0.00 0.00 pinch 0.00 sunk false; UIS LastInputType MouseMovement; UIS InputChanged MouseMovement None Change at 960.00 482.00 0.00 delta 0.00 0.00 sunk false",
+				"and one back: UIS LastInputType MouseWheel; UIS InputChanged MouseWheel None Change at 960.00 482.00 -1.00 delta 0.00 0.00 sunk false; UIS PointerAction wheel -1.00 pan 0.00 0.00 pinch 0.00 sunk false"
+			]
+		}
+	],
 	"lines": [
-		"a wheel notch forward: UIS InputChanged MouseMovement None Change at 640.00 302.00 0.00 delta 0.00 0.00 sunk false; UIS LastInputType MouseWheel; UIS InputChanged MouseWheel None Change at 640.00 302.00 1.00 delta 0.00 0.00 sunk false; UIS PointerAction wheel 1.00 pan 0.00 0.00 pinch 0.00 sunk false",
-		"and one back: UIS InputChanged MouseWheel None Change at 640.00 302.00 -1.00 delta 0.00 0.00 sunk false; UIS PointerAction wheel -1.00 pan 0.00 0.00 pinch 0.00 sunk false"
+		"a wheel notch forward: UIS InputChanged MouseMovement None Change at 960.00 482.00 0.00 delta 0.00 0.00 sunk false; UIS LastInputType MouseWheel; UIS InputChanged MouseWheel None Change at 960.00 482.00 1.00 delta 0.00 0.00 sunk false; UIS PointerAction wheel 1.00 pan 0.00 0.00 pinch 0.00 sunk false",
+		"and one back: UIS InputChanged MouseWheel None Change at 960.00 482.00 -1.00 delta 0.00 0.00 sunk false; UIS PointerAction wheel -1.00 pan 0.00 0.00 pinch 0.00 sunk false"
 	]
 }

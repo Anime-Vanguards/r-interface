@@ -177,6 +177,9 @@
 	"World input/ProximityPrompt.ClickablePrompt: a click on the prompt triggers it": {
 		"setup": "near the prompt"
 	},
+	"World input/ProximityPrompt.ClickablePrompt set while the prompt is hidden: a click on the prompt triggers it": {
+		"setup": "near the prompt"
+	},
 	"Character/Humanoid.Running reports the walking speed": {
 		"tol": 0.3
 	},
@@ -188,7 +191,8 @@
 		"tol": 0.02
 	},
 	"Character/Humanoid.Touched fires walking into a part, and never for the character's own parts": {
-		"setup": "wall near"
+		"setup": "wall near",
+		"note": "How many times it fires is not compared: Studio's count (21 on two takes) is how often the physics finds the limbs in contact, which belongs to the physics solver's parity, not to the event's"
 	},
 	"Character/Player:Move walks the character": {
 		"place": "roblox-scripts",

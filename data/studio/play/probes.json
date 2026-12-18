@@ -290,14 +290,6 @@
 				"parity/play_probe_057/2026-12-18-060522-5f9fde"
 			]
 		},
-		"Boot/StarterPlayerScripts and StarterCharacterScripts are copied": {
-			"line": "player scripts 7 of 7, character scripts 1 of 1",
-			"studio": "Roblox Studio 0.751.630.7511057",
-			"recordings": [
-				"parity/play_probe_058/2026-12-17-224216-0e16de",
-				"parity/play_probe_058/2026-12-18-061117-767fbd"
-			]
-		},
 		"World input/an equipped Tool's Handle sits by its Grip in the character's hand": {
 			"line": "RightHand: handle at 0.00 -0.15 -0.00, look 0.00 -1.00 -0.00",
 			"studio": "Roblox Studio 0.751.630.7511057 and Roblox Studio 0.751.0.7511587",
@@ -323,11 +315,11 @@
 			]
 		},
 		"Character/Humanoid.Touched fires walking into a part, and never for the character's own parts": {
-			"line": "touched the wall 21 times, own parts 0",
-			"studio": "Roblox Studio 0.751.630.7511057 and Roblox Studio 0.751.0.7511587",
+			"line": "touched the wall true, each with a part of the character true, own parts 0",
+			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
-				"parity/play_probe_080/2026-12-18-060649-deae24",
-				"parity/play_probe_080/2026-12-18-081830-541902"
+				"parity/play_probe_080/2026-12-18-100701-224dd9",
+				"parity/play_probe_080/2026-12-18-102215-25c978"
 			]
 		},
 		"Character/a respawn's CharacterRemoving, CharacterAdded and Character order": {
@@ -336,6 +328,22 @@
 			"recordings": [
 				"parity/play_probe_082/2026-12-18-074933-a9cd08",
 				"parity/play_probe_082/2026-12-18-085945-10109e"
+			]
+		},
+		"Input/GuiObject.InputChanged for the mouse wheel over a frame": {
+			"line": "InputChanged MouseWheel 1, MouseWheel -1",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_102/2026-12-18-081845-5b1e58",
+				"parity/play_probe_102/2026-12-18-092530-0f8e33"
+			]
+		},
+		"World input/ProximityPrompt.ClickablePrompt set while the prompt is hidden: a click on the prompt triggers it": {
+			"line": "triggered by a click, ClickablePrompt true: 1, ClickablePrompt false: 0",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_104/2026-12-18-101508-1008d5",
+				"parity/play_probe_104/2026-12-18-102451-183f70"
 			]
 		}
 	}
