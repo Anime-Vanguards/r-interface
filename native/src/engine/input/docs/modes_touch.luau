@@ -226,10 +226,33 @@ local MOVES = {
 		Eq(table.concat(Jumping, ", "), "JumpButton", "the buttons on the screen that make the player jump")
 	end,
 }
+-- The classic thumbstick stays where it is drawn: a drag that starts on it walks the player along the camera's look, and one that starts
+-- elsewhere on the lower part of the screen does not, as it would on the dynamic thumbstick
+MOVES.Thumbstick = function(Scene)
+	Frames(20)
+	local Stick
+	for _, Object in Player:FindFirstChildOfClass("PlayerGui"):GetDescendants() do
+		if Object.Name == "ThumbstickFrame" and Object:IsA("GuiObject") and Object.Visible then
+			Stick = Object
+		end
+	end
+	Is(Stick ~= nil, "a thumbstick on the screen")
+	local Forward = Flat(Scene.Camera.CFrame.LookVector).Unit
+	local X, Y = Centre(Stick)
+	local Before = Scene.Root.Position
+	Drag(X, Y, 0, -60, 45)
+	local Way = Flat(Scene.Root.Position - Before)
+	Is(Way.Magnitude > 5, "a drag up from the thumbstick walks the player")
+	Near(Way.Unit:Dot(Forward), 1, "how far along the camera's look", 0.02)
+	Before = Scene.Root.Position
+	Drag(X + 240, Y - 30, 0, -60, 45)
+	Near(Flat(Scene.Root.Position - Before).Magnitude, 0, "how far a drag away from the thumbstick walked the player", 0.3)
+end
 local DevMove = Any.DevTouchMovementMode
 for Name, Quote in {
 	ClickToMove = "Change the movement controller to click to move",
 	DynamicThumbstick = "Change the movement controller to the dynamic thumbstick",
+	Thumbstick = "Change the movement controller to the classic thumbstick",
 } do
 	Case(`TouchMovementMode.{Name}`, Quote, function()
 		Play({ DevTouchMovementMode = DevMove.UserChoice, ["Settings.TouchMovementMode"] = Any.TouchMovementMode[Name] }, MOVES[Name])
