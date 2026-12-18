@@ -3,9 +3,9 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "ccea2e26a6d06a6bddb11bd52e9a05b54d035ed7",
+			"commit": "a01ae8fc9dec4e4748c9a44f2e1d707f2f3ecad9",
 			"pins": {
-				"r-engine": "6ea7f63f1865a00ddb7f7e7f12b3d884e6c72d41"
+				"r-engine": "55135806c55a1a93235f69e5197dc7f8fd1df497"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
@@ -25,9 +25,9 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "ccea2e26a6d06a6bddb11bd52e9a05b54d035ed7",
+			"commit": "a01ae8fc9dec4e4748c9a44f2e1d707f2f3ecad9",
 			"pins": {
-				"r-engine": "6ea7f63f1865a00ddb7f7e7f12b3d884e6c72d41"
+				"r-engine": "55135806c55a1a93235f69e5197dc7f8fd1df497"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
@@ -35,7 +35,7 @@
 				"native/src/engine/input/docs/modes.luau": "7d9dd1f220238fd78f4cdfcb05e3dfb5be9815ef694eed354494d559fff9f6a9",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "31810d75ca01b2e364bf54d7cd7a2c55a8cd239f3aed53c86dba3c48c9925209",
-				"native/src/engine/input": "dac1ced16546b7f04262a05446ff33256fb96f680614fa14bb7ade28742fd2dc",
+				"native/src/engine/input": "0349f404f005a292201742014e4008d6ab54437821fe73a33e64cd9d1c656988",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
 			},
@@ -134,9 +134,9 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "ccea2e26a6d06a6bddb11bd52e9a05b54d035ed7",
+			"commit": "a01ae8fc9dec4e4748c9a44f2e1d707f2f3ecad9",
 			"pins": {
-				"r-engine": "6ea7f63f1865a00ddb7f7e7f12b3d884e6c72d41"
+				"r-engine": "55135806c55a1a93235f69e5197dc7f8fd1df497"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
@@ -144,7 +144,7 @@
 				"native/src/engine/input/docs/modes_touch.luau": "ed51c89bdac9cb00a7b46e969112f84e75df459257ea72f5d1910993e38024ce",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "31810d75ca01b2e364bf54d7cd7a2c55a8cd239f3aed53c86dba3c48c9925209",
-				"native/src/engine/input": "dac1ced16546b7f04262a05446ff33256fb96f680614fa14bb7ade28742fd2dc",
+				"native/src/engine/input": "0349f404f005a292201742014e4008d6ab54437821fe73a33e64cd9d1c656988",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
 			},
