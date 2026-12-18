@@ -453,6 +453,42 @@ fn docs_case_from_a_file() {
     docs(None, &std::fs::read_to_string(&file).unwrap(), std::env::var("R_INTERFACE_DOCS_TOUCH").is_ok());
 }
 
+/// Every docs file with a parity-page marker in the comments at its top (`-- parity-page: category=<id> group="<name>"`,
+/// tools/parity-page/README.md "Adding a docs file"), run as the tests below run theirs: on a touch device with `device=touch`,
+/// each case in an engine of its own with `cases=apart`. A new docs file needs no test of its own here, so files added at the
+/// same time never edit one line. collect.mjs checks the marker's fields; a file both marked and run by its own test below
+/// would run twice, and stops this test.
+#[test]
+fn docs_files_with_a_marker_as_documented() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/engine/input/docs");
+    let own_tests = include_str!("docs_tests.rs");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.extension().is_some_and(|x| x == "luau")).collect();
+    files.sort();
+    let mut failed = Vec::new();
+    for path in files {
+        let source = std::fs::read_to_string(&path).unwrap();
+        let marker = source
+            .lines()
+            .take_while(|line| line.trim().is_empty() || line.trim_start().starts_with("--"))
+            .find_map(|line| line.trim_start().strip_prefix("--").map(str::trim_start).and_then(|rest| rest.strip_prefix("parity-page")))
+            .map(|rest| rest.trim_start().trim_start_matches(':').to_string());
+        let Some(marker) = marker else { continue };
+        let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let own = ["include_str!(\"docs/", name.as_str(), ".luau\")"].concat();
+        assert!(!own_tests.contains(&own), "docs/{name}.luau has a parity-page marker and a test of its own in docs_tests.rs: keep one");
+        let words: Vec<&str> = marker.split_whitespace().collect();
+        let touch = words.contains(&"device=touch");
+        let apart = words.contains(&"cases=apart");
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if apart { docs_each(Some(name.as_str()), &source, touch) } else { docs(Some(name.as_str()), &source, touch) }
+        }));
+        if ran.is_err() {
+            failed.push(name);
+        }
+    }
+    assert!(failed.is_empty(), "docs files that failed (their messages are above): {failed:?}");
+}
+
 #[test]
 fn layout_as_documented() {
     docs(Some("layout"), include_str!("docs/layout.luau"), false);

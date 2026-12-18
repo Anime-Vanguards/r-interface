@@ -52,7 +52,9 @@ export const NOT_MEASURED =
 const DOCS = "Roblox's documentation (creator-docs)";
 
 // Each category's groups: [record id, name, the client capture it compares with] for a capture's group, [record id, name]
-// for a group of documented cases (docs-<file>)
+// for a group of documented cases (docs-<file>). A new docs file names its own group, by a marker at its top (README.md
+// "Adding a docs file"): don't add its row here. The groups below are the ones from before the markers, kept until the
+// branches that still add rows here have landed; `withMarkedGroups` adds the markers' after them.
 export const CATEGORIES = [
 	{
 		id: 'navigation',
@@ -149,13 +151,74 @@ export const CATEGORIES = [
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
+// Where the documented cases' files are: docs/<file>.luau, its group's record docs-<file>
+export const DOCS_DIR = 'native/src/engine/input/docs';
+// The fields a docs file's marker takes: category= and group= name its group on the page, device=touch runs it on a touch
+// device and cases=apart each case in an engine of its own (docs_tests.rs reads these two)
+const MARKER_FIELDS = { category: null, group: null, device: ['touch'], cases: ['apart'] };
+
+// A docs file's parity-page marker, `-- parity-page: category=<id> group="<name>" [device=touch] [cases=apart]`, as its fields,
+// or null. It must be in the comments at the top of the file, before any code; `file` names it in errors.
+export function docsMarker(source, file) {
+	let found = null, code = false;
+	source.split(/\r?\n/).forEach((line, i) => {
+		const m = /^\s*--\s*parity-page\s*:(.*)$/.exec(line);
+		if (!m) {
+			if (!/^\s*(--.*)?$/.test(line)) code = true;
+			return;
+		}
+		const at = `${file}:${i + 1}`;
+		if (code) throw new Error(`collect: ${at}: a parity-page marker goes in the comments at the top of its file, before any code`);
+		if (found) throw new Error(`collect: ${at}: a second parity-page marker: a file has one`);
+		const fields = {};
+		for (const f of m[1].matchAll(/([a-z]+)=(?:"([^"]*)"|([^\s"]+))|(\S+)/g)) {
+			const value = f[2] ?? f[3];
+			if (f[4] || !(f[1] in MARKER_FIELDS)) throw new Error(`collect: ${at}: a marker takes ${Object.keys(MARKER_FIELDS).map((n) => `${n}=`).join(', ')}, not "${f[0]}"`);
+			if (f[1] in fields) throw new Error(`collect: ${at}: ${f[1]}= given twice`);
+			if (MARKER_FIELDS[f[1]] && !MARKER_FIELDS[f[1]].includes(value)) throw new Error(`collect: ${at}: ${f[1]}= is ${MARKER_FIELDS[f[1]].join(' or ')}, not ${value}`);
+			fields[f[1]] = value;
+		}
+		for (const name of ['category', 'group']) if (!fields[name]) throw new Error(`collect: ${at}: a marker needs ${name}=`);
+		found = fields;
+	});
+	return found;
+}
+
+// The groups the docs files' markers name, by file: { category, group: [record id, name], file }
+export function markedGroups(root = ROOT) {
+	const dir = join(root, DOCS_DIR);
+	if (!existsSync(dir)) return [];
+	return readdirSync(dir).filter((f) => f.endsWith('.luau')).sort().flatMap((f) => {
+		const source = readFileSync(join(dir, f), 'utf8');
+		const fields = source.includes('parity-page') ? docsMarker(source, `${DOCS_DIR}/${f}`) : null;
+		return fields ? [{ category: fields.category, group: [`docs-${f.slice(0, -'.luau'.length)}`, fields.group], file: `${DOCS_DIR}/${f}` }] : [];
+	});
+}
+
+// `categories` with the groups of `marked` added: each category's own groups as they are and in their places, so that a page
+// from before the markers reads the same, then its marked ones by file. A group a category lists and a marker names too must
+// be in the same category under the same name, and a marker's category must exist: else the collect stops.
+export function withMarkedGroups(categories, marked) {
+	const listed = new Map(categories.flatMap((cat) => cat.groups.map((g) => [g[0], { category: cat.id, group: g }])));
+	const added = new Map(categories.map((cat) => [cat.id, []]));
+	for (const m of marked) {
+		if (!added.has(m.category)) throw new Error(`collect: ${m.file} names category ${m.category}, which is none of ${[...added.keys()].join(', ')}`);
+		const had = listed.get(m.group[0]);
+		if (had && (had.category !== m.category || JSON.stringify(had.group) !== JSON.stringify(m.group))) {
+			throw new Error(`collect: ${m.group[0]} is ${JSON.stringify(had.group)} in ${had.category} in CATEGORIES and ${JSON.stringify(m.group)} in ${m.category} by ${m.file}'s marker: make them say the same`);
+		}
+		if (!had) added.get(m.category).push(m.group);
+	}
+	return categories.map((cat) => (added.get(cat.id).length ? { ...cat, groups: [...cat.groups, ...added.get(cat.id)] } : cat));
+}
+
 // A group recorded against a capture that names no allowed source: one case for the whole capture, not measured
 function unmeasuredGroup(name, record, capture, taken) {
 	const scenes = Array.isArray(taken.scenes) ? ` over ${taken.scenes.length} scenes` : '';
 	return { name, total: 1, match: 0, failing: [{ name: `${record.total.toLocaleString('en-US')} results${scenes} (${capture})`, note: NOT_MEASURED, path: capture }], passing: [] };
 }
 
-export function recordedCategories(records, { root = ROOT, categories = CATEGORIES, installed = null } = {}) {
+export function recordedCategories(records, { root = ROOT, categories = withMarkedGroups(CATEGORIES, markedGroups(root)), installed = null } = {}) {
 	return categories.map((cat) => {
 		const clients = new Set();
 		let automation = 0;

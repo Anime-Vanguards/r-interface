@@ -10,7 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine, clientJob } from '../play/scenarios.mjs';
 import { playsOffline, recordedDeltas, videoArgs } from '../play/run.mjs';
-import { ALLOWED_SOURCE, causeLink, coverageCategories, memberKey, NOT_MEASURED, playCategory, PROBE_QUEUED, PROBES_FILE, recordedCategories, studioProbes } from './collect.mjs';
+import { ALLOWED_SOURCE, CATEGORIES, causeLink, coverageCategories, docsMarker, markedGroups, memberKey, NOT_MEASURED, playCategory, PROBE_QUEUED, PROBES_FILE, recordedCategories, studioProbes, withMarkedGroups } from './collect.mjs';
 import { enumCases, membersFileOf, parseReference, scopeFiles } from './members.mjs';
 import { renderSite, validate, validateResults } from './render.mjs';
 
@@ -316,6 +316,84 @@ test('a recorded group whose capture names no allowed source is one case, not me
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+// A checkout with one docs file, docs/lamps.luau, whose first line is `first`, and its group's record
+function docsCheckout(first) {
+	const root = mkdtempSync(join(tmpdir(), 'r-interface-collect-markers-'));
+	mkdirSync(join(root, 'native/src/engine/input/docs'), { recursive: true });
+	mkdirSync(join(root, 'records'));
+	writeFileSync(join(root, 'native/src/engine/input/docs/lamps.luau'), `${first}\n-- Lamps as documented.\nCase("Lamp.Face", "x", function() end)\n`);
+	writeFileSync(join(root, 'native/src/engine/input/docs/prelude.luau'), '-- not a group\nlocal x = 1\n');
+	writeFileSync(join(root, 'records', 'docs-lamps.json'), JSON.stringify({ total: 2, match: 1, failing: [{ name: 'b', page: 'Lamp.Range', path: 'p', line: 4 }], passing: [{ name: 'a', page: 'Lamp.Face', path: 'p', line: 3 }] }));
+	return root;
+}
+const LAMP_CATEGORIES = [{ id: 'gui-docs', name: 'GUI as documented', match: 'm', groups: [['docs-layout', 'Layout']] }, { id: 'play-docs', name: 'Play as documented', match: 'm', groups: [] }];
+const LAMP_GROUP = ['docs-lamps', 'Lamps'];
+const LAMP_MARK = '-- parity-page: category=play-docs group="Lamps"';
+// The recorded categories as parity.json writes them, of a checkout docsCheckout made, the docs records beside a layout one
+function recordedPage(root, categories) {
+	writeFileSync(join(root, 'records', 'docs-layout.json'), JSON.stringify({ total: 1, match: 1, failing: [] }));
+	return `${JSON.stringify(recordedCategories(join(root, 'records'), { root, categories: withMarkedGroups(categories, markedGroups(root)) }), null, '\t')}\n`;
+}
+
+test('a docs file named only by the marker at its top is a group of its category', () => {
+	const root = docsCheckout(LAMP_MARK);
+	try {
+		assert.deepEqual(markedGroups(root), [{ category: 'play-docs', group: LAMP_GROUP, file: 'native/src/engine/input/docs/lamps.luau' }]);
+		const page = JSON.parse(recordedPage(root, LAMP_CATEGORIES));
+		assert.deepEqual(page.map((c) => c.groups.map((g) => [g.name, g.match, g.total])), [[['Layout', 1, 1]], [['Lamps', 1, 2]]]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('the recorded categories read the same byte for byte whether CATEGORIES or a marker names a group, or both alike', () => {
+	const byList = docsCheckout('');
+	const byMarker = docsCheckout(LAMP_MARK);
+	const listed = [LAMP_CATEGORIES[0], { ...LAMP_CATEGORIES[1], groups: [LAMP_GROUP] }];
+	try {
+		const before = recordedPage(byList, listed);
+		assert.equal(recordedPage(byMarker, LAMP_CATEGORIES), before);
+		assert.equal(recordedPage(byMarker, listed), before);
+	} finally {
+		rmSync(byList, { recursive: true, force: true });
+		rmSync(byMarker, { recursive: true, force: true });
+	}
+	// (CATEGORIES's groups keep their places, so a page from before the markers reads the same: the markers' come after)
+	const now = withMarkedGroups(CATEGORIES, markedGroups());
+	now.forEach((cat, i) => assert.deepEqual(cat.groups.slice(0, CATEGORIES[i].groups.length), CATEGORIES[i].groups));
+	assert.deepEqual(withMarkedGroups(CATEGORIES, []), CATEGORIES);
+});
+
+test('a group CATEGORIES lists and a marker names alike is one group', () => {
+	const listed = [{ id: 'play-docs', groups: [LAMP_GROUP] }];
+	assert.deepEqual(withMarkedGroups(listed, [{ category: 'play-docs', group: LAMP_GROUP, file: 'f' }]), listed);
+});
+
+test('a group CATEGORIES lists and a marker names differently, or a marker of no category, stops the collect', () => {
+	const listed = [{ id: 'play-docs', groups: [LAMP_GROUP] }, { id: 'gui-docs', groups: [] }];
+	assert.throws(() => withMarkedGroups(listed, [{ category: 'play-docs', group: ['docs-lamps', 'Lights'], file: 'f' }]), /docs-lamps is \["docs-lamps","Lamps"\] in play-docs in CATEGORIES and \["docs-lamps","Lights"\] in play-docs by f's marker: make them say the same/);
+	assert.throws(() => withMarkedGroups(listed, [{ category: 'gui-docs', group: LAMP_GROUP, file: 'f' }]), /make them say the same/);
+	assert.throws(() => withMarkedGroups(listed, [{ category: 'sky', group: LAMP_GROUP, file: 'f' }]), /f names category sky, which is none of play-docs, gui-docs/);
+	const root = docsCheckout('-- parity-page: category=play-docs group="Lights"');
+	try {
+		assert.throws(() => recordedPage(root, [LAMP_CATEGORIES[0], { ...LAMP_CATEGORIES[1], groups: [LAMP_GROUP] }]), /make them say the same/);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a docs file's marker is read from the comments at its top, and one that is wrong stops the collect", () => {
+	assert.deepEqual(docsMarker('-- Modes.\r\n-- parity-page: category=play-docs group="Modes, on a phone" device=touch cases=apart\r\nlocal x = 1\r\n', 'f'), { category: 'play-docs', group: 'Modes, on a phone', device: 'touch', cases: 'apart' });
+	assert.equal(docsMarker('-- Modes.\nlocal x = 1\n', 'f'), null);
+	assert.throws(() => docsMarker('local x = 1\n-- parity-page: category=play-docs group="M"\n', 'f'), /f:2: a parity-page marker goes in the comments at the top of its file/);
+	assert.throws(() => docsMarker('-- parity-page: category=play-docs group="M"\n-- parity-page: category=play-docs group="N"\n', 'f'), /f:2: a second parity-page marker/);
+	assert.throws(() => docsMarker('-- parity-page: category=play-docs\n', 'f'), /needs group=/);
+	assert.throws(() => docsMarker('-- parity-page: category=play-docs group="M" device=phone\n', 'f'), /device= is touch, not phone/);
+	assert.throws(() => docsMarker('-- parity-page: category=play-docs group="M" area=x\n', 'f'), /takes category=, group=, device=, cases=, not "area=x"/);
+	// (every marker in this checkout reads)
+	assert.ok(Array.isArray(markedGroups()));
 });
 
 test('API coverage: a member matches only when a documented case that names it passes, and counts in one group only', () => {

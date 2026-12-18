@@ -32,6 +32,25 @@ A push to main that changes this folder also starts `.github/workflows/parity-pa
 from the `parity.json` and `results.json.gz` it already publishes and puts it live in a minute or two, without waiting
 for the tests.
 
+## Adding a docs file
+
+A new file of documented cases, `native/src/engine/input/docs/<file>.luau`, names its group on the page itself, in the
+comments at its top, before any code:
+
+```lua
+-- parity-page: category=play-docs group="Teleport options"
+```
+
+`category` is the id of one of `CATEGORIES`' categories in `collect.mjs`, and `group` the group's name there; its record is
+`docs-<file>`. `device=touch` runs the file on a touch device and `cases=apart` each case in an engine of its own (as
+`docs_each` does). The Rust test `docs_files_with_a_marker_as_documented` (in `docs_tests.rs`) runs every file with a marker, and
+`collect.mjs` adds its group after the category's own (`markedGroups`, `withMarkedGroups`), so a new file needs neither a
+test in `docs_tests.rs` nor a row in `CATEGORIES`, and files added at the same time never edit the same line. `CATEGORIES`
+keeps the groups from before the markers: don't add rows to it. A group that is in `CATEGORIES` and has a marker too
+must say the same in both, and a marker that is misspelled, below the code, or names no category stops the collect. A
+file that needs a device these can't describe (insets, a phone's screen) keeps a test of its own in `docs_tests.rs`
+with `docs_on` and a row in `CATEGORIES`, and no marker: the marker test refuses a file that a test of its own runs too.
+
 ## Cases that need a Studio install
 
 Some cases can only run on a machine with Roblox Studio installed (the ones that use its default player scripts or its fonts). CI has
