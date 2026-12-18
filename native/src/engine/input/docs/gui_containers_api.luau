@@ -337,6 +337,89 @@ Case("SurfaceGuiBase.Adornee", "BasePart on which to apply the SurfaceGui, overr
 	end)
 end)
 
+-- SurfaceGuis and the pointer. Recordings parity/play_probe_105 (Active) and play_probe_106 (ToolPunchThroughDistance), two
+-- sessions each, alike (Studio 0.751.630, a play test's client: a click with UserInputService's virtual input on an 8 x 6 wall that
+-- holds a ClickDetector, the character about 11 studs from it)
+local ActiveClicks = "parity/play_probe_105/2026-12-18-210038-1be713 and 2026-12-18-210448-159554"
+local ToolClicks = "parity/play_probe_106/2026-12-18-210152-91d06d and 2026-12-18-210510-5916ba"
+
+-- A still character at (8, 6, 6), a scriptable camera 20 studs before the origin and an 8 x 6 wall at (6 up) facing it, its
+-- middle at the window's (400, 300), with a ClickDetector, while `Body(Wall, Clicks, Character)` runs; Clicks logs MouseClick
+local function Clicked(Body)
+	local Player = game:GetService("Players").LocalPlayer
+	local Before, BeforeType, BeforeFrame = Player.Character, Camera.CameraType, Camera.CFrame
+	local Made = New("Folder", {}, workspace)
+	local Character = New("Model", { Name = "Rig" }, Made)
+	New("Humanoid", { RequiresNeck = false }, Character)
+	for _, Name in { "HumanoidRootPart", "Head", "Torso" } do
+		New("Part", { Name = Name, Anchored = true, CanCollide = false, Size = Vector3.one, Position = Vector3.new(8, 6, 6) }, Character)
+	end
+	Character.PrimaryPart = Character.HumanoidRootPart
+	Player.Character = Character
+	Camera.CameraType = Enum.CameraType.Scriptable
+	Camera.CFrame = CFrame.lookAt(Vector3.new(0, 6, 20), Vector3.new(0, 6, 0))
+	local Wall = New("Part", { Anchored = true, Size = Vector3.new(8, 6, 1), CFrame = CFrame.lookAt(Vector3.new(0, 6, 0), Vector3.new(0, 6, 20)) }, Made)
+	local Clicks = Log(New("ClickDetector", {}, Wall).MouseClick, {})
+	local Ok, Message = pcall(Body, Wall, Clicks, Character)
+	Player.Character = Before
+	Made:Destroy()
+	Camera.CameraType, Camera.CFrame = BeforeType, BeforeFrame
+	Frames(2)
+	if not Ok then
+		error(Message, 0)
+	end
+end
+
+Case("SurfaceGuiBase.Active (default)", "Determines whether the SurfaceGui sinks user input; true by default", function()
+	Eq(Instance.new("SurfaceGui").Active, true)
+end)
+
+Case("SurfaceGuiBase.Active", "This property determines whether the SurfaceGui will sink input, for example if the parent or Adornee part contains a ClickDetector", function()
+	Clicked(function(Wall, Clicks)
+		-- (how many clicks the wall's ClickDetector gets with a SurfaceGui on its facing side, holding `Content` over the whole canvas)
+		local function Through(Active, Content, InPart)
+			local Surface = New("SurfaceGui", { Face = Enum.NormalId.Front, Active = Active, Adornee = if InPart then nil else Wall }, nil)
+			if Content then
+				New(Content, { Size = UDim2.fromScale(1, 1) }, Surface)
+			end
+			Surface.Parent = if InPart then Wall else PlayerGui
+			Frames(2)
+			table.clear(Clicks)
+			Click(400, 300)
+			Frames()
+			Surface:Destroy()
+			return #Clicks
+		end
+		Eq(Through(true, "TextButton"), 0, "Active, in the PlayerGui on the wall, a button under the click: it takes the click")
+		Eq(Through(false, "TextButton"), 1, "the same, Active false: the ClickDetector gets it")
+		Eq(Through(true, "Frame"), 1, "Active with a Frame there: the ClickDetector gets it")
+		Eq(Through(true, nil), 1, "Active and empty: the ClickDetector gets it")
+		Eq(Through(true, "TextButton", true), 1, "Active with a button, inside the part: no input, the ClickDetector gets it")
+	end)
+end, { studio = "only an Active SurfaceGui in the PlayerGui with a button under the click takes it; empty, with a Frame, inactive or inside the part, the ClickDetector still gets it, recordings " .. ActiveClicks })
+
+Case("SurfaceGui.ToolPunchThroughDistance", "Sets the distance in which left clicking starts acting on the SurfaceGui instead of for the held Tool. If a character is within this distance of the SurfaceGui, the Tool will not activate on click", function()
+	Clicked(function(Wall, _, Character)
+		local Tool = New("Tool", { RequiresHandle = false }, nil)
+		local Used = Log(Tool.Activated, {})
+		Tool.Parent = Character
+		local Surface = New("SurfaceGui", { Face = Enum.NormalId.Front, Adornee = Wall }, PlayerGui)
+		local Pressed = Log(New("TextButton", { Size = UDim2.fromScale(1, 1) }, Surface).Activated, {})
+		Eq(Surface.ToolPunchThroughDistance, 0, "the default")
+		-- (the character is about 10 studs from the wall's middle)
+		for _, Each in { { 5, 1, 0, "farther than 5: the Tool" }, { 20, 0, 1, "within 20: the button" }, { 0, 0, 1, "0: the button" } } do
+			Surface.ToolPunchThroughDistance = Each[1]
+			Frames(2)
+			table.clear(Used)
+			table.clear(Pressed)
+			Click(400, 300)
+			Frames()
+			Eq(#Used, Each[2], Each[4] .. ", the Tool's Activated")
+			Eq(#Pressed, Each[3], Each[4] .. ", the button's Activated")
+		end
+	end)
+end, { studio = "with the character about 11 studs away, 5 left the click to the Tool, and 20, 1000 and 0 (the default) gave it to the button, recordings " .. ToolClicks })
+
 -- BillboardGui
 
 Case("BillboardGui.AlwaysOnTop (default)", "When set to false (default), the BillboardGui renders like other 3D content and is occluded by other 3D objects", function()

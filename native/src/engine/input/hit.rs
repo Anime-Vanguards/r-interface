@@ -979,6 +979,34 @@ impl Input {
         out
     }
 
+    /// The GuiObjects of the players' SurfaceGuis that take the pointer at the screen point (x, y), bottom first: each placed so the
+    /// point of its canvas the pointer's ray meets is at (x, y) (world.rs `surface_place`), so a test at (x, y) is one at that point
+    fn surface_entries(&self, engine: &Engine, x: f64, y: f64) -> Vec<Entry> {
+        let Some(surface) = self.c.SurfaceGui else { return Vec::new() };
+        if engine.options.server() || engine.state.borrow_mut().dom.count_of_class(surface) == 0 {
+            return Vec::new();
+        }
+        let roots: Vec<InstanceId> = {
+            let state = engine.state.borrow();
+            self.displayed_roots(engine, &state).into_iter().filter(|&root| state.dom.at(root).class == surface).collect()
+        };
+        if roots.is_empty() {
+            return Vec::new();
+        }
+        // (the ray and the character read the engine's state themselves)
+        let Some((part, point)) = r_engine::world::interact::queried_part_at(engine, x as f32, y as f32) else { return Vec::new() };
+        let character = r_engine::world::interact::character_at(engine);
+        let layout_guard = engine.layout().borrow();
+        let Some(layout) = layout_guard.as_ref() else { return Vec::new() };
+        let state = engine.state.borrow();
+        let mut out = Vec::new();
+        for root in roots {
+            let Some(place) = super::world::surface_place(self, engine, &state, layout, root, (part, point), character, (x, y)) else { continue };
+            out.extend(self.collect_roots(engine, &state, layout, &[root], Some(std::slice::from_ref(&place))));
+        }
+        out
+    }
+
     /// Whether `root` is one of the players' BillboardGuis (world.rs), not a ScreenGui
     pub(crate) fn is_world_root(&self, state: &State, root: InstanceId) -> bool {
         state.dom.get(root).is_some_and(|instance| Some(instance.class) == self.c.BillboardGui)
@@ -1057,10 +1085,13 @@ impl Input {
                 *last = Some((order.clone(), x, y));
             }
         }
+        // (the players' SurfaceGuis under the point, below every ScreenGui and BillboardGui: world.rs `surface_place`)
+        let surfaces = self.surface_entries(engine, x, y);
         let state = engine.state.borrow();
         let result = order
             .iter()
             .rev()
+            .chain(surfaces.iter().rev())
             .filter(|entry| entry.current(&state))
             .filter_map(|entry| pick(entry).filter(|_| self.interactable(&state, entry.id)))
             .collect();

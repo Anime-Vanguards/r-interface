@@ -11,8 +11,20 @@
 //! out at the size layout gives it (layout/pass.rs `billboard_pixels`: its pixels, or 800 x 600 for one sized in studs) and
 //! [`Place::apply`] maps that space onto its rect on the screen, so hit.rs tests a point against it as against a ScreenGui's.
 //!
-//! Not covered: SurfaceGuis, BillboardGuis outside the players' GUI (in the Workspace), and a world part between the camera
-//! and a BillboardGui that is not AlwaysOnTop.
+//! The players' SurfaceGuis ([`surface_place`]) take the pointer where its ray first meets a part with CanQuery on, when that part
+//! is a SurfaceGui's Adornee and the ray meets the SurfaceGui's Face. Recorded in a Studio 0.751 play test's client (a click with
+//! UserInputService's virtual input on an 8 x 6 wall that holds a ClickDetector, two sessions alike; recordings
+//! parity/play_probe_105 and play_probe_106 of 2026-12-18): a SurfaceGui in the PlayerGui on the wall, Active (its default)
+//! with a TextButton over the point, takes the click from the ClickDetector; with Active false, or with an empty canvas, a Frame
+//! or an Active Frame there, it leaves the click to the ClickDetector; so does a SurfaceGui inside the part, which gets no input
+//! ("interactive UI elements ... will only receive user input if they are parented to the PlayerGui",
+//! create.roblox.com/docs/reference/engine/classes/SurfaceGuiBase#Active). With a Tool held and the character 10.8 studs from the
+//! point, ToolPunchThroughDistance 5 left the click to the Tool, and 20, 1000 and 0 (its default) gave it to the button ("If a
+//! character is within this distance of the SurfaceGui, the Tool will not activate on click", SurfaceGui#ToolPunchThroughDistance).
+//! r-interface measures that distance from where the character stands to the point the ray meets; the recording only brackets it.
+//!
+//! Not covered: BillboardGuis outside the players' GUI (in the Workspace), and a world part between the camera and a BillboardGui
+//! that is not AlwaysOnTop.
 
 use std::rc::Rc;
 
@@ -287,4 +299,68 @@ fn model_box(input: &Input, state: &State, model: InstanceId) -> (Frame, V3) {
     }
     let centre = pivot.point(low.add(high).scale(0.5));
     (Frame { axes: pivot.axes, at: centre }, high.sub(low).scale(0.5))
+}
+
+/// Per `Enum.NormalId` (Right, Top, Back, Left, Bottom, Front): its canvas's right and down directions in the part's space, as
+/// r-object draws a SurfaceGui (r-object scene/guis.rs FACE_RIGHT and FACE_DOWN, measured there in Studio: gui-surface-basics)
+const FACE_NAMES: [&str; 6] = ["Right", "Top", "Back", "Left", "Bottom", "Front"];
+const FACE_RIGHT: [[f32; 3]; 6] = [[0.0, 0.0, -1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0]];
+const FACE_DOWN: [[f32; 3]; 6] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]];
+
+/// Where the SurfaceGui `root` (one of the players' GUIs) takes the pointer at the screen point `at`, whose ray first meets
+/// `hit.0` at `hit.1`: a place that puts that point of its canvas at `at` (a translation, so a test of that one point is exact).
+/// None where it takes no input: disabled, not Active, not on that part (its Adornee) or on another face than the ray meets, or,
+/// with a Tool held, the character farther from the point than a ToolPunchThroughDistance above 0. Module docs: the recording.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn surface_place(
+    input: &Input,
+    engine: &Engine,
+    state: &State,
+    layout: &Layout,
+    root: InstanceId,
+    hit: (InstanceId, [f32; 3]),
+    character: Option<([f32; 3], bool)>,
+    at: (f64, f64),
+) -> Option<Place> {
+    let n = &input.n;
+    let (part, point) = hit;
+    if !flag(state, root, n.Enabled, true) || !flag(state, root, n.Active, true) {
+        return None;
+    }
+    if !matches!(state.dom.raw_get(root, n.Adornee), Some(Value::Instance(id)) if *id == part) {
+        return None;
+    }
+    let record = layout.record(root).filter(|record| record.w > 0.0 && record.h > 0.0)?;
+    let frame = cframe(state, part, n.CFrame)?;
+    let size = vector(state, part, n.Size);
+    let local = frame.local(V3(point));
+    // (the face the ray meets: the axis it is farthest out along, for the part's size)
+    let reach = [0, 1, 2].map(|axis| if size.0[axis] != 0.0 { local.0[axis] / (size.0[axis].abs() * 0.5) } else { 0.0 });
+    let axis = (0..3).max_by(|&a, &b| reach[a].abs().total_cmp(&reach[b].abs()))?;
+    let face = if reach[axis] >= 0.0 { axis } else { axis + 3 };
+    let front = engine.reflection.enum_item("NormalId", "Front");
+    if state.dom.raw_get(root, n.Face).and_then(Value::as_enum).or(front) != engine.reflection.enum_item("NormalId", FACE_NAMES[face]) {
+        return None;
+    }
+    if let Some((stands, true)) = character {
+        let limit = state.dom.number(root, n.ToolPunchThroughDistance).unwrap_or(0.0) as f32;
+        if limit > 0.0 && V3(stands).sub(V3(point)).length() > limit {
+            return None;
+        }
+    }
+    let along = |direction: [f32; 3]| direction.iter().zip(size.0).map(|(d, s)| d.abs() * s.abs()).sum::<f32>();
+    let (width, height) = (along(FACE_RIGHT[face]), along(FACE_DOWN[face]));
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let u = f64::from(local.dot(V3(FACE_RIGHT[face])) / width + 0.5) * record.w;
+    let v = f64::from(local.dot(V3(FACE_DOWN[face])) / height + 0.5) * record.h;
+    Some(Place {
+        root,
+        rect: [at.0 - u, at.1 - v, record.w, record.h],
+        laid_out: [record.w, record.h],
+        on_top: false,
+        depth: 0.0,
+        clips: flag(state, root, n.ClipsDescendants, false),
+    })
 }

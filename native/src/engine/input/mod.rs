@@ -117,6 +117,7 @@ names!(
     SelectionModeDragSpeed, SelectionModeRotateSpeed,
     AddSelectionParent, AddSelectionTuple, RemoveSelectionGroup,
     CurrentPage, FillDirection,
+    Face, ToolPunchThroughDistance,
 );
 
 macro_rules! classes {
@@ -136,7 +137,7 @@ classes!(
     UIDragDetector, DragDetector, InputObject, GuiBase2d, UIComponent, UIBase, CoreGui, StarterGui, Players, PlayerGui, PluginGui,
     DockWidgetPluginGui, UserInputService, GuiService, BasePlayerGui, ContextActionService, TextLabel, InputAction,
     TextButton, UIListLayout, UIGridLayout, UIPageLayout, UITableLayout, UIStroke, UIGradient, UIShadow,
-    BillboardGui, BasePart, Attachment, Model, Workspace,
+    BillboardGui, BasePart, Attachment, Model, Workspace, SurfaceGui,
 );
 
 /// The latest mouse position (GetMouseLocation); the hover state follows it once per frame
