@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "bed54ccd6b7b377055ec920e769eb2491f0b89ed",
+			"commit": "7f91083162490752c416160b88e82a5a7d312f2d",
 			"pins": {
 				"r-engine": "1e5353026a72c20e77aa9be1b266e0161ee65684"
 			},
@@ -12,7 +12,7 @@
 			"sources": {
 				"native/src/engine/input/docs/gui_effects_api.luau": "ea09e193b199fd54769bc18adca37da9f14974525dcac485e93819375c01b43e",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
-				"native/src/engine/input/docs_tests.rs": "dde2e8a6ea820d34d889e15acfac045a2285ea0c537506c798245c0441919970",
+				"native/src/engine/input/docs_tests.rs": "31810d75ca01b2e364bf54d7cd7a2c55a8cd239f3aed53c86dba3c48c9925209",
 				"native/src/engine/text": "9c63f711dff809703abea59a3cf18de7c9e5b825ce3f91208eff65d50930c113",
 				"native/src/glyphs.rs": "5f116dfce45205a002c5c3d4d75c8954fdcd7936f6e278d22c741a05d938dcb6",
 				"native/src/glyphs": "fa2ffe4d827981ef8dd653987d51c6a87fc8ec8775814f4767ba7c271eacbe2f",
@@ -25,7 +25,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "bed54ccd6b7b377055ec920e769eb2491f0b89ed",
+			"commit": "7f91083162490752c416160b88e82a5a7d312f2d",
 			"pins": {
 				"r-engine": "1e5353026a72c20e77aa9be1b266e0161ee65684"
 			},
@@ -34,8 +34,8 @@
 			"sources": {
 				"native/src/engine/input/docs/modes.luau": "9cd924cfbad4a6b561030f2b867b3a18ba2afb857570cd8a71f3bc63c1d7460d",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
-				"native/src/engine/input/docs_tests.rs": "dde2e8a6ea820d34d889e15acfac045a2285ea0c537506c798245c0441919970",
-				"native/src/engine/input": "4adcf0c8aa0e9eb6c13c152a3a9d01e66e957c1696230e58f861a5366f8ae19a",
+				"native/src/engine/input/docs_tests.rs": "31810d75ca01b2e364bf54d7cd7a2c55a8cd239f3aed53c86dba3c48c9925209",
+				"native/src/engine/input": "89e8c200b9e2583a89492b0fe16e51dd85692aae5e88d5771f1092ae9a3b8185",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
 			},
@@ -131,7 +131,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "bed54ccd6b7b377055ec920e769eb2491f0b89ed",
+			"commit": "7f91083162490752c416160b88e82a5a7d312f2d",
 			"pins": {
 				"r-engine": "1e5353026a72c20e77aa9be1b266e0161ee65684"
 			},
@@ -140,8 +140,8 @@
 			"sources": {
 				"native/src/engine/input/docs/modes_touch.luau": "3731a68f39bf3a6df81cd7bdb2314b53bd9ed165f0343500fb1b4e48499e42f3",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
-				"native/src/engine/input/docs_tests.rs": "dde2e8a6ea820d34d889e15acfac045a2285ea0c537506c798245c0441919970",
-				"native/src/engine/input": "4adcf0c8aa0e9eb6c13c152a3a9d01e66e957c1696230e58f861a5366f8ae19a",
+				"native/src/engine/input/docs_tests.rs": "31810d75ca01b2e364bf54d7cd7a2c55a8cd239f3aed53c86dba3c48c9925209",
+				"native/src/engine/input": "89e8c200b9e2583a89492b0fe16e51dd85692aae5e88d5771f1092ae9a3b8185",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
 			},
