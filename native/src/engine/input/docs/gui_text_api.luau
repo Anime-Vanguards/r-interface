@@ -109,14 +109,28 @@ Case("TextButton.OpenTypeFeaturesError", "Read-only message produced when a tag 
 end, { covers = { "TextBox.OpenTypeFeaturesError" } })
 
 Case("TextLabel.Text", "This property may contain newline characters. Similarly, this property may contain a tab character, but it will render as a space instead", function(Gui)
+	-- (what the recording, at device scale 1.5, shows in Source Sans and this runner, at scale 1, can compare: "a\tb" as wide as
+	-- "a    b" at 24 in the three classes and at 47 in a TextLabel, and wider than "a b" at 14, 24 and 47; at 14 its tab came out
+	-- 2 px wider than four spaces, a rounding at that scale, not compared here)
 	for _, Class in Classes do
-		local Tab = Text(Gui, { Text = "a\tb" }, Class).TextBounds
+		for _, Size in { 14, 24, 47 } do
+			if Class == Label or Size == 24 then
+				local function Width(Say)
+					return Text(Gui, { Text = Say, TextSize = Size, Size = UDim2.fromOffset(180, 32) }, Class).TextBounds.X
+				end
+				local At = Class .. " at " .. Size
+				local Tab, Space, Four = Width("a\tb"), Width("a b"), Width("a    b")
+				Is(Tab > Space, At .. ": a tab is wider than a space, " .. Tab .. " and " .. Space)
+				if Size ~= 14 then
+					Eq(Tab, Four, At .. ": a tab is as wide as four spaces")
+				end
+			end
+		end
 		local Space = Text(Gui, { Text = "a b" }, Class).TextBounds
-		Eq(Tab, Space, Class .. " a tab is a space")
 		local Two = Text(Gui, { Text = "a\nb" }, Class).TextBounds
 		Is(Two.Y > Space.Y * 1.5, Class .. " a newline makes a second line: " .. Space.Y .. " and " .. Two.Y)
 	end
-end, { font = true, covers = { "TextButton.Text", "TextBox.Text" }, known = "a tab is wider than a space (\"a\\tb\" 31 px, \"a b\" 21 px at size 20); a Studio probe asks (ui-text/tabs)" })
+end, { font = "studio", covers = { "TextButton.Text", "TextBox.Text" }, studio = "a tab is drawn about four spaces wide: \"a\\tb\" and \"a    b\" are both 37 px and \"a b\" 25 px in Source Sans at size 24, in all three classes, recording ui-text/tabs" })
 
 for _, Class in Classes do
 	Case(Class .. ".Text", "This property may contain newline characters", function(Gui)
