@@ -564,10 +564,13 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                 Err(_) => run_codepoints.iter().rev().find(|entry| entry.1 == info.cluster).map(|entry| entry.0).unwrap_or(0),
             };
             if code == 9 {
-                // A tab: four spaces of its run's face and size, drawn as nothing and wrapped as a space. Measured (a
-                // 0.747 client, fixtures/text-probe-tabs.luau): "Hello\t" is "Hello" + 16 logical px in SourceSansPro at 24
-                // (a space 4), 21.33 in FredokaOne (5.33), 24 in Arimo, 45.33 in RobotoMono; in every place, alignment,
-                // TextBox, rich run (<font size>) and TextScaled label, wherever the tab is in its line. r-interface took the
+                // A tab: four spaces of its run's face and size, each space's advance rounded half up to a whole device px,
+                // drawn as nothing and wrapped as a space. Measured (a 0.747 client, fixtures/text-probe-tabs.luau): "Hello\t" is
+                // "Hello" + 16 logical px in SourceSansPro at 24 (a space 4), 21.33 in FredokaOne (5.33), 24 in Arimo, 45.33 in
+                // RobotoMono; in every place, alignment, TextBox, rich run (<font size>) and TextScaled label, wherever the tab is
+                // in its line. The whole-px space: Studio 0.751 at device scale 1.5 (recording ui-text/tabs), where SourceSans's
+                // 3.5 px space at 21 px makes a 16 px tab and its 11.375 px one at 70 px a 44 px tab (12 of 12 tab widths in
+                // SourceSans at 14, 24 and 47, FredokaOne and RobotoMono; four exact spaces miss all 12). r-interface took the
                 // font's own glyph for U+0009 (SourceSansPro 13, FredokaOne 10).
                 let space = font.cmap.get(&32).unwrap_or(info.glyph);
                 out.push(Glyph {
@@ -575,7 +578,7 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                     face: run_face,
                     x: 0.0,
                     x_offset: 0.0,
-                    advance: 4.0 * glyph_advance(font.advance(space) as f64, 0.0, x_scale, hb_scale, units_per_em),
+                    advance: 4.0 * (glyph_advance(font.advance(space) as f64, 0.0, x_scale, hb_scale, units_per_em) + 0.5).floor(),
                     cluster: info.cluster,
                     code,
                     size,
