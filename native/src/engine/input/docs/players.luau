@@ -98,7 +98,7 @@ Case("Player:ClearCharacterAppearance", "This method removes all Accessory, Shir
 		Eq(Face.Parent, Model.Head, "the face (it remains unchanged)")
 		Eq(Model.Torso.Parent, Model, "a body part")
 	end)
-end, { known = "r-interface's ClearCharacterAppearance removes nothing: the Accessory, Shirt, Pants, CharacterMesh and BodyColors stay" })
+end)
 Case("Player:ClearCharacterAppearance", "This method does nothing if the player does not have a Character", function()
 	local Old = Player.Character
 	Player.Character = nil
@@ -137,7 +137,7 @@ Case("Player.LocaleId", "It holds a string with the two letter code, for example
 	Eq(typeof(Id), "string", "type")
 	Is(string.match(Id, "^%a%a") ~= nil, "starts with a two letter code: " .. Id)
 	Is(Refuses(Player, "LocaleId", "xx-xx"), "writing LocaleId errors")
-end, { known = "r-interface's local player has an empty LocaleId" })
+end)
 Case("Player.PartyId", "If the player is not in a party, this value is an empty string", function()
 	Eq((Player :: any).PartyId, "", "PartyId outside a party")
 	Is(Refuses(Player, "PartyId", "x"), "writing PartyId errors")
@@ -193,7 +193,7 @@ Case("Player:IsVerified", "Note that the method can only be called on the backen
 	Is(not pcall(function()
 		Player:IsVerified()
 	end), "IsVerified on the client errors")
-end, { known = "r-interface's Player:IsVerified does not error on the client" })
+end)
 for _, Pair in {
 	{ "CameraMaxZoomDistance", "CameraMinZoomDistance", "If this value is set to a lower value than CameraMinZoomDistance, it will be increased to CameraMinZoomDistance", 10, 5, 10 },
 	{ "CameraMinZoomDistance", "CameraMaxZoomDistance", "If this value is set to a higher value than CameraMaxZoomDistance, it will be decreased to CameraMaxZoomDistance", 20, 30, 20 },
@@ -213,7 +213,7 @@ for _, Pair in {
 			;(Object :: any)[Other] = BeforeOther
 			;(Object :: any)[Name] = Before
 			Eq(Got, Want, Name .. " set to " .. Write .. " with " .. Other .. " " .. OtherValue)
-		end, { line = debug.info(1, "l"), known = "r-interface does not clamp " .. Object.ClassName .. "." .. Name .. " to " .. Other })
+		end, { line = debug.info(1, "l") })
 	end
 end
 

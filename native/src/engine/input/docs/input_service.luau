@@ -556,7 +556,7 @@ Case("Mouse.TargetFilter", "Note that the Character of the Players.LocalPlayer i
 		Unrig()
 		Restore()
 	end)
-end, { known = "r-interface's Mouse.Target hits the local player's character (its HumanoidRootPart) instead of ignoring it", covers = { "Mouse.Target" } })
+end, { covers = { "Mouse.Target" } })
 Case("Mouse.Hit", "Note, the roll of the Workspace.CurrentCamera is not used when calculating the orientation of the Hit CFrame", function()
 	local _, Restore = Wall()
 	Try(function()

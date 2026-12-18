@@ -312,7 +312,7 @@ Case("InputAction.PreferredBinding", "A read-only reference to the InputBinding 
 	Is(not pcall(function()
 		(A :: any).PreferredBinding = nil
 	end), "writing PreferredBinding errors")
-end, { known = "r-interface's InputAction.PreferredBinding is nil with a KeyCode E binding and a ButtonA binding on a keyboard and mouse device" })
+end)
 Case("InputBinding.DisplayImage", "When empty (the default), no custom image is provided", function(Gui)
 	local _, _, B = Action(Gui, Bool, { KeyCode = Enum.KeyCode.E })
 	local Image = (B :: any).DisplayImage

@@ -263,7 +263,7 @@ Case("UserInputService:SetNavigationGamepad", "sets whether the specified gamepa
 	Eq(On, true, "set")
 	Eq(Listed, true, "listed")
 	Eq(UIS:IsNavigationGamepad(Enum.UserInputType.Gamepad2), false, "cleared")
-end, { covers = { "UserInputService:IsNavigationGamepad", "UserInputService:GetNavigationGamepads" }, known = "r-interface's GetNavigationGamepads leaves out Gamepad2, which is not connected (the reference lists gamepads that are connected and enabled)" })
+end, { covers = { "UserInputService:IsNavigationGamepad", "UserInputService:GetNavigationGamepads" } })
 Case("UserInputService:GetNavigationGamepads", "This method returns an array of gamepads that are connected and enabled for GuiObject navigation", function()
 	local Connected = UIS:GetConnectedGamepads()
 	UIS:SetNavigationGamepad(Enum.UserInputType.Gamepad3, true)
@@ -274,7 +274,7 @@ Case("UserInputService:GetNavigationGamepads", "This method returns an array of 
 	Eq(On, true, "allowed to navigate")
 	Eq(table.find(List, Enum.UserInputType.Gamepad3), nil, "enabled but not connected")
 	Eq(UIS:IsNavigationGamepad(Enum.UserInputType.Gamepad3), false, "cleared")
-end, { covers = { "UserInputService:SetNavigationGamepad", "UserInputService:IsNavigationGamepad" } })
+end, { known = "r-engine lists a gamepad a script enables though it is not connected, as a Studio 0.751.630 play test does (recording docs_input_play_1), where the reference lists connected ones", covers = { "UserInputService:SetNavigationGamepad", "UserInputService:IsNavigationGamepad" } })
 
 Case("UserInputService:GetStringForKeyCode", "KeyCode Q: QWERTY return Q; W: W", function()
 	Eq(UIS:GetStringForKeyCode(Enum.KeyCode.Q), "Q", "Q")

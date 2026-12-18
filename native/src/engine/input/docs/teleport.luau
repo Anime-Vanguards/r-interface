@@ -34,7 +34,7 @@ Case("TeleportOptions.ForcePublicServer", "Like the routing fields below, this p
 	Is(not pcall(function()
 		A.ForcePublicServer = true
 	end), "ForcePublicServer after ReservedServerId errors")
-end)
+end, { known = "r-engine lets ForcePublicServer and ReservedServerId both be set, as a Studio 0.751.630 play test does (recording docs_input_play_1), where the reference says it is mutually exclusive" })
 Case("TeleportOptions:GetTeleportData", "This function returns the teleport data stored in the TeleportOptions instance by TeleportOptions:SetTeleportData()", function()
 	local A = Options()
 	A:SetTeleportData({ placeId = 1818, note = "x", list = { 1, 2, 3 } })
