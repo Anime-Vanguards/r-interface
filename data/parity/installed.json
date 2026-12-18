@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "568a1dd2fe844de7db7c47910d8ef98e196511d6",
+			"commit": "cc93e1fa8a7a1fa72c83dfad7d700ea2e7591f3c",
 			"pins": {
 				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
 			},
@@ -24,8 +24,47 @@
 				}
 			}
 		},
+		"docs-gui_text_api": {
+			"commit": "cc93e1fa8a7a1fa72c83dfad7d700ea2e7591f3c",
+			"pins": {
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-18",
+			"sources": {
+				"native/src/engine/input/docs/gui_text_api.luau": "af753a77abba9f44d3fc922223a643d996751d95bb2c2606570d0b7fbab5f351",
+				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
+				"native/src/engine/input/docs_tests.rs": "31810d75ca01b2e364bf54d7cd7a2c55a8cd239f3aed53c86dba3c48c9925209",
+				"native/src/engine/text": "9c63f711dff809703abea59a3cf18de7c9e5b825ce3f91208eff65d50930c113",
+				"native/src/glyphs.rs": "5f116dfce45205a002c5c3d4d75c8954fdcd7936f6e278d22c741a05d938dcb6",
+				"native/src/glyphs": "fa2ffe4d827981ef8dd653987d51c6a87fc8ec8775814f4767ba7c271eacbe2f"
+			},
+			"cases": {
+				"TextLabel.Text: This property may contain newline characters. Similarly, this property may contain a tab character, but it will render as a space instead [Studio answers otherwise: a tab is drawn about four spaces wide: \"a\\tb\" and \"a    b\" are both 37 px and \"a b\" 25 px in Source Sans at size 24, in all three classes, recording ui-text/tabs]": {
+					"result": "pass"
+				},
+				"Enum.Font.Arial: Arial has been removed. Using it will map to the Arimo font family of the Font data type (rbxasset://fonts/families/Arimo.json) [Studio answers otherwise: Font.fromEnum and a label's FontFace keep rbxasset://fonts/families/Arial.json, and its text measures as Arimo's (Gotham and Montserrat 363 x 32 px, Arial and Arimo 353 x 32), recording ui-text/font-enum-families]": {
+					"result": "pass"
+				},
+				"Enum.Font.ArialBold: ArialBold has been removed. Using it will map to the Arimo font family of the Font data type (rbxasset://fonts/families/Arimo.json) [Studio answers otherwise: Font.fromEnum and a label's FontFace keep rbxasset://fonts/families/Arial.json, and its text measures as Arimo's (Gotham and Montserrat 363 x 32 px, Arial and Arimo 353 x 32), recording ui-text/font-enum-families]": {
+					"result": "pass"
+				},
+				"Enum.Font.Gotham: Gotham has been removed. Using it will map to the Montserrat font family of the Font data type (rbxasset://fonts/families/Montserrat.json) [Studio answers otherwise: Font.fromEnum and a label's FontFace keep rbxasset://fonts/families/GothamSSm.json, and its text measures as Montserrat's (Gotham and Montserrat 363 x 32 px, Arial and Arimo 353 x 32), recording ui-text/font-enum-families]": {
+					"result": "pass"
+				},
+				"Enum.Font.GothamBlack: GothamBlack has been removed. Using it will map to the Montserrat font family of the Font data type (rbxasset://fonts/families/Montserrat.json) [Studio answers otherwise: Font.fromEnum and a label's FontFace keep rbxasset://fonts/families/GothamSSm.json, and its text measures as Montserrat's (Gotham and Montserrat 363 x 32 px, Arial and Arimo 353 x 32), recording ui-text/font-enum-families]": {
+					"result": "pass"
+				},
+				"Enum.Font.GothamBold: GothamBold has been removed. Using it will map to the Montserrat font family of the Font data type (rbxasset://fonts/families/Montserrat.json) [Studio answers otherwise: Font.fromEnum and a label's FontFace keep rbxasset://fonts/families/GothamSSm.json, and its text measures as Montserrat's (Gotham and Montserrat 363 x 32 px, Arial and Arimo 353 x 32), recording ui-text/font-enum-families]": {
+					"result": "pass"
+				},
+				"Enum.Font.GothamMedium: GothamMedium has been removed. Using it will map to the Montserrat font family of the Font data type (rbxasset://fonts/families/Montserrat.json) [Studio answers otherwise: Font.fromEnum and a label's FontFace keep rbxasset://fonts/families/GothamSSm.json, and its text measures as Montserrat's (Gotham and Montserrat 363 x 32 px, Arial and Arimo 353 x 32), recording ui-text/font-enum-families]": {
+					"result": "pass"
+				}
+			}
+		},
 		"docs-modes": {
-			"commit": "568a1dd2fe844de7db7c47910d8ef98e196511d6",
+			"commit": "cc93e1fa8a7a1fa72c83dfad7d700ea2e7591f3c",
 			"pins": {
 				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
 			},
@@ -134,7 +173,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "568a1dd2fe844de7db7c47910d8ef98e196511d6",
+			"commit": "cc93e1fa8a7a1fa72c83dfad7d700ea2e7591f3c",
 			"pins": {
 				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
 			},
