@@ -26,7 +26,13 @@ test('every published scene is well formed and carries the fixture it is compare
 			assert.equal(data.rows, undefined, `${at}: no values without a recording`);
 			continue;
 		}
-		assert.match(data.recorded.studio, /^Roblox Studio \d+\.\d+/, `${at}: names the Studio it was recorded in`);
+		// (one made with our own automation tool says so, and names the client it ran, never Studio)
+		if (data.recorded.source) {
+			assert.equal(data.recorded.source, `studio-automation ${data.recorded.folder}`, `${at}: names our own automation tool's recording`);
+			assert.match(data.recorded.studio, /^Roblox \d+\.\d+\.\d+\.\d+ client$/, `${at}: names the client it was recorded on`);
+		} else {
+			assert.match(data.recorded.studio, /^Roblox Studio \d+\.\d+/, `${at}: names the Studio it was recorded in`);
+		}
 		assert.match(data.recorded.folder, new RegExp(`^${area}/${scene}/\\d{4}-\\d\\d-\\d\\d-`), `${at}: names its recording folder`);
 		assert.ok(Array.isArray(data.rows) && data.rows.length > 0 && data.rows.every((r) => Array.isArray(r) && r.length === 2 && typeof r[0] === 'string'), `${at}: values as [key, value]`);
 		assert.equal(new Set(data.rows.map((r) => r[0])).size, data.rows.length, `${at}: each key once`);
