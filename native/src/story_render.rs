@@ -587,6 +587,18 @@ fn pixels_summary(scene: &Value, images: &Map<String, Value>) -> Value {
             summary["worldReach"] = Value::Array(reaches);
         }
     }
+    // (the ViewportFrames a caller marked to draw their worlds itself, and where their backgrounds are, by DisplayOrder:
+    // export.rs VIEWPORT_ATTRIBUTE)
+    let viewports: Vec<Value> = scene["layers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|layer| layer["viewports"].is_array())
+        .map(|layer| json!({ "displayOrder": layer["displayOrder"], "viewports": layer["viewports"] }))
+        .collect();
+    if !viewports.is_empty() {
+        summary["viewports"] = Value::Array(viewports);
+    }
     summary
 }
 
@@ -1184,6 +1196,23 @@ mod tests {
             let (config, rest) = profile_options(&strings(&["--story", "a.luau"]), &out).unwrap();
             assert!(config.is_none() && rest == strings(&["--story", "a.luau"]));
         }
+    }
+
+    /// The summary lists each layer's marked ViewportFrames (export.rs VIEWPORT_ATTRIBUTE) by DisplayOrder, as the layers
+    /// hold them, and says nothing of a scene with none
+    #[test]
+    fn the_summary_lists_marked_viewport_frames_by_display_order() {
+        let scene = json!({
+            "status": "ok",
+            "layers": [
+                { "root": 1, "displayOrder": 0, "draw": [] },
+                { "root": 2, "displayOrder": 3, "draw": [], "viewports": [[1, 140, 0, 120, 120, 1], [0, 0, 0, 120, 120, 1]] },
+            ]
+        });
+        let summary = pixels_summary(&scene, &Map::new());
+        assert_eq!(summary["viewports"], json!([{ "displayOrder": 3, "viewports": [[1, 140, 0, 120, 120, 1], [0, 0, 0, 120, 120, 1]] }]));
+        let none = pixels_summary(&json!({ "status": "ok", "layers": [{ "root": 1, "displayOrder": 0, "draw": [] }] }), &Map::new());
+        assert!(none.get("viewports").is_none());
     }
 
     #[test]

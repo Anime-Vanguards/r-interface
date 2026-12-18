@@ -1647,13 +1647,24 @@ fn fullscreen_extension(ctx: &Ctx, id: InstanceId, record: &Record, matrix: &Opt
     (extension && ctx.class_name(root) == "ScreenGui").then_some([0.0, 0.0, layout.viewport_width, layout.viewport_height])
 }
 
+/// The rect (x, y, width, height in GUI pixels) a node's background is drawn in: its node's `rect`, and what a layer
+/// reports of a marked ViewportFrame ([`VIEWPORT_ATTRIBUTE`]).
+fn drawn_rect(ctx: &Ctx, id: InstanceId, record: &Record, matrix: &Option<Transform>) -> [f64; 4] {
+    let [x, y, w, h] = fullscreen_extension(ctx, id, record, matrix).unwrap_or([record.x, record.y, record.w, record.h]);
+    [float32(x), float32(y), float32(w), float32(h)]
+}
+
+/// The attribute (a number) with which a caller that draws ViewportFrames' worlds itself marks the frames whose backdrops
+/// r-interface draws: their layer lists each one's number with the rect its background is drawn in ([`Layer::viewports`]),
+/// so the caller draws each world in its own frame's laid-out rect (docs/render.md "World GUIs").
+const VIEWPORT_ATTRIBUTE: &[u8] = b"RInterfaceViewport";
+
 /// ExportNode's geometry: rect, rotation, matrix, clip, absolute, visible, scale.
 /// (`placement` false leaves out matrix and clip: a patch whose matrix and clip did not change.)
 /// Returns the DYNAMIC_KEYS bits of the keys it inserted.
 fn geometry(ctx: &Ctx, id: InstanceId, record: &Record, matrix: &Option<Transform>, clip: Option<[f64; 4]>, placement: bool, node: &mut Map<String, Json>) -> u16 {
     let mut keys = KEY_RECT | KEY_ROTATION | KEY_VISIBLE;
-    let [x, y, w, h] = fullscreen_extension(ctx, id, record, matrix).unwrap_or([record.x, record.y, record.w, record.h]);
-    node.insert("rect".into(), numbers(&[float32(x), float32(y), float32(w), float32(h)]));
+    node.insert("rect".into(), numbers(&drawn_rect(ctx, id, record, matrix)));
     let rotation = record.own_rotation.unwrap_or_else(|| ctx.number(id, K::Rotation as NameId).unwrap_or(0.0));
     node.insert("rotation".into(), number(rotation));
     if let Some(m) = matrix.filter(|_| placement) {
@@ -2082,6 +2093,10 @@ pub(crate) struct Layer {
     world: Option<WorldGui>,
     /// How far its content draws past its marked canvas (`reach`: left, top, right, bottom in GUI pixels; world_canvas.rs)
     reach: Option<[f64; 4]>,
+    /// Its ViewportFrames marked with [`VIEWPORT_ATTRIBUTE`]: each one's number, the rect its background is drawn in (x, y,
+    /// width, height in GUI pixels, as its node's `rect`) and its UIScale (as its node's `scale`), in the order they were
+    /// laid out (`viewports`; a one-shot build's alone: a retained one walks only what changed)
+    viewports: Vec<[f64; 6]>,
 }
 
 impl Layer {
@@ -2103,6 +2118,9 @@ impl Layer {
         }
         if let Some(reach) = self.reach {
             layer["reach"] = numbers(&reach);
+        }
+        if !self.viewports.is_empty() {
+            layer["viewports"] = Json::Array(self.viewports.iter().map(|viewport| numbers(viewport)).collect());
         }
         layer
     }
@@ -2239,6 +2257,8 @@ struct Walk<'w, 'c, 'e, 'k> {
     world: Option<WorldGui>,
     /// That world GUI's canvas, when its caller marks one (world_canvas.rs)
     canvas: Option<world_canvas::Canvas>,
+    /// The marked ViewportFrames laid out so far ([`Layer::viewports`])
+    viewports: Vec<[f64; 6]>,
 }
 
 impl Walk<'_, '_, '_, '_> {
@@ -2709,6 +2729,11 @@ impl Walk<'_, '_, '_, '_> {
         // mode, which retains instantiated offscreen nodes)
         let culled = retained && !presentation && node_clip.is_some() && child_matrix.is_none() && clipped(ctx, child, record, node_clip.unwrap());
         let mut has_scroll = false;
+        // (a ViewportFrame whose world the caller draws: where its background is drawn)
+        if !retained && let Some(Value::Number(number)) = ctx.state.dom.at(child).attribute(VIEWPORT_ATTRIBUTE) {
+            let [x, y, w, h] = drawn_rect(ctx, child, record, &child_matrix);
+            self.viewports.push([*number, x, y, w, h, record.scale]);
+        }
         if !culled {
             let rotation_cull = (presentation && child_rotated && clip.is_some()).then(|| (owners.cloned().unwrap_or_else(|| Rc::from(Vec::new())), base_skip_self));
             let z = ZInfo { culled: skip_self, clip_owners: node_owners.clone(), rotation_cull, display_order: None, enabled: None };
@@ -2835,7 +2860,7 @@ fn traverse(ctx: &Ctx, out: &mut Export, roots: &[InstanceId], mut cache: Option
         let serial = ctx.state.dom.at(root).serial;
         let world = WorldGui::of(ctx.state, root);
         let canvas = world.and_then(|_| world_canvas::Canvas::of(ctx, root));
-        let mut walk = Walk { ctx, out, global, nodes: Vec::new(), sequence: 0, cache: cache.as_deref_mut(), world, canvas };
+        let mut walk = Walk { ctx, out, global, nodes: Vec::new(), sequence: 0, cache: cache.as_deref_mut(), world, canvas, viewports: Vec::new() };
         let z = ZInfo { culled: false, clip_owners: root_owners.clone(), rotation_cull: None, display_order: Some(display_order), enabled: Some(enabled) };
         walk.node(root, root_record, None, &None, None, z, None);
         let mut flat = Vec::new();
@@ -2845,6 +2870,7 @@ fn traverse(ctx: &Ctx, out: &mut Export, roots: &[InstanceId], mut cache: Option
         walk.visit(root, serial, &mut flat, &mut tree, None, clip, Cull::No, false, root_owners.as_ref());
         nodes.append(&mut walk.nodes);
         let reach = walk.canvas.map(|canvas| canvas.reach());
+        let viewports = if walk.cache.is_some() { Vec::new() } else { std::mem::take(&mut walk.viewports) };
         let draw = if !enabled {
             Vec::new()
         } else if global {
@@ -2856,7 +2882,7 @@ fn traverse(ctx: &Ctx, out: &mut Export, roots: &[InstanceId], mut cache: Option
             std::iter::successors(ctx.state.dom.at(root).parent, |&id| ctx.state.dom.at(id).parent).any(|id| ctx.class(id) == class)
         });
         let roblox = super::chrome::is_root(ctx.engine, root);
-        layers.push(Layer { root: serial, display_order, draw, global, player_gui, roblox, world, reach });
+        layers.push(Layer { root: serial, display_order, draw, global, player_gui, roblox, world, reach, viewports });
     }
     if let Some((index, node)) = selection_highlight(ctx, out, &layers) {
         nodes.push(node);

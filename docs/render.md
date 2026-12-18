@@ -124,6 +124,13 @@ The layer then says how far the content is drawn past each side of the canvas, l
 (`"reach": [56, 0, 0, 0]`), whatever the cell cuts off. The render service's summary lists the same numbers by
 `DisplayOrder` (`worldReach`).
 
+A caller that draws ViewportFrames' worlds itself (r-object) sends them as frames whose backgrounds r-interface draws. Give
+each such frame a number in the attribute `RInterfaceViewport`, and its layer lists where r-interface drew its background:
+the number, the rect (x, y, width and height in GUI pixels, the frame's node's `rect`, after its list or grid slot, padding,
+aspect ratio, AutomaticSize and UIScale) and the UIScale over it (`"viewports": [[0, 140, 0, 120, 120, 1]]`). The caller
+draws each world in that rect, so a world and its backdrop can't come apart. The render service's summary lists them by
+`DisplayOrder` (`viewports`). Only a one-shot build lists them, which is how every render of a model is built.
+
 ```lua
 local screen = Instance.new("ScreenGui")
 screen:SetAttribute("RInterfaceWorldGui", "BillboardGui") -- a billboard's content, laid out at the billboard's size

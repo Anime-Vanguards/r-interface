@@ -1613,3 +1613,112 @@ assert(Layer.reach == nil and Drawn(Layer, Out), "nothing left out, nothing said
         &[],
     );
 }
+
+/// ViewportFrames marked with `RInterfaceViewport` (export.rs VIEWPORT_ATTRIBUTE, a caller that draws their worlds itself):
+/// the layer lists each one's number with the rect its background is drawn in and its UIScale, wherever the layout objects
+/// put it (UIListLayout and UIGridLayout slots, UIPadding, UIScale, UIAspectRatioConstraint, AutomaticSize holders with
+/// AnchorPoint). An unmarked layer lists none.
+#[test]
+fn a_layer_lists_where_its_marked_viewport_frames_are_drawn() {
+    run(
+        options(800.0, 600.0, 1.0),
+        r#"
+local function Make(Class, Parent, Set)
+	local Object = Instance.new(Class)
+	if Object:IsA("GuiObject") then Object.BorderSizePixel = 0 end
+	for Key, Value in Set or {} do Object[Key] = Value end
+	Object.Parent = Parent
+	return Object
+end
+local Root = Instance.new("ScreenGui")
+Root.IgnoreGuiInset = true
+local Canvas = Make("Frame", Root, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+local Marked = {}
+local function Viewport(Parent, Name, Set)
+	local Frame = Make("ViewportFrame", Parent, Set)
+	Frame.Name = Name
+	Frame.BackgroundColor3 = Color3.fromRGB(128, 128, 128)
+	Frame:SetAttribute("RInterfaceViewport", #Marked)
+	table.insert(Marked, Frame)
+	return Frame
+end
+local function Holder(Set)
+	Set.BackgroundTransparency = 1
+	return Make("Frame", Canvas, Set)
+end
+
+-- a horizontal list sorted by name, padding 20
+local List = Holder({ Position = UDim2.fromOffset(0, 0), Size = UDim2.fromOffset(400, 140) })
+Make("UIListLayout", List, { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 20), SortOrder = Enum.SortOrder.Name })
+local B = Viewport(List, "B", { Size = UDim2.fromOffset(120, 120) })
+local A = Viewport(List, "A", { Size = UDim2.fromOffset(120, 120) })
+-- a grid of 120 px cells, cell padding 20
+local Grid = Holder({ Position = UDim2.fromOffset(0, 200), Size = UDim2.fromOffset(400, 140) })
+Make("UIGridLayout", Grid, { CellSize = UDim2.fromOffset(120, 120), CellPadding = UDim2.fromOffset(20, 20), SortOrder = Enum.SortOrder.Name })
+local G1 = Viewport(Grid, "G1")
+local G2 = Viewport(Grid, "G2")
+-- padding left and top 20
+local Padded = Holder({ Position = UDim2.fromOffset(420, 0), Size = UDim2.fromOffset(200, 200) })
+Make("UIPadding", Padded, { PaddingLeft = UDim.new(0, 20), PaddingTop = UDim.new(0, 20) })
+local P = Viewport(Padded, "P", { Size = UDim2.fromOffset(120, 120) })
+-- a 240 px frame in a container scaled by half
+local Scaled = Holder({ Position = UDim2.fromOffset(420, 220), Size = UDim2.fromOffset(240, 240) })
+Make("UIScale", Scaled, { Scale = 0.5 })
+local S = Viewport(Scaled, "S", { Size = UDim2.fromOffset(240, 240) })
+-- 160 x 80 squared by its constraint
+local Q = Viewport(Canvas, "Q", { Position = UDim2.fromOffset(640, 0), Size = UDim2.fromOffset(160, 80) })
+Make("UIAspectRatioConstraint", Q, { AspectRatio = 1 })
+-- an AutomaticSize holder of no size of its own, anchored at its middle
+local Auto = Holder({ Position = UDim2.fromOffset(700, 300), Size = UDim2.fromOffset(0, 0), AnchorPoint = Vector2.new(0.5, 0.5), AutomaticSize = Enum.AutomaticSize.XY })
+local C = Viewport(Auto, "C", { Size = UDim2.fromOffset(120, 120) })
+-- a row in such a holder anchored at its bottom middle
+local Row = Holder({ Position = UDim2.fromOffset(400, 600), Size = UDim2.fromOffset(0, 0), AnchorPoint = Vector2.new(0.5, 1), AutomaticSize = Enum.AutomaticSize.XY })
+Make("UIListLayout", Row, { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 20), SortOrder = Enum.SortOrder.Name })
+local R1 = Viewport(Row, "R1", { Size = UDim2.fromOffset(120, 120) })
+local R2 = Viewport(Row, "R2", { Size = UDim2.fromOffset(120, 120) })
+Root.Parent = game:GetService("CoreGui")
+
+local Scene = Fresh(Root)
+local Nodes = {}
+for _, Node in Scene.nodes do
+	Nodes[Node.id] = Node
+end
+local Listed = {}
+for _, Entry in Scene.layers[1].viewports do
+	Listed[Entry[1]] = Entry
+end
+local function Near(A, B) return math.abs(A - B) < 1e-3 end
+local function At(Frame, X, Y, W, H, Scale)
+	local Number = Frame:GetAttribute("RInterfaceViewport")
+	local Entry = Listed[Number]
+	assert(Entry, `{Frame.Name}: not listed`)
+	local Node = Nodes[Id(Frame)]
+	for Index = 1, 4 do
+		assert(Near(Entry[Index + 1], Node.rect[Index]), `{Frame.Name}: {Entry[Index + 1]} where its background has {Node.rect[Index]}`)
+	end
+	assert(Near(Entry[6], Node.scale or 1), `{Frame.Name}: scale {Entry[6]}, its node's {Node.scale}`)
+	for Index, Value in { X, Y, W, H, Scale } do
+		assert(Near(Entry[Index + 1], Value), `{Frame.Name}: [{Index}] {Entry[Index + 1]}, not {Value}`)
+	end
+end
+At(A, 0, 0, 120, 120, 1)
+At(B, 140, 0, 120, 120, 1)
+At(G1, 0, 200, 120, 120, 1)
+At(G2, 140, 200, 120, 120, 1)
+At(P, 440, 20, 120, 120, 1)
+At(S, 420, 220, 120, 120, 0.5)
+At(Q, 640, 0, 80, 80, 1)
+At(C, 640, 240, 120, 120, 1)
+At(R1, 270, 480, 120, 120, 1)
+At(R2, 410, 480, 120, 120, 1)
+local Count = 0
+for _ in Listed do Count += 1 end
+assert(Count == #Marked, `{Count} listed of {#Marked}`)
+
+-- unmarked: nothing listed
+for _, Frame in Marked do Frame:SetAttribute("RInterfaceViewport", nil) end
+assert(Fresh(Root).layers[1].viewports == nil, "an unmarked layer lists none")
+"#,
+        &[],
+    );
+}
