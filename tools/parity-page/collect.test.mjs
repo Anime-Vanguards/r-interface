@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine, clientJob } from '../play/scenarios.mjs';
-import { playsOffline, videoArgs } from '../play/run.mjs';
+import { playsOffline, recordedDeltas, videoArgs } from '../play/run.mjs';
 import { ALLOWED_SOURCE, causeLink, coverageCategories, memberKey, NOT_MEASURED, playCategory, PROBE_QUEUED, PROBES_FILE, recordedCategories, studioProbes } from './collect.mjs';
 import { enumCases, membersFileOf, parseReference, scopeFiles } from './members.mjs';
 import { renderSite, validate, validateResults } from './render.mjs';
@@ -195,6 +195,28 @@ test('a frame step\'s r-object video has the network its session had, so both dr
 	assert.ok(!playsOffline({ needs: 'studio' }, {}));
 	assert.deepEqual(args({}).slice(-2), ['--out', 'video']);
 	assert.equal(args({})[args({}).indexOf('--times') + 1], '1,2');
+});
+
+test('a scenario whose capture names its frame deltas steps them; one that names none or bad ones steps 1/60 s', () => {
+	const root = mkdtempSync(join(tmpdir(), 'deltas-'));
+	try {
+		const s = loadScenarios().scenarios.find((x) => x.needs === undefined && x.left === undefined);
+		const file = join(root, captureFile(s));
+		mkdirSync(join(file, '..'), { recursive: true });
+		const write = (extra) => writeFileSync(file, JSON.stringify({ source: 'studio-public-api x', lines: [], ...extra }));
+		assert.equal(recordedDeltas(s, root), null, 'no capture');
+		write({});
+		assert.equal(recordedDeltas(s, root), null, 'none named');
+		write({ frame_deltas: [0.0042, 0.0051] });
+		assert.deepEqual(recordedDeltas(s, root), [0.0042, 0.0051]);
+		// (a delta that is no time a frame could take is not stepped)
+		for (const bad of [[], [0], [-0.01], [2], ['0.004']]) {
+			write({ frame_deltas: bad });
+			assert.equal(recordedDeltas(s, root), null, JSON.stringify(bad));
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });
 
 test('the CLI writes the data and the results apart', () => {
