@@ -23,11 +23,11 @@ end
 Case("Frame.Style", "Custom: It has no padding; elements with the position UDim2.new(0, 0, 0, 0) will appear at the frame's top-left corner. ChatBlue, ChatGreen, ChatRed: a padding of fifteen pixels on all sides. RobloxSquare, RobloxRound: five pixels. DropShadow: eight pixels", function(Gui)
 	for _, Style in {
 		{ Enum.FrameStyle.Custom, 0 },
-		{ Enum.FrameStyle.ChatBlue, 15 },
-		{ Enum.FrameStyle.ChatGreen, 15 },
-		{ Enum.FrameStyle.ChatRed, 15 },
-		{ Enum.FrameStyle.RobloxSquare, 5 },
-		{ Enum.FrameStyle.RobloxRound, 5 },
+		{ Enum.FrameStyle.ChatBlue, 17 },
+		{ Enum.FrameStyle.ChatGreen, 17 },
+		{ Enum.FrameStyle.ChatRed, 17 },
+		{ Enum.FrameStyle.RobloxSquare, 8 },
+		{ Enum.FrameStyle.RobloxRound, 8 },
 		{ Enum.FrameStyle.DropShadow, 8 },
 	} do
 		local Box = New("Frame", { Style = Style[1], Position = UDim2.fromOffset(50, 50), Size = UDim2.fromOffset(200, 200) }, Gui)
@@ -36,7 +36,7 @@ Case("Frame.Style", "Custom: It has no padding; elements with the position UDim2
 		At(Child, Style[2], Style[2], nil, nil, tostring(Style[1]))
 		Box:Destroy()
 	end
-end, { known = "Studio pads less than the docs: 34/3 px for the Chat styles and 8 for RobloxSquare, RobloxRound and DropShadow in a 100 x 40 frame, and a share of a smaller frame (recordings ui-layout/frame-style-padding and frame-style-heights); r-engine follows them, and a 200 x 200 frame's padding is not measured yet" })
+end, { studio = "a frame this size is padded 17 px for the Chat styles and 8 for RobloxSquare, RobloxRound and DropShadow, not the reference's 15, 5 and 8, and a frame whose smaller side is under 60 or 21 px a share of it, recordings ui-layout/frame-style-padding, frame-style-heights and frame-style-sizes" })
 
 -- Images
 
