@@ -289,8 +289,9 @@ mod tests {
             "instances": [{"id": 1, "parent": 0, "class": "Lighting", "name": "Lighting", "properties": {}, "references": {}}]})
     }
 
-    /// r-object draws Roblox's default sky from the Studio install r-interface reads its fonts from: an opaque, blue picture of the
-    /// frame's size, kept for the next frame that asks. Without the install's sky textures it fails and says why.
+    /// r-object draws Roblox's default sky from the Studio install r-interface reads its fonts from, and its own sky where the
+    /// install has no sky textures (a machine without Roblox, such as the public CI): either way an opaque, blue picture of the
+    /// frame's size, kept for the next frame that asks.
     #[test]
     fn the_default_sky_is_drawn_from_studio_s_content() {
         let repo = crate::engine::default_repo();
@@ -301,20 +302,18 @@ mod tests {
             [platform, content.to_path_buf()].iter().any(|root| root.join("textures/sky/sky512_bk.tex").is_file())
         });
         let sky = wait(&default_sky(), 64, 40, &repo, Duration::from_secs(300));
-        match sky {
-            Sky::Ready(rgba) if textures => {
-                assert_eq!(rgba.len(), 64 * 40 * 4);
-                assert!(rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
-                let (red, blue) = rgba.chunks_exact(4).fold((0u64, 0u64), |(r, b), pixel| (r + u64::from(pixel[0]), b + u64::from(pixel[2])));
-                assert!(blue > red, "a day sky is blue");
-                // (the same picture for the next frame, not drawn again)
-                let revision = revision();
-                assert!(matches!(super::sky(&default_sky(), 64, 40, &repo), Sky::Ready(again) if Arc::ptr_eq(&again, &rgba)));
-                assert_eq!(revision, super::revision());
-            }
-            Sky::Failed(why) if !textures => eprintln!("no Studio sky textures here: {why}"),
+        let rgba = match sky {
+            Sky::Ready(rgba) => rgba,
             other => panic!("with Studio's sky textures {textures}: {other:?}"),
-        }
+        };
+        assert_eq!(rgba.len(), 64 * 40 * 4);
+        assert!(rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        let (red, blue) = rgba.chunks_exact(4).fold((0u64, 0u64), |(r, b), pixel| (r + u64::from(pixel[0]), b + u64::from(pixel[2])));
+        assert!(blue > red, "a day sky is blue (Studio's sky textures {textures})");
+        // (the same picture for the next frame, not drawn again)
+        let revision = revision();
+        assert!(matches!(super::sky(&default_sky(), 64, 40, &repo), Sky::Ready(again) if Arc::ptr_eq(&again, &rgba)));
+        assert_eq!(revision, super::revision());
         assert!(uri(&default_sky()).starts_with("r-interface-sky://"));
     }
 
