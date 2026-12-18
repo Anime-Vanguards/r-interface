@@ -95,6 +95,23 @@ Case("KeyCode.TouchPosition", "The position of a touch in the viewport. Primaril
 	Near(Two, Vector2.new(350, 260), "its state as the finger moves")
 end)
 
+Case("KeyCode.TouchDelta", "The movement delta (change) of a touch input. Primarily used in the Input Action System, returning a velocity in pixels per second under a Direction2D action type", function()
+	local Context = New("InputContext", {}, PlayerGui)
+	local Act = New("InputAction", { Type = Any.InputActionType.Direction2D }, Context) :: any
+	New("InputBinding", { KeyCode = Any.KeyCode.TouchDelta }, Act)
+	Frames()
+	local States = Log(Act.StateChanged, {})
+	Finger("down", 300, 300)
+	Finger("move", 310, 296)
+	Frames(2)
+	Finger("up", 310, 296)
+	Context:Destroy()
+	Is(#States >= 2, "StateChanged fires for a move and once it ends (" .. #States .. ")")
+	Near(States[1][1].X, 600, "10 px to the right in a 60th of a second", 0.1)
+	Near(math.abs(States[1][1].Y), 240, "4 px up in a 60th of a second", 0.1)
+	Near(States[#States][1], Vector2.zero, "once the finger rests")
+end)
+
 Case("ProximityPromptInputType.Touch", "The player is using a touch screen", function()
 	local Before, BeforeType, BeforeFrame = Player.Character, Camera.CameraType, Camera.CFrame
 	local Model = New("Model", { Name = "Rig" }, workspace)

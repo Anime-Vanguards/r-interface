@@ -256,7 +256,45 @@ Case("KeyCode.MouseDelta", "The movement delta (change) of the mouse cursor. Pri
 	Near(math.abs(States[1][1].X), 300, "5 px across in a 60th of a second", 0.1)
 	Near(math.abs(States[1][1].Y), 120, "2 px up in a 60th of a second", 0.1)
 	Near(States[#States][1], Vector2.zero, "once the mouse rests")
-end, { known = "r-engine's input actions have no binding to the mouse's movement" })
+end)
+for _, Row in {
+	{ "Thumbstick1Up", 1, 0, 1, "Up vector on the gamepad primary thumbstick. Primarily used in the Input Action System" },
+	{ "Thumbstick1Down", 1, 0, -1, "Down vector on the gamepad primary thumbstick. Primarily used in the Input Action System" },
+	{ "Thumbstick1Left", 1, -1, 0, "Left vector on the gamepad primary thumbstick. Primarily used in the Input Action System" },
+	{ "Thumbstick1Right", 1, 1, 0, "Right vector on the gamepad primary thumbstick. Primarily used in the Input Action System" },
+	{ "Thumbstick2Up", 2, 0, 1, "Up vector on the gamepad secondary thumbstick. Primarily used in the Input Action System" },
+	{ "Thumbstick2Down", 2, 0, -1, "Down vector on the gamepad secondary thumbstick. Primarily used in the Input Action System" },
+	{ "Thumbstick2Left", 2, -1, 0, "Left vector on the gamepad secondary thumbstick. Primarily used in the Input Action System" },
+	{ "Thumbstick2Right", 2, 1, 0, "Right vector on the gamepad secondary thumbstick. Primarily used in the Input Action System" },
+} do
+	local Code, Stick, X, Y = Row[1], Row[2], Row[3], Row[4]
+	Case(`KeyCode.{Code}`, Row[5], function()
+		WithPad(false, function()
+			local Context = New("InputContext", {}, PlayerGui)
+			local Act = New("InputAction", { Type = Any.InputActionType.Direction1D }, Context) :: any
+			New("InputBinding", { Up = Any.KeyCode[Code] }, Act)
+			Frames()
+			local Got = {}
+			for _, Push in { { X, Y }, { X * 0.5, Y * 0.5 }, { -X, -Y }, { Y, X }, { 0, 0 } } do
+				Send({ type = "stick", x = Push[1], y = Push[2], stick = Stick })
+				Frames()
+				table.insert(Got, Act:GetState())
+			end
+			Send({ type = "stick", x = X, y = Y, stick = 3 - Stick })
+			Frames()
+			local Other = Act:GetState()
+			Send({ type = "stick", x = 0, y = 0, stick = 3 - Stick })
+			Frames()
+			Context:Destroy()
+			Near(Got[1], 1, "the action's state with the stick pushed that way")
+			Near(Got[2], 0.5, "half that way")
+			Near(Got[3], 0, "the other way")
+			Near(Got[4], 0, "across it")
+			Near(Got[5], 0, "at rest")
+			Near(Other, 0, "with the other stick pushed that way")
+		end)
+	end)
+end
 
 -- Enum.ProximityPromptInputType: what PromptShown passes
 local function Shown(Body)

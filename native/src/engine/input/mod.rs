@@ -1292,6 +1292,8 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
         None if first || !cx.mouse_locked() => (0.0, 0.0),
         None => (x - mouse.processed_x, y - mouse.processed_y),
     };
+    // (the cursor's movement whether or not the mouse is locked, for the actions bound to MouseDelta)
+    let moved = delta.unwrap_or(if first { (0.0, 0.0) } else { (x - mouse.processed_x, y - mouse.processed_y) });
     mouse.x = x;
     mouse.y = y;
     mouse.processed_x = x;
@@ -1348,6 +1350,7 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
     cx.fire_uis(if begins { n.InputBegan } else { n.InputChanged }, vec![Value::Instance(movement), Value::Bool(processed)]);
     if !processed {
         pointer_to_actions(cx, "MousePosition", x, y);
+        motion_to_actions(cx, "MouseDelta", moved.0, moved.1);
     }
     // (what the mouse is over in the 3D world: ClickDetectors, behind the GUI that takes it)
     interact::pointer(cx.engine, (!over_gui).then_some((x as f32, y as f32)));
@@ -1857,6 +1860,16 @@ pub(super) fn ui_button(cx: &Cx, holder: Holds, button: Option<InstanceId>) {
 pub(super) fn pointer_to_actions(cx: &Cx, pointer: &str, x: f64, y: f64) {
     if let Some(pointer) = cx.engine.reflection.enum_item("KeyCode", pointer) {
         services::input_actions::deliver_position(cx.engine, pointer, [x as f32, y as f32]);
+    }
+}
+
+/// A movement of `what` (MouseDelta, TouchDelta) by (x, y) pixels that neither the GUI nor a binding took: the Direction2D actions bound
+/// to it take it
+pub(super) fn motion_to_actions(cx: &Cx, what: &str, x: f64, y: f64) {
+    if (x, y) != (0.0, 0.0)
+        && let Some(code) = cx.engine.reflection.enum_item("KeyCode", what)
+    {
+        services::input_actions::deliver_motion(cx.engine, code, [x as f32, y as f32]);
     }
 }
 

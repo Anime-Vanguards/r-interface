@@ -815,6 +815,7 @@ fn finger_moved(cx: &Cx, id: u32, x: f64, y: f64, frame: u64, last: bool) -> Lua
     cx.touch_signals(n.TouchMoved, object, processed);
     if !processed && cx.i.touches.fingers.borrow().first().is_some_and(|f| f.id == id) {
         super::pointer_to_actions(cx, "TouchPosition", x, y);
+        super::motion_to_actions(cx, "TouchDelta", x - from.0, y - from.1);
     }
     sync_overscroll(cx);
     Ok(())
