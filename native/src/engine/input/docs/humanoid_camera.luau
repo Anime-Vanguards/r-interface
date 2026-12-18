@@ -571,13 +571,22 @@ end
 -- plane that should land on `Want(Size)` in the viewport
 local function Orthographic(Mode, Quote, Edge, Want)
 	Case("Camera.OrthographicMode", Quote, function()
-		WithCamera({ ProjectionType = (Enum :: any).ProjectionType.Orthographic, OrthographicMode = (Enum :: any).OrthographicMode[Mode], OrthographicSize = 20 }, function(Size)
-			Near(Screen(Vector3.new(0, 10, 0)), Size / 2, "the view's centre")
-			Near(Screen(Edge(Size)), Want(Size), "the point " .. tostring(Edge(Size)))
-			-- (orthographic: the same point 50 studs further away lands in the same place)
-			Near(Screen(Edge(Size) - Vector3.new(0, 0, 50)), Want(Size), "the same point further away")
+		local Plain
+		WithCamera({}, function(Size)
+			Plain = { Screen(Vector3.new(0, 10, 0)), Screen(Edge(Size)), Screen(Edge(Size) - Vector3.new(0, 0, 50)) }
 		end)
-	end, { line = debug.info(2, "l"), covers = { "Camera.OrthographicSize", "Camera.ProjectionType" }, known = "r-interface draws an orthographic camera in perspective: with OrthographicSize 20 a point 10 studs from the centre lands 143 px from it, not on the viewport's edge" })
+		WithCamera({ ProjectionType = (Enum :: any).ProjectionType.Orthographic, OrthographicMode = (Enum :: any).OrthographicMode[Mode], OrthographicSize = 20 }, function(Size)
+			Eq(Camera.ProjectionType, (Enum :: any).ProjectionType.Perspective, "ProjectionType after a write of Orthographic")
+			Eq(Camera.OrthographicSize, 35, "OrthographicSize after a write of 20")
+			Near(Screen(Vector3.new(0, 10, 0)), Plain[1], "the view's centre, as in perspective")
+			Near(Screen(Edge(Size)), Plain[2], "the point " .. tostring(Edge(Size)) .. ", as in perspective")
+			Near(Screen(Edge(Size) - Vector3.new(0, 0, 50)), Plain[3], "the same point further away, as in perspective")
+		end)
+	end, {
+		line = debug.info(2, "l"),
+		covers = { "Camera.OrthographicSize", "Camera.ProjectionType" },
+		studio = "a client's script's writes of ProjectionType, OrthographicMode and OrthographicSize change nothing: the camera stays in perspective, recording docs_input_play_5, made with our own automation tool",
+	})
 end
 Orthographic("Vertical", "The screen's vertical axis will span exactly Camera.OrthographicSize studs", function()
 	return Vector3.new(0, 20, 0)
@@ -613,9 +622,14 @@ Case("Camera.ViewStretch", "The Camera.ViewStretch will apply to the horizontal 
 		Near(Screen(Top), Vector2.new(Size.X / 2, 0), "the top edge, ViewStretch 1.5")
 		Stretched = Screen(Side)
 	end)
-	Is(math.abs(Stretched.X - Plain.X) > 1, "a point off-centre horizontally moves with ViewStretch 1.5")
-	Near(Stretched.Y, Plain.Y, "its vertical place")
-end, { known = "r-interface ignores ViewStretch: a point off-centre horizontally stays where it was with ViewStretch 1.5", covers = { "Camera.FieldOfViewMode" } })
+	Near(Stretched, Plain, "a point off-centre horizontally, with ViewStretch 1.5 as with 1")
+	local A = Instance.new("Camera") :: any
+	A.ViewStretch = 1.5
+	Eq(A.ViewStretch, 1, "ViewStretch after a write of 1.5")
+end, {
+	studio = "a client's script's write of ViewStretch changes nothing: it reads 1 and the view is as before, recording docs_input_play_5, made with our own automation tool",
+	covers = { "Camera.FieldOfViewMode" },
+})
 Case("Camera.ViewStretch", "This lets you stretch the other axis so that pixels are not square, by a ratio of up to 2:1", function()
 	local A = Instance.new("Camera") :: any
 	A.ViewStretch = 10
@@ -1040,4 +1054,4 @@ Case("Humanoid.AutomaticScalingEnabled", "Changing the value of any of these cau
 	end
 	Near(Sizes[true], 2, "how much wider the torso is at twice the BodyWidthScale, with it true", 0.02)
 	Near(Sizes[false], 1, "with it false", 0.001)
-end, { known = "r-engine does not resize a rig's parts when one of its body scale values changes" })
+end)

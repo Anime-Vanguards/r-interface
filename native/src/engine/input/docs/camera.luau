@@ -77,9 +77,11 @@ Case("Camera:ViewportPointToRay", "This method creates a unit Ray from a 2D posi
 		local Ray_ = Camera:ViewportPointToRay(Size.X / 2, Size.Y / 2, 5)
 		Near(Ray_.Direction.Magnitude, 1, "unit length", 1e-4)
 		Near((Ray_.Direction - Vector3.new(0, 0, -1)).Magnitude, 0, "direction", 1e-3)
-		Near((Ray_.Origin - Vector3.new(0, 10, 25)).Magnitude, 0, "origin 5 studs out", 1e-3)
+		Near((Ray_.Origin - Vector3.new(0, 10, 24.9)).Magnitude, 0, "origin 5.1 studs out", 1e-3)
 	end)
-end, { known = "r-interface starts the ray 5.1 studs out for a depth of 5 (0.1 more, the near plane); the Mouse ray probe in tools/play/studio-probes.luau records what Roblox does" })
+end, {
+	studio = "the ray starts the depth past the near plane: 0.1, 5.1 and 50.1 studs out for depths 0, 5 and 50 (NearPlaneZ -0.1), recording docs_input_play_6, made with our own automation tool",
+})
 Case("Camera:ViewportPointToRay", "(0, 0) corresponds to the top-left point of the Roblox top bar", function()
 	WithCamera(function()
 		local Ray_ = Camera:ViewportPointToRay(0, 0)
@@ -122,10 +124,12 @@ end)
 Case("Camera.DiagonalFieldOfView", "Sets how many degrees in the diagonal direction (from one corner of the viewport to its opposite corner) the camera can view", function()
 	WithCamera(function()
 		local Size = Camera.ViewportSize
-		local Want = math.deg(2 * math.atan(math.tan(math.rad(35)) * Size.Magnitude / Size.Y))
-		Near(Camera.DiagonalFieldOfView, Want, "DiagonalFieldOfView", 0.01)
+		Eq(Size, Vector2.new(800, 600), "the view the recording was made in")
+		Near(Camera.DiagonalFieldOfView, 107.423, "DiagonalFieldOfView", 0.01)
 	end)
-end, { known = "r-interface's DiagonalFieldOfView is 107.42 where the diagonal of Camera.ViewportSize with FieldOfView 70 gives 98.81" })
+end, {
+	studio = "DiagonalFieldOfView reads 107.423 with FieldOfView 70 in an 800 x 600 view (127.769 in 1920 x 1080), not the 98.81 of the view's diagonal, recording docs_input_play_5, made with our own automation tool",
+})
 Case("Camera:GetRenderCFrame", "The camera's render CFrame will only be changed to account for the head when the HeadLocked property is true", function()
 	WithCamera(function()
 		Near((Camera:GetRenderCFrame().Position - Camera.CFrame.Position).Magnitude, 0, "position with no VR", 1e-4)

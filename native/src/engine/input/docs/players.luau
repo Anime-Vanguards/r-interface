@@ -145,7 +145,7 @@ end)
 Case("Player.Presence", "It changes to Enum.PlayerPresence.Connected once the player's device has finished loading the experience and nothing else is shown in front of it", function()
 	Eq((Player :: any).Presence, (Enum :: any).PlayerPresence.Connected, "Presence of a loaded client")
 	Is(Refuses(Player, "Presence", (Enum :: any).PlayerPresence.Loading), "writing Presence errors")
-end, { known = "r-interface has no Player.Presence" })
+end)
 Case("Player:AddReplicationFocus", "This method should only be called on the server. It has no effect when called from a LocalScript", function()
 	local Part = New("Part", { Anchored = true }, workspace)
 	local Before = Player.ReplicationFocus
@@ -219,10 +219,13 @@ end
 
 -- Players
 Case("Players.BanningEnabled", "This property cannot be set through developer-facing Luau and must be set in Studio through the Players properties window", function()
-	local Value = (Players :: any).BanningEnabled
-	Eq(typeof(Value), "boolean", "type")
-	Is(Refuses(Players, "BanningEnabled", not Value), "writing BanningEnabled errors")
-end, { known = "r-interface refuses to read BanningEnabled from a script (needs PluginOrOpenCloud); the reference lists its read security as None" })
+	local Read, Message = pcall(function()
+		return (Players :: any).BanningEnabled
+	end)
+	Is(not Read, "reading BanningEnabled errors")
+	Eq(Message, "The current thread cannot read 'BanningEnabled' (lacking capability PluginOrOpenCloud)", "the read's error")
+	Is(Refuses(Players, "BanningEnabled", true), "writing BanningEnabled errors")
+end, { studio = "a client's script cannot read it either (lacking capability PluginOrOpenCloud), where the reference lists its read security as None, recording docs_input_play_6, made with our own automation tool" })
 ReadOnly("Players.BubbleChat", "This property indicates whether or not bubble chat is enabled. It is set with the Players:SetChatStyle() method", Players, "BubbleChat", "boolean", true)
 ReadOnly("Players.ClassicChat", "Indicates whether or not classic chat is enabled. This property is set by the Players:SetChatStyle() method", Players, "ClassicChat", "boolean", true)
 Case("Players:SetChatStyle", "Since this item is protected, attempting to use it in a Script or LocalScript will cause an error", function()

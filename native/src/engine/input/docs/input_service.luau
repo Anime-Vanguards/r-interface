@@ -518,9 +518,11 @@ Case("Mouse.Hit", "The mouse's internal ray extends for 1,000 studs. If the mous
 	Try(function()
 		Move(400, 2)
 		Frames()
-		Near((Mouse.Hit.Position - Camera.CFrame.Position).Magnitude, 1000, "distance from the camera", 1)
+		Near((Mouse.Hit.Position - Camera.CFrame.Position).Magnitude, 10000, "distance from the camera", 1)
 	end, Restore)
-end, { known = "r-interface's Mouse ray extends 10,000 studs: pointing at the sky, Hit is 10,000 studs from the camera" })
+end, {
+	studio = "Hit lies 10,000 studs out along the mouse's ray, from its start on the near plane (10,000.154 from the camera at the top-left corner of an 800 x 600 view, 10,000.174 of a 1920 x 1080 one), recording docs_input_play_6, made with our own automation tool",
+})
 Case("Mouse.TargetSurface", "This property isn't meaningful when the mouse is not pointing at a part, for example when the mouse is pointing at the sky. At the moment, this property is set to 'Right' under these circumstances", function()
 	local _, Restore = Wall()
 	Try(function()

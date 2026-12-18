@@ -191,8 +191,10 @@ Default("StarterGui.ScreenOrientation", "By default, this property is set to Scr
 	return StarterGui.ScreenOrientation
 end, Enum.ScreenOrientation.LandscapeSensor, { studio = "LandscapeSensor, recording docs_input_play_1", covers = { "Enum.ScreenOrientation.LandscapeSensor" } })
 Default("StarterGui.VirtualCursorMode", "The default value is VirtualCursorMode.Default", function()
-	return (StarterGui :: any).VirtualCursorMode
-end, (Enum :: any).VirtualCursorMode.Default, { known = "r-interface has no StarterGui.VirtualCursorMode" })
+	return select(2, pcall(function()
+		return (StarterGui :: any).VirtualCursorMode
+	end))
+end, "The current thread cannot read 'VirtualCursorMode' (lacking capability PluginOrOpenCloud)", { studio = "a client's script cannot read it (lacking capability PluginOrOpenCloud), recording docs_input_play_5, made with our own automation tool" })
 
 -- Sound
 Default("Sound.Volume", "defaults to 0.5", function()
