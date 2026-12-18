@@ -55,3 +55,21 @@ Case("TeleportService:PromptExperienceDetailsAsync", "Prompts the specified Play
 	Frames(120)
 	Is(not Done, "still waiting on the prompt two seconds later")
 end, { known = "r-engine has no prompt: its stand-in answers a PromptExperienceDetailsResult at once, where a client waits for the player" })
+
+-- A client that did not arrive by a teleport, as a playing Roblox Studio 0.747 client answered (r-engine's recording
+-- tools/parity/expected/teleport_arriving.txt): GetArrivingTeleportGui gives one value, nil, at once, and its own SetTeleportGui, which
+-- it takes, does not make one
+Case("TeleportService:GetArrivingTeleportGui", "This function returns the customLoadingScreen the LocalPlayer arrived into the place with", function()
+	local TeleportService = game:GetService("TeleportService") :: any
+	local Started = os.clock()
+	local Got = table.pack(TeleportService:GetArrivingTeleportGui())
+	Eq(Got.n, 1, "how many values it gives")
+	Eq(Got[1], nil, "what it gives a client that did not arrive by a teleport")
+	local Gui = Instance.new("ScreenGui")
+	Gui.Name = "Loading"
+	local Set = table.pack(pcall(TeleportService.SetTeleportGui, TeleportService, Gui))
+	Eq(Set[1], true, "whether a client's SetTeleportGui is taken")
+	Eq(TeleportService:GetArrivingTeleportGui(), nil, "what it gives after the client's own SetTeleportGui")
+	Is(os.clock() - Started < 0.5, "it does not yield")
+end, { covers = { "TeleportService:SetTeleportGui" } })
+
