@@ -8,7 +8,9 @@
 //!   downloads run at once. A pinned version (`rbxassetid://N&version=V`, resolve.rs asset_ref) is asked
 //!   for as `assetId/N/version/V` (and `"version": V` in a batch) and cached apart, as `N-vV.<ext>`.
 //! - `rbxthumb://` from the thumbnail service: its WebP rendition (what Studio draws), decoded to PNG
-//!   here, else its PNG rendition. A Blocked thumbnail is the picture the service answers for it.
+//!   here, else its PNG rendition. A Blocked thumbnail is the picture the service answers for it. A thumbnail
+//!   is not fixed content (a user's current avatar), so a cached one is checked with the service again after
+//!   [`crate::resolve::THUMBNAIL_MAX_AGE`] and downloaded again only when the service names a new picture.
 //! - The cloud fonts a run reported missing.
 //! - An image asset delivery refuses (private to its creator) can be read from an open Studio: with a
 //!   Studio MCP bridge configured, the checkout's `node cli/studio-images.mjs store` reads the refused
@@ -728,6 +730,16 @@ fn record_download(file: &Path, body: &[u8]) -> Result<(), String> {
     write_atomic(&record, format!(r#"{{"sha256":"{sha256}","size":{}}}"#, body.len()).as_bytes())
 }
 
+/// Writes a cached thumbnail's record: `sha256` and `size` of its bytes as any download's, `imageUrl` the picture's URL the
+/// thumbnail service named, `checked` when the service was last asked about it (Unix seconds; resolve.rs thumbnail_checked)
+fn write_thumbnail_record(file: &Path, record: &Value) -> Result<(), String> {
+    let path = crate::resolve::record_file(file);
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory).map_err(|error| format!("creating {}: {error}", directory.display()))?;
+    }
+    write_atomic(&path, record.to_string().as_bytes())
+}
+
 /// The decoded WebP as a PNG (straight RGBA, lossless), as the renderer reads it; None when it does not decode
 fn webp_to_png(webp: &[u8]) -> Option<Vec<u8>> {
     let image = image::load_from_memory_with_format(webp, image::ImageFormat::WebP).ok()?.to_rgba8();
@@ -837,6 +849,10 @@ pub struct Downloader {
     /// never got around as the other): the process's, which r-object's downloads keep too
     limit: Arc<r_object_assets::RateLimit>,
     studio: Studio,
+    /// How long a cached thumbnail is used before the thumbnail service is asked about it again
+    thumbnail_max_age: Duration,
+    /// Whether every cached thumbnail is checked with the service, whatever its age (`assets fetch --refresh`)
+    refresh_thumbnails: bool,
 }
 
 impl Downloader {
@@ -855,6 +871,8 @@ impl Downloader {
             key_resume: Mutex::new(Duration::ZERO),
             limit: r_object_assets::RateLimit::shared(),
             studio: Studio::Node { repo: repo.to_path_buf() },
+            thumbnail_max_age: crate::resolve::thumbnail_max_age(),
+            refresh_thumbnails: false,
         }
     }
 
@@ -876,6 +894,11 @@ impl Downloader {
         if !enabled {
             self.studio = Studio::Off;
         }
+    }
+
+    /// Checks every cached thumbnail with the thumbnail service, whatever its age (`assets fetch --refresh`)
+    pub fn refresh_thumbnails(&mut self) {
+        self.refresh_thumbnails = true;
     }
 
     pub fn account(&self) -> &Account {
@@ -1411,20 +1434,73 @@ impl Downloader {
     /// An `rbxthumb://` thumbnail (`query`: what follows the scheme). Measured (fixtures/image-probe-thumb.luau,
     /// tools/analysis/image_thumb.py): Studio draws the thumbnail service's WebP rendition (a 60 x 60
     /// headshot's texels: 100% identical to the decoded WebP, 36% to the PNG rendition, which is another
-    /// encode); it is cached as PNG under a "-webp" key
+    /// encode); it is cached as PNG under a "-webp" key.
+    ///
+    /// A thumbnail is not fixed content (the service answers a user's current avatar), so a cached one is checked with
+    /// the service again once it was last checked [`crate::resolve::THUMBNAIL_MAX_AGE`] ago (or at once after
+    /// [`Self::refresh_thumbnails`]): the service's metadata names the picture's URL, kept in the thumbnail's record, and
+    /// the picture is downloaded again only when that URL changed. A check that fails keeps the cached file and counts
+    /// as a check (the service is not asked about it again before the next period). Offline the cached file is
+    /// answered whatever its age.
     pub fn fetch_thumbnail(&self, query: &str, offline: bool) -> Result<Fetched, String> {
         let query = crate::resolve::ThumbnailQuery::parse(query);
         let key = query.key();
-        if let Some(cached) = self.cached(&key) {
-            let bytes = std::fs::read(&cached).map_err(|error| error.to_string())?;
-            return Ok(Fetched::new(cached, sniff(&bytes)));
-        }
-        if offline {
+        let cached = self.cached(&key);
+        let serve = |file: &Path| -> Result<Fetched, String> {
+            let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
+            Ok(Fetched::new(file.to_path_buf(), sniff(&bytes)))
+        };
+        if let Some(file) = &cached {
+            if offline || !(self.refresh_thumbnails || crate::resolve::thumbnail_due(file, self.thumbnail_max_age)) {
+                return serve(file);
+            }
+        } else if offline {
             return Err("offline and not cached".into());
         }
+        // One request to the service per thumbnail at a time: while one checks a cached thumbnail, another request
+        // for it gets the cached file; with none cached, it waits for the first one's answer
+        let flight_key = self.assets.join(&key);
+        let (shared, first) = {
+            let mut flights = in_flight().lock().unwrap();
+            match flights.get(&flight_key) {
+                Some(shared) => (shared.clone(), false),
+                None => {
+                    let shared: Shared = Arc::new((Mutex::new(None), Condvar::new()));
+                    flights.insert(flight_key.clone(), shared.clone());
+                    (shared, true)
+                }
+            }
+        };
+        if first {
+            let mut flight = Flight { key: flight_key, shared, answer: None };
+            let result = self.download_thumbnail(&query, &key, cached);
+            flight.answer = Some(result.clone());
+            return result;
+        }
+        if let Some(file) = &cached {
+            return serve(file);
+        }
+        let (answer, ready) = &*shared;
+        let mut answer = answer.lock().unwrap();
+        while answer.is_none() {
+            answer = ready.wait(answer).unwrap();
+        }
+        answer.clone().unwrap()
+    }
+
+    /// [`Self::fetch_thumbnail`]'s request to the thumbnail service: the WebP rendition, else the PNG one, each
+    /// downloaded only when its URL is not the one `cached` was downloaded from
+    fn download_thumbnail(&self, query: &crate::resolve::ThumbnailQuery, key: &str, cached: Option<PathBuf>) -> Result<Fetched, String> {
         let (kind, id) = (&query.kind, &query.id);
         let endpoint = thumbnail_endpoint(kind, id, &format!("{}x{}", query.w, query.h));
-        let download = |format: &str| -> Result<Vec<u8>, String> {
+        let record: Option<Value> = cached
+            .as_deref()
+            .and_then(|file| std::fs::read(crate::resolve::record_file(file)).ok())
+            .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+            .filter(Value::is_object);
+        let known_url = record.as_ref().and_then(|record| record["imageUrl"].as_str().map(str::to_string));
+        // A rendition: its URL, and its body unless that URL is the cached file's
+        let rendition = |format: &str| -> Result<(String, Option<Vec<u8>>), String> {
             let meta = self.get(&format!("{endpoint}&format={format}"), Vec::new(), 5, false).map_err(|error| error.message)?;
             if !meta.ok() {
                 return Err(format!("thumbnail metadata failed (HTTP {})", meta.status));
@@ -1434,6 +1510,9 @@ impl Downloader {
             let Some(image_url) = first["imageUrl"].as_str().filter(|url| !url.is_empty()) else {
                 return Err(format!("no thumbnail for {kind} {id}"));
             };
+            if cached.is_some() && known_url.as_deref() == Some(image_url) {
+                return Ok((image_url.to_string(), None));
+            }
             let image = self.get(image_url, Vec::new(), 5, false).map_err(|error| error.message)?;
             if !image.ok() {
                 return Err(format!("thumbnail download failed (HTTP {})", image.status));
@@ -1442,25 +1521,58 @@ impl Downloader {
             if sniff(&body).kind != "image" {
                 return Err(format!("invalid thumbnail image for {kind} {id}"));
             }
-            Ok(body)
+            Ok((image_url.to_string(), Some(body)))
         };
-        std::fs::create_dir_all(&self.assets).map_err(|error| format!("creating {}: {error}", self.assets.display()))?;
-        // Some thumbnail endpoints reject WebP; that must still reach the PNG fallback
-        if let Ok(webp) = download("Webp") {
-            if sniff(&webp).ext == ".webp" {
-                if let Some(png) = webp_to_png(&webp) {
-                    let file = self.assets.join(format!("{key}.png"));
-                    write_atomic(&file, &png)?;
-                    return Ok(Fetched::new(file, sniff(&png)));
-                }
+        // Some thumbnail endpoints reject WebP; that must still reach the PNG fallback. A WebP that does not decode
+        // is no answer either.
+        let webp = rendition("Webp").and_then(|(url, body)| match body {
+            None => Ok((url, None)),
+            Some(body) if sniff(&body).ext == ".webp" => webp_to_png(&body).map(|png| (url, Some(png))).ok_or_else(|| "the WebP rendition does not decode".to_string()),
+            Some(_) => Err("no WebP rendition".to_string()),
+        });
+        let answer = webp.or_else(|_| rendition("Png"));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let (url, body) = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                let Some(file) = cached else {
+                    return Err(error);
+                };
+                // Kept, and counted as a check: the service is not asked about it again before the next period
+                let bytes = std::fs::read(&file).map_err(|error| error.to_string())?;
+                let mut record = record.unwrap_or_else(|| json!({}));
+                record["sha256"] = json!(crate::engine::text::digest::sha256_hex(&bytes));
+                record["size"] = json!(bytes.len());
+                record["checked"] = json!(now);
+                let _ = write_thumbnail_record(&file, &record);
+                return Ok(Fetched::new(file, sniff(&bytes)));
             }
-        }
-        // No WebP, or one that does not decode: the PNG rendition
-        let body = download("Png")?;
-        let sniffed = sniff(&body);
-        let file = self.assets.join(format!("{key}{}", sniffed.ext));
-        write_atomic(&file, &body)?;
-        Ok(Fetched::new(file, sniffed))
+        };
+        let (file, bytes) = match body {
+            // The same picture: the cached file stays as it is
+            None => {
+                let file = cached.ok_or("thumbnail: no cached file")?;
+                let bytes = std::fs::read(&file).map_err(|error| error.to_string())?;
+                (file, bytes)
+            }
+            Some(body) => {
+                std::fs::create_dir_all(&self.assets).map_err(|error| format!("creating {}: {error}", self.assets.display()))?;
+                let file = self.assets.join(format!("{key}{}", sniff(&body).ext));
+                // A new picture replaces the file by rename (render directories' links to it keep the old one); the
+                // same bytes keep their file
+                if !(cached.as_ref() == Some(&file) && std::fs::read(&file).is_ok_and(|old| old == body)) {
+                    write_atomic(&file, &body)?;
+                }
+                if let Some(old) = cached.filter(|old| *old != file) {
+                    let _ = std::fs::remove_file(crate::resolve::record_file(&old));
+                    let _ = std::fs::remove_file(old);
+                }
+                (file, body)
+            }
+        };
+        let record = json!({ "sha256": crate::engine::text::digest::sha256_hex(&bytes), "size": bytes.len(), "imageUrl": url, "checked": now });
+        write_thumbnail_record(&file, &record)?;
+        Ok(Fetched::new(file, sniff(&bytes)))
     }
 
     /// One URI that needs the network: a thumbnail or an asset id. Local URIs (`rbxasset://`, `file://`)
@@ -1619,12 +1731,13 @@ impl Downloader {
 
 // The command
 
-const USAGE: &str = "usage: r-interface assets fetch [--repo <dir>] [--offline] [--fonts] [--no-studio] [--json] [--stdin] <uri>...\n       r-interface assets account [--repo <dir>] [--json]";
+const USAGE: &str = "usage: r-interface assets fetch [--repo <dir>] [--offline] [--fonts] [--no-studio] [--json] [--stdin] [--refresh] <uri>...\n       r-interface assets account [--repo <dir>] [--json]";
 
 /// `r-interface assets fetch <uri>...`: resolves content URIs as a render does (the asset cache, downloads,
 /// Studio's install, local files, Studio reads), and prints each one's file or error. `--fonts`: the
 /// arguments are cloud font asset ids (a run's missingFontAssets). `--stdin`: more URIs, one per line.
-/// `--json`: an array of `{uri, file, kind, mime}` / `{uri, error}`. Exits 1 when any failed.
+/// `--refresh`: every `rbxthumb://` among them is checked with the thumbnail service now, whatever its age
+/// (online). `--json`: an array of `{uri, file, kind, mime}` / `{uri, error}`. Exits 1 when any failed.
 ///
 /// `r-interface assets account`: how private assets are asked for: "api key", "broker", "cookie", "api key, then cookie"
 /// (or broker) or "none". `--json`: `{"access": "broker" | "cookie" | null, "apiKey": true | false, "cookieSetting":
@@ -1632,6 +1745,7 @@ const USAGE: &str = "usage: r-interface assets fetch [--repo <dir>] [--offline] 
 /// token nor the key is printed.
 pub fn cli(args: &[String]) -> i32 {
     let (mut repo, mut offline, mut fonts, mut studio, mut json_output, mut stdin) = (None, false, false, true, false, false);
+    let mut refresh = false;
     let mut uris = Vec::new();
     let mut words = args.iter().skip(1);
     while let Some(word) = words.next() {
@@ -1649,6 +1763,7 @@ pub fn cli(args: &[String]) -> i32 {
             "--no-studio" => studio = false,
             "--json" => json_output = true,
             "--stdin" => stdin = true,
+            "--refresh" => refresh = true,
             value if value.starts_with("--") => {
                 eprintln!("r-interface assets: unknown option {value}\n{USAGE}");
                 return 2;
@@ -1683,6 +1798,9 @@ pub fn cli(args: &[String]) -> i32 {
                 uris.extend(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string));
             }
             resolver.downloads_mut().set_studio(studio);
+            if refresh {
+                resolver.refresh_thumbnails();
+            }
             let results: Vec<(String, Result<Fetched, String>)> = if fonts {
                 let downloads = resolver.downloads_mut();
                 uris.iter().map(|id| (id.clone(), downloads.fetch_asset_id(id, false, offline, None))).collect()
@@ -1867,6 +1985,8 @@ pub(crate) mod tests {
                 key_resume: Mutex::new(Duration::ZERO),
                 limit: Arc::default(),
                 studio: Studio::Off,
+                thumbnail_max_age: crate::resolve::THUMBNAIL_MAX_AGE,
+                refresh_thumbnails: false,
             }
         }
 
@@ -3040,6 +3160,164 @@ pub(crate) mod tests {
         for query in ["type=AvatarHeadShot&id=5&w=60&h=60", "type=GroupIcon&id=5"] {
             let fetched = downloader.fetch_thumbnail(query, false).unwrap();
             assert_eq!(std::fs::read(&fetched.file).unwrap(), png());
+        }
+    }
+
+    /// Sets `file`'s modification time `seconds` back
+    fn age(file: &Path, seconds: u64) {
+        let file = std::fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(seconds)).unwrap();
+    }
+
+    /// Sets a cached thumbnail's last check `seconds` back in its record
+    fn checked_ago(file: &Path, seconds: u64) {
+        let path = crate::resolve::record_file(file);
+        let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        record["checked"] = json!(now - seconds);
+        std::fs::write(&path, record.to_string()).unwrap();
+    }
+
+    /// A lossless WebP of 2 x 1 RGBA `pixels`
+    fn webp_of(pixels: &[u8; 8]) -> Vec<u8> {
+        let mut webp = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut webp).encode(pixels, 2, 1, image::ExtendedColorType::Rgba8).unwrap();
+        webp
+    }
+
+    /// A user's headshot cached days ago (before thumbnails had records) is checked with the service again and replaced
+    /// by rename (a render directory's link keeps the old picture); a fresh one is not checked; the same picture URL is not
+    /// downloaded again; a check that fails keeps the cached file and is not repeated before the next period
+    #[test]
+    fn a_stale_thumbnail_is_checked_again_and_replaced() {
+        let temp = Temp::new("stale-thumbnail");
+        let assets = temp.0.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let file = assets.join("thumb-AvatarHeadShot-7-60x60-webp.png");
+        std::fs::write(&file, png()).unwrap();
+        age(&file, 3 * 24 * 3600);
+        let linked = temp.0.join("render-link.png");
+        std::fs::hard_link(&file, &linked).unwrap();
+        let pixels = [10u8, 20, 30, 255, 200, 100, 50, 255];
+        let webp = webp_of(&pixels);
+        let fake = Fake::new(move |seen| {
+            if seen.url.starts_with("https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=7&size=60x60&format=Webp") {
+                return ok(r#"{"data":[{"state":"Completed","imageUrl":"https://cdn.example/avatar-v2"}]}"#);
+            }
+            assert_eq!(seen.url, "https://cdn.example/avatar-v2");
+            ok(webp.clone())
+        });
+        let downloader = Downloader::for_tests(&assets, fake.clone());
+        let query = "type=AvatarHeadShot&id=7&w=60&h=60";
+        let fetched = downloader.fetch_thumbnail(query, false).unwrap();
+        assert_eq!(fetched.file, file);
+        let decoded = image::open(&file).unwrap().to_rgba8();
+        assert_eq!(decoded.as_raw().as_slice(), &pixels[..], "the new picture");
+        assert_eq!(std::fs::read(&linked).unwrap(), png(), "a link to the old file keeps the old picture");
+        assert_eq!(fake.seen().len(), 2);
+        let record = record(&assets, "thumb-AvatarHeadShot-7-60x60-webp.png");
+        assert_eq!(record["imageUrl"], "https://cdn.example/avatar-v2");
+        assert_eq!(record["sha256"], sha256(&std::fs::read(&file).unwrap()));
+        // Fresh: not checked
+        fake.clear();
+        assert_eq!(downloader.fetch_thumbnail(query, false).unwrap(), fetched);
+        assert!(fake.seen().is_empty(), "a fresh thumbnail is not checked");
+        // Stale, the same picture: only the metadata is asked, the file is kept
+        let bytes = std::fs::read(&file).unwrap();
+        checked_ago(&file, 3600);
+        assert_eq!(downloader.fetch_thumbnail(query, false).unwrap(), fetched);
+        assert_eq!(fake.urls().len(), 1, "an unchanged picture is not downloaded again: {:?}", fake.urls());
+        assert!(fake.urls()[0].contains("format=Webp"));
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        fake.clear();
+        assert_eq!(downloader.fetch_thumbnail(query, false).unwrap(), fetched);
+        assert!(fake.seen().is_empty(), "the check counts");
+        // Stale and every check fails: the cached file is answered, and the failed check counts as one
+        let failures: Vec<(&str, Answer)> = vec![
+            ("network", Box::new(|_| Err("network down".into()))),
+            ("HTTP error", Box::new(|_| status(500, &[], "error"))),
+            ("no thumbnail", Box::new(|_| ok(r#"{"data":[{"state":"Pending","imageUrl":null}]}"#))),
+            ("image download", Box::new(|seen| if seen.url.contains("format=") { ok(r#"{"data":[{"imageUrl":"https://cdn.example/avatar-v3"}]}"#) } else { status(503, &[], "unavailable") })),
+            ("rate limit", Box::new(|_| status(429, &[("retry-after", "1")], ""))),
+        ];
+        for (name, answer) in failures {
+            fake.answer(answer);
+            fake.clear();
+            checked_ago(&file, 3600);
+            let kept = downloader.fetch_thumbnail(query, false).unwrap();
+            assert_eq!((kept.file.clone(), std::fs::read(&kept.file).unwrap()), (file.clone(), bytes.clone()), "{name}");
+            assert!(!fake.seen().is_empty(), "{name}: checked");
+            fake.clear();
+            assert_eq!(downloader.fetch_thumbnail(query, false).unwrap().file, file, "{name}");
+            assert!(fake.seen().is_empty(), "{name}: a failed check is not repeated at once");
+        }
+        // A failed check of a file with no record yet keeps it too, and records the check
+        let legacy = assets.join("thumb-AvatarHeadShot-8-60x60-webp.png");
+        std::fs::write(&legacy, png()).unwrap();
+        age(&legacy, 3600);
+        fake.answer(|_| Err("network down".into()));
+        assert_eq!(std::fs::read(downloader.fetch_thumbnail("type=AvatarHeadShot&id=8&w=60&h=60", false).unwrap().file).unwrap(), png());
+        fake.clear();
+        downloader.fetch_thumbnail("type=AvatarHeadShot&id=8&w=60&h=60", false).unwrap();
+        assert!(fake.seen().is_empty());
+    }
+
+    /// Offline a stale thumbnail is answered as it is; an uploaded asset is never asked about again, whatever its age;
+    /// the resolver draws a stale thumbnail's cached file at once and has the downloader check it; `--refresh` checks a
+    /// fresh one
+    #[test]
+    fn only_online_thumbnails_are_checked_again() {
+        let temp = Temp::new("thumbnail-ages");
+        let assets = temp.0.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let thumb = assets.join("thumb-AvatarHeadShot-9-150x150-webp.png");
+        std::fs::write(&thumb, png()).unwrap();
+        age(&thumb, 3 * 24 * 3600);
+        let asset = assets.join("55.png");
+        std::fs::write(&asset, png()).unwrap();
+        record_download(&asset, &png()).unwrap();
+        age(&asset, 300 * 24 * 3600);
+        let uri = "rbxthumb://type=AvatarHeadShot&id=9".to_string();
+        let fake = Fake::new(|seen| panic!("NETWORK WAS ATTEMPTED: {}", seen.url));
+        // Offline: neither is asked about
+        let downloader = Downloader::for_tests(&assets, fake.clone());
+        assert_eq!(downloader.fetch_thumbnail("type=AvatarHeadShot&id=9", true).unwrap().file, thumb);
+        let mut offline = crate::resolve::tests::resolver_with(&assets, true, fake.clone());
+        offline.refresh_thumbnails();
+        let (local, left) = offline.resolve_local(std::slice::from_ref(&uri));
+        assert_eq!((local[&uri].as_ref().unwrap(), left.len()), (&thumb, 0));
+        assert_eq!(offline.resolve_all(&[uri.clone(), "rbxassetid://55".into()])[&uri].as_ref().unwrap(), &thumb);
+        // Online: the uploaded asset is still not asked about
+        assert_eq!(downloader.fetch_asset_id("55", true, false, None).unwrap().file, asset);
+        let mut online = crate::resolve::tests::resolver_with(&assets, false, fake.clone());
+        assert_eq!(online.resolve_all(&["rbxassetid://55".to_string()])["rbxassetid://55"].as_ref().unwrap(), &asset);
+        assert!(fake.seen().is_empty());
+        // Online, the stale thumbnail: its cached file now, and left for the downloader, which checks it
+        let (local, left) = online.resolve_local(&[uri.clone(), "rbxassetid://55".into()]);
+        assert_eq!((local[&uri].as_ref().unwrap(), left), (&thumb, vec![uri.clone()]));
+        let webp = webp_of(&[1, 2, 3, 255, 4, 5, 6, 255]);
+        fake.answer(move |seen| if seen.url.contains("format=") { ok(r#"{"data":[{"imageUrl":"https://cdn.example/nine"}]}"#) } else { ok(webp.clone()) });
+        assert_eq!(online.resolve_all(std::slice::from_ref(&uri))[&uri].as_ref().unwrap(), &thumb);
+        assert_eq!(fake.urls().len(), 2, "checked, and the picture downloaded once: {:?}", fake.urls());
+        fake.clear();
+        let (_, left) = online.resolve_local(std::slice::from_ref(&uri));
+        assert!(left.is_empty() && fake.seen().is_empty(), "fresh now");
+        // --refresh: checked whatever its age; the same picture is not downloaded again
+        online.refresh_thumbnails();
+        assert_eq!(online.resolve_all(std::slice::from_ref(&uri))[&uri].as_ref().unwrap(), &thumb);
+        assert_eq!(fake.urls().len(), 1, "{:?}", fake.urls());
+    }
+
+    #[test]
+    fn the_thumbnail_period_can_be_set() {
+        let max_age = crate::resolve::max_age_from;
+        assert_eq!(crate::resolve::THUMBNAIL_MAX_AGE, Duration::from_secs(1800));
+        assert_eq!(max_age(None), Duration::from_secs(1800));
+        assert_eq!(max_age(Some(" 60 ")), Duration::from_secs(60));
+        assert_eq!(max_age(Some("0")), Duration::ZERO);
+        assert_eq!(max_age(Some("0.5")), Duration::from_millis(500));
+        for unusable in ["", "abc", "-5", "inf", "NaN"] {
+            assert_eq!(max_age(Some(unusable)), Duration::from_secs(1800), "{unusable}");
         }
     }
 

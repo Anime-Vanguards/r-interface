@@ -4,7 +4,8 @@
 //! `rbxasset://` comes from the local Studio install, `rbxassetid://N` (and `roblox.com/asset/?id=N`,
 //! bare ids) from the asset cache (`<state dir>/assets/<id>.<ext>` when its download record matches
 //! it, offline any such file; a cached decal / texture model resolves to the image it references),
-//! `rbxthumb://` from its cached WebP rendition, `file://` from its file (the PNG snapshot the engine
+//! `rbxthumb://` from its cached WebP rendition (checked with the thumbnail service again once it is
+//! [`THUMBNAIL_MAX_AGE`] old, online), `file://` from its file (the PNG snapshot the engine
 //! emulator writes of an EditableImage a script shows). What is not local is downloaded (download.rs,
 //! the desktop build; the web build only has its bundle). ViewportFrame images (`r-interface-viewport://`)
 //! come from the 3D worker (viewports.rs, the desktop build).
@@ -30,6 +31,8 @@ pub struct Resolver {
     /// Whether ViewportFrame pictures are kept for later processes (one-shot renders); the desktop app
     /// draws them anew as they change and keeps none
     persist_viewports: bool,
+    /// Whether every cached thumbnail is checked with the thumbnail service, whatever its age (`--refresh`)
+    refresh_thumbnails: bool,
     /// The 3D worker that draws ViewportFrames (viewports.rs)
     #[cfg(feature = "native")]
     worker: crate::viewports::ViewportWorker,
@@ -58,6 +61,7 @@ impl Resolver {
             content_roots: None,
             viewports: Value::Null,
             persist_viewports: true,
+            refresh_thumbnails: false,
         }
     }
 
@@ -102,7 +106,8 @@ impl Resolver {
     }
 
     /// Resolves every URI (in order, duplicates once): local answers first, then the downloads, then
-    /// the ViewportFrame images from the 3D worker.
+    /// the ViewportFrame images from the 3D worker. A cached thumbnail due to be checked again goes to the downloader,
+    /// which answers the cached file when the service can't be asked.
     pub fn resolve_all(&mut self, uris: &[String]) -> BTreeMap<String, Resolution> {
         let mut results = BTreeMap::new();
         let mut seen = HashSet::new();
@@ -116,10 +121,10 @@ impl Resolver {
                 continue;
             }
             match self.local(uri) {
-                Some(result) => {
+                Some(result) if !self.thumbnail_to_check(uri, &result) => {
                     results.insert(uri.clone(), result);
                 }
-                None => remote.push(uri.clone()),
+                _ => remote.push(uri.clone()),
             }
         }
         results.extend(self.download(&remote));
@@ -127,8 +132,29 @@ impl Resolver {
         results
     }
 
+    /// Asks the thumbnail service again about every cached thumbnail resolved from now on, whatever its age
+    /// (`r-interface assets fetch --refresh`); offline nothing is asked
+    pub fn refresh_thumbnails(&mut self) {
+        self.refresh_thumbnails = true;
+        #[cfg(feature = "native")]
+        self.downloads.refresh_thumbnails();
+    }
+
+    /// Whether `uri` is a cached thumbnail (`answer`, local's) that is to be checked with the thumbnail service now:
+    /// online, and last checked [`thumbnail_max_age`] ago or longer (or `--refresh`)
+    fn thumbnail_to_check(&self, uri: &str, answer: &Resolution) -> bool {
+        if self.offline || !uri.trim().to_ascii_lowercase().starts_with("rbxthumb://") {
+            return false;
+        }
+        let Ok(file) = answer else {
+            return false;
+        };
+        self.refresh_thumbnails || thumbnail_due(file, thumbnail_max_age())
+    }
+
     /// [`Resolver::resolve_all`]'s first step alone: what local files and the asset cache answer at once, and the URIs left for
-    /// downloads and the ViewportFrames' 3D renders (in their order, each once)
+    /// downloads and the ViewportFrames' 3D renders (in their order, each once). A cached thumbnail due to be checked again
+    /// is in both: its cached file is drawn now, and the next step answers the file it has after the check.
     pub fn resolve_local(&mut self, uris: &[String]) -> (BTreeMap<String, Resolution>, Vec<String>) {
         let (mut results, mut left, mut seen) = (BTreeMap::new(), Vec::new(), HashSet::new());
         for uri in uris {
@@ -137,6 +163,9 @@ impl Resolver {
             }
             match self.local(uri) {
                 Some(result) => {
+                    if self.thumbnail_to_check(uri, &result) {
+                        left.push(uri.clone());
+                    }
                     results.insert(uri.clone(), result);
                 }
                 None => left.push(uri.clone()),
@@ -362,6 +391,44 @@ pub(crate) fn downloaded(file: &Path, bytes: &[u8]) -> bool {
         map.insert(file.to_path_buf(), stamp);
     }
     matches
+}
+
+/// How long a cached `rbxthumb://` picture is used before the thumbnail service is asked again. A thumbnail is not
+/// fixed content: the service answers a user's current avatar, a game's current icon. Uploaded assets (`rbxassetid://`)
+/// are and are never asked again.
+pub(crate) const THUMBNAIL_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// [`THUMBNAIL_MAX_AGE`], or `R_INTERFACE_THUMBNAIL_MAX_AGE` in seconds (0: asked again at every resolution)
+pub(crate) fn thumbnail_max_age() -> std::time::Duration {
+    static MAX_AGE: OnceLock<std::time::Duration> = OnceLock::new();
+    *MAX_AGE.get_or_init(|| max_age_from(std::env::var("R_INTERFACE_THUMBNAIL_MAX_AGE").ok().as_deref()))
+}
+
+/// The age a setting of `R_INTERFACE_THUMBNAIL_MAX_AGE` names: seconds, else the default
+pub(crate) fn max_age_from(value: Option<&str>) -> std::time::Duration {
+    value
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        .map_or(THUMBNAIL_MAX_AGE, |seconds| std::time::Duration::from_secs_f64(seconds.min(1e12)))
+}
+
+/// When the thumbnail service was last asked about the cached thumbnail `file`: its record's `checked` (Unix
+/// seconds, download.rs fetch_thumbnail), else the file's modification time (a file cached before thumbnails had records)
+pub(crate) fn thumbnail_checked(file: &Path) -> Option<SystemTime> {
+    let record = std::fs::read(record_file(file)).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+    match record.as_ref().and_then(|record| record["checked"].as_f64()).filter(|seconds| seconds.is_finite() && *seconds >= 0.0) {
+        Some(seconds) => SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs_f64(seconds)),
+        None => std::fs::metadata(file).and_then(|metadata| metadata.modified()).ok(),
+    }
+}
+
+/// Whether the cached thumbnail `file` is due to be checked with the thumbnail service again: last checked `max_age`
+/// ago or longer, never, or at a time after now (a clock set back)
+pub(crate) fn thumbnail_due(file: &Path, max_age: std::time::Duration) -> bool {
+    match thumbnail_checked(file) {
+        Some(checked) => SystemTime::now().duration_since(checked).map_or(true, |age| age >= max_age),
+        None => true,
+    }
 }
 
 /// cli/assets.mjs filePathFromUri: a `file://` URI's path (`file:///C:/x` and `file://C:/x`, `%xx`
@@ -790,6 +857,7 @@ pub(crate) mod tests {
             content_roots: None,
             viewports: Value::Null,
             persist_viewports: true,
+            refresh_thumbnails: false,
         }
     }
 
