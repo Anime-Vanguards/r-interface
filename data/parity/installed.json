@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "12d29d005572430a2732dc7437e485ad2ee82247",
+			"commit": "ccea2e26a6d06a6bddb11bd52e9a05b54d035ed7",
 			"pins": {
 				"r-engine": "6ea7f63f1865a00ddb7f7e7f12b3d884e6c72d41"
 			},
@@ -25,7 +25,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "12d29d005572430a2732dc7437e485ad2ee82247",
+			"commit": "ccea2e26a6d06a6bddb11bd52e9a05b54d035ed7",
 			"pins": {
 				"r-engine": "6ea7f63f1865a00ddb7f7e7f12b3d884e6c72d41"
 			},
@@ -134,14 +134,14 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "12d29d005572430a2732dc7437e485ad2ee82247",
+			"commit": "ccea2e26a6d06a6bddb11bd52e9a05b54d035ed7",
 			"pins": {
 				"r-engine": "6ea7f63f1865a00ddb7f7e7f12b3d884e6c72d41"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
 			"sources": {
-				"native/src/engine/input/docs/modes_touch.luau": "3731a68f39bf3a6df81cd7bdb2314b53bd9ed165f0343500fb1b4e48499e42f3",
+				"native/src/engine/input/docs/modes_touch.luau": "ed51c89bdac9cb00a7b46e969112f84e75df459257ea72f5d1910993e38024ce",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "31810d75ca01b2e364bf54d7cd7a2c55a8cd239f3aed53c86dba3c48c9925209",
 				"native/src/engine/input": "dac1ced16546b7f04262a05446ff33256fb96f680614fa14bb7ade28742fd2dc",
@@ -168,6 +168,9 @@
 					"result": "pass"
 				},
 				"TouchMovementMode.DynamicThumbstick: Change the movement controller to the dynamic thumbstick": {
+					"result": "pass"
+				},
+				"TouchMovementMode.Thumbstick: Change the movement controller to the classic thumbstick": {
 					"result": "pass"
 				},
 				"DevTouchMovementMode.DynamicThumbstick: The player's character is controlled with a virtual thumbstick that appears when they touch the lower portion of the screen. Jumping is controlled with a separate button": {
