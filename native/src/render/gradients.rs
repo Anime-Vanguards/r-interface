@@ -4,6 +4,15 @@ use super::geometry::{array, component, f32_round as f, gpu8, number, Rect};
 use serde::Serialize;
 use serde_json::Value;
 
+/// The value of a sequence just past t: where keypoints share t (a hard stop), the last of them's, which [`sequence`]
+/// (the value arriving at t, the first's) leaves out
+fn sequence_after(keys: &[Vec<f64>], t: f64, n: usize, default: f64) -> Vec<f64> {
+    match keys.iter().rposition(|k| k[0] == t) {
+        Some(last) if keys.iter().filter(|k| k[0] == t).count() > 1 => sequence(&keys[last..], t, n, default),
+        _ => sequence(keys, t, n, default),
+    }
+}
+
 fn sequence(keys: &[Vec<f64>], t: f64, n: usize, default: f64) -> Vec<f64> {
     if keys.is_empty() {
         return vec![default; n];
@@ -728,14 +737,23 @@ pub fn gradient_mesh(
             times.dedup();
         }
     }
-    let knot = |t: f64| {
-        let c = sequence(&colours, t.clamp(0., 1.), 3, 1.);
-        let tr = sequence(&transparency, t.clamp(0., 1.), 1, 0.);
+    let knot = |t: f64, after: bool| {
+        let at = if after { sequence_after } else { sequence };
+        let c = at(&colours, t.clamp(0., 1.), 3, 1.);
+        let tr = at(&transparency, t.clamp(0., 1.), 1, 0.);
         // The squared colour is held in 8 bits
         let squared = |v: f64| (v * v * 255. + 0.5).floor() / 255.;
         [t, squared(c[0]), squared(c[1]), squared(c[2]), 1. - tr[0]]
     };
-    form.knots = times.iter().map(|t| knot(*t)).collect();
+    // Keypoints that share a time are a hard stop: the colour arriving there and the colour leaving, two knots at that t
+    // (Studio 0.751.630, ui-draw/gradient-keypoints 2026-12-18: red, red at 0.5, blue at 0.5, blue draws red then blue)
+    form.knots = times
+        .iter()
+        .flat_map(|t| {
+            let (arriving, leaving) = (knot(*t, false), knot(*t, true));
+            if arriving == leaving { vec![arriving] } else { vec![arriving, leaving] }
+        })
+        .collect();
     let gaps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
     let even = gaps.iter().all(|gap| (gap - gaps[0]).abs() < 1e-6 * (window[1] - window[0]));
     // An evenly spaced list is drawn from its keypoints, in 256 steps between two of them (the colour 5 px
@@ -768,6 +786,17 @@ pub fn gradient_mesh(
 mod tests {
     use super::*;
     use serde_json::json;
+    /// Keypoints that share a time are a hard stop: red up to 0.5, blue from it (Studio 0.751.630, ui-draw/gradient-keypoints
+    /// 2026-12-18, the RedBlueStep and HardStop bars)
+    #[test]
+    fn keypoints_at_one_time_are_a_hard_stop() {
+        let g = json!({"color":[[0,1,0,0],[0.5,1,0,0],[0.5,0,0,1],[1,0,0,1]]});
+        let field = gradient_vertex_field(&g, [0., 0., 100., 1.], [0., 0., 100., 1.], [255.; 3], 255.);
+        let pixel = |x: usize| &field[x * 4..x * 4 + 4];
+        assert_eq!(pixel(49), &[255., 0., 0., 255.], "the last pixel before the stop is red");
+        assert_eq!(pixel(50), &[0., 0., 255., 255.], "the first pixel past it is blue");
+        assert_eq!(pixel(75), &[0., 0., 255., 255.], "blue on to the end, not red blending into blue");
+    }
     #[test]
     fn constant_field() {
         let g = json!({});
