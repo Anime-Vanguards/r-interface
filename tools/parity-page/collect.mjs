@@ -117,7 +117,7 @@ export const CATEGORIES = [
 	{
 		id: 'gui-docs',
 		name: 'GUI as documented',
-		match: "A case matches when r-interface lays out, draws or styles GUI the way the sentence of Roblox's documentation it quotes says.",
+		match: "A case matches when r-interface lays out, draws or styles GUI the way the sentence of Roblox's documentation it quotes says, or, where a Studio recording through documented APIs answers otherwise, what the recording it names shows.",
 		roblox: DOCS,
 		groups: [
 			['docs-layout', 'Layout, sizing and constraints'],

@@ -169,14 +169,26 @@ Case("UIShadow.ShowBehindParent (default)", "Defaults to true", function()
 	Eq(Instance.new("UIShadow").ShowBehindParent, true)
 end)
 
-Case("UIShadow.ZIndex", "Since all shadows are rendered below the parent instance, ZIndex can only be negative", function()
-	local Shadow = Instance.new("UIShadow")
-	Is(Shadow.ZIndex < 0, "the default ZIndex " .. tostring(Shadow.ZIndex) .. " is negative")
-	pcall(function()
-		Shadow.ZIndex = 3
-	end)
-	Is(Shadow.ZIndex < 0, "after writing 3, ZIndex " .. tostring(Shadow.ZIndex) .. " is negative")
-end, { known = "r-interface accepts a positive UIShadow.ZIndex (3 reads back as 3); a Studio probe asks (ui-draw/shadow-zindex)" })
+Case("UIShadow.ZIndex", "Since all shadows are rendered below the parent instance, ZIndex can only be negative", function(Gui)
+	-- (as the recording draws them: a grey 90 x 60 frame over white, a hard red shadow 25 px right and down, and a blue one at -2 in
+	-- the same place)
+	local Grey, Red, Blue = Color3.fromRGB(128, 128, 128), Color3.new(1, 0, 0), Color3.new(0, 0, 1)
+	local function Hard(Card, Colour)
+		return New("UIShadow", { BlurRadius = UDim.new(0, 0), Color = Colour, Transparency = 0, Offset = UDim2.fromOffset(25, 25) }, Card)
+	end
+	Eq(Instance.new("UIShadow").ZIndex, -1, "a new one's")
+	for _, Value in { 3, 1, 0, -1, -5 } do
+		local Card = New("Frame", { Position = UDim2.fromOffset(30, 30), Size = UDim2.fromOffset(90, 60), BackgroundColor3 = Grey, BorderSizePixel = 0 }, Gui)
+		Hard(Card, Blue).ZIndex = -2
+		local First = Hard(Card, Red)
+		First.ZIndex = Value
+		Eq(First.ZIndex, Value, "written " .. Value)
+		local Pixel = Draw(Gui, Color3.new(1, 1, 1))
+		Drawn(Pixel(Card, 70, 45), Grey, "the frame over its shadows, one at " .. Value)
+		Drawn(Pixel(Card, 100, 75), if Value > -2 then Red else Blue, "the shadow at " .. Value .. " against the one at -2")
+		Card:Destroy()
+	end
+end, { draw = true, studio = "a written 0 or more is kept, and the shadow is still drawn below its frame, over one at -2 and under it at -5, recording ui-draw/shadow-zindex" })
 
 -- Path2D
 

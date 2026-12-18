@@ -6,9 +6,6 @@
 -- a case for the member, whose behaviour it does not show
 local Camera = workspace.CurrentCamera
 
--- (why r-interface misses the cases on a new SurfaceGui's defaults)
-local NewSurface = "a new SurfaceGui's defaults in the API data r-interface has: SizingMode FixedSize, MaxDistance 0, ClipsDescendants false; a Studio probe asks (ui-world/defaults)"
-
 -- A number property, read back as a 32-bit float
 local function Float(Got, Want, What)
 	Near(Got, Want, What, 1e-6 * math.max(1, math.abs(Want)))
@@ -261,24 +258,27 @@ Case("SurfaceGui.Brightness (default)", "By default, this property is 1 and can 
 	Float(Instance.new("SurfaceGui").Brightness, 1)
 end)
 
-Case("SurfaceGui.ClipsDescendants", "When set to true (default), portions of GuiObjects that fall outside of the SurfaceGui canvas borders will not be drawn", function()
-	Eq(Instance.new("SurfaceGui").ClipsDescendants, true)
-end, { known = NewSurface })
+Case("SurfaceGui.ClipsDescendants (default)", "When set to true (default), portions of GuiObjects that fall outside of the SurfaceGui canvas borders will not be drawn", function()
+	Eq(Instance.new("SurfaceGui").ClipsDescendants, false)
+end, { studio = "a SurfaceGui made with Instance.new reads false, recording ui-world/defaults" })
 
-Case("SurfaceGui.MaxDistance", "A value of 0 means there is no limit and it will render infinitely far away. The default value of 1000 works fine for most cases", function()
-	Float(Instance.new("SurfaceGui").MaxDistance, 1000)
-end, { known = NewSurface })
+Case("SurfaceGui.MaxDistance (default)", "A value of 0 means there is no limit and it will render infinitely far away. The default value of 1000 works fine for most cases", function()
+	Float(Instance.new("SurfaceGui").MaxDistance, 0)
+end, { studio = "a SurfaceGui made with Instance.new reads 0, recording ui-world/defaults" })
 
 Case("SurfaceGui.SizingMode", "When set to Enum.SurfaceGuiSizingMode.PixelsPerStud (default), the SurfaceGui renders with a variable size based on PixelsPerStud and the surface's size in studs", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
 		local Wall = Part(Made, { Size = Vector3.new(4, 2, 1), Position = Vector3.new(0, 5, 0) })
-		local Surface = New("SurfaceGui", { Face = Enum.NormalId.Front, PixelsPerStud = 50, Adornee = Wall }, PlayerGui)
+		local Surface = New("SurfaceGui", { Face = Enum.NormalId.Front, PixelsPerStud = 50, CanvasSize = Vector2.new(320, 240), Adornee = Wall }, PlayerGui)
 		table.insert(Made, Surface)
-		Eq(Surface.SizingMode, Enum.SurfaceGuiSizingMode.PixelsPerStud, "default")
+		Eq(Surface.SizingMode, Enum.SurfaceGuiSizingMode.FixedSize, "a new one's")
 		Frames()
-		Near(Surface.AbsoluteSize, Vector2.new(200, 100), "a 4 x 2 stud face at 50 px per stud")
+		Near(Surface.AbsoluteSize, Vector2.new(320, 240), "FixedSize: its CanvasSize")
+		Surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		Frames()
+		Near(Surface.AbsoluteSize, Vector2.new(200, 100), "PixelsPerStud: a 4 x 2 stud face at 50 px per stud")
 	end)
-end, { covers = { "SurfaceGui.PixelsPerStud" }, known = NewSurface })
+end, { covers = { "SurfaceGui.PixelsPerStud" }, studio = "a SurfaceGui made with Instance.new is FixedSize, recording ui-world/defaults; under FixedSize it is its CanvasSize, under PixelsPerStud a 4 x 2 stud face at 50 px per stud is 200 x 100, recording ui-world/surface-billboard-values" })
 
 Case("SurfaceGui.PixelsPerStud", "This property determines the density of pixels used for each world-space stud to render the contents of the SurfaceGui", function()
 	World(Vector3.new(0, 5, 20), Vector3.new(0, 5, 0), function(Made)
@@ -347,9 +347,9 @@ Case("BillboardGui.Brightness (default)", "By default, this property is 1 and ca
 	Float(Instance.new("BillboardGui").Brightness, 1)
 end)
 
-Case("BillboardGui.ClipsDescendants", "When set to true (default), portions of GuiObjects that fall outside of the BillboardGui canvas borders will not be drawn", function()
-	Eq(Instance.new("BillboardGui").ClipsDescendants, true)
-end, { known = "a new BillboardGui's ClipsDescendants is false in the API data r-interface has; a Studio probe asks (ui-world/defaults)" })
+Case("BillboardGui.ClipsDescendants (default)", "When set to true (default), portions of GuiObjects that fall outside of the BillboardGui canvas borders will not be drawn", function()
+	Eq(Instance.new("BillboardGui").ClipsDescendants, false)
+end, { studio = "a BillboardGui made with Instance.new reads false, recording ui-world/defaults" })
 
 Case("BillboardGui.MaxDistance (default)", "A value of 0 or inf (default) means there is no limit and it will render infinitely far away", function()
 	Eq(Instance.new("BillboardGui").MaxDistance, math.huge)

@@ -349,19 +349,32 @@ end, { covers = { "StyleRule:SetPropertyTransition" } })
 
 -- StyleBase
 
-Case("StyleBase:InsertStyleRule", "Inserts a new StyleRule so that its Priority is greater than all previous StyleRules. If priority is specified, sets the new rule's Priority to the specified value", function(Gui)
-	local S = Sheet(Gui)
-	local A = Instance.new("StyleRule")
-	A.Selector = "Frame"
-	S:InsertStyleRule(A, 7)
-	Eq(A.Priority, 7, "given priority")
-	local B = Instance.new("StyleRule")
-	B.Selector = "Frame"
-	S:InsertStyleRule(B)
-	Is(B.Priority > 7, "greater than all previous rules")
-	local Rules = S:GetStyleRules()
-	Is(Has(Rules, A) and Has(Rules, B), "both in GetStyleRules")
-end, { covers = { "StyleBase:GetStyleRules", "StyleRule.Priority" }, known = "r-interface leaves a rule inserted without a priority at Priority 0" })
+Case("StyleBase:InsertStyleRule", "Inserts a new StyleRule so that its Priority is greater than all previous StyleRules. If priority is specified, sets the new rule's Priority to the specified value", function()
+	local function Inserted(Before, Own)
+		local S = Instance.new("StyleSheet")
+		for _, Priority in Before do
+			local R = Instance.new("StyleRule")
+			R.Selector = "Frame"
+			S:InsertStyleRule(R, Priority)
+			Eq(R.Priority, Priority, "given priority " .. Priority)
+		end
+		local R = Instance.new("StyleRule")
+		R.Selector = "Frame"
+		if Own then
+			R.Priority = Own
+		end
+		S:InsertStyleRule(R)
+		local Rules = S:GetStyleRules()
+		Eq(#Rules, #Before + 1, "every rule in GetStyleRules")
+		Is(Has(Rules, R), "the inserted one in GetStyleRules")
+		return R.Priority
+	end
+	Eq(Inserted({}), 0, "into an empty sheet")
+	Eq(Inserted({ 7 }), 0, "after a rule of 7")
+	Eq(Inserted({ 50, 2 }), 0, "after rules of 50 and 2")
+	Eq(Inserted({ -3 }), 0, "after a rule of -3")
+	Eq(Inserted({ 7 }, 4), 4, "a rule with a Priority of its own keeps it")
+end, { covers = { "StyleBase:GetStyleRules", "StyleRule.Priority" }, studio = "a rule inserted without a priority gets Priority 0, also after rules of 7, of 50 and 2 and of -3, and one with a Priority of its own keeps it, recording ui-style/insert-rule-conditions" })
 
 Case("StyleBase:InsertStyleRule", "the inserted rule's Priority is greater than all previous StyleRules, so its properties take precedence", function(Gui)
 	local S = Sheet(Gui)
@@ -372,8 +385,9 @@ Case("StyleBase:InsertStyleRule", "the inserted rule's Priority is greater than 
 	S:InsertStyleRule(B)
 	local A = New("Frame", {}, Gui)
 	Frames()
-	Eq(Styled(A), Blue)
-end, { covers = { "StyleRule.Priority" }, known = "r-interface leaves a rule inserted without a priority at Priority 0, below the earlier priority-50 rule" })
+	Eq(B.Priority, 0, "the inserted rule's Priority")
+	Eq(Styled(A), Red, "the earlier priority-50 rule's colour")
+end, { covers = { "StyleRule.Priority" }, studio = "a rule inserted without a priority gets Priority 0, recording ui-style/insert-rule-conditions, and of two rules the higher Priority's colour applies (P1: 10 over 5), recording ui-style/style-priority-derive; so the earlier priority-50 rule's colour applies" })
 
 Case("StyleBase:GetStyleRules", "Returns an array of associated StyleRules", function(Gui)
 	local S = Sheet(Gui)

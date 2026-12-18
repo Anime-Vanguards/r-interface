@@ -386,15 +386,17 @@ Case("Enum.AutomaticSize.Y", "Automatically resize element along the Y axis to f
 end, { covers = { "GuiObject.AutomaticSize" } })
 
 Case("Enum.AutomaticSize.Y", "Text objects will only resize along the Y axis if their TextWrapped property is enabled", function(Gui)
-	for _, Class in { "TextLabel", "TextButton", "TextBox" } do
-		local A = New(Class, { Text = "one two three four five", Font = Enum.Font.SourceSans, TextSize = 20, TextWrapped = false, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.fromOffset(60, 0) }, Gui)
+	-- (the recording's labels: Source Sans at 18 in a 120 x 20 TextLabel)
+	local function Grown(Say, Wrapped)
+		local A = New("TextLabel", { Text = Say, Font = Enum.Font.SourceSans, TextSize = 18, TextWrapped = Wrapped, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.fromOffset(120, 20) }, Gui)
 		Frames()
-		Eq(A.AbsoluteSize.Y, 0, Class .. " unwrapped")
-		A.TextWrapped = true
-		Frames()
-		Is(A.AbsoluteSize.Y >= 40, Class .. " wrapped grows, to " .. A.AbsoluteSize.Y)
+		return A.AbsoluteSize
 	end
-end, { font = true, covers = { "GuiObject.AutomaticSize" }, known = "Studio grows an unwrapped label along Y too (data/studio/recordings/ui-layout/automatic-size.json: Text3Y, two lines, 20 to 36 px), as r-interface does" })
+	Eq(Grown("Two\nlines", false), Vector2.new(120, 36), "unwrapped, two lines: taller")
+	Eq(Grown("A somewhat longer line of text", false), Vector2.new(120, 20), "unwrapped, one line wider than the label: neither wider nor taller")
+	local Wrapped = Grown("Wrapped text that has to break across several lines in a narrow box", true)
+	Is(Wrapped.X == 120 and Wrapped.Y >= 36, "wrapped: taller, to its lines, " .. tostring(Wrapped))
+end, { font = true, covers = { "GuiObject.AutomaticSize" }, studio = "an unwrapped label grows along Y to its lines too: \"Two\\nlines\" from 120 x 20 to 120 x 36, recording ui-layout/automatic-size" })
 
 Case("Enum.SizeConstraint.RelativeXY", "The scale of X and Y are independent", function(Gui)
 	local Box = New("Frame", { Size = UDim2.fromOffset(400, 200) }, Gui)

@@ -41,6 +41,8 @@ export const GROUPS = {
 	'docs-modes_touch': { test: 'touch_camera_and_movement_modes_as_documented', sources: group('modes_touch', INPUT, SESSION, PLAY) },
 	// (a case that compares drawn text in Studio's fonts)
 	'docs-gui_effects_api': { test: 'drawn_effects_and_text_as_documented', sources: group('gui_effects_api', ...TEXT, RENDER) },
+	// (cases that measure text in Studio's fonts: the removed Enum.Font items, tabs)
+	'docs-gui_text_api': { test: 'text_properties_and_fonts_as_documented', sources: group('gui_text_api', ...TEXT) },
 };
 export const SOURCES = Object.fromEntries(Object.entries(GROUPS).map(([id, g]) => [id, g.sources]));
 

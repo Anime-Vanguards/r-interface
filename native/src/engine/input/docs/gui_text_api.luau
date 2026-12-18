@@ -338,13 +338,14 @@ local Families = {
 	TitilliumWeb = "TitilliumWeb",
 	Ubuntu = "Ubuntu",
 }
+-- The removed items: the family the reference maps each to, the family Studio's Font.fromEnum still names, and the item's weight
 local Removed = {
-	Arial = "Arimo",
-	ArialBold = "Arimo",
-	Gotham = "Montserrat",
-	GothamMedium = "Montserrat",
-	GothamBold = "Montserrat",
-	GothamBlack = "Montserrat",
+	Arial = { "Arimo", "Arial", Enum.FontWeight.Regular },
+	ArialBold = { "Arimo", "Arial", Enum.FontWeight.Bold },
+	Gotham = { "Montserrat", "GothamSSm", Enum.FontWeight.Regular },
+	GothamMedium = { "Montserrat", "GothamSSm", Enum.FontWeight.Medium },
+	GothamBold = { "Montserrat", "GothamSSm", Enum.FontWeight.Bold },
+	GothamBlack = { "Montserrat", "GothamSSm", Enum.FontWeight.Heavy },
 }
 
 local Names = {}
@@ -368,12 +369,21 @@ for Name in Removed do
 end
 table.sort(Gone)
 for _, Name in Gone do
-	local Family = "rbxasset://fonts/families/" .. Removed[Name] .. ".json"
-	local Old = if Removed[Name] == "Arimo" then "Arial.json" else "GothamSSm.json"
-	Case("Enum.Font." .. Name, Name .. " has been removed. Using it will map to the " .. Removed[Name] .. " font family of the Font data type (" .. Family .. ")", function()
-		Eq(Font.fromEnum(Enum.Font[Name]).Family, Family, "Font.fromEnum")
+	local To, Old, Weight = table.unpack(Removed[Name])
+	local Family = "rbxasset://fonts/families/" .. To .. ".json"
+	local Kept = "rbxasset://fonts/families/" .. Old .. ".json"
+	Case("Enum.Font." .. Name, Name .. " has been removed. Using it will map to the " .. To .. " font family of the Font data type (" .. Family .. ")", function(Gui)
+		Eq(Font.fromEnum(Enum.Font[Name]), Font.new(Kept, Weight, Enum.FontStyle.Normal), "Font.fromEnum")
 		local A = Instance.new(Label)
 		A.Font = Enum.Font[Name]
-		Eq(A.FontFace.Family, Family, "a label's FontFace")
-	end, { known = "Font.fromEnum maps it to rbxasset://fonts/families/" .. Old .. ", not " .. Removed[Name] })
+		Eq(A.FontFace.Family, Kept, "a label's FontFace")
+		-- (its text measures as the family it maps to at its weight, and not as Source Sans: the recording's label)
+		local function Bounds(Face)
+			return Text(Gui, { Text = "Hamburgevons 0123, WA.ji!", TextSize = 32, Size = UDim2.fromOffset(900, 40), FontFace = Face }).TextBounds
+		end
+		-- (the recording measured at device scale 1.5, this runner at 1: the families are compared with each other, not with its pixels)
+		local Got = Bounds(Font.fromEnum(Enum.Font[Name]))
+		Eq(Got, Bounds(Font.new(Family, Weight)), "measured as " .. To)
+		Is(Got ~= Bounds(Font.new("rbxasset://fonts/families/SourceSansPro.json", Weight)), "not as Source Sans: " .. tostring(Got))
+	end, { font = "studio", studio = "Font.fromEnum and a label's FontFace keep " .. Kept .. ", and its text measures as " .. To .. "'s (Gotham and Montserrat 363 x 32 px, Arial and Arimo 353 x 32), recording ui-text/font-enum-families" })
 end
