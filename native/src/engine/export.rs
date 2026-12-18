@@ -1714,8 +1714,11 @@ fn scroll(ctx: &Ctx, id: InstanceId, record: &Record) -> Option<Map<String, Json
     let mut scroll = Map::new();
     scroll.insert("window".into(), numbers(&[float32(window.x), float32(window.y), float32(window.w), float32(window.h)]));
     scroll.insert("canvas".into(), numbers(&[float32(canvas.x), float32(canvas.y), float32(canvas.w), float32(canvas.h)]));
-    scroll.insert("vertical".into(), Json::Bool(bars.vertical));
-    scroll.insert("horizontal".into(), Json::Bool(bars.horizontal));
+    // (a frame with ScrollingEnabled false keeps its bars' room in the layout but draws no bar: the docs' "If false, no scroll
+    // bars will be rendered", and Studio 0.751, recording ui-layout/scrolling-disabled/2026-12-18-010304-c7fc35, for the layout)
+    let enabled = !matches!(ctx.get(id, K::ScrollingEnabled as NameId), Some(Value::Bool(false)));
+    scroll.insert("vertical".into(), Json::Bool(bars.vertical && enabled));
+    scroll.insert("horizontal".into(), Json::Bool(bars.horizontal && enabled));
     scroll.insert("thickness".into(), number(bars.thickness));
     scroll.insert("color".into(), ctx.color(ctx.get(id, K::ScrollBarImageColor3 as NameId)));
     scroll.insert("transparency".into(), number(ctx.number(id, K::ScrollBarImageTransparency as NameId).unwrap_or(0.0)));

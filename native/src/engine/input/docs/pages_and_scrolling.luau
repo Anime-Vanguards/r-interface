@@ -297,12 +297,16 @@ Case("ui/scrolling-frames", "The frame's CanvasSize is taller than its overall h
 	Eq(B.CanvasPosition, Vector2.zero, "a canvas that fits")
 end, { covers = { "ScrollingFrame.CanvasSize" } })
 
+-- "No scroll bars will be rendered" is about drawing: the bars keep their room in the layout (Studio 0.751, recording
+-- ui-layout/scrolling-disabled/2026-12-18-010304-c7fc35: a disabled frame's window is as an enabled one's, under every inset)
 Case("ScrollingFrame.ScrollingEnabled", "Determines whether scrolling is allowed on the frame. If false, no scroll bars will be rendered", function(Gui)
 	local A = Scroller(Gui, { CanvasSize = UDim2.fromOffset(0, 300), ScrollingEnabled = false, VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar })
 	Wheel(A, -2)
 	Eq(A.CanvasPosition, Vector2.zero)
-	Near(A.AbsoluteWindowSize, Vector2.new(200, 100), "no bar")
-end)
+	Near(A.AbsoluteWindowSize, Vector2.new(190, 100), "the bar's room stays")
+	local Pixel = Draw(Gui)
+	Drawn(Pixel(A, 195, 50), Pixel(A, 100, 50), "no bar where it would be")
+end, { draw = true })
 
 Case("ScrollingFrame.ScrollingDirection", "If scrolling is disallowed in a direction, the associated scroll bar will not appear", function(Gui)
 	local Inset = Enum.ScrollBarInset.ScrollBar
