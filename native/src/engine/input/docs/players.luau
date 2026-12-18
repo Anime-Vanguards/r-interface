@@ -387,3 +387,32 @@ Case("Player.Idled", "Once the player becomes active again, Idled stops firing a
 	Eq(Active, 0, "Idled events with a key pressed every 100 s")
 	Eq(Count, 1, "Idled events once 125 s have passed since the last")
 end)
+
+-- What a client of Roblox Studio 0.751 our own automation tool ran read or got from these members, two sessions alike (recording
+-- automation/client/api_calls_client/20261218T172942)
+local StarterPlayer = game:GetService("StarterPlayer") :: any
+Case("Player.FrustumStreaming", "Enabled means the player will always stream their camera view ... Default currently behaves the same as Disabled", function()
+	local Me = Player :: any
+	local Was = Me.FrustumStreaming
+	Eq(Was, (Enum :: any).FrustumStreamingMode.Default, "FrustumStreaming at first")
+	Me.FrustumStreaming = (Enum :: any).FrustumStreamingMode.Enabled
+	Eq(Me.FrustumStreaming, (Enum :: any).FrustumStreamingMode.Enabled, "after a client script sets Enabled")
+	Me.FrustumStreaming = Was
+end)
+Case("StarterPlayer.LuaCharacterController", "Accepts a value from Enum.CharacterControlMode: Default, Legacy, NoCharacterController, or LuaCharacterController", function()
+	Eq(StarterPlayer.LuaCharacterController, (Enum :: any).CharacterControlMode.Default, "LuaCharacterController as a client reads it")
+end)
+Case("StarterPlayer.UserEmotesEnabled", "This property determines if user-owned emotes are loaded when loading avatars. Setting this property to false disables loading", function()
+	Eq(StarterPlayer.UserEmotesEnabled, true, "UserEmotesEnabled as a client reads it")
+end)
+Case("StarterPlayer:SetLoadCharacterLayeredClothing", "Writes StarterPlayer.LoadCharacterLayeredClothing, which isn't scriptable yet", function()
+	local Ok, Message = pcall(function()
+		StarterPlayer:SetLoadCharacterLayeredClothing(true)
+	end)
+	Eq(Ok, false, "whether a client script may call it")
+	Eq(Message, "The current thread cannot call 'SetLoadCharacterLayeredClothing' (lacking capability PluginOrOpenCloud)", "the error")
+end)
+Case("StarterGui.ShowDevelopmentGui", "Determines whether the contents of StarterGui is visible in Studio", function()
+	Eq((game:GetService("StarterGui") :: any).ShowDevelopmentGui, true, "ShowDevelopmentGui as a client reads it")
+end)
+
