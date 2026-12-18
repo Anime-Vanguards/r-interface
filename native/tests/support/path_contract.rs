@@ -245,7 +245,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/download.rs",
         "pub fn cli(",
-        0x50f46d7f521b1444,
+        0x22d9370b38ae291e,
     ),
     // `r-interface doctor`: no positionals and no path options; it reads the state directory, the Studio
     // install and the worker it finds, and writes nothing
@@ -731,6 +731,8 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--rojo-at",
     "--receive-buffer",
     "--record-side",
+    // (`assets fetch`: a switch, check cached thumbnails now)
+    "--refresh",
     "--render-client",
     "--rotation-clipping",
     "--run-context",
