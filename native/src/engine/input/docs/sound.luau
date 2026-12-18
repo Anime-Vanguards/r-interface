@@ -484,3 +484,75 @@ Listening("SoundService.ListenerObject", "If it is set to nil, 3D Sounds will no
 	Eq(Kind, Enum.ListenerType.Camera, "GetListener's type")
 	SameCFrame(At(), Camera.CFrame, "where GetListener says")
 end, { "SoundService.ListenerType" }, `GetListener answers Camera with ListenerType ObjectCFrame and ListenerObject nil, recording docs_input_play_3`)
+
+-- How loud a Sound placed in the world is heard for its distance from the listener: the gain r-object's mixer applies to it in what a
+-- recording's sound log plays (`Attenuation`, the mixer's own function), from what the recorder logs of it: its RollOffMode,
+-- RollOffMinDistance and RollOffMaxDistance, SoundService's RolloffScale, and the distance from where it is heard from (HeardFrom)
+-- to its part. (The reference's Linear sentence, "This is done through (RollOffMaxDistance/distance)/(RollOffMaxDistance-
+-- RollOffMinDistance)", is not linear; the mixer takes the plain reading, 1 at the minimum falling linearly to 0 at the maximum,
+-- (max - distance) / (max - min), and so do these cases)
+local function Placed(Distance, Mode, Min, Max)
+	local Camera = workspace.CurrentCamera
+	Camera.CFrame = CFrame.new(0, 300, 0)
+	local Part = New("Part", { Anchored = true, Position = Vector3.new(0, 300, -Distance) }, workspace)
+	local S = New("Sound", { Name = "Case", SoundId = TONE, RollOffMode = Enum.RollOffMode[Mode], RollOffMinDistance = Min, RollOffMaxDistance = Max }, Part)
+	return S, Part
+end
+local function Gain(S)
+	local From = At()
+	Is(From ~= nil, "a listener")
+	local Distance = (From.Position - S.Parent.Position).Magnitude
+	return Attenuation(S.RollOffMode.Name, S.RollOffMinDistance, S.RollOffMaxDistance, (SoundService :: any).RolloffScale, Distance)
+end
+local function At_(Distance, Mode, Min, Max)
+	local S, Part = Placed(Distance, Mode, Min, Max)
+	local Got = Gain(S)
+	Part:Destroy()
+	return Got
+end
+local function Rolling(Page, Quote, Body, Options)
+	Case(Page, Quote, function()
+		local Camera = workspace.CurrentCamera
+		local Before, Scale = Camera.CFrame, (SoundService :: any).RolloffScale
+		local Ok, Message = pcall(Body)
+		Camera.CFrame = Before;
+		(SoundService :: any).RolloffScale = Scale
+		if not Ok then
+			error(Message, 0)
+		end
+	end, { line = debug.info(2, "l"), covers = Options and Options.covers })
+end
+Rolling("Sound.RollOffMinDistance", "The minimum distance, in studs, at which a Sound which is parented to a BasePart or Attachment will begin to attenuate (decrease in volume)", function()
+	Eq(At_(5, "Inverse", 10, 100), 1, "the gain 5 studs away, the minimum 10")
+	Eq(At_(10, "Inverse", 10, 100), 1, "the gain at the minimum")
+	Is(At_(12, "Inverse", 10, 100) < 1, "the gain 12 studs away is less")
+	Is(At_(12, "Inverse", 20, 100) == 1, "and with a minimum of 20, it is not")
+end)
+Rolling("Sound.RollOffMaxDistance", "The maximum distance, in studs, a client's listener can be from the sound's origin and still hear it", function()
+	Is(At_(95, "Linear", 10, 100) > 0, "the gain 95 studs away, the maximum 100")
+	Eq(At_(100, "Linear", 10, 100), 0, "the gain at the maximum")
+	Eq(At_(150, "Inverse", 10, 100), 0, "the gain past it")
+	Is(At_(150, "Inverse", 10, 200) > 0, "and with a maximum of 200, it is heard")
+end)
+Rolling("Sound.RollOffMode", "Controls how the volume of a Sound which is parented to a BasePart or Attachment attenuates (fades out) as the distance between the listener and parent changes", function()
+	-- (40 studs away, the minimum 10, the maximum 100: Inverse 10 / 40; Linear (100 - 40) / (100 - 10); LinearSquare Linear's square;
+	-- InverseTapered the lesser of Inverse and LinearSquare)
+	Near(At_(40, "Inverse", 10, 100), 10 / 40, "Inverse's gain", 1e-6)
+	Near(At_(40, "Linear", 10, 100), 60 / 90, "Linear's gain", 1e-6)
+	Near(At_(40, "LinearSquare", 10, 100), (60 / 90) ^ 2, "LinearSquare's gain", 1e-6)
+	Near(At_(40, "InverseTapered", 10, 100), math.min(10 / 40, (60 / 90) ^ 2), "InverseTapered's gain", 1e-6)
+	Near(At_(80, "InverseTapered", 10, 100), math.min(10 / 80, (20 / 90) ^ 2), "InverseTapered's gain near the maximum", 1e-6)
+end, { covers = { "Enum.RollOffMode.Inverse", "Enum.RollOffMode.Linear", "Enum.RollOffMode.LinearSquare", "Enum.RollOffMode.InverseTapered" } })
+Rolling("SoundService.RolloffScale", "A higher RolloffScale means the volume of a Sound will attenuate more rapidly as the distance between the listener and the Sound grows ... will still start attenuating at a distance equal to Sound.RollOffMinDistance ... will still be inaudible past the Sound.RollOffMaxDistance regardless of the value", function()
+	local Service = SoundService :: any
+	local Gains = {}
+	for _, Scale in { 1, 2 } do
+		Service.RolloffScale = Scale
+		Gains[Scale] = { At_(5, "Inverse", 10, 100), At_(40, "Inverse", 10, 100), At_(40, "Linear", 10, 100), At_(100, "Inverse", 10, 100) }
+	end
+	Is(Gains[2][2] < Gains[1][2], `Inverse 40 studs away: {Gains[2][2]} at scale 2 against {Gains[1][2]} at 1`)
+	Is(Gains[2][3] < Gains[1][3], `Linear 40 studs away: {Gains[2][3]} at scale 2 against {Gains[1][3]} at 1`)
+	Eq(Gains[2][1], 1, "the gain inside the minimum at scale 2")
+	Eq(Gains[2][4], 0, "the gain at the maximum at scale 2")
+end)
+

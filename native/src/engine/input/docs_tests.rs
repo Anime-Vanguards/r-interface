@@ -297,8 +297,25 @@ fn hear_sounds(engine: &Rc<r_engine::Engine>) -> HeardSounds {
 }
 
 /// The sound cases' hooks: `TakeHeard()` gives what a mixer was told since the last call, as { What, Sound, SoundId, Volume,
-/// GroupVolume, Speed, Position, Looped }; `HeardFrom()` the CFrame the world's Sounds are heard from, nil where nothing is heard.
+/// GroupVolume, Speed, Position, Looped }; `HeardFrom()` the CFrame the world's Sounds are heard from, nil where nothing is heard;
+/// `Attenuation(mode, min, max, scale, distance)` the gain r-object's mixer gives a placed Sound of that RollOffMode, those
+/// RollOffMinDistance and RollOffMaxDistance and SoundService's RolloffScale at that distance from the listener (`r-object video`
+/// mixes a recording's sound log with it: a Sound in the world is heard nowhere else).
 fn sound_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>, heard: &HeardSounds) -> LuaResult<()> {
+    #[cfg(feature = "desktop")]
+    env.raw_set(
+        "Attenuation",
+        lua.create_function(|_, (mode, min, max, scale, distance): (String, f64, f64, f64, f64)| {
+            use r_object::RollOffMode;
+            let mode = match mode.as_str() {
+                "Linear" => RollOffMode::Linear,
+                "LinearSquare" => RollOffMode::LinearSquare,
+                "InverseTapered" => RollOffMode::InverseTapered,
+                _ => RollOffMode::Inverse,
+            };
+            Ok(r_object::attenuation(mode, min, max, scale, distance))
+        })?,
+    )?;
     let (e, log) = (engine.clone(), heard.clone());
     env.raw_set(
         "TakeHeard",
