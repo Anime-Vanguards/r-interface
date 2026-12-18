@@ -432,6 +432,14 @@ mod tests {
 
     #[test]
     fn the_build_names_the_engine_and_r_object_commits() {
+        // (a build with the engine patched to a local checkout, `--config patch...r-engine.path`, is made with a Cargo.lock that names
+        // no source for it, so no commit either: nothing to check there)
+        let lock = include_str!("../../Cargo.lock");
+        let named = |line: &str| line.trim() == "name = \"r-engine\"";
+        if lock.split("[[package]]").any(|block| block.lines().any(named) && !block.lines().any(|line| line.trim().starts_with("source = "))) {
+            eprintln!("skipped: this build's r-engine is a local checkout, which has no commit to name");
+            return;
+        }
         let build = build_info();
         assert!(build["engine"].as_str().is_some_and(|commit| commit.len() == 40), "{build}");
         assert!(build["r-object"].as_str().is_some_and(|commit| commit.len() == 40), "{build}");

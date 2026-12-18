@@ -1556,6 +1556,23 @@ fn configure_r_object_state_dir(repo: &Path) {
     }
 }
 
+/// r-object's assets for the world, whose built-in files (`rbxasset://`) come from the Roblox install r-interface reads
+/// its own from ([`world_asset_config`])
+fn world_assets(offline: bool) -> r_object::r_object_assets::Assets {
+    r_object::r_object_assets::Assets::new(world_asset_config(r_object::output::state_dir(), offline, std::env::var_os("R_OBJECT_ROBLOX_CONTENT")))
+}
+
+/// r-object's asset config with r-interface's `content` folder ([`crate::studio::content_folder`]), so the world gets the
+/// built-in textures where r-object finds no install itself (Linux). With `r_object_content`
+/// (`R_OBJECT_ROBLOX_CONTENT`) set, r-object's own lookup, which takes it first, decides.
+fn world_asset_config(state_dir: PathBuf, offline: bool, r_object_content: Option<std::ffi::OsString>) -> r_object::r_object_assets::AssetConfig {
+    let mut config = r_object::output::asset_config(state_dir, offline);
+    if r_object_content.is_none_or(|content| content.is_empty()) {
+        config.studio_content = crate::studio::content_folder().map(|found| found.content);
+    }
+    config
+}
+
 enum GpuBoot {
     Existing(Arc<r_object::render::gpu::Gpu>),
     Create,
@@ -2030,7 +2047,7 @@ impl Play {
         let adapter_handle = std::thread::Builder::new().name("r-interface-standby-adapter".into()).spawn(move || -> Result<(r_object::render::gpu::GpuAdapter, Option<Vec<u8>>, r_object::r_object_assets::Assets)> {
             let adapter = r_object::render::gpu::GpuAdapter::find()?;
             let cache_bytes = r_object::render::gpu::Gpu::read_pipeline_cache(&adapter);
-            let r_object_assets = r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), offline_bg));
+            let r_object_assets = world_assets(offline_bg);
             Ok((adapter, cache_bytes, r_object_assets))
         })?;
 
@@ -2245,7 +2262,7 @@ impl Play {
         let drawn_log = prefetch_path.with_extension("drawn");
         let logs = std::iter::once(drawn_log.clone()).chain(places.iter().map(|place| ahead::shipped(place))).collect();
         let wanted = ahead::Wanted { logs, places, models: engine::state_dir(&repo).join("model-bundles") };
-        let opening_ahead = opening_ahead(options, &r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), assets_offline(args.offline))), &wanted);
+        let opening_ahead = opening_ahead(options, &world_assets(assets_offline(args.offline)), &wanted);
         // (which modules a run prefetches moves what its VMs hold, and so when their collectors run: a replay takes the
         // run's list, play::profile)
         let prefetch_list = if play_prefetch_enabled() && boot_pack_guard.is_none() {
@@ -2282,7 +2299,7 @@ impl Play {
                     }
                     let t_ren = Instant::now();
                     guis::install(&repo_bg, gpu.clone());
-                    let r_object_assets = r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), offline_bg));
+                    let r_object_assets = world_assets(offline_bg);
                     let renderer = r_object::render::Renderer::new(gpu.clone(), r_object_assets)?;
                     let renderer_new_ms = ms(t_ren);
                     let t_gui = Instant::now();
@@ -2366,7 +2383,7 @@ impl Play {
                 Err(gpu) => {
                     let t_ren = Instant::now();
                     guis::install(&repo, gpu.clone());
-                    let r_object_assets = r_object::r_object_assets::Assets::new(r_object::output::asset_config(r_object::output::state_dir(), assets_offline(args.offline)));
+                    let r_object_assets = world_assets(assets_offline(args.offline));
                     let renderer = r_object::render::Renderer::new(gpu.clone(), r_object_assets)?;
                     let renderer_new_ms = ms(t_ren);
                     let t_gui = Instant::now();
@@ -3751,7 +3768,7 @@ fn warm_world_enabled() -> bool {
 /// Use the same scene conversion and map selection as play. An image from a model
 /// loaded later in the last window may no longer be present at the end of boot.
 fn warm_world(engine: &Rc<Engine>, fps: f64, history: &Path) -> Result<()> {
-    use r_object::r_object_assets::{Assets, Download};
+    use r_object::r_object_assets::Download;
 
     let recorder = engine::record::Recorder::install(engine, fps);
     recorder.stream_with(engine::record::StreamOptions { skip_screen_gui: typed_delta_active() });
@@ -3763,7 +3780,7 @@ fn warm_world(engine: &Rc<Engine>, fps: f64, history: &Path) -> Result<()> {
     if let Some(images) = load_prefetch_list(history) {
         downloads.extend(images.into_iter().map(Download::Asset));
     }
-    let assets = Assets::new(r_object::output::asset_config(r_object::output::state_dir(), false));
+    let assets = world_assets(false);
     let report = assets.warm(&downloads);
     eprintln!("r-interface play: world assets, {} cached, {} downloaded, {} unavailable", report.cached, report.downloaded, report.failed);
     Ok(())
@@ -3929,6 +3946,36 @@ mod tests {
 
     fn parse(words: &[&str]) -> anyhow::Result<Options> {
         Options::parse(&words.iter().map(|word| word.to_string()).collect::<Vec<_>>())
+    }
+
+    /// The world's built-in files (`rbxasset://`) come from the `content` folder r-interface was given
+    /// (`R_INTERFACE_ROBLOX_CONTENT`), as its own do, where r-object would find no install itself (Linux, WSL). With
+    /// `R_OBJECT_ROBLOX_CONTENT` set, r-object's own lookup, which takes it first, decides.
+    #[test]
+    fn the_world_draws_built_in_textures_from_the_content_folder_r_interface_was_given() {
+        use r_object::r_object_assets::{Assets, Source};
+        use std::sync::Arc;
+        let install = crate::test_dirs::unique("r-interface-world-content");
+        let content = install.join("content");
+        let face = content.join("textures").join("face.png");
+        std::fs::create_dir_all(face.parent().unwrap()).unwrap();
+        // (a placeholder of our own, not Roblox's file)
+        std::fs::write(&face, b"\x89PNG\r\n\x1a\nplaceholder").unwrap();
+        let state = install.join("state");
+        let given = serde_json::json!({"R_INTERFACE_ROBLOX_CONTENT": content.to_string_lossy()});
+        let _scope = crate::engine::env::enter(Arc::new(crate::engine::env::JobEnv::from_job(given.as_object())));
+
+        let config = super::world_asset_config(state.clone(), true, None);
+        assert_eq!(config.studio_content.as_deref(), Some(content.as_path()));
+        let assets = Assets::new(config);
+        assert_eq!(assets.studio_file("textures/face.png"), Some(face.clone()));
+        let fetched = assets.fetch("rbxasset://textures/face.png").unwrap();
+        assert_eq!((fetched.source, fetched.bytes.as_slice()), (Source::StudioInstall, &b"\x89PNG\r\n\x1a\nplaceholder"[..]));
+
+        // R_OBJECT_ROBLOX_CONTENT set: left to r-object; empty, it counts as unset, as r-object reads it
+        assert_eq!(super::world_asset_config(state.clone(), true, Some("elsewhere".into())).studio_content, None);
+        assert_eq!(super::world_asset_config(state, true, Some("".into())).studio_content.as_deref(), Some(content.as_path()));
+        let _ = std::fs::remove_dir_all(&install);
     }
 
     /// A window's frame takes its GUI's assets in on the GUI's thread after this one projected the scrolling

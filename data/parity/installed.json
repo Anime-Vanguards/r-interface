@@ -1,0 +1,191 @@
+{
+	"schema": 1,
+	"repo": "r-interface",
+	"groups": {
+		"docs-gui_effects_api": {
+			"commit": "bed54ccd6b7b377055ec920e769eb2491f0b89ed",
+			"pins": {
+				"r-engine": "1e5353026a72c20e77aa9be1b266e0161ee65684"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-18",
+			"sources": {
+				"native/src/engine/input/docs/gui_effects_api.luau": "ea09e193b199fd54769bc18adca37da9f14974525dcac485e93819375c01b43e",
+				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
+				"native/src/engine/input/docs_tests.rs": "dde2e8a6ea820d34d889e15acfac045a2285ea0c537506c798245c0441919970",
+				"native/src/engine/text": "9c63f711dff809703abea59a3cf18de7c9e5b825ce3f91208eff65d50930c113",
+				"native/src/glyphs.rs": "5f116dfce45205a002c5c3d4d75c8954fdcd7936f6e278d22c741a05d938dcb6",
+				"native/src/glyphs": "fa2ffe4d827981ef8dd653987d51c6a87fc8ec8775814f4767ba7c271eacbe2f",
+				"native/src/render": "f9c6f7ab963dd72123a904368b29133a34ad71fa88b6dd4b7f7390488f4de3b7"
+			},
+			"cases": {
+				"TextLabel.TextColor3: It is possible to render emoji... and other symbols which aren't affected by the TextColor3 property": {
+					"result": "pass"
+				}
+			}
+		},
+		"docs-modes": {
+			"commit": "bed54ccd6b7b377055ec920e769eb2491f0b89ed",
+			"pins": {
+				"r-engine": "1e5353026a72c20e77aa9be1b266e0161ee65684"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-18",
+			"sources": {
+				"native/src/engine/input/docs/modes.luau": "9cd924cfbad4a6b561030f2b867b3a18ba2afb857570cd8a71f3bc63c1d7460d",
+				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
+				"native/src/engine/input/docs_tests.rs": "dde2e8a6ea820d34d889e15acfac045a2285ea0c537506c798245c0441919970",
+				"native/src/engine/input": "4adcf0c8aa0e9eb6c13c152a3a9d01e66e957c1696230e58f861a5366f8ae19a",
+				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
+				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
+			},
+			"cases": {
+				"CameraType.Custom: Default mode used by Roblox core scripts": {
+					"result": "pass"
+				},
+				"CameraType.Fixed: Camera is stationary": {
+					"result": "pass"
+				},
+				"CameraType.Attach: Camera moves with the subject at a fixed offset and will rotate as the subject rotates": {
+					"result": "pass"
+				},
+				"CameraType.Watch: Camera is stationary but will rotate to keep the subject in the center of the screen [Studio answers otherwise: the camera moves partway towards the subject, recording parity/camera_types_rig/2026-12-18-102009-a68450]": {
+					"result": "pass"
+				},
+				"CameraType.Track: Camera moves with the subject but does not rotate automatically": {
+					"result": "pass"
+				},
+				"CameraType.Follow: Camera moves with the subject and rotates to keep the subject in the center": {
+					"result": "pass"
+				},
+				"CameraType.Orbital: The camera has a fixed Y position, but can be rotated around the player [Studio answers otherwise: the camera's Y follows the subject as it falls, recording parity/camera_types_rig/2026-12-18-102009-a68450]": {
+					"result": "pass"
+				},
+				"CameraMode.LockFirstPerson: Exclusively first person camera. In first person mode, the player's camera is zoomed all the way in": {
+					"result": "pass"
+				},
+				"ComputerCameraMovementMode.Default: The default camera movement mode is classic": {
+					"result": "pass"
+				},
+				"ComputerCameraMovementMode.Classic: Camera tracks the player but will not automatically rotate if the player walks left or right": {
+					"result": "pass"
+				},
+				"ComputerCameraMovementMode.Follow: Camera tracks the player and automatically rotates if the player walks left or right": {
+					"result": "pass"
+				},
+				"ComputerCameraMovementMode.Orbital: The camera has a fixed Y position, but can be rotated around the player [Studio answers otherwise: the camera's Y rises with the player's jump, recording parity/camera_orbital_watch_2/2026-12-18-090824-f55c51]": {
+					"result": "pass"
+				},
+				"ComputerCameraMovementMode.CameraToggle: The camera toggles between locked and free rotation with the right mouse button": {
+					"result": "pass"
+				},
+				"DevComputerCameraMovementMode.Classic: Overwrites the player's camera movement mode setting on a computer. Camera tracks the player but will not automatically rotate if the player walks left or right": {
+					"result": "pass"
+				},
+				"DevComputerCameraMovementMode.Follow: Overwrites the player's camera movement mode setting on a computer. Camera tracks the player and automatically rotates if the player walks left or right": {
+					"result": "pass"
+				},
+				"DevComputerCameraMovementMode.Orbital: Overwrites the player's camera movement mode setting on a computer. The camera has a fixed Y position, but can be rotated around the player [Studio answers otherwise: the camera's Y rises with the player's jump, recording parity/camera_orbital_watch_2/2026-12-18-090824-f55c51]": {
+					"result": "pass"
+				},
+				"DevComputerCameraMovementMode.CameraToggle: Overwrites the player's camera movement mode setting on a computer. The camera toggles between locked and free rotation with the right mouse button": {
+					"result": "pass"
+				},
+				"DevComputerCameraMovementMode.UserChoice: The camera will move based on the player's settings": {
+					"result": "pass"
+				},
+				"DevCameraOcclusionMode.Invisicam: Any objects between the camera and its subject become translucent locally": {
+					"result": "pass"
+				},
+				"ComputerMovementMode.KeyboardMouse: The player moves their character using keyboard keys and steers the camera with the mouse": {
+					"result": "pass"
+				},
+				"ComputerMovementMode.Default: The movement mode has not been explicitly set and behaves identically to KeyboardMouse": {
+					"result": "pass"
+				},
+				"DevComputerMovementMode.KeyboardMouse: The player's character will be controlled using the keyboard and mouse": {
+					"result": "pass"
+				},
+				"DevComputerMovementMode.ClickToMove: Players can only move through the experience by clicking a target location": {
+					"result": "pass"
+				},
+				"DevComputerMovementMode.Scriptable: Disables all default controls and allows you to script your own control scheme": {
+					"result": "pass"
+				},
+				"GuiButton.Modal: Unless there is a visible GUI present with the GuiButton.Modal property set to true, the mouse will be locked and the user's camera will turn as the mouse moves": {
+					"result": "fail",
+					"note": "a visible Modal button leaves the mouse locked in first person"
+				},
+				"ComputerMovementMode.ClickToMove: The player moves their character by clicking a destination in the game world; the character automatically navigates there and jumps over surmountable obstacles": {
+					"result": "fail",
+					"note": "with Roblox's click-to-move controller a click on the floor walks the character nowhere. A Studio 0.751 play test did the same with a click sent through CreateVirtualInput, but there the click's Mouse.Hit was some 9,700 studs from the floor point it was sent at (recording parity/click_to_move_log/2026-12-18-092814-d636f2), so the controller had no click on the floor to act on and neither result is taken"
+				},
+				"DevComputerMovementMode.ClickToMove: Players can only move through the experience by clicking a target location. The player's character will automatically jump when reaching a surmountable obstacle/gap while moving to the click destination": {
+					"result": "fail",
+					"note": "with Roblox's click-to-move controller a click on the floor walks the character nowhere. A Studio 0.751 play test did the same with a click sent through CreateVirtualInput, but there the click's Mouse.Hit was some 9,700 studs from the floor point it was sent at (recording parity/click_to_move_log/2026-12-18-092814-d636f2), so the controller had no click on the floor to act on and neither result is taken"
+				},
+				"DevComputerMovementMode.UserChoice: Allows players to choose their desired control scheme from the in-experience menu": {
+					"result": "fail",
+					"note": "with Roblox's click-to-move controller a click on the floor walks the character nowhere. A Studio 0.751 play test did the same with a click sent through CreateVirtualInput, but there the click's Mouse.Hit was some 9,700 studs from the floor point it was sent at (recording parity/click_to_move_log/2026-12-18-092814-d636f2), so the controller had no click on the floor to act on and neither result is taken"
+				}
+			}
+		},
+		"docs-modes_touch": {
+			"commit": "bed54ccd6b7b377055ec920e769eb2491f0b89ed",
+			"pins": {
+				"r-engine": "1e5353026a72c20e77aa9be1b266e0161ee65684"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-18",
+			"sources": {
+				"native/src/engine/input/docs/modes_touch.luau": "3731a68f39bf3a6df81cd7bdb2314b53bd9ed165f0343500fb1b4e48499e42f3",
+				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
+				"native/src/engine/input/docs_tests.rs": "dde2e8a6ea820d34d889e15acfac045a2285ea0c537506c798245c0441919970",
+				"native/src/engine/input": "4adcf0c8aa0e9eb6c13c152a3a9d01e66e957c1696230e58f861a5366f8ae19a",
+				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
+				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
+			},
+			"cases": {
+				"TouchCameraMovementMode.Orbital: The camera locks at a certain angle. Once it's set, players can rotate the camera, but it will always maintain a consistent angle to the ground": {
+					"result": "pass"
+				},
+				"TouchCameraMovementMode.Follow: Camera moves with the subject and rotates to keep the subject in the center": {
+					"result": "pass"
+				},
+				"DevTouchCameraMovementMode.Classic: Overwrites the camera mode if the player is on a touch device. Camera tracks the player but will not automatically rotate if the player walks left or right": {
+					"result": "pass"
+				},
+				"DevTouchCameraMovementMode.Follow: Overwrites the camera mode if the player is on a touch device. Camera tracks the player and automatically rotates if the player walks left or right": {
+					"result": "pass"
+				},
+				"DevTouchCameraMovementMode.Orbital: Overwrites the camera mode if the player is on a touch device. The camera has a fixed Y position, but can be rotated around the player": {
+					"result": "pass"
+				},
+				"DevTouchCameraMovementMode.UserChoice: The camera will move based on the player's settings": {
+					"result": "pass"
+				},
+				"TouchMovementMode.DynamicThumbstick: Change the movement controller to the dynamic thumbstick": {
+					"result": "pass"
+				},
+				"DevTouchMovementMode.DynamicThumbstick: The player's character is controlled with a virtual thumbstick that appears when they touch the lower portion of the screen. Jumping is controlled with a separate button": {
+					"result": "pass"
+				},
+				"DevTouchMovementMode.Scriptable: The player's character will not respond to default controls; any character movement must be defined in custom scripts": {
+					"result": "pass"
+				},
+				"TouchMovementMode.ClickToMove: Change the movement controller to click to move": {
+					"result": "fail",
+					"note": "with Roblox's click-to-move controller a tap on the floor walks the character nowhere"
+				},
+				"DevTouchMovementMode.ClickToMove: The player's character will attempt to move to a location in the world when the player taps a location": {
+					"result": "fail",
+					"note": "with Roblox's click-to-move controller a tap on the floor walks the character nowhere"
+				},
+				"DevTouchMovementMode.UserChoice: Allows players to choose their desired control scheme from the in-experience menu": {
+					"result": "fail",
+					"note": "with Roblox's click-to-move controller a tap on the floor walks the character nowhere"
+				}
+			}
+		}
+	}
+}

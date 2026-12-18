@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::download::Account;
+use crate::studio::{Found, Source};
 
 /// The checks, as `(name, value, problem)`: a problem says what is missing and how to get it
 pub(crate) fn checks() -> Vec<(&'static str, String, bool)> {
@@ -15,7 +16,7 @@ pub(crate) fn checks() -> Vec<(&'static str, String, bool)> {
     let mut checks = vec![("r-interface", format!("{} ({build})", env!("CARGO_PKG_VERSION")), false)];
     checks.push(("state", crate::state_dir(&repo).display().to_string(), false));
     let content = std::env::var_os("R_INTERFACE_ROBLOX_CONTENT").filter(|content| !content.is_empty()).map(PathBuf::from);
-    checks.push(studio_check(content.as_deref(), crate::resolve::studio_install()));
+    checks.push(studio_check(content.as_deref(), crate::studio::installed()));
     let mut resolver = crate::resolve::Resolver::new(&repo, true);
     let account = match resolver.downloads_mut().account() {
         Account::Broker { .. } => Some("an account broker (its token is never shown)".to_owned()),
@@ -44,22 +45,23 @@ pub(crate) fn checks() -> Vec<(&'static str, String, bool)> {
     checks
 }
 
-/// The `studio` check: where fonts and built-in textures come from, from `content` (R_INTERFACE_ROBLOX_CONTENT, when set) and
-/// `install` (the Studio install r-interface finds without it). A `content` that is not a folder, or lacks the `fonts` or
-/// `textures` folder r-interface reads (the font lookup takes any folder it names, so text is then not drawn), is a problem
-/// as much as no Studio at all.
-fn studio_check(content: Option<&Path>, install: Option<PathBuf>) -> (&'static str, String, bool) {
+/// The `studio` check: where fonts and built-in textures come from, and where that folder was found, from `content`
+/// (R_INTERFACE_ROBLOX_CONTENT, when set) and `install` (the Studio install r-interface finds without it: on Windows, or under
+/// WSL on the Windows side). A `content` that is not a folder, or lacks the `fonts` or `textures` folder r-interface reads (the
+/// font lookup takes any folder it names, so text is then not drawn), is a problem as much as no Studio at all.
+fn studio_check(content: Option<&Path>, install: Option<Found>) -> (&'static str, String, bool) {
     const FIX: &str = "set R_INTERFACE_ROBLOX_CONTENT to a Roblox Studio content folder, the one that holds fonts/ and textures/";
+    let install = install.map(|found| format!("{} ({})", found.install().display(), found.source.describe()));
     let Some(content) = content else {
         return match install {
-            Some(install) => ("studio", install.display().to_string(), false),
+            Some(install) => ("studio", install, false),
             None => ("studio", "not found: fonts and built-in textures come from a Roblox Studio install (or set R_INTERFACE_ROBLOX_CONTENT to its content folder)".to_owned(), true),
         };
     };
     let named = format!("R_INTERFACE_ROBLOX_CONTENT is {}", content.display());
     if !content.is_dir() {
         let instead = match &install {
-            Some(install) => format!("fonts and built-in textures come from {} instead", install.display()),
+            Some(install) => format!("fonts and built-in textures come from {install} instead"),
             None => "with no Roblox Studio install either, text is not drawn and built-in textures are missing".to_owned(),
         };
         return ("studio", format!("{named}, which is not a folder: {instead} ({FIX})"), true);
@@ -72,7 +74,7 @@ fn studio_check(content: Option<&Path>, install: Option<PathBuf>) -> (&'static s
         }
         if missing.contains(&"textures") {
             effects.push(match &install {
-                Some(install) => format!("built-in textures come from {}", install.display()),
+                Some(install) => format!("built-in textures come from {install}"),
                 None => "built-in textures are missing".to_owned(),
             });
         }
@@ -80,8 +82,8 @@ fn studio_check(content: Option<&Path>, install: Option<PathBuf>) -> (&'static s
         return ("studio", format!("{named}, which has no {folders} folder: {} ({FIX})", effects.join("; ")), true);
     }
     // (the install folder holding it, as textures are looked up)
-    let root = content.parent().filter(|root| !root.as_os_str().is_empty()).unwrap_or(content);
-    ("studio", root.display().to_string(), false)
+    let given = Found { content: content.to_path_buf(), source: Source::Variable };
+    ("studio", format!("{} ({})", given.install().display(), given.source.describe()), false)
 }
 
 /// The worker's version, or why it can't draw ViewportFrames
@@ -122,28 +124,34 @@ mod tests {
     use super::*;
 
     /// A R_INTERFACE_ROBLOX_CONTENT that is not a folder, or lacks fonts/ or textures/, is a problem, as no Studio at all is;
-    /// a whole content folder is not
+    /// a whole content folder is not. Each folder says where it was found.
     #[test]
     fn a_studio_content_folder_that_is_missing_or_lacks_fonts_is_a_problem() {
         let directory = crate::test_dirs::unique("r-interface-doctor");
-        let install = directory.join("install");
+        let install = Found { content: directory.join("install").join("content"), source: Source::Windows };
+        let installed = format!("{} (the Windows install)", directory.join("install").display());
         let content = directory.join("copy").join("content");
         std::fs::create_dir_all(content.join("textures")).unwrap();
 
         let (_, value, problem) = studio_check(Some(&directory.join("nowhere")), None);
         assert!(problem && value.contains("which is not a folder") && value.contains("text is not drawn"), "{value}");
         let (_, value, problem) = studio_check(Some(&directory.join("nowhere")), Some(install.clone()));
-        assert!(problem && value.contains(&format!("come from {} instead", install.display())), "{value}");
+        assert!(problem && value.contains(&format!("come from {installed} instead")), "{value}");
 
         let (_, value, problem) = studio_check(Some(&content), Some(install.clone()));
         assert!(problem && value.contains("which has no fonts/ folder: text is not drawn") && value.contains("R_INTERFACE_ROBLOX_CONTENT"), "{value}");
         std::fs::create_dir_all(content.join("fonts")).unwrap();
-        assert_eq!(studio_check(Some(&content), Some(install.clone())), ("studio", directory.join("copy").display().to_string(), false));
+        let named = format!("{} (R_INTERFACE_ROBLOX_CONTENT)", directory.join("copy").display());
+        assert_eq!(studio_check(Some(&content), Some(install.clone())), ("studio", named, false));
         std::fs::remove_dir_all(content.join("textures")).unwrap();
         let (_, value, problem) = studio_check(Some(&content), None);
         assert!(problem && value.contains("which has no textures/ folder: built-in textures are missing"), "{value}");
 
-        assert_eq!(studio_check(None, Some(install.clone())), ("studio", install.display().to_string(), false));
+        assert_eq!(studio_check(None, Some(install.clone())), ("studio", installed, false));
+        // Under WSL, the install on the Windows side
+        let wsl = Found { content: PathBuf::from("/mnt/c/Users/someone/AppData/Local/Roblox/Versions/version-new/content"), source: Source::Wsl };
+        let (_, value, problem) = studio_check(None, Some(wsl));
+        assert!(!problem && value.ends_with("version-new (the Windows install, found from WSL)"), "{value}");
         assert!(studio_check(None, None).2);
         let _ = std::fs::remove_dir_all(&directory);
     }

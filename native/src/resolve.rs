@@ -727,12 +727,6 @@ pub(crate) fn model_texture(text: &str) -> Option<AssetRef> {
     best.and_then(|(_, id)| AssetRef::latest(&id))
 }
 
-/// The Studio install r-interface finds when `R_INTERFACE_ROBLOX_CONTENT` names none (the best of [`content_roots`] after it; the
-/// doctor's `studio` check)
-pub fn studio_install() -> Option<PathBuf> {
-    content_roots_from(None).into_iter().next()
-}
-
 /// cli/assets.mjs studioContentRoots
 fn content_roots() -> Vec<PathBuf> {
     content_roots_from(crate::engine::env::var_os("R_INTERFACE_ROBLOX_CONTENT").map(PathBuf::from))
@@ -740,30 +734,24 @@ fn content_roots() -> Vec<PathBuf> {
 
 /// [`content_roots_with`] this machine's installs, `content` first
 fn content_roots_from(content: Option<PathBuf>) -> Vec<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| {
-        std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Local"))
-    });
-    content_roots_with(
-        content,
-        || roblox_install::RobloxStudio::locate().ok().map(|studio| studio.content_path().to_path_buf()),
-        local,
-        crate::paths::is_standalone(),
-    )
+    let installs = crate::studio::installs(&crate::studio::Machine::this(), &|_| true).into_iter().map(|install| install.root).collect();
+    content_roots_with(content, || crate::studio::locate().map(|found| found.content), installs, crate::paths::is_standalone())
 }
 
 /// The folders that hold Studio's `content` folder, best first:
 /// 1. the one `R_INTERFACE_ROBLOX_CONTENT` names,
-/// 2. the Windows installs under `local`, newest first,
+/// 2. `installs`: the Windows installs under `%LOCALAPPDATA%`, then under WSL the Windows side's, newest first
+///    ([`crate::studio::installs`]),
 /// 3. release builds only: the one the Studio locator finds.
 ///
-/// The environment and the locator are parameters so tests can pass their own.
+/// The environment, the installs and the locator are parameters so tests can pass their own.
 ///
 /// The locator is the one the font lookup uses: it knows Studio's macOS application bundle as well
 /// as Windows installs. Checkout builds keep their lookup and its order, so they never ask it.
 fn content_roots_with(
     content: Option<PathBuf>,
     locate_studio: impl FnOnce() -> Option<PathBuf>,
-    local: Option<PathBuf>,
+    installs: Vec<PathBuf>,
     standalone: bool,
 ) -> Vec<PathBuf> {
     let parent_of = |content_folder: &Path| content_folder.parent().map(Path::to_path_buf);
@@ -771,18 +759,7 @@ fn content_roots_with(
     if let Some(root) = content.as_deref().and_then(parent_of) {
         roots.push(root);
     }
-    if let Some(local) = local {
-        if let Ok(entries) = std::fs::read_dir(local.join("Roblox").join("Versions")) {
-            let mut installs: Vec<(std::time::SystemTime, PathBuf)> = entries
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|dir| dir.join("RobloxStudioBeta.exe").exists())
-                .filter_map(|dir| Some((std::fs::metadata(&dir).ok()?.modified().ok()?, dir)))
-                .collect();
-            installs.sort_by(|a, b| b.0.cmp(&a.0));
-            roots.extend(installs.into_iter().map(|(_, dir)| dir));
-        }
-    }
+    roots.extend(installs);
     // The locator comes after the Versions lookup so that on Windows a release binary picks the same
     // textures as a checkout build, which never asks it. It stays for the machines the Versions
     // lookup cannot see: Linux, macOS and Windows without a Versions folder.
@@ -825,16 +802,16 @@ pub(crate) mod tests {
             ("/opt/studio/content", "/opt/studio"),
         ] {
             let locate = || Some(PathBuf::from(content));
-            assert_eq!(content_roots_with(None, locate, None, true), vec![PathBuf::from(root)]);
-            // An explicit content folder comes first
+            assert_eq!(content_roots_with(None, locate, Vec::new(), true), vec![PathBuf::from(root)]);
+            // An explicit content folder comes first, then the installs, then the locator's
             assert_eq!(
-                content_roots_with(Some(PathBuf::from("override/content")), locate, None, true),
-                vec![PathBuf::from("override"), PathBuf::from(root)],
+                content_roots_with(Some(PathBuf::from("override/content")), locate, vec![PathBuf::from("installed")], true),
+                vec![PathBuf::from("override"), PathBuf::from("installed"), PathBuf::from(root)],
             );
         }
-        assert_eq!(content_roots_with(None, || None, None, true), Vec::<PathBuf>::new());
+        assert_eq!(content_roots_with(None, || None, Vec::new(), true), Vec::<PathBuf>::new());
         // A checkout build never asks the locator
-        assert!(content_roots_with(None, || panic!("checkout must not query the locator"), None, false).is_empty());
+        assert!(content_roots_with(None, || panic!("checkout must not query the locator"), Vec::new(), false).is_empty());
     }
 
     /// The cases cli/assets.mjs parseAssetUri is checked against too (tools/tests/native-assets.mjs)

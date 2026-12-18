@@ -1134,6 +1134,7 @@ assert(#info.inputTypes == 1 and info.inputTypes[1] == Enum.KeyCode.E, "inputTyp
 
 local noTouch = CAS:GetBoundActionInfo("ActNoTouch")
 assert(noTouch.title == "HiddenTitle", tostring(noTouch.title))
+-- (also in Studio 0.751.630, recorded through documented APIs: the recording docs_input_play_1, "GetBoundActionInfo fields")
 assert(noTouch.createTouchButton == nil, "createTouchButton omitted when false")
 assert(noTouch.priorityLevel == 3000 and noTouch.stackOrder == 2)
 
@@ -1828,6 +1829,11 @@ pub(super) fn start_on(mode: &str, set: impl FnOnce(&mut r_engine::client_profil
     options.profile.device.kind = None;
     set(&mut options.profile.device);
     options.mode = mode.to_string();
+    start_options(options)
+}
+
+/// [`start_with`] for options of the caller's own
+pub(super) fn start_options(options: r_engine::Options) -> (Lua, Rc<Engine>) {
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
     engine_lua::start(&lua, &engine).expect("start");
@@ -4295,7 +4301,7 @@ UIS.TouchStarted:Connect(function(io, p) L("start", v2(io.Position), gp(p)) end)
 UIS.TouchMoved:Connect(function(io, p) L("move", v2(io.Position), v2(io.Delta), gp(p)) end)
 UIS.TouchEnded:Connect(function(io, p) L("end", v2(io.Position), gp(p)) end)
 UIS.TouchTap:Connect(function(pos, p) L("Tap", list(pos), gp(p)) end)
-UIS.TouchTapInWorld:Connect(function(pos, p) L("TapInWorld", v2(pos), gp(p)) end)
+-- (TouchTapInWorld is not logged: these clients never fired it, and r-interface does, as Roblox's reference says: docs/touch_gestures.luau)
 UIS.TouchLongPress:Connect(function(pos, state, p) L("LongPress", list(pos), state.Name, gp(p)) end)
 UIS.TouchPan:Connect(function(pos, translation, velocity, state, p)
 	L("Pan", list(pos), v2(translation), v2(velocity), state.Name, gp(p))
@@ -4304,7 +4310,8 @@ UIS.TouchPinch:Connect(function(pos, scale, velocity, state, p)
 	L("Pinch", list(pos), n(scale), n(velocity), state.Name, gp(p))
 end)
 UIS.TouchRotate:Connect(function(pos, rotation, velocity, state, p)
-	L("Rotate", list(pos), n(rotation), n(velocity), state.Name, gp(p))
+	-- (the recording has radians; Roblox's reference says degrees, which r-interface passes)
+	L("Rotate", list(pos), n(math.rad(rotation)), n(math.rad(velocity)), state.Name, gp(p))
 end)
 UIS.TouchSwipe:Connect(function(direction, touches, p) L("Swipe", direction.Name, n(touches), gp(p)) end)
 UIS.TouchDrag:Connect(function(direction, touches, p) L("Drag", direction.Name, n(touches), gp(p)) end)
@@ -4572,7 +4579,7 @@ local function Watch(O, Label)
 	end)
 	O.TouchPinch:Connect(function(Pos, Scale, Velocity, State) L(Label .. ".Pinch", list(Pos), n(Scale), n(Velocity), State.Name) end)
 	O.TouchRotate:Connect(function(Pos, Rotation, Velocity, State)
-		L(Label .. ".Rotate", list(Pos), n(Rotation), n(Velocity), State.Name)
+		L(Label .. ".Rotate", list(Pos), n(math.rad(Rotation)), n(math.rad(Velocity)), State.Name)
 	end)
 	O.TouchSwipe:Connect(function(Direction, Touches) L(Label .. ".Swipe", Direction.Name, n(Touches)) end)
 end
@@ -4591,7 +4598,7 @@ UIS.TouchPan:Connect(function(Pos, Translation, Velocity, State, P)
 end)
 UIS.TouchPinch:Connect(function(Pos, Scale, Velocity, State, P) L("UIS.Pinch", list(Pos), n(Scale), n(Velocity), State.Name, gp(P)) end)
 UIS.TouchRotate:Connect(function(Pos, Rotation, Velocity, State, P)
-	L("UIS.Rotate", list(Pos), n(Rotation), n(Velocity), State.Name, gp(P))
+	L("UIS.Rotate", list(Pos), n(math.rad(Rotation)), n(math.rad(Velocity)), State.Name, gp(P))
 end)
 UIS.TouchSwipe:Connect(function(Direction, Touches, P) L("UIS.Swipe", Direction.Name, n(Touches), gp(P)) end)
 local G = Screen("Gesture")
@@ -6033,7 +6040,11 @@ fn stacked_case_of(data: &Json, name: &str) -> Result<(), String> {
         line.strip_suffix(" first").map_or(line.clone(), str::to_string)
     };
     let got: Vec<String> = env.raw_get::<LuaTable>("Result").expect("Result").sequence_values::<String>().map(|l| cut(l.unwrap())).collect();
-    let client: Vec<String> = case["client"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect();
+    let mut client: Vec<String> = case["client"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect();
+    // `docs`: the lines Roblox's reference answers otherwise, by their place in `client`: the reference holds
+    for (line, text) in case["docs"].as_object().into_iter().flatten() {
+        client[line.parse::<usize>().unwrap()] = text.as_str().unwrap().to_string();
+    }
     let client: Vec<String> = client.into_iter().filter(|l| !drops.iter().any(|d| l.contains(d.as_str()))).collect();
     if let Ok(dir) = std::env::var("STACKED_INPUT_DUMP") {
         let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.txt")), got.join("\n"));
@@ -6591,7 +6602,8 @@ S.Parent = g
 }
 
 /// Activated's click count (P6e, IN15), a finger and the mouse: per button, one more than the button's last activation
-/// when it was less than 0.5 s before, else 0, and a button's making counts as an activation with 0.
+/// when it was less than 0.5 s before, else 0. A button just made starts at 0, as Roblox's reference says ("starting at 0 for
+/// the first activation"): the recording has 1 there, and the file's `docs` lines stand in for it.
 #[test]
 fn activated_click_counts_match_a_client() {
     stacked_cases(&["clicks_touch", "clicks_mouse", "clicks2_touch", "clicks2_mouse"]);

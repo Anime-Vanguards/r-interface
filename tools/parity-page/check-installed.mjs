@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+// Runs r-interface's parity cases that need a Roblox Studio install, on a PC that has one, and writes what they found to
+// data/parity/installed.json (installed.mjs), which the parity page counts them from:
+//
+//   node tools/parity-page/check-installed.mjs --studio <version>          (the groups that are stale or not recorded yet)
+//   node tools/parity-page/check-installed.mjs --studio <version> --all    (every group; --group <id> one)
+//   node tools/parity-page/check-installed.mjs --list                      (which groups are current and why others are not; runs nothing)
+//   node tools/parity-page/check-installed.mjs --studio <version> --records <dir>   (runs nothing: reads the records a test run already
+//       wrote with R_INTERFACE_PARITY_RECORDS=<dir> on this checkout's commit, as a merge train's own run does)
+//
+// <version> is the installed Studio's, as version() prints it. The checkout must be committed, and r-engine the pinned one
+// (native/Cargo.toml), so the file says what ran. R_INTERFACE_CARGO names a program that takes cargo's arguments in its place; they name
+// the manifest by its path in the checkout, for a program that builds a copy of it elsewhere.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { INSTALLED_FILE, SCHEMA, installedGroup, installedProblems, loadInstalled, readInstalled } from './installed.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const DOCS = 'native/src/engine/input/docs';
+
+// A group of documented cases: its case file, the helpers it shares with the other groups, and the code its cases run through. The
+// input folder's own tests are left out of the code (the case files of every group are there too)
+const group = (file, ...code) => [
+	{ path: `${DOCS}/${file}.luau` },
+	{ path: `${DOCS}/prelude.luau` },
+	{ path: 'native/src/engine/input/docs_tests.rs' },
+	...code,
+];
+const INPUT = { path: 'native/src/engine/input', skip: '^docs/|(^|_)tests\\.rs$|^docs_pairs\\.rs$' };
+const SESSION = { path: 'native/src/engine/session.rs' };
+const PLAY = { path: 'native/src/play', skip: '(^|_)tests\\.rs$' };
+const TEXT = [{ path: 'native/src/engine/text', skip: '_tests\\.rs$' }, { path: 'native/src/glyphs.rs' }, { path: 'native/src/glyphs' }];
+const RENDER = { path: 'native/src/render', skip: '(^|_)tests\\.rs$' };
+
+// The groups with cases that need an install, each with its test and its sources
+export const GROUPS = {
+	'docs-modes': { test: 'camera_and_movement_modes_as_documented', sources: group('modes', INPUT, SESSION, PLAY) },
+	'docs-modes_touch': { test: 'touch_camera_and_movement_modes_as_documented', sources: group('modes_touch', INPUT, SESSION, PLAY) },
+	// (a case that compares drawn text in Studio's fonts)
+	'docs-gui_effects_api': { test: 'drawn_effects_and_text_as_documented', sources: group('gui_effects_api', ...TEXT, RENDER) },
+};
+export const SOURCES = Object.fromEntries(Object.entries(GROUPS).map(([id, g]) => [id, g.sources]));
+
+// The r-engine commit native/Cargo.toml pins; a build on another one (a path) has none to name
+export function enginePin(root = ROOT) {
+	const line = readFileSync(join(root, 'native', 'Cargo.toml'), 'utf8').split(/\r?\n/).find((l) => /^r-engine = /.test(l)) ?? '';
+	const rev = /\brev = "([0-9a-f]{40})"/.exec(line)?.[1];
+	if (!rev) throw new Error('native/Cargo.toml pins r-engine at no commit');
+	return { 'r-engine': rev };
+}
+
+// The bytes this repository publishes of a file, where they differ from the checkout's (installed.mjs `publicText`); null: every file
+// is published as it is
+export const exportedText = async () => null;
+
+// The groups to run: every one, the one asked for, or those with no current record
+export function toRun(installed, { all, only } = {}, groups = GROUPS) {
+	if (only && !groups[only]) throw new Error(`no group ${only}: ${Object.keys(groups).join(', ')}`);
+	return Object.keys(groups).filter((id) => (only ? id === only : all || !installed?.groups[id]));
+}
+
+async function main(argv) {
+	const opts = {};
+	for (let i = 0; i < argv.length; i++) {
+		if (argv[i] === '--list' || argv[i] === '--all') opts[argv[i].slice(2)] = true;
+		else if (argv[i] === '--studio' || argv[i] === '--group' || argv[i] === '--records') opts[argv[i].slice(2)] = argv[++i];
+		else throw new Error(`unknown argument ${argv[i]}`);
+	}
+	const pins = enginePin();
+	const publicText = await exportedText();
+	const installed = loadInstalled({ root: ROOT, pins, sources: SOURCES, publicText });
+	const run = toRun(installed, { all: opts.all, only: opts.group });
+	if (opts.list) {
+		for (const [id, g] of Object.entries(installed?.groups ?? {})) console.log(`current: ${id}: ${Object.keys(g.cases).length} cases (Studio ${g.studio}, ${g.date}, ${g.commit.slice(0, 7)})`);
+		for (const s of installed?.stale ?? []) console.log(`stale: ${s.group}: ${s.cases.length} cases: ${s.why}`);
+		for (const id of run) if (!installed?.stale.some((s) => s.group === id)) console.log(`not recorded: ${id}`);
+		return;
+	}
+	if (!/^\d+\.\d+\.\d+\.\d+$/.test(opts.studio ?? '')) throw new Error('usage: check-installed.mjs --studio <version, such as 0.751.0.7511587> [--all | --group <id>] | --list');
+	if (!run.length) return console.log('every group is current');
+	const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
+	const dirty = git('status', '--porcelain', '--', 'native', 'tools/parity-page');
+	if (dirty) throw new Error(`commit these first, so the file can name what ran:\n${dirty}`);
+	// (a test run that has written its records already: nothing to build or run)
+	const given = opts.records ? resolve(opts.records) : null;
+	if (given && !existsSync(given)) throw new Error(`no records folder ${given}`);
+	const dir = given ?? mkdtempSync(join(tmpdir(), 'r-interface-installed-'));
+	try {
+		if (!given) {
+		const cargo = process.env.R_INTERFACE_CARGO;
+		const test = ['test', '--release', '--locked', '--no-fail-fast', '--manifest-path', 'native/Cargo.toml', '--lib', '--', ...run.map((id) => `::${GROUPS[id].test}`)];
+		const env = { ...process.env, R_INTERFACE_PARITY_RECORDS: dir };
+		const ran = cargo ? spawnSync(`${cargo} ${test.map((a) => JSON.stringify(a)).join(' ')}`, { stdio: 'inherit', shell: true, env, cwd: ROOT }) : spawnSync('cargo', test, { stdio: 'inherit', env, cwd: ROOT });
+		// (a case that fails here is a result: its test fails, having recorded its group's cases first. A group whose test recorded
+		// nothing did not get that far, and stops the run below)
+		if (ran.status !== 0) console.log(`the tests ended with exit ${ran.status}: the cases that fail are written as failing`);
+		}
+		const from = { root: ROOT, commit: git('rev-parse', 'HEAD'), pins, studio: opts.studio, date: new Date().toISOString().slice(0, 10) };
+		// (the groups not run keep their entries, stale ones too, so --list goes on saying why)
+		const groups = { ...(readInstalled(ROOT)?.groups ?? {}) };
+		for (const id of run) {
+			const file = join(dir, `${id}.json`);
+			if (!existsSync(file)) throw new Error(`${GROUPS[id].test} recorded nothing (it did not build, or stopped before its cases ran): nothing is written`);
+			const made = installedGroup(id, JSON.parse(readFileSync(file, 'utf8')), { ...from, sources: SOURCES[id], publicText });
+			if (!made) throw new Error(`${id} has no case that needs a Studio install: take it out of GROUPS`);
+			groups[id] = made;
+			const cases = Object.values(made.cases);
+			console.log(`${id}: ${cases.filter((c) => c.result === 'pass').length} of ${cases.length} pass`);
+		}
+		const data = { schema: SCHEMA, repo: 'r-interface', groups: Object.fromEntries(Object.entries(groups).filter(([id]) => GROUPS[id]).sort(([a], [b]) => (a < b ? -1 : 1))) };
+		const problems = installedProblems(data);
+		if (problems.length) throw new Error(problems.join('\n'));
+		mkdirSync(dirname(join(ROOT, INSTALLED_FILE)), { recursive: true });
+		writeFileSync(join(ROOT, INSTALLED_FILE), `${JSON.stringify(data, null, '\t')}\n`);
+		console.log(`${INSTALLED_FILE} written; commit it`);
+	} finally {
+		if (!given) rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	main(process.argv.slice(2)).catch((error) => {
+		console.error(error.message);
+		process.exit(1);
+	});
+}

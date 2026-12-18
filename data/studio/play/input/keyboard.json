@@ -1,10 +1,19 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_input_keyboard/2026-12-18-061131-0fd505",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-18",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_input_keyboard/2026-12-18-061131-0fd505",
+		"parity/play_input_keyboard/2026-12-18-085229-351012"
+	],
 	"lines": [
-		"a held key is down: last Keyboard, keys Q, 0 gamepads, touch off, keyboard on",
+		"a held key is down: last Keyboard, keys Q, touch off, keyboard on",
 		"a key press reaches UserInputService: UIS LastInputType Keyboard; UIS InputBegan Keyboard Q Begin at 0.00 0.00 0.00 delta 0.00 0.00 sunk false; UIS InputEnded Keyboard Q End at 0.00 0.00 0.00 delta 0.00 0.00 sunk false",
 		"and one with Shift held: UIS InputBegan Keyboard LeftShift Begin at 0.00 0.00 0.00 delta 0.00 0.00 sunk false; UIS InputBegan Keyboard Q Begin at 0.00 0.00 0.00 delta 0.00 0.00 sunk false; UIS InputEnded Keyboard Q End at 0.00 0.00 0.00 delta 0.00 0.00 sunk false; UIS InputEnded Keyboard LeftShift End at 0.00 0.00 0.00 delta 0.00 0.00 sunk false"
 	]

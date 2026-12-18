@@ -9,6 +9,7 @@
 //! (`catalog`, `bundle`; engine/mod.rs).
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsStr,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -119,6 +120,15 @@ pub struct ViewportWorker {
     timeout: Duration,
     /// The worker's warnings since they were last taken (what it drew but not as Studio would)
     warnings: Vec<String>,
+    /// The Roblox content folder the worker is given ([`worker_content`]), once one was asked for
+    content: Option<Option<PathBuf>>,
+}
+
+/// The `content` folder the worker reads Roblox's built-in files (`rbxasset://`) from, handed to it as its
+/// `R_OBJECT_ROBLOX_CONTENT`: r-interface's own ([`crate::studio::content_folder`]), as for `r-interface play`'s world,
+/// unless `r_object_content` (this process's `R_OBJECT_ROBLOX_CONTENT`) names one, which the worker then inherits
+fn worker_content(r_object_content: Option<&OsStr>) -> Option<PathBuf> {
+    if r_object_content.is_some_and(|content| !content.is_empty()) { None } else { crate::studio::content_folder().map(|found| found.content) }
 }
 
 /// Stand-in workers for tests, by the repo they serve: `ViewportWorker::new` for that repo starts the
@@ -158,7 +168,7 @@ impl ViewportWorker {
         let command = STAND_INS.lock().unwrap().iter().find(|(dir, ..)| dir == repo).map(|(_, program, args)| (program.clone(), args.clone()));
         #[cfg(not(test))]
         let command = None;
-        Self { repo: repo.to_path_buf(), state, offline, command, running: None, snapshots: HashMap::new(), directory: None, stamp: None, timeout: REQUEST_TIMEOUT, warnings: Vec::new() }
+        Self { repo: repo.to_path_buf(), state, offline, command, running: None, snapshots: HashMap::new(), directory: None, stamp: None, timeout: REQUEST_TIMEOUT, warnings: Vec::new(), content: None }
     }
 
     /// How long one request may take before the worker is stopped
@@ -174,7 +184,7 @@ impl ViewportWorker {
     /// A worker started as `program args...` (tests)
     #[cfg(test)]
     pub(crate) fn with_command(state: &Path, program: PathBuf, args: Vec<String>) -> Self {
-        Self { repo: state.to_path_buf(), state: state.to_path_buf(), offline: false, command: Some((program, args)), running: None, snapshots: HashMap::new(), directory: None, stamp: None, timeout: REQUEST_TIMEOUT, warnings: Vec::new() }
+        Self { repo: state.to_path_buf(), state: state.to_path_buf(), offline: false, command: Some((program, args)), running: None, snapshots: HashMap::new(), directory: None, stamp: None, timeout: REQUEST_TIMEOUT, warnings: Vec::new(), content: None }
     }
 
     pub fn set_offline(&mut self, offline: bool) {
@@ -191,10 +201,13 @@ impl ViewportWorker {
         if !snapshot.is_object() {
             return Err("Missing ViewportFrame snapshot".into());
         }
+        let content = self.follow_content();
         let key = picture_key(digest, snapshot);
         let persisted = if persist {
             let stamp = self.stamp()?;
-            let file = self.state.join("viewports-persisted").join(format!("{}.png", hex(&Sha256::digest(format!("{key}\0{stamp}").as_bytes()))));
+            // (the folder the worker reads built-in textures from is part of the picture)
+            let content = content.map(|content| format!("\0{}", content.display())).unwrap_or_default();
+            let file = self.state.join("viewports-persisted").join(format!("{}.png", hex(&Sha256::digest(format!("{key}\0{stamp}{content}").as_bytes()))));
             if file.is_file() {
                 // the newest are kept: touching it counts as using it
                 let _ = std::fs::File::options().write(true).open(&file).and_then(|handle| handle.set_modified(std::time::SystemTime::now()));
@@ -255,6 +268,7 @@ impl ViewportWorker {
     /// A model bundle request: `{"command": "catalog", "av": <project>}` answers the bundle keys,
     /// `{"command": "bundle", "av": <project>, "path": <key>}` the file the bundle is written to
     pub fn model(&mut self, request: Value) -> Result<Value, String> {
+        self.follow_content();
         if request["command"] == "catalog" {
             return self.request(request);
         }
@@ -283,6 +297,18 @@ impl ViewportWorker {
         std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         self.directory = Some(directory.clone());
         Ok(directory)
+    }
+
+    /// The content folder for the asking job ([`worker_content`]). A worker started with another folder is stopped, and
+    /// the pictures it drew are forgotten: a render service's jobs may each name their own.
+    fn follow_content(&mut self) -> Option<PathBuf> {
+        let content = worker_content(std::env::var_os("R_OBJECT_ROBLOX_CONTENT").as_deref());
+        if self.content.as_ref().is_some_and(|was| *was != content) {
+            self.stop();
+            self.snapshots.clear();
+        }
+        self.content = Some(content.clone());
+        content
     }
 
     /// The executable's path, size and modification time: a rebuilt or updated worker draws anew
@@ -320,6 +346,9 @@ impl ViewportWorker {
         // It downloads meshes and textures itself: with the user's API key, and with an account only when the user
         // turned that on
         crate::download::for_viewport_worker(&mut command);
+        if let Some(content) = self.content.as_ref().and_then(Option::as_ref) {
+            command.env("R_OBJECT_ROBLOX_CONTENT", content);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -551,6 +580,62 @@ mod tests {
 
     fn renders(root: &Path) -> usize {
         std::fs::read(root.join("count")).map(|bytes| bytes.len()).unwrap_or(0)
+    }
+
+    /// The worker reads Roblox's built-in files from the content folder r-interface was given (the asking job's
+    /// `R_INTERFACE_ROBLOX_CONTENT`), handed over as its `R_OBJECT_ROBLOX_CONTENT`; a job that names another folder gets a
+    /// worker started with that one, and its pictures are drawn again. With this process's `R_OBJECT_ROBLOX_CONTENT` set,
+    /// the worker inherits it instead.
+    #[test]
+    fn the_worker_reads_built_in_files_from_the_content_folder_r_interface_was_given() {
+        let root = folder("content");
+        // (placeholders of our own, not Roblox's files)
+        let given = |name: &str| {
+            let content = root.join(name).join("content");
+            std::fs::create_dir_all(content.join("textures")).unwrap();
+            std::fs::write(content.join("textures").join("face.png"), format!("placeholder {name}")).unwrap();
+            content
+        };
+        let (first, second) = (given("first"), given("second"));
+        let in_job = |content: &Path| {
+            let env = json!({"R_INTERFACE_ROBLOX_CONTENT": content.to_string_lossy()});
+            crate::engine::env::enter(Arc::new(crate::engine::env::JobEnv::from_job(env.as_object())))
+        };
+        {
+            let _job = in_job(&first);
+            assert_eq!(worker_content(Some(OsStr::new("elsewhere"))), None, "left to r-object");
+            assert_eq!(worker_content(Some(OsStr::new(""))), Some(first.clone()), "empty is unset, as r-object reads it");
+            assert_eq!(worker_content(None), Some(first.clone()));
+        }
+        if std::env::var_os("R_OBJECT_ROBLOX_CONTENT").is_some_and(|content| !content.is_empty()) {
+            eprintln!("R_OBJECT_ROBLOX_CONTENT is set here: the worker inherits it, so its folder is not checked");
+            return;
+        }
+
+        // The stand-in reads rbxasset://textures/face.png from the folder it was given, as r-object does, into a log
+        let picture = root.join("picture.png");
+        std::fs::write(&picture, b"png").unwrap();
+        let script = format!(
+            "const fs=require('fs'),path=require('path');require('readline').createInterface({{input:process.stdin}}).on('line',line=>{{const r=JSON.parse(line);\
+             fs.appendFileSync({log},fs.readFileSync(path.join(process.env.R_OBJECT_ROBLOX_CONTENT,'textures','face.png'),'utf8')+'\\n');\
+             fs.copyFileSync({picture},r.out);process.stdout.write(JSON.stringify({{file:r.out,background:true}})+'\\n');}});",
+            log = serde_json::to_string(&root.join("read.log")).unwrap(),
+            picture = serde_json::to_string(&picture).unwrap()
+        );
+        let node = std::env::var_os("R_INTERFACE_NODE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("node"));
+        let mut worker = ViewportWorker::with_command(&root, node, vec!["-e".into(), script]);
+        let uri = format!("r-interface-viewport://1/{DIGEST}");
+        let snapshot = json!({"version": 1});
+        let mut draw = |content: &Path| {
+            let _job = in_job(content);
+            worker.render(&uri, &snapshot, false).unwrap()
+        };
+        draw(&first);
+        draw(&first);
+        draw(&second);
+        drop(worker);
+        assert_eq!(std::fs::read_to_string(root.join("read.log")).unwrap(), "placeholder first\nplaceholder second\n");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -39,6 +39,10 @@ The output is what `tools/parity-page/collect.mjs` reads. How it scores:
 - A value matches when it is exactly Studio's at 32-bit float precision (Roblox's Vector2 and UDim2 hold float32).
   A scene's case matches only when every one of its values does.
 - A picture matches when no channel of any pixel is more than 2/255 from Studio's.
+- A picture with text is scored only when Studio drew its text as r-interface does, on whole or at quarter pixels
+  (`recorded.text_drawing`, read from a picture at the start of each recording session, and from r-interface's own picture of the
+  same label; `text-drawing.mjs`). Drawn the other way, it is listed as not scored, to be recorded again. The same Studio version,
+  0.751.630.7511057, drew quarter pixels on 2026-12-16 and whole ones on 2026-12-17; player clients and phones were not checked.
 - A scene without a current recording is a miss, noted "not recorded in Studio yet". So is a scene this machine
   can't check: text needs its fonts (installed with Studio, or a folder named by `R_INTERFACE_ROBLOX_CONTENT`), and on a
   machine without them every text would measure 0 px wide. A scene that uses a family the machine lacks isn't checked

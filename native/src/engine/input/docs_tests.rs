@@ -15,7 +15,7 @@ use std::sync::{Mutex, OnceLock, mpsc};
 use mlua::prelude::*;
 use serde_json::{Map, Value as Json, json};
 
-use super::tests::{run_with, start_on};
+use super::tests::{run_with, start_options};
 use crate::engine::{self, Engine, cli::SceneOutput, export};
 use crate::parity_record::{Case, record_cases};
 use crate::story_render::{Pixels, RenderOptions, StoryRenderer};
@@ -23,8 +23,8 @@ use crate::story_render::{Pixels, RenderOptions, StoryRenderer};
 const PRELUDE: &str = include_str!("docs/prelude.luau");
 
 /// What one case reported: (page, quote, line in the chunk, passed, message, known note, skipped, the other members it
-/// checks, comma-separated)
-type Reported = (String, String, u32, bool, Option<String>, Option<String>, bool, Option<String>);
+/// checks, comma-separated, whether it needs a Studio install)
+pub(super) type Reported = (String, String, u32, bool, Option<String>, Option<String>, bool, Option<String>, Option<bool>);
 
 /// A scene to draw, and where its picture goes
 type Drawing = (Json, mpsc::Sender<Result<Pixels, String>>);
@@ -148,10 +148,43 @@ fn docs(file: Option<&str>, source: &str, touch: bool) {
 /// [`docs`] on the device `set` makes of one with an 800 x 600 screen and no top bar, with Studio's fonts when `studio` and
 /// they are installed, else with the test's own (as CI has no Studio)
 fn docs_on(file: Option<&str>, source: &str, studio: bool, set: impl FnOnce(&mut r_engine::client_profile::Device)) {
-    let (lua, engine) = start_on("play", |device| {
-        device.viewport = Some((800.0, 600.0));
-        set(device);
-    });
+    let (reported, offset, _) = run_docs(file, source, studio, set, None);
+    report(file, &reported, offset);
+}
+
+/// [`docs`] with each case in an engine of its own: for cases whose subject keeps what an earlier case did to it (Roblox's camera
+/// and control scripts, which a case can't start afresh)
+fn docs_each(file: Option<&str>, source: &str, touch: bool) {
+    let device = |device: &mut r_engine::client_profile::Device| device.kind = touch.then_some(r_engine::client_profile::DeviceKind::Touch);
+    let (mut reported, offset, total) = run_docs(file, source, true, device, Some(1));
+    for only in 2..=total {
+        reported.extend(run_docs(file, source, true, device, Some(only)).0);
+    }
+    report(file, &reported, offset);
+}
+
+/// Runs the cases of `source` as [`docs_on`] does, or with `only` the one case of that number (from 1): what they reported, the chunk's
+/// lines before the file's own, and with `only` how many cases the file has
+fn run_docs(file: Option<&str>, source: &str, studio: bool, set: impl FnOnce(&mut r_engine::client_profile::Device), only: Option<u32>) -> (Vec<Reported>, u32, u32) {
+    // (as `r-interface play` runs a published place: physics on, its default, and a GameId, without which a client knows no
+    // Player.User)
+    let mut options = crate::engine::options();
+    options.profile.device.topbar_inset = None;
+    options.profile.device.kind = None;
+    options.profile.device.viewport = Some((800.0, 600.0));
+    set(&mut options.profile.device);
+    if matches!(options.profile.device.kind, Some(r_engine::client_profile::DeviceKind::Touch)) {
+        // ("a component found in most mobile devices": Roblox's reference, UserInputService.AccelerometerEnabled, GyroscopeEnabled)
+        options.profile.device.inputs.accelerometer = Some(true);
+        options.profile.device.inputs.gyroscope = Some(true);
+    }
+    options.profile.game.game_id = Some(1.0);
+    options.mode = "play".to_string();
+    options.physics = true;
+    if matches!(file, Some("sound" | "audio")) || std::env::var("R_INTERFACE_DOCS_SOUNDS").is_ok() {
+        options.repo = with_sound();
+    }
+    let (lua, engine) = start_options(options);
     // (a run joins its player once its project is mounted: the fields StarterPlayer sets)
     r_engine::lua::globals::join_local_player(&engine);
     let font = studio && crate::engine::text::fonts::discover_content_root().is_some();
@@ -171,21 +204,42 @@ fn docs_on(file: Option<&str>, source: &str, studio: bool, set: impl FnOnce(&mut
     let offset = before.matches('\n').count() as u32;
     let reported: Rc<RefCell<Vec<Reported>>> = Rc::default();
     let sink = reported.clone();
-    let drawn = engine.clone();
+    let total: Rc<std::cell::Cell<u32>> = Rc::default();
+    let counted = total.clone();
+    let heard = hear_sounds(&engine);
+    let (hearing, drawn) = (engine.clone(), engine.clone());
     let extra = move |lua: &Lua, env: &LuaTable| {
         drawing_hooks(lua, &drawn, env)?;
+        sound_hooks(lua, env, &hearing, &heard)?;
+        screen_hooks(lua, env, &hearing)?;
+        #[cfg(feature = "desktop")]
+        window_hooks(lua, env)?;
         let sink = sink.clone();
         let f = lua.create_function(move |_, r: Reported| {
             sink.borrow_mut().push(r);
             Ok(())
         })?;
-        env.raw_set("Record", f)
+        env.raw_set("Record", f)?;
+        // (prelude.luau `Case`: the one case this run is for, and how many the file has)
+        env.raw_set("Only", only.map_or(LuaValue::Boolean(false), |only| LuaValue::Number(f64::from(only))))?;
+        let counted = counted.clone();
+        let total = lua.create_function(move |_, count: u32| {
+            counted.set(count);
+            Ok(())
+        })?;
+        env.raw_set("Total", total)
     };
     run_with(&lua, &engine, &format!("{before}{source}\nReport()"), &extra);
+    let reported = reported.take();
+    (reported, offset, total.get())
+}
+
+/// Records the cases of `file` and panics with every surprise ([`docs`]); `offset` the chunk's lines before the file's own
+pub(super) fn report(file: Option<&str>, reported: &[Reported], offset: u32) {
     let shown = file.map_or("the file".to_string(), |f| format!("native/src/engine/input/docs/{f}.luau"));
     let mut cases = Vec::new();
     let mut surprises = Vec::new();
-    for (page, quote, line, passed, message, known, skipped, covers) in reported.borrow().iter() {
+    for (page, quote, line, passed, message, known, skipped, covers, needs) in reported.iter() {
         let line = line.saturating_sub(offset);
         let at = format!("{shown}:{line} [{page}] {quote}");
         if *passed && known.is_some() {
@@ -195,13 +249,183 @@ fn docs_on(file: Option<&str>, source: &str, studio: bool, set: impl FnOnce(&mut
         }
         let note = if *skipped { message.clone() } else if *passed { None } else { known.clone() };
         let covers = covers.as_deref().unwrap_or("").split(',').map(str::trim).filter(|c| !c.is_empty()).map(String::from).collect();
-        cases.push(Case { name: format!("{page}: {quote}"), page: page.clone(), covers, path: shown.clone(), line, matched: *passed, note });
+        cases.push(Case { name: format!("{page}: {quote}"), page: page.clone(), covers, path: shown.clone(), line, matched: *passed, note, needs_install: *needs == Some(true), not_run: *skipped });
     }
     if let Some(file) = file {
         record_cases(&format!("docs-{file}"), &cases);
     }
     assert!(!cases.is_empty(), "{shown}: no cases ran");
     assert!(surprises.is_empty(), "{} of {} cases surprise:\n{}", surprises.len(), cases.len(), surprises.join("\n"));
+}
+
+/// A folder whose download cache holds the cases' one sound, `rbxassetid://9200000001`: 3 s of silence made here, 125 MPEG-1 Layer III
+/// frames of 1152 samples at 48 kHz (32 kb/s mono: 96 bytes a frame, all zero after the header).
+fn with_sound() -> std::path::PathBuf {
+    let directory = crate::test_dirs::unique("r-interface-docs-sounds");
+    let cache = r_engine::state_dir(&directory).join("sounds");
+    std::fs::create_dir_all(&cache).unwrap();
+    let mut frame = [0u8; 96];
+    frame[..4].copy_from_slice(&[0xff, 0xfb, 0x14, 0xc4]);
+    std::fs::write(cache.join("9200000001"), frame.repeat(125)).unwrap();
+    directory
+}
+
+/// What the engine tells a mixer, as it happens: what happened, the Sound, and what plays
+type HeardSounds = Rc<RefCell<Vec<(&'static str, r_engine::InstanceId, r_engine::world::sound::Heard)>>>;
+
+/// Listens as a recording or a mixer does ([`r_engine::world::sound::Sounds::observe`]).
+fn hear_sounds(engine: &Rc<r_engine::Engine>) -> HeardSounds {
+    use r_engine::world::sound::{Change, heard};
+    let log: HeardSounds = Rc::default();
+    let sink = log.clone();
+    engine.state.borrow_mut().sounds.observe(Rc::new(move |state, id, change| {
+        let what = match change {
+            Change::Play => "play",
+            Change::Resume => "resume",
+            Change::Pause => "pause",
+            Change::Stop => "stop",
+            Change::End => "end",
+            Change::Set => "set",
+            Change::Local => "local",
+            Change::Removed { .. } => "removed",
+        };
+        if let Some(played) = heard(state, id, change) {
+            sink.borrow_mut().push((what, id, played));
+        }
+    }));
+    log
+}
+
+/// The sound cases' hooks: `TakeHeard()` gives what a mixer was told since the last call, as { What, Sound, SoundId, Volume,
+/// GroupVolume, Speed, Position, Looped }; `HeardFrom()` the CFrame the world's Sounds are heard from, nil where nothing is heard.
+fn sound_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>, heard: &HeardSounds) -> LuaResult<()> {
+    let (e, log) = (engine.clone(), heard.clone());
+    env.raw_set(
+        "TakeHeard",
+        lua.create_function(move |lua, ()| {
+            let rows = lua.create_table()?;
+            for (what, id, played) in log.take() {
+                let row = lua.create_table()?;
+                row.raw_set("What", what)?;
+                row.raw_set("Sound", r_engine::lua::instance_value(lua, &e, id)?)?;
+                row.raw_set("SoundId", lua.create_string(played.sound_id.as_bytes())?)?;
+                row.raw_set("Volume", played.volume)?;
+                row.raw_set("GroupVolume", played.group_volume)?;
+                row.raw_set("Speed", played.speed)?;
+                row.raw_set("Position", played.position)?;
+                row.raw_set("Looped", played.looped)?;
+                rows.raw_push(row)?;
+            }
+            Ok(rows)
+        })?,
+    )?;
+    let e = engine.clone();
+    env.raw_set(
+        "HeardFrom",
+        lua.create_function(move |lua, ()| {
+            let camera = r_engine::world::camera::current(&e);
+            let state = e.state.borrow();
+            let camera = camera.and_then(|camera| state.dom.raw_get(camera, r_engine::world::cframe_name(&e)));
+            let camera = r_engine::world::frame::affine_of(camera);
+            let Some(at) = r_engine::world::sound::listener_cframe(&state, &e, camera) else { return Ok(LuaValue::Nil) };
+            let (m, p) = (at.matrix3, at.translation);
+            let parts = [p.x, p.y, p.z, m.x_axis.x, m.y_axis.x, m.z_axis.x, m.x_axis.y, m.y_axis.y, m.z_axis.y, m.x_axis.z, m.y_axis.z, m.z_axis.z];
+            Ok(LuaValue::Table(lua.create_sequence_from(parts)?))
+        })?,
+    )
+}
+
+/// Hooks for what the player sees and for a join: `Join()` gives the local player what a joining player takes from StarterPlayer,
+/// again; `PlayerScripts()` starts Roblox's default player scripts from this machine's Studio install, as a play session does, and is
+/// false where there is none; `Highlight()` the node drawn over the selected object of the PlayerGui, as the scene has it, nil with none. (The cursor the
+/// app draws is [`drawing_hooks`]' `Pointer()`.)
+fn screen_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>) -> LuaResult<()> {
+    let e = engine.clone();
+    env.raw_set(
+        "Join",
+        lua.create_function(move |_, ()| {
+            r_engine::lua::globals::join_local_player(&e);
+            Ok(())
+        })?,
+    )?;
+    let e = engine.clone();
+    env.raw_set(
+        "PlayerScripts",
+        lua.create_function(move |lua, ()| {
+            use r_engine::player_scripts;
+            if player_scripts::install().is_none() {
+                return Ok(false);
+            }
+            player_scripts::prepare(&e);
+            player_scripts::insert(&e);
+            player_scripts::start_on_client(lua, &e)?;
+            Ok(true)
+        })?,
+    )?;
+    let e = engine.clone();
+    env.raw_set(
+        "Highlight",
+        lua.create_function(move |lua, root: LuaValue| {
+            crate::engine::layout::update_all(&e);
+            let root = r_engine::lua::instance_id(&root).ok_or_else(|| LuaError::runtime("instance expected"))?;
+            let scene = crate::engine::export::build(&e, &[root], &Default::default(), Default::default());
+            // (export.rs SELECTION_NODE)
+            let node = scene["nodes"].as_array().and_then(|nodes| nodes.iter().find(|node| node["id"] == u32::MAX));
+            node.map_or(Ok(LuaValue::Nil), |node| lua.to_value(node))
+        })?,
+    )
+}
+
+/// The input `r-interface play` makes of its window's own events, as lists of events for `Send`: `WindowKey(name, down)` of a key's (winit's
+/// name of the key by its place), `WindowPad(name, down, number, micro)` of a gamepad's button (gilrs' name of it) and
+/// `WindowStick(stick, x, y, number)` of a gamepad's stick.
+#[cfg(feature = "desktop")]
+fn window_hooks(lua: &Lua, env: &LuaTable) -> LuaResult<()> {
+    use crate::play::{keys, window};
+    use gilrs::Button;
+    use winit::keyboard::{KeyCode as Key, PhysicalKey};
+    let held = RefCell::new(keys::WindowKeys::default());
+    let key = lua.create_function(move |lua, (name, down): (String, bool)| {
+        const KEYS: &[Key] = &[
+            Key::KeyA, Key::KeyB, Key::KeyC, Key::KeyD, Key::KeyE, Key::KeyF, Key::KeyG, Key::KeyH, Key::KeyI, Key::KeyJ, Key::KeyK,
+            Key::KeyL, Key::KeyM, Key::KeyN, Key::KeyO, Key::KeyP, Key::KeyQ, Key::KeyR, Key::KeyS, Key::KeyT, Key::KeyU, Key::KeyV,
+            Key::KeyW, Key::KeyX, Key::KeyY, Key::KeyZ, Key::Digit0, Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4, Key::Digit5,
+            Key::Digit6, Key::Digit7, Key::Digit8, Key::Digit9, Key::F1, Key::F2, Key::F3, Key::F4, Key::F5, Key::F6, Key::F7, Key::F8,
+            Key::F9, Key::F10, Key::F11, Key::F12, Key::F13, Key::F14, Key::F15, Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft,
+            Key::ArrowRight, Key::Enter, Key::Escape, Key::Tab, Key::Backspace, Key::Space, Key::Insert, Key::Delete, Key::Home, Key::End,
+            Key::PageUp, Key::PageDown, Key::Backquote, Key::Minus, Key::Semicolon, Key::Quote, Key::Comma, Key::Period, Key::Slash,
+            Key::Equal, Key::BracketLeft, Key::BracketRight, Key::Backslash, Key::Numpad0, Key::Numpad1, Key::Numpad2, Key::Numpad3,
+            Key::Numpad4, Key::Numpad5, Key::Numpad6, Key::Numpad7, Key::Numpad8, Key::Numpad9, Key::NumpadDecimal, Key::NumpadDivide,
+            Key::NumpadMultiply, Key::NumpadSubtract, Key::NumpadAdd, Key::NumpadEnter, Key::NumpadEqual, Key::NumLock, Key::CapsLock,
+            Key::ScrollLock, Key::ShiftLeft, Key::ShiftRight, Key::ControlLeft, Key::ControlRight, Key::AltLeft, Key::AltRight,
+            Key::SuperLeft, Key::SuperRight, Key::ContextMenu,
+        ];
+        let key = KEYS.iter().find(|key| format!("{key:?}") == name).ok_or_else(|| LuaError::runtime(format!("the window has no key {name}")))?;
+        let mut held = held.borrow_mut();
+        held.key(PhysicalKey::Code(*key), down, 0, true);
+        lua.to_value(&held.take().into_iter().map(|key| keys::placed_input(key.code, key.down)).collect::<Vec<_>>())
+    })?;
+    env.raw_set("WindowKey", key)?;
+    let button = lua.create_function(|lua, (name, down, number, micro): (String, bool, Option<usize>, Option<bool>)| {
+        const BUTTONS: &[Button] = &[
+            Button::South, Button::East, Button::North, Button::West, Button::LeftTrigger, Button::LeftTrigger2, Button::RightTrigger, Button::RightTrigger2,
+            Button::Select, Button::Start, Button::LeftThumb, Button::RightThumb, Button::DPadUp, Button::DPadDown, Button::DPadLeft, Button::DPadRight,
+        ];
+        let button = BUTTONS.iter().find(|button| format!("{button:?}") == name).ok_or_else(|| LuaError::runtime(format!("a gamepad has no button {name}")))?;
+        let code = keys::gamepad_code(&format!("{button:?}"), micro == Some(true));
+        lua.to_value(&code.into_iter().map(|code| window::button_input(number.unwrap_or(1), code, down)).collect::<Vec<_>>())
+    })?;
+    env.raw_set("WindowPad", button)?;
+    let sticks = RefCell::new(std::collections::HashMap::<usize, [(f32, f32); 2]>::new());
+    let stick = lua.create_function(move |lua, (stick, x, y, number): (usize, f32, f32, Option<usize>)| {
+        let number = number.unwrap_or(1);
+        let mut sticks = sticks.borrow_mut();
+        let held = sticks.entry(number).or_default();
+        let mut axes = *held;
+        axes[stick - 1] = (x, y);
+        lua.to_value(&window::stick_inputs(number, held, axes))
+    })?;
+    env.raw_set("WindowStick", stick)
 }
 
 /// Runs one file from disk (R_INTERFACE_DOCS_CASE), to write cases without building again
@@ -245,6 +469,21 @@ fn drag_detectors_as_documented() {
 #[test]
 fn touch_as_documented() {
     docs(Some("touch"), include_str!("docs/touch.luau"), true);
+}
+
+#[test]
+fn gamepads_and_input_actions_as_documented() {
+    docs(Some("gamepads"), include_str!("docs/gamepads.luau"), false);
+}
+
+#[test]
+fn motion_sensors_as_documented() {
+    docs(Some("sensors"), include_str!("docs/sensors.luau"), true);
+}
+
+#[test]
+fn cursor_and_selection_pictures_as_documented() {
+    docs(Some("cursor"), include_str!("docs/cursor.luau"), false);
 }
 
 #[test]
@@ -407,4 +646,30 @@ fn gui_pointer_input_as_documented() {
 #[test]
 fn touches_and_gestures_as_documented() {
     docs(Some("touch_and_gui_input"), include_str!("docs/touch_and_gui_input.luau"), true);
+}
+
+#[test]
+fn camera_and_movement_modes_as_documented() {
+    docs_each(Some("modes"), include_str!("docs/modes.luau"), false);
+}
+
+#[test]
+fn touch_camera_and_movement_modes_as_documented() {
+    docs_each(Some("modes_touch"), include_str!("docs/modes_touch.luau"), true);
+}
+
+#[test]
+fn input_types_and_modifiers_as_documented() {
+    docs(Some("input_types"), include_str!("docs/input_types.luau"), false);
+}
+
+#[test]
+fn touch_input_types_as_documented() {
+    docs(Some("input_types_touch"), include_str!("docs/input_types_touch.luau"), true);
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn window_keys_as_documented() {
+    docs(Some("keys"), include_str!("docs/keys.luau"), false);
 }

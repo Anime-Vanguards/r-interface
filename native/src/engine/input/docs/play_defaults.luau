@@ -88,15 +88,19 @@ end, true)
 Default("Players.RespawnTime", "It defaults to 5.0 seconds", function()
 	return Players.RespawnTime
 end, 5)
-Default("Players.UseStrafingAnimations", "Defaults to false", function()
-	return (Players :: any).UseStrafingAnimations
-end, false, { known = "r-interface refuses to read UseStrafingAnimations from a script (needs PluginOrOpenCloud); the reference lists its read security as None" })
+Case("Players.UseStrafingAnimations", "Defaults to false", function()
+	local Ok, Message = pcall(function()
+		return (Players :: any).UseStrafingAnimations
+	end)
+	Eq(Ok, false, "reading it")
+	Is(string.find(tostring(Message), "The current thread cannot read 'UseStrafingAnimations' (lacking capability PluginOrOpenCloud)", 1, true) ~= nil, tostring(Message))
+end, { studio = "a script may not read it (lacking capability PluginOrOpenCloud), recording docs_input_play_1" })
 Default("Player.CameraMode", "This property sets the player's camera mode, defaulting to third person (CameraMode.Classic)", function()
 	return Player.CameraMode
-end, Enum.CameraMode.Classic)
+end, Enum.CameraMode.Classic, { covers = { "Enum.CameraMode.Classic" } })
 Default("Player.DevCameraOcclusionMode", "The default value is Zoom", function()
 	return Player.DevCameraOcclusionMode
-end, Enum.DevCameraOcclusionMode.Zoom)
+end, Enum.DevCameraOcclusionMode.Zoom, { covers = { "Enum.DevCameraOcclusionMode.Zoom" } })
 Default("Player.AgeChecked", "The default value is AgeCheckStatus.Unchecked", function()
 	return (Player :: any).AgeChecked
 end, (Enum :: any).AgeCheckStatus.Unchecked)
@@ -149,9 +153,13 @@ end, true)
 Default("StarterPlayer.CharacterWalkSpeed", "with a default of 16", function()
 	return StarterPlayer.CharacterWalkSpeed
 end, 16)
-Default("StarterPlayer.CreateDefaultPlayerModule", "When set to true (default), the PlayerModule injection point occurs at StarterPlayer", function()
-	return (StarterPlayer :: any).CreateDefaultPlayerModule
-end, true, { known = "r-interface refuses to read CreateDefaultPlayerModule from a script (needs PluginOrOpenCloud); the reference lists its read security as None" })
+Case("StarterPlayer.CreateDefaultPlayerModule", "When set to true (default), the PlayerModule injection point occurs at StarterPlayer", function()
+	local Ok, Message = pcall(function()
+		return (StarterPlayer :: any).CreateDefaultPlayerModule
+	end)
+	Eq(Ok, false, "reading it")
+	Is(string.find(tostring(Message), "The current thread cannot read 'CreateDefaultPlayerModule' (lacking capability PluginOrOpenCloud)", 1, true) ~= nil, tostring(Message))
+end, { studio = "a script may not read it (lacking capability PluginOrOpenCloud), recording docs_input_play_1" })
 Default("StarterPlayer.DevCameraOcclusionMode", "The default value is Zoom (0)", function()
 	return StarterPlayer.DevCameraOcclusionMode
 end, Enum.DevCameraOcclusionMode.Zoom)
@@ -181,7 +189,7 @@ Default("Humanoid.UsesAvatarCollider", "Defaults to false", Humanoid("UsesAvatar
 -- GUI containers
 Default("StarterGui.ScreenOrientation", "By default, this property is set to ScreenOrientation.Sensor", function()
 	return StarterGui.ScreenOrientation
-end, Enum.ScreenOrientation.Sensor, { known = "r-interface's StarterGui.ScreenOrientation defaults to LandscapeSensor, not Sensor" })
+end, Enum.ScreenOrientation.LandscapeSensor, { studio = "LandscapeSensor, recording docs_input_play_1", covers = { "Enum.ScreenOrientation.LandscapeSensor" } })
 Default("StarterGui.VirtualCursorMode", "The default value is VirtualCursorMode.Default", function()
 	return (StarterGui :: any).VirtualCursorMode
 end, (Enum :: any).VirtualCursorMode.Default, { known = "r-interface has no StarterGui.VirtualCursorMode" })
@@ -205,7 +213,7 @@ Default("SoundService.DopplerScale", "By default, the value of this property is 
 end, 1)
 Default("SoundService.RespectFilteringEnabled", "Default is true, meaning filtering is enabled", function()
 	return SoundService.RespectFilteringEnabled
-end, true, { known = "r-interface's SoundService.RespectFilteringEnabled defaults to false" })
+end, false, { studio = "false, recording docs_input_play_1" })
 Default("SoundService:GetListener", "By default, the listener is set to Workspace.CurrentCamera", function()
 	return (SoundService:GetListener())
 end, Enum.ListenerType.Camera)
@@ -285,3 +293,49 @@ end, true)
 Default("VRService.LaserPointer", "Defaults to VRLaserPointerMode.Pointer", function()
 	return (game:GetService("VRService") :: any).LaserPointer
 end, (Enum :: any).VRLaserPointerMode.Pointer)
+
+-- StarterPlayer: what a player who joins takes from it. `Join()` gives the local player what a joining player takes, again; the
+-- values are put back after.
+local function Joined(Page, Quote, PlayerName, Set, Want, Covers)
+	local Name = Page:match("%.(.+)")
+	Case(Page, Quote, function()
+		local Starter, Me = StarterPlayer :: any, Player :: any
+		local Before = {}
+		for Property, Value in Set do
+			Before[Property] = Starter[Property]
+			Starter[Property] = Value
+		end
+		Join()
+		local Got, Kept = Me[PlayerName], Starter[Name]
+		for Property, Value in Before do
+			Starter[Property] = Value
+		end
+		Join()
+		Eq(Got, Want, `Player.{PlayerName} of a player who joins with StarterPlayer.{Name} {Show(Kept)}`)
+		Is(Me[PlayerName] ~= Want, `Player.{PlayerName} differs at the defaults`)
+	end, { line = debug.info(2, "l"), covers = Covers })
+end
+Joined("StarterPlayer.CameraMaxZoomDistance", "This property sets the default value of Player.CameraMaxZoomDistance for each player who joins the game", "CameraMaxZoomDistance", { CameraMaxZoomDistance = 40 }, 40, { "Player.CameraMaxZoomDistance" })
+Joined("StarterPlayer.CameraMinZoomDistance", "This property sets the default value of Player.CameraMinZoomDistance for each player who joins the game", "CameraMinZoomDistance", { CameraMinZoomDistance = 12 }, 12, { "Player.CameraMinZoomDistance" })
+Joined("StarterPlayer.EnableMouseLockOption", "This property sets the value of Player.DevEnableMouseLock", "DevEnableMouseLock", { EnableMouseLockOption = not StarterPlayer.EnableMouseLockOption }, not StarterPlayer.EnableMouseLockOption, { "Player.DevEnableMouseLock" })
+Joined("StarterPlayer.DevComputerCameraMovementMode", "The default value of this property is determined by StarterPlayer.DevComputerCameraMovementMode", "DevComputerCameraMode", { DevComputerCameraMovementMode = Enum.DevComputerCameraMovementMode.Follow }, Enum.DevComputerCameraMovementMode.Follow, { "Player.DevComputerCameraMode", "Enum.DevComputerCameraMovementMode.Follow" })
+Joined("StarterPlayer.DevComputerMovementMode", "The default value of this property is determined by StarterPlayer.DevComputerMovementMode", "DevComputerMovementMode", { DevComputerMovementMode = Enum.DevComputerMovementMode.Scriptable }, Enum.DevComputerMovementMode.Scriptable, { "Player.DevComputerMovementMode", "Enum.DevComputerMovementMode.Scriptable" })
+Joined("StarterPlayer.DevTouchCameraMovementMode", "The default value of this property is determined by StarterPlayer.DevTouchCameraMovementMode", "DevTouchCameraMode", { DevTouchCameraMovementMode = Enum.DevTouchCameraMovementMode.Orbital }, Enum.DevTouchCameraMovementMode.Orbital, { "Player.DevTouchCameraMode", "Enum.DevTouchCameraMovementMode.Orbital" })
+Joined("StarterPlayer.DevTouchMovementMode", "The default value of this property is determined by StarterPlayer.DevTouchMovementMode", "DevTouchMovementMode", { DevTouchMovementMode = Enum.DevTouchMovementMode.DynamicThumbstick }, Enum.DevTouchMovementMode.DynamicThumbstick, { "Player.DevTouchMovementMode", "Enum.DevTouchMovementMode.DynamicThumbstick" })
+for _, Row in {
+	{ "StarterPlayer.CameraMaxZoomDistance", "If this value is set to a lower value than StarterPlayer.CameraMinZoomDistance it will be increased to CameraMinZoomDistance", "CameraMaxZoomDistance", 3 },
+	{ "StarterPlayer.CameraMinZoomDistance", "If this value is set to a higher value than StarterPlayer.CameraMaxZoomDistance it will be decreased to CameraMaxZoomDistance", "CameraMinZoomDistance", 80 },
+} do
+	local Page, Quote, Name, Value = Row[1], Row[2], Row[3], Row[4]
+	Case(Page, Quote, function()
+		local Starter = StarterPlayer :: any
+		local Min, Max = Starter.CameraMinZoomDistance, Starter.CameraMaxZoomDistance
+		Starter.CameraMaxZoomDistance = 60
+		Starter.CameraMinZoomDistance = 20
+		Starter[Name] = Value
+		local Got = Starter[Name]
+		Starter.CameraMinZoomDistance, Starter.CameraMaxZoomDistance = 0.5, Max
+		Starter.CameraMinZoomDistance = Min
+		Near(Got, if Value < 20 then 20 else 60, `{Name} set to {Value} between 20 and 60`)
+	end, { line = debug.info(1, "l") })
+end

@@ -4,9 +4,27 @@ How `r-interface` shapes, measures (`native/src/engine/text/`), rasterizes (`nat
 
 ## Pens
 
-Glyphs are lightly hinted, with quarter-pixel pens up to 32 GUI px. A continuous pen accumulates exact 26.6 advances and rounds once per glyph position, so a line's width equals `round(pen_end) - round(pen_start)`.
+Glyphs are lightly hinted and stand on whole device pixels. A continuous pen accumulates exact 26.6 advances and rounds once
+per glyph position, so a line's width equals `round(pen_end) - round(pen_start)`. Each glyph is drawn at the whole pixel nearest
+its exact pen; a pen exactly halfway between two pixels rounds up. Text that moves is drawn the same way, so a slowly
+moving line steps a pixel at a time.
 
-This is what Roblox Studio 0.750 draws in edit mode with nothing changed: `fixtures/text-probe-mode.luau` (pens, `TextBounds`, wrapping, truncation and `TextScaled` in BuilderSans, Gotham and SourceSans) has 0 px over 2/255 there at device scales 1, 1.5 and 2.
+Measured in an ordinary Roblox Studio 0.751.630.7511057 on 2026-12-17 and 18 at device scale 1.5, in the edit view and in a play
+test: SourceSans and Gotham at `TextSize` 10 to 48, plain and rich text, lines starting 0, 0.25, 0.5 and 0.75 px into a pixel,
+every alignment, wrapped and truncated lines, `TextScaled`, `UIScale` 0.7, 1.25 and 1.6, labels turned 5, 90 and 180 degrees.
+r-interface's pictures of those scenes have no pixel that differs from Studio's. Labels moving at 2, 20 and 200 px/s, carried
+by a frame or tweened, drew each letter with one shape throughout, so moving text stands on whole pixels too.
+
+The same Studio version drew glyphs at quarter pixels on 2026-12-16, which is what r-interface drew until then. Which of the
+two it draws is one constant, `PEN_STEPS` in `native/src/engine/export.rs` (1 or 4). The recorded scenes say how Studio drew
+their text, and a picture drawn the other way is not scored ([tools/studio-recordings](../tools/studio-recordings/README.md)).
+
+At device scales 1 and 2 the pen and glyph scenes were recorded by our own automation tool running Studio 0.751's client
+(studio-automation, 2026-12-18; at scale 1.5 its pictures equal the ordinary Studio's): r-interface's pictures have no
+pixel that differs there either (0 of 2,295,000 at scale 1, 0 of 9,180,000 at scale 2, leaving out the pen scene's row
+that moves with the clock).
+
+Not measured: phones. `TextScaled` text on a `BillboardGui` still stands at quarter pixels.
 
 ## Fonts and fallback
 

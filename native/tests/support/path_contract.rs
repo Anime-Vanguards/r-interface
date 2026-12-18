@@ -213,13 +213,14 @@ enum Crate {
 const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
     // Every command it dispatches before the storybook's parser must be in paths.rs COMMANDS
     // (`assert_dispatched_commands_skip_the_project_check`); `cost` only says it was removed. It
-    // reads the command's name once more, for the allocator's settings of a batch runner, and first hands
+    // reads the command's name once more, for the allocator's settings of a batch runner, and again for
+    // `play`'s Studio install under WSL (studio.rs, no path argument), and first hands
     // C++'s operator new and delete to the allocator (mimalloc_cpp_new.cpp), which reads no argument
     (
         Crate::Native,
         "src/main.rs",
         "fn main()",
-        0x17a651cf056050d1,
+        0x91590a1a234cbf81,
     ),
     // `r-interface play` and `r-interface play-standby`: their one positional is the place (a Rojo project file, a folder
     // with a default.project.json, or a place file), read and never written, which startup checks

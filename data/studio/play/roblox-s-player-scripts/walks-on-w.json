@@ -1,10 +1,19 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_roblox_s_player_scripts_walks_on_w/2026-12-18-080827-10ea7c",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-18",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_roblox_s_player_scripts_walks_on_w/2026-12-18-080827-10ea7c",
+		"parity/play_roblox_s_player_scripts_walks_on_w/2026-12-18-082315-9e85c1"
+	],
 	"lines": [
 		"ControlModule walks on W: Running, moving 0.00 0.00 -1.00, on Plastic",
-		"the character has moved: root at 0.00 3.00 -7.90"
+		"the character has moved: root at 0.00 3.00 -7.98"
 	]
 }

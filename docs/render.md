@@ -250,8 +250,8 @@ the preview and a render with the same options are the same picture, pixel for p
   same picture is used under every frame with them. `scene.json`'s header holds what it drew from under `sky`: the
   camera and the instances with every property Studio saves.
 - **Textures:** Roblox's default sky, sun and moon textures are read from your Roblox Studio install at run time, as its
-  fonts are (`R_INTERFACE_ROBLOX_CONTENT`; a copied install needs its `PlatformContent` folder beside `content`). `r-interface` ships none
-  of them. A place's own `Sky` textures download unless `--offline`.
+  fonts are (`R_INTERFACE_ROBLOX_CONTENT`; a copied install needs its `PlatformContent` folder beside `content`), or from the
+  folder `R_OBJECT_ROBLOX_CONTENT` names when it is set. `r-interface` ships none of them. A place's own `Sky` textures download unless `--offline`.
 - **When it fails** (no Studio install for the default sky, a texture that did not download): the frame keeps the
   default fill, and `summary.json` lists the sky under `missingImages` as `r-interface-sky://<digest>` with the reason.
 

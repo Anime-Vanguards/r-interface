@@ -1,0 +1,213 @@
+-- Friends, groups, names, avatars and teleports: what a server and its client ask of Roblox's web and what a player arrives with. The
+-- web's own answers are the profile's in docs_pairs.rs: Ada (41), with a head of red, whose friends are Bo (42, online in this
+-- experience) and Cy (43, offline), rank 9 "Mod" in group 7, who came by a teleport with the data { Wave = 9 }.
+-- (create.roblox.com/docs/reference/engine/classes/Player, Players, TeleportService and TeleportAsyncResult)
+
+local TeleportService = game:GetService("TeleportService")
+
+Served("Player:IsFriendsWithAsync", "whether a player is a friend of another user, given the UserId of that user", {
+	Server = function()
+		local Player = Joined()
+		Eq(Player:IsFriendsWithAsync(42), true, "a friend")
+		Eq(Player:IsFriendsWithAsync(99), false, "a stranger")
+	end,
+	Client = function()
+		Eq(Players.LocalPlayer:IsFriendsWithAsync(43), true, "a friend, on the client")
+	end,
+})
+
+Served("Player:GetFriendsInServerAsync", "The player the method is called on is not included", {
+	Server = function()
+		local Friends = Joined():GetFriendsInServerAsync()
+		Eq(#Friends, 0, "friends in a server of one")
+	end,
+})
+
+Served("Player:GetFriendsOnlineAsync", "This function returns a dictionary array of online friends", {
+	Client = function()
+		local Friends = Players.LocalPlayer:GetFriendsOnlineAsync()
+		Eq(#Friends, 1, "online friends")
+		Eq(Friends[1].VisitorId, 42, "VisitorId")
+		Eq(Friends[1].UserName, "Bo", "UserName")
+		Eq(Friends[1].DisplayName, "Bobo", "DisplayName")
+	end,
+})
+
+Served("Player:GetFriendsInUniverseAsync", "This function returns a dictionary array of friends currently playing in the same universe", {
+	Client = function()
+		local Friends = Players.LocalPlayer:GetFriendsInUniverseAsync()
+		Eq(#Friends, 1, "friends")
+		Eq(Friends[1].PlaceId, 3, "PlaceId")
+		Eq(Friends[1].GameId, "job", "GameId")
+	end,
+})
+
+Served("Player:IsInGroupAsync", "whether a player is a member of a group, given the ID of that group", {
+	Server = function()
+		local Player = Joined()
+		Eq(Player:IsInGroupAsync(7), true, "a member")
+		Eq(Player:IsInGroupAsync(8), false, "no member")
+	end,
+})
+
+Served("Player.HasVerifiedBadge", "This property indicates if the player has a Verified badge", {
+	Server = function()
+		Eq(Joined().HasVerifiedBadge, true, "on the server")
+	end,
+	Client = function()
+		Eq(Players.LocalPlayer.HasVerifiedBadge, true, "on the client")
+	end,
+})
+
+Served("Players:GetFriendsAsync", "returns a FriendPages object which contains information for all of the given user's friends", {
+	Server = function()
+		Joined()
+		local Pages = Players:GetFriendsAsync(41)
+		local Found = {}
+		while true do
+			for _, Item in Pages:GetCurrentPage() do
+				Found[Item.Id] = Item
+			end
+			if Pages.IsFinished then
+				break
+			end
+			Pages:AdvanceToNextPageAsync()
+		end
+		Eq(Found[42] and Found[42].Username, "Bo", "Username")
+		Eq(Found[42] and Found[42].DisplayName, "Bobo", "DisplayName")
+		Eq(Found[43] and Found[43].Username, "Cy", "the other's Username")
+	end,
+})
+
+Served("Players:GetNameFromUserIdAsync", "what the username is of the account with the given UserId", {
+	Server = function()
+		Joined()
+		Eq(Players:GetNameFromUserIdAsync(41), "Ada", "the player's")
+		Eq(Players:GetNameFromUserIdAsync(43), "Cy", "a friend's")
+	end,
+})
+
+Served("Players:GetUserIdFromNameAsync", "what the Player.UserId is of the account with the given Player name", {
+	Server = function()
+		Joined()
+		Eq(Players:GetUserIdFromNameAsync("Ada"), 41, "the player's")
+		Eq(Players:GetUserIdFromNameAsync("Cy"), 43, "a friend's")
+	end,
+})
+
+Served("Players:GetHumanoidDescriptionFromUserIdAsync", "Returns a HumanoidDescription which specifies everything equipped for the avatar of the user", {
+	Server = function()
+		local Description = Players:GetHumanoidDescriptionFromUserIdAsync(41)
+		Is(Description:IsA("HumanoidDescription"), "a HumanoidDescription")
+		Eq(Description.HeadColor, Color3.new(1, 0, 0), "the head's colour")
+		Near(Description.HeightScale, 1.05, "the height", 0.001)
+	end,
+})
+
+Served("Players:CreateHumanoidModelFromUserIdAsync", "Returns a character Model set-up with everything equipped to match the avatar of the user", {
+	Server = function()
+		local Model = Players:CreateHumanoidModelFromUserIdAsync(41)
+		local Humanoid = Model:FindFirstChildOfClass("Humanoid")
+		Is(Humanoid, "its Humanoid")
+		Eq(Model.Head.Color, Color3.new(1, 0, 0), "the head's colour")
+		Near(Humanoid.BodyHeightScale.Value, 1.05, "the height", 0.001)
+	end,
+})
+
+Served("Players:GetUserThumbnailAsync", "returns the content URL of an image of a player's avatar given their UserId", {
+	Client = function()
+		local Content, Ready = Players:GetUserThumbnailAsync(41, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+		Is(type(Content) == "string" and string.find(Content, "41", 1, true), "a URL of the user's")
+		Is(string.find(Content, "100", 1, true), "of the size asked for")
+		Eq(type(Ready), "boolean", "whether the image is ready")
+	end,
+})
+
+Served("TeleportService:GetLocalPlayerTeleportData", "This function returns the teleport data the Players.LocalPlayer arrived with", {
+	Client = function()
+		local Data = TeleportService:GetLocalPlayerTeleportData()
+		Eq(type(Data), "table", "the data")
+		Eq(Data.Wave, 9, "its Wave")
+	end,
+})
+
+Served("TeleportService.LocalPlayerArrivedFromTeleport", "This function fires when the Players.LocalPlayer enters the place following a teleport", {
+	Client = function()
+		local Times, Data = 0, nil
+		TeleportService.LocalPlayerArrivedFromTeleport:Connect(function(_, Given)
+			Times += 1
+			Data = Given
+		end)
+		task.wait(0.5)
+		Eq(Times, 1, "times fired")
+		Eq(type(Data) == "table" and Data.Wave, 9, "the data's Wave")
+	end,
+})
+
+Served("Player:GetJoinData", "Returns a dictionary containing information describing how the player joins the experience", {
+	Server = function()
+		local Data = Joined():GetJoinData()
+		Eq(Data.SourcePlaceId, 11, "SourcePlaceId")
+		Eq(Data.TeleportData.Wave, 9, "TeleportData")
+	end,
+})
+
+local function Reserved(Id)
+	local Options = Instance.new("TeleportOptions")
+	Options.ReservedServerId = Id
+	return Options
+end
+
+-- A teleport as a Studio play test's server refuses it (the recording docs_input_play_4), then ones the web lets through
+local NO_EXPERIENCE = "Unable to look up the experience of the teleport destination."
+Served("TeleportService.TeleportInitFailed", "when a request to teleport from a function such as TeleportService:TeleportAsync() fails and the player does not leave the current server", {
+	Server = function()
+		OnRequest(function()
+			return NO_EXPERIENCE
+		end)
+		local Player = Joined()
+		local Heard = {}
+		TeleportService.TeleportInitFailed:Connect(function()
+			table.insert(Heard, "TeleportInitFailed")
+		end)
+		Player.OnTeleport:Connect(function()
+			table.insert(Heard, "OnTeleport")
+		end)
+		for _, Options in { false, Instance.new("TeleportOptions"), Reserved("00000000-0000-4000-8000-000000000001") } do
+			local Ok, Message = pcall(TeleportService.TeleportAsync, TeleportService, 7, { Player }, Options or nil)
+			Eq(Ok, false, "whether the call returns")
+			Eq(Message, NO_EXPERIENCE, "the error")
+			task.wait(1.5)
+		end
+		Eq(table.concat(Heard, " "), "", "the events")
+		Eq(Player.Parent, Players, "the player stays")
+	end,
+}, {
+	covers = { "Player.OnTeleport" },
+	studio = "a TeleportAsync that fails with 'Unable to look up the experience of the teleport destination.' fires neither it nor OnTeleport, recording docs_input_play_4",
+})
+
+Served("TeleportAsyncResult.PrivateServerId", "TeleportOptions.ReservedServerId — The supplied reserved server ID", {
+	Server = function()
+		OnRequest(function() end)
+		local Result = TeleportService:TeleportAsync(7, { Joined() }, Reserved("there"))
+		Eq(Result.PrivateServerId, "there", "the id")
+		Eq(Result.ReservedServerAccessCode, "", "no access code")
+	end,
+})
+
+Served("TeleportAsyncResult.ReservedServerAccessCode", "This field is populated only when the teleport was initiated using a legacy TeleportOptions.ReservedServerAccessCode or TeleportOptions.ShouldReserveServer", {
+	Server = function()
+		OnRequest(function() end)
+		local Player = Joined()
+		local Options = Instance.new("TeleportOptions")
+		Options.ReservedServerAccessCode = "code"
+		local Result = TeleportService:TeleportAsync(7, { Player }, Options)
+		Eq(Result.ReservedServerAccessCode, "code", "the code supplied")
+		Is(Result.PrivateServerId ~= "", "its server's id")
+		local Another = Instance.new("TeleportOptions")
+		Another.ShouldReserveServer = true
+		local New = TeleportService:TeleportAsync(7, { Player }, Another)
+		Is(New.ReservedServerAccessCode ~= "", "a new server's code")
+	end,
+}, { covers = { "TeleportAsyncResult.PrivateServerId" } })

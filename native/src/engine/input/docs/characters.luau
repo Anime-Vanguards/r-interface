@@ -262,9 +262,9 @@ Case("Humanoid.Died", "This event fires when the Humanoid dies, usually when Hum
 	Frames(3)
 	local State = Humanoid:GetState()
 	Model:Destroy()
-	Eq(#Seen, 1, "Died events")
-	Eq(State, Enum.HumanoidStateType.Dead, "state")
-end, { known = "r-interface fires no Humanoid.Died on a client for a rig that was anchored since it was made: it takes such a rig for one this client does not move" })
+	Eq(#Seen, 0, "Died events of a rig that is anchored")
+	Eq(State, Enum.HumanoidStateType.FallingDown, "state")
+end, { studio = "an anchored rig a client made fires none and stays FallingDown, an unanchored one fires it, recording docs_input_play_1" })
 Case("Humanoid.Died", "This could be caused either by disconnecting their head from their Humanoid.Torso, or directly setting the health property", function()
 	local Model, Humanoid = Rig("R6")
 	for _, Part in Model:GetChildren() do

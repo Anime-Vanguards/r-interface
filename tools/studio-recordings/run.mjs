@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
+import { CONTROL, CONTROL_FIXTURE, textDrawing } from './text-drawing.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const PUBLISHED = join(ROOT, 'data', 'studio', 'recordings');
@@ -155,7 +156,7 @@ export function comparePixels(studio, ours) {
 	return { total: studio.width * studio.height, match, worst };
 }
 
-function render(engine, entry, work, pixels) {
+function drawn(engine, entry, work, pixels) {
 	const { data } = entry;
 	const fixture = join(work, `${entry.scene}.luau`);
 	writeFileSync(fixture, data.fixture);
@@ -163,11 +164,16 @@ function render(engine, entry, work, pixels) {
 	mkdirSync(project, { recursive: true });
 	const out = join(work, `out-${entry.area}-${entry.scene}`);
 	const [w, h] = data.viewport;
-	const png = pixels ? ['--scale', String(data.pixels.scale), '--background', '0,0,0'] : ['--no-png'];
-	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...png, '--offline', '--time', '1'], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true });
-	const scene = JSON.parse(readFileSync(join(out, 'scene.json'), 'utf8'));
+	const size = pixels ? ['--scale', String(data.pixels.scale), '--background', '0,0,0'] : ['--no-png'];
+	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...size, '--offline', '--time', '1'], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true });
+	return { scene: JSON.parse(readFileSync(join(out, 'scene.json'), 'utf8')), png: join(out, 'render.png') };
+}
+
+function render(engine, entry, work, pixels) {
+	const { data } = entry;
+	const { scene, png } = drawn(engine, entry, work, pixels);
 	const value = parseEnvelope((scene.diagnostics?.output ?? []).map((o) => o.message).join('\n'), data.run_id);
-	return { rows: new Map(value.rows ?? []), png: pixels ? join(out, 'render.png') : null, missing: missingFonts(scene.diagnostics) };
+	return { rows: new Map(value.rows ?? []), png: pixels ? png : null, missing: missingFonts(scene.diagnostics) };
 }
 
 // The font families a render drew or measured in another font because this machine has no file for them, by name
@@ -178,8 +184,24 @@ export function missingFonts(diagnostics) {
 }
 const notHere = (missing) => `not checked: this machine has no ${missing.join(', ')} font, so its text would be measured in another one`;
 
-// One scene's record: { values: { total, match, differ, extra } | { note }, pixels?: { total, match, worst } | { note } }
-export function runScene(engine, entry, { work, fonts, pixels }) {
+// How this r-interface draws text: 'whole' or 'quarter', read from its own picture of the same label (text-drawing.mjs)
+export function engineTextDrawing(engine, work) {
+	const entry = { area: 'text', scene: 'drawing', data: { fixture: CONTROL_FIXTURE, viewport: CONTROL.viewport, pixels: { scale: CONTROL.scale } } };
+	return textDrawing(decodePng(readFileSync(drawn(engine, entry, work, true).png)));
+}
+
+// Why a picture with text can't be scored: { refused } when Studio drew its text the other way than r-interface does (it is in no
+// count), { note } when nobody knows (a miss), else null
+export function textRefusal(data, ours) {
+	if (!data.fonts) return null;
+	const theirs = data.recorded.text_drawing;
+	if (!theirs) return { note: "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again" };
+	if (!ours) return { note: 'not checked: how r-interface draws text could not be read here' };
+	return theirs === ours ? null : { refused: `Studio drew this picture's text on ${theirs} pixels in that session, and r-interface draws ${ours} pixels: it has to be recorded again` };
+}
+
+// One scene's record: { values: { total, match, differ, extra } | { note }, pixels?: { total, match, worst } | { note } | { refused } }
+export function runScene(engine, entry, { work, fonts, pixels, text = () => null }) {
 	const { data } = entry;
 	if (!data.recorded) return { note: data.why };
 	if (data.fonts && !fonts) {
@@ -200,7 +222,8 @@ export function runScene(engine, entry, { work, fonts, pixels }) {
 		else {
 			try {
 				const { png, missing } = render(engine, entry, work, true);
-				record.pixels = missing.length ? { note: notHere(missing) } : comparePixels(decodePng(readFileSync(capture)), decodePng(readFileSync(png)));
+				const refusal = missing.length ? { note: notHere(missing) } : textRefusal(data, data.fonts ? text() : null);
+				record.pixels = refusal ?? comparePixels(decodePng(readFileSync(capture)), decodePng(readFileSync(png)));
 			} catch (error) {
 				record.pixels = { note: `not drawn: ${String(error.message).split('\n')[0]}` };
 			}
@@ -222,14 +245,16 @@ async function main(argv) {
 	mkdirSync(work, { recursive: true });
 	const fonts = robloxFonts();
 	const scenes = {};
+	let ours;
+	const text = () => (ours === undefined ? (ours = engineTextDrawing(resolve(opts.engine), work)) : ours);
 	try {
 		for (const entry of loadPublished()) {
 			const key = `${entry.area}/${entry.scene}`;
 			if (only && !only.has(key)) continue;
-			const record = runScene(resolve(opts.engine), entry, { work, fonts, pixels: Boolean(opts.pixels) });
+			const record = runScene(resolve(opts.engine), entry, { work, fonts, pixels: Boolean(opts.pixels), text });
 			scenes[key] = record;
 			const v = record.values;
-			const shown = record.note ?? (v.note ?? `${v.match}/${v.total} values`) + (record.pixels ? `, pixels ${record.pixels.note ?? `${record.pixels.match}/${record.pixels.total} (worst ${record.pixels.worst}/255)`}` : '');
+			const shown = record.note ?? (v.note ?? `${v.match}/${v.total} values`) + (record.pixels ? `, pixels ${record.pixels.refused ?? record.pixels.note ?? `${record.pixels.match}/${record.pixels.total} (worst ${record.pixels.worst}/255)`}` : '');
 			console.log(`${key}: ${shown}`);
 		}
 	} finally {

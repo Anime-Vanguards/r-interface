@@ -33,9 +33,9 @@
 //!     then is the bindings (r-engine: the old character's scripts stop, the new one's start after CharacterAdded's handlers).
 //!   - The frame shows while UserInputService.PreferredInput reads Touch as well (U14): the first keyboard key turns it
 //!     KeyboardAndMouse and hides the frame for good (later touches, and writes of the two properties above, leave it
-//!     hidden), right after LastInputTypeChanged and before the key's other events (mod.rs `keyboard_used`). Mouse
-//!     buttons, the wheel, text input and a pad's buttons leave it; a pad's connection (PreferredInput Gamepad) is not
-//!     emulated (r-interface connects no pad mid-run).
+//!     hidden), right after LastInputTypeChanged and before the key's other events (devices.rs `prefer`). Mouse
+//!     buttons, the wheel, text input and the buttons of a pad that never connected leave it; a pad's connection turns it
+//!     Gamepad and hides it too.
 
 use std::rc::Rc;
 
@@ -248,7 +248,7 @@ fn module(lua: &Lua, engine: &Rc<Engine>, input: &Input) -> LuaResult<LuaTable> 
         }))
     })?;
     let weak = Rc::downgrade(engine);
-    let shown = lua.create_function(move |_, ()| Ok(weak.upgrade().and_then(|engine| super::get(&engine)).is_none_or(|input| input.touch_controls_shown())))?;
+    let shown = lua.create_function(move |_, ()| Ok(weak.upgrade().is_some_and(|engine| super::get(&engine).is_none_or(|input| input.touch_controls_shown(&engine)))))?;
     let weak = Rc::downgrade(engine);
     let made = lua.create_function(move |_, gui: LuaValue| {
         if let (Some(engine), Some(id)) = (weak.upgrade(), engine_lua::instance_id(&gui)) {
@@ -313,9 +313,9 @@ pub(super) fn button(input: &Input, action: &str) -> LuaResult<LuaValue> {
 }
 
 /// GuiService.TouchControlsEnabled or UserInputService.ModalEnabled changed: the frame is shown or hidden
-pub(super) fn show(input: &Input) -> LuaResult<()> {
+pub(super) fn show(engine: &Engine, input: &Input) -> LuaResult<()> {
     match existing(input, "Show") {
-        Some(show) => show.call(input.touch_controls_shown()),
+        Some(show) => show.call(input.touch_controls_shown(engine)),
         None => Ok(()),
     }
 }

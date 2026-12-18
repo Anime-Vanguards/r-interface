@@ -316,8 +316,8 @@ Case("AudioEmitter.PositionInstance", "this property determines which Instance w
 	Frames()
 	local Got = E:GetAudibilityFor(L)
 	S:Destroy()
-	Near(Got, 0.5, "audibility with the emitter placed 5 studs from the listener")
-end, { known = "r-interface's AudioEmitter ignores PositionType Instance: GetAudibilityFor measures from its parent part, not PositionInstance", covers = { "AudioEmitter.PositionType", "AudioEmitter:GetAudibilityFor" } })
+	Near(Got, 1, "audibility with the PositionInstance 5 studs from the listener")
+end, { studio = "PositionType Instance changes nothing, its parent is where it is, recording docs_input_play_2", covers = { "AudioEmitter.PositionType", "AudioEmitter:GetAudibilityFor" } })
 Case("AudioEmitter.PositionInstance", "If set to an instance without a position or nil, the AudioEmitter will not be heard", function()
 	local S, E, L = Pair(1)
 	E.PositionType = Enum.EmitterPositionType.Instance
@@ -328,9 +328,9 @@ Case("AudioEmitter.PositionInstance", "If set to an instance without a position 
 	Frames()
 	local Folder = E:GetAudibilityFor(L)
 	S:Destroy()
-	Eq(Nil, 0, "audibility with PositionInstance nil")
-	Eq(Folder, 0, "audibility with PositionInstance a Folder")
-end, { known = "r-interface's AudioEmitter with PositionType Instance and no PositionInstance is still heard at full volume from its parent part", covers = { "AudioEmitter.PositionType", "AudioEmitter:GetAudibilityFor" } })
+	Eq(Nil, 1, "audibility with PositionInstance nil")
+	Eq(Folder, 1, "audibility with PositionInstance a Folder")
+end, { studio = "PositionType Instance changes nothing, its parent is where it is, recording docs_input_play_2", covers = { "AudioEmitter.PositionType", "AudioEmitter:GetAudibilityFor" } })
 Case("AudioListener.PositionInstance", "If set to an instance without a position or nil, the AudioListener will not hear anything", function()
 	local S, E, L = Pair(1)
 	L.PositionType = Enum.ListenerPositionType.Instance
@@ -338,8 +338,8 @@ Case("AudioListener.PositionInstance", "If set to an instance without a position
 	Frames()
 	local Got = L:GetAudibilityFor(E)
 	S:Destroy()
-	Eq(Got, 0, "audibility with PositionInstance nil")
-end, { known = "r-interface's AudioListener with PositionType Instance and no PositionInstance still hears at full volume from its parent part", covers = { "AudioListener.PositionType", "AudioListener:GetAudibilityFor" } })
+	Eq(Got, 1, "audibility with PositionInstance nil")
+end, { studio = "PositionType Instance changes nothing, its parent is where it is, recording docs_input_play_2", covers = { "AudioListener.PositionType", "AudioListener:GetAudibilityFor" } })
 Case("AudioListener.PositionInstance", "this property determines which Instance will be used to determine the position of the AudioListener", function()
 	local S, E, L = Pair(0)
 	E:SetDistanceAttenuation({ [0] = 1, [10] = 0 })
@@ -348,8 +348,8 @@ Case("AudioListener.PositionInstance", "this property determines which Instance 
 	Frames()
 	local Got = L:GetAudibilityFor(E)
 	S:Destroy()
-	Near(Got, 0.5, "audibility with the listener placed 5 studs from the emitter")
-end, { known = "r-interface's AudioListener ignores PositionType Instance: GetAudibilityFor measures from its parent part, not PositionInstance", covers = { "AudioListener.PositionType", "AudioListener:GetAudibilityFor" } })
+	Near(Got, 1, "audibility with the PositionInstance 5 studs from the emitter")
+end, { studio = "PositionType Instance changes nothing, its parent is where it is, recording docs_input_play_2", covers = { "AudioListener.PositionType", "AudioListener:GetAudibilityFor" } })
 Case("AudioEmitter:GetAudibilityFor", "If the parent is not one of these classes, the AudioEmitter is effectively silent", function()
 	local S = Stage()
 	local E = New("AudioEmitter", {}, New("Folder", {}, S)) :: any
@@ -497,3 +497,189 @@ Case("Sound.PlaybackLoudness", "A number between 0 and 1000 indicating how loud 
 	S:Destroy()
 	Is(type(Got) == "number" and Got >= 0 and Got <= 1000, "PlaybackLoudness is in [0, 1000]: " .. tostring(Got))
 end)
+
+-- AudioPlayer with an asset: TONE is 3 s of silence the harness makes (docs_tests.rs with_sound)
+local TONE = "rbxassetid://9200000001"
+local Range = NumberRange.new
+-- (two frames: the one a change lands in and the one a read sees)
+local SLACK = 0.035
+local function Player(Props, Parent)
+	local P = New("AudioPlayer", { Asset = TONE }) :: any
+	for Name, Value in Props or {} do
+		P[Name] = Value
+	end
+	P.Parent = Parent or workspace
+	Frames(2)
+	return P
+end
+-- `P` played from `From` for `Count` frames of 1/60 s: its TimePosition then
+local function After(P, From, Count)
+	if From then
+		P.TimePosition = From
+	end
+	P:Play()
+	Frames(Count)
+	return P.TimePosition
+end
+Case("AudioPlayer.Asset", "If AutoLoad is true, the asset loads immediately once this property is assigned. When loading is complete, IsReady becomes true", function()
+	local P = New("AudioPlayer", {}, workspace) :: any
+	Frames(2)
+	local Before = P.IsReady
+	P.Asset = TONE
+	Frames(2)
+	local Ready = P.IsReady
+	P:Destroy()
+	Eq(Before, false, "IsReady with no asset")
+	Eq(Ready, true, "IsReady once it has loaded")
+end, { covers = { "AudioPlayer.IsReady", "AudioPlayer.AutoLoad" } })
+Case("AudioPlayer.AudioContent", "The audio content to be loaded into the AudioPlayer. If AutoLoad is true, the asset loads immediately once this property is assigned. When loading is complete, IsReady becomes true", function()
+	local P = New("AudioPlayer", {}, workspace) :: any
+	P.AudioContent = (Content :: any).fromUri(TONE)
+	Frames(2)
+	local Ready, Length, Asset = P.IsReady, P.TimeLength, P.Asset
+	P:Destroy()
+	Eq(Ready, true, "IsReady")
+	Near(Length, 3, "TimeLength")
+	Eq(Asset, TONE, "Asset")
+end, { covers = { "AudioPlayer.IsReady", "AudioPlayer.TimeLength", "AudioPlayer.Asset" } })
+Case("AudioPlayer.TimeLength", "Denotes the length of the loaded Asset in seconds", function()
+	local P = Player()
+	local Length = P.TimeLength
+	P:Destroy()
+	Near(Length, 3, "TimeLength of the 3 s asset")
+end, { covers = { "AudioPlayer.Asset" } })
+Case("AudioPlayer.AutoLoad", "Controls whether Asset loads automatically once assigned. If false, the asset will load upon the first attempt to play", function()
+	local P = Player({ AutoLoad = false })
+	Frames(3)
+	local Before = P.IsReady
+	P:Play()
+	Frames(3)
+	local Ready = P.IsReady
+	P:Destroy()
+	Eq(Before, false, "IsReady before Play()")
+	Eq(Ready, true, "IsReady after Play()")
+end, { covers = { "AudioPlayer.IsReady", "AudioPlayer.Asset", "AudioPlayer:Play" } })
+Case("AudioPlayer.AutoPlay", "Denotes whether this AudioPlayer starts playing as soon as it enters the DataModel for the first time", function()
+	local On, Off = Player({ AutoPlay = true }), Player({ AutoPlay = false })
+	local OnPlaying, OffPlaying = On.IsPlaying, Off.IsPlaying
+	On:Stop()
+	On.Parent = nil
+	On.Parent = workspace
+	Frames(2)
+	local Again = On.IsPlaying
+	On:Destroy()
+	Off:Destroy()
+	Eq(OnPlaying, true, "IsPlaying with AutoPlay true")
+	Eq(OffPlaying, false, "IsPlaying with AutoPlay false")
+	Eq(Again, false, "IsPlaying when a stopped one enters a second time")
+end, { covers = { "AudioPlayer.IsPlaying" } })
+Case("AudioPlayer.TimePosition", "Tracks and controls the current position of the playhead within the Asset, in seconds", function()
+	local P = Player()
+	local Tracked = After(P, nil, 12)
+	P.TimePosition = 2
+	Frames(6)
+	local Controlled = P.TimePosition
+	P:Destroy()
+	Near(Tracked, 0.2, "TimePosition after 0.2 s", SLACK)
+	Near(Controlled, 2.1, "TimePosition 0.1 s after it is set to 2", SLACK)
+end)
+Case("AudioPlayer.PlaybackSpeed", "Multiplier controlling how quickly the asset will be played", function()
+	local P = Player({ PlaybackSpeed = 4 })
+	local Got = After(P, nil, 30)
+	P:Destroy()
+	Near(Got, 2, "TimePosition after 0.5 s at four times the speed", 4 * SLACK)
+end, { covers = { "AudioPlayer.TimePosition" } })
+Case("AudioPlayer.Looping", "Controls whether this AudioPlayer loops when exceeding the end of its TimeLength, LoopRegion, or PlaybackRegion", function()
+	for _, Row in {
+		{ "TimeLength", {}, 2.9, 0.1 },
+		{ "LoopRegion", { LoopRegion = Range(1, 2) }, 1.9, 1.1 },
+		{ "PlaybackRegion", { PlaybackRegion = Range(1, 2) }, 1.9, 1.1 },
+	} do
+		local What, Props, From, Want = Row[1], Row[2], Row[3], Row[4]
+		local On = Player(Props)
+		On.Looping = true
+		local Got = After(On, From, 12)
+		local Playing = On.IsPlaying
+		On:Destroy()
+		Eq(Playing, true, "IsPlaying past the end of its " .. What)
+		Near(Got, Want, "TimePosition past the end of its " .. What, SLACK)
+	end
+	local Off = Player()
+	After(Off, 2.9, 12)
+	local Playing = Off.IsPlaying
+	Off:Destroy()
+	Eq(Playing, false, "IsPlaying past the end with Looping false")
+end, { covers = { "AudioPlayer.IsPlaying", "AudioPlayer.TimePosition", "AudioPlayer.LoopRegion", "AudioPlayer.PlaybackRegion" } })
+for _, Row in {
+	{ "If the LoopRegion minimum is greater than the PlaybackRegion minimum, the loop starts from the LoopRegion minimum", Range(0.5, 2), Range(1, 1.5), 1.4, 1.1 },
+	{ "If the LoopRegion minimum is less than the PlaybackRegion minimum, the loop starts from the PlaybackRegion minimum", Range(1, 2), Range(0.5, 1.5), 1.4, 1.1 },
+	{ "If the LoopRegion maximum is greater than the PlaybackRegion maximum, the loop ends at the PlaybackRegion maximum", Range(0, 1), Range(0.5, 2), 0.9, 0.6 },
+	{ "If the LoopRegion maximum is less than the PlaybackRegion maximum, the loop ends at exactly the LoopRegion maximum", Range(0, 2), Range(0.5, 1), 0.9, 0.6 },
+	{ "If the LoopRegion minimum equals the LoopRegion maximum, the AudioPlayer uses the PlaybackRegion property instead", Range(0.5, 1), Range(0.7, 0.7), 0.9, 0.6 },
+} do
+	local Quote, Region, Loop, From, Want = Row[1], Row[2], Row[3], Row[4], Row[5]
+	Case("AudioPlayer.LoopRegion", Quote, function()
+		local P = Player({ Looping = true, PlaybackRegion = Region, LoopRegion = Loop })
+		local Seen = Log(P.Looped, {})
+		local Got = After(P, From, 12)
+		P:Destroy()
+		Eq(#Seen, 1, "Looped events")
+		Near(Got, Want, `TimePosition 0.2 s after {From}`, SLACK)
+	end, { line = debug.info(1, "l"), covers = { "AudioPlayer.PlaybackRegion", "AudioPlayer.Looping", "AudioPlayer.Looped" } })
+end
+for _, Row in {
+	{ "If the PlaybackRegion minimum is greater than 0, the sound begins playing from the PlaybackRegion minimum time", Range(1, 2), 1.1 },
+	{ "If the PlaybackRegion minimum is less than 0, the sound begins playing from 0", Range(-1, 2), 0.1 },
+} do
+	local Quote, Region, Want = Row[1], Row[2], Row[3]
+	Case("AudioPlayer.PlaybackRegion", Quote, function()
+		local P = Player({ PlaybackRegion = Region })
+		local Got = After(P, nil, 6)
+		P:Destroy()
+		Near(Got, Want, "TimePosition 0.1 s after Play()", SLACK)
+	end, { line = debug.info(1, "l"), covers = { "AudioPlayer.TimePosition" } })
+end
+for _, Row in {
+	{ "If the PlaybackRegion maximum is greater than the TimeLength, the sound stops at TimeLength", Range(0, 10), 3 },
+	{ "If the PlaybackRegion maximum is less than the TimeLength, the sound stops at exactly the PlaybackRegion maximum", Range(0, 1), 1 },
+	{ "If the PlaybackRegion minimum equals the PlaybackRegion maximum, the sound plays in its entirety", Range(1, 1), 3 },
+} do
+	local Quote, Region, Stop = Row[1], Row[2], Row[3]
+	Case("AudioPlayer.PlaybackRegion", Quote, function()
+		local P = Player({ PlaybackRegion = Region })
+		local Seen = Log(P.Ended, {})
+		After(P, Stop - 0.1, 4)
+		local Before = P.IsPlaying
+		Frames(5)
+		local Then = P.IsPlaying
+		P:Destroy()
+		Eq(Before, true, `IsPlaying before {Stop} s`)
+		Eq(Then, false, `IsPlaying past {Stop} s`)
+		Eq(#Seen, 1, "Ended events")
+	end, { line = debug.info(1, "l"), covers = { "AudioPlayer.TimeLength", "AudioPlayer.Ended", "AudioPlayer.IsPlaying" } })
+end
+Case("AudioPlayer.Ended", "this event will not fire for audio with Looping set to true since it continues playing upon reaching its end. This event will also not fire when the audio is stopped before playback has completed", function()
+	local Looping, Stopped = Player({ Looping = true }), Player()
+	local LoopSeen, StopSeen = Log(Looping.Ended, {}), Log(Stopped.Ended, {})
+	After(Looping, 2.9, 12)
+	After(Stopped, 1, 3)
+	Stopped:Stop()
+	Frames(2)
+	Looping:Destroy()
+	Stopped:Destroy()
+	Eq(#LoopSeen, 0, "Ended events of a looping one")
+	Eq(#StopSeen, 0, "Ended events of one stopped")
+end, { covers = { "AudioPlayer.Looping", "AudioPlayer:Stop" } })
+Case("AudioPlayer.Looped", "This event does not fire if the audio is looped manually by changing its TimePosition", function()
+	local P = Player({ Looping = true })
+	local Seen = Log(P.Looped, {})
+	After(P, 2, 3)
+	P.TimePosition = 0
+	Frames(3)
+	local Manual = #Seen
+	P.TimePosition = 2.95
+	Frames(8)
+	P:Destroy()
+	Eq(Manual, 0, "Looped events after TimePosition is set back to 0")
+	Eq(#Seen, 1, "Looped events after it reaches its end")
+end, { covers = { "AudioPlayer.TimePosition", "AudioPlayer.Looping" } })

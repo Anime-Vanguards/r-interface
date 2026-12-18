@@ -114,5 +114,5 @@ If a story clones GUI templates stored only in a Studio place file (e.g., `Serve
 | `R_INTERFACE_PROJECT` | Default project directory |
 | `R_INTERFACE_STATE_DIR` | Cache, native build, snapshot, and log directory (default `.cache` in checkouts) |
 | `R_INTERFACE_OUT_DIR` | Default render output root (default `out`) |
-| `R_INTERFACE_ROBLOX_CONTENT` | Path to a Studio `content` directory for fonts and `rbxasset://` textures (default: installed Studio) |
+| `R_INTERFACE_ROBLOX_CONTENT` | Path to a Studio `content` directory for fonts and `rbxasset://` textures (default: installed Studio; under WSL, the one on the Windows side) |
 | `R_INTERFACE_BUNDLE_MANIFEST` | Project-relative manifest module whose contents key the model-bundle catalog cache |

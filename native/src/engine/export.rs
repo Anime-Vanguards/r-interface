@@ -938,6 +938,23 @@ pub(crate) struct LineCache {
 /// (MaxVisibleGraphemes ends the decorations there).
 type CachedLine = (Json, Option<Json>, Vec<(f64, f64, f64, f64)>, Vec<f64>);
 
+/// The steps of a pixel a glyph's pen stops at: 1, whole pixels. 4 draws text at quarter pixels, as r-interface did until
+/// 2026-12-17; this constant is the whole choice (glyphs over 32 GUI pixels stop at whole pixels either way).
+/// Measured in an ordinary Roblox Studio 0.751.630.7511057 on 2026-12-17 at scale 1.5, in the edit view and in a play test
+/// (recordings harness/text-pens-*): SourceSans and Gotham at TextSize 10 to 48, plain and rich, still and moving, put every
+/// glyph on a whole pixel, the nearest to its exact pen, in the shape it has at that pen here. The same Studio version drew
+/// quarter pixels on 2026-12-16 (ui-draw/basic-draw/2026-12-16-172531-90fd9e). Not measured: other scales, and player clients
+/// and phones.
+const PEN_STEPS: f64 = 1.0;
+
+/// Whether a pen exactly halfway between two steps falls by `tie_step`'s float32 sum, the rule of quarter-pixel text and of glyphs
+/// over 32 GUI pixels. Whole-pixel text rounds it up as it is: in harness/text-pens (2026-12-17) Gotham 24's "n" at 77.5 px and
+/// "i" at 24.5 px stand at 78 and 25 in all eight labels, plain and rich, at each of the four starts, where the float32 sum put
+/// the "n" of two rich ones at 77.
+fn tie_falls(size: f64, pixel_scale: f64) -> bool {
+    PEN_STEPS != 1.0 || size > 32.0 * pixel_scale
+}
+
 /// The step (a quarter pixel, or a whole one for glyphs over 32 GUI pixels) of a pen exactly halfway
 /// between two, as Studio 0.747 rounds it: the pen is added to
 /// the line's start in logical pixels in single precision and scaled back, so the tie falls up or down by
@@ -1152,9 +1169,9 @@ fn text_lines(
                     let mut entry = Vec::with_capacity(if rich { 5 } else { 4 });
                     entry.push(Json::from(font_index));
                     entry.push(Json::from(glyph.glyph));
-                    // The pen at Studio's quarter pixel: the exact pen from the line's start, rounded half up
-                    // (glyphs over 32 GUI pixels, 48 px at 1.5x and 32 at 1x: at its whole pixel)
-                    let steps = if glyph_size > 32.0 * pixel_scale { 1.0 } else { 4.0 };
+                    // The pen at Studio's step of a pixel: the exact pen from the line's start, rounded half up
+                    // (glyphs over 32 GUI pixels, 48 px at 1.5x and 32 at 1x: always at its whole pixel)
+                    let steps = if glyph_size > 32.0 * pixel_scale { 1.0 } else { PEN_STEPS };
                     let exact = segment_x + glyph.pen - segment_pen + glyph.offset;
                     pens.push((exact, glyph_size, steps, stretch_x));
                     entry.push(number((exact * steps + 0.5).floor() / steps));
@@ -1188,7 +1205,7 @@ fn text_lines(
                     entry[2] = number(exact);
                 }
             }
-        } else if pixel_scale != 1.0 && pens.iter().any(|&(exact, _, steps, _)| tied(exact, steps)) {
+        } else if pixel_scale != 1.0 && pens.iter().any(|&(exact, size, steps, _)| tied(exact, steps) && tie_falls(size, pixel_scale)) {
             let anchor = super::text::layout::snap_anchor(
                 match alignment {
                     XAlign::Left => content_x,
@@ -1199,7 +1216,7 @@ fn text_lines(
             );
             if let Some(list) = glyphs.as_array_mut() {
                 for (index, (entry, &(exact, size, steps, stretch))) in list.iter_mut().zip(&pens).enumerate() {
-                    if tied(exact, steps) {
+                    if tied(exact, steps) && tie_falls(size, pixel_scale) {
                         let own = tie_step(exact, pen, anchor, pixel_scale, size, steps, 0.0, stretch);
                         entry[2] = number(own);
                         if legacy_stroke {
@@ -2748,7 +2765,7 @@ impl Walk<'_, '_, '_, '_> {
         // window only while ClipsDescendants is true; a CanvasGroup clips whatever it says.
         let mut child_clip = clip;
         let mut child_owners = owners.cloned();
-        let clips = if is_group { canvas_group } else { matches!(ctx.get(child, K::ClipsDescendants as NameId), Some(Value::Bool(true))) };
+        let clips = if is_group { canvas_group && !self.global } else { matches!(ctx.get(child, K::ClipsDescendants as NameId), Some(Value::Bool(true))) };
         let outer_clip = self.canvas.as_mut().map(|canvas| {
             if record.visible && !draw_skip_self {
                 canvas.add(ctx, child, record, &child_matrix, self.out.pixel_scale);
@@ -2821,7 +2838,12 @@ fn global_collect(item_children: &[GlobalItem], list: &mut Vec<(f64, f64, Draw)>
         if child.skip_self {
             global_collect(&child.children, list);
         } else if child.group {
-            list.push((child.z, child.sequence as f64, Draw::Group { group: child.id, draw: global_list(&child.children, Some((child.id, child.post))) }));
+            // Under Global ZIndexBehavior a CanvasGroup flattens nothing but itself: its GroupTransparency and GroupColor3
+            // reach its own drawing, and its descendants take their places among every other object by ZIndex, not
+            // clipped to it (the CanvasGroup page: "only when the LayerCollector's ZIndexBehavior is Sibling"; Studio
+            // 0.751.630, ui-draw/canvasgroup 2026-12-18-022947-1f18ef under a new ScreenGui, which is Global)
+            list.push((child.z, child.sequence as f64, Draw::Group { group: child.id, draw: global_list(&[], Some((child.id, child.post))) }));
+            global_collect(&child.children, list);
         } else {
             list.push((child.z, child.sequence as f64, Draw::Id(child.id as i64)));
             if child.post {

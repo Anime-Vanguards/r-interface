@@ -206,13 +206,21 @@ mod draw {
         if std::env::var_os("R_OBJECT_STATE_DIR").is_none() {
             r_object::output::set_state_dir(crate::engine::state_dir(repo).join("r-object"));
         }
-        let state_dir = r_object::output::state_dir();
-        let mut config = r_object::output::asset_config(state_dir.clone(), offline);
-        // Roblox's built-in content (the default sky's textures, the sun and the moon) from the install
-        // r-interface reads Studio's fonts from; none when r-interface finds none (r-object would otherwise look further)
-        config.studio_content = Some(crate::engine::text::fonts::discover_content_root().map(PathBuf::from).unwrap_or_else(|| state_dir.join("no-studio")));
+        let config = asset_config(r_object::output::state_dir(), offline, std::env::var_os("R_OBJECT_ROBLOX_CONTENT"));
         let gpu = Arc::new(r_object::render::gpu::Gpu::new()?);
         r_object::render::Renderer::new(gpu, r_object::r_object_assets::Assets::new(config))
+    }
+
+    /// r-object's asset config for the sky: Roblox's built-in content (the default sky's textures, the sun and the moon)
+    /// from the install r-interface reads Studio's fonts from, none when r-interface finds none (r-object would otherwise
+    /// look further). With `r_object_content` (`R_OBJECT_ROBLOX_CONTENT`) set, r-object's own lookup, which takes it
+    /// first, decides, as for `r-interface play`'s world.
+    pub(super) fn asset_config(state_dir: PathBuf, offline: bool, r_object_content: Option<std::ffi::OsString>) -> r_object::r_object_assets::AssetConfig {
+        let mut config = r_object::output::asset_config(state_dir.clone(), offline);
+        if r_object_content.is_none_or(|content| content.is_empty()) {
+            config.studio_content = Some(crate::studio::content_folder().map_or_else(|| state_dir.join("no-studio"), |found| found.content));
+        }
+        config
     }
 
     /// The descriptor's instances (`parent` another's `id`, or 0 for the place) as a place
@@ -308,5 +316,33 @@ mod tests {
             other => panic!("with Studio's sky textures {textures}: {other:?}"),
         }
         assert!(uri(&default_sky()).starts_with("r-interface-sky://"));
+    }
+
+    /// The sky's built-in files (`rbxasset://`) come from the content folder r-interface was given
+    /// (`R_INTERFACE_ROBLOX_CONTENT`) while `R_OBJECT_ROBLOX_CONTENT` is unset or empty; set, r-object's own lookup, which
+    /// takes it first, decides.
+    #[test]
+    fn the_sky_reads_built_in_files_from_r_interface_s_folder_unless_r_object_s_is_named() {
+        use r_object::r_object_assets::{Assets, Source};
+        let install = crate::test_dirs::unique("r-interface-sky-content");
+        let content = install.join("content");
+        let sky = content.join("textures").join("sky").join("sky512_bk.tex");
+        std::fs::create_dir_all(sky.parent().unwrap()).unwrap();
+        // (a placeholder of our own, not Roblox's file)
+        std::fs::write(&sky, b"placeholder sky").unwrap();
+        let state = install.join("state");
+        let given = json!({"R_INTERFACE_ROBLOX_CONTENT": content.to_string_lossy()});
+        let _scope = crate::engine::env::enter(Arc::new(crate::engine::env::JobEnv::from_job(given.as_object())));
+
+        let config = super::draw::asset_config(state.clone(), true, None);
+        assert_eq!(config.studio_content.as_deref(), Some(content.as_path()));
+        let assets = Assets::new(config);
+        assert_eq!(assets.studio_file("textures/sky/sky512_bk.tex"), Some(sky.clone()));
+        let fetched = assets.fetch("rbxasset://textures/sky/sky512_bk.tex").unwrap();
+        assert_eq!((fetched.source, fetched.bytes.as_slice()), (Source::StudioInstall, &b"placeholder sky"[..]));
+
+        assert_eq!(super::draw::asset_config(state.clone(), true, Some("elsewhere".into())).studio_content, None);
+        assert_eq!(super::draw::asset_config(state, true, Some("".into())).studio_content.as_deref(), Some(content.as_path()));
+        let _ = std::fs::remove_dir_all(&install);
     }
 }

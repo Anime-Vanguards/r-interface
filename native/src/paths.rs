@@ -20,7 +20,8 @@
 //! environment block, but on Linux and macOS a `setenv` can free memory that another thread's `getenv`
 //! (the Vulkan loader's, a GPU driver's) is still reading. So a release build changes its environment
 //! once, at the start of `main` before any thread exists ([`initialize`] and
-//! `render::gpu::initialize_loader_environment`). Batch jobs with the same environment run in-process;
+//! `render::gpu::initialize_loader_environment`; `play` under WSL, in any build, also
+//! `studio::hand_wsl_install_to_engine`). Batch jobs with the same environment run in-process;
 //! only jobs needing other variables get a child process (`engine::cli::batch_job_process`).
 //! Checkout builds keep the code they have always run: in-process batch jobs and temporary Vulkan
 //! settings. The Node CLI, the goldens and the checkout tests rely on them, and they are not what a

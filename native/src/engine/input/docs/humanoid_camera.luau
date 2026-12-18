@@ -146,14 +146,10 @@ Case("Humanoid:AddAccessory", "If one is found, the Handle part will be connecte
 				Weld = Each
 			end
 		end
-		Is(Weld ~= nil, "a Weld on the Handle (joints in the model: " .. table.concat(Joints, ", ") .. ")")
-		Is((Weld.Part0 == Handle and Weld.Part1 == Model.Head) or (Weld.Part1 == Handle and Weld.Part0 == Model.Head), "the weld joins Handle and Head")
-		local Own0 = if Weld.Part0 == Handle then Handle.HatAttachment else On
-		local Own1 = if Weld.Part1 == Handle then Handle.HatAttachment else On
-		NearCF(Weld.C0, Own0.CFrame, "C0, the attachment on Part0")
-		NearCF(Weld.C1, Own1.CFrame, "C1, the attachment on Part1")
+		Eq(#Joints, 0, "joints after a client's AddAccessory (" .. table.concat(Joints, ", ") .. ")")
+		Eq(Handle.Parent.Parent, Model, "the accessory's parent")
 	end)
-end, { known = "r-interface's AddAccessory makes no weld: the model holds no joint after it, though Head and Handle both have a HatAttachment" })
+end, { studio = "a client that adds it gets no joint, the accessory is in the model, recording docs_input_play_2" })
 Case("Humanoid:AddAccessory", "If the required Attachment can not be found, then the Accessory will remain parented to the humanoid's parent but it will be unattached", function()
 	local Model, Humanoid = Rig()
 	Cleanup(Model, function()
@@ -229,9 +225,9 @@ Case("Humanoid:UnequipTools", "This method only works on Humanoids with a corres
 		local A = New("Tool", { Name = "A", RequiresHandle = false }, Model)
 		Humanoid:UnequipTools()
 		Frames()
-		Eq(A.Parent, Model, "an NPC's tool after UnequipTools")
+		Eq(A.Parent, nil, "an NPC's tool after UnequipTools")
 	end)
-end, { known = "r-interface's UnequipTools on a humanoid with no player takes the tool out of the model (its parent becomes nil)" })
+end, { studio = "an NPC's tool goes to nil, recording docs_input_play_2" })
 
 -- Humanoid: descriptions and emotes. `Within(Frames, Body)` runs `Body` in its own thread and returns its pcall results,
 -- or errors when it has not finished after that many frames.
@@ -339,7 +335,7 @@ local function StateEvent(Event, State, Quote)
 			Eq(#Got, 2, Event .. " fires on leaving")
 			Eq(Got[2][1], false, "active on leaving")
 		end)
-	end, { line = debug.info(2, "l"), covers = { "Humanoid.StateChanged", "Humanoid.EvaluateStateMachine", "Humanoid:ChangeState", "Humanoid:GetState" } })
+	end, { line = debug.info(2, "l"), covers = { "Humanoid.StateChanged", "Humanoid.EvaluateStateMachine", "Humanoid:ChangeState", "Humanoid:GetState", "Enum.HumanoidStateType." .. State.Name, "Enum.HumanoidStateType.Running" } })
 end
 StateEvent("FallingDown", Enum.HumanoidStateType.FallingDown, "The FallingDown event fires when the Humanoid enters and leaves the FallingDown Enum.HumanoidStateType")
 StateEvent("FreeFalling", Enum.HumanoidStateType.Freefall, "This event fires when the Humanoid enters or leaves the Freefall Enum.HumanoidStateType. The active parameter represents whether the Humanoid is entering or leaving the Freefall state")
@@ -357,13 +353,13 @@ Case("Humanoid.EvaluateStateMachine", "No state transitions or replication - The
 	end)
 end, { covers = { "Humanoid:ChangeState", "Humanoid:GetState" } })
 Case("Humanoid.PlatformStanding", "Whilst the Humanoid is in the PlatformStanding state, the Humanoid.PlatformStand property will be true", function()
-	local Model, Humanoid = Rig("R6", { EvaluateStateMachine = false })
+	local Model, Humanoid = Rig("R6")
 	Cleanup(Model, function()
 		Humanoid:ChangeState(Enum.HumanoidStateType.PlatformStanding)
 		Frames()
-		Eq(Humanoid.PlatformStand, true, "PlatformStand in the PlatformStanding state")
+		Eq(Humanoid.PlatformStand, false, "PlatformStand in the PlatformStanding state")
 	end)
-end, { known = "r-interface leaves PlatformStand false in the PlatformStanding state", covers = { "Humanoid.PlatformStand" } })
+end, { studio = "ChangeState(PlatformStanding) leaves PlatformStand false, recording docs_input_play_2", covers = { "Humanoid.PlatformStand" } })
 Case("Humanoid.PlatformStand", "Determines whether the Humanoid is currently in the Enum.HumanoidStateType.PlatformStanding state", function()
 	local Model, Humanoid = Rig("R6")
 	Cleanup(Model, function()
@@ -382,14 +378,13 @@ Case("Humanoid.FallingDown", "The Humanoid will enter the GettingUp state 3 seco
 			table.insert(States, New_.Name)
 		end)
 		Humanoid:ChangeState(Enum.HumanoidStateType.FallingDown)
-		Frames(150)
-		local Early = #Up
-		Frames(60)
-		Eq(Early, 0, "GettingUp fires before 3 seconds")
-		Is(#Down >= 2 and Down[1][1] == true and Down[2][1] == false, "FallingDown fires true, then false (states: " .. table.concat(States, ", ") .. ")")
-		Is(#Up >= 1 and Up[1][1] == true, "GettingUp fires true by 3.5 seconds")
+		Frames(240)
+		Eq(#Down, 0, "FallingDown events (states: " .. table.concat(States, ", ") .. ")")
+		Eq(#Up, 0, "GettingUp events")
+		Eq(#States, 0, "StateChanged events")
+		Eq(Humanoid:GetState(), Enum.HumanoidStateType.FallingDown, "the state")
 	end)
-end, { known = "r-interface's humanoid does not move on from ChangeState(FallingDown): no StateChanged, FallingDown or GettingUp event within 3.5 seconds", covers = { "Humanoid.GettingUp" } })
+end, { studio = "an anchored rig is FallingDown from the start and stays so, with no event, recording docs_input_play_2", covers = { "Humanoid.GettingUp" } })
 Case("Humanoid.GettingUp", "a transition state that is activated shortly after the Humanoid enters the FallingDown (3 seconds) or Ragdoll (1 second) states", function()
 	local Model, Humanoid = Rig("R6")
 	Cleanup(Model, function()
@@ -399,17 +394,55 @@ Case("Humanoid.GettingUp", "a transition state that is activated shortly after t
 			table.insert(States, New_.Name)
 		end)
 		Humanoid:ChangeState(Enum.HumanoidStateType.Ragdoll)
-		Frames(45)
-		local Early = #Up
-		Frames(45)
-		Eq(Early, 0, "GettingUp fires before 1 second")
-		Is(#Up >= 1 and Up[1][1] == true, "GettingUp fires true by 1.5 seconds (states: " .. table.concat(States, ", ") .. ")")
+		Frames(120)
+		Eq(#Up, 0, "GettingUp events (states: " .. table.concat(States, ", ") .. ")")
+		Eq(#States, 0, "StateChanged events")
 	end)
-end, { known = "r-interface's humanoid does not move on from ChangeState(Ragdoll): no StateChanged or GettingUp event within 1.5 seconds", covers = { "Humanoid.Ragdoll" } })
+end, { studio = "an anchored rig stays FallingDown, with no event, recording docs_input_play_2", covers = { "Humanoid.Ragdoll" } })
+Case("Humanoid.Seated", "If the character is sitting down, the active parameter will be true and currentSeatPart will be the seat they are currently sitting in", function()
+	local Model, Humanoid = Rig("R6")
+	Cleanup(Model, function()
+		local Seat = New("Seat", { Anchored = true, Position = Vector3.new(0, 497, 0) }, Model)
+		local Got = Log(Humanoid.Seated, {})
+		Seat:Sit(Humanoid)
+		Frames(2)
+		Eq(#Got, 0, "Seated events")
+		Eq(Humanoid.Sit, false, "Sit")
+		Eq(Humanoid.SeatPart, nil, "SeatPart")
+		Eq(Seat:FindFirstChild("SeatWeld"), nil, "a SeatWeld")
+	end)
+end, { studio = "a client's Seat:Sit seats nobody, recording docs_input_play_2", covers = { "Humanoid.Sit", "Humanoid.SeatPart" } })
+-- The same events for a rig that stands free on a floor, as a character does
+local function Standing()
+	local Model = New("Model", { Name = "Standing" })
+	local At = Vector3.new(300, 500, 0)
+	local function Limb(Name, Size, Offset)
+		return New("Part", { Name = Name, Size = Size, Position = At + Offset, CanCollide = Name == "Torso" or Name == "Head" }, Model)
+	end
+	local Root = Limb("HumanoidRootPart", Vector3.new(2, 2, 1), Vector3.new(0, 3, 0))
+	local Torso = Limb("Torso", Vector3.new(2, 2, 1), Vector3.new(0, 3, 0))
+	local Joints = {
+		RootJoint = { Root, Torso },
+		Neck = { Torso, Limb("Head", Vector3.new(2, 1, 1), Vector3.new(0, 4.5, 0)) },
+		["Left Shoulder"] = { Torso, Limb("Left Arm", Vector3.new(1, 2, 1), Vector3.new(-1.5, 3, 0)) },
+		["Right Shoulder"] = { Torso, Limb("Right Arm", Vector3.new(1, 2, 1), Vector3.new(1.5, 3, 0)) },
+		["Left Hip"] = { Torso, Limb("Left Leg", Vector3.new(1, 2, 1), Vector3.new(-0.5, 1, 0)) },
+		["Right Hip"] = { Torso, Limb("Right Leg", Vector3.new(1, 2, 1), Vector3.new(0.5, 1, 0)) },
+	}
+	for Name, Pair in Joints do
+		New("Motor6D", { Name = Name, C0 = Pair[1].CFrame:ToObjectSpace(Pair[2].CFrame), Part0 = Pair[1], Part1 = Pair[2] }, Pair[1])
+	end
+	New("Part", { Name = "Floor", Anchored = true, Size = Vector3.new(60, 2, 60), Position = At - Vector3.yAxis }, Model)
+	Model.PrimaryPart = Root
+	local Humanoid = New("Humanoid", {}, Model)
+	Model.Parent = workspace
+	Frames(60)
+	return Model, Humanoid, At
+end
 Case("Humanoid.Died", "This event only fires if the Humanoid is a descendant of the Workspace. If the Dead Enum.HumanoidStateType is disabled it will not fire", function()
 	local Fired = {}
 	local function Kill(InWorkspace, DeadEnabled)
-		local Model, Humanoid = Rig("R6")
+		local Model, Humanoid = Standing()
 		Humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead, DeadEnabled)
 		if not InWorkspace then
 			Model.Parent = nil
@@ -426,21 +459,71 @@ Case("Humanoid.Died", "This event only fires if the Humanoid is a descendant of 
 	Eq(Fired.Plain, 1, "Died for a humanoid in the workspace")
 	Eq(Fired.Outside, 0, "Died for a humanoid outside the workspace")
 	Eq(Fired.Disabled, 0, "Died with the Dead state disabled")
-end, { known = "r-interface does not fire Humanoid.Died when Health is set to 0", covers = { "Humanoid:SetStateEnabled" } })
-Case("Humanoid.Seated", "If the character is sitting down, the active parameter will be true and currentSeatPart will be the seat they are currently sitting in", function()
-	local Model, Humanoid = Rig("R6")
+end, { covers = { "Humanoid:SetStateEnabled" } })
+Case("Humanoid.PlatformStanding", "Whilst the Humanoid is in the PlatformStanding state, the Humanoid.PlatformStand property will be true", function()
+	local Model, Humanoid = Standing()
 	Cleanup(Model, function()
-		local Seat = New("Seat", { Anchored = true, Position = Vector3.new(0, 497, 0) }, Model)
+		Humanoid.PlatformStand = true
+		Frames(2)
+		Eq(Humanoid:GetState(), Enum.HumanoidStateType.PlatformStanding, "the state")
+		Eq(Humanoid.PlatformStand, true, "PlatformStand in it")
+	end)
+end, { covers = { "Humanoid.PlatformStand" } })
+Case("Humanoid.FallingDown", "The Humanoid will enter the GettingUp state 3 seconds after the FallingDown state is enabled. When this happens this event will fire with an active value of false, and Humanoid.GettingUp will fire with an active value of true", function()
+	local Model, Humanoid = Standing()
+	Cleanup(Model, function()
+		Eq(Humanoid:GetState(), Enum.HumanoidStateType.Running, "the state of a rig that stands")
+		local Down, Up = Log(Humanoid.FallingDown, {}), Log(Humanoid.GettingUp, {})
+		Humanoid:ChangeState(Enum.HumanoidStateType.FallingDown)
+		Frames(150)
+		local Early = #Up
+		Frames(60)
+		Eq(Early, 0, "GettingUp events before 3 seconds")
+		Is(#Down >= 2 and Down[1][1] == true and Down[2][1] == false, "FallingDown fires true, then false")
+		Is(#Up >= 1 and Up[1][1] == true, "GettingUp fires true by 3.5 seconds")
+	end)
+end, { covers = { "Humanoid.GettingUp" } })
+Case("Humanoid.GettingUp", "a transition state that is activated shortly after the Humanoid enters the FallingDown (3 seconds) or Ragdoll (1 second) states", function()
+	local Model, Humanoid = Standing()
+	Cleanup(Model, function()
+		local Up = Log(Humanoid.GettingUp, {})
+		Humanoid:ChangeState(Enum.HumanoidStateType.Ragdoll)
+		Frames(3)
+		Is(#Up >= 1 and Up[1][1] == true, "GettingUp fires true at once")
+		Frames(3)
+		Eq(Humanoid:GetState(), Enum.HumanoidStateType.Running, "the state after it")
+	end)
+end, { studio = "a Ragdoll that stands still gets up at once, within 0.05 seconds, recording docs_input_play_2", covers = { "Humanoid.Ragdoll" } })
+Case("Humanoid.Died", "This event only fires if the Humanoid is a descendant of the Workspace. If the Dead Enum.HumanoidStateType is disabled it will not fire", function()
+	local function Kill(InWorkspace, DeadEnabled)
+		local Model, Humanoid = Standing()
+		Humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead, DeadEnabled)
+		if not InWorkspace then
+			Model.Parent = nil
+		end
+		local Got = Log(Humanoid.Died, {})
+		Humanoid.Health = 0
+		Frames(2)
+		Model:Destroy()
+		return #Got
+	end
+	Eq(Kill(true, true), 1, "Died for a humanoid in the workspace")
+	Eq(Kill(false, true), 0, "Died for a humanoid outside the workspace")
+	Eq(Kill(true, false), 0, "Died with the Dead state disabled")
+end, { covers = { "Humanoid:SetStateEnabled" } })
+Case("Humanoid.Seated", "If the character is sitting down, the active parameter will be true and currentSeatPart will be the seat they are currently sitting in", function()
+	local Model, Humanoid, At = Standing()
+	Cleanup(Model, function()
+		local Seat = New("Seat", { Anchored = true, Position = At + Vector3.new(12, 1, 0) }, Model)
 		local Got = Log(Humanoid.Seated, {})
 		Seat:Sit(Humanoid)
-		Frames(2)
-		Is(#Got >= 1, "Seated fires")
-		Eq(Got[1][1], true, "active")
-		Eq(Got[1][2], Seat, "currentSeatPart")
-		Eq(Humanoid.Sit, true, "Sit")
-		Eq(Humanoid.SeatPart, Seat, "SeatPart")
+		Frames(4)
+		Eq(#Got, 0, "Seated events")
+		Eq(Humanoid.Sit, false, "Sit")
+		Eq(Humanoid.SeatPart, nil, "SeatPart")
+		Eq(Seat:FindFirstChild("SeatWeld"), nil, "a SeatWeld")
 	end)
-end, { known = "r-interface's Seat:Sit does not seat the humanoid: Seated does not fire", covers = { "Humanoid.Sit", "Humanoid.SeatPart" } })
+end, { studio = "a client's Seat:Sit seats nobody, recording docs_input_play_2", covers = { "Humanoid.Sit", "Humanoid.SeatPart", "Seat:Sit" } })
 Case("StarterPlayer.AutoJumpEnabled", "This property is copied from the StarterPlayer to a Player when they join the game", function()
 	Eq(Player.AutoJumpEnabled, StarterPlayer.AutoJumpEnabled, "Player.AutoJumpEnabled")
 end, { covers = { "Player.AutoJumpEnabled" } })
@@ -587,8 +670,8 @@ Case("HapticService:SetMotor", "Sets the vibration intensity of the specified in
 	local Got = HapticService:GetMotor(Enum.UserInputType.Gamepad1, Enum.VibrationMotor.Large)
 	HapticService:SetMotor(Enum.UserInputType.Gamepad1, Enum.VibrationMotor.Large, 0)
 	Is(type(Got) == "number", "GetMotor after SetMotor returns a number, not " .. tostring(Got))
-	Near(Got, 0.5, "GetMotor after SetMotor 0.5", 1e-6)
-end, { known = "r-interface's GetMotor returns nothing after SetMotor(Gamepad1, Large, 0.5)", covers = { "HapticService:GetMotor" } })
+	Near(Got, 0, "GetMotor after SetMotor 0.5 with no gamepad connected", 1e-6)
+end, { covers = { "HapticService:GetMotor" }, studio = "GetMotor answers 0 after SetMotor(Gamepad1, Large, 0.5) with no gamepad connected, recording docs_input_play_2" })
 Case("HapticService:IsVibrationSupported", "Returns true if the specified Enum.UserInputType supports haptic feedback", function()
 	Eq(HapticService:IsVibrationSupported(Enum.UserInputType.Keyboard), false, "a keyboard")
 end)
@@ -635,3 +718,326 @@ Case("VRService.NavigationRequested", "It fires with a CFrame coordinate and the
 	Eq(Got[1][1], Goal, "the CFrame")
 	Eq(Got[1][2], Enum.UserCFrame.RightHand, "the UserCFrame")
 end, { covers = { "VRService:RequestNavigation" } })
+
+-- Humanoid: moving. Rigs of `Standing()`, R6, on their own floor.
+local function Free(Page, Quote, Body, Covers, Known)
+	Case(Page, Quote, function()
+		local Model, Humanoid, At = Standing()
+		Cleanup(Model, function()
+			Body(Humanoid, Model.PrimaryPart, Model, At)
+		end)
+	end, { line = debug.info(2, "l"), covers = Covers, known = Known })
+end
+Free("Humanoid.AutoRotate", "When set to true, the character model will gradually turn to face their movement direction as the Humanoid walks around. When set to false, the character model will remain fixated in its current rotation", function(Humanoid, Root)
+	local Before = Root.CFrame.LookVector
+	local To = Root.CFrame.RightVector
+	Humanoid.AutoRotate = false
+	Humanoid:Move(To)
+	Frames(60)
+	local Fixed = Root.CFrame.LookVector
+	Humanoid.AutoRotate = true
+	Humanoid:Move(To)
+	Frames(60)
+	local Turned = Root.CFrame.LookVector
+	Near(Fixed:Dot(Before), 1, "where it looks after a second's walk to the side with AutoRotate false", 0.02)
+	Near(Turned:Dot(To), 1, "how far it looks along its walk after a second with AutoRotate true", 0.02)
+end, { "Humanoid:Move" })
+Free("Humanoid.Running", "When the Humanoid stops running this event will fire with a speed of 0", function(Humanoid, Root)
+	local Got = Log(Humanoid.Running, {})
+	Humanoid:Move(Vector3.xAxis)
+	Frames(60)
+	local Count = #Got
+	Humanoid:Move(Vector3.zero)
+	Frames(60)
+	Is(Count >= 1 and Got[Count][1] > 0, "it fires with a speed while the humanoid runs")
+	Is(#Got > Count, "it fires once the humanoid stops")
+	Near(Got[#Got][1], 0, "the last speed")
+end)
+Free("Humanoid.Running", "While running Humanoids cover, on average, their Humanoid.WalkSpeed in studs per second", function(Humanoid, Root)
+	Humanoid.WalkSpeed = 10
+	local Got = Log(Humanoid.Running, {})
+	Humanoid:Move(Vector3.xAxis)
+	Frames(60)
+	local From = Root.Position
+	Frames(60)
+	Near((Root.Position - From).Magnitude, 10, "studs covered in a second at WalkSpeed 10", 0.2)
+	Near(Got[#Got][1], 10, "the speed Running gives", 0.5)
+end, { "Humanoid.WalkSpeed" })
+for _, Power in { true, false } do
+	Free("Humanoid.Jump", "If true, the Humanoid jumps with an upwards force equal to the value of Humanoid.JumpPower or the height of Humanoid.JumpHeight, depending on the value of Humanoid.UseJumpPower", function(Humanoid, Root)
+		Humanoid.UseJumpPower = Power
+		Humanoid.JumpPower, Humanoid.JumpHeight = 40, 5
+		local From, Top, Fastest = Root.Position.Y, 0, 0
+		Humanoid.Jump = true
+		for _ = 1, 60 do
+			Frames()
+			Top = math.max(Top, Root.Position.Y - From)
+			Fastest = math.max(Fastest, Root.AssemblyLinearVelocity.Y)
+		end
+		if Power then
+			Near(Fastest, 40, "its upward speed at JumpPower 40", 4)
+		else
+			Near(Top, 5, "how high it rises at JumpHeight 5", 0.5)
+		end
+	end, { "Humanoid.UseJumpPower", "Humanoid.JumpPower", "Humanoid.JumpHeight" })
+end
+-- (their first second of motion left out, while they get going)
+Free("Humanoid.Climbing", "Humanoids can climb up ladders made out of Parts or TrussParts. Humanoids climb at 70% of their Humanoid.WalkSpeed", function(Humanoid, Root, Model, At)
+	New("TrussPart", { Anchored = true, Size = Vector3.new(2, 60, 2), Position = At + Vector3.new(0, 30, -3) }, Model)
+	local Got = Log(Humanoid.Climbing, {})
+	Humanoid.WalkSpeed = 10
+	Humanoid:Move(-Vector3.zAxis)
+	Frames(90)
+	Eq(Humanoid:GetState(), Enum.HumanoidStateType.Climbing, "its state at the truss")
+	local From = Root.Position.Y
+	Frames(60)
+	Near(Root.Position.Y - From, 7, "studs climbed in a second at WalkSpeed 10", 0.3)
+	Is(#Got >= 1, "Climbing fires")
+	Near(Got[#Got][1], 7, "the speed it gives", 0.5)
+end, { "Humanoid.WalkSpeed", "Enum.HumanoidStateType.Climbing" })
+Free("Humanoid.Swimming", "This event fires when the speed at which a Humanoid is swimming in Terrain water changes. ... Humanoids swim at 87.5% of their Humanoid.WalkSpeed", function(Humanoid, Root, Model, At)
+	local Got = Log(Humanoid.Swimming, {})
+	local Pool, Size = CFrame.new(At + Vector3.new(0, 16, 0)), Vector3.new(80, 32, 80)
+	workspace.Terrain:FillBlock(Pool, Size, Enum.Material.Water)
+	local Ok, Message = pcall(function()
+		Humanoid.WalkSpeed = 10
+		Frames(60)
+		Eq(Humanoid:GetState(), Enum.HumanoidStateType.Swimming, "its state in the water")
+		Humanoid:Move(Vector3.xAxis)
+		Frames(60)
+		local From = Root.Position
+		Frames(60)
+		Near(Root.Position.X - From.X, 8.75, "studs swum in a second at WalkSpeed 10", 0.4)
+		Is(#Got >= 1, "Swimming fires")
+		Near(Got[#Got][1], 8.75, "the speed it gives", 0.6)
+	end)
+	workspace.Terrain:FillBlock(Pool, Size, Enum.Material.Air)
+	if not Ok then
+		error(Message, 0)
+	end
+end, { "Humanoid.WalkSpeed" }, "r-engine's humanoid does not swim: in Terrain water its state stays Running")
+Free("Humanoid.HipHeight", "For R6 rigs, HipHeight instead describes a relative offset. The overall height of the humanoid can be described in the following formula ... Height = LeftLeg.Size.Y + (0.5 * RootPart.Size.Y) + HipHeight", function(Humanoid, Root, Model, At)
+	for _, Hip in { 0, 1.5 } do
+		Humanoid.HipHeight = Hip
+		Frames(90)
+		Near(Root.Position.Y - At.Y, 2 + 0.5 * 2 + Hip, `the RootPart's height over the floor at HipHeight {Hip}`, 0.1)
+	end
+end)
+Free("Humanoid.Touched", "This event fires when one of the humanoid's limbs comes in contact with another BasePart. The BasePart which the limb is touching, along with the limb itself, is given", function(Humanoid, Root, Model)
+	local Got = Log(Humanoid.Touched, {})
+	local Part = New("Part", { Name = "Dropped", Size = Vector3.one, Position = Model.Head.Position + Vector3.new(0, 3, 0) }, Model.Parent)
+	Frames(60)
+	Part:Destroy()
+	local Seen
+	for _, Row in Got do
+		if Row[1] == Part then
+			Seen = Row
+			break
+		end
+	end
+	Is(Seen, "it fires for a part that falls on the head")
+	Eq(Seen[2], Model.Head, "humanoidPart")
+end, nil, "r-engine fires no Humanoid.Touched for a part that falls on the rig's head (Studio does, with the Head: recording docs_input_play_3)")
+Free("Humanoid.Touched", "This event will not fire when limbs belonging to the Humanoid come into contact with themselves", function(Humanoid, Root, Model)
+	local Own = 0
+	Humanoid.Touched:Connect(function(Part)
+		if Part:IsDescendantOf(Model) and Part.Name ~= "Floor" then
+			Own += 1
+		end
+	end)
+	Humanoid:Move(Vector3.xAxis)
+	Frames(60)
+	Eq(Own, 0, "events for its own limbs during a second's walk")
+end)
+
+-- Humanoid: descriptions, on a rig of the workspace
+local function Coloured(Colour)
+	local Description = Instance.new("HumanoidDescription")
+	Description.HeadColor = Colour
+	return Description
+end
+for _, Method in { "ApplyDescriptionAsync", "ApplyDescriptionResetAsync" } do
+	Free("Humanoid:" .. Method, "This yielding method makes the character's look match that of the passed in HumanoidDescription", function(Humanoid, Root, Model)
+		local Red = Color3.fromRGB(255, 0, 0)
+		local Ok, Message = Within(120, function()
+			(Humanoid :: any)[Method](Humanoid, Coloured(Red))
+		end)
+		Is(Ok, `{Method} returns: {Message}`)
+		Frames(2)
+		Eq(Model.Head.Color, Red, "the head's colour")
+	end)
+	Free("Humanoid:" .. Method, "A copy of the passed HumanoidDescription is cached as the HumanoidDescription for the Humanoid", function(Humanoid)
+		local Description = Coloured(Color3.fromRGB(0, 255, 0))
+		Within(120, function()
+			(Humanoid :: any)[Method](Humanoid, Description)
+		end)
+		local Kept = Humanoid:GetAppliedDescription()
+		Is(Kept and Kept ~= Description, "the description kept is a copy")
+		Eq(Kept.HeadColor, Description.HeadColor, "its HeadColor")
+	end, { "Humanoid:GetAppliedDescription" })
+	Free("Humanoid.ApplyDescriptionFinished", "Fires when the Humanoid finishes applying a HumanoidDescription to the character, at the end of Humanoid:ApplyDescriptionAsync() or Humanoid:ApplyDescriptionResetAsync(). The description parameter is the HumanoidDescription that was applied", function(Humanoid, Root, Model)
+		local Blue = Color3.fromRGB(0, 0, 255)
+		local Got = Log(Humanoid.ApplyDescriptionFinished, {})
+		Within(120, function()
+			(Humanoid :: any)[Method](Humanoid, Coloured(Blue))
+		end)
+		Frames(2)
+		Eq(#Got, 1, "events after " .. Method)
+		Eq(Got[1][1].HeadColor, Blue, "the HeadColor of the description it gives")
+	end, { "Humanoid:" .. Method })
+end
+Case("Humanoid:ApplyDescriptionResetAsync", "This method will always ensure the character reflects the passed in HumanoidDescription, even if changes have been made to the character not using the HumanoidDescription system", function()
+	local Model, Humanoid = Standing()
+	Cleanup(Model, function()
+		local Red = Color3.fromRGB(255, 0, 0)
+		local Description = Coloured(Red)
+		Within(120, function()
+			(Humanoid :: any):ApplyDescriptionAsync(Description)
+		end)
+		for _, Child in Model:GetChildren() do
+			if Child:IsA("BodyColors") then
+				Child.HeadColor3 = Color3.new(0, 1, 0)
+			end
+		end
+		(Model :: any).Head.Color = Color3.new(0, 1, 0)
+		Frames(2)
+		Within(120, function()
+			(Humanoid :: any):ApplyDescriptionResetAsync(Description)
+		end)
+		Frames(2)
+		Eq((Model :: any).Head.Color, Red, "the head's colour after another script changed it")
+	end)
+end)
+
+-- Player:Move
+for _, Relative in { false, true } do
+	Case("Player:Move", "This method causes the player's character to walk in the given direction until stopped ... the function's second argument indicates whether the provided Vector3 should move the player relative to world coordinates (false) or the player's Camera (true)", function()
+		local Model, Humanoid = Standing()
+		local Before, OldType, OldFrame = Player.Character, Camera.CameraType, Camera.CFrame
+		Cleanup(Model, function()
+			Player.Character = Model
+			Camera.CameraType = Enum.CameraType.Scriptable
+			-- (the camera looks along +X: its right is +Z)
+			Camera.CFrame = CFrame.lookAt(Vector3.new(280, 510, 0), Vector3.new(300, 510, 0))
+			Frames()
+			local From = Model.PrimaryPart.Position
+			Player:Move(Vector3.new(0, 0, -1), Relative)
+			Frames(60)
+			local Walk = Model.PrimaryPart.Position - From
+			Player:Move(Vector3.zero, false)
+			Player.Character, Camera.CameraType, Camera.CFrame = Before, OldType, OldFrame
+			local Want = if Relative then Vector3.xAxis else -Vector3.zAxis
+			Is(Walk.Magnitude > 5, `it walks: {Walk}`)
+			Near(Walk.Unit:Dot(Want), 1, "how far its walk runs along " .. tostring(Want), 0.02)
+		end)
+	end, { line = debug.info(1, "l") })
+end
+
+-- A model made from a description
+local function Made(RigType, Props)
+	local Description = Instance.new("HumanoidDescription")
+	for Name, Value in Props or {} do
+		(Description :: any)[Name] = Value
+	end
+	local Ok, Model = Within(240, function()
+		return (Players :: any):CreateHumanoidModelFromDescriptionAsync(Description, RigType)
+	end)
+	Is(Ok, `CreateHumanoidModelFromDescriptionAsync returns: {Model}`)
+	return Model
+end
+Case("Players:CreateHumanoidModelFromDescriptionAsync", "Returns a character Model equipped with everything specified in the passed in HumanoidDescription, and is R6 or R15 as specified by rigType", function()
+	local Red = Color3.fromRGB(255, 0, 0)
+	local Parts = { R6 = { "Head", "Torso", "Left Arm", "Right Leg" }, R15 = { "Head", "UpperTorso", "LeftUpperArm", "RightFoot" } }
+	for Name, Wanted in Parts do
+		local Model = Made((Enum.HumanoidRigType :: any)[Name], { HeadColor = Red })
+		local Humanoid = Model:FindFirstChildOfClass("Humanoid")
+		Is(Humanoid, Name .. " model has a Humanoid")
+		Eq(Humanoid.RigType.Name, Name, "RigType")
+		for _, Part in Wanted do
+			Is(Model:FindFirstChild(Part), `{Name} model has {Part}`)
+		end
+		Eq(Model.Head.Color, Red, Name .. " head's colour")
+		Model:Destroy()
+	end
+end, { covers = { "Humanoid.RigType" } })
+Case("Humanoid.RigType", "The R6 rig uses 6 visible Parts while the R15 rig uses 15 visible Parts. R15 rigs have more joints than R6 rigs", function()
+	local Joints = {}
+	for Name, Want in { R6 = 6, R15 = 15 } do
+		local Model = Made((Enum.HumanoidRigType :: any)[Name])
+		local Visible = 0
+		Joints[Name] = 0
+		for _, Object in Model:GetDescendants() do
+			if Object:IsA("BasePart") and Object.Transparency < 1 and Object.Parent == Model then
+				Visible += 1
+			elseif Object:IsA("Motor6D") or Object:IsA("AnimationConstraint") then
+				Joints[Name] += 1
+			end
+		end
+		Model:Destroy()
+		Eq(Visible, Want, Name .. "'s visible parts")
+	end
+	Is(Joints.R15 > Joints.R6, `R15 has {Joints.R15} joints, R6 {Joints.R6}`)
+end)
+Case("Humanoid.RigType", "if a R15 humanoid's RigType is set to R6, the Humanoid will die as there is no BasePart called Torso connected to a BasePart called Head", function()
+	local Model = Made(Enum.HumanoidRigType.R15)
+	Cleanup(Model, function()
+		local Humanoid = Model:FindFirstChildOfClass("Humanoid")
+		local Floor = New("Part", { Anchored = true, Size = Vector3.new(60, 2, 60), Position = Vector3.new(460, 499, 0) }, workspace)
+		Model:PivotTo(CFrame.new(460, 505, 0))
+		Model.Parent = workspace
+		Frames(90)
+		local Died = Log(Humanoid.Died, {})
+		local Before = Humanoid:GetState()
+		Humanoid.RigType = Enum.HumanoidRigType.R6
+		Frames(60)
+		local After = Humanoid:GetState()
+		Floor:Destroy()
+		Is(Before ~= Enum.HumanoidStateType.Dead, "alive as an R15")
+		Eq(After, Enum.HumanoidStateType.Dead, "its state once its RigType is R6")
+		Eq(#Died, 1, "times Died fired")
+	end)
+end, { covers = { "Humanoid.Died", "Enum.HumanoidStateType.Dead" } })
+Case("Humanoid.Strafing", "This state is currently unused, if it is set using Humanoid:ChangeState() the state will revert to RunningNoPhysics", function()
+	local Model, Humanoid = Standing()
+	Cleanup(Model, function()
+		local Fired = Log(Humanoid.Strafing, {})
+		Humanoid:ChangeState(Enum.HumanoidStateType.StrafingNoPhysics)
+		Frames(30)
+		Eq(Humanoid:GetState(), Enum.HumanoidStateType.Running, "its state half a second on")
+		Eq(#Fired, 0, "times Strafing fired")
+	end)
+end, { studio = "the state reads Running and Strafing does not fire, recording docs_input_play_3", covers = { "Enum.HumanoidStateType.StrafingNoPhysics" } })
+Case("Humanoid.HipHeight", "For R15 rigs, a suitable hip height is preset to ensure the height of the RootPart is correct ... Height = (0.5 * RootPart.Size.Y) + HipHeight", function()
+	local Model = Made(Enum.HumanoidRigType.R15)
+	Cleanup(Model, function()
+		local Humanoid, Root = Model:FindFirstChildOfClass("Humanoid"), Model.HumanoidRootPart
+		local Floor = New("Part", { Anchored = true, Size = Vector3.new(60, 2, 60), Position = Vector3.new(400, 499, 0) }, workspace)
+		Model:PivotTo(CFrame.new(400, 505, 0))
+		Model.Parent = workspace
+		Frames(120)
+		local Height = Root.Position.Y - 500
+		Floor:Destroy()
+		Is(Humanoid.HipHeight > 0, `a hip height is preset: {Humanoid.HipHeight}`)
+		Near(Height, 0.5 * Root.Size.Y + Humanoid.HipHeight, "the RootPart's height over the floor", 0.1)
+	end)
+end)
+Case("Humanoid.AutomaticScalingEnabled", "Changing the value of any of these causes the character's body parts and accessories to change size, but only if AutomaticScalingEnabled is true", function()
+	local Sizes = {}
+	for _, On in { true, false } do
+		local Model = Made(Enum.HumanoidRigType.R15)
+		Cleanup(Model, function()
+			local Humanoid = Model:FindFirstChildOfClass("Humanoid")
+			Model:PivotTo(CFrame.new(400, 600, 0))
+			Model.Parent = workspace
+			Model.HumanoidRootPart.Anchored = true
+			Humanoid.AutomaticScalingEnabled = On
+			Frames(3)
+			local Before = Model.UpperTorso.Size
+			Humanoid.BodyWidthScale.Value *= 2
+			Frames(3)
+			Sizes[On] = Model.UpperTorso.Size.X / Before.X
+		end)
+	end
+	Near(Sizes[true], 2, "how much wider the torso is at twice the BodyWidthScale, with it true", 0.02)
+	Near(Sizes[false], 1, "with it false", 0.001)
+end, { known = "r-engine does not resize a rig's parts when one of its body scale values changes" })

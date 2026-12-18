@@ -38,6 +38,8 @@ local function Character(At)
 	for _, Name in { "HumanoidRootPart", "Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg" } do
 		New("Part", { Name = Name, Anchored = true, CanCollide = false, Size = Vector3.new(1, 1, 1), Position = At }, Model)
 	end
+	-- (an R6 character's arm hangs on this joint, and a tool with a handle is held in that arm)
+	New("Motor6D", { Name = "Right Shoulder", Part0 = Model.Torso, Part1 = Model["Right Arm"] }, Model.Torso)
 	Model.PrimaryPart = Model.HumanoidRootPart
 	Player.Character = Model
 	Camera.CameraType = Enum.CameraType.Scriptable
@@ -272,7 +274,7 @@ Case("UserInputService:CreateVirtualInput", "This method throws a runtime error 
 	Is(not pcall(function()
 		UIS:CreateVirtualInput(Instance.new("ScreenGui"))
 	end), "CreateVirtualInput(an unparented ScreenGui) errors")
-end, { known = "r-interface's CreateVirtualInput accepts an unparented ScreenGui as its target without error" })
+end)
 -- What a key sent through VirtualInput delivers, measured once for the method itself: an unmodified Studio play test printed
 -- these lines for K (recording parity/virtual_input_keys). The single KeyCodes it can send are not covered by it.
 Case("UserInputService:CreateVirtualInput", "creates a VirtualInput object for simulating mouse, keyboard, and pointer input as if it were performed by a real user", function()
@@ -406,7 +408,7 @@ Case("ContextActionService:BindActivate", "When the given key/button is pressed,
 		T:Destroy()
 		Restore()
 	end)
-end, { known = "r-interface fires no Tool.Equipped when Humanoid:EquipTool equips the tool, so no tool mouse gets Button1Down from the bound key" })
+end)
 Case("ContextActionService:UnbindActivate", "UnbindActivate unbinds a KeyCode used with a UserInputType for activating a Tool using BindActivate. This function essentially undoes the action performed by that function", function()
 	local Model, Restore = Character(Vector3.new(0, 3, 10))
 	local T = Tool()
@@ -432,7 +434,7 @@ Case("ContextActionService:UnbindActivate", "UnbindActivate unbinds a KeyCode us
 		T:Destroy()
 		Restore()
 	end)
-end, { known = "the key bound with BindActivate does not activate an equipped tool in r-interface (no Tool.Equipped), so there is nothing to undo", covers = { "ContextActionService:BindActivate" } })
+end, { covers = { "ContextActionService:BindActivate" } })
 Case("ContextActionService.LocalToolEquipped", "Fires when a Tool is added as a child of the local player's Character model ... it does not fire for non-Tool children", function()
 	local Model, Restore = Character(Vector3.new(0, 3, 10))
 	local Seen = {}
@@ -584,7 +586,7 @@ Case("Mouse.Idle", "Fired during every heartbeat that the mouse isn't being pass
 	Frames(5)
 	Is(#Beats >= 1, "Heartbeat fired over 5 frames")
 	Is(#Idle >= 1, "Idle fired " .. #Idle .. " times over 5 still frames")
-end, { known = "r-interface never fires Mouse.Idle: none over 5 still frames while Heartbeat fires" })
+end)
 
 -- GuiService
 Case("GuiService.SelectedObject", "This property is changed by the SelectionGained and SelectionLost events", function(Gui)
@@ -636,11 +638,12 @@ Case("GuiService.CoreGuiNavigationEnabled", "Toggles whether or not objects in t
 	Try(function()
 		Eq(type(Before), "boolean", "type")
 		GuiService.CoreGuiNavigationEnabled = not Before
-		Eq(GuiService.CoreGuiNavigationEnabled, not Before, "after toggling")
+		Eq(Before, true, "before")
+		Eq(GuiService.CoreGuiNavigationEnabled, true, "after a write of false")
 	end, function()
 		GuiService.CoreGuiNavigationEnabled = Before
 	end)
-end, { known = "r-interface's CoreGuiNavigationEnabled stays true when a script sets it to false" })
+end, { studio = "it stays true when a script writes false, recording docs_input_play_2" })
 Case("GuiService:CloseInspectMenu", "This method closes the Avatar Inspect Menu, if open, when run from a LocalScript", function()
 	Is(pcall(function()
 		GuiService:CloseInspectMenu()

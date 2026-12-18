@@ -177,18 +177,59 @@ function cachedFile(assetId) {
 	return null;
 }
 
-export function studioContentRoots() {
-	const versions = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Roblox", "Versions");
+// The folders holding a Roblox Studio install's content folder, best first, as the engine's texture lookup lists them
+// (native/src/resolve.rs content_roots_with, native/src/studio.rs installs): the parent of the content folder
+// R_INTERFACE_ROBLOX_CONTENT names, the installs under %LOCALAPPDATA%\Roblox\Versions, then, on Linux under WSL, those on
+// the Windows side (/mnt/c/Users/<user>/AppData/Local/Roblox/Versions); newest first in each. An install is a folder holding
+// RobloxStudioBeta.exe. `machine` stands in for this one in tests.
+export function studioContentRoots(machine = thisMachine()) {
 	const roots = [];
-	if (process.env.R_INTERFACE_ROBLOX_CONTENT) roots.push(path.dirname(process.env.R_INTERFACE_ROBLOX_CONTENT));
-	try {
-		const entries = fs.readdirSync(versions)
-			.map(name => path.join(versions, name))
-			.filter(dir => fs.existsSync(path.join(dir, "RobloxStudioBeta.exe")))
-			.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-		roots.push(...entries);
-	} catch {}
+	if (machine.content) roots.push(path.dirname(machine.content));
+	if (machine.local) roots.push(...newestInstalls([path.join(machine.local, "Roblox", "Versions")]));
+	if (/microsoft/i.test(machine.kernelRelease ?? "")) {
+		let users = [];
+		try {
+			users = fs.readdirSync(machine.windowsUsers);
+		} catch {}
+		roots.push(...newestInstalls(users.map(user => path.join(machine.windowsUsers, user, "AppData", "Local", "Roblox", "Versions"))));
+	}
 	return roots;
+}
+
+// What studioContentRoots reads of this machine; a WSL kernel's release names Microsoft
+function thisMachine() {
+	let kernelRelease = null;
+	if (process.platform === "linux") {
+		try {
+			kernelRelease = fs.readFileSync("/proc/sys/kernel/osrelease", "utf8");
+		} catch {}
+	}
+	return {
+		content: process.env.R_INTERFACE_ROBLOX_CONTENT || null,
+		local: process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
+		kernelRelease,
+		windowsUsers: "/mnt/c/Users",
+	};
+}
+
+// The installs in the Versions folders `folders`, newest first (one of a time by its path)
+function newestInstalls(folders) {
+	const installs = [];
+	for (const folder of folders) {
+		let names;
+		try {
+			names = fs.readdirSync(folder);
+		} catch {
+			continue;
+		}
+		for (const name of names) {
+			const dir = path.join(folder, name);
+			if (!fs.statSync(path.join(dir, "RobloxStudioBeta.exe"), { throwIfNoEntry: false })?.isFile()) continue;
+			installs.push({ dir, modified: fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? -Infinity });
+		}
+	}
+	installs.sort((a, b) => (b.modified === a.modified ? 0 : b.modified > a.modified ? 1 : -1) || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+	return installs.map(install => install.dir);
 }
 
 // The asset delivery asset a content URI names, as native/src/resolve.rs asset_ref reads it (both are checked

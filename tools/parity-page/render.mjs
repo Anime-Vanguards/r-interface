@@ -60,6 +60,7 @@ export function validate(data) {
 			else for (const p of g.passing) {
 				if (!p || typeof p.name !== 'string') problems.push(`${at}: a matching case has no name`);
 				else if (p.path !== undefined && typeof p.path !== 'string') problems.push(`${at}: case ${p.name} has a bad path`);
+				else if (p.installed !== undefined && !(isMap(p.installed) && ['studio', 'date', 'commit'].every((k) => typeof p.installed[k] === 'string' && p.installed[k]))) problems.push(`${at}: case ${p.name} does not name the run on a PC with Studio installed it is from`);
 			}
 		}
 		if (cat.coverage !== undefined) problems.push(...coverageProblems(cat.coverage, where));
@@ -188,6 +189,22 @@ export function totals(cat) {
 // How many cases a category or a group lists as not scored
 export function unscored(item) {
 	return item.groups ? item.groups.reduce((n, g) => n + unscored(g), 0) : (item.unscored?.length ?? 0);
+}
+
+// How many of a category's or a group's matching cases CI could not run, as they need a Studio install, and a run on a PC with one
+// found to match (README.md, "Cases that need a Studio install"); they are in its bar, and this number gives them apart
+export function installed(item) {
+	return item.groups ? item.groups.reduce((n, g) => n + installed(g), 0) : (item.passing ?? []).filter((p) => p.installed).length;
+}
+
+const onPc = (n, what = '') => (n > 0 ? `<p class="more">${what}${count(n)} checked on a PC with Studio installed</p>` : '');
+// (the same with each run those cases are from)
+function onPcWhen(item) {
+	const cases = (item.groups ?? [item]).flatMap((g) => (g.passing ?? []).filter((p) => p.installed));
+	// (a run's commit stays in the data: the page is built from the public tree, where that id names no commit to link)
+	const runs = [...new Set(cases.map(({ installed: r }) => `${r.date}\n${r.studio}`))].sort().map((key) => key.split('\n'));
+	const named = runs.map(([date, studio]) => `Studio ${esc(studio)}, ${esc(date)}`);
+	return cases.length ? `<p class="more">${count(cases.length)} checked on a PC with Studio installed (${named.join('; ')})</p>` : '';
 }
 
 // A row of something that scores nothing, only cases it does not score, says so in place of a 0% bar
@@ -426,7 +443,7 @@ export function renderSite(data, results = null) {
 	const page = (dir, crumbs, body, width) => pages.push({ dir, html: shell(data, engine, crumbs, body, width) });
 
 	const catKids = data.categories.map((cat) => scoredRow({ cat, label: esc(cat.name), href: `${cat.id}/`, ...totals(cat) }, unscored(cat)));
-	const apart = data.categories.map((cat) => notScored(unscored(cat), `${esc(cat.name)}: `)).join('');
+	const apart = data.categories.map((cat) => notScored(unscored(cat), `${esc(cat.name)}: `) + onPc(installed(cat), `${esc(cat.name)}: `)).join('');
 	page('', [], catKids.length ? `${list(metLast(catKids), 'rows')}${apart}` : '<p>Nothing scored yet.</p>');
 
 	for (const { cat } of catKids) {
@@ -441,7 +458,7 @@ export function renderSite(data, results = null) {
 		// theirs and the coverage matrix's)
 		const howDir = cat.how ? slugs([...cat.groups.map((g) => g.name), 'Coverage', 'How']).at(-1) : null;
 		const rule = `${esc(cat.match)}${cat.roblox ? ` ${esc(cat.roblox)}.` : ''}${howDir ? ` <a href="${howDir}/">How it's measured</a>` : ''}`;
-		page(`${cat.id}/`, [catCrumb], `<p class="rule">${rule}</p>${list(metLast(groupKids), 'rows', width)}${notScored(unscored(cat))}${cov ? list([cov], 'rows coverage', width) : ''}`, width);
+		page(`${cat.id}/`, [catCrumb], `<p class="rule">${rule}</p>${list(metLast(groupKids), 'rows', width)}${notScored(unscored(cat))}${onPcWhen(cat)}${cov ? list([cov], 'rows coverage', width) : ''}`, width);
 		if (cov) coveragePages(data, cat, catCrumb, cov, page);
 		if (howDir) page(`${cat.id}/${howDir}/`, [catCrumb, { label: "How it's measured", plain: true }], cat.how.map((p) => `<p>${esc(p)}</p>`).join(''));
 
@@ -454,10 +471,11 @@ export function renderSite(data, results = null) {
 			const kids = cases.map((c, k) => {
 				const r = own(own(own(results?.categories, cat.id), g.name), c.name);
 				const counts = r ? { match: r.lines.length - r.differ.length, total: r.lines.length } : { match: c.match, total: c.total };
-				return { ...c, ...counts, r, label: name(c.name), href: r ? `${caseSlugs[k]}/` : undefined, anchor: caseSlugs[k] };
+				const label = c.installed ? `${name(c.name)} <span class="installed">PC with Studio</span>` : name(c.name);
+				return { ...c, ...counts, r, label, href: r ? `${caseSlugs[k]}/` : undefined, anchor: caseSlugs[k] };
 			});
 			const apartKids = (g.unscored ?? []).map((u, k) => ({ label: name(u.name), note: u.reason, anchor: caseSlugs[cases.length + k] }));
-			page(groupDir, [catCrumb, groupCrumb], casesBody(g, kids, apartKids));
+			page(groupDir, [catCrumb, groupCrumb], `${casesBody(g, kids, apartKids)}${onPcWhen(g)}`);
 
 			for (const kid of kids.filter((k) => k.r)) {
 				page(`${groupDir}${kid.href}`, [catCrumb, groupCrumb, { label: kid.name, match: kid.match, total: kid.total }], resultsBody(data, kid, kid.r, 3));

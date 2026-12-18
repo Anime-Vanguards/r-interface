@@ -162,7 +162,17 @@ impl ApplicationHandler for DirectWindow {
             WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(_) => running.info_stale = true,
             _ => {}
         }
+        let before = running.input.egui_input().events.len();
         let _ = running.input.on_window_event(&running.window, &event);
+        let after = running.input.egui_input().events.len();
+        match event {
+            // (a press winit makes up as the window takes the focus is none of the game's: egui takes none either)
+            WindowEvent::KeyboardInput { event: key, is_synthetic, .. } if !(is_synthetic && key.state.is_pressed()) => {
+                running.keys.key(key.physical_key, key.state.is_pressed(), before, after > before);
+            }
+            WindowEvent::Focused(false) => running.keys.let_go(after),
+            _ => {}
+        }
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
@@ -190,6 +200,8 @@ struct Running {
     window: Arc<Window>,
     ctx: egui::Context,
     input: egui_winit::State,
+    /// The keyboard's keys since the last frame
+    keys: super::keys::WindowKeys,
     info: egui::ViewportInfo,
     /// The window moved, resized, took or lost the focus: egui's viewport info is read again before the next frame
     info_stale: bool,
@@ -238,6 +250,7 @@ impl Running {
             info_stale: false,
             focused,
             closing: false,
+            keys: Default::default(),
             actions: Vec::new(),
             shown: false,
             started: Instant::now(),
@@ -282,6 +295,7 @@ impl Running {
         let mut raw = self.input.take_egui_input(&self.window);
         raw.time = Some(self.started.elapsed().as_secs_f64());
         raw.viewports = std::iter::once((egui::ViewportId::ROOT, self.info.clone())).collect();
+        self.app.window_keys = Some(self.keys.take());
         let taken = Instant::now();
         let mut frame = None;
         let mut app_ms = 0.0;

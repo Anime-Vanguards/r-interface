@@ -3,8 +3,8 @@
 //! fingers, gamepads through gilrs).
 //!
 //! The window's own keys, which the game doesn't get: Ctrl+Shift+F1..F4 and Ctrl+F6, the stats overlay ([`overlay`]);
-//! F8, a flag ([`flag`]: the moment saved as a bundle, then a note typed for it); F9, the Developer Console ([`console`]);
-//! F11, full screen. The pointer over the console, or a press outside the game's frame (the MicroProfiler's panel), is
+//! F7, a profile; F9, the Developer Console ([`console`]); F11, full screen. F8, a flag ([`flag`]: the moment saved as a bundle, then a
+//! note typed for it), goes to the game too. The pointer over the console, or a press outside the game's frame (the MicroProfiler's panel), is
 //! the window's, and so are the keys while the console's filter is typed in.
 //!
 //! The window draws straight to its swapchain ([`super::direct`]); `R_INTERFACE_PLAY_EFRAME=1`: eframe's window, the frame
@@ -205,8 +205,13 @@ pub(super) struct PlayApp {
     last: Instant,
     /// Where the frame was shown last, in window points
     pub(super) shown: egui::Rect,
-    /// The modifier keys held (LeftShift, LeftControl, LeftAlt)
+    /// The modifier keys held (LeftShift, LeftControl, LeftAlt), where the window gives no keys of its own (`window_keys`)
     modifiers: [bool; 3],
+    /// The window's own key events since the last frame (direct.rs sets them each frame); none in eframe's window, whose keys are
+    /// egui's
+    pub(super) window_keys: Option<Vec<keys::WindowKey>>,
+    /// The keys the game was given down: their releases are the game's wherever they come
+    game_keys: Vec<&'static str>,
     /// The mouse while the client locks it: the point the client holds it at (the viewport's centre, or where it was), where
     /// its presses and the wheel go; its motion goes to the client as relative moves ([`locked_motion`])
     locked: Option<(f64, f64)>,
@@ -214,8 +219,8 @@ pub(super) struct PlayApp {
     /// Touches by the window's id, as fingers 0-9
     fingers: HashMap<u64, u32>,
     gamepads: Gamepads,
-    /// Sticks' positions as last sent (left, right)
-    sticks: [(f32, f32); 2],
+    /// Each gamepad's sticks' positions as last sent (left, right), by its number
+    sticks: HashMap<usize, [(f32, f32); 2]>,
     /// UserInputService's mouse state read through a cache ([`MouseCache`]); none: read afresh each frame
     mouse_cache: Option<MouseCache>,
     session: Option<mpsc::Receiver<Value>>,
@@ -265,11 +270,13 @@ impl PlayApp {
             last: Instant::now(),
             shown: egui::Rect::NOTHING,
             modifiers: [false; 3],
+            window_keys: None,
+            game_keys: Vec::new(),
             locked: None,
             mouse: (0.0, 0.0),
             fingers: HashMap::new(),
             gamepads,
-            sticks: [(0.0, 0.0); 2],
+            sticks: HashMap::new(),
             mouse_cache: cached.then(MouseCache::default),
             session,
             out,
@@ -302,22 +309,27 @@ impl PlayApp {
     /// The window's input since the last frame, as the client's input events.
     fn input(&mut self, ctx: &egui::Context) {
         let (events, modifiers) = ctx.input(|input| (input.events.clone(), input.modifiers));
-        // (while a flag's note is typed, the keyboard and the mouse are the note's)
+        let placed = self.window_keys.take();
+        // (while a flag's note is typed, the keyboard and the mouse are the note's: the keys the game holds come up)
         if self.noting.is_some() {
+            for code in std::mem::take(&mut self.game_keys) {
+                self.play.input(keys::placed_input(code, false));
+            }
             return;
         }
-        let mut events = events;
         let mut flagged = false;
         let mut profiled = false;
         let mut fullscreen = false;
         let mut console = false;
-        events.retain(|event| {
+        // (which events are the game's, in their order: the window's keys name them by their place in it)
+        let game: Vec<bool> = events.iter().map(|event| {
             let egui::Event::Key { key, pressed, repeat, modifiers: held, .. } = event else { return true };
             let plain = !held.ctrl && !held.shift && !held.alt && !held.command;
             let window_key = match key {
+                // (the game gets F8 as well: in Roblox it is a key like any other)
                 egui::Key::F8 if plain => {
                     flagged |= *pressed && !*repeat;
-                    true
+                    false
                 }
                 egui::Key::F7 if plain => {
                     profiled |= *pressed && !*repeat;
@@ -336,7 +348,7 @@ impl PlayApp {
             // (the overlay's keys' releases stay the window's too)
             let overlay_release = !*pressed && (held.ctrl || held.command) && matches!(key, egui::Key::F1 | egui::Key::F2 | egui::Key::F3 | egui::Key::F4 | egui::Key::F6);
             !(window_key || overlay_release)
-        });
+        }).collect();
         if fullscreen {
             self.fullscreen = !self.fullscreen;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
@@ -359,22 +371,26 @@ impl PlayApp {
         let typing = ctx.wants_keyboard_input();
         let pointer = ctx.input(|input| input.pointer.latest_pos());
         let touch = self.play.engine().profile().device.kind().touch();
-        let held = [modifiers.shift, modifiers.ctrl, modifiers.alt];
-        for (index, (&now, was)) in held.iter().zip(self.modifiers.iter_mut()).enumerate() {
-            if now != *was {
-                *was = now;
-                self.play.input(json!({"type": "key", "key": keys::MODIFIERS[index], "down": now}));
+        let own_keys = placed.is_some();
+        if !own_keys {
+            for event in keys::modifier_inputs(&mut self.modifiers, modifiers) {
+                self.play.input(event);
             }
         }
+        let mut placed = placed.unwrap_or_default().into_iter().peekable();
         let pressed = ctx.input(|input| input.pointer.any_down());
-        for event in events {
+        for (index, event) in events.into_iter().enumerate() {
+            while let Some(key) = placed.next_if(|key| key.at <= index) {
+                self.game_key(key, typing || (key.shown && !game[index]));
+            }
+            if !game[index] {
+                continue;
+            }
             match event {
-                egui::Event::Key { key, physical_key, pressed, repeat, .. } => {
-                    if repeat || (typing && pressed) {
-                        continue;
-                    }
+                egui::Event::Key { .. } if own_keys => {}
+                egui::Event::Key { key, physical_key, pressed, .. } => {
                     if let Some(code) = keys::key_code(physical_key.unwrap_or(key).name()) {
-                        self.play.input(json!({"type": "key", "key": code, "down": pressed, "shift": modifiers.shift, "ctrl": modifiers.ctrl, "alt": modifiers.alt}));
+                        self.game_key(keys::WindowKey { code, down: pressed, at: index, shown: true }, typing);
                     }
                 }
                 egui::Event::Text(_) | egui::Event::Paste(_) if typing => {}
@@ -424,6 +440,7 @@ impl PlayApp {
                     let (x, y) = self.locked.unwrap_or(self.mouse);
                     self.play.input(json!({"type": "wheel", "notches": notches, "x": x, "y": y}));
                 }
+                egui::Event::WindowFocused(focused) => self.play.input(json!({"type": "focus", "focused": focused})),
                 egui::Event::PointerGone if self.locked.is_none() && !touch => self.play.input(json!({"type": "leave"})),
                 egui::Event::Touch { id, phase, pos, .. } if touch => {
                     let (x, y) = self.logical(pos);
@@ -448,7 +465,29 @@ impl PlayApp {
                 _ => {}
             }
         }
+        for key in placed {
+            self.game_key(key, typing);
+        }
+        // (what a TextBox's Ctrl+C or Ctrl+X took: the window's clipboard, unless it is shared with another desktop's)
+        if let Some(copied) = crate::engine::input::get(self.play.engine()).and_then(|input| input.take_clipboard())
+            && !self.own_desktop
+        {
+            ctx.copy_text(String::from_utf8_lossy(&copied).into_owned());
+        }
         self.gamepad_input();
+    }
+
+    /// A key of the window's for the game, unless its press is the window's own (`kept`); a release is the game's when the press was.
+    fn game_key(&mut self, key: keys::WindowKey, kept: bool) {
+        let held = self.game_keys.iter().position(|&code| code == key.code);
+        match (key.down, held) {
+            (true, None) if !kept => self.game_keys.push(key.code),
+            (false, Some(index)) => {
+                self.game_keys.remove(index);
+            }
+            _ => return,
+        }
+        self.play.input(keys::placed_input(key.code, key.down));
     }
 
     /// Whether a point is the window's rather than the game's: over the console, or outside the game's frame (the
@@ -479,14 +518,12 @@ impl PlayApp {
         }
         for pad in pads {
             match pad {
-                Pad::Button(code, down) => self.play.input(json!({"type": "key", "key": code, "down": down})),
-                Pad::Axes(id, _) => {
-                    let axes = latest.iter().find(|(other, _)| *other == id).map_or([(0.0, 0.0); 2], |(_, axes)| *axes);
-                    for (stick, position) in axes.into_iter().enumerate() {
-                        if position != self.sticks[stick] {
-                            self.sticks[stick] = position;
-                            self.play.input(json!({"type": "stick", "x": position.0, "y": position.1, "stick": stick + 1}));
-                        }
+                Pad::Connected { number, connected, micro } => self.play.input(json!({"type": "gamepad", "gamepad": number, "connected": connected, "micro": micro})),
+                Pad::Button(number, code, down) => self.play.input(button_input(number, code, down)),
+                Pad::Axes(number, _) => {
+                    let axes = latest.iter().find(|(other, _)| *other == number).map_or([(0.0, 0.0); 2], |(_, axes)| *axes);
+                    for input in stick_inputs(number, self.sticks.entry(number).or_default(), axes) {
+                        self.play.input(input);
                     }
                 }
             }
@@ -768,11 +805,33 @@ pub(super) enum Gamepads {
     Threaded(mpsc::Receiver<Pad>),
 }
 
-/// A gamepad's event as the window gives it to the client: a button's key code and whether it is down, or a gamepad's
-/// sticks (left, right) when an axis of it moved.
+/// A gamepad's event as the window gives it to the client, with the gamepad's number (from 1)
 pub(super) enum Pad {
-    Button(&'static str, bool),
+    /// It connected or disconnected; `micro`: it has no thumbstick (Enum.PreferredInput.MicroGamepad, "a gamepad without a
+    /// thumbstick")
+    Connected { number: usize, connected: bool, micro: bool },
+    /// A button's KeyCode, and whether it is down
+    Button(usize, &'static str, bool),
+    /// Its sticks (left, right), when an axis moved
     Axes(usize, [(f32, f32); 2]),
+}
+
+/// The client's input for gamepad `number`'s button of KeyCode `code`
+pub(crate) fn button_input(number: usize, code: &str, down: bool) -> Value {
+    json!({"type": "key", "key": code, "down": down, "gamepad": number})
+}
+
+/// The client's input for gamepad `number`'s sticks now at `axes` (left, right), `held` before and `axes` after: one event for each that
+/// moved
+pub(crate) fn stick_inputs(number: usize, held: &mut [(f32, f32); 2], axes: [(f32, f32); 2]) -> Vec<Value> {
+    let moved: Vec<usize> = (0..2).filter(|&stick| axes[stick] != held[stick]).collect();
+    *held = axes;
+    moved.into_iter().map(|stick| json!({"type": "stick", "x": axes[stick].0, "y": axes[stick].1, "stick": stick + 1, "gamepad": number})).collect()
+}
+
+/// Whether a gamepad has no thumbstick
+fn micro(gamepad: gilrs::Gamepad<'_>) -> bool {
+    gamepad.axis_code(gilrs::Axis::LeftStickX).is_none() && gamepad.axis_code(gilrs::Axis::RightStickX).is_none()
 }
 
 impl Gamepads {
@@ -798,6 +857,12 @@ impl Gamepads {
                     return;
                 }
             };
+            // (those plugged in already: gilrs sends no event for them)
+            for (id, gamepad) in gilrs.gamepads() {
+                if send.send(Pad::Connected { number: usize::from(id) + 1, connected: true, micro: micro(gamepad) }).is_err() {
+                    return;
+                }
+            }
             loop {
                 let Some(event) = gilrs.next_event_blocking(None) else { continue };
                 if let Some(pad) = pad_of(&gilrs, event)
@@ -828,15 +893,19 @@ fn polled(gilrs: &mut gilrs::Gilrs) -> Vec<Pad> {
 
 /// A gilrs event as the window gives it: a button with a key code, or an axis that moved (its gamepad's sticks now).
 fn pad_of(gilrs: &gilrs::Gilrs, gilrs::Event { id, event, .. }: gilrs::Event) -> Option<Pad> {
+    let number = usize::from(id) + 1;
     match event {
+        gilrs::EventType::Connected | gilrs::EventType::Disconnected => {
+            Some(Pad::Connected { number, connected: event == gilrs::EventType::Connected, micro: gilrs.connected_gamepad(id).is_some_and(micro) })
+        }
         gilrs::EventType::ButtonPressed(button, _) | gilrs::EventType::ButtonReleased(button, _) => {
             let down = matches!(event, gilrs::EventType::ButtonPressed(..));
-            keys::gamepad_code(&format!("{button:?}")).map(|code| Pad::Button(code, down))
+            keys::gamepad_code(&format!("{button:?}"), gilrs.connected_gamepad(id).is_some_and(micro)).map(|code| Pad::Button(number, code, down))
         }
         gilrs::EventType::AxisChanged(..) => {
             let gamepad = gilrs.gamepad(id);
             let axes = [(gilrs::Axis::LeftStickX, gilrs::Axis::LeftStickY), (gilrs::Axis::RightStickX, gilrs::Axis::RightStickY)];
-            Some(Pad::Axes(usize::from(id), axes.map(|(x_axis, y_axis)| (gamepad.value(x_axis), gamepad.value(y_axis)))))
+            Some(Pad::Axes(number, axes.map(|(x_axis, y_axis)| (gamepad.value(x_axis), gamepad.value(y_axis)))))
         }
         _ => None,
     }

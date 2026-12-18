@@ -1,8 +1,17 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_roblox_s_player_scripts_wheel_zooms/2026-12-18-080839-7f0522",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-18",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_roblox_s_player_scripts_wheel_zooms/2026-12-18-080839-7f0522",
+		"parity/play_roblox_s_player_scripts_wheel_zooms/2026-12-18-082328-2d1b5f"
+	],
 	"lines": [
 		"a notch forward zooms in: at 0.00 7.48 7.41, looking 0.00 -0.26 -0.97"
 	]

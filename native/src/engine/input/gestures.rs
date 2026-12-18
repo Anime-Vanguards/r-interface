@@ -1,7 +1,8 @@
 //! Touch gestures: UserInputService's TouchTap, TouchLongPress, TouchPan, TouchPinch, TouchRotate, TouchSwipe and TouchDrag,
 //! as a client recognizes them in its input step and fires them in its PreRender step (U14B: measured in Studio 0.747 sim
 //! clients on the frame clock with their gestures on, two sessions equal on every line; data/studio/touch-gestures/, the
-//! tests input::tests::touch_gestures_*). TouchTapInWorld never fired there, and fires none here.
+//! tests input::tests::touch_gestures_*). TouchTapInWorld never fired there; Roblox's reference
+//! says it fires for a tap "in the 3D world rather than on a GuiObject element", so it does here, after TouchTap.
 //!
 //! Each touch event goes to every recognizer as it is handled (touch.rs: a finger's down and lift as they come, its moves at
 //! the frame's input step), and what they recognize waits in a queue that fires just before RenderStepped. A frame's moves
@@ -21,6 +22,8 @@
 //!   where the second finger came down; scale is spread over that; each event's spread step over it is a sample.
 //! - TouchRotate: the angle of the first finger from the second (atan2), begun 5 degrees from where the second came
 //!   down; rotation is that difference, not wrapped; its samples are the wrapped steps, never cleared between gestures.
+//!   Handlers get both in degrees, as Roblox's reference says ("The number of degree the gesture has rotated since the start
+//!   of the gesture"); the 0.747 sim client passed radians, which is no source to hold against it.
 //! - Velocities: a recognizer's last 9 samples (a sample less than 16 ms after the one before takes its place), their sum
 //!   over the time from the first to the last (in float ms).
 //! - TouchDrag fires once a pan's velocity passes 45000 px²/s², TouchSwipe once at its end if it passes it then; their
@@ -275,7 +278,7 @@ impl Gestures {
                     (n.TouchPinch, vec![list, Value::Number(scale as f64), Value::Number(velocity as f64), state])
                 }
                 Kind::Rotate { rotation, velocity } => {
-                    (n.TouchRotate, vec![list, Value::Number(rotation as f64), Value::Number(velocity as f64), state])
+                    (n.TouchRotate, vec![list, Value::Number(f64::from(rotation).to_degrees()), Value::Number(f64::from(velocity).to_degrees()), state])
                 }
                 Kind::Swipe(velocity) => (n.TouchSwipe, vec![direction(cx, velocity), Value::Number(1.0)]),
                 Kind::Drag(velocity) => (n.TouchDrag, vec![direction(cx, velocity), Value::Number(1.0)]),
@@ -298,6 +301,9 @@ impl Gestures {
                 && let Some((x, y)) = point(&event)
             {
                 r_engine::world::interact::tap(cx.engine, (x as f32, (y + cx.inset()) as f32));
+                if cx.hit_list(x, y + cx.inset()).is_empty() {
+                    cx.fire_uis(n.TouchTapInWorld, vec![vector2((x as f32, y as f32)), Value::Bool(false)]);
+                }
             }
             crate::engine::scheduler::flush_deferred(cx.lua, cx.engine)?;
         }

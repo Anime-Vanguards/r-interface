@@ -96,6 +96,8 @@ a.row:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .cases .row { grid-template-columns: minmax(12ch, 1fr) 4.5rem 5ch var(--count, 9ch); gap: 12px; padding: 4px 8px; }
 .cases .bar { height: 6px; }
 .more { font-size: 14px; padding: 4px 0; }
+/* A case only a PC with Roblox Studio installed could run. */
+.installed { font-size: 12px; background: var(--track); border-radius: 3px; padding: 0 5px; white-space: nowrap; }
 .cases.matching { margin-top: 16px; }
 .names { font-size: 14px; columns: 14rem; column-gap: 32px; padding: 4px 0 8px 1.25em; }
 .names li { break-inside: avoid; padding: 2px 0; overflow-wrap: break-word; }

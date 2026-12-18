@@ -21,8 +21,9 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
   step per frame shown. A frame that runs long is one long frame for the client, as on a Roblox client.
 - **Roblox's default player scripts** come with the place, as with a Roblox client: the PlayerModule (its camera and
   controls), PlayerScriptsLoader, RbxCharacterSounds and a character's Animate, each where the place has none of its own.
-  The engine reads them from your Roblox Studio install (`R_INTERFACE_ROBLOX_CONTENT` names its `content` folder) and says once
-  when it finds none. A client profile with `"playerScripts": false` leaves them out.
+  The engine reads them from your Roblox Studio install (`R_INTERFACE_ROBLOX_CONTENT` names its `content` folder; under WSL,
+  `play` finds the one installed on the Windows side) and says once when it finds none. A client profile with
+  `"playerScripts": false` leaves them out.
 - **Assets that scripts load** (the animations the default Animate plays, a game's own, sounds, the images and meshes
   scripts read) are downloaded without signing in, so the public ones need no setup; one that is not public is said in
   the output. `--offline` downloads none, and an animation then plays with no length. `R_ENGINE_ASSET_WORKER` names a
@@ -37,7 +38,8 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
 - **The world:** each frame the engine's recorder hands what changed in the world to `r-object`'s live scene, which draws it as
   `r-object video` draws a recording of the same run at that moment, from `Workspace.CurrentCamera` as the client's scripts
   left it at the frame's render step. SurfaceGuis, BillboardGuis and name tags draw as `r-object` draws them, by r-interface in this
-  process.
+  process. The world's built-in files (`rbxasset://`) come from the Roblox Studio install r-interface reads its own from
+  (`R_INTERFACE_ROBLOX_CONTENT`, else the one it finds); `R_OBJECT_ROBLOX_CONTENT` names another for the world.
 - **The GUI:** the client's PlayerGui, Roblox's top bar and player list, as `r-interface render --mode play` draws them.
 - **Sounds** play on the engine's clock as a 0.747 client's do (`IsPlaying`, `TimePosition`, loops, `Ended`; a Sound
   the server plays plays on the client too), and a recording's sound log carries them to `r-object video`'s sound track

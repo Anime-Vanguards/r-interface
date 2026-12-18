@@ -191,6 +191,11 @@ fn main() -> anyhow::Result<()> {
             return Err(answer_batch_job_startup_error(error));
         }
         r_interface::render::gpu::initialize_loader_environment();
+        // `play` under WSL, in checkout and release builds: the engine finds Roblox's player scripts only where
+        // R_INTERFACE_ROBLOX_CONTENT points on Linux, so it gets the Studio install on the Windows side (studio.rs)
+        if matches!(std::env::args().nth(1).as_deref(), Some("play" | "play-standby")) {
+            r_interface::studio::hand_wsl_install_to_engine();
+        }
     }
     r_interface::process::configure_rayon();
     let argv: Vec<String> = std::env::args().collect();

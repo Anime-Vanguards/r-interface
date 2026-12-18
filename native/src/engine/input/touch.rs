@@ -813,6 +813,9 @@ fn finger_moved(cx: &Cx, id: u32, x: f64, y: f64, frame: u64, last: bool) -> Lua
     gesture(cx, id, gestures::Phase::Change, (x, y), frame, last);
     cx.touch_signals(n.InputChanged, object, processed);
     cx.touch_signals(n.TouchMoved, object, processed);
+    if !processed && cx.i.touches.fingers.borrow().first().is_some_and(|f| f.id == id) {
+        super::pointer_to_actions(cx, "TouchPosition", x, y);
+    }
     sync_overscroll(cx);
     Ok(())
 }
@@ -938,7 +941,11 @@ pub(crate) fn down(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
     cx.touch_signals(n.InputBegan, object, processed);
     cx.touch_signals(n.TouchStarted, object, processed);
     if first && !processed {
+        super::pointer_to_actions(cx, "TouchPosition", x, y);
         deliver_to_actions(cx, button_key(cx, 1.0), true);
+    }
+    if let Some(button) = button {
+        super::ui_button(cx, super::Holds::Finger(id), Some(button));
     }
     sync_overscroll(cx);
     Ok(())
@@ -1093,6 +1100,7 @@ pub(crate) fn up(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
     if !cx.i.touches.any_down() {
         deliver_to_actions(cx, button_key(cx, 1.0), false);
     }
+    super::ui_button(cx, super::Holds::Finger(id), None);
     if let Some(drag) = finger.drag {
         // (its touch scroll bars stay BAR_SHOWN s from the release)
         cx.i.touches.bar_activity(drag.frame, cx.now());

@@ -29,6 +29,8 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROBES_CAPTURE, PROBES_FILE, loadProbeCapture, studioProbes } from '../play/probe-cases.mjs';
+import { SOURCES, enginePin, exportedText } from './check-installed.mjs';
+import { loadInstalled, withInstalled } from './installed.mjs';
 import { captureFile, id, loadCauses, loadScenarios, sameLine, scenarioLine, stepLine } from '../play/scenarios.mjs';
 import { membersFileOf, scopeFiles } from './members.mjs';
 import { ENGINES, slugs } from './render.mjs';
@@ -65,17 +67,22 @@ export const CATEGORIES = [
 	{
 		id: 'input-docs',
 		name: 'Input as documented',
-		match: "A case matches when r-interface does what the sentence of Roblox's documentation it quotes says.",
+		match: "A case matches when r-interface does what the sentence of Roblox's documentation it quotes says, or, where a Studio recording through documented APIs answers otherwise, what the recording it names shows.",
 		roblox: DOCS,
 		groups: [
 			['docs-input', 'GUI input, focus and selection'],
 			['docs-touch', 'Touch'],
+			['docs-gamepads', 'Gamepads and input actions'], ['docs-sensors', 'Motion sensors'],
 			['docs-user_input', 'UserInputService, ContextActionService and InputObject'],
 			['docs-world_input', 'Tools, click detectors and proximity prompts'],
 			['docs-detectors_and_prompts', 'Rules between several detectors and prompts'],
 			['docs-input_actions', 'Input actions, contexts and bindings'],
 			['docs-devices', 'Gamepad cursor and haptics'],
 			['docs-input_service', 'UserInputService, ContextActionService, Mouse and GuiService members'],
+			['docs-cursor', 'Cursor images and the selection picture'],
+			['docs-keys', 'Keys and gamepad buttons pressed in the window'],
+			['docs-input_types', 'Kinds of input, modifier keys and input actions of the mouse'],
+			['docs-input_types_touch', 'Kinds of input on a touch device'],
 			['docs-world_objects', 'Prompts, click and drag detectors, tools'],
 			['docs-gui_pointer_input', 'GUI pointer input, TextBox focus and action bindings'],
 			['docs-touch_and_gui_input', 'Touches and gestures'],
@@ -84,7 +91,12 @@ export const CATEGORIES = [
 	{
 		id: 'play-docs',
 		name: 'Play as documented',
-		match: "A case matches when r-interface does what the sentence of Roblox's documentation it quotes says.",
+		how: [
+			"Each case quotes a sentence of Roblox's documentation and passes when r-interface does what it says.",
+			"The camera and movement mode cases run with Roblox's own player scripts, which r-interface reads from a Roblox Studio install as it runs. Each of those cases runs on a fresh engine, as the scripts keep what an earlier case did to them.",
+			'A machine without a Studio install cannot run them. They are counted from a recorded run on a PC that has one, and marked.',
+		],
+		match: "A case matches when r-interface does what the sentence of Roblox's documentation it quotes says, or, where a Studio recording through documented APIs answers otherwise, what the recording it names shows.",
 		roblox: DOCS,
 		groups: [
 			['docs-play_defaults', 'Defaults and limits'],
@@ -92,9 +104,13 @@ export const CATEGORIES = [
 			['docs-players', 'Players, starter containers and PlayerGui'],
 			['docs-humanoid_camera', 'Humanoid, camera, teleport and VR members'],
 			['docs-camera', 'Camera projection and fields of view'],
+			['docs-modes', "Camera and movement modes, with Roblox's player scripts"],
+			['docs-modes_touch', "Camera and movement modes on a touch device, with Roblox's player scripts"],
 			['docs-sound', 'Sound playback'],
 			['docs-audio', 'Audio API and sound groups'],
 			['docs-teleport', 'Teleport options'],
+			['docs-joining', 'Joining, spawning and leaving, server and client'],
+			['docs-social', 'Friends, names, avatars and arrivals'],
 		],
 	},
 	{
@@ -138,14 +154,14 @@ function unmeasuredGroup(name, record, capture, taken) {
 	return { name, total: 1, match: 0, failing: [{ name: `${record.total.toLocaleString('en-US')} results${scenes} (${capture})`, note: NOT_MEASURED, path: capture }], passing: [] };
 }
 
-export function recordedCategories(records, { root = ROOT, categories = CATEGORIES } = {}) {
+export function recordedCategories(records, { root = ROOT, categories = CATEGORIES, installed = null } = {}) {
 	return categories.map((cat) => {
 		const clients = new Set();
 		let automation = 0;
 		const groups = cat.groups.map(([recordId, name, capture]) => {
 			const file = join(records, `${recordId}.json`);
 			if (!existsSync(file)) throw new Error(`collect: no ${file}: run the Rust tests with R_INTERFACE_PARITY_RECORDS set`);
-			const record = readJson(file);
+			const record = withInstalled(readJson(file), recordId, installed);
 			const group = { name, total: record.total, match: record.match, failing: record.failing, ...(record.passing ? { passing: record.passing } : {}) };
 			if (!capture) return group;
 			const taken = readJson(join(root, capture));
@@ -157,7 +173,9 @@ export function recordedCategories(records, { root = ROOT, categories = CATEGORI
 			return group;
 		});
 		const roblox = cat.roblox ?? (clients.size ? `Roblox ${[...clients].sort().join(' and ')} client` : undefined);
-		return { id: cat.id, name: cat.name, match: cat.match, ...(roblox ? { roblox } : {}), ...(automation ? { how: [automationNote(automation, 'captures')] } : {}), groups };
+		// (how it is measured: what the category says of itself, then how many of its captures our own automation tool recorded)
+		const how = [...(cat.how ?? []), ...(automation ? [automationNote(automation, 'captures')] : [])];
+		return { id: cat.id, name: cat.name, match: cat.match, ...(roblox ? { roblox } : {}), ...(how.length ? { how } : {}), groups };
 	});
 }
 
@@ -170,14 +188,14 @@ export const memberKey = (name) => name.replace(':', '.').replace(/^Enum\./, '')
 // an API coverage row, where an item counts only once a behaviour case names it
 export const LOOKUP_RECORDS = new Set(['docs-enums']);
 
-export function documentedCases(records) {
+export function documentedCases(records, installed = null) {
 	const byPage = {};
 	const files = existsSync(records) ? readdirSync(records).filter((x) => /^docs-[a-z0-9_-]+\.json$/.test(x) && !LOOKUP_RECORDS.has(x.slice(0, -5))).sort() : [];
 	for (const f of files) {
-		const record = readJson(join(records, f));
+		const record = withInstalled(readJson(join(records, f)), f.slice(0, -5), installed);
 		for (const [list, passed] of [[record.passing ?? [], true], [record.failing ?? [], false]]) {
 			for (const c of list) {
-				for (const page of new Set([c.page, ...(c.covers ?? [])].filter(Boolean).map(memberKey))) (byPage[page] ??= []).push({ name: c.name, path: c.path, line: c.line, passed, note: c.note });
+				for (const page of new Set([c.page, ...(c.covers ?? [])].filter(Boolean).map(memberKey))) (byPage[page] ??= []).push({ name: c.name, path: c.path, line: c.line, passed, note: c.note, ...(c.installed ? { installed: c.installed } : {}) });
 			}
 		}
 	}
@@ -186,8 +204,8 @@ export function documentedCases(records) {
 
 // The API coverage categories: one per data/docs/scope-<area>.json, a case per documented member. A member listed by two
 // groups (in one scope or two) stops the collect, so no member counts twice.
-export function coverageCategories(records, { dir } = {}) {
-	const cases = documentedCases(records);
+export function coverageCategories(records, { dir, installed = null } = {}) {
+	const cases = documentedCases(records, installed);
 	const seen = new Map();
 	return scopeFiles(dir).map((file) => {
 		const scope = readJson(file);
@@ -206,10 +224,11 @@ export function coverageCategories(records, { dir } = {}) {
 				seen.set(member, where);
 				group.total++;
 				const found = cases[memberKey(member)] ?? [];
-				const pass = found.find((c) => c.passed);
+				// (one CI ran itself before one only a PC with Studio could)
+				const pass = found.find((c) => c.passed && !c.installed) ?? found.find((c) => c.passed);
 				if (pass) {
 					group.match++;
-					group.passing.push({ name: member, path: pass.path, line: pass.line });
+					group.passing.push({ name: member, path: pass.path, line: pass.line, ...(pass.installed ? { installed: pass.installed } : {}) });
 				} else if (found.length) {
 					group.failing.push({ name: member, note: `its documented case fails: ${found[0].note ?? 'differs'}`, path: found[0].path, line: found[0].line });
 				} else group.failing.push({ name: member, note: 'no case', path: rel });
@@ -404,6 +423,8 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 		score(scene, values.note ? values : { ...values, unit: 'values' }, lines);
 		if (data.pixels || data.wants_pixels) {
 			const pixels = run.pixels ?? { note: data.pixels ? 'not run' : 'recorded without its pixels' };
+			// (a picture whose text Studio drew the other way than r-interface does can't decide anything: listed, in no count)
+			if (pixels.refused) { (group.unscored ??= []).push({ name: `${scene} (pixels)`, reason: pixels.refused }); continue; }
 			score(`${scene} (pixels)`, pixels.note ? pixels : { ...pixels, unit: 'pixels' });
 		}
 	}
@@ -419,6 +440,8 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 					? `Each scene is one Luau file that builds an interface from scratch and reads documented properties back. The same file runs in Roblox Studio and in r-interface. ${recorded - automation} of the ${recorded} recorded scenes ran in an ordinary Roblox Studio, driven through its documented MCP server and scripting APIs. Maintainers recorded the other ${automation} with ${AUTOMATION_TOOL}.`
 					: 'Each scene is one Luau file that builds an interface from scratch and reads documented properties back. The same file runs in an ordinary Roblox Studio, driven through its documented MCP server and scripting APIs, and in r-interface.',
 				'Studio\'s answers are kept with the repository (data/studio/recordings/), each naming the recording it comes from. A value has to be equal at 32-bit float precision, the precision Roblox stores it at.',
+				'An ordinary Studio 0.751.630.7511057 drew text on whole pixels on 2026-12-17 and at quarter pixels on 2026-12-16. Each recording session stores which it did, and a picture whose text was drawn the other way than r-interface draws it is listed as not scored, to be recorded again. At device scales 1 and 2, and in a player client, our own automation tool running Studio 0.751\'s client found the same whole pixels. Phones were not checked.',
+				'A scene is built one Heartbeat into r-interface\'s run, not before its first frame: a script in a running Studio never reads a value before anything was laid out.',
 				'Scenes that are written but not recorded in Studio yet are counted as misses, and so are scenes this run could not check (text needs its fonts; pictures need a renderer and Studio\'s picture).',
 				'CI measures text with open fonts (Source Sans Pro, Montserrat, Arimo and Roboto Mono), downloaded from github.com/google/fonts at one pinned revision. A scene that uses another font, such as Builder Sans, can\'t be checked there and counts as a miss.',
 				'Older text captures that r-interface\'s tests still compare with, taken before these rules, count as misses too: nothing shows they came from an ordinary Studio through documented APIs.',
@@ -431,7 +454,15 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 
 export async function collect(records, { repo, commit, measured = new Date().toISOString(), siblings, sites } = {}) {
 	const version = readJson(join(ROOT, 'package.json')).version ?? null;
-	const categories = recordedCategories(records);
+	// (the cases that need a Studio install, as a PC with one found them: installed.mjs)
+	// (a checkout that cannot tell what it publishes of its files hashes them as they are: a group with such a file is stale there)
+	const publicText = await exportedText().catch((error) => (console.log(error.message), null));
+	const installed = loadInstalled({ root: ROOT, pins: enginePin(), sources: SOURCES, publicText });
+	for (const s of installed?.stale ?? []) {
+		console.log(`${s.group}: its record from a PC with Studio is stale (${s.why}), so ${s.cases.length} cases don't count from it:`);
+		for (const name of s.cases) console.log(`  ${name}`);
+	}
+	const categories = recordedCategories(records, { installed });
 	const scenarios = loadScenarios();
 	const causes = loadCauses(scenarios);
 	if (!sites) {
@@ -443,7 +474,7 @@ export async function collect(records, { repo, commit, measured = new Date().toI
 	categories.push(play.category);
 	const studio = studioCategory(records);
 	categories.push(studio.category);
-	categories.push(...coverageCategories(records));
+	categories.push(...coverageCategories(records, { installed }));
 	const data = { schema: 1, engine: 'r-interface', repo, commit, version, measured, categories };
 	// (the results file goes with this commit's data alone: build.mjs refuses any other)
 	return { data, results: { schema: 1, engine: 'r-interface', commit, categories: { play: play.results, studio: studio.results } } };

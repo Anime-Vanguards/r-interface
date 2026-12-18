@@ -10,7 +10,9 @@
 //!     (finger: 0-9, a touch device's finger, touch.rs; other devices ignore it)
 //!     {type="wheel", notches (+1 = one notch away from the user) | dy (px, 100 per notch), x, y}
 //!     {type="key", key=<Enum.KeyCode name>, down, shift?, ctrl?, alt?}  {type="text", text}
-//!     {type="paste", text}  {type="stick", x, y, stick=1|2}  (a gamepad thumbstick's position, y up)
+//!     {type="paste", text}  {type="stick", x, y, stick=1|2}  (a gamepad thumbstick's position, y up; it and a gamepad's
+//!     button, a `key`, take gamepad=1 to 8)
+//!     {type="gamepad", connected, gamepad, micro?}  {type="acceleration"|"gravity"|"rotation", x, y, z}  {type="focus", focused}
 //!
 //! Handlers run deferred like the engine's signals, in firing order; the deferred queue is flushed
 //! after every event (measured: a FocusLost handler for a click sees the click's input still in
@@ -23,6 +25,7 @@
 
 pub mod actions;
 mod context_actions;
+mod devices;
 pub mod drag;
 mod gestures;
 pub mod hit;
@@ -36,6 +39,8 @@ pub mod world;
 
 #[cfg(test)]
 mod docs_tests;
+#[cfg(test)]
+mod docs_pairs;
 #[cfg(test)]
 mod tests;
 
@@ -95,10 +100,14 @@ names!(
     ResetScrollVelocity, ClearInertialScrolling, CaptureFocus, ReleaseFocus, IsFocused,
     BindAction, BindActionAtPriority, UnbindAction, UnbindAllActions, SetTitle, SetPosition, SetImage, SetDescription,
     GetBoundActionInfo, GetAllBoundActionInfo, Select, Selectable, SelectionOrder, PreferredInput,
-    IsGamepadButtonDown, GetGamepadConnected, GetImageForKeyCode, MouseIcon, MouseIconEnabled, CursorIcon, ActivatedCursorIcon,
+    IsGamepadButtonDown, GetGamepadConnected, GetImageForKeyCode, GetConnectedGamepads, GamepadSupports,
+    GetSupportedGamepadKeyCodes, GetGamepadState, GamepadEnabled, GamepadConnected, GamepadDisconnected,
+    GetDeviceAcceleration, GetDeviceGravity, GetDeviceRotation, DeviceAccelerationChanged, DeviceGravityChanged,
+    DeviceRotationChanged, WindowFocused, WindowFocusReleased, MouseIcon, MouseIconEnabled, Icon, CursorIcon,
+    ActivatedCursorIcon,
     MinDragAngle, MaxDragAngle, DragRotation, TouchStarted, TouchMoved, TouchEnded, AutomaticSize,
     SelectionChanged, GuiNavigationEnabled, AutoSelectGuiEnabled, ElasticBehavior, GetButton, TouchControlsEnabled,
-    ModalEnabled, TouchTap, TouchLongPress, TouchPan, TouchPinch, TouchRotate, TouchSwipe, TouchDrag,
+    ModalEnabled, TouchTap, TouchTapInWorld, TouchLongPress, TouchPan, TouchPinch, TouchRotate, TouchSwipe, TouchDrag,
     PointerAction, MouseBehavior, MouseDeltaSensitivity,
     Adornee, AlwaysOnTop, MaxDistance, StudsOffset, ExtentsOffset, StudsOffsetWorldSpace, ExtentsOffsetWorldSpace, SizeOffset,
     Size, CFrame, FieldOfView, PrimaryPart, PivotOffset, WorldPivot,
@@ -124,7 +133,7 @@ macro_rules! classes {
 
 classes!(
     GuiObject, GuiButton, TextBox, ScrollingFrame, ImageButton, CanvasGroup, ScreenGui, LayerCollector, Folder,
-    UIDragDetector, InputObject, GuiBase2d, UIComponent, UIBase, CoreGui, StarterGui, Players, PlayerGui, PluginGui,
+    UIDragDetector, DragDetector, InputObject, GuiBase2d, UIComponent, UIBase, CoreGui, StarterGui, Players, PlayerGui, PluginGui,
     DockWidgetPluginGui, UserInputService, GuiService, BasePlayerGui, ContextActionService, TextLabel, InputAction,
     TextButton, UIListLayout, UIGridLayout, UIPageLayout, UITableLayout, UIStroke, UIGradient, UIShadow,
     BillboardGui, BasePart, Attachment, Model, Workspace,
@@ -210,43 +219,10 @@ impl Press {
     }
 }
 
-/// Activated's clickCount (measured, clicks2.mjs): consecutive activations of a button less than
-/// 0.5 s apart count up 0, 1, 2, ... without a limit, whatever the distance between the clicks. A 0.747 client (P6e,
-/// mouse and touch) counts a button's making (Instance.new or Clone, not parenting) as an activation with 0, so its
-/// first activation less than 0.5 s after it was made reads 1.
+/// Activated's clickCount: consecutive activations of a button less than 0.5 s apart count up 0, 1, 2, ... without a limit,
+/// whatever the distance between the clicks. "The number of consecutive rapid activations, starting at 0 for the first
+/// activation" (Roblox's reference, GuiButton.Activated): a button just made starts at 0 too.
 const CLICK_TIMEOUT: f64 = 0.5;
-
-/// How long `Made` keeps its marks (seconds): longer than CLICK_TIMEOUT
-const MADE_KEPT: f64 = 1.0;
-
-/// When instances were made, for Activated's count: (instances made so far, the time) at each frame where that number
-/// moved, for the last MADE_KEPT seconds (the engine keeps no creation times)
-#[derive(Default)]
-struct Made {
-    marks: std::collections::VecDeque<(u32, f64)>,
-    /// Instances up to this serial were made more than MADE_KEPT seconds ago
-    old: u32,
-}
-
-impl Made {
-    fn note(&mut self, created: u32, now: f64) {
-        if self.marks.back().is_none_or(|&(count, _)| count != created) {
-            self.marks.push_back((created, now));
-        }
-        while self.marks.front().is_some_and(|&(_, time)| time < now - MADE_KEPT) {
-            self.old = self.marks.pop_front().map_or(self.old, |(count, _)| count);
-        }
-    }
-
-    /// When the instance of `serial` was made (the first frame that counted it; now if none has yet), None when it was
-    /// more than MADE_KEPT seconds ago
-    fn time(&self, serial: u32, now: f64) -> Option<f64> {
-        if serial <= self.old {
-            return None;
-        }
-        Some(self.marks.iter().find(|&&(count, _)| count >= serial).map_or(now, |&(_, time)| time))
-    }
-}
 
 const BUTTON_TYPES: [&str; 3] = ["MouseButton1", "MouseButton2", "MouseButton3"];
 
@@ -326,7 +302,6 @@ pub struct Input {
     armed: RefCell<FxHashSet<InstanceId>>,
     /// Per button: (its serial, the time of its last activation, that activation's count)
     last_activation: RefCell<FxHashMap<InstanceId, (u32, f64, f64)>>,
-    made: RefCell<Made>,
     objects: RefCell<FxHashMap<String, InstanceId>>,
     /// The input objects' userdata, held like the Luau runtime's InputObjects table holds their
     /// proxies (identity in scripts' weak-keyed tables survives between events)
@@ -406,6 +381,8 @@ pub struct Input {
     held_scratch: RefCell<FxHashSet<InstanceId>>,
     /// The legacy Mouse (Player:GetMouse) table and its signals, looked up on first use
     legacy: RefCell<Option<(LuaTable, FxHashMap<&'static str, SignalId>)>>,
+    /// Whether the legacy Mouse got a mouse event since the last frame's step (its Idle)
+    legacy_busy: std::cell::Cell<bool>,
     /// ContextActionService binds
     actions: context_actions::Actions,
     /// GuiService.TouchControlsEnabled and UserInputService.ModalEnabled on a touch device (a client reads true and false
@@ -413,16 +390,18 @@ pub struct Input {
     touch_controls: Cell<bool>,
     modal: Cell<bool>,
     touch_shown: Cell<bool>,
-    /// A keyboard key came in: UserInputService.PreferredInput reads KeyboardAndMouse from then on (`keyboard_used`)
-    keyboard_used: Cell<bool>,
+    /// The gamepads connected, the motion sensors, the window's focus and PreferredInput (devices.rs)
+    devices: devices::Devices,
+    /// The GuiButtons the player holds and what holds each ([`ui_button`]), as r-engine's InputActions heard them
+    ui_buttons: RefCell<Vec<(Holds, InstanceId)>>,
     /// True if a mouse button went down since the last `clear_frame_click`, so zero-hold `click`
     /// actions still register a pressed state on the frame they occur (`r-interface sequence --cursor`).
     clicked_this_frame: Cell<bool>,
     /// A UIDragDetector's drag ended where the mouse is: what it moved is under the mouse, which the hover learns at the next move
     /// (`pointer_state`)
     drag_dropped: Cell<bool>,
-    /// The thumbsticks (Thumbstick1, Thumbstick2): position, and whether a push may move the selection (`stick`)
-    sticks: Cell<[(f32, f32, bool); 2]>,
+    /// Each gamepad's thumbsticks (Thumbstick1, Thumbstick2): position, and whether a push may move the selection (`stick`)
+    sticks: Cell<[[(f32, f32, bool); 2]; 8]>,
     /// The gamepad's buttons and sticks since the last input step, one slot per input object in the order each first came:
     /// a client takes them at its input step, after the keyboard and the mouse (`queue_pad`, `take_pad`)
     pad: RefCell<Vec<(String, Vec<Json>)>>,
@@ -712,7 +691,6 @@ impl Input {
             heard: RefCell::default(),
             kept: Cell::new(false),
             armed: RefCell::default(),
-            made: RefCell::default(),
             objects: RefCell::default(),
             object_values: RefCell::default(),
             keys_down: RefCell::default(),
@@ -756,14 +734,16 @@ impl Input {
             pinned: RefCell::default(),
             held_scratch: RefCell::default(),
             legacy: RefCell::new(None),
+            legacy_busy: std::cell::Cell::new(false),
             actions: context_actions::Actions::default(),
             touch_controls: Cell::new(true),
             modal: Cell::new(false),
             touch_shown: Cell::new(true),
-            keyboard_used: Cell::new(false),
+            devices: devices::Devices::new(),
+            ui_buttons: RefCell::default(),
             clicked_this_frame: Cell::new(false),
             drag_dropped: Cell::new(false),
-            sticks: Cell::new([(0.0, 0.0, true); 2]),
+            sticks: Cell::new([[(0.0, 0.0, true); 2]; 8]),
             pad: RefCell::default(),
             held: RefCell::default(),
             pointer_actions: RefCell::default(),
@@ -793,6 +773,7 @@ impl Input {
         let touch = matches!(device, "touch" | "phone");
         let gamepad = device == "gamepad";
         let icon_enabled = self.mouse_icon_enabled(engine);
+        let game = engine.world().game;
         let icon_of = |id: InstanceId, name: NameId| {
             let state = engine.state.borrow();
             match state.dom.get(id)?.stored(name) {
@@ -801,6 +782,12 @@ impl Input {
             }
         };
         let mut custom_icon = services::get_service(engine, engine.world().game, "UserInputService").ok().and_then(|uis| icon_of(uis, self.n.MouseIcon));
+        // (the player's Mouse.Icon where the service names none: "For getting/setting the user mouse icon in experiences, you should
+        // use UserInputService.MouseIcon")
+        if custom_icon.is_none() {
+            let mouse = engine.state.borrow().interact.player_mouse;
+            custom_icon = mouse.and_then(|mouse| icon_of(mouse, self.n.Icon));
+        }
         let pressed = !self.presses.borrow().is_empty() || self.touches.any_down() || self.clicked_this_frame.get();
         // (a playing gamepad client's own pointer is in the frame already: chrome.rs draws it)
         let drawn = gamepad && crate::engine::chrome::shown(engine);
@@ -829,8 +816,28 @@ impl Input {
                 let state = engine.state.borrow();
                 let mut kind = if gamepad { PointerKind::Gamepad } else { PointerKind::Default };
                 let edit_mode = engine.options.edit_mode();
+                // (the list keeps what the mouse was over in a ScreenGui that is gone or turned off, for its GuiState: the cursor
+                // is over none of those)
+                let shown = |id: InstanceId| {
+                    let mut at = Some(id);
+                    while let Some(here) = at {
+                        if here == game {
+                            return true;
+                        }
+                        let Some(instance) = state.dom.get(here) else { return false };
+                        let off = self.class_is(instance.class, self.c.LayerCollector) && matches!(state.dom.raw_get(here, self.n.Enabled), Some(Value::Bool(false)));
+                        if off || instance.has(flags::DESTROYED) {
+                            return false;
+                        }
+                        at = instance.parent;
+                    }
+                    false
+                };
                 for &id in &hovered {
                     let Some(inst) = state.dom.get(id) else { continue };
+                    if !shown(id) {
+                        continue;
+                    }
                     if !gamepad && !edit_mode {
                         let detector = inst.children.iter().copied().find(|&child| {
                             state.dom.get(child).is_some_and(|c| {
@@ -856,6 +863,16 @@ impl Input {
                         kind = if gamepad { PointerKind::GamepadHover } else { PointerKind::Hover };
                         break;
                     }
+                }
+                // A detector of the 3D world, which r-engine has under the mouse only where no GUI object takes it: "Sets the
+                // cursor icon to display when the mouse is hovered over the parent of this ClickDetector or DragDetector", "when
+                // the mouse is activated over the parent of this DragDetector", and a blank one leaves the detector's own cursor
+                let world = if matches!(kind, PointerKind::Default) { r_engine::world::interact::detector_shown(&state) } else { None };
+                if let Some((detector, down)) = world {
+                    let drags = state.dom.get(detector).map(|instance| instance.class) == self.c.DragDetector;
+                    let held = down && drags;
+                    kind = if held { PointerKind::DragActive } else if drags { PointerKind::DragHover } else { PointerKind::Hover };
+                    custom_icon = icon_of(detector, if held { self.n.ActivatedCursorIcon } else { self.n.CursorIcon });
                 }
                 kind
             }
@@ -930,17 +947,8 @@ impl Input {
 
     /// Whether the touch buttons show (touch_buttons.rs): the last TouchControlsEnabled / ModalEnabled write, while
     /// PreferredInput reads Touch (measured, U14: the client's core script shows its frame while both hold)
-    pub(crate) fn touch_controls_shown(&self) -> bool {
-        self.touch_shown.get() && !self.keyboard_used.get()
-    }
-}
-
-/// UserInputService.PreferredInput's item for the device (--device): what a client of it reads until a keyboard key comes in
-fn device_preferred(engine: &Engine) -> &'static str {
-    match engine.options.profile.device.kind().name() {
-        "touch" | "phone" => "Touch",
-        "gamepad" => "Gamepad",
-        _ => "KeyboardAndMouse",
+    pub(crate) fn touch_controls_shown(&self, engine: &Engine) -> bool {
+        self.touch_shown.get() && self.devices.preferred(engine) == "Touch"
     }
 }
 
@@ -980,22 +988,6 @@ impl Cx<'_> {
             self.set(object, n.Delta, delta);
         }
         self.set(object, n.Position, position);
-    }
-
-    /// A keyboard key came in. Measured (U14, 0.747 clients, VirtualInputManager input): UserInputService.PreferredInput
-    /// turns KeyboardAndMouse at the first key (its changed signal right after LastInputTypeChanged, before the key's other
-    /// events; on a touch device the core script's touch buttons hide with it) and stays so: later touches leave it (a
-    /// touch-and-keyboard client's touch before any key turned it Touch, none after; a desktop client's never), as do mouse
-    /// buttons, the wheel, text input and a pad's buttons. A pad's connection turns it Gamepad (r-interface connects none mid-run).
-    fn keyboard_used(&self) -> LuaResult<()> {
-        if self.i.keyboard_used.replace(true) {
-            return Ok(());
-        }
-        let device = device_preferred(self.engine);
-        let Some(uis) = self.service("UserInputService").filter(|_| device != "KeyboardAndMouse") else { return Ok(()) };
-        self.set_silent(uis, self.i.n.PreferredInput, self.item("PreferredInput", device));
-        self.set(uis, self.i.n.PreferredInput, self.item("PreferredInput", "KeyboardAndMouse"));
-        touch_buttons::show(self.i)
     }
 
     fn set_last_input_type(&self, type_name: &str) {
@@ -1128,7 +1120,7 @@ impl Cx<'_> {
         let Some(shared) = shared else { return Ok(None) };
         let LuaValue::Table(mouse) = shared.raw_get::<LuaValue>("__rInterfaceMouse")? else { return Ok(None) };
         let mut signals = FxHashMap::default();
-        for name in ["Button1Down", "Button1Up", "Button2Down", "Button2Up", "Move", "WheelForward", "WheelBackward", "KeyDown", "KeyUp"] {
+        for name in ["Button1Down", "Button1Up", "Button2Down", "Button2Up", "Move", "Idle", "WheelForward", "WheelBackward", "KeyDown", "KeyUp"] {
             if let LuaValue::UserData(ud) = mouse.raw_get::<LuaValue>(name)?
                 && let Ok(signal) = ud.borrow::<super::lua::types::LSignal>()
             {
@@ -1141,6 +1133,9 @@ impl Cx<'_> {
 
     /// Signal.Fire(Engine.Mouse.<name>, ...)
     fn fire_legacy(&self, name: &'static str, args: Vec<Value>) -> LuaResult<()> {
+        if !name.starts_with("Key") {
+            self.i.legacy_busy.set(true);
+        }
         if let Some(signal) = self.legacy_signal(name)? {
             core::fire(&mut self.engine.state.borrow_mut(), signal, args);
         }
@@ -1344,12 +1339,16 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
     }
 
     cx.set_last_input_type("MouseMovement");
+    cx.interacted("Mouse")?;
     // A move the GUI did not take goes to the bindings; the legacy Mouse.Move comes before UserInputService's event, sunk or
     // not (measured, r-engine issue 74's kit and U01)
     let over_gui = processed;
     let processed = processed || context_actions::deliver(cx, movement)?;
     cx.fire_legacy("Move", Vec::new())?;
     cx.fire_uis(if begins { n.InputBegan } else { n.InputChanged }, vec![Value::Instance(movement), Value::Bool(processed)]);
+    if !processed {
+        pointer_to_actions(cx, "MousePosition", x, y);
+    }
     // (what the mouse is over in the 3D world: ClickDetectors, behind the GUI that takes it)
     interact::pointer(cx.engine, (!over_gui).then_some((x as f32, y as f32)));
     Ok(())
@@ -1803,11 +1802,9 @@ fn leave(cx: &Cx) -> LuaResult<()> {
 // Mouse buttons
 
 
-/// A gamepad's buttons, D-pad and sticks arrive as Gamepad1, a keyboard's keys as Keyboard.
-fn key_input_type(code_name: &str) -> &'static str {
-    const GAMEPAD: [&str; 18] = ["ButtonA", "ButtonB", "ButtonX", "ButtonY", "ButtonL1", "ButtonL2", "ButtonL3", "ButtonR1", "ButtonR2", "ButtonR3",
-        "ButtonStart", "ButtonSelect", "DPadUp", "DPadDown", "DPadLeft", "DPadRight", "Thumbstick1", "Thumbstick2"];
-    if GAMEPAD.contains(&code_name) { "Gamepad1" } else { "Keyboard" }
+/// A gamepad's buttons, D-pad and sticks arrive as that gamepad's, a keyboard's keys as Keyboard.
+fn key_input_type(code_name: &str, event: &Json) -> &'static str {
+    if devices::GAMEPAD_KEYS.contains(&code_name) || devices::MICRO_KEYS.contains(&code_name) { devices::pad_type(devices::pad_number(event)) } else { "Keyboard" }
 }
 
 /// Hands a replayed key or mouse button going down or up to the engine's InputActions (r-engine's
@@ -1817,6 +1814,43 @@ fn key_input_type(code_name: &str) -> &'static str {
 fn deliver_to_actions(cx: &Cx, key: Option<EnumItemId>, down: bool) {
     if let Some(key) = key {
         services::input_actions::deliver(cx.engine, key, down);
+    }
+}
+
+/// What holds a GuiButton down for the InputActions: the left mouse button, a finger, or a key on the selected button
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holds {
+    Mouse,
+    Finger(u32),
+    Key(EnumItemId),
+}
+
+/// `holder` pressed GuiButton `button` (Some) or lifted (None, wherever it lifts): the bindings that name the button by UIButton or
+/// UIModifier hear it (r-engine's services::input_actions::deliver_button), until its last holder lets go. From Roblox's
+/// reference, after UserInputService's own event as a key's.
+pub(super) fn ui_button(cx: &Cx, holder: Holds, button: Option<InstanceId>) {
+    let before: Vec<InstanceId> = cx.i.ui_buttons.borrow().iter().filter(|(by, _)| *by == holder).map(|&(_, button)| button).collect();
+    cx.i.ui_buttons.borrow_mut().retain(|(by, _)| *by != holder);
+    let held = |button: InstanceId| cx.i.ui_buttons.borrow().iter().any(|&(_, b)| b == button);
+    for button in before {
+        if !held(button) {
+            services::input_actions::deliver_button(cx.engine, button, false);
+        }
+    }
+    if let Some(button) = button {
+        let first = !held(button);
+        cx.i.ui_buttons.borrow_mut().push((holder, button));
+        if first {
+            services::input_actions::deliver_button(cx.engine, button, true);
+        }
+    }
+}
+
+/// A pointer at (x, y) that neither the GUI nor a binding took: the ViewportPosition actions bound to `pointer` (MousePosition or
+/// TouchPosition) take it
+pub(super) fn pointer_to_actions(cx: &Cx, pointer: &str, x: f64, y: f64) {
+    if let Some(pointer) = cx.engine.reflection.enum_item("KeyCode", pointer) {
+        services::input_actions::deliver_position(cx.engine, pointer, [x as f32, y as f32]);
     }
 }
 
@@ -2103,6 +2137,7 @@ fn button_down(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<b
 
     if !bound {
         cx.set_last_input_type(type_name);
+        cx.interacted("Mouse")?;
     }
     // A press the GUI did not take goes to the bindings (measured, U01: before the focused TextBox's FocusLost)
     let sunk = !processed && context_actions::deliver(cx, object)?;
@@ -2127,6 +2162,9 @@ fn button_down(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<b
     // never reaches an InputAction
     if !processed {
         deliver_to_actions(cx, button_key(cx, button), true);
+    }
+    if let Some(pressed) = sink.filter(|&o| button == 1.0 && cx.is(o, cx.i.c.GuiButton) && !drag::has_detector(cx, o)) {
+        ui_button(cx, Holds::Mouse, Some(pressed));
     }
     Ok(processed)
 }
@@ -2155,8 +2193,7 @@ fn activation_count(cx: &Cx, button: InstanceId) -> f64 {
     let mut table = cx.i.last_activation.borrow_mut();
     let last = match table.get(&button) {
         Some(&(seen, time, count)) if seen == serial => Some((time, count)),
-        // never activated: its making counts as an activation with 0 (measured, P6e)
-        _ => cx.i.made.borrow().time(serial, now).map(|time| (time, 0.0)),
+        _ => None,
     };
     let count = match last {
         Some((time, count)) if now - time < CLICK_TIMEOUT => count + 1.0,
@@ -2420,6 +2457,9 @@ fn button_up(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<boo
     cx.flush_states();
     if !bound {
         deliver_to_actions(cx, button_key(cx, button), false);
+        if button == 1.0 {
+            ui_button(cx, Holds::Mouse, None);
+        }
     }
     Ok(processed)
 }
@@ -2568,6 +2608,7 @@ fn wheel(cx: &Cx, event: &Json) -> LuaResult<()> {
         }
     }
     cx.set_last_input_type("MouseWheel");
+    cx.interacted("Mouse")?;
     // Measured (a 0.747 client, notes/interaction.md "Mouse wheel"): processed when an Active object or a
     // ScrollingFrame with ScrollingEnabled is under the cursor, whether or not anything scrolled (a frame with
     // nothing to scroll or at the end of its range counts, Active or not; ScrollingEnabled = false does not)
@@ -2633,15 +2674,14 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
     let Some(code) = key_code_of(cx.engine, event.get("key")) else { return Ok(()) };
     let n = &cx.i.n;
     let code_name = cx.engine.reflection.enum_item_info(code).name.to_string();
-    let input_type = key_input_type(&code_name);
-    let object = cx.input_object(&format!("Key:{code_name}"), input_type);
+    let input_type = key_input_type(&code_name, event);
+    let is_pad = input_type != "Keyboard";
+    let object = if is_pad { cx.pad_object(devices::pad_number(event), &code_name) } else { cx.input_object(&format!("Key:{code_name}"), input_type) };
     cx.set(object, n.KeyCode, Value::EnumItem(code));
     let mouse = cx.i.mouse.get();
     let position = if mouse.placed { vector3(mouse.x - cx.left(), mouse.y - cx.inset(), 0.0) } else { vector3(0.0, 0.0, 0.0) };
     cx.set_last_input_type(input_type);
-    if input_type == "Keyboard" {
-        cx.keyboard_used()?;
-    }
+    cx.interacted(input_type)?;
 
     // A focused TextBox takes a keyboard's keys, not a gamepad's (measured, U01: ButtonA reaches the bindings and the
     // InputActions with gameProcessed false, the box keeps its focus)
@@ -2658,7 +2698,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         cx.record(id, |r| (r.x + r.w / 2.0, r.y + r.h / 2.0)).unwrap_or((mouse.x, mouse.y))
     };
     if is_down {
-        let repeat = cx.i.keys_down.borrow().iter().any(|(k, _)| *k == code);
+        let repeat = cx.i.keys_down.borrow().iter().any(|(_, down)| *down == object);
         let mut used = false;
         if typing {
             let modifiers = modifiers(cx, event);
@@ -2678,7 +2718,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         if is_trigger(&code_name) {
             trigger_moved(cx, object, 1.0)?;
             cx.set_input(object, "Begin", vector3(0.0, 0.0, 1.0), Some(vector3(0.0, 0.0, 0.0)));
-        } else if input_type == "Gamepad1" {
+        } else if is_pad {
             cx.set_input(object, "Begin", vector3(0.0, 0.0, 1.0), Some(vector3(0.0, 0.0, 1.0)));
         } else {
             cx.set_input(object, "Begin", position.clone(), Some(vector3(0.0, 0.0, 0.0)));
@@ -2742,16 +2782,19 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         if !used && !chrome {
             deliver_to_actions(cx, Some(code), true);
         }
+        if let Some(button) = selected.filter(|_| activation) {
+            ui_button(cx, Holds::Key(code), Some(button));
+        }
         // (a shown ProximityPrompt's key, and the Ctrl that keeps a click from a tool)
         interact::key(cx.engine, code, true, used || chrome);
     } else {
-        let index = cx.i.keys_down.borrow().iter().position(|(k, _)| *k == code);
+        let index = cx.i.keys_down.borrow().iter().position(|(_, down)| *down == object);
         let Some(index) = index else { return Ok(()) };
         cx.i.keys_down.borrow_mut().remove(index);
         if is_trigger(&code_name) {
             trigger_moved(cx, object, 0.0)?;
             cx.set_input(object, "End", vector3(0.0, 0.0, 0.0), Some(vector3(0.0, 0.0, 0.0)));
-        } else if input_type == "Gamepad1" {
+        } else if is_pad {
             cx.set_input(object, "End", vector3(0.0, 0.0, 0.0), Some(vector3(0.0, 0.0, -1.0)));
         } else {
             cx.set_input(object, "End", position, Some(vector3(0.0, 0.0, 0.0)));
@@ -2797,6 +2840,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         cx.fire_uis(n.InputEnded, vec![Value::Instance(object), Value::Bool(processed)]);
         // (a release reaches only what the key holds, so one a TextBox took releases nothing)
         deliver_to_actions(cx, Some(code), false);
+        ui_button(cx, Holds::Key(code), None);
         interact::key(cx.engine, code, false, false);
     }
     Ok(())
@@ -2925,23 +2969,25 @@ fn navigating(cx: &Cx) -> bool {
 fn stick(cx: &Cx, event: &Json) -> LuaResult<()> {
     let index = usize::from(json_number(event.get("stick")) == Some(2.0));
     let (x, y) = stick_axes(event);
+    let pad = devices::pad_number(event);
     let mut sticks = cx.i.sticks.get();
-    let (old_x, old_y, armed) = sticks[index];
+    let (old_x, old_y, armed) = sticks[usize::from(pad) - 1][index];
     if (x, y) == (old_x, old_y) {
         return Ok(());
     }
     let pushed = x.abs() >= 0.6 || y.abs() >= 0.6;
-    sticks[index] = (x, y, !pushed);
+    sticks[usize::from(pad) - 1][index] = (x, y, !pushed);
     cx.i.sticks.set(sticks);
     // (a stick's change makes the gamepad the last input, LastInputTypeChanged before its InputChanged: measured, a 0.747 client
     // with VirtualInputManager's pad, PLAY-2)
-    cx.set_last_input_type("Gamepad1");
+    cx.set_last_input_type(devices::pad_type(pad));
+    cx.interacted(devices::pad_type(pad))?;
     if index == 0 && pushed && armed {
         navigate_stick(cx, x, y)?;
     }
     let n = &cx.i.n;
     let code_name = if index == 0 { "Thumbstick1" } else { "Thumbstick2" };
-    let object = cx.input_object(&format!("Stick:{code_name}"), "Gamepad1");
+    let object = cx.pad_object(pad, code_name);
     cx.set(object, n.KeyCode, cx.item("KeyCode", code_name));
     let delta = vector3(f64::from(x - old_x), f64::from(y - old_y), 0.0);
     let released = x == 0.0 && y == 0.0;
@@ -2951,6 +2997,11 @@ fn stick(cx: &Cx, event: &Json) -> LuaResult<()> {
     // goes to the bindings (measured, U01)
     let processed = (index == 0 && navigating(cx)) || context_actions::deliver(cx, object)?;
     cx.fire_uis(if released { n.InputEnded } else { n.InputChanged }, vec![Value::Instance(object), Value::Bool(processed)]);
+    if (released || !processed)
+        && let Some(stick) = cx.engine.reflection.enum_item("KeyCode", code_name)
+    {
+        services::input_actions::deliver_stick(cx.engine, stick, [x, y]);
+    }
     Ok(())
 }
 
@@ -2972,13 +3023,16 @@ fn queue_pad(cx: &Cx, event: &Json) -> bool {
         Some("key") => {
             let Some(code) = key_code_of(cx.engine, event.get("key")) else { return false };
             let name = cx.engine.reflection.enum_item_info(code).name.to_string();
-            if key_input_type(&name) != "Gamepad1" {
+            if key_input_type(&name, event) == "Keyboard" {
                 return false;
             }
             name
         }
         _ => return false,
     };
+    let number = devices::pad_number(event);
+    let second = code == "Thumbstick2";
+    let code = if number == 1 { code } else { format!("{number}:{code}") };
     let is_stick = event.get("type").and_then(Json::as_str) == Some("stick");
     let mut pad = cx.i.pad.borrow_mut();
     let slot = pad.iter().position(|(name, _)| *name == code);
@@ -2986,7 +3040,7 @@ fn queue_pad(cx: &Cx, event: &Json) -> bool {
         let (x, y) = stick_axes(event);
         let events = slot.map(|slot| &pad[slot].1);
         let last = events.and_then(|events| events.last()).map(stick_axes).unwrap_or_else(|| {
-            let held = cx.i.sticks.get()[usize::from(code == "Thumbstick2")];
+            let held = cx.i.sticks.get()[usize::from(number) - 1][usize::from(second)];
             (held.0, held.1)
         });
         if (x, y) == last {
@@ -3107,7 +3161,7 @@ impl Input {
         let hold = match kind {
             Some("control") => false,
             _ if !held.is_empty() => true,
-            Some("key") => key_code_of(engine, event.get("key")).is_some_and(|code| key_input_type(&engine.reflection.enum_item_info(code).name) == "Keyboard"),
+            Some("key") => key_code_of(engine, event.get("key")).is_some_and(|code| key_input_type(&engine.reflection.enum_item_info(code).name, event) == "Keyboard"),
             Some("text" | "paste") => true,
             _ => false,
         };
@@ -3184,7 +3238,8 @@ impl Input {
                     textbox::paste(&cx, event["text"].as_str().unwrap().as_bytes());
                 }
                 Some("stick") => stick(&cx, event)?,
-                _ => return Ok(false),
+                Some(kind) => return devices::event(&cx, kind, event),
+                None => return Ok(false),
             }
             Ok(true)
         })();
@@ -3265,7 +3320,6 @@ impl Input {
             self.take_drawn(engine);
         }
         let now = engine.state.borrow().sched.now;
-        self.made.borrow_mut().note(engine.state.borrow().dom.created(), now);
         self.touches.begin_frame(now, delta);
         // The selection's check: settled, then armed for this frame on what is selected (a client checks its selection at the
         // first change of the selected object in a frame, and at no other time: one whose ancestor is hidden or whose ScreenGui
@@ -3324,6 +3378,12 @@ impl Input {
                     }
                 }
             });
+            // (Roblox's reference, Mouse.Idle: "Fired during every heartbeat that the mouse isn't being passed to another mouse event";
+            // where in the frame it fires is not measured)
+            if !self.legacy_busy.get() && !engine.options.edit_mode() && !engine.options.server() {
+                cx.fire_legacy("Idle", Vec::new())?;
+            }
+            self.legacy_busy.set(false);
             // (a client's PreRender fires the touch gestures its input step recognized, before RenderStepped)
             self.gestures.fire(&cx)
         })();
@@ -3499,9 +3559,6 @@ pub fn install(engine: &Rc<Engine>) {
         input.mouse.set(Mouse { x: -1.0, y: -1.0, processed_x: -1.0, processed_y: -1.0, ..Mouse::default() });
     }
     *engine.input().borrow_mut() = Some(input.clone());
-    if let Ok(state) = engine.state.try_borrow() {
-        input.made.borrow_mut().note(state.dom.created(), state.sched.now);
-    }
     install_hooks(engine, &input);
     install_behaviors(engine, &input);
     let weak = Rc::downgrade(&input);
@@ -3982,10 +4039,6 @@ fn lowest_selectable(cx: &Cx, parent: InstanceId) -> Option<InstanceId> {
     best.map(|(_, id)| id)
 }
 
-fn enum_named(engine: &Rc<Engine>, value: &LuaValue, wanted: &str) -> bool {
-    enum_arg(value).is_some_and(|item| &*engine.reflection.enum_item_info(item).name == wanted)
-}
-
 fn enum_arg(value: &LuaValue) -> Option<EnumItemId> {
     match convert::from_lua(value) {
         Value::EnumItem(item) => Some(item),
@@ -4167,7 +4220,18 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             }
         }));
         let i = input.clone();
-        behaviors.add_method(uis, n.CreateVirtualInput, method(move |lua, engine, service, _| {
+        behaviors.add_method(uis, n.CreateVirtualInput, method(move |lua, engine, service, args| {
+            // (Roblox's reference: the target "Must be a LayerCollector in the same DataModel. Non-main windows must be parented", and
+            // the method "throws a runtime error ... if target is invalid, unparented, or inaccessible"; the text is r-interface's own)
+            if !args.get(1).is_nil() {
+                let state = engine.state.borrow();
+                let collector = engine.reflection.class_id("LayerCollector");
+                let target = args.instance(1).and_then(|id| state.dom.get(id));
+                let fits = target.is_some_and(|held| held.parent.is_some() && collector.is_some_and(|class| engine.reflection.class(held.class).is_a(class)));
+                if !fits {
+                    return raise("UserInputService:CreateVirtualInput() target must be a parented LayerCollector");
+                }
+            }
             let weak_input = Rc::downgrade(&i);
             let e = engine.clone();
             let dispatch = lua.create_function(move |lua, event: LuaValue| {
@@ -4223,15 +4287,6 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
 
     // The device (--device): what scripts branch on for controller and touch paths
     if let Some(uis) = c.UserInputService {
-        if valid(n.PreferredInput) {
-            let device = device_preferred(engine);
-            let i = input.clone();
-            let getter: GetterFn = Rc::new(move |lua, engine, _| {
-                let item = if i.keyboard_used.get() { "KeyboardAndMouse" } else { device };
-                Ok(engine.reflection.enum_item("PreferredInput", item).map_or(Ok(LuaValue::Nil), |item| enum_item_value(lua, engine, item))?)
-            });
-            behaviors.add_getter(uis, n.PreferredInput, getter);
-        }
         // (MouseIconEnabled reads true until a script turns it off, as the cursor a client starts with shows: reflection's
         // default is false)
         if valid(n.MouseIconEnabled) {
@@ -4239,9 +4294,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             let getter: GetterFn = Rc::new(move |_, engine, _| Ok(LuaValue::Boolean(i.mouse_icon_enabled(engine))));
             behaviors.add_getter(uis, n.MouseIconEnabled, getter);
         }
-        let connected = engine.options.profile.device.kind().name() == "gamepad";
-        // (GetStringForKeyCode names its buttons as an Xbox controller's, as GetImageForKeyCode below draws them)
-        engine.gamepad_brand.set(connected.then_some(services::GamepadBrand::Xbox));
+        let i = input.clone();
         // Where a connected controller's glyphs live in Studio's content (Xbox art, the default)
         behaviors.add_method(uis, n.GetImageForKeyCode, method(move |lua, engine, _, args| {
             let code = enum_arg(args.get(1)).map(|item| engine.reflection.enum_item_info(item).name.to_string()).unwrap_or_default();
@@ -4255,19 +4308,22 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
                 other => other,
             };
             let known = file.starts_with("Button") || file.starts_with("DPad");
-            let image = if connected && known { format!("rbxasset://textures/ui/Controls/XboxController/{file}@2x.png") } else { String::new() };
+            let image = if known && i.devices.any_pad() { format!("rbxasset://textures/ui/Controls/XboxController/{file}@2x.png") } else { String::new() };
             Ok(values([LuaValue::String(lua.create_string(&image)?)]))
-        }));
-        behaviors.add_method(uis, n.GetGamepadConnected, method(move |_, engine, _, args| {
-            Ok(values([LuaValue::Boolean(connected && enum_named(engine, args.get(1), "Gamepad1"))]))
         }));
         let i = input.clone();
         behaviors.add_method(uis, n.IsGamepadButtonDown, method(move |_, engine, _, args| {
-            let down = enum_named(engine, args.get(1), "Gamepad1")
-                && enum_arg(args.get(2)).is_some_and(|code| i.keys_down.borrow().iter().any(|(k, _)| *k == code));
+            let held: Vec<InstanceId> = enum_arg(args.get(2)).map_or(Vec::new(), |code| i.keys_down.borrow().iter().filter(|(k, _)| *k == code).map(|&(_, object)| object).collect());
+            let pad = enum_arg(args.get(1));
+            let state = engine.state.borrow();
+            let down = held.into_iter().any(|object| matches!(state.dom.raw_get(object, i.n.UserInputType), Some(Value::EnumItem(item)) if Some(*item) == pad));
             Ok(values([LuaValue::Boolean(down)]))
         }));
     }
+
+    drop(behaviors);
+    devices::install(engine, input);
+    let mut behaviors = engine.behaviors.borrow_mut();
 
     // GuiService:Select(parent): the shown Selectable descendant with the lowest SelectionOrder
     // (first in tree order on a tie); the parent itself is never chosen and no match selects nothing
@@ -4389,7 +4445,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
                 super::lua::instance::set_property(engine, id, name, Value::Bool(on));
                 if changed {
                     i.touch_shown.set(on == controls);
-                    touch_buttons::show(&i).map_err(Flow::Fail)?;
+                    touch_buttons::show(engine, &i).map_err(Flow::Fail)?;
                 }
                 Ok(())
             });

@@ -39,6 +39,10 @@ pub(crate) struct Case {
     pub line: u32,
     pub matched: bool,
     pub note: Option<String>,
+    /// It needs a Roblox Studio install (tools/parity-page/installed.mjs)
+    pub needs_install: bool,
+    /// It did not run on this machine
+    pub not_run: bool,
 }
 
 /// Records the group `id` case by case: every case by name, the matching ones as `passing` and the rest as `failing`
@@ -52,6 +56,12 @@ pub(crate) fn record_cases(id: &str, cases: &[Case]) {
         }
         if let Some(note) = &c.note {
             v["note"] = serde_json::json!(note);
+        }
+        if c.needs_install {
+            v["needs"] = serde_json::json!("studio-install");
+        }
+        if c.not_run {
+            v["not_run"] = serde_json::json!(true);
         }
         v
     };

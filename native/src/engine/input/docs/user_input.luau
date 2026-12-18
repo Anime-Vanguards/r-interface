@@ -123,6 +123,40 @@ Case("UserInputService.MouseBehavior", "if the mouse is locked, InputChanged wil
 	Is(Ok, Message)
 end, { covers = { "UserInputService.InputChanged", "InputObject.Delta" } })
 
+Case("UserInputService.MouseDeltaSensitivity", "When sensitivity is 0, events that track the mouse's movement will still fire but all parameters and properties indicating the change in mouse position will return 0 (a locked mouse)", function()
+	Move(400, 300)
+	local Before = UIS.MouseDeltaSensitivity
+	UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
+	local Deltas, Reads = {}, {}
+	local C = UIS.InputChanged:Connect(function(Input)
+		if Input.UserInputType == Enum.UserInputType.MouseMovement then
+			table.insert(Deltas, Input.Delta)
+			table.insert(Reads, UIS:GetMouseDelta())
+		end
+	end)
+	local Ok, Message = pcall(function()
+		Frames()
+		UIS.MouseDeltaSensitivity = 1
+		Send({ type = "move", dx = 30, dy = 20 })
+		Frames()
+		local Delta, Read = Deltas[#Deltas], Reads[#Reads]
+		table.clear(Deltas)
+		table.clear(Reads)
+		UIS.MouseDeltaSensitivity = 0
+		Send({ type = "move", dx = 30, dy = 20 })
+		Frames()
+		Is(Delta ~= nil and Delta.Magnitude > 1, "a Delta at sensitivity 1")
+		Is(Read ~= nil and Read.Magnitude > 1, "GetMouseDelta at sensitivity 1")
+		Is(#Deltas >= 1, "InputChanged still fires at sensitivity 0")
+		Eq(Deltas[#Deltas], Vector3.zero, "Delta at sensitivity 0")
+		Eq(Reads[#Reads], Vector2.zero, "GetMouseDelta at sensitivity 0")
+	end)
+	C:Disconnect()
+	UIS.MouseBehavior = Enum.MouseBehavior.Default
+	UIS.MouseDeltaSensitivity = Before
+	Is(Ok, Message)
+end, { covers = { "UserInputService:GetMouseDelta" } })
+
 Case("UserInputService:IsKeyDown", "returns true if a particular key is pressed on a keyboard, otherwise returns false", function()
 	Eq(UIS:IsKeyDown(Enum.KeyCode.Q), false, "before")
 	Hold("Q")
@@ -272,9 +306,9 @@ Case("UserInputService:GetNavigationGamepads", "This method returns an array of 
 	UIS:SetNavigationGamepad(Enum.UserInputType.Gamepad3, false)
 	Eq(table.find(Connected, Enum.UserInputType.Gamepad3), nil, "Gamepad3 is not connected")
 	Eq(On, true, "allowed to navigate")
-	Eq(table.find(List, Enum.UserInputType.Gamepad3), nil, "enabled but not connected")
+	Is(table.find(List, Enum.UserInputType.Gamepad3) ~= nil, "enabled but not connected, and listed")
 	Eq(UIS:IsNavigationGamepad(Enum.UserInputType.Gamepad3), false, "cleared")
-end, { known = "r-engine lists a gamepad a script enables though it is not connected, as a Studio 0.751.630 play test does (recording docs_input_play_1), where the reference lists connected ones", covers = { "UserInputService:SetNavigationGamepad", "UserInputService:IsNavigationGamepad" } })
+end, { studio = "a gamepad a script enables is listed though it is not connected, recording docs_input_play_1", covers = { "UserInputService:SetNavigationGamepad", "UserInputService:IsNavigationGamepad" } })
 
 Case("UserInputService:GetStringForKeyCode", "KeyCode Q: QWERTY return Q; W: W", function()
 	Eq(UIS:GetStringForKeyCode(Enum.KeyCode.Q), "Q", "Q")
@@ -341,9 +375,9 @@ Case("ContextActionService:BindActionAtPriority", "If multiple actions are bound
 		end, false, Enum.ContextActionPriority.Low.Value, Enum.KeyCode.J)
 		Hold("J")
 		Release("J")
-		Eq(table.concat(Seen, " "), "HighBegin HighEnd")
+		Eq(table.concat(Seen, " "), "HighCancel HighBegin HighEnd")
 	end)
-end, { known = "r-interface sends High a Cancel when Low is bound to the same key, before any press: HighCancel HighBegin HighEnd" })
+end, { studio = "High hears Cancel as Low is bound to its key, with no key down, recording docs_input_play_1" })
 
 Case("ContextActionPriority", "The three named levels map to the integer values Low = 1000, Medium = 2000, and High = 3000", function()
 	Eq(Enum.ContextActionPriority.Low.Value, 1000, "Low")
@@ -357,11 +391,16 @@ Case("ContextActionService:GetBoundActionInfo", "Medium is the default priority 
 		local Info = CAS:GetBoundActionInfo("Info")
 		Eq(Info.priorityLevel, Enum.ContextActionPriority.Medium.Value, "priorityLevel")
 		Eq(type(Info.stackOrder), "number", "stackOrder")
-		Eq(Info.createTouchButton, false, "createTouchButton")
+		Eq(Info.createTouchButton, nil, "createTouchButton of an action bound without a button")
 		Eq(#Info.inputTypes, 2, "inputTypes")
 		Is(CAS:GetAllBoundActionInfo().Info ~= nil, "GetAllBoundActionInfo maps the name")
+		CAS:BindAction("WithButton", function() end, true, Enum.KeyCode.M)
+		Eq(CAS:GetBoundActionInfo("WithButton").createTouchButton, true, "createTouchButton of one bound with a button")
 	end)
-end, { covers = { "ContextActionService:GetAllBoundActionInfo" }, known = "r-interface's GetBoundActionInfo has no createTouchButton field" })
+end, {
+	covers = { "ContextActionService:GetAllBoundActionInfo" },
+	studio = "the table of an action bound without a touch button has no createTouchButton key, recording docs_input_play_1",
+})
 
 Case("ContextActionService:GetBoundActionInfo", "stackOrder: Describes the index of the action on the stack (increasing)", function()
 	WithActions(function()
@@ -400,8 +439,8 @@ Case("ContextActionService:UnbindAllActions", "Removes all functions bound. No a
 end)
 
 Case("ContextActionService:GetCurrentLocalToolIcon", "or nil if there is no such Tool or if the player lacks a Character", function()
-	Eq(CAS:GetCurrentLocalToolIcon(), nil)
-end, { known = "r-interface returns \"\" with no tool equipped" })
+	Eq(CAS:GetCurrentLocalToolIcon(), "")
+end, { studio = "an empty string with no tool, recording docs_input_play_1" })
 
 Case("ContextActionService:BindAction", "Cancel is sent if ... the in-progress bound action was unbound through UnbindAction(). When the Cancel state is sent, this object will be KeyCode.Unknown and UserInputType.None", function()
 	WithActions(function()

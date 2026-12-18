@@ -154,21 +154,41 @@ end
 
 -- A case: the documented member it checks (`Page`), the docs' sentence (`Quote`) and its body. `Options` is "font" (it
 -- needs a font) or a table: { font = true (or "studio": Studio's own fonts, not any font), draw = true (it looks at drawn pixels), known = "<why r-interface differs>",
--- covers = { "<other member>", ... } }.
+-- covers = { "<other member>", ... }, install = true (it uses something of a Studio install's, on a machine that has one) }.
 -- A known case counts as a miss on the parity page and fails the test once it passes; `covers` names the other
 -- documented members it checks, for the page's API coverage. Each case's result goes to docs_tests.rs through `Record`;
 -- a font case with no font is recorded as not run, as is a drawn one on a machine that can't draw.
+-- A file whose cases each run in an engine of their own (docs_tests.rs `docs_each`) is run once a case: `Only` is the one this run is
+-- for, counted from 1, and `Total` takes how many the file has. `Install(found)` says whether the machine has the Studio install the
+-- file's `install` cases use.
+local Ordinal, Installed = 0, true
+local function Install(Found)
+	Installed = Found
+end
 local function Case(Page, Quote, Body, Options)
+	Ordinal += 1
+	if Only and Ordinal ~= Only then
+		return
+	end
 	local Opts = if type(Options) == "table" then Options else { font = Options == "font" }
 	-- (a helper that makes cases passes its caller's line as `line`)
 	local Line = Opts.line or debug.info(2, "l")
 	local Covers = if Opts.covers then table.concat(Opts.covers, ",") else nil
+	-- (a Studio recording through documented APIs that answers otherwise than the sentence wins: `studio` says what it shows and which
+	-- one it is, and the case expects that. notes/docs-vs-studio.md lists them all.)
+	if Opts.studio then
+		Quote ..= ` [Studio answers otherwise: {Opts.studio}]`
+	end
 	if Opts.font and not HasFont then
 		Record(Page, Quote, Line, false, "not run: no font on this runner", Opts.known, true, Covers)
 		return
 	end
 	if Opts.font == "studio" and not HasStudioFonts then
-		Record(Page, Quote, Line, false, "not run: Studio's fonts aren't on this runner", Opts.known, true, Covers)
+		Record(Page, Quote, Line, false, "not run: Studio's fonts aren't on this runner", Opts.known, true, Covers, true)
+		return
+	end
+	if Opts.install and not Installed then
+		Record(Page, Quote, Line, false, "not run: no Studio install on this runner", Opts.known, true, Covers, true)
 		return
 	end
 	local Why = if Opts.draw then CannotDraw() else nil
@@ -187,7 +207,11 @@ local function Case(Page, Quote, Body, Options)
 		Gui:Destroy()
 		Frames()
 	end)
-	Record(Page, Quote, Line, Ok, if Ok then nil else tostring(Message), Opts.known, false, Covers)
+	Record(Page, Quote, Line, Ok, if Ok then nil else tostring(Message), Opts.known, false, Covers, Opts.font == "studio" or Opts.install == true)
 end
 
-local function Report() end
+local function Report()
+	if Only then
+		Total(Ordinal)
+	end
+end

@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, parseEnvelope, ROOT, sameValue } from './run.mjs';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, parseEnvelope, ROOT, sameValue, textRefusal } from './run.mjs';
+import { textDrawing } from './text-drawing.mjs';
 import { faceOf, LIST, prepareFonts } from './fonts.mjs';
 import { studioCategory } from '../parity-page/collect.mjs';
 import { validate, validateResults } from '../parity-page/render.mjs';
@@ -137,4 +138,51 @@ test('a family this machine lacks is named, so its scene is not checked', () => 
 	assert.deepEqual(missingFonts({ fonts: [] }), []);
 	assert.deepEqual(missingFonts({ fonts: {} }), []);
 	assert.deepEqual(missingFonts(undefined), []);
+});
+
+// a black picture with six letters of the given columns, two columns apart
+function letters(list, height = 4) {
+	const width = 2 + list.reduce((n, columns) => n + columns.length + 2, 0);
+	const data = Buffer.alloc(width * height * 4);
+	let x = 2;
+	for (const columns of list) {
+		for (const value of columns) {
+			for (let y = 1; y < height; y++) data.fill(value, (y * width + x) * 4, (y * width + x) * 4 + 4);
+			x++;
+		}
+		x += 2;
+	}
+	return { width, height, data };
+}
+
+test('a picture says whether its text sits on whole or quarter pixels', () => {
+	const box = (image) => [0, 0, image.width, image.height];
+	const whole = letters(Array(6).fill([90, 255, 90]));
+	assert.equal(textDrawing(whole, box(whole)), 'whole');
+	const quarter = letters([[90, 255, 90], [40, 255, 140], [90, 255, 90], [40, 255, 140], [90, 255, 90], [40, 255, 140]]);
+	assert.equal(textDrawing(quarter, box(quarter)), 'quarter');
+	const joined = letters(Array(5).fill([90, 255, 90]));
+	assert.equal(textDrawing(joined, box(joined)), null);
+});
+
+test('a picture whose text was drawn the other way is refused, and one that does not say is not checked', () => {
+	const text = (drawing) => ({ fonts: true, recorded: { text_drawing: drawing } });
+	assert.equal(textRefusal(text('whole'), 'whole'), null);
+	assert.match(textRefusal(text('quarter'), 'whole').refused, /quarter pixels in that session, and r-interface draws whole/);
+	assert.match(textRefusal(text(undefined), 'whole').note, /^not checked/);
+	assert.match(textRefusal(text('whole'), null).note, /^not checked/);
+	assert.equal(textRefusal({ fonts: false, recorded: {} }, 'whole'), null);
+	// (refused: listed apart, in no count; its values still count)
+	const records = mkdtempSync(join(tmpdir(), 'r-interface-studio-refused-'));
+	try {
+		const data = { schema: 1, question: 'q', viewport: [10, 10], run_id: 'PUB', fixture: 'print("PUB")', wants_pixels: true, recorded: { studio: 'Roblox Studio 0.751.1', folder: 'ui-text/words/2026-12-16-x', text_drawing: 'quarter' }, rows: [['T', 3]], pixels: { file: 'words.studio.png', scale: 1 } };
+		const published = [{ area: 'ui-text', scene: 'words', file: 'data/studio/recordings/ui-text/words.json', data }];
+		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, scenes: { 'ui-text/words': { values: { total: 1, match: 1, differ: [], extra: [] }, pixels: { refused: 'drawn the other way' } } } }));
+		const { category } = studioCategory(records, { published });
+		const group = category.groups.find((g) => g.name === 'Text');
+		assert.deepEqual([group.total, group.match, group.unscored], [1, 1, [{ name: 'words (pixels)', reason: 'drawn the other way' }]]);
+		assert.deepEqual(validate({ schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] }), []);
+	} finally {
+		rmSync(records, { recursive: true, force: true });
+	}
 });

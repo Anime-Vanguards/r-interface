@@ -2,14 +2,15 @@
 // `cargo test --release download::`): `r-interface assets` answers the CLI (offline here, so no request goes
 // out) and reports the account and the Open Cloud API key without their secrets; child processes that
 // download nothing get no credentials; cli/assets.mjs reads content ids as the engine does (pinned versions
-// included). All credentials are synthetic.
+// included) and lists Studio's installs as it does (under WSL, the Windows side's too). All credentials are synthetic,
+// and the installs are stand-ins of empty files.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { assetKey, assetKeyFromUri, assetKeyUri, isAssetKey, parseAssetUri, withoutCookie } from "../../cli/assets.mjs";
+import { assetKey, assetKeyFromUri, assetKeyUri, isAssetKey, parseAssetUri, studioContentRoots, withoutCookie } from "../../cli/assets.mjs";
 import { ensureEngine } from "../../cli/engine.mjs";
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-assets-test-"));
@@ -138,7 +139,32 @@ try {
 
 	// Child processes that download nothing get neither the cookie, the token nor the API key
 	assert.deepEqual(withoutCookie({ ROBLOX_BROKER_TOKEN: "a", Roblox_Broker_Token: "b", ROBLOSECURITY: "c", ROBLOX_ASSET_DELIVERY_API_KEY: "d", roblox_asset_delivery_api_key: "e", ROBLOX_BROKER_URL: "https://env.example", PATH: "kept" }), { ROBLOX_BROKER_URL: "https://env.example", PATH: "kept" });
-	console.log("Native assets: content ids read alike in the CLI and the engine; r-interface assets reports the account and the API key without them and resolves offline (cache, pinned versions, thumbnails, files, decals, fonts) without a request; child environments carry no credential.");
+	// Studio's installs, newest first: on Linux under WSL (a kernel release naming Microsoft) the Windows side's too, across
+	// its users; plain Linux never looks there. An install holds RobloxStudioBeta.exe.
+	const users = path.join(directory, "Users");
+	const versionsOf = user => path.join(users, user, "AppData", "Local", "Roblox", "Versions");
+	const fakeInstall = (dir, seconds, studio = true) => {
+		fs.mkdirSync(path.join(dir, "content"), { recursive: true });
+		if (studio) fs.writeFileSync(path.join(dir, "RobloxStudioBeta.exe"), "");
+		fs.utimesSync(dir, seconds, seconds);
+	};
+	fakeInstall(path.join(versionsOf("alice"), "version-old"), 1_000_000_000);
+	fakeInstall(path.join(versionsOf("alice"), "version-new"), 1_000_000_020);
+	fakeInstall(path.join(versionsOf("bob"), "version-middle"), 1_000_000_010);
+	fakeInstall(path.join(versionsOf("alice"), "version-player"), 1_000_000_030, false);
+	fs.mkdirSync(path.join(users, "Public"), { recursive: true });
+	const machine = kernelRelease => ({ content: null, local: null, kernelRelease, windowsUsers: users });
+	const wslInstalls = [path.join(versionsOf("alice"), "version-new"), path.join(versionsOf("bob"), "version-middle"), path.join(versionsOf("alice"), "version-old")];
+	assert.deepEqual(studioContentRoots(machine("5.15.167.4-microsoft-standard-WSL2\n")), wslInstalls);
+	assert.deepEqual(studioContentRoots(machine("4.4.0-19041-Microsoft\n")), wslInstalls);
+	assert.deepEqual(studioContentRoots(machine("6.8.0-1021-azure\n")), []);
+	assert.deepEqual(studioContentRoots(machine(null)), []);
+	// R_INTERFACE_ROBLOX_CONTENT's folder first, then %LOCALAPPDATA%'s installs, then the Windows side's
+	const localAppData = path.join(directory, "local");
+	fakeInstall(path.join(localAppData, "Roblox", "Versions", "version-windows"), 1_000_000_001);
+	assert.deepEqual(studioContentRoots({ ...machine("5.15.167.4-microsoft-standard-WSL2"), content: path.join(directory, "copy", "content"), local: localAppData }),
+		[path.join(directory, "copy"), path.join(localAppData, "Roblox", "Versions", "version-windows"), ...wslInstalls]);
+	console.log("Native assets: content ids read alike in the CLI and the engine; r-interface assets reports the account and the API key without them and resolves offline (cache, pinned versions, thumbnails, files, decals, fonts) without a request; child environments carry no credential; Studio's installs are listed as the engine lists them, under WSL the Windows side's.");
 } finally {
 	assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
 	assert.ok(path.basename(directory).startsWith("r-interface-assets-test-"));

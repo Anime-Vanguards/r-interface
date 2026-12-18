@@ -144,6 +144,7 @@ Case("UserInputService.TouchTap", "This event fires when a user taps their finge
 	Eq(Taps[2][2], false, "gameProcessedEvent for a tap on the world")
 end)
 Case("UserInputService.TouchTapInWorld", "This event fires when a user taps their finger on the screen of a TouchEnabled device and the tap location is in the 3D world rather than on a GuiObject element", function(Gui)
+	-- (the old 0.747 client recording has no TouchTapInWorld for any tap. It is not an allowed source, so the reference's sentence holds)
 	local Button = New("TextButton", { Position = UDim2.fromOffset(100, 100), Size = UDim2.fromOffset(100, 60), Text = "" }, Gui)
 	Frames()
 	local Taps = Log(UserInputService.TouchTapInWorld, {})
@@ -155,7 +156,7 @@ Case("UserInputService.TouchTapInWorld", "This event fires when a user taps thei
 	Eq(typeof(Taps[1][1]), "Vector2", "its position")
 	Eq(Taps[1][2], false, "processedByUI")
 	Eq(#Taps, 1, "TouchTapInWorld for a tap on a button")
-end, { known = "r-interface fires no UserInputService.TouchTapInWorld for a tap on the world" })
+end)
 Case("UserInputService.TouchLongPress", "This event fires when a user holds at least one finger for a short amount of time on the screen of a TouchEnabled device", function()
 	local Presses = Log(UserInputService.TouchLongPress, {})
 	Hold(400, 300, 1.5)
@@ -196,6 +197,7 @@ Case("UserInputService.TouchPinch", "This event fires when a user performs a pin
 	Is(Smallest < 0.6, "the scale of fingers moving together 300 to 100 px drops below 0.6 (got " .. Smallest .. ")")
 end)
 Case("UserInputService.TouchRotate", "rotation: The number of degree the gesture has rotated since the start of the gesture", function()
+	-- (the old 0.747 client recording has radians here. It is not an allowed source, so the reference's "degree" holds)
 	local Turns = Log(UserInputService.TouchRotate, {})
 	local Centre_ = Vector2.new(400, 300)
 	Finger("down", 500, 300, 0)
@@ -220,7 +222,7 @@ Case("UserInputService.TouchRotate", "rotation: The number of degree the gesture
 		end
 	end
 	Near(math.abs(Most), 90, "degrees turned for a quarter turn", 2)
-end, { known = "r-interface's TouchRotate rotation is in radians: 1.571 for a quarter turn, where the reference gives degrees" })
+end)
 Case("UserInputService.TouchSwipe", "This event fires on a TouchEnabled device when a user places their finger(s) down on the screen, pans across the screen, and lifts their finger(s) off with a certain speed of movement", function()
 	local Swipes = Log(UserInputService.TouchSwipe, {})
 	Drag(600, 300, -300, 0, 6)

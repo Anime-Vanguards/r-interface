@@ -3231,8 +3231,8 @@ dependencies = [
 
 [[package]]
 name = "r-object"
-version = "0.29.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=d412c617eeeee1b84f8adabee83236b6ec5f81b4#d412c617eeeee1b84f8adabee83236b6ec5f81b4"
+version = "0.30.0"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=efd0e89638ca0fbf484e84107d299a911e2ed5be#efd0e89638ca0fbf484e84107d299a911e2ed5be"
 dependencies = [
  "anyhow",
  "ash",
@@ -3249,10 +3249,10 @@ dependencies = [
  "parking_lot",
  "png 0.18.1",
  "pollster",
- "r-object-archive 0.29.0",
+ "r-object-archive 0.30.0",
  "r-object-assets",
  "r-object-image",
- "r-object-mesh 0.29.0",
+ "r-object-mesh 0.30.0",
  "rayon",
  "rbx_binary 3.0.1",
  "rbx_dom_weak",
@@ -3282,8 +3282,8 @@ dependencies = [
 
 [[package]]
 name = "r-object-archive"
-version = "0.29.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=d412c617eeeee1b84f8adabee83236b6ec5f81b4#d412c617eeeee1b84f8adabee83236b6ec5f81b4"
+version = "0.30.0"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=efd0e89638ca0fbf484e84107d299a911e2ed5be#efd0e89638ca0fbf484e84107d299a911e2ed5be"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -3296,8 +3296,8 @@ dependencies = [
 
 [[package]]
 name = "r-object-assets"
-version = "0.29.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=d412c617eeeee1b84f8adabee83236b6ec5f81b4#d412c617eeeee1b84f8adabee83236b6ec5f81b4"
+version = "0.30.0"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=efd0e89638ca0fbf484e84107d299a911e2ed5be#efd0e89638ca0fbf484e84107d299a911e2ed5be"
 dependencies = [
  "blake3",
  "flate2",
@@ -3311,8 +3311,8 @@ dependencies = [
 
 [[package]]
 name = "r-object-image"
-version = "0.29.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=d412c617eeeee1b84f8adabee83236b6ec5f81b4#d412c617eeeee1b84f8adabee83236b6ec5f81b4"
+version = "0.30.0"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=efd0e89638ca0fbf484e84107d299a911e2ed5be#efd0e89638ca0fbf484e84107d299a911e2ed5be"
 dependencies = [
  "flate2",
  "image",
@@ -3334,8 +3334,8 @@ dependencies = [
 
 [[package]]
 name = "r-object-mesh"
-version = "0.29.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=d412c617eeeee1b84f8adabee83236b6ec5f81b4#d412c617eeeee1b84f8adabee83236b6ec5f81b4"
+version = "0.30.0"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=efd0e89638ca0fbf484e84107d299a911e2ed5be#efd0e89638ca0fbf484e84107d299a911e2ed5be"
 dependencies = [
  "draco-core",
  "lz4_flex 0.13.2",

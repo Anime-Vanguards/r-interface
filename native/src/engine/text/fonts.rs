@@ -38,7 +38,7 @@ pub struct Face {
 pub struct FontPaths {
     pub root: String,
     pub cache: String,
-    /// None: discover like Fonts.ContentRoot (R_INTERFACE_ROBLOX_CONTENT, the Studio install, LOCALAPPDATA).
+    /// None: discover like Fonts.ContentRoot ([`discover_content_root`]).
     pub content_root: Option<String>,
     /// A frozen font set (R_INTERFACE_FONT_ROOT; tools/engine/golden.mjs) read instead of the Studio
     /// install's fonts and the cache's cloud fonts: `studio/` laid out like the install (`content/fonts`,
@@ -83,63 +83,12 @@ fn entry_kind(entry: &std::fs::DirEntry, path: &str) -> (bool, bool) {
     }
 }
 
-/// `Fonts.ContentRoot`: R_INTERFACE_ROBLOX_CONTENT, then the Studio install (roblox_install, as Lune's
-/// `roblox.studioContentPath`), then the newest `%LOCALAPPDATA%/Roblox/Versions/*` with Studio fonts.
-/// Re-checks `is_dir` on the cached path so a Studio auto-update that removes an old `version-*`
-/// directory triggers rediscovery without restarting the process.
+/// `Fonts.ContentRoot`: the Studio content folder [`crate::studio::content_folder`] finds (R_INTERFACE_ROBLOX_CONTENT, then the
+/// Studio install: the Studio locator's as Lune's `roblox.studioContentPath`, the newest `%LOCALAPPDATA%/Roblox/Versions/*`
+/// with Studio fonts, under WSL the Windows side's), in forward slashes. The lookup is kept while its folder is there, so a
+/// Studio auto-update that removes an old `version-*` directory finds the new one without restarting the process.
 pub fn discover_content_root() -> Option<String> {
-    if let Some(path) = super::variable("R_INTERFACE_ROBLOX_CONTENT")
-        && is_dir(&path)
-    {
-        return Some(normalize(&path));
-    }
-    static DISCOVERED: OnceLock<std::sync::Mutex<Option<String>>> = OnceLock::new();
-    let cache = DISCOVERED.get_or_init(|| r_engine::alloc::long_lived(|| std::sync::Mutex::new(None)));
-    discover_content_root_with(cache, discover_installed_content_root)
-}
-
-fn discover_content_root_with(
-    cache: &std::sync::Mutex<Option<String>>,
-    discover: impl FnOnce() -> Option<String>,
-) -> Option<String> {
-    if let Ok(guard) = cache.lock() {
-        if let Some(ref cached) = *guard {
-            if is_dir(cached) {
-                return Some(cached.clone());
-            }
-        }
-    }
-    let found = r_engine::alloc::long_lived(discover);
-    if let Ok(mut guard) = cache.lock() {
-        *guard = found.clone();
-    }
-    found
-}
-
-fn discover_installed_content_root() -> Option<String> {
-    if let Ok(studio) = roblox_install::RobloxStudio::locate() {
-        let path = studio.content_path().display().to_string();
-        if is_dir(&path) {
-            return Some(normalize(&path));
-        }
-    }
-    let local = std::env::var("LOCALAPPDATA").ok()?;
-    let versions = format!("{}/Roblox/Versions", normalize(&local));
-    let mut candidates: Vec<(String, u128)> = Vec::new();
-    for entry in std::fs::read_dir(&versions).ok()?.flatten() {
-        let base = format!("{versions}/{}", entry.file_name().to_string_lossy());
-        if is_file(&format!("{base}/RobloxStudioBeta.exe")) && is_dir(&format!("{base}/content/fonts")) {
-            let modified = std::fs::metadata(&base)
-                .and_then(|meta| meta.modified())
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|duration| duration.as_millis())
-                .unwrap_or(0);
-            candidates.push((format!("{base}/content"), modified));
-        }
-    }
-    candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    candidates.into_iter().next().map(|candidate| candidate.0)
+    crate::studio::content_folder().map(|found| normalize(&found.content.to_string_lossy()))
 }
 
 /// `string.match(ContentRoot, "^(.*)/content/?$")`.
@@ -917,45 +866,6 @@ mod tests {
         assert_eq!(fonts.resolve_uri("5"), None, "a bare id is no font");
         assert_eq!(fonts.missing_assets.iter().map(String::as_str).collect::<Vec<_>>(), ["6", "rbxassetid://5&version=4"]);
         let _ = std::fs::remove_dir_all(&cache);
-    }
-
-    #[test]
-    fn discover_content_root_rediscovers_after_cached_dir_disappears() {
-        let base = crate::test_dirs::unique("r-interface-studio-update");
-        let v1 = base.join("version-aaa/content");
-        let v2 = base.join("version-bbb/content");
-        std::fs::create_dir_all(&v1).unwrap();
-        let v1_str = normalize(&v1.to_string_lossy());
-        let v2_str = normalize(&v2.to_string_lossy());
-        let cache = std::sync::Mutex::new(None);
-
-        let calls = std::cell::Cell::new(0usize);
-        let first = discover_content_root_with(&cache, || {
-            calls.set(calls.get() + 1);
-            Some(v1_str.clone())
-        });
-        assert_eq!(first.as_deref(), Some(v1_str.as_str()));
-        assert_eq!(calls.get(), 1);
-
-        // While v1 still exists on disk, the cached path is reused without rediscovering.
-        let cached = discover_content_root_with(&cache, || {
-            calls.set(calls.get() + 1);
-            Some(v2_str.clone())
-        });
-        assert_eq!(cached.as_deref(), Some(v1_str.as_str()));
-        assert_eq!(calls.get(), 1);
-
-        // Studio auto-update removes v1 and installs v2: cache must detect !is_dir and rediscover.
-        std::fs::remove_dir_all(base.join("version-aaa")).unwrap();
-        std::fs::create_dir_all(&v2).unwrap();
-        let updated = discover_content_root_with(&cache, || {
-            calls.set(calls.get() + 1);
-            Some(v2_str.clone())
-        });
-        assert_eq!(updated.as_deref(), Some(v2_str.as_str()));
-        assert_eq!(calls.get(), 2);
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

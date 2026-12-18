@@ -16,7 +16,7 @@ Extract `r-interface` onto your `PATH` or install it via `rokit.toml` (see [READ
 Release binaries require no Rust, C++ compiler, or Node.js.
 - **GPU driver:** Required for PNG rendering and the desktop storybook (`render --no-png` exports `scene.json` without a GPU).
 - **libudev (Linux):** The Linux binary links `libudev.so.1` for gamepad input in `r-interface play` and does not start without it. Desktop distributions have it (`libudev1` on Debian and Ubuntu, `systemd-libs` on Fedora and Arch); a minimal container may need it installed.
-- **Roblox Studio install:** Supplies Roblox fonts and `rbxasset://` textures (`r-interface` ships none; FreeType and egui's own UI fonts are compiled in). On Linux/macOS or machines without Studio, point `R_INTERFACE_ROBLOX_CONTENT` at a copied Studio `content` directory (the one holding `fonts/` and `textures/`). Without Studio's fonts, text in Roblox's built-in fonts is not drawn, and each render lists those fonts in its summary's `missingFonts`.
+- **Roblox Studio install:** Supplies Roblox fonts and `rbxasset://` textures (`r-interface` ships none; FreeType and egui's own UI fonts are compiled in). Under WSL, the Linux build finds the Studio installed on the Windows side by itself (the newest `/mnt/c/Users/<user>/AppData/Local/Roblox/Versions/version-*` holding `RobloxStudioBeta.exe`, as on Windows). On other Linux machines, macOS or machines without Studio, point `R_INTERFACE_ROBLOX_CONTENT` at a copied Studio `content` directory (the one holding `fonts/` and `textures/`); it wins over the installed Studio everywhere. Without Studio's fonts, text in Roblox's built-in fonts is not drawn, and each render lists those fonts in its summary's `missingFonts`.
 
 ### Running without a checkout
 
@@ -93,7 +93,7 @@ Requirements for developing `r-interface` or running the Node CLI:
 
 Set `R_INTERFACE_NATIVE_BUILD=off` where that first-use build must not run (a machine or pipeline whose builds run elsewhere): a missing or out-of-date native app or web module is then an error naming `R_INTERFACE_BIN`, the variable that points r-interface at an executable built elsewhere. `R_INTERFACE_NATIVE_BUILD_HINT` adds a line of your own to that error.
 
-Run `node cli/r-interface.mjs doctor` to check all prerequisites (it warns when no Studio is found, or when `R_INTERFACE_ROBLOX_CONTENT` names a folder that doesn't exist or lacks `fonts/` or `textures/`), missing npm packages, native build status, render service health, Studio locks, and stale state files (`doctor --fix` cleans up stale artifacts).
+Run `node cli/r-interface.mjs doctor` to check all prerequisites (it says which Studio folder it uses and where it found it: `R_INTERFACE_ROBLOX_CONTENT`, the Windows install, or the Windows install found from WSL; it warns when no Studio is found, or when `R_INTERFACE_ROBLOX_CONTENT` names a folder that doesn't exist or lacks `fonts/` or `textures/`), missing npm packages, native build status, render service health, Studio locks, and stale state files (`doctor --fix` cleans up stale artifacts).
 
 
 ## State and output directories (source checkouts)

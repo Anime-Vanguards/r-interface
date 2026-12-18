@@ -1,0 +1,180 @@
+//! What Roblox's public documentation states about joining, spawning, leaving and the web a player's server asks: the cases that take a
+//! server and its client (docs_tests.rs has the others). Each `Served(page, quote, { Server = function() ... end, Client =
+//! function() ... end }, options)` of `docs/<page>.luau` runs in a loopback pair of its own, as `r-interface play` runs a place
+//! (physics on, the player joined once the server's part has run to its first wait), and matches when both parts end without an
+//! error. `docs/pair_prelude.luau` has the hooks; the web's answers are [`profile`]'s.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use mlua::prelude::*;
+use r_engine::client_profile::ClientProfile;
+use r_engine::lua::globals::{CallOutcome, call};
+use r_engine::loopback;
+
+use super::docs_tests::{Reported, report};
+
+const PRELUDE: &str = include_str!("docs/pair_prelude.luau");
+
+/// How long a case may take, in frames of 1/60 s
+const FRAMES: u32 = 1800;
+
+const SIDES: [&str; 2] = ["server", "client"];
+
+/// Runs the cases of `source` (docs/`file`.luau), each in a pair of its own, records them and panics with every surprise
+fn docs_pairs(file: &str, source: &str) {
+    let chunk = format!("{PRELUDE}\n{source}");
+    let offset = PRELUDE.matches('\n').count() as u32 + 1;
+    // (every run lists the file's cases as it goes through them)
+    let mut reported = Vec::new();
+    let mut index = 0;
+    while index < pair_case(&chunk, index, &mut reported) {
+        index += 1;
+    }
+    report(Some(file), &reported, offset);
+}
+
+/// The player of the cases: Ada, who arrived by a teleport, with two friends, a group and an avatar the web knows
+fn profile() -> ClientProfile {
+    let json = r#"{
+        "identity": { "name": "Ada", "displayName": "Ada L.", "userId": 41, "hasVerifiedBadge": true },
+        "game": { "gameId": 1 },
+        "social": {
+            "groups": [{ "id": 7, "rank": 9, "role": "Mod" }],
+            "friends": [
+                { "userId": 42, "name": "Bo", "displayName": "Bobo", "online": true, "universeId": 1, "presence": { "PlaceId": 3, "GameId": "job" } },
+                { "userId": 43, "name": "Cy" }
+            ]
+        },
+        "web": { "avatars": { "41": { "HeadColor": [1, 0, 0], "TorsoColor": [0, 0, 1], "HeightScale": 1.05 } } },
+        "joinData": { "SourcePlaceId": 11, "Members": [41], "TeleportData": { "Wave": 9 } }
+    }"#;
+    ClientProfile::parse(json).expect("the pair's profile")
+}
+
+/// How one side's part of a case ended: whether it passed, and why not (None until it ends)
+type Ending = Option<(bool, Option<String>)>;
+
+/// What both sides of a case report to
+#[derive(Clone, Default)]
+struct Told {
+    /// The file's cases, as the server's chunk goes through them
+    listed: Rc<RefCell<Vec<Reported>>>,
+    /// How each side's part ended: whether it passed, and why not
+    ended: Rc<RefCell<[Ending; 2]>>,
+    /// What one side told the other (`Tell`, `Told`)
+    notes: Rc<RefCell<HashMap<String, serde_json::Value>>>,
+}
+
+/// Starts `chunk` on one side of the pair, for the case `index`
+fn begin(lua: &Lua, engine: &Rc<r_engine::Engine>, side: usize, chunk: &str, index: u32, told: &Told) {
+    let script = {
+        let mut state = engine.state.borrow_mut();
+        let class = engine.reflection.class_id("ModuleScript").unwrap();
+        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Case")
+    };
+    let env = r_engine::lua::modules::environment(lua, engine, script).expect("environment");
+    hooks(lua, &env, side, index, told).expect("the pair's hooks");
+    let function = lua.load(chunk).set_name("=Case").set_environment(env).into_function().expect("compile");
+    let call = call(lua, engine, function, LuaMultiValue::new()).expect("call");
+    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
+        panic!("the {}'s chunk failed: {message}", SIDES[side]);
+    }
+}
+
+/// The prelude's hooks
+fn hooks(lua: &Lua, env: &LuaTable, side: usize, index: u32, told: &Told) -> LuaResult<()> {
+    env.raw_set("Side", ["Server", "Client"][side])?;
+    env.raw_set("Only", index + 1)?;
+    let listed = told.listed.clone();
+    type Listed = (String, String, u32, Option<String>, Option<String>);
+    let register = lua.create_function(move |_, (page, quote, line, known, covers): Listed| {
+        if side == 0 {
+            listed.borrow_mut().push((page, quote, line, false, None, known, false, covers, None));
+        }
+        Ok(())
+    })?;
+    env.raw_set("Register", register)?;
+    let ended = told.ended.clone();
+    let end = lua.create_function(move |_, end: (bool, Option<String>)| {
+        ended.borrow_mut()[side] = Some(end);
+        Ok(())
+    })?;
+    env.raw_set("Ended", end)?;
+    let notes = told.notes.clone();
+    let tell = lua.create_function(move |lua, (name, value): (String, LuaValue)| {
+        let value = lua.from_value(value)?;
+        notes.borrow_mut().insert(name, value);
+        Ok(())
+    })?;
+    env.raw_set("Tell", tell)?;
+    let notes = told.notes.clone();
+    let read = lua.create_function(move |lua, name: String| {
+        let value = notes.borrow().get(&name).cloned();
+        value.map_or(Ok(LuaValue::Nil), |value| lua.to_value(&value))
+    })?;
+    env.raw_set("Told", read)?;
+    if let Some(on_request) = r_engine::lua::stubs::on_request(lua).filter(|_| side == 0) {
+        env.raw_set("OnRequest", on_request)?;
+    }
+    Ok(())
+}
+
+/// Runs the case `index` of `chunk` in a pair of its own, adds it to `reported` and gives how many cases the chunk holds
+fn pair_case(chunk: &str, index: u32, reported: &mut Vec<Reported>) -> u32 {
+    let mut options = crate::engine::options();
+    options.run_context = r_engine::RunContext::Loopback;
+    options.mode = "play".to_string();
+    options.physics = true;
+    options.profile = profile();
+    let project = r_engine::mount::ProjectSpec::default();
+    let client = loopback::start(&crate::engine::new_engine, &options, &project, loopback::Spec::default(), &|_, _| {}).expect("a pair");
+    let (server_lua, server) = client.engine.peer_server().expect("the pair's server");
+    let told = Told::default();
+    begin(&server_lua, &server, 0, chunk, index, &told);
+    let count = told.listed.borrow().len() as u32;
+    let Some(mut case) = told.listed.borrow().get(index as usize).cloned() else { return count };
+    loopback::join(&client.lua, &client.engine).expect("the join");
+    begin(&client.lua, &client.engine, 1, chunk, index, &told);
+    for _ in 0..FRAMES {
+        // (one part's failure is the case's: the other may wait for what never comes)
+        let over = {
+            let ended = told.ended.borrow();
+            ended.iter().all(Option::is_some) || ended.iter().flatten().any(|(passed, _)| !passed)
+        };
+        if over {
+            break;
+        }
+        loopback::step_pair(&client.lua, &client.engine, Some(1.0 / 60.0)).expect("a frame");
+    }
+    let ended = told.ended.borrow();
+    let ends = || ended.iter().zip(SIDES);
+    let failed = ends().find_map(|(end, side)| match end {
+        Some((false, message)) => Some(format!("{side}: {}", message.as_deref().unwrap_or("failed"))),
+        _ => None,
+    });
+    let waiting = ends().find(|(end, _)| end.is_none()).map(|(_, side)| format!("the {side}'s part never ended"));
+    case.4 = failed.or(waiting);
+    case.3 = case.4.is_none();
+    reported.push(case);
+    count
+}
+
+/// Runs one file from disk (R_INTERFACE_DOCS_CASE), to write cases without building again
+#[test]
+#[ignore]
+fn docs_pairs_from_a_file() {
+    let file = std::env::var("R_INTERFACE_DOCS_CASE").expect("R_INTERFACE_DOCS_CASE");
+    docs_pairs("the file", &std::fs::read_to_string(&file).unwrap());
+}
+
+#[test]
+fn joining_spawning_and_leaving_as_documented() {
+    docs_pairs("joining", include_str!("docs/joining.luau"));
+}
+
+#[test]
+fn friends_names_and_arrivals_as_documented() {
+    docs_pairs("social", include_str!("docs/social.luau"));
+}

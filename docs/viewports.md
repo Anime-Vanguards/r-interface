@@ -4,6 +4,8 @@
 
 Without a 3D worker installed, `ViewportFrame`s render only their background fill (matching an empty Studio viewport) and diagnostics explain how to install `r-object`.
 
+The worker reads Roblox's built-in files (`rbxasset://` textures and meshes) from the Studio install `r-interface` reads its own from (`R_INTERFACE_ROBLOX_CONTENT`, else the one it finds), given to it as its `R_OBJECT_ROBLOX_CONTENT`. When `R_OBJECT_ROBLOX_CONTENT` is already set, the worker keeps that folder.
+
 ## Studio compositing rules
 
 Measured in Studio 0.747 (`fixtures/viewport-probe-fade.luau`, `viewport-probe-layer.luau`, `viewport-probe-materials.luau`):

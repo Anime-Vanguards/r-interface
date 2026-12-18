@@ -885,13 +885,18 @@ local function Describe(Draw)
 end
 local GroupDraw = { group = "Group", draw = { "Group", "GChild", "Scroll", "Scroll:bars", "ScrollChild",
 	{ group = "Nested", draw = { "Nested", "NestedChild" } } } }
+-- Under Global a CanvasGroup is a group of itself alone and its descendants draw among every object by ZIndex, then tree
+-- order (Studio 0.751.630, ui-draw/canvasgroup 2026-12-18-022947-1f18ef under a new ScreenGui's Global ZIndexBehavior):
+-- AChild 0, GChild 0; B 1, Scroll 1 (its bars after it), NestedChild 1; A 2, ScrollChild 2; Group 3; Nested 4
+local GlobalDraw = { "AChild", "GChild", "B", "Scroll", "Scroll:bars", "NestedChild", "A", "ScrollChild",
+	{ group = "Group", draw = { "Group" } }, { group = "Nested", draw = { "Nested" } } }
 local function Check(Mode, Expected)
 	Root.ZIndexBehavior = Enum.ZIndexBehavior[Mode]
 	assert(Same(Describe(Fresh(Root).layers[1].draw), Expected), `{Mode}: draw topology changed`)
 	assert(Same(Describe(FreshCacheDraw(Root)), Expected), `{Mode}: draw topology changed (presentation cache)`)
 end
 Check("Sibling", { "B", "A", "AChild", GroupDraw })
-Check("Global", { "AChild", "B", "A", GroupDraw })
+Check("Global", GlobalDraw)
 Root.Enabled = false
 Check("Sibling", {})
 Check("Global", {})
@@ -908,10 +913,13 @@ AutoGroup.Position = UDim2.fromOffset(100, 100)
 AutoGroup.AutomaticSize = Enum.AutomaticSize.XY
 Make("Frame", "AutoGroupChild", AutoGroup, 1)
 Check("Sibling", { "B", "A", "AChild", GroupDraw, "Clip" })
-Check("Global", { "AChild", "B", "A", GroupDraw, "Clip" })
+Check("Global", { "AChild", "GChild", "B", "Scroll", "Scroll:bars", "NestedChild", "A", "ScrollChild",
+	{ group = "Group", draw = { "Group" } }, { group = "Nested", draw = { "Nested" } }, "Clip" })
 Instance.new("UIListLayout", Auto)
 Check("Sibling", { "B", "A", "AChild", GroupDraw, "Clip", "AutoChild" })
-Check("Global", { "AChild", "B", "AutoChild", "A", GroupDraw, "Clip" })
+-- (AutoChild, ZIndex 1, after NestedChild in tree order)
+Check("Global", { "AChild", "GChild", "B", "Scroll", "Scroll:bars", "NestedChild", "AutoChild", "A", "ScrollChild",
+	{ group = "Group", draw = { "Group" } }, { group = "Nested", draw = { "Nested" } }, "Clip" })
 "#,
         &[],
     );
@@ -1049,7 +1057,9 @@ Presentation(true)
 local Nodes, Retained = Run()
 assert(Retained.count > Before.count, "fixture must exercise exporter culling")
 assert(Same(Nodes[Id(Label)].clipOwners, { Id(Frame), Id(Scroll), Id(Nested) }), "nested clip provenance lost")
-assert(Same(Nodes[Id(GroupChild)].clipOwners, { Id(Frame), Id(Scroll), Id(Group) }), "offscreen group subtree lost")
+-- (Root is a new ScreenGui, so Global: a CanvasGroup there clips nothing, and its child keeps only its ancestors' clips;
+-- Studio 0.751.630, ui-draw/canvasgroup 2026-12-18-022947-1f18ef)
+assert(Same(Nodes[Id(GroupChild)].clipOwners, { Id(Frame), Id(Scroll) }), "offscreen group subtree lost")
 assert(Nodes[Id(Scroll)].scroll.presentation.direction == "Y")
 assert(Nodes[Id(Scroll)].scroll.presentation.range[2] > 0)
 Scroll.CanvasPosition = Vector2.new(0, 320)

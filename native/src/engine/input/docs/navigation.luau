@@ -286,4 +286,4 @@ Case("GuiButton.Activated", "or A/cross is activated in UI navigation mode on co
 	Eq(#Fired, 1, "ButtonA")
 	Eq(Fired[1][1].KeyCode, Enum.KeyCode.ButtonA, "the input")
 	Eq(Fired[1][2], 0, "clickCount")
-end, { known = "r-interface passes clickCount 1, not 0, for a button's first ButtonA activation" })
+end)

@@ -176,7 +176,7 @@ Case("Player.User", "Engine APIs that accept user ID parameters also accept User
 	Is(User ~= nil, "the local player has a User")
 	Eq(Players:GetPlayerByUserId(User), Player, "GetPlayerByUserId(Player.User)")
 	Is(Refuses(Player, "User", nil), "writing User errors")
-end, { known = "r-interface's Players:GetPlayerByUserId(Player.User) returns nil" })
+end)
 Case("Player:GetJoinData", "Only present if the player teleports to the current place and a server calls the teleport function", function()
 	local Data = Player:GetJoinData()
 	Eq(typeof(Data), "table", "GetJoinData's result")
@@ -257,6 +257,47 @@ Case("StarterGui:SetCoreGuiEnabled", "This function sets whether the CoreGui ele
 	Eq(Off, false, "Backpack after disabling it")
 	Eq(On, true, "Backpack after enabling it")
 end, { covers = { "StarterGui:GetCoreGuiEnabled" } })
+Case("StarterGui:SetCoreGuiEnabled", "This function sets whether the CoreGui element associated with the given Enum.CoreGuiType is enabled or disabled (each CoreGuiType)", function()
+	for _, Name in { "PlayerList", "Health", "Backpack", "Chat", "EmotesMenu", "SelfView", "Captures", "AvatarSwitcher", "ExperienceShop" } do
+		local Item = (Enum.CoreGuiType :: any)[Name]
+		local Before = StarterGui:GetCoreGuiEnabled(Item)
+		StarterGui:SetCoreGuiEnabled(Item, false)
+		local Off = StarterGui:GetCoreGuiEnabled(Item)
+		StarterGui:SetCoreGuiEnabled(Item, true)
+		local On = StarterGui:GetCoreGuiEnabled(Item)
+		StarterGui:SetCoreGuiEnabled(Item, Before)
+		Eq(Off, false, Name .. " after disabling it")
+		Eq(On, true, Name .. " after enabling it")
+	end
+end, {
+	covers = {
+		"Enum.CoreGuiType.PlayerList",
+		"Enum.CoreGuiType.Health",
+		"Enum.CoreGuiType.Backpack",
+		"Enum.CoreGuiType.Chat",
+		"Enum.CoreGuiType.EmotesMenu",
+		"Enum.CoreGuiType.SelfView",
+		"Enum.CoreGuiType.Captures",
+		"Enum.CoreGuiType.AvatarSwitcher",
+		"Enum.CoreGuiType.ExperienceShop",
+	},
+})
+Case("Enum.CoreGuiType.All", "Refers to all available core UI", function()
+	local Names = { "PlayerList", "Health", "Backpack", "Chat", "EmotesMenu" }
+	local Off, On = {}, {}
+	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false)
+	for _, Name in Names do
+		Off[Name] = StarterGui:GetCoreGuiEnabled((Enum.CoreGuiType :: any)[Name])
+	end
+	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
+	for _, Name in Names do
+		On[Name] = StarterGui:GetCoreGuiEnabled((Enum.CoreGuiType :: any)[Name])
+	end
+	for _, Name in Names do
+		Eq(Off[Name], false, Name .. " after SetCoreGuiEnabled(All, false)")
+		Eq(On[Name], true, Name .. " after SetCoreGuiEnabled(All, true)")
+	end
+end)
 Case("StarterGui:GetCoreGuiEnabled", "This function returns whether the given Enum.CoreGuiType is enabled, or if it has been disabled using StarterGui:SetCoreGuiEnabled()", function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
 	local List = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.PlayerList)
@@ -300,4 +341,46 @@ Case("PlayerGui.ScreenOrientation", "Changing it requests that the device lock t
 	local Got = PlayerGui.ScreenOrientation
 	PlayerGui.ScreenOrientation = Before
 	Eq(Got, Enum.ScreenOrientation.Portrait, "ScreenOrientation after setting Portrait")
+end)
+
+-- Player.Idled: an input, then time without one
+Case("Player.Idled", "This event fires approximately two minutes after the engine classifies the player as idle. Time is the number of seconds that have elapsed since that point. The event continues to fire every 30 seconds for as long as the player remains idle", function()
+	local Seen = {}
+	local Elapsed = 0
+	Press("K")
+	local Connection = Player.Idled:Connect(function(Time)
+		table.insert(Seen, { At = Elapsed, Time = Time })
+	end)
+	for _ = 1, 155 * 4 do
+		StepDisplay(1 / 4)
+		Flush()
+		Elapsed += 1 / 4
+	end
+	Connection:Disconnect()
+	Eq(#Seen, 2, "Idled events in 155 s")
+	Near(Seen[1].At, 120, "seconds without input at the first", 2)
+	Near(Seen[2].At - Seen[1].At, 30, "seconds between the first and the second", 1)
+	Near(Seen[1].Time, Seen[1].At, "the first's time", 1)
+	Near(Seen[2].Time, Seen[2].At, "the second's time", 1)
+end)
+Case("Player.Idled", "Once the player becomes active again, Idled stops firing and the elapsed idle time resets", function()
+	local Count = 0
+	Press("K")
+	local Connection = Player.Idled:Connect(function()
+		Count += 1
+	end)
+	local function Wait(Seconds)
+		for _ = 1, Seconds * 4 do
+			StepDisplay(1 / 4)
+			Flush()
+		end
+	end
+	Wait(100)
+	Press("K")
+	Wait(100)
+	local Active = Count
+	Wait(25)
+	Connection:Disconnect()
+	Eq(Active, 0, "Idled events with a key pressed every 100 s")
+	Eq(Count, 1, "Idled events once 125 s have passed since the last")
 end)

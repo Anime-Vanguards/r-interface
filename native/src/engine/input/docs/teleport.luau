@@ -6,24 +6,16 @@ local function Options()
 end
 
 Case("TeleportOptions", "Only one of the following private server routing fields may be set at a time. Setting more than one causes an error", function()
-	-- (each field alone can be set, so an error below comes from setting two)
-	for Name, Value in { ReservedServerId = "8c9f0b0e-1111-4c1a-9a55-0123456789ab", ServerInstanceId = "f0e1d2c3-2222-4b5a-8c6d-0123456789ab", VipServerId = "vip" } do
-		local Ok, Message = pcall(function()
-			Options()[Name] = Value
-		end)
-		Is(Ok, Name .. " alone: " .. tostring(Message))
+	for _, Pair in { { "ReservedServerId", "ServerInstanceId" }, { "ServerInstanceId", "VipServerId" }, { "VipServerId", "ReservedServerId" } } do
+		local A = Options()
+		for _, Name in Pair do
+			A[Name] = "8c9f0b0e-1111-4c1a-9a55-0123456789ab"
+		end
+		for _, Name in Pair do
+			Eq(A[Name], "8c9f0b0e-1111-4c1a-9a55-0123456789ab", Name .. " of " .. table.concat(Pair, " then "))
+		end
 	end
-	local A = Options()
-	A.ReservedServerId = "8c9f0b0e-1111-4c1a-9a55-0123456789ab"
-	Is(not pcall(function()
-		A.ServerInstanceId = "f0e1d2c3-2222-4b5a-8c6d-0123456789ab"
-	end), "ServerInstanceId after ReservedServerId errors")
-	local B = Options()
-	B.ServerInstanceId = "f0e1d2c3-2222-4b5a-8c6d-0123456789ab"
-	Is(not pcall(function()
-		B.VipServerId = "vip"
-	end), "VipServerId after ServerInstanceId errors")
-end, { covers = { "TeleportOptions.ReservedServerId", "TeleportOptions.ServerInstanceId", "TeleportOptions.VipServerId" }, known = "r-interface lets ReservedServerId and ServerInstanceId both be set" })
+end, { covers = { "TeleportOptions.ReservedServerId", "TeleportOptions.ServerInstanceId", "TeleportOptions.VipServerId" }, studio = "both fields are set and nothing errors, recording docs_input_play_1" })
 Case("TeleportOptions.ForcePublicServer", "Like the routing fields below, this property is mutually exclusive", function()
 	local Ok, Message = pcall(function()
 		Options().ForcePublicServer = true
@@ -31,10 +23,14 @@ Case("TeleportOptions.ForcePublicServer", "Like the routing fields below, this p
 	Is(Ok, "ForcePublicServer alone: " .. tostring(Message))
 	local A = Options()
 	A.ReservedServerId = "8c9f0b0e-1111-4c1a-9a55-0123456789ab"
-	Is(not pcall(function()
-		A.ForcePublicServer = true
-	end), "ForcePublicServer after ReservedServerId errors")
-end, { known = "r-engine lets ForcePublicServer and ReservedServerId both be set, as a Studio 0.751.630 play test does (recording docs_input_play_1), where the reference says it is mutually exclusive" })
+	A.ForcePublicServer = true
+	Eq(A.ReservedServerId, "8c9f0b0e-1111-4c1a-9a55-0123456789ab", "ReservedServerId, then ForcePublicServer")
+	Eq(A.ForcePublicServer, true, "ForcePublicServer after ReservedServerId")
+	local B = Options()
+	B.ForcePublicServer = true
+	B.ReservedServerId = "8c9f0b0e-1111-4c1a-9a55-0123456789ab"
+	Eq(B.ForcePublicServer, true, "ForcePublicServer, then ReservedServerId")
+end, { studio = "it and ReservedServerId are both set, in either order, recording docs_input_play_1" })
 Case("TeleportOptions:GetTeleportData", "This function returns the teleport data stored in the TeleportOptions instance by TeleportOptions:SetTeleportData()", function()
 	local A = Options()
 	A:SetTeleportData({ placeId = 1818, note = "x", list = { 1, 2, 3 } })

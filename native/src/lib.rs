@@ -78,6 +78,8 @@ pub mod serve;
 pub mod story_args;
 #[cfg(feature = "native")]
 pub mod story_render;
+/// Where Roblox Studio's content folder is: R_INTERFACE_ROBLOX_CONTENT, the Windows install, or under WSL the Windows side's
+pub mod studio;
 /// A render's summary.json and scene diagnostics
 #[cfg(feature = "native")]
 pub mod summary;
