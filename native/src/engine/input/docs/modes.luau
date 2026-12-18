@@ -550,3 +550,24 @@ Case("KeyCode.ButtonR3", "Gamepad `R3` button.", function()
 	end)
 end)
 
+Case("Humanoid.CameraOffset", "The offset is applied in object-space, relative to the orientation of the Humanoid's HumanoidRootPart. For example, an offset Vector3 value of (0, 10, 0) offsets the player's camera to 10 studs above the player's humanoid", function()
+	Play({}, function(Scene)
+		Frames(60)
+		local Before = Scene.Camera.CFrame.Position
+		Scene.Humanoid.CameraOffset = Vector3.new(0, 10, 0)
+		Frames(30)
+		local By = Scene.Camera.CFrame.Position - Before
+		Near(By.Y, 10, "how far up the camera went", 0.01)
+		Near(Vector3.new(By.X, 0, By.Z).Magnitude, 0, "how far sideways", 0.01)
+		-- (object space: the root turned a quarter round, an offset along its X moves the camera along the world's Z)
+		Scene.Humanoid.CameraOffset = Vector3.zero
+		Scene.Root.CFrame = CFrame.new(Scene.Root.Position) * CFrame.Angles(0, math.pi / 2, 0)
+		Frames(60)
+		Before = Scene.Camera.CFrame.Position
+		Scene.Humanoid.CameraOffset = Vector3.new(5, 0, 0)
+		Frames(30)
+		By = Scene.Camera.CFrame.Position - Before
+		Near((By - Scene.Root.CFrame:VectorToWorldSpace(Vector3.new(5, 0, 0))).Magnitude, 0, "how far the camera is from moving 5 studs along the root's X", 0.05)
+	end)
+end)
+
