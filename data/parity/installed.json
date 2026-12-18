@@ -3,9 +3,9 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "a01ae8fc9dec4e4748c9a44f2e1d707f2f3ecad9",
+			"commit": "568a1dd2fe844de7db7c47910d8ef98e196511d6",
 			"pins": {
-				"r-engine": "55135806c55a1a93235f69e5197dc7f8fd1df497"
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
@@ -25,9 +25,9 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "a01ae8fc9dec4e4748c9a44f2e1d707f2f3ecad9",
+			"commit": "568a1dd2fe844de7db7c47910d8ef98e196511d6",
 			"pins": {
-				"r-engine": "55135806c55a1a93235f69e5197dc7f8fd1df497"
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
@@ -134,9 +134,9 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "a01ae8fc9dec4e4748c9a44f2e1d707f2f3ecad9",
+			"commit": "568a1dd2fe844de7db7c47910d8ef98e196511d6",
 			"pins": {
-				"r-engine": "55135806c55a1a93235f69e5197dc7f8fd1df497"
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-18",
