@@ -508,3 +508,45 @@ Case("DevComputerMovementMode.Scriptable", "Disables all default controls and al
 		Is((Scene.Root.Position - From).Magnitude > 8, "a script's own Move walks the player")
 	end)
 end)
+
+-- ButtonR3 sent through UserInputService:CreateVirtualInput():SendKey with Roblox's player scripts running, as in a play test: what an
+-- unmodified Studio 0.751.630.7511057 play test printed for it on a PC with no gamepad connected (recording
+-- parity/virtual_input_keys/2026-12-17-170653-5f63cd, two identical repeats; Input.Position left out, as it follows the mouse)
+Case("KeyCode.ButtonR3", "Gamepad `R3` button.", function()
+	Play({}, function()
+		Frames(30)
+		local Log = {}
+		local function Show(Name)
+			return UIS[Name]:Connect(function(Input, Processed)
+				table.insert(Log, `{string.gsub(Name, "^Input", "")} {Input.UserInputType.Name} {Input.KeyCode.Name} {Input.UserInputState.Name} delta={Input.Delta} processed={Processed}`)
+			end)
+		end
+		local Connections = { Show("InputBegan"), Show("InputChanged"), Show("InputEnded") }
+		local CAS = game:GetService("ContextActionService")
+		CAS:BindAction("Probe", function(_, State, Input)
+			table.insert(Log, `Action {State.Name} {Input.KeyCode.Name}`)
+			return Enum.ContextActionResult.Pass
+		end, false, Enum.KeyCode.ButtonR3)
+		local Ok, Message = pcall(function()
+			local Virtual = UIS:CreateVirtualInput()
+			Virtual:SendKey(true, Enum.KeyCode.ButtonR3, false)
+			Frames(2)
+			local Held = {}
+			for _, Input in UIS:GetKeysPressed() do
+				table.insert(Held, Input.KeyCode.Name)
+			end
+			table.insert(Log, `IsKeyDown {UIS:IsKeyDown(Enum.KeyCode.ButtonR3)} pressed={table.concat(Held, ",")}`)
+			Virtual:SendKey(false, Enum.KeyCode.ButtonR3, false)
+			Frames(2)
+			Eq(table.concat(Log, "; "), "Action Begin ButtonR3; Began Keyboard ButtonR3 Begin delta=0, 0, 0 processed=true; Changed MouseMovement None Change delta=0, 0, 0 processed=false; IsKeyDown true pressed=ButtonR3; Action End ButtonR3; Ended Keyboard ButtonR3 End delta=0, 0, 0 processed=true", "what UserInputService and ContextActionService report")
+		end)
+		CAS:UnbindAction("Probe")
+		for _, Connection in Connections do
+			Connection:Disconnect()
+		end
+		if not Ok then
+			error(Message, 0)
+		end
+	end)
+end)
+
