@@ -758,7 +758,9 @@ end
         if !actions.is_empty() {
             list.extend(["--actions".to_string(), actions.to_string()]);
         }
-        crate::engine::cli::run_once(&crate::engine::cli::parse(&list).unwrap()).unwrap().scene
+        // (the tests' own fonts, so the texts measure the same on a machine with no Studio install, as public CI is)
+        let fonts = crate::engine::cli::own_fonts(&dir.join(name), &repo);
+        crate::engine::cli::run_once_with_fonts(&crate::engine::cli::parse(&list).unwrap(), &fonts).unwrap().scene
     }
 
     fn node<'a>(scene: &'a Json, path: &str) -> Option<&'a Json> {
