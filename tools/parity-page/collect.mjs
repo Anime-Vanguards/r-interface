@@ -352,11 +352,18 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		group.total++;
 		const where = { path: PROBES_FILE, line: p.line };
 		const key = `${p.group}/${p.name}`;
-		const truth = answers?.probes?.[key]?.line;
+		const entry = answers?.probes?.[key];
+		const truth = entry?.line;
 		if (truth === undefined) { group.failing.push({ name: p.name, note: PROBE_QUEUED, ...where }); continue; }
 		const run = ran[key];
 		if (!run) throw new Error(`collect: ${file} has no probe ${key}: run tools/play/run.mjs on every recorded probe`);
-		clients.add(STUDIO.exec(answers.studio ?? '')[1]);
+		// (a probe may name a source of its own, as one our own automation tool recorded does; else the file's)
+		const source = entry.source ?? answers.source;
+		if (!ALLOWED_SOURCE.test(source ?? '')) { group.failing.push({ name: p.name, note: NOT_MEASURED, ...where }); continue; }
+		if (automated(source)) automation++;
+		const build = STUDIO.exec(entry.studio ?? answers.studio ?? '')?.[1];
+		if (!build) throw new Error(`collect: ${PROBES_CAPTURE}'s ${key} names no Roblox Studio build`);
+		clients.add(build);
 		if (run.note) { group.failing.push({ name: p.name, note: run.note, ...where }); continue; }
 		const ours = run.line ?? `error ${run.error}`;
 		const same = sameLine(truth, ours, cases[key]?.tol);
@@ -366,7 +373,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 	}
 	const roblox = clients.size ? `Roblox ${[...clients].sort().join(' and ')} client` : 'Roblox client';
 	return {
-		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, ...(automation ? { how: [automationNote(automation, 'measured scenarios')] } : {}), groups: groups.filter((g) => g.total > 0 || g.unscored) },
+		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, ...(automation ? { how: [automationNote(automation, 'measured cases')] } : {}), groups: groups.filter((g) => g.total > 0 || g.unscored) },
 		results,
 	};
 }

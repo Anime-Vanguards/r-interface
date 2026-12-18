@@ -1,8 +1,17 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-automation automation/client/play_roblox_s_player_scripts_animations/20261218T111642Z",
+	"studio": "Roblox 0.751.0.7511587 client",
+	"captured": "2026-12-18",
+	"how": "a client our own automation tool ran against Roblox Studio's engine (script identity 2, Roblox's core scripts loaded as a play test loads them), no input, a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"automation/client/play_roblox_s_player_scripts_animations/20261218T111642Z",
+		"automation/client/play_roblox_s_player_scripts_animations/20261218T143213Z"
+	],
 	"lines": [
 		"walking plays the walk animation: mood, run",
 		"standing plays the idle one: idle, mood"

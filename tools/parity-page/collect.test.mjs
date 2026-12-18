@@ -400,22 +400,22 @@ test('Play: each queued Studio probe is a case of its group, not measured', () =
 
 test('Play: a probe Studio answered is compared as a step is, within its tolerance', () => {
 	const key = 'Boot/loads';
-	const boot = (line, { tol = 0.3, ran = { [key]: { line } }, source = 'studio-public-api x' } = {}) => {
+	const boot = (line, { tol = 0.3, ran = { [key]: { line } }, source = 'studio-public-api x', own = {} } = {}) => {
 		const k = kit({ played: { 'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] }, 'Boot/walks': { lines: [] }, 'Input/studio': { note: 'x' } } });
 		try {
 			writeFileSync(join(k.root, PROBES_FILE), 'Probe("Boot", "loads", "https://x", "none", function()\n');
 			writeFileSync(join(k.root, 'tools/play/probe-cases.json'), JSON.stringify({ [key]: { tol } }));
-			writeFileSync(join(k.root, 'data/studio/play/probes.json'), JSON.stringify({ source, studio: 'Roblox Studio 0.751.630.1', probes: { [key]: { line: 'rose 7.20' } } }));
+			writeFileSync(join(k.root, 'data/studio/play/probes.json'), JSON.stringify({ source, studio: 'Roblox Studio 0.751.630.1', probes: { [key]: { line: 'rose 7.20', ...own } } }));
 			const record = JSON.parse(readFileSync(join(k.records, 'play.json'), 'utf8'));
 			writeFileSync(join(k.records, 'play.json'), JSON.stringify({ ...record, probes: ran }));
 			const { category, results } = playCategory(k.records, sites(), { ...k, causes: {} });
 			const group = category.groups.find((g) => g.name === 'Boot');
-			return { passes: group.passing.some((c) => c.name === 'loads'), failing: group.failing.find((c) => c.name === 'loads'), result: results.Boot.loads };
+			return { passes: group.passing.some((c) => c.name === 'loads'), failing: group.failing.find((c) => c.name === 'loads'), result: results.Boot?.loads, how: category.how ?? [], roblox: category.roblox };
 		} finally {
 			rmSync(k.root, { recursive: true, force: true });
 		}
 	};
-	assert.deepEqual(boot('rose 7.31'), { passes: true, failing: undefined, result: { lines: ['rose 7.20'], differ: [] } });
+	assert.deepEqual((({ passes, failing, result }) => ({ passes, failing, result }))(boot('rose 7.31')), { passes: true, failing: undefined, result: { lines: ['rose 7.20'], differ: [] } });
 	assert.deepEqual(boot('rose 7.80').result, { lines: ['rose 7.20'], differ: [[0, 'rose 7.80']] });
 	assert.equal(boot('rose 7.21', { tol: 0 }).passes, false);
 	assert.equal(boot('fell 7.20').passes, false);
@@ -423,6 +423,14 @@ test('Play: a probe Studio answered is compared as a step is, within its toleran
 	assert.equal(boot('', { ran: { [key]: { note: 'needs Studio' } } }).failing.note, 'needs Studio');
 	assert.throws(() => boot('', { ran: {} }), /has no probe Boot\/loads/);
 	assert.throws(() => boot('rose 7.20', { source: 'a simulator' }), /names no allowed source/);
+	// (a probe our own automation tool recorded names its own source and build, is scored, and the category says how many were)
+	const automated = boot('rose 7.31', { own: { source: 'studio-automation automation/client/play_probe_001/20261218T112356Z', studio: 'Roblox Studio 0.751.0.7511587' } });
+	assert.equal(automated.passes, true);
+	assert.match(automated.how.join(' '), /^1 of the measured cases here was recorded by maintainers with /);
+	assert.match(automated.roblox, /0\.751/);
+	// (a probe's own source that is no allowed one is not measured, whatever the file names)
+	assert.equal(boot('rose 7.31', { own: { source: 'a simulator' } }).failing.note, NOT_MEASURED);
+	assert.throws(() => boot('rose 7.31', { own: { studio: 'somewhere' } }), /names no Roblox Studio build/);
 });
 
 test('the queued Studio probes name Play groups, each name once, each with a docs source', () => {

@@ -2,6 +2,24 @@
 	"source": "studio-public-api each probe's recordings",
 	"studio": "Roblox Studio 0.751.0.7511587 and Roblox Studio 0.751.630.7511057",
 	"probes": {
+		"Camera/CameraType Fixed while the character walks": {
+			"line": "moved 0.00 0.00 0.00, turned 1.000",
+			"source": "studio-automation automation/client/play_probe_001/20261218T112356Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_001/20261218T112356Z",
+				"automation/client/play_probe_001/20261218T143814Z"
+			]
+		},
+		"Camera/CameraType Scriptable while the character walks": {
+			"line": "moved 0.00 0.00 0.00, turned 1.000",
+			"source": "studio-automation automation/client/play_probe_007/20261218T113325Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_007/20261218T113325Z",
+				"automation/client/play_probe_007/20261218T144059Z"
+			]
+		},
 		"Camera/the camera starts as Custom following the Humanoid": {
 			"line": "Custom, subject Humanoid",
 			"studio": "Roblox Studio 0.751.630.7511057",
@@ -10,12 +28,39 @@
 				"parity/play_probe_008/2026-12-17-174559-ffce30"
 			]
 		},
+		"Camera/Focus follows the CameraSubject, and not under Scriptable": {
+			"line": "custom 1.52 from the root, scriptable focus moved 0.00",
+			"source": "studio-automation automation/client/play_probe_009/20261218T113559Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_009/20261218T113559Z",
+				"automation/client/play_probe_009/20261218T144231Z"
+			]
+		},
+		"Camera/Humanoid.CameraOffset moves the default camera": {
+			"line": "moved 0.00 3.00 -0.00",
+			"source": "studio-automation automation/client/play_probe_010/20261218T112735Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_010/20261218T112735Z",
+				"automation/client/play_probe_010/20261218T143625Z"
+			]
+		},
 		"Camera/the wheel zooms between CameraMinZoomDistance and CameraMaxZoomDistance": {
 			"line": "min 0.50 max 400.00, at 400.00 after 40 notches back, at 0.50 after 40 forward",
 			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
 				"parity/play_probe_011/2026-12-18-084938-2d8cad",
 				"parity/play_probe_011/2026-12-18-091044-e5f640"
+			]
+		},
+		"Camera/CameraMode LockFirstPerson puts the camera in the head and locks the mouse": {
+			"line": "0.50 from the subject, mouse LockCenter",
+			"source": "studio-automation automation/client/play_probe_012/20261218T114219Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_012/20261218T114219Z",
+				"automation/client/play_probe_012/20261218T152204Z"
 			]
 		},
 		"Camera/DevComputerCameraMode Follow turns the camera with the character": {
@@ -40,6 +85,15 @@
 			"recordings": [
 				"parity/play_probe_017/2026-12-17-173531-f8f614",
 				"parity/play_probe_017/2026-12-17-174606-e5fc6f"
+			]
+		},
+		"Character/Humanoid:Move walks relative to the camera when asked": {
+			"line": "moved 0.00 0.00 0.00",
+			"source": "studio-automation automation/client/play_probe_018/20261218T114550Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_018/20261218T114550Z",
+				"automation/client/play_probe_018/20261218T143757Z"
 			]
 		},
 		"Character/Humanoid:MoveTo reaches its point and fires MoveToFinished": {
@@ -138,6 +192,15 @@
 				"parity/play_probe_030/2026-12-18-082121-a48fc2"
 			]
 		},
+		"Roblox's player scripts/PlayerScripts:RegisterComputerMovementMode adds a choice for the player": {
+			"line": "PlayerModule true",
+			"source": "studio-automation automation/client/play_probe_031/20261218T120823Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_031/20261218T120823Z",
+				"automation/client/play_probe_031/20261218T144129Z"
+			]
+		},
 		"Input/a desktop client's devices": {
 			"line": "keyboard true mouse true touch false gamepad false, preferred KeyboardAndMouse",
 			"studio": "Roblox Studio 0.751.630.7511057",
@@ -176,6 +239,15 @@
 			"recordings": [
 				"parity/play_probe_040/2026-12-17-224026-03c068",
 				"parity/play_probe_040/2026-12-18-060955-f22718"
+			]
+		},
+		"GUI/PlayerGui.ScreenOrientation and CurrentScreenOrientation on a desktop client at join": {
+			"line": "ScreenOrientation LandscapeSensor, CurrentScreenOrientation LandscapeLeft, StarterGui LandscapeSensor",
+			"source": "studio-automation automation/client/play_probe_041/20261218T120717Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_041/20261218T120717Z",
+				"automation/client/play_probe_041/20261218T153702Z"
 			]
 		},
 		"Input/Mouse.UnitRay, Mouse.Origin and ViewportPointToRay start at the camera's position, or on its near plane": {
@@ -282,12 +354,93 @@
 				"parity/play_probe_055/2026-12-18-061105-991013"
 			]
 		},
+		"GUI/PlayerGui.ScreenOrientation and CurrentScreenOrientation on a desktop client": {
+			"line": "LandscapeSensor, current LandscapeLeft",
+			"source": "studio-automation automation/client/play_probe_056/20261218T122931Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_056/20261218T122931Z",
+				"automation/client/play_probe_056/20261218T152340Z"
+			]
+		},
 		"Boot/ReplicatedFirst:RemoveDefaultLoadingScreen and game.Loaded": {
 			"line": "IsLoaded true",
 			"studio": "Roblox Studio 0.751.630.7511057",
 			"recordings": [
 				"parity/play_probe_057/2026-12-17-231015-068899",
 				"parity/play_probe_057/2026-12-18-060522-5f9fde"
+			]
+		},
+		"Boot/StarterPlayerScripts and StarterCharacterScripts are copied": {
+			"line": "player scripts all there, character scripts all there",
+			"source": "studio-automation automation/client/play_probe_058/20261218T123123Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_058/20261218T123123Z",
+				"automation/client/play_probe_058/20261218T152433Z"
+			]
+		},
+		"Boot/StarterPlayer's character settings are the Humanoid's": {
+			"line": "walk 16.00 jump 50.00 height 7.20 slope 89.00",
+			"source": "studio-automation automation/client/play_probe_060/20261218T123228Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_060/20261218T123228Z",
+				"automation/client/play_probe_060/20261218T154204Z"
+			]
+		},
+		"Sound/a playing Sound's TimePosition advances and Ended fires": {
+			"line": "ended true, length 0.72",
+			"source": "studio-automation automation/client/play_probe_061/20261218T123647Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_061/20261218T123647Z",
+				"automation/client/play_probe_061/20261218T152456Z"
+			]
+		},
+		"Sound/Looped repeats and DidLoop fires": {
+			"line": "loops rbxasset://sounds/electronicpingshort.wav",
+			"source": "studio-automation automation/client/play_probe_062/20261218T124205Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_062/20261218T124205Z",
+				"automation/client/play_probe_062/20261218T154237Z"
+			]
+		},
+		"Sound/Pause keeps TimePosition and Resume continues": {
+			"line": "paused moved 0.000, paused past the start true, resumed playing true, moved on true",
+			"source": "studio-automation automation/client/play_probe_064/20261218T131000Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_064/20261218T131000Z",
+				"automation/client/play_probe_064/20261218T154318Z"
+			]
+		},
+		"Teleport/TeleportService:GetLocalPlayerTeleportData is nil for a plain join": {
+			"line": "data nil",
+			"source": "studio-automation automation/client/play_probe_066/20261218T125000Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_066/20261218T125000Z",
+				"automation/client/play_probe_066/20261218T153547Z"
+			]
+		},
+		"Teleport/TeleportService:SetTeleportGui and GetTeleportGui keep the GUI": {
+			"line": "error GetTeleportGui is not a valid member of TeleportService \"Teleport Service\"",
+			"source": "studio-automation automation/client/play_probe_068/20261218T131749Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_068/20261218T131749Z",
+				"automation/client/play_probe_068/20261218T160726Z"
+			]
+		},
+		"World input/a new DragDetector's Orientation and Axis, and its Axis after Orientation 0 0 90": {
+			"line": "orientation -0.00 180.00 90.00, axis 0.00 1.00 0.00; after 0 0 90 axis 0.00 1.00 0.00",
+			"source": "studio-automation automation/client/play_probe_072/20261218T125645Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_072/20261218T125645Z",
+				"automation/client/play_probe_072/20261218T153629Z"
 			]
 		},
 		"World input/an equipped Tool's Handle sits by its Grip in the character's hand": {
@@ -306,12 +459,39 @@
 				"parity/play_probe_074/2026-12-18-081758-50f203"
 			]
 		},
+		"Character/the spawned Humanoid's AutoJumpEnabled is the player's and StarterPlayer's": {
+			"line": "humanoid true, player true, starter true",
+			"source": "studio-automation automation/client/play_probe_075/20261218T132501Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_075/20261218T132501Z",
+				"automation/client/play_probe_075/20261218T160930Z"
+			]
+		},
 		"Character/Humanoid.Climbing reports the climbing speed on a truss": {
 			"line": "top Climbing speed 11.20, WalkSpeed 16.00",
 			"studio": "Roblox Studio 0.751.630.7511057 and Roblox Studio 0.751.0.7511587",
 			"recordings": [
 				"parity/play_probe_077/2026-12-18-060633-185d2f",
 				"parity/play_probe_077/2026-12-18-081814-30b5be"
+			]
+		},
+		"Character/a standing character's root is HipHeight plus half its height above the floor": {
+			"line": "R15: HipHeight 2.000, root height 2.000, above the floor 3.000",
+			"source": "studio-automation automation/client/play_probe_078/20261218T132625Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_078/20261218T132625Z",
+				"automation/client/play_probe_078/20261218T160955Z"
+			]
+		},
+		"Character/ChangeState(StrafingNoPhysics) and the state a few frames later": {
+			"line": "right after Running, 0.2 s later Running",
+			"source": "studio-automation automation/client/play_probe_079/20261218T132145Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_079/20261218T132145Z",
+				"automation/client/play_probe_079/20261218T153824Z"
 			]
 		},
 		"Character/Humanoid.Touched fires walking into a part, and never for the character's own parts": {
@@ -322,12 +502,129 @@
 				"parity/play_probe_080/2026-12-18-102215-25c978"
 			]
 		},
+		"Character/Player:Move walks the character": {
+			"line": "moved 0.00 0.00 0.00, MoveDirection 0.00 0.00 0.00",
+			"source": "studio-automation automation/client/play_probe_081/20261218T140541Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_081/20261218T140541Z",
+				"automation/client/play_probe_081/20261218T162234Z"
+			]
+		},
 		"Character/a respawn's CharacterRemoving, CharacterAdded and Character order": {
 			"line": "removing true, Character is old false; added, Character is new true",
 			"studio": "Roblox Studio 0.751.630.7511057 and Roblox Studio 0.751.0.7511587",
 			"recordings": [
 				"parity/play_probe_082/2026-12-18-074933-a9cd08",
 				"parity/play_probe_082/2026-12-18-085945-10109e"
+			]
+		},
+		"Boot/Player:GetCameraState on a client": {
+			"line": "GetCameraState errors",
+			"source": "studio-automation automation/client/play_probe_084/20261218T140605Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_084/20261218T140605Z",
+				"automation/client/play_probe_084/20261218T163233Z"
+			]
+		},
+		"Sound/a new Sound's playback and roll-off defaults": {
+			"line": "Volume 0.500, PlaybackSpeed 1.000, Looped false, RollOffMinDistance 10.00, RollOffMaxDistance 10000.00, RollOffMode Inverse",
+			"source": "studio-automation automation/client/play_probe_085/20261218T133346Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_085/20261218T133346Z",
+				"automation/client/play_probe_085/20261218T154303Z"
+			]
+		},
+		"Sound/SoundService's defaults": {
+			"line": "AmbientReverb NoReverb, RolloffScale 1, DistanceFactor 3.3299999237060547, DopplerScale 1, DefaultListenerLocation errors, AcousticSimulationEnabled false, CharacterSoundsUseNewApi Default",
+			"source": "studio-automation automation/client/play_probe_086/20261218T140830Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_086/20261218T140830Z",
+				"automation/client/play_probe_086/20261218T163859Z"
+			]
+		},
+		"Sound/PlayOnRemove plays a Sound when it is destroyed": {
+			"line": "Played fired false",
+			"source": "studio-automation automation/client/play_probe_087/20261218T133547Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_087/20261218T133547Z",
+				"automation/client/play_probe_087/20261218T154325Z"
+			]
+		},
+		"Sound/ListenerType after SetListener": {
+			"line": "after CFrame Camera, after ObjectPosition Camera",
+			"source": "studio-automation automation/client/play_probe_089/20261218T140031Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_089/20261218T140031Z",
+				"automation/client/play_probe_089/20261218T165053Z"
+			]
+		},
+		"Sound/a new AudioPlayer's defaults": {
+			"line": "AutoLoad true, Looping false, Volume 1, PlaybackSpeed 1, TimeLength 0, TimePosition 0, PlaybackRegion 0 60000 , LoopRegion 0 60000 ",
+			"source": "studio-automation automation/client/play_probe_090/20261218T141743Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_090/20261218T141743Z",
+				"automation/client/play_probe_090/20261218T165102Z"
+			]
+		},
+		"Sound/AudioPlayer.IsPlaying while a Play is scheduled, and after Cancel": {
+			"line": "IsPlaying scheduled true, after Cancel true",
+			"source": "studio-automation automation/client/play_probe_091/20261218T140539Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_091/20261218T140539Z",
+				"automation/client/play_probe_091/20261218T165130Z"
+			]
+		},
+		"Sound/AudioEmitter and AudioListener AcousticSimulationEnabled defaults": {
+			"line": "emitter true, listener true",
+			"source": "studio-automation automation/client/play_probe_092/20261218T142045Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_092/20261218T142045Z",
+				"automation/client/play_probe_092/20261218T165518Z"
+			]
+		},
+		"Input/GuiService.ViewportDisplaySize for this window": {
+			"line": "Small at 1920, 1080",
+			"source": "studio-automation automation/client/play_probe_093/20261218T140759Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_093/20261218T140759Z",
+				"automation/client/play_probe_093/20261218T170502Z"
+			]
+		},
+		"Input/GuiService.SelectedObject clears when the selected button leaves the screen": {
+			"line": "selected true, still selected off screen false",
+			"source": "studio-automation automation/client/play_probe_094/20261218T142149Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_094/20261218T142149Z",
+				"automation/client/play_probe_094/20261218T171518Z"
+			]
+		},
+		"Input/device sensor getters on a desktop client": {
+			"line": "GetDeviceAcceleration Accelerometer 0.00 0.00 0.00; GetDeviceGravity Accelerometer 0.00 0.00 0.00; GetDeviceRotation Gyro 0.00 0.00 0.00",
+			"source": "studio-automation automation/client/play_probe_095/20261218T141219Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_095/20261218T141219Z",
+				"automation/client/play_probe_095/20261218T172549Z"
+			]
+		},
+		"GUI/GuiService.ReducedMotionEnabled and TopbarInset on a default client": {
+			"line": "reduced motion false, top bar inset 164 0 to 1920 58",
+			"source": "studio-automation automation/client/play_probe_097/20261218T141456Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_097/20261218T141456Z",
+				"automation/client/play_probe_097/20261218T174518Z"
 			]
 		},
 		"Input/GuiObject.InputChanged for the mouse wheel over a frame": {
