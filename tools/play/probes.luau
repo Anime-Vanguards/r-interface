@@ -230,6 +230,17 @@ function Probe.input()
 	)
 end
 
+-- The keys held and the last input, without the count of connected gamepads Probe.input gives: that count is the hardware of
+-- the PC that plays, a controller switched on or off, and nothing a scenario decides
+function Probe.keys()
+	local UserInputService = game:GetService("UserInputService")
+	local Keys = {}
+	for _, Key in UserInputService:GetKeysPressed() do
+		table.insert(Keys, Key.KeyCode.Name)
+	end
+	return string.format("last %s, keys %s, touch %s, keyboard %s", UserInputService:GetLastInputType().Name, Sorted(Keys), OnOff(UserInputService.TouchEnabled), OnOff(UserInputService.KeyboardEnabled))
+end
+
 function Probe.box()
 	local PlayerGui = Me:FindFirstChildOfClass("PlayerGui")
 	local Hud = PlayerGui and PlayerGui:FindFirstChild("PlayHud")

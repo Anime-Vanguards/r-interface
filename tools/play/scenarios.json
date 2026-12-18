@@ -17,13 +17,14 @@
 		},
 		{
 			"group": "Input", "name": "keyboard", "frames": 25,
+			"note": "Its first step read the number of connected gamepads until 2026-12-17: two Studio takes read 1 and 0 with the recording PC's own controller on and off, which is that PC's hardware and not Roblox's behaviour, so the step reads the keys without it (Probe.keys).",
 			"events": [
 				{ "f": 5, "key": "Q", "down": true }, { "f": 10, "key": "Q", "down": false },
 				{ "f": 15, "key": "LeftShift", "down": true }, { "f": 16, "key": "Q", "down": true },
 				{ "f": 17, "key": "Q", "down": false }, { "f": 18, "key": "LeftShift", "down": false }
 			],
 			"steps": [
-				{ "f": 6, "probe": "input", "label": "a held key is down" },
+				{ "f": 6, "probe": "keys", "label": "a held key is down" },
 				{ "f": 12, "probe": "log", "args": ["client", "UIS"], "label": "a key press reaches UserInputService" },
 				{ "f": 22, "probe": "log", "args": ["client", "UIS"], "label": "and one with Shift held" }
 			]

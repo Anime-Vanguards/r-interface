@@ -1,9 +1,18 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_sound_plays/2026-12-17-202155-3c429b",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-17",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_sound_plays/2026-12-17-202155-3c429b",
+		"parity/play_sound_plays/2026-12-18-061541-21abb2"
+	],
 	"lines": [
-		"a Sound plays through the speakers: playing at 0.1 s"
+		"a Sound plays through the speakers: playing at 0.2 s"
 	]
 }

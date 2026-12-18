@@ -1,11 +1,20 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_character_jump/2026-12-17-230540-fa21f6",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-17",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_character_jump/2026-12-17-230540-fa21f6",
+		"parity/play_character_jump/2026-12-18-060305-73ccb6"
+	],
 	"lines": [
-		"Space jumps: Freefall, moving 0.00 0.00 0.00, on Air",
-		"it rises: root at 0.00 10.18 0.00",
+		"it jumps: Freefall, moving 0.00 0.00 0.00, on Air",
+		"it rises: root at 0.00 10.42 0.00",
 		"it lands: Running, moving 0.00 0.00 0.00, on Plastic",
 		"through the jump's states: HUM Running -> Jumping; HUM Jumping -> Freefall; HUM Freefall -> Landed; HUM Landed -> Running"
 	]

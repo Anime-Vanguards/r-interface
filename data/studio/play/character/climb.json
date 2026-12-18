@@ -1,12 +1,21 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_character_climb/2026-12-17-223944-aed5e5",
+	"studio": "Roblox 0.751.630.7511057 client",
+	"captured": "2026-12-17",
+	"how": "a play test in an unmodified Roblox Studio, the scenario as a LocalScript, input through UserInputService:CreateVirtualInput(), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_character_climb/2026-12-17-223944-aed5e5",
+		"parity/play_character_climb/2026-12-18-060914-330c8a"
+	],
 	"lines": [
 		"it stands before the ladder: root at 30.00 3.00 -6.00",
-		"W climbs the ladder: Climbing, moving 0.00 0.00 -1.00, on Air",
-		"it is higher: root at 30.00 15.11 -7.36",
+		"walking into the ladder climbs it: Climbing, moving 0.00 0.00 -1.00, on Air",
+		"it is higher: root at 30.00 15.13 -7.36",
 		"through the climb's states: HUM Running -> Climbing"
 	]
 }

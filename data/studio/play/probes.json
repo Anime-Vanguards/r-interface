@@ -57,6 +57,132 @@
 				"parity/play_probe_024/2026-12-17-173537-1c71b2",
 				"parity/play_probe_024/2026-12-17-174609-3ad1b6"
 			]
+		},
+		"Character/Humanoid:ChangeState(Jumping) jumps": {
+			"line": "Freefall, rose 7.17",
+			"recordings": [
+				"parity/play_probe_025/2026-12-17-173539-d4cea7",
+				"parity/play_probe_025/2026-12-18-061553-580df3"
+			]
+		},
+		"Character/Sit and a Seat": {
+			"line": "Seated, Sit true",
+			"recordings": [
+				"parity/play_probe_026/2026-12-17-230628-5074cc",
+				"parity/play_probe_026/2026-12-18-060332-7fb3f3"
+			]
+		},
+		"Character/PlatformStand stops the Humanoid's controls": {
+			"line": "PlatformStanding, moved 2.00",
+			"recordings": [
+				"parity/play_probe_027/2026-12-17-223959-76093f",
+				"parity/play_probe_027/2026-12-18-060929-706559"
+			]
+		},
+		"Input/a desktop client's devices": {
+			"line": "keyboard true mouse true touch false gamepad false, preferred KeyboardAndMouse",
+			"recordings": [
+				"parity/play_probe_036/2026-12-17-230654-7d56f0",
+				"parity/play_probe_036/2026-12-18-060345-11bb2d"
+			]
+		},
+		"Input/GetLastInputType after a key and a mouse move": {
+			"line": "last Keyboard after the key, MouseMovement after the move",
+			"recordings": [
+				"parity/play_probe_037/2026-12-17-224015-1861cf",
+				"parity/play_probe_037/2026-12-18-060942-64adb4"
+			]
+		},
+		"Input/GetMouseLocation counts from the window's top-left, the top bar included": {
+			"line": "at 400, 300, Mouse.X and Y 400 242",
+			"recordings": [
+				"parity/play_probe_039/2026-12-17-230722-aea3bf",
+				"parity/play_probe_039/2026-12-18-060359-bef365"
+			]
+		},
+		"Input/MouseIconEnabled false hides the cursor": {
+			"line": "MouseIconEnabled false",
+			"recordings": [
+				"parity/play_probe_040/2026-12-17-224026-03c068",
+				"parity/play_probe_040/2026-12-18-060955-f22718"
+			]
+		},
+		"Input/Mouse.UnitRay, Mouse.Origin and ViewportPointToRay start at the camera's position, or on its near plane": {
+			"line": "from the camera: UnitRay 0.138, Origin 0.138, ViewportPointToRay at depth 5 5.100; NearPlaneZ -0.100",
+			"recordings": [
+				"parity/play_probe_042/2026-12-17-230746-f78525",
+				"parity/play_probe_042/2026-12-18-060412-00cafd"
+			]
+		},
+		"Input/ContextActionService: Sink stops lower actions and UserInputService still hears the key": {
+			"line": "Upper, InputBegan J processed true, Lower",
+			"recordings": [
+				"parity/play_probe_045/2026-12-17-230813-c01101",
+				"parity/play_probe_045/2026-12-18-060428-0ffeee"
+			]
+		},
+		"Input/a held key repeats no InputBegan": {
+			"line": "held 1 s: 1 InputBegan, 1 InputEnded",
+			"recordings": [
+				"parity/play_probe_046/2026-12-17-224101-d82529",
+				"parity/play_probe_046/2026-12-18-061022-f522b8"
+			]
+		},
+		"Input/Mouse.Icon replaces the cursor image": {
+			"line": "icon rbxasset://textures/ArrowCursor.png",
+			"recordings": [
+				"parity/play_probe_048/2026-12-17-230852-437820",
+				"parity/play_probe_048/2026-12-18-060441-9c1a61"
+			]
+		},
+		"World input/ClickDetector.MaxActivationDistance (32 by default) stops clicks from further away": {
+			"line": "default 32; 0 clicks from 5 studs too far, 1 from 5 studs inside",
+			"recordings": [
+				"parity/play_probe_049/2026-12-17-224119-508491",
+				"parity/play_probe_049/2026-12-18-061039-06fccb"
+			]
+		},
+		"World input/ProximityPrompt hides beyond MaxActivationDistance": {
+			"line": "a stud too far, inside, too far again: hidden shown hidden",
+			"recordings": [
+				"parity/play_probe_051/2026-12-17-230922-1376f2",
+				"parity/play_probe_051/2026-12-18-060456-8da885"
+			]
+		},
+		"World input/Tool.RequiresHandle false equips a Tool without a Handle": {
+			"line": "RequiresHandle false: in the character true, Equipped 1; RequiresHandle true: in the character true, Equipped 0",
+			"recordings": [
+				"parity/play_probe_052/2026-12-17-224136-117cd5",
+				"parity/play_probe_052/2026-12-18-061052-540c56"
+			]
+		},
+		"GUI/StarterGui:SetCore('ResetButtonCallback', false) greys the reset button": {
+			"line": "set true",
+			"recordings": [
+				"parity/play_probe_054/2026-12-17-230942-62a702",
+				"parity/play_probe_054/2026-12-18-060509-c3b257"
+			]
+		},
+		"GUI/StarterGui:GetCoreGuiEnabled reflects SetCoreGuiEnabled for each CoreGuiType": {
+			"line": "PlayerList=true Health=true Backpack=true Chat=true All=true EmotesMenu=true SelfView=true Captures=true AvatarSwitcher=true ExperienceShop=true",
+			"recordings": [
+				"parity/play_probe_055/2026-12-17-224152-58412f",
+				"parity/play_probe_055/2026-12-18-061105-991013"
+			]
+		},
+		"Boot/ReplicatedFirst:RemoveDefaultLoadingScreen and game.Loaded": {
+			"line": "IsLoaded true",
+			"recordings": [
+				"parity/play_probe_057/2026-12-17-231015-068899",
+				"parity/play_probe_057/2026-12-18-060522-5f9fde"
+			]
+		},
+		"Boot/StarterPlayerScripts and StarterCharacterScripts are copied": {
+			"line": "player scripts 7 of 7, character scripts 1 of 1",
+			"recordings": [
+				"parity/play_probe_058/2026-12-17-224216-0e16de",
+				"parity/play_probe_058/2026-12-18-061117-767fbd"
+			]
 		}
 	}
 }
