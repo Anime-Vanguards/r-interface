@@ -107,6 +107,10 @@ export async function ensureEngine() {
 	const found = findEngine();
 	if (found) return found;
 	if (!building) {
+		// R_INTERFACE_NATIVE_BUILD=off: say so at once, before the minutes a build would take
+		const { nativeBuildRefusal } = await import("../tools/native-app/build.mjs");
+		const refused = nativeBuildRefusal("The native engine");
+		if (refused) throw refused;
 		building = (async () => {
 			// Say what is there and why it is not used (a binary built from other sources: both
 			// fingerprints and the changed files) before a build that can take minutes

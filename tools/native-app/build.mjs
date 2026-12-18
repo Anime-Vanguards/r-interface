@@ -13,6 +13,20 @@ import { isMain } from "../../cli/entry.mjs";
 // cargo then rewrites the lock's emulator entry to the path package
 const locked = () => (emulatorLink() ? [] : ["--locked"]);
 
+// R_INTERFACE_NATIVE_BUILD=off turns building off: a native app or web module that is missing or out of date is then an
+// error instead of a Rust build started on first use. For machines and pipelines where builds run elsewhere (a shared build
+// service, CI that ships the executable): name the executable in R_INTERFACE_BIN instead. R_INTERFACE_NATIVE_BUILD_HINT, when
+// set, is added to the message (say there where this machine's builds run). The error has code "R_INTERFACE_NATIVE_BUILD_OFF".
+export function nativeBuildRefusal(what = "The native app") {
+	if (String(process.env.R_INTERFACE_NATIVE_BUILD || "").toLowerCase() !== "off") return null;
+	const hint = process.env.R_INTERFACE_NATIVE_BUILD_HINT ? `\n${process.env.R_INTERFACE_NATIVE_BUILD_HINT}` : "";
+	const error = new Error(`${what} is not built for these sources, and R_INTERFACE_NATIVE_BUILD=off turns building off here. `
+		+ "Point R_INTERFACE_BIN at a built r-interface executable, or build it where building is allowed "
+		+ "(node tools/native-app/build.mjs) and run again." + hint);
+	error.code = "R_INTERFACE_NATIVE_BUILD_OFF";
+	return error;
+}
+
 // Another build holding the lock is waited for (up to R_INTERFACE_BUILD_WAIT seconds, default 20 minutes)
 // instead of failing: it is usually building these same sources, and its result is then reused.
 async function waitForBuildLock(filename, log) {
@@ -72,6 +86,8 @@ async function buildOnce({ profile, prepareOnly, verifyOnly, stdio, log }) {
 		await prepareNativeSource(SOURCE_DIRECTORY, { stdio });
 		if (appFingerprint(profile) !== fingerprint) throw new SourcesChanged("native sources changed during preparation");
 		if (prepareOnly) return null;
+		const refused = nativeBuildRefusal();
+		if (refused) throw refused;
 		const env = { ...withoutCookie(), CARGO_TARGET_DIR: TARGET_DIRECTORY, CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || String(os.availableParallelism()), R_INTERFACE_FREETYPE_SRC: freetypeSource() };
 		const profileArgs = profile === "debug" ? [] : ["--release"];
 		if (verifyOnly) {
@@ -176,6 +192,8 @@ function dropObjectsOfOtherFlags(env, log) {
 export async function buildWebModule({ stdio = "inherit" } = {}) {
 	const log = stdio === "inherit" ? console.log : console.error;
 	const emsdk = findEmsdk();
+	const refused = nativeBuildRefusal("The web module");
+	if (refused) throw refused;
 	if (!emsdk) throw new Error("The web build needs the Emscripten SDK: set EMSDK (https://emscripten.org/docs/getting_started/downloads.html)");
 	fs.mkdirSync(WEB_DIRECTORY, { recursive: true });
 	const releaseLock = await waitForBuildLock(path.join(APP_DIRECTORY, "build.lock"), log);

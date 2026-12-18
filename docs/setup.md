@@ -91,6 +91,8 @@ Requirements for developing `r-interface` or running the Node CLI:
 - **Roblox Studio installed** (or `R_INTERFACE_ROBLOX_CONTENT` pointing at a copied Studio `content` folder).
 - **Optional:** an Open Cloud API key for private `rbxassetid://` assets ([assets.md](assets.md)); `ffmpeg` (`R_INTERFACE_FFMPEG`) for `r-interface sequence` video output; Python 3 + Pillow for `tools/analysis/`; Lune 0.10.4 (`rokit` or `R_INTERFACE_LUNE`) for `tools/sweep/studio-assets.mjs`.
 
+Set `R_INTERFACE_NATIVE_BUILD=off` where that first-use build must not run (a machine or pipeline whose builds run elsewhere): a missing or out-of-date native app or web module is then an error naming `R_INTERFACE_BIN`, the variable that points r-interface at an executable built elsewhere. `R_INTERFACE_NATIVE_BUILD_HINT` adds a line of your own to that error.
+
 Run `node cli/r-interface.mjs doctor` to check all prerequisites (it warns when no Studio is found, or when `R_INTERFACE_ROBLOX_CONTENT` names a folder that doesn't exist or lacks `fonts/` or `textures/`), missing npm packages, native build status, render service health, Studio locks, and stale state files (`doctor --fix` cleans up stale artifacts).
 
 

@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const BUILD = pathToFileURL(path.join(HERE, "build.mjs")).href;
+const ENGINE = pathToFileURL(path.join(HERE, "..", "..", "cli", "engine.mjs")).href;
+
+// Runs `code` in a fresh Node with `env` (the state dir is read when the modules load) and returns its JSON line.
+function inChild(code, env) {
+	const state = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-build-off-"));
+	try {
+		const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+			encoding: "utf8",
+			env: { ...process.env, R_INTERFACE_BIN: "", R_INTERFACE_STATE_DIR: state, PATH: "", Path: "", ...env },
+			timeout: 60_000,
+		});
+		const line = result.stdout.trim().split(/\r?\n/).pop();
+		assert.ok(line, `no output: ${result.stderr}`);
+		return JSON.parse(line);
+	} finally {
+		fs.rmSync(state, { recursive: true, force: true });
+	}
+}
+
+const report = call => `
+	try { await (${call}); console.log(JSON.stringify({ ok: true })); }
+	catch (error) { console.log(JSON.stringify({ ok: false, code: error.code ?? null, message: String(error.message) })); }`;
+
+test("R_INTERFACE_NATIVE_BUILD=off refuses the native app's and the web module's builds before any cargo runs, naming R_INTERFACE_BIN and the hint", () => {
+	const env = { R_INTERFACE_NATIVE_BUILD: "off", R_INTERFACE_NATIVE_BUILD_HINT: "Builds on this machine run through the shared build service." };
+	// PATH is empty in the child: a cargo it tried to start would fail with another error than this one
+	const engine = inChild(`import { ensureEngine } from ${JSON.stringify(ENGINE)};${report("ensureEngine()")}`, env);
+	assert.equal(engine.ok, false);
+	assert.equal(engine.code, "R_INTERFACE_NATIVE_BUILD_OFF", engine.message);
+	assert.match(engine.message, /^The native engine is not built for these sources, and R_INTERFACE_NATIVE_BUILD=off turns building off here\. Point R_INTERFACE_BIN at a built r-interface executable/);
+	assert.match(engine.message, /\nBuilds on this machine run through the shared build service\.$/);
+	const app = inChild(`import { buildNativeApp } from ${JSON.stringify(BUILD)};${report("buildNativeApp({ stdio: 'ignore' })")}`, env);
+	assert.equal(app.code, "R_INTERFACE_NATIVE_BUILD_OFF", app.message);
+	const web = inChild(`import { buildWebModule } from ${JSON.stringify(BUILD)};${report("buildWebModule({ stdio: 'ignore' })")}`, { ...env, EMSDK: "" });
+	assert.equal(web.code, "R_INTERFACE_NATIVE_BUILD_OFF", web.message);
+	assert.match(web.message, /^The web module is not built/);
+});
+
+test("without R_INTERFACE_NATIVE_BUILD=off nothing is refused: any other value, or none, builds as before", async () => {
+	const { nativeBuildRefusal } = await import(BUILD);
+	const saved = process.env.R_INTERFACE_NATIVE_BUILD;
+	try {
+		for (const value of [undefined, "", "on", "0", "false"]) {
+			if (value === undefined) delete process.env.R_INTERFACE_NATIVE_BUILD;
+			else process.env.R_INTERFACE_NATIVE_BUILD = value;
+			assert.equal(nativeBuildRefusal(), null, String(value));
+		}
+		process.env.R_INTERFACE_NATIVE_BUILD = "OFF";
+		assert.equal(nativeBuildRefusal()?.code, "R_INTERFACE_NATIVE_BUILD_OFF", "the value is read case-insensitively");
+	} finally {
+		if (saved === undefined) delete process.env.R_INTERFACE_NATIVE_BUILD;
+		else process.env.R_INTERFACE_NATIVE_BUILD = saved;
+	}
+});
