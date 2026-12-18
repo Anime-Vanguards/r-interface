@@ -404,6 +404,40 @@ State("Physics", "The Humanoid doesn't apply any force on its own and will not a
 	Frames()
 	Is(Humanoid:GetState() ~= Enum.HumanoidStateType.Physics, "ChangeState takes it out again")
 end)
+-- (Flying, None and RunningNoPhysics: what a Roblox Studio 0.751 client our own automation tool ran did with the player's own
+-- character standing on a floor, two sessions alike, recording automation/client/humanoid_states/20261218T154603. It stepped about 60
+-- frames a second, as these cases do: ChangeState(Flying) entered Flying and left it again before 0.05 s, and the state read Running
+-- then and at 2 s; ChangeState(None) and ChangeState(RunningNoPhysics) changed nothing, no StateChanged, Running throughout)
+local function Changed(Humanoid, To)
+	local States = {}
+	local Connection = Humanoid.StateChanged:Connect(function(Old, New)
+		table.insert(States, `{Old.Name}>{New.Name}`)
+	end)
+	Eq(Humanoid:GetState(), Enum.HumanoidStateType.Running, "its state before ChangeState")
+	Humanoid:ChangeState(To)
+	Frames(3)
+	local Soon = Humanoid:GetState()
+	Frames(117)
+	Connection:Disconnect()
+	return table.concat(States, ", "), Soon, Humanoid:GetState()
+end
+State("Flying", "When set, the Humanoid won't be animated, as with the Humanoid.PlatformStand property. This state lasts as long as the player flies", function(Humanoid)
+	local States, Soon, Later = Changed(Humanoid, Enum.HumanoidStateType.Flying)
+	Eq(States, "Running>Flying, Flying>Running", "the states StateChanged reports over two seconds")
+	Eq(Soon, Enum.HumanoidStateType.Running, "its state 0.05 s after ChangeState")
+	Eq(Later, Enum.HumanoidStateType.Running, "its state two seconds after")
+end)
+for Item, Quote in {
+	None = "Unusable placeholder in case an unknown state gets triggered internally",
+	RunningNoPhysics = "(Deprecated) Currently running and not near other physical objects",
+} do
+	State(Item, Quote, function(Humanoid)
+		local States, Soon, Later = Changed(Humanoid, Enum.HumanoidStateType[Item])
+		Eq(States, "", "the states StateChanged reports over two seconds")
+		Eq(Soon, Enum.HumanoidStateType.Running, "its state 0.05 s after ChangeState")
+		Eq(Later, Enum.HumanoidStateType.Running, "its state two seconds after")
+	end)
+end
 State("Seated", "The Humanoid is currently sitting in a Seat or VehicleSeat. Check the Humanoid.Sit property", function(Humanoid)
 	local Got = Log(Humanoid.Seated, {})
 	Humanoid.Sit = true
