@@ -161,7 +161,9 @@ async function play(s, opts, probes) {
 		if (deltas) {
 			// (the frames the capture's play test stepped, each by its own delta: its frame number is the elapsed time in 1/60 s,
 			// rounded, a frame's events go in with the step after the frame before theirs, and each step is read once its frame is
-			// reached, as the capture's job did; past the recorded deltas, their mean)
+			// reached, as the capture's job did; past the recorded deltas, their mean. Each goes at the display's cadence, one
+			// Heartbeat and one render step of that length as in the play test: without `display` the session gathers the deltas
+			// into whole frames of 1/60 s)
 			const mean = deltas.reduce((a, b) => a + b, 0) / deltas.length;
 			let elapsed = 0, frame = 0, next = 0, k = 0;
 			const events = [...(s.events ?? [])].sort((a, b) => a.f - b.f);
@@ -170,7 +172,7 @@ async function play(s, opts, probes) {
 				while (next < events.length && events[next].f <= frame + 1) now.push(events[next++]);
 				for (const e of now.filter((e) => e.act)) await probe(`Probe.act(${JSON.stringify(e.act)})`);
 				const dt = k < deltas.length ? deltas[k++] : mean;
-				const reply = await game.send({ cmd: 'step', frames: 1, dt, events: now.map(rInterfaceEvent).filter(Boolean) });
+				const reply = await game.send({ cmd: 'step', frames: 1, dt, display: true, events: now.map(rInterfaceEvent).filter(Boolean) });
 				if (reply.type === 'error') throw new Error(reply.message);
 				elapsed += dt;
 				const reached = Math.min(s.frames, Math.floor(elapsed * 60 + 0.5));
@@ -237,12 +239,12 @@ async function playProbe(p, opts, probes) {
 		let result = await game.send({ cmd: 'eval', side: 'client', source: probeText(p, 'return __Run()') });
 		const waiting = result.id;
 		// (a probe whose answer names the frame deltas its play test stepped from the body's first line steps those, one a step, then
-		// their mean; else ten frames of 1/60 s a step)
+		// their mean, each at the display's cadence as a scenario's are; else ten frames of 1/60 s a step)
 		const deltas = recordedProbeDeltas(p);
 		const mean = deltas ? deltas.reduce((a, b) => a + b, 0) / deltas.length : 0;
 		for (let frames = 0, k = 0; result.status === 'yielded'; frames += deltas ? 1 : 10) {
 			if (frames >= (deltas ? PROBE_FRAMES * 4 : PROBE_FRAMES)) return { error: `no line after ${frames} frames` };
-			const reply = await game.send(deltas ? { cmd: 'step', frames: 1, dt: k < deltas.length ? deltas[k++] : mean } : { cmd: 'step', frames: 10 });
+			const reply = await game.send(deltas ? { cmd: 'step', frames: 1, dt: k < deltas.length ? deltas[k++] : mean, display: true } : { cmd: 'step', frames: 10 });
 			if (reply.type === 'error') return { error: short(reply.message) };
 			result = (reply.evals ?? []).find((e) => e.id === waiting) ?? result;
 		}
