@@ -8,7 +8,7 @@
 //! corner takes away from that: the rows it shortens are integrated over the corner, each row's share along x still
 //! closed (E. Wallace, "Fast Rounded Rectangle Shadows"). Past the cut a shadow is exactly 0, and a box larger than the
 //! filter on every side is exactly 1 in its middle.
-use super::edges::{edge_ramp, rounded_box_edge};
+use super::edges::{corner_edge, rounded_box_edge};
 
 /// How many standard deviations the Gaussian reaches before it is cut off: what lies past them on one side is 0.13 %
 /// of it, a third of a level of an 8-bit alpha
@@ -67,7 +67,8 @@ pub fn glow_share(distance: f64, blur: f64) -> f64 {
         return 0.0;
     }
     if blur.is_nan() || blur <= 0.0 {
-        return edge_ramp(distance);
+        // (as a straight side of a box: the same edge, its slope 1, so a glow is the shadow of a straight edge)
+        return corner_edge(distance, 1.0);
     }
     Filter::new(blur).inside(-distance)
 }

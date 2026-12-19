@@ -59,10 +59,6 @@ pub fn rounded_box_edge(p: [f64; 2], half: [f64; 2], radii: [f64; 4]) -> f64 {
     corner_edge(rounded_box_distance(p, half, radii), box_slope(p, half, radii, [1.0, 0.0], [0.0, 1.0], 1.0))
 }
 
-/// The plain ramp of a straight edge: a glyph's outline as its unblurred shadow takes it
-pub fn edge_ramp(distance: f64) -> f64 {
-    ramp(distance)
-}
 
 /// The outer edge of a border stroke. `radius`: the outer edge's own corner radius in the pixel's quadrant, in device
 /// pixels (0: square, mitred or bevelled); `width`: the stroke's width in device pixels; `pixel_scale`: device pixels

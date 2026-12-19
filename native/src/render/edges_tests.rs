@@ -325,16 +325,16 @@ fn moving_a_shape_by_whole_pixels_moves_its_edges() {
     }
 }
 
-/// How far a shape's total coverage may be from its area, in square pixels: 0.3 for each of its four corners.
+/// How far a shape's total coverage may be from its area, in square pixels: 0.33 for each of its four corners.
 ///
-/// The ramp along the distance is exact beside a straight side. At a corner it is off for two reasons. It counts too
-/// much: the outer half of the ramp lies on a longer arc than the inner half, worth pi/48 = 0.065 for a quarter circle of
-/// any radius above half a pixel, and 1/24 + pi/96 = 0.074 for a square corner between pixels (CORNER_BIAS; the next test
-/// holds the average to it). And it is added up at pixel centres only, so a corner's sum goes up and down with its
-/// place between pixels: a square one's is up to 0.25 off (its point on a pixel's centre: half of it by the ramp, a
-/// quarter by its area), and a round one's up to 0.29 at a 20 px radius, where a stretch of its arc runs at 45 degrees
-/// and the ramp is farthest from a pixel's true share (0.043 of it).
-const AREA_TOLERANCE: f64 = 4.0 * 0.3;
+/// The edge is exact on average beside a straight side. At a corner it is off for two reasons. It counts too much: the
+/// outer half of the edge lies on a longer arc than the inner half, pi/80 + 1/40 = 0.064 for a quarter circle of any radius
+/// above half a pixel, and 0.057 for a square corner between pixels (CORNER_BIAS; the next test holds the average to it).
+/// And it is added up at pixel centres only, so a corner's sum goes up and down with its place between pixels: a square
+/// one's is up to 0.25 off (its point on a pixel's centre), and a round one's up to 0.316 at a 32 px radius (a 64 x 64
+/// pill), where long stretches of its arc run near 45 degrees and the smoothstep over sqrt 2 px is farthest from a pixel's
+/// true share. (The plain ramp it replaced was up to 0.29 off at a 20 px radius.)
+const AREA_TOLERANCE: f64 = 4.0 * 0.33;
 
 /// What the edge counts too much on average: for a round corner, and for a square one. A round corner's is
 /// pi/80 + 1/40 (the smoothstep's first moment, 1/40 of the slope squared, over a quarter turn of a slope of
