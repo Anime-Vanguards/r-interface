@@ -97,7 +97,7 @@ test('the engine\'s page lists its categories as linked rows, under the tabs and
 	assert.match(html, /<nav class="tabs" aria-label="Engines"><a href=".\/" aria-current="page">r-engine<\/a><a href="..\/r-object\/">r-object<\/a><a href="..\/r-interface\/">r-interface<\/a><\/nav>/);
 	assert.match(html, /<h1 class="site">Parity with Roblox<\/h1>/);
 	assert.match(html, /<nav class="crumbs" aria-label="Breadcrumb"><ol><li aria-current="page">r-engine<\/li><\/ol><\/nav>/);
-	assert.match(html, /<a class="row" href="script-api\/"><span class="name">Script API &lt;b&gt;<\/span><span class="bar serious" aria-hidden="true"><span style="width:86\.67%"><\/span><\/span><span class="share">86\.6%<\/span><span class="count">13 \/ 15<\/span><\/a>/);
+	assert.match(html, /<a class="row" href="script-api\/"><span class="name">Script API &lt;b&gt;<\/span><span class="bar serious" aria-hidden="true"><span style="width:86\.67%"><\/span><\/span><span class="share">86\.6%<\/span><span class="count">13 match · 2 differ<\/span><\/a>/);
 	assert.doesNotMatch(html, /<b>Script/);
 	assert.match(html, /<link rel="stylesheet" href=".\/page.css">/);
 	assert.match(html, /<footer><a href="https:\/\/github.com\/owner\/r-engine">r-engine<\/a> v1\.2\.3 · <a href="[^"]+\/commit\/0123[^"]+">0123456<\/a> · 2026-12-03<\/footer>/);
@@ -109,10 +109,10 @@ test('the engine\'s page lists its categories as linked rows, under the tabs and
 test('a category\'s page: breadcrumb, its own row, its match rule and its groups', () => {
 	const html = pageAt(renderSite(sample()), 'script-api/');
 	assert.match(html, /<ol><li><a href="..\/">r-engine<\/a><\/li><li aria-current="page">Script API &lt;b&gt;<\/li><\/ol>/);
-	assert.match(html, /<div class="own" style="--count:7ch"><div class="row"><h1 class="name">Script API &lt;b&gt;<\/h1><span class="bar serious"/);
+	assert.match(html, /<div class="own" style="--count:19ch"><div class="row"><h1 class="name">Script API &lt;b&gt;<\/h1><span class="bar serious"/);
 	assert.match(html, /<p class="rule">Exact output\. Roblox Studio 0\.747\.<\/p>/);
 	// (a group that matches in full goes below the others, in green)
-	assert.match(html, /<ul class="rows" style="--count:7ch"><li><a class="row" href="tweens\/"><span class="name">Tweens<\/span><span class="bar serious".*?<\/li><li><a class="row" href="signals\/"><span class="name">Signals<\/span><span class="bar good"/);
+	assert.match(html, /<ul class="rows" style="--count:19ch"><li><a class="row" href="tweens\/"><span class="name">Tweens<\/span><span class="bar serious".*?<\/li><li><a class="row" href="signals\/"><span class="name">Signals<\/span><span class="bar good"/);
 	assert.match(html, /<link rel="stylesheet" href="..\/page.css">/);
 	assert.match(html, /<a href="..\/..\/r-interface\/">r-interface<\/a>/);
 });
@@ -160,7 +160,7 @@ test('a category with a coverage matrix links its page: groups, cells with their
 	const pages = renderSite(data);
 	// (its folder stays unique beside a group of the same name)
 	const cat = pageAt(pages, 'script-api/');
-	assert.match(cat, /<ul class="rows coverage" style="--count:7ch"><li><a class="row" href="coverage-2\/"><span class="name">Coverage<\/span><span class="bar critical"[^>]*><span style="width:33\.33%"><\/span><\/span><span class="share">33\.3%<\/span><span class="count">1 \/ 3<\/span>/);
+	assert.match(cat, /<ul class="rows coverage" style="--count:19ch"><li><a class="row" href="coverage-2\/"><span class="name">Coverage<\/span><span class="bar critical"[^>]*><span style="width:33\.33%"><\/span><\/span><span class="share">33\.3%<\/span><span class="count">1 \/ 3<\/span>/);
 	const html = pageAt(pages, 'script-api/coverage-2/');
 	assert.match(html, /<li><a href="..\/">Script API &lt;b&gt;<\/a><\/li><li aria-current="page">Coverage<\/li>/);
 	assert.match(html, /<p class="rule">Exact 1 · parked 1 \(Terrain\)<\/p>/);
@@ -197,7 +197,7 @@ test('a category without a coverage matrix renders the pinned pages', async () =
 	// (the pages this file's samples give without coverage, pinned since matching cases became green rows below the
 	// others: r-object and r-interface, which never set coverage, keep them)
 	const pages = [renderSite(sample()), renderSite(rich(), results())];
-	assert.equal(createHash('sha256').update(JSON.stringify(pages)).digest('hex'), 'fc14a14f338e1591b4f4d52897dc2313c75dd74e4d523712c56db4a00f75415d');
+	assert.equal(createHash('sha256').update(JSON.stringify(pages)).digest('hex'), '574346621ec1802ee2ac5ff634c376cf254a5013d72f36a2961002c0c887a5a9');
 });
 
 test('validate rejects a coverage matrix whose cells or summary do not add up', () => {
@@ -297,7 +297,7 @@ test('cases a group does not score are listed apart with their reasons and count
 	const pages = renderSite(data, results());
 	// (the bars count what is scored, 15 of 19 as without them; the lists' pages count the rest apart)
 	const home = pageAt(pages, '');
-	assert.match(home, /<span class="count">15 \/ 19<\/span>/);
+	assert.match(home, /<span class="count">15 match · 4 differ<\/span>/);
 	assert.match(home, /<\/ul><p class="more">Script API &lt;b&gt;: 3 more not scored<\/p>/);
 	const cat = pageAt(pages, 'script-api/');
 	assert.match(cat, /<p class="more">3 more not scored<\/p>/);
@@ -308,11 +308,55 @@ test('cases a group does not score are listed apart with their reasons and count
 	assert.match(html, /<p class="more">2 not scored<\/p><ul class="cases unscored"><li id="moving-x"><div class="row"><span class="name">moving &lt;x&gt;<\/span><span class="note">the client was still changing<\/span><\/div><\/li><li id="late">/);
 	assert.ok(html.indexOf('class="cases matching"') < html.indexOf('class="cases unscored"'));
 	assert.doesNotMatch(pageAt(renderSite(rich(), results()), ''), /not scored/);
-	for (const [bad, problem] of [['x', /unscored is not a list of cases/], [[], /unscored is not a list of cases/], [[{ reason: 'r' }], /a case not scored has no name/], [[{ name: 'x' }], /case x is not scored and gives no reason/], [[{ name: 'x', reason: 'r', path: 3 }], /case x has a bad path/]]) {
+	for (const [bad, problem] of [['x', /unscored is not a list of cases/], [[], /unscored is not a list of cases/], [[{ reason: 'r' }], /a case that is not scored has no name/], [[{ name: 'x' }], /case x is not scored and gives no reason/], [[{ name: 'x', reason: 'r', path: 3 }], /case x has a bad path/]]) {
 		const broken = sample();
 		broken.categories[0].groups[1].unscored = bad;
 		assert.match(validate(broken).join('\n'), problem);
 	}
+});
+
+test('cases not run here are neither matches nor misses: each row counts them on a line of their own, with their reasons', () => {
+	const data = rich();
+	data.categories[0].groups[2].notRun = [{ name: 'capture <x>', reason: "Studio's capture is kept out of this copy" }, { name: 'font', reason: 'this machine has no BuilderSans font' }];
+	data.categories[0].groups.push({ name: 'Only away', total: 0, match: 0, failing: [], notRun: [{ name: 'a', reason: "Studio's capture is kept out of this copy" }] });
+	assert.deepEqual(validate(data), []);
+	const pages = renderSite(data, results());
+	// (the bars count what was checked, 15 of 19 as without them; the three counts stand apart)
+	const home = pageAt(pages, '');
+	assert.match(home, /<span class="share">78\.9%<\/span><span class="count">15 match · 4 differ<span class="away">3 not run here<\/span><\/span>/);
+	const cat = pageAt(pages, 'script-api/');
+	assert.match(cat, /<p class="more">3 not run here: Studio&#39;s capture is kept out of this copy \(2\); this machine has no BuilderSans font \(1\)<\/p>/);
+	// (the counts column fits the longest line of counts)
+	assert.match(cat, /<ul class="rows" style="--count:19ch">/);
+	assert.match(cat, /<a class="row" href="client-and-server\/"><span class="name">Client and server<\/span><span class="bar serious"[^>]*><span style="width:50\.00%"><\/span><\/span><span class="share">50\.0%<\/span><span class="count">2 match · 2 differ<span class="away">2 not run here<\/span><\/span><\/a>/);
+	// (a group that checked nothing says so in place of a bar)
+	assert.match(cat, /<a class="row" href="only-away\/"><span class="name">Only away<\/span><span class="note">1 not run here<\/span><\/a>/);
+	// (a group's page lists them below the matching cases, each with its reason, in a note's muted ink)
+	const html = pageAt(pages, 'script-api/client-and-server/');
+	assert.match(html, /<p class="more">2 not run here<\/p><ul class="cases unscored away"><li id="capture-x"><div class="row"><span class="name">capture &lt;x&gt;<\/span><span class="note away">Studio&#39;s capture is kept out of this copy<\/span><\/div><\/li><li id="font">/);
+	assert.ok(html.indexOf('class="cases matching"') < html.indexOf('class="cases unscored away"'));
+	assert.doesNotMatch(pageAt(renderSite(rich(), results()), ''), /not run here/);
+	for (const [bad, problem] of [['x', /notRun is not a list of cases/], [[{ reason: 'r' }], /a case that is not run here has no name/], [[{ name: 'x' }], /case x is not run here and gives no reason/]]) {
+		const broken = sample();
+		broken.categories[0].groups[1].notRun = bad;
+		assert.match(validate(broken).join('\n'), problem);
+	}
+});
+
+test('a case scored in the maintainers\' run is marked, matching or not, and the run is named by its commit and date', () => {
+	const data = rich();
+	const run = { studio: '0.751.0.1', date: '2026-12-19', commit: 'fedcba9876543210fedcba9876543210fedcba98' };
+	data.categories[0].groups[2].passing[1].installed = run;
+	data.categories[0].groups[2].failing[1].installed = run;
+	assert.deepEqual(validate(data), []);
+	const pages = renderSite(data, results());
+	const html = pageAt(pages, 'script-api/client-and-server/');
+	assert.match(html, /<span class="name">zz <span class="installed">maintainers' run<\/span><\/span>/);
+	assert.match(html, /<span class="name">broken <span class="installed">maintainers' run<\/span><\/span>/);
+	assert.match(html, /<p class="more">2 checked in the maintainers' run \(fedcba9, 2026-12-19\)<\/p>/);
+	assert.match(pageAt(pages, ''), /<p class="more">Script API &lt;b&gt;: 2 checked in the maintainers' run<\/p>/);
+	data.categories[0].groups[2].failing[1].installed = { date: '2026-12-19' };
+	assert.match(validate(data).join('\n'), /case broken does not name the maintainers' run it is from/);
 });
 
 test('a case\'s page: a square per result, then Roblox\'s line beside r-engine\'s for each that differs, and its source', () => {
@@ -466,11 +510,18 @@ test('the README picture shows each category with its figures and standing, in b
 	assert.match(light, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="640" height="\d+"/);
 	assert.match(light, /Script API &lt;b&gt;/);
 	assert.doesNotMatch(light, /<b>/);
-	assert.match(light, /86\.6%<\/tspan>  13 \/ 15/);
+	assert.match(light, /86\.6%<\/tspan>  13 match · 2 differ/);
 	assert.match(light, new RegExp(`fill="${STANDING_COLORS.serious}"`));
 	assert.match(light, new RegExp(`fill="${STANDING_COLORS.good}"`));
 	assert.match(light, /v1\.2\.3, 2026-12-03/);
-	assert.match(light, /<title id="title">Parity with Roblox: Script API &lt;b&gt; 86\.6% \(13 \/ 15\), Whole 100% \(4 \/ 4\)<\/title>/);
+	assert.match(light, /<title id="title">Parity with Roblox: Script API &lt;b&gt; 86\.6% \(13 match · 2 differ\), Whole 100% \(4 match · 0 differ\)<\/title>/);
+	// (a category that scores nothing reads as what it leaves out, never as 0%; one with cases not run here counts them too)
+	data.categories.push({ id: 'frames', name: 'Frames', match: 'x', roblox: 'y', groups: [{ name: 'All', total: 0, match: 0, failing: [], unscored: [{ name: 'a', reason: 'not measured on this page: an old source' }] }] });
+	data.categories[1].groups[0].notRun = [{ name: 'b', reason: 'no font here' }];
+	const empty = renderSummarySvg(data, 'light');
+	assert.match(empty, /class="f m">1 not measured on this page<\/text>/);
+	assert.match(empty, /Whole 100% \(4 match · 0 differ · 1 not run here\), Frames 1 not measured on this page<\/title>/);
+	assert.doesNotMatch(empty, /0%<\/tspan>  0 match/);
 	const dark = renderSummarySvg(data, 'dark');
 	assert.match(dark, /fill:#e6edf3/);
 	assert.doesNotMatch(dark, /fill:#1f2328/);

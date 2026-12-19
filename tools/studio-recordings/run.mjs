@@ -6,10 +6,12 @@
 //       [--pixels] [--keep <dir>]
 //
 // A value matches when it is exactly Studio's at float32 precision (Roblox's Vector2 and UDim2 hold float32). A scene
-// with text is only run where its fonts are: a Studio install, or fonts.mjs's open fonts in R_INTERFACE_ROBLOX_CONTENT. Without
-// any, every text measures 0 px wide, and a family that is missing is measured in another one, so on such a machine the
-// scene is recorded as not checked, which the page counts as a miss. With --pixels, a pixel scene is also drawn at the recording's scale and its pixels compared: they match when no
-// channel of any pixel differs from Studio's by more than 2/255.
+// with text is only scored where Studio's own fonts are (a Studio install, or its content folder in R_INTERFACE_ROBLOX_CONTENT).
+// fonts.mjs's open fonts are other files (the open Source Sans Pro measures some strings differently), and without any font every
+// text measures 0 px wide; a family that is missing is measured in another one. On such a machine the scene is recorded as not
+// run here (`notRun`, with the reason), which the page counts as neither a match nor a miss, and so is a picture whose Studio
+// capture this copy of the repository does not hold. With --pixels, a pixel scene is also drawn at the recording's scale and its
+// pixels compared: they match when no channel of any pixel differs from Studio's by more than 2/255.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
 import { CONTROL, CONTROL_FIXTURE, textDrawing } from './text-drawing.mjs';
+import { OPEN_MARKER } from './fonts.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const PUBLISHED = join(ROOT, 'data', 'studio', 'recordings');
@@ -96,14 +99,26 @@ export function parseEnvelope(text, runId) {
 	return JSON.parse(body);
 }
 
-// Whether r-interface finds Roblox's fonts here (text/fonts.rs discover_content_root, without the registry)
+// Which fonts r-interface finds here (text/fonts.rs discover_content_root, without the registry): 'studio' for a Studio install's
+// own, 'open' for fonts.mjs's open fonts (its folder holds OPEN_MARKER), false for none
 export function robloxFonts(env = process.env) {
-	if (env.R_INTERFACE_ROBLOX_CONTENT && existsSync(join(env.R_INTERFACE_ROBLOX_CONTENT, 'fonts'))) return true;
+	const content = env.R_INTERFACE_ROBLOX_CONTENT;
+	if (content && existsSync(join(content, 'fonts'))) return existsSync(join(content, OPEN_MARKER)) ? 'open' : 'studio';
 	if (!env.LOCALAPPDATA) return false;
 	const versions = join(env.LOCALAPPDATA, 'Roblox', 'Versions');
 	if (!existsSync(versions)) return false;
-	return readdirSync(versions).some((v) => existsSync(join(versions, v, 'RobloxStudioBeta.exe')) && existsSync(join(versions, v, 'content', 'fonts')));
+	return readdirSync(versions).some((v) => existsSync(join(versions, v, 'RobloxStudioBeta.exe')) && existsSync(join(versions, v, 'content', 'fonts'))) && 'studio';
 }
+
+// Why a case is not run here (`{ notRun }`: neither a match nor a miss on the page), by what this machine or copy lacks
+export const NOT_RUN = {
+	noFonts: 'this machine has no Roblox fonts, so every text would measure 0 px wide',
+	openFonts: "this machine has only the open copies of four of Studio's fonts (fonts.mjs), which measure some text differently from Studio's own",
+	capture: "Studio's capture is kept out of this copy of the repository",
+	noPixels: 'run without --pixels',
+	family: (missing) => `this machine has no ${missing.join(', ')} font, so its text would be measured in another one`,
+	drawing: 'how r-interface draws text could not be read here',
+};
 
 // A PNG (8-bit RGB or RGBA, not interlaced) as { width, height, data: RGBA }
 export function decodePng(buf) {
@@ -184,7 +199,6 @@ export function missingFonts(diagnostics) {
 	const families = (Array.isArray(diagnostics?.fonts) ? diagnostics.fonts : []).map(({ key }) => /^rbxasset:\/\/fonts\/families\/(.+)\.json/.exec(key)?.[1] ?? key);
 	return [...new Set(families)].sort();
 }
-const notHere = (missing) => `not checked: this machine has no ${missing.join(', ')} font, so its text would be measured in another one`;
 
 // How this r-interface draws text: 'whole' or 'quarter', read from its own picture of the same label (text-drawing.mjs)
 export function engineTextDrawing(engine, work) {
@@ -193,38 +207,42 @@ export function engineTextDrawing(engine, work) {
 }
 
 // Why a picture with text can't be scored: { refused } when Studio drew its text the other way than r-interface does (it is in no
-// count), { note } when nobody knows (a miss), else null
+// count), { note } when the recording doesn't say (a miss: it has to be recorded again), { notRun } when this machine can't tell
+// how r-interface draws, else null
 export function textRefusal(data, ours) {
 	if (!data.fonts) return null;
 	const theirs = data.recorded.text_drawing;
 	if (!theirs) return { note: "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again" };
-	if (!ours) return { note: 'not checked: how r-interface draws text could not be read here' };
+	if (!ours) return { notRun: NOT_RUN.drawing };
 	return theirs === ours ? null : { refused: `Studio drew this picture's text on ${theirs} pixels in that session, and r-interface draws ${ours} pixels: it has to be recorded again` };
 }
 
-// One scene's record: { values: { total, match, differ, extra } | { note }, pixels?: { total, match, worst } | { note } | { refused } }
+// One scene's record: { values: { total, match, differ, extra } | { note } | { notRun }, pixels?: { total, match, worst } | { note } |
+// { notRun } | { refused } }. `fonts` is robloxFonts()'s answer: a scene with text is scored only with Studio's own.
 export function runScene(engine, entry, { work, fonts, pixels, text = () => null }) {
 	const { data } = entry;
 	if (!data.recorded) return { note: data.why };
-	if (data.fonts && !fonts) {
-		const note = "not checked: this machine has no Roblox fonts, so every text would measure 0 px wide";
-		return { values: { note }, ...(data.pixels ? { pixels: { note } } : {}) };
+	const capture = data.pixels ? join(data.pixels.folder === 'pictures' ? PICTURES : PUBLISHED, entry.area, data.pixels.file) : null;
+	// (a picture this copy has no capture of can't be scored here whatever the fonts)
+	const pictureHere = () => (!pixels ? { notRun: NOT_RUN.noPixels } : !existsSync(capture) ? { notRun: NOT_RUN.capture } : null);
+	if (data.fonts && fonts !== 'studio') {
+		const notRun = fonts === 'open' ? NOT_RUN.openFonts : NOT_RUN.noFonts;
+		return { values: { notRun }, ...(data.pixels ? { pixels: pictureHere() ?? { notRun } } : {}) };
 	}
 	const record = {};
 	try {
 		const { rows, missing } = render(engine, entry, work, false);
-		record.values = missing.length ? { note: notHere(missing) } : compareRows(data.rows, rows);
+		record.values = missing.length ? { notRun: NOT_RUN.family(missing) } : compareRows(data.rows, rows);
 	} catch (error) {
 		record.values = { note: `r-interface failed: ${String(error.message).split('\n')[0]}` };
 	}
 	if (data.pixels) {
-		const capture = join(data.pixels.folder === 'pictures' ? PICTURES : PUBLISHED, entry.area, data.pixels.file);
-		if (!pixels) record.pixels = { note: 'not checked: run without --pixels' };
-		else if (!existsSync(capture)) record.pixels = { note: "not checked: Studio's capture is kept out of this copy of the repository" };
+		const absent = pictureHere();
+		if (absent) record.pixels = absent;
 		else {
 			try {
 				const { png, missing } = render(engine, entry, work, true);
-				const refusal = missing.length ? { note: notHere(missing) } : textRefusal(data, data.fonts ? text() : null);
+				const refusal = missing.length ? { notRun: NOT_RUN.family(missing) } : textRefusal(data, data.fonts ? text() : null);
 				record.pixels = refusal ?? comparePixels(decodePng(readFileSync(capture)), decodePng(readFileSync(png)));
 			} catch (error) {
 				record.pixels = { note: `not drawn: ${String(error.message).split('\n')[0]}` };
@@ -243,27 +261,35 @@ async function main(argv) {
 	}
 	if (!opts.engine || !opts.out) throw new Error(USAGE);
 	const only = opts.only ? new Set(opts.only.split(',')) : null;
-	const work = opts.keep ? resolve(opts.keep) : mkdtempSync(join(tmpdir(), 'r-interface-studio-recordings-'));
+	const run = runScenes(opts.engine, { pixels: Boolean(opts.pixels), only, keep: opts.keep });
+	mkdirSync(dirname(resolve(opts.out)), { recursive: true });
+	writeFileSync(opts.out, `${JSON.stringify(run, null, '\t')}\n`);
+}
+
+// Every published scene (or those `only` names, as area/scene) run in `engine`: { schema: 1, fonts, scenes: { 'area/scene': record } }.
+// check-installed.mjs runs them this way for the maintainers' run.
+export function runScenes(engine, { pixels = false, only = null, keep = null, env = process.env, log = console.log } = {}) {
+	const work = keep ? resolve(keep) : mkdtempSync(join(tmpdir(), 'r-interface-studio-recordings-'));
 	mkdirSync(work, { recursive: true });
-	const fonts = robloxFonts();
+	const fonts = robloxFonts(env);
 	const scenes = {};
 	let ours;
-	const text = () => (ours === undefined ? (ours = engineTextDrawing(resolve(opts.engine), work)) : ours);
+	const text = () => (ours === undefined ? (ours = engineTextDrawing(resolve(engine), work)) : ours);
 	try {
 		for (const entry of loadPublished()) {
 			const key = `${entry.area}/${entry.scene}`;
 			if (only && !only.has(key)) continue;
-			const record = runScene(resolve(opts.engine), entry, { work, fonts, pixels: Boolean(opts.pixels), text });
+			const record = runScene(resolve(engine), entry, { work, fonts, pixels, text });
 			scenes[key] = record;
 			const v = record.values;
-			const shown = record.note ?? (v.note ?? `${v.match}/${v.total} values`) + (record.pixels ? `, pixels ${record.pixels.refused ?? record.pixels.note ?? `${record.pixels.match}/${record.pixels.total} (worst ${record.pixels.worst}/255)`}` : '');
-			console.log(`${key}: ${shown}`);
+			const said = (r) => r.refused ?? r.note ?? (r.notRun ? `not run here: ${r.notRun}` : null);
+			const shown = record.note ?? (said(v) ?? `${v.match}/${v.total} values`) + (record.pixels ? `, pixels ${said(record.pixels) ?? `${record.pixels.match}/${record.pixels.total} (worst ${record.pixels.worst}/255)`}` : '');
+			log(`${key}: ${shown}`);
 		}
 	} finally {
-		if (!opts.keep) rmSync(work, { recursive: true, force: true });
+		if (!keep) rmSync(work, { recursive: true, force: true });
 	}
-	mkdirSync(dirname(resolve(opts.out)), { recursive: true });
-	writeFileSync(opts.out, `${JSON.stringify({ schema: 1, fonts, scenes }, null, '\t')}\n`);
+	return { schema: 1, fonts, scenes };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { PROBES_CAPTURE, PROBES_FILE, loadProbeCapture, studioProbes } from '../play/probe-cases.mjs';
 import { SOURCES, enginePin, exportedText } from './check-installed.mjs';
 import { loadInstalled, withInstalled } from './installed.mjs';
-import { captureFile, id, loadCauses, loadScenarios, sameLine, scenarioLine, stepLine } from '../play/scenarios.mjs';
+import { NEEDS as PLAY_NEEDS, captureFile, id, loadCauses, loadScenarios, sameLine, scenarioLine, stepLine } from '../play/scenarios.mjs';
 import { membersFileOf, scopeFiles } from './members.mjs';
 import { ENGINES, slugs } from './render.mjs';
 import { loadPublished } from '../studio-recordings/run.mjs';
@@ -226,7 +226,7 @@ export function recordedCategories(records, { root = ROOT, categories = withMark
 			const file = join(records, `${recordId}.json`);
 			if (!existsSync(file)) throw new Error(`collect: no ${file}: run the Rust tests with R_INTERFACE_PARITY_RECORDS set`);
 			const record = withInstalled(readJson(file), recordId, installed);
-			const group = { name, total: record.total, match: record.match, failing: record.failing, ...(record.passing ? { passing: record.passing } : {}) };
+			const group = { name, total: record.total, match: record.match, failing: record.failing, ...(record.passing ? { passing: record.passing } : {}), ...(record.notRun ? { notRun: record.notRun } : {}) };
 			if (!capture) return group;
 			const taken = readJson(join(root, capture));
 			if (!ALLOWED_SOURCE.test(taken.source ?? '')) return unmeasuredGroup(name, record, capture, taken);
@@ -256,10 +256,13 @@ export function documentedCases(records, installed = null) {
 	const byPage = {};
 	const files = existsSync(records) ? readdirSync(records).filter((x) => /^docs-[a-z0-9_-]+\.json$/.test(x) && !LOOKUP_RECORDS.has(x.slice(0, -5))).sort() : [];
 	for (const f of files) {
-		const record = withInstalled(readJson(join(records, f)), f.slice(0, -5), installed);
-		for (const [list, passed] of [[record.passing ?? [], true], [record.failing ?? [], false]]) {
+		const raw = readJson(join(records, f));
+		const record = withInstalled(raw, f.slice(0, -5), installed);
+		// (a case not run here keeps the members its CI record names)
+		const away = (record.notRun ?? []).map((u) => ({ ...raw.failing.find((c) => c.name === u.name), notRun: u.reason }));
+		for (const [list, passed] of [[record.passing ?? [], true], [record.failing ?? [], false], [away, false]]) {
 			for (const c of list) {
-				for (const page of new Set([c.page, ...(c.covers ?? [])].filter(Boolean).map(memberKey))) (byPage[page] ??= []).push({ name: c.name, path: c.path, line: c.line, passed, note: c.note, ...(c.installed ? { installed: c.installed } : {}) });
+				for (const page of new Set([c.page, ...(c.covers ?? [])].filter(Boolean).map(memberKey))) (byPage[page] ??= []).push({ name: c.name, path: c.path, line: c.line, passed, note: c.note, ...(c.installed ? { installed: c.installed } : {}), ...(c.notRun ? { notRun: c.notRun } : {}) });
 			}
 		}
 	}
@@ -281,26 +284,33 @@ export function coverageCategories(records, { dir, installed = null } = {}) {
 			throw new Error(`collect: ${rel} does not have ${basename(file)}'s groups: run tools/parity-page/members.mjs`);
 		}
 		const groups = members.groups.map((g) => {
-			const group = { name: g.name, total: 0, match: 0, failing: [], passing: [] };
+			const group = { name: g.name, total: 0, match: 0, failing: [], passing: [], notRun: [] };
 			for (const member of g.members) {
 				const where = `${basename(file)} / ${g.name}`;
 				if (seen.has(member)) throw new Error(`collect: ${member} is in ${seen.get(member)} and in ${where}: a member counts in one group only`);
 				seen.set(member, where);
-				group.total++;
 				const found = cases[memberKey(member)] ?? [];
+				// (a member whose every documented case is not run here is not run here either)
+				if (found.length && found.every((c) => c.notRun)) {
+					group.notRun.push({ name: member, reason: `its documented case is not run here: ${found[0].notRun}`, path: found[0].path, line: found[0].line });
+					continue;
+				}
+				group.total++;
 				// (one CI ran itself before one only a PC with Studio could)
 				const pass = found.find((c) => c.passed && !c.installed) ?? found.find((c) => c.passed);
 				if (pass) {
 					group.match++;
 					group.passing.push({ name: member, path: pass.path, line: pass.line, ...(pass.installed ? { installed: pass.installed } : {}) });
 				} else if (found.length) {
-					group.failing.push({ name: member, note: `its documented case fails: ${found[0].note ?? 'differs'}`, path: found[0].path, line: found[0].line });
+					const failed = found.find((c) => !c.notRun);
+					group.failing.push({ name: member, note: `its documented case fails: ${failed.note ?? 'differs'}`, path: failed.path, line: failed.line });
 				} else group.failing.push({ name: member, note: 'no case', path: rel });
 			}
-			return group;
+			const { notRun, ...rest } = group;
+			return notRun.length ? group : rest;
 		});
 		const { id, name, match, roblox } = scope.category;
-		return { id, name, match, roblox: roblox ? `${roblox}, ${members.source}` : `${DOCS}, ${members.source}`, groups: groups.filter((g) => g.total > 0) };
+		return { id, name, match, roblox: roblox ? `${roblox}, ${members.source}` : `${DOCS}, ${members.source}`, groups: groups.filter((g) => g.total > 0 || g.notRun) };
 	});
 }
 
@@ -348,6 +358,13 @@ export function causeLink(cause, sites) {
 // every other one is a miss.
 export { PROBES_FILE, studioProbes };
 export const PROBE_QUEUED = 'not measured: a Studio probe is queued for it (tools/play/studio-probes.luau)';
+// A scenario or probe that runs Roblox's player scripts needs them from a Studio install, which the public run does not have: it is
+// not run here, neither a match nor a miss
+export const PLAY_AWAY = "needs Roblox's player scripts from a Studio install, which this run does not have";
+const playAway = (group, name, where) => {
+	group.total--;
+	(group.notRun ??= []).push({ name, reason: PLAY_AWAY, ...where });
+};
 
 // The Play category and its results: a group per scenario group, a case per scenario, a result per step
 export function playCategory(records, sites, { scenarios = loadScenarios(), causes = loadCauses(scenarios), root = ROOT } = {}) {
@@ -377,6 +394,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		group.total++;
 		if (!ALLOWED_SOURCE.test(taken.source ?? '')) { group.failing.push({ name: s.name, note: NOT_MEASURED, ...where }); continue; }
 		if (automated(taken.source)) automation++;
+		if (run.note === PLAY_NEEDS.studio) { playAway(group, s.name, where); continue; }
 		if (run.note) { group.failing.push({ name: s.name, note: run.note, ...where }); continue; }
 		let truth;
 		{
@@ -427,6 +445,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		const build = STUDIO.exec(entry.studio ?? answers.studio ?? '')?.[1];
 		if (!build) throw new Error(`collect: ${PROBES_CAPTURE}'s ${key} names no Roblox Studio build`);
 		clients.add(build);
+		if (run.note === PLAY_NEEDS.studio) { playAway(group, p.name, where); continue; }
 		if (run.note) { group.failing.push({ name: p.name, note: run.note, ...where }); continue; }
 		const ours = run.line ?? `error ${run.error}`;
 		const same = sameLine(truth, ours, cases[key]?.tol);
@@ -436,14 +455,16 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 	}
 	const roblox = clients.size ? `Roblox ${[...clients].sort().join(' and ')} client` : 'Roblox client';
 	return {
-		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, ...(automation ? { how: [automationNote(automation, 'measured cases')] } : {}), groups: groups.filter((g) => g.total > 0 || g.unscored) },
+		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, ...(automation ? { how: [automationNote(automation, 'measured cases')] } : {}), groups: groups.filter((g) => g.total > 0 || g.unscored || g.notRun) },
 		results,
 	};
 }
 
 // The Studio recordings category (tools/studio-recordings/README.md): a group per area, a case per scene's values and one
-// per scene's pixels, each scene's values as its results. A scene with no current recording, or one this run could not
-// check, is a miss with a note: nothing counts as a match without Studio's recorded value.
+// per scene's pixels, each scene's values as its results. A scene with no current recording is a miss with a note: nothing
+// counts as a match without Studio's recorded value. A case this run could not check (no Studio fonts, no Studio capture in this
+// copy) is counted from the maintainers' run (data/parity/installed.json, group studio-<area>) while that is current, marked
+// with it; else it is not run here, a match nor a miss.
 // Older text captures that r-interface's text tests (native/tests/text_studio.rs, text_hinted.rs) compare with. None
 // names an allowed source (a Studio recording through documented APIs), so each is one miss, not measured, until the
 // harness records its question again.
@@ -458,12 +479,12 @@ export const OLDER_CAPTURES = [
 ];
 const OLDER_NOTE = 'not measured: captured before the source rules, with no Studio recording through documented APIs behind it; waits for the harness to record it again';
 const STUDIO_AREAS = { 'ui-layout': 'Layout', 'ui-text': 'Text', 'ui-richtext': 'Rich text', 'ui-draw': 'Drawing', 'ui-image': 'Images', 'ui-style': 'Styles', 'ui-world': 'World GUIs' };
-export function studioCategory(records, { published = loadPublished() } = {}) {
+export function studioCategory(records, { published = loadPublished(), installed = null } = {}) {
 	const file = join(records, 'studio-recordings.json');
 	if (!existsSync(file)) throw new Error(`collect: no ${file}: run tools/studio-recordings/run.mjs`);
 	const ran = readJson(file).scenes ?? {};
 	const versions = new Set();
-	let recorded = 0, automation = 0;
+	let recorded = 0, automation = 0, maintained = 0;
 	const groups = new Map();
 	const results = {};
 	const show = (key, value) => `${key}: ${JSON.stringify(value)}`;
@@ -473,7 +494,27 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 		const group = groups.get(name);
 		const run = ran[`${area}/${scene}`];
 		if (!run) throw new Error(`collect: ${file} has no scene ${area}/${scene}: run tools/studio-recordings/run.mjs on every scene`);
+		const id = `studio-${area}`;
+		const answers = installed?.groups[id];
+		const stale = installed?.stale?.find((s) => s.group === id);
 		const score = (caseName, outcome, lines) => {
+			if (outcome.notRun) {
+				const entry = answers?.cases[caseName];
+				const from = answers ? { studio: answers.studio, date: answers.date, commit: answers.commit } : null;
+				if (entry?.result === 'pass' || entry?.result === 'fail') {
+					maintained++;
+					group.total++;
+					const n = entry.numbers;
+					if (entry.result === 'pass') { group.match++; group.passing.push({ name: caseName, path, installed: from }); }
+					else if (n && Number.isInteger(n.match) && Number.isInteger(n.total) && n.match < n.total) group.failing.push({ name: caseName, match: n.match, total: n.total, unit: n.unit, path, installed: from });
+					else group.failing.push({ name: caseName, note: `in the maintainers' run: ${entry.note ?? 'differs'}`, path, installed: from });
+					return;
+				}
+				if (entry?.result === 'unscored') { (group.unscored ??= []).push({ name: caseName, reason: entry.note }); return; }
+				const why = entry ? `the maintainers' run could not run it either: ${entry.note}` : stale ? `the maintainers' run is out of date (${stale.why})` : answers ? "the maintainers' run did not record it" : "no maintainers' run has recorded it";
+				(group.notRun ??= []).push({ name: caseName, reason: `${outcome.notRun}; ${why}`, path });
+				return;
+			}
 			group.total++;
 			if (outcome.note) { group.failing.push({ name: caseName, note: outcome.note, path }); return; }
 			if (outcome.match < outcome.total) group.failing.push({ name: caseName, match: outcome.match, total: outcome.total, unit: outcome.unit, path });
@@ -490,13 +531,14 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 		// (our own automation tool's recordings say so: recorded.source "studio-automation <folder>")
 		if (automated(data.recorded.source)) automation++;
 		const values = run.values ?? { note: run.note ?? 'not run' };
-		const lines = values.note ? null : { lines: data.rows.map(([key, value]) => show(key, value)), differ: values.differ.map(([i, ours]) => [i, ours === null ? null : show(data.rows[i][0], ours)]) };
-		score(scene, values.note ? values : { ...values, unit: 'values' }, lines);
+		const unscored = (o) => Boolean(o.note || o.notRun);
+		const lines = unscored(values) ? null : { lines: data.rows.map(([key, value]) => show(key, value)), differ: values.differ.map(([i, ours]) => [i, ours === null ? null : show(data.rows[i][0], ours)]) };
+		score(scene, unscored(values) ? values : { ...values, unit: 'values' }, lines);
 		if (data.pixels || data.wants_pixels) {
 			const pixels = run.pixels ?? { note: data.pixels ? 'not run' : 'recorded without its pixels' };
 			// (a picture whose text Studio drew the other way than r-interface does can't decide anything: listed, in no count)
 			if (pixels.refused) { (group.unscored ??= []).push({ name: `${scene} (pixels)`, reason: pixels.refused }); continue; }
-			score(`${scene} (pixels)`, pixels.note ? pixels : { ...pixels, unit: 'pixels' });
+			score(`${scene} (pixels)`, unscored(pixels) ? pixels : { ...pixels, unit: 'pixels' });
 		}
 	}
 	const older = { name: 'Older text captures', total: OLDER_CAPTURES.length, match: 0, failing: OLDER_CAPTURES.map(([path, name]) => ({ name, note: OLDER_NOTE, path })), passing: [] };
@@ -513,8 +555,9 @@ export function studioCategory(records, { published = loadPublished() } = {}) {
 				'Studio\'s answers are kept with the repository (data/studio/recordings/), each naming the recording it comes from. A value has to be equal at 32-bit float precision, the precision Roblox stores it at.',
 				'An ordinary Studio 0.751.630.7511057 drew text on whole pixels on 2026-12-17 and at quarter pixels on 2026-12-16. Each recording session stores which it did, and a picture whose text was drawn the other way than r-interface draws it is listed as not scored, to be recorded again. At device scales 1 and 2, and in a player client, our own automation tool running Studio 0.751\'s client found the same whole pixels. Phones were not checked.',
 				'A scene is built one Heartbeat into r-interface\'s run, not before its first frame: a script in a running Studio never reads a value before anything was laid out.',
-				'Scenes that are written but not recorded in Studio yet are counted as misses, and so are scenes this run could not check (text needs its fonts; pictures need a renderer and Studio\'s picture).',
-				'CI measures text with open fonts (Source Sans Pro, Montserrat, Arimo and Roboto Mono), downloaded from github.com/google/fonts at one pinned revision. A scene that uses another font, such as Builder Sans, can\'t be checked there and counts as a miss.',
+				'Scenes that are written but not recorded in Studio yet are counted as misses.',
+				'A case this run could not check is "not run here", in neither the matches nor the misses: a scene with text needs Studio\'s own fonts, and a picture needs Studio\'s capture, which this copy of the repository holds for only some scenes. The public run has open copies of four of Studio\'s fonts (Source Sans Pro, Montserrat, Arimo and Roboto Mono, from github.com/google/fonts at one pinned revision), and they measure some text differently from Studio\'s own files, so it scores no scene with text.',
+				`The maintainers run those cases on a PC with Studio installed, with its fonts and every capture, and commit only each case's result and counts (data/parity/installed.json). The page counts a case from that run while the scenes and the code they run through are as that run found them, and marks it with the run's commit and date; once they change, the case is not run here again until the run is repeated, which happens when a change to them lands.${maintained ? ` ${maintained} cases here are from that run.` : ''}`,
 				'Older text captures that r-interface\'s tests still compare with, taken before these rules, count as misses too: nothing shows they came from an ordinary Studio through documented APIs.',
 			],
 			groups: [...groups.values(), older],
@@ -543,7 +586,7 @@ export async function collect(records, { repo, commit, measured = new Date().toI
 	sites = { ...sites, "r-interface": { categories } };
 	const play = playCategory(records, sites, { scenarios, causes });
 	categories.push(play.category);
-	const studio = studioCategory(records);
+	const studio = studioCategory(records, { installed });
 	categories.push(studio.category);
 	categories.push(...coverageCategories(records, { installed }));
 	const data = { schema: 1, engine: 'r-interface', repo, commit, version, measured, categories };

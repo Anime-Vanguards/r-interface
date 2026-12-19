@@ -7,6 +7,7 @@
 	--panel: #f3f3f1;
 	--ink: #1c1c1c;
 	--track: #dededa;
+	--muted: #5f5f5b;
 	--link: #1f6fcc;
 	--mark: rgba(196, 43, 43, 0.2);
 	--good: #0aac23;
@@ -23,6 +24,7 @@
 		--panel: #242424;
 		--ink: #ececec;
 		--track: #3a3a3a;
+		--muted: #a3a3a0;
 		--link: #6aabf1;
 		--mark: rgba(220, 60, 61, 0.4);
 		--good: #3daa52;
@@ -66,6 +68,9 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .row .count { text-align: right; white-space: nowrap; }
 .row .share, .row .count { font-variant-numeric: tabular-nums; }
 .row .note { grid-column: 2 / -1; }
+/* The cases not run here: in neither a match nor a miss, so in a muted ink, their count on a line of its own. */
+.row .away { color: var(--muted); }
+.row .count .away { display: block; }
 .row > .name:only-child { grid-column: 1 / -1; }
 /* A case that differs as a whole, without counts: a red square, as on a results page. */
 .row .differs { display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: #c42b2b; }
@@ -96,7 +101,7 @@ a.row:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .cases .row { grid-template-columns: minmax(12ch, 1fr) 4.5rem 5ch var(--count, 9ch); gap: 12px; padding: 4px 8px; }
 .cases .bar { height: 6px; }
 .more { font-size: 14px; padding: 4px 0; }
-/* A case only a PC with Roblox Studio installed could run. */
+/* A case the public run can't check, scored in the maintainers' run. */
 .installed { font-size: 12px; background: var(--track); border-radius: 3px; padding: 0 5px; white-space: nowrap; }
 .cases.matching { margin-top: 16px; }
 .names { font-size: 14px; columns: 14rem; column-gap: 32px; padding: 4px 0 8px 1.25em; }

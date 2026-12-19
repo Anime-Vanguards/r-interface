@@ -51,8 +51,10 @@ export function validate(data) {
 				if ((f.total !== undefined || f.match !== undefined) && !(isCount(f.total) && isCount(f.match) && f.match < f.total)) problems.push(`${at}: case ${f.name} has bad counts ${f.match} / ${f.total}`);
 				if (f.unit !== undefined && (typeof f.unit !== 'string' || !/^[a-z ]+$/.test(f.unit))) problems.push(`${at}: case ${f.name} has a bad unit`);
 				if (f.path !== undefined && typeof f.path !== 'string') problems.push(`${at}: case ${f.name} has a bad path`);
+				problems.push(...runProblems(f, at));
 			}
-			problems.push(...unscoredProblems(g.unscored, at));
+			problems.push(...apartProblems(g.unscored, at, 'unscored', 'is not scored'));
+			problems.push(...apartProblems(g.notRun, at, 'notRun', 'is not run here'));
 			// (the matching cases' names, when the tests give them; older data has none)
 			if (g.passing === undefined) continue;
 			if (!Array.isArray(g.passing)) problems.push(`${at}: passing is not a list`);
@@ -60,7 +62,7 @@ export function validate(data) {
 			else for (const p of g.passing) {
 				if (!p || typeof p.name !== 'string') problems.push(`${at}: a matching case has no name`);
 				else if (p.path !== undefined && typeof p.path !== 'string') problems.push(`${at}: case ${p.name} has a bad path`);
-				else if (p.installed !== undefined && !(isMap(p.installed) && ['studio', 'date', 'commit'].every((k) => typeof p.installed[k] === 'string' && p.installed[k]))) problems.push(`${at}: case ${p.name} does not name the run on a PC with Studio installed it is from`);
+				else problems.push(...runProblems(p, at));
 			}
 		}
 		if (cat.coverage !== undefined) problems.push(...coverageProblems(cat.coverage, where));
@@ -166,18 +168,27 @@ export function resultFrames(results) {
 	return [...out];
 }
 
-// A group may list cases it does not score, each with the reason (a scene whose Roblox frames could not decide it, say):
-// they are counted apart, in no bar, and listed on the group's page below the scored ones.
-function unscoredProblems(unscored, at) {
-	if (unscored === undefined) return [];
-	if (!Array.isArray(unscored) || unscored.length === 0) return [`${at}: unscored is not a list of cases`];
+// A group may list cases it does not score (`unscored`), each with the reason (a scene whose Roblox frames could not decide it,
+// say), and cases the run behind this page could not check (`notRun`: "not run here", each with what it lacked, such as a Studio
+// capture this copy of the repository does not hold or a font it has no file of). Both are counted apart, in no bar and in
+// neither a match nor a miss, and listed on the group's page below the scored ones.
+function apartProblems(list, at, field, what) {
+	if (list === undefined) return [];
+	if (!Array.isArray(list) || list.length === 0) return [`${at}: ${field} is not a list of cases`];
 	const problems = [];
-	for (const u of unscored) {
-		if (!u || typeof u.name !== 'string' || !u.name) problems.push(`${at}: a case not scored has no name`);
-		else if (typeof u.reason !== 'string' || !u.reason) problems.push(`${at}: case ${u.name} is not scored and gives no reason`);
+	for (const u of list) {
+		if (!u || typeof u.name !== 'string' || !u.name) problems.push(`${at}: a case that ${what} has no name`);
+		else if (typeof u.reason !== 'string' || !u.reason) problems.push(`${at}: case ${u.name} ${what} and gives no reason`);
 		else if (u.path !== undefined && typeof u.path !== 'string') problems.push(`${at}: case ${u.name} has a bad path`);
 	}
 	return problems;
+}
+
+// A case the run behind this page could not check, scored by the maintainers' run on a PC that could (README.md, "Cases the public
+// run can't check"), names that run: `installed`, { commit, date } and the Studio version it ran beside
+function runProblems(c, at) {
+	if (c.installed === undefined) return [];
+	return isMap(c.installed) && ['studio', 'date', 'commit'].every((k) => typeof c.installed[k] === 'string' && c.installed[k]) ? [] : [`${at}: case ${c.name} does not name the maintainers' run it is from`];
 }
 
 export function totals(cat) {
@@ -191,27 +202,54 @@ export function unscored(item) {
 	return item.groups ? item.groups.reduce((n, g) => n + unscored(g), 0) : (item.unscored?.length ?? 0);
 }
 
-// How many of a category's or a group's matching cases CI could not run, as they need a Studio install, and a run on a PC with one
-// found to match (README.md, "Cases that need a Studio install"); they are in its bar, and this number gives them apart
+// How many cases a category or a group lists as not run here
+export function notRun(item) {
+	return item.groups ? item.groups.reduce((n, g) => n + notRun(g), 0) : (item.notRun?.length ?? 0);
+}
+
+// The cases of a category or a group that the maintainers' run scored, matching or not (README.md, "Cases the public run can't
+// check"); they are in its bar, and this number gives them apart
+const fromRun = (item) => (item.groups ?? [item]).flatMap((g) => [...g.failing, ...(g.passing ?? [])].filter((c) => c.installed));
 export function installed(item) {
-	return item.groups ? item.groups.reduce((n, g) => n + installed(g), 0) : (item.passing ?? []).filter((p) => p.installed).length;
+	return fromRun(item).length;
 }
 
-const onPc = (n, what = '') => (n > 0 ? `<p class="more">${what}${count(n)} checked on a PC with Studio installed</p>` : '');
-// (the same with each run those cases are from)
-function onPcWhen(item) {
-	const cases = (item.groups ?? [item]).flatMap((g) => (g.passing ?? []).filter((p) => p.installed));
-	// (a run's commit stays in the data: the page is built from the public tree, where that id names no commit to link)
-	const runs = [...new Set(cases.map(({ installed: r }) => `${r.date}\n${r.studio}`))].sort().map((key) => key.split('\n'));
-	const named = runs.map(([date, studio]) => `Studio ${esc(studio)}, ${esc(date)}`);
-	return cases.length ? `<p class="more">${count(cases.length)} checked on a PC with Studio installed (${named.join('; ')})</p>` : '';
+const maintainers = (n, what = '') => (n > 0 ? `<p class="more">${what}${count(n)} checked in the maintainers' run</p>` : '');
+// (the same with each run those cases are from: its commit, a private one the page does not link, and its date)
+function maintainersWhen(item) {
+	const cases = fromRun(item);
+	const runs = [...new Set(cases.map(({ installed: r }) => `${r.date}\n${shortSha(r.commit)}`))].sort().map((key) => key.split('\n'));
+	const named = runs.map(([date, commit]) => `${esc(commit)}, ${esc(date)}`);
+	return cases.length ? `<p class="more">${count(cases.length)} checked in the maintainers' run (${named.join('; ')})</p>` : '';
 }
 
-// A row of something that scores nothing, only cases it does not score, says so in place of a 0% bar
-const scoredRow = (item, n) => (item.total === 0 && n > 0 ? { ...item, total: undefined, note: `${count(n)} not scored` } : item);
+// Whether every case a category or group lists as not scored is one not measured on this page (its frames came from a source
+// the engine no longer accepts): such a row says so, never a 0% or a 0 / 0
+const NOT_MEASURED_HERE = 'not measured on this page';
+function onlyNotMeasured(item) {
+	const reasons = item.groups ? item.groups.flatMap((g) => (g.unscored ?? []).map((u) => u.reason)) : (item.unscored ?? []).map((u) => u.reason);
+	return reasons.length > 0 && reasons.every((r) => String(r).startsWith(NOT_MEASURED_HERE));
+}
+
+// A row of something that scores nothing, only cases it does not score or could not run, says so in place of a 0% bar
+function scoredRow(item, item0) {
+	const apart = unscored(item0), away = notRun(item0);
+	if (item.total !== 0 || apart + away === 0) return { ...item, notRun: away };
+	const said = [...(away ? [`${count(away)} not run here`] : []), ...(apart ? [`${count(apart)} ${onlyNotMeasured(item0) ? NOT_MEASURED_HERE : 'not scored'}`] : [])];
+	return { ...item, total: undefined, note: said.join(', ') };
+}
 
 // The line below a list that counts what the list's bars leave out
 const notScored = (n, what = '') => (n > 0 ? `<p class="more">${what}${count(n)} more not scored</p>` : '');
+// (and the reasons cases were not run here, each with how many it kept out)
+function notRunWhy(item, what = '') {
+	const reasons = new Map();
+	for (const g of item.groups ?? [item]) for (const u of g.notRun ?? []) reasons.set(u.reason, (reasons.get(u.reason) ?? 0) + 1);
+	if (!reasons.size) return '';
+	const total = [...reasons.values()].reduce((a, b) => a + b, 0);
+	const why = [...reasons].sort((a, b) => b[1] - a[1]).map(([reason, n]) => `${esc(reason)} (${count(n)})`).join('; ');
+	return `<p class="more">${what}${count(total)} not run here: ${why}</p>`;
+}
 
 // One decimal, rounded down, so a category that misses even one case never reads 100%.
 export function percent(match, total) {
@@ -264,24 +302,32 @@ function meter(match, total) {
 	return `<span class="bar ${standing(match, total)}" aria-hidden="true">${fill}</span>`;
 }
 
+// A case's N / M (of its results, frames or values). A row of cases (a category, a group) counts them in three: N match and
+// M differ, and on a line of their own the K not run here, which are in neither (`notRun`, a number on such a row).
 const tally = (match, total) => `${count(match)} / ${count(total)}`;
+const tallies = ({ match, total, notRun: away }) => (Number.isInteger(away)
+	? [`${count(match)} match · ${count(total - match)} differ`, ...(away > 0 ? [`${count(away)} not run here`] : [])]
+	: [tally(match, total)]);
 
-// The one row of every level: a name, a bar in its standing's color, the share and N / M. A row with a page below it
+// The one row of every level: a name, a bar in its standing's color, the share and its counts. A row with a page below it
 // is a link to that page. A failing case without counts has its one-word note in place of the bar, or a red square; a
-// matching case without counts (`whole`) has a full green bar and 100%, with no N / M.
-function row({ label, match, total, href, note, whole, plain, tag = 'span' }) {
+// matching case without counts (`whole`) has a full green bar and 100%, with no N / M; a case not run here (`away`) its
+// reason, in the muted ink of a note.
+function row(item) {
+	const { label, match, total, href, note, whole, plain, away, tag = 'span' } = item;
 	const head = `<${tag} class="name">${label}</${tag}>`;
 	const figures = plain ? ''
 		: Number.isInteger(total)
-		? `${meter(match, total)}<span class="share">${percent(match, total)}</span><span class="count">${tally(match, total)}</span>`
+		? `${meter(match, total)}<span class="share">${percent(match, total)}</span><span class="count">${tallies(item).map((t, k) => (k ? `<span class="away">${t}</span>` : t)).join('')}</span>`
 		: whole ? `${meter(1, 1)}<span class="share">100%</span><span class="count"></span>`
+		: away ? `<span class="note away">${esc(away)}</span>`
 		: note ? `<span class="note">${esc(note)}</span>` : '<span class="differs" role="img" aria-label="differs"></span>';
 	return href ? `<a class="row" href="${esc(href)}">${head}${figures}</a>` : `<div class="row">${head}${figures}</div>`;
 }
 
-// The width of a list's N / M column: its longest N / M, so the bars line up down the list.
+// The width of a list's counts column: its longest line of counts, so the bars line up down the list.
 function countWidth(items) {
-	const longest = Math.max(0, ...items.filter((i) => Number.isInteger(i.total)).map((i) => tally(i.match, i.total).length));
+	const longest = Math.max(0, ...items.filter((i) => Number.isInteger(i.total)).flatMap((i) => tallies(i).map((t) => t.length)));
 	return longest ? ` style="--count:${longest}ch"` : '';
 }
 
@@ -368,8 +414,9 @@ function resultsBody(data, item, r, depth) {
 
 // A group's cases: the ones that differ first, worst share first, then the matching ones in their own order, each a
 // row with a full green bar, and last one green row for the matching cases the tests do not name. Both lists share
-// one N / M width, so their bars line up. Below them, the cases the group does not score, each with its reason.
-function casesBody(g, kids, apart = []) {
+// one N / M width, so their bars line up. Below them, the cases not run here and those the group does not score, each with
+// its reason.
+function casesBody(g, kids, apart = [], away = []) {
 	const share = (k) => (Number.isInteger(k.total) ? k.match / k.total : 0);
 	const failing = kids.filter((k) => !k.passing).sort((a, b) => share(a) - share(b));
 	const passing = kids.filter((k) => k.passing).map((k) => (Number.isInteger(k.total) ? k : { ...k, whole: true }));
@@ -380,8 +427,9 @@ function casesBody(g, kids, apart = []) {
 	const more = unlisted > 0 ? `<p class="more">${count(unlisted)} more not listed</p>` : '';
 	const differ = failing.length ? list(failing, 'cases', width) : '';
 	const matching = passing.length ? list(passing, 'cases matching', width) : '';
+	const awayList = away.length ? `<p class="more">${count(away.length)} not run here</p>${list(away, 'cases unscored away', '')}` : '';
 	const unscoredList = apart.length ? `<p class="more">${count(apart.length)} not scored</p>${list(apart, 'cases unscored', '')}` : '';
-	return `${differ}${more}${matching}${unscoredList}`;
+	return `${differ}${more}${matching}${awayList}${unscoredList}`;
 }
 
 // A coverage matrix's row on its category's page: its graded cells (all but the parked ones) and how many are covered.
@@ -442,14 +490,14 @@ export function renderSite(data, results = null) {
 	const pages = [];
 	const page = (dir, crumbs, body, width) => pages.push({ dir, html: shell(data, engine, crumbs, body, width) });
 
-	const catKids = data.categories.map((cat) => scoredRow({ cat, label: esc(cat.name), href: `${cat.id}/`, ...totals(cat) }, unscored(cat)));
-	const apart = data.categories.map((cat) => notScored(unscored(cat), `${esc(cat.name)}: `) + onPc(installed(cat), `${esc(cat.name)}: `)).join('');
+	const catKids = data.categories.map((cat) => scoredRow({ cat, label: esc(cat.name), href: `${cat.id}/`, ...totals(cat) }, cat));
+	const apart = data.categories.map((cat) => notScored(unscored(cat), `${esc(cat.name)}: `) + maintainers(installed(cat), `${esc(cat.name)}: `)).join('');
 	page('', [], catKids.length ? `${list(metLast(catKids), 'rows')}${apart}` : '<p>Nothing scored yet.</p>');
 
 	for (const { cat } of catKids) {
 		const groupSlugs = slugs(cat.groups.map((g) => g.name));
-		const groupKids = cat.groups.map((g, i) => scoredRow({ g, label: esc(g.name), href: `${groupSlugs[i]}/`, match: g.match, total: g.total }, unscored(g)));
-		const catCrumb = scoredRow({ label: cat.name, ...totals(cat) }, unscored(cat));
+		const groupKids = cat.groups.map((g, i) => scoredRow({ g, label: esc(g.name), href: `${groupSlugs[i]}/`, match: g.match, total: g.total }, g));
+		const catCrumb = scoredRow({ label: cat.name, ...totals(cat) }, cat);
 		// (a coverage matrix is its own page beside the groups', its folder unique among theirs)
 		const cov = cat.coverage ? coverageCrumb(cat, slugs([...cat.groups.map((g) => g.name), 'Coverage']).at(-1)) : null;
 		// (the category's own row and its groups' share one N / M width, so all their bars line up)
@@ -458,24 +506,25 @@ export function renderSite(data, results = null) {
 		// theirs and the coverage matrix's)
 		const howDir = cat.how ? slugs([...cat.groups.map((g) => g.name), 'Coverage', 'How']).at(-1) : null;
 		const rule = `${esc(cat.match)}${cat.roblox ? ` ${esc(cat.roblox)}.` : ''}${howDir ? ` <a href="${howDir}/">How it's measured</a>` : ''}`;
-		page(`${cat.id}/`, [catCrumb], `<p class="rule">${rule}</p>${list(metLast(groupKids), 'rows', width)}${notScored(unscored(cat))}${onPcWhen(cat)}${cov ? list([cov], 'rows coverage', width) : ''}`, width);
+		page(`${cat.id}/`, [catCrumb], `<p class="rule">${rule}</p>${list(metLast(groupKids), 'rows', width)}${notScored(unscored(cat))}${notRunWhy(cat)}${maintainersWhen(cat)}${cov ? list([cov], 'rows coverage', width) : ''}`, width);
 		if (cov) coveragePages(data, cat, catCrumb, cov, page);
 		if (howDir) page(`${cat.id}/${howDir}/`, [catCrumb, { label: "How it's measured", plain: true }], cat.how.map((p) => `<p>${esc(p)}</p>`).join(''));
 
 		for (const [i, { g }] of groupKids.entries()) {
 			const groupDir = `${cat.id}/${groupSlugs[i]}/`;
-			const groupCrumb = scoredRow({ label: g.name, match: g.match, total: g.total }, unscored(g));
+			const groupCrumb = scoredRow({ label: g.name, match: g.match, total: g.total }, g);
 			const cases = [...g.failing.map((f) => ({ ...f, passing: false })), ...(g.passing ?? []).map((p) => ({ ...p, passing: true }))];
-			// (the cases not scored take their folder names after the scored ones, so those keep theirs)
-			const caseSlugs = slugs([...cases, ...(g.unscored ?? [])].map((c) => c.name));
+			// (the cases not scored, then those not run here, take their folder names after the scored ones, so those keep theirs)
+			const caseSlugs = slugs([...cases, ...(g.unscored ?? []), ...(g.notRun ?? [])].map((c) => c.name));
 			const kids = cases.map((c, k) => {
 				const r = own(own(own(results?.categories, cat.id), g.name), c.name);
 				const counts = r ? { match: r.lines.length - r.differ.length, total: r.lines.length } : { match: c.match, total: c.total };
-				const label = c.installed ? `${name(c.name)} <span class="installed">PC with Studio</span>` : name(c.name);
+				const label = c.installed ? `${name(c.name)} <span class="installed">maintainers' run</span>` : name(c.name);
 				return { ...c, ...counts, r, label, href: r ? `${caseSlugs[k]}/` : undefined, anchor: caseSlugs[k] };
 			});
 			const apartKids = (g.unscored ?? []).map((u, k) => ({ label: name(u.name), note: u.reason, anchor: caseSlugs[cases.length + k] }));
-			page(groupDir, [catCrumb, groupCrumb], `${casesBody(g, kids, apartKids)}${onPcWhen(g)}`);
+			const awayKids = (g.notRun ?? []).map((u, k) => ({ label: name(u.name), away: u.reason, anchor: caseSlugs[cases.length + apartKids.length + k] }));
+			page(groupDir, [catCrumb, groupCrumb], `${casesBody(g, kids, apartKids, awayKids)}${maintainersWhen(g)}`);
 
 			for (const kid of kids.filter((k) => k.r)) {
 				page(`${groupDir}${kid.href}`, [catCrumb, groupCrumb, { label: kid.name, match: kid.match, total: kid.total }], resultsBody(data, kid, kid.r, 3));
@@ -498,7 +547,7 @@ function shell(data, engine, crumbs, body, width) {
 		? `<li aria-current="page">${name(c.label)}</li>`
 		: `<li><a href="${up(depth - k)}">${name(c.label)}</a></li>`)).join('');
 	const current = crumbs.at(-1);
-	const ownRow = current ? row({ label: name(current.label), match: current.match, total: current.total, note: current.note, plain: current.plain, tag: 'h1' }) : '';
+	const ownRow = current ? row({ label: name(current.label), match: current.match, total: current.total, notRun: current.notRun, note: current.note, plain: current.plain, tag: 'h1' }) : '';
 	const site = depth ? `<a class="site" href="${up(depth)}">Parity with Roblox</a>` : '<h1 class="site">Parity with Roblox</h1>';
 	const title = [...trail].reverse().map((c) => c.label).join(' · ');
 	const repoHref = `https://github.com/${data.repo}`;
@@ -537,19 +586,23 @@ export function renderSummarySvg(data, theme = 'light') {
 	const c = SUMMARY_THEMES[theme];
 	if (!c) throw new Error(`renderSummarySvg: no theme ${theme}`);
 	const width = 640, top = 40, row = 52, barTop = 26, barHeight = 10;
-	const cats = data.categories.map((cat) => ({ name: cat.name, ...totals(cat) }));
+	const cats = data.categories.map((cat) => scoredRow({ name: cat.name, ...totals(cat) }, cat));
+	// (the same counts as the page's rows, on one line; a category that scores nothing reads as what it left out, never as 0%)
+	const figures = (t) => (t.note ?? tallies(t).join(' · '));
 	const rows = Math.max(cats.length, 1);
 	const height = top + (rows - 1) * row + barTop + barHeight + 2;
 	const when = `${data.version ? `v${data.version}, ` : ''}${day(data.measured)}`;
 	const label = cats.length
-		? cats.map((t) => `${t.name} ${percent(t.match, t.total)} (${count(t.match)} / ${count(t.total)})`).join(', ')
+		? cats.map((t) => `${t.name} ${t.note ?? `${percent(t.match, t.total)} (${figures(t)})`}`).join(', ')
 		: 'nothing scored yet';
 	const body = cats.length ? cats.map((t, i) => {
 		const y = top + i * row;
-		const w = t.total === 0 ? 0 : (t.match / t.total) * width;
+		const w = !t.total ? 0 : (t.match / t.total) * width;
 		const fill = w > 0 ? `<rect x="0" y="${y + barTop}" width="${w.toFixed(2)}" height="${barHeight}" rx="4" fill="${STANDING_COLORS[standing(t.match, t.total)]}"/>` : '';
 		return `<text x="0" y="${y + 16}">${esc(t.name)}</text>`
-			+ `<text x="${width}" y="${y + 16}" text-anchor="end" class="f"><tspan class="b">${percent(t.match, t.total)}</tspan>  ${count(t.match)} / ${count(t.total)}</text>`
+			+ (t.note
+				? `<text x="${width}" y="${y + 16}" text-anchor="end" class="f m">${esc(t.note)}</text>`
+				: `<text x="${width}" y="${y + 16}" text-anchor="end" class="f"><tspan class="b">${percent(t.match, t.total)}</tspan>  ${figures(t)}</text>`)
 			+ `<rect x="0" y="${y + barTop}" width="${width}" height="${barHeight}" rx="4" fill="${c.track}"/>${fill}`;
 	}).join('\n') : `<text x="0" y="${top + 16}" class="m">Nothing scored yet.</text>`;
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="title">

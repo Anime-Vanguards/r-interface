@@ -86,7 +86,7 @@ built".
 
 - **Roblox's player scripts** (the PlayerModule, the character's Animate) come only from a Studio install, and their
   source is never committed or downloaded here. Public CI has no Studio, so the scenarios that need them show
-  "needs Studio" in their group and count as not matching. `--roblox-content <Studio's content folder>` plays them
+  "not run here" in their group, counted as neither a match nor a miss. `--roblox-content <Studio's content folder>` plays them
   where Studio is installed. The playground's own controls exercise the same engine calls in every run.
 - **Features r-interface play doesn't have yet** fail at their first step: several players (a scenario that `needs`
   `players`), and sound (`sound`) with an r-interface from before it had it. r-interface play says it has one by listing it in its

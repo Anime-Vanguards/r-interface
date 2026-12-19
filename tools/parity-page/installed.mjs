@@ -7,7 +7,8 @@
 //   { "schema": 1, "repo": "r-interface", "groups": { "<record id>": {
 //     "commit": "<sha its cases ran at>", "pins": { "r-engine": "<sha>" }, "studio": "0.751.0.1", "date": "YYYY-MM-DD",
 //     "sources": { "<file or folder>": "<digest>" },
-//     "cases": { "<case name>": { "result": "pass" | "fail", "note": "why it fails", "numbers": <the figures behind it, optional> } } } } }
+//     "cases": { "<case name>": { "result": "pass" | "fail" | "not run" | "unscored", "note": "why it fails, or why that run could not
+//       run or score it", "numbers": <the figures behind it, optional> } } } } }
 //
 // A group's sources are what its cases are made of and run through: its case file, the test helpers it shares and the folders of the
 // code under test. The command's configuration names them: [{ path, skip? }] a record id, `skip` a regular expression over the paths
@@ -26,6 +27,8 @@ import { join } from 'node:path';
 export const SCHEMA = 1;
 export const NEEDS = 'studio-install';
 export const INSTALLED_FILE = 'data/parity/installed.json';
+// A case's result in the file: it passed or failed there, or that run could not run it (a font even the install lacks) or score it
+const RESULTS = ['pass', 'fail', 'not run', 'unscored'];
 
 const isMap = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const sha = (...parts) => {
@@ -74,7 +77,8 @@ export function installedProblems(data) {
 		if (typeof g.studio !== 'string' || !g.studio) problems.push(`${id}: missing studio`);
 		if (!isMap(g.pins)) problems.push(`${id}: pins is not an object`);
 		if (!isMap(g.sources) || !Object.keys(g.sources).length || !Object.values(g.sources).every((d) => /^[0-9a-f]{64}$/.test(d ?? ''))) problems.push(`${id}: names no sources with their digests`);
-		if (!isMap(g.cases) || !Object.values(g.cases).every((c) => isMap(c) && ['pass', 'fail'].includes(c.result))) problems.push(`${id}: a case's result is neither pass nor fail`);
+		if (!isMap(g.cases) || !Object.values(g.cases).every((c) => isMap(c) && RESULTS.includes(c.result))) problems.push(`${id}: a case's result is none of ${RESULTS.join(', ')}`);
+		else if (!Object.values(g.cases).every((c) => ['pass', 'fail'].includes(c.result) || (typeof c.note === 'string' && c.note))) problems.push(`${id}: a case not run or not scored there says no reason`);
 	}
 	return problems;
 }
@@ -113,24 +117,35 @@ export function loadInstalled({ root, pins, sources, publicText }) {
 	return { groups, stale };
 }
 
-// A CI record ({ total, match, failing, passing }) with each case it could not run for lack of an install counted as the PC's run found
-// it: a pass moves to `passing`, with the run it is from as its `installed`; a fail stays, with the PC's note. Every other case stays as
-// CI has it.
+// A CI record ({ total, match, failing, passing }) with each case it could not run for lack of an install counted as the PC's run (the
+// maintainers' run) found it: a pass moves to `passing` and a fail stays, with that run's note, each with the run it is from as its
+// `installed`. A case that run has no current result for is not run here: it moves to `notRun` with its reason (CI's note and why the
+// record does not answer it), out of `total`, a match nor a miss. Every other case stays as CI has it.
 export function withInstalled(record, id, installed) {
 	const group = installed?.groups[id];
-	if (!group) return record;
-	const run = { studio: group.studio, date: group.date, commit: group.commit };
+	const stale = installed?.stale?.find((s) => s.group === id);
+	const run = group ? { studio: group.studio, date: group.date, commit: group.commit } : null;
+	const unanswered = stale ? `the maintainers' run is out of date (${stale.why})` : group ? "the maintainers' run did not record it" : "no maintainers' run has recorded it";
 	let touched = false;
-	const passing = [], failing = [];
+	const passing = [], failing = [], notRun = [];
 	for (const c of record.failing) {
-		const entry = c.needs === NEEDS && c.not_run === true && Object.hasOwn(group.cases, c.name) ? group.cases[c.name] : null;
-		if (entry) touched = true;
-		if (entry?.result === 'pass') {
-			const { note, not_run, ...rest } = c;
-			passing.push({ ...rest, installed: run });
-		} else failing.push(entry ? { ...c, note: `on a PC with Studio installed: ${entry.note ?? 'differs'}` } : c);
+		if (c.needs !== NEEDS || c.not_run !== true) { failing.push(c); continue; }
+		touched = true;
+		const entry = group && Object.hasOwn(group.cases, c.name) ? group.cases[c.name] : null;
+		const { note, not_run, ...rest } = c;
+		if (entry?.result === 'pass') passing.push({ ...rest, installed: run });
+		else if (entry?.result === 'fail') failing.push({ ...rest, note: `in the maintainers' run: ${entry.note ?? 'differs'}`, installed: run });
+		else notRun.push({ name: c.name, reason: `${note ?? 'needs a Roblox install'}; ${entry ? `the maintainers' run could not run it either: ${entry.note}` : unanswered}`, ...(c.path !== undefined ? { path: c.path } : {}), ...(c.line !== undefined ? { line: c.line } : {}) });
 	}
-	return touched ? { ...record, match: record.match + passing.length, failing, passing: [...(record.passing ?? []), ...passing] } : record;
+	if (!touched) return record;
+	return {
+		...record,
+		total: record.total - notRun.length,
+		match: record.match + passing.length,
+		failing,
+		passing: [...(record.passing ?? []), ...passing],
+		...(notRun.length ? { notRun: [...(record.notRun ?? []), ...notRun] } : {}),
+	};
 }
 
 // The group a run's `record` makes: its cases that need an install, one result a name (of two cases of one name both must pass). Null

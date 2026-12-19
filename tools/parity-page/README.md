@@ -18,7 +18,7 @@ r-object, r-interface) publishes its own site; the tabs at the top of every page
   `native/src/engine/input/docs/enums.luau`, a case per enum item of `scope-input.json` with the value the reference gives
   it; run it again after changing that scope's enums. Those cases score their own row only: a value check is a lookup,
   so an enum item counts in API coverage only once a behaviour case names it (`LOOKUP_RECORDS` in `collect.mjs`).
-- `installed.mjs`, `check-installed.mjs` (r-interface's command): the cases only a PC with Studio can run, below.
+- `installed.mjs`, `check-installed.mjs` (r-interface's command): the maintainers' run of the cases the public run can't check, below.
 - `render.mjs`, `build.mjs`, `page.css`, `page.js`, `test.mjs`: the site itself. They are the same in all three
   repositories, so change them in all three together.
 
@@ -51,24 +51,42 @@ must say the same in both, and a marker that is misspelled, below the code, or n
 file that needs a device these can't describe (insets, a phone's screen) keeps a test of its own in `docs_tests.rs`
 with `docs_on` and a row in `CATEGORIES`, and no marker: the marker test refuses a file that a test of its own runs too.
 
-## Cases that need a Studio install
+## Cases the public run can't check
 
-Some cases can only run on a machine with Roblox Studio installed (the ones that use its default player scripts or its fonts). CI has
-none and records each as not run (`needs` and `not_run` in its record). On a PC with Studio,
+A case is a match, a miss, or **not run here**: the run behind the page could not check it, and the page says what it lacked. A case not
+run here is in neither the matches nor the misses, so in no bar; each row gives the three counts apart ("N match · M differ", then
+"K not run here" on a line of its own), a category's page lists the reasons with how many each kept out, and a group's page lists the
+cases with their reasons below the matching ones. A case with no Roblox answer yet (not recorded in Studio) is still a miss: that gap is
+in the recordings, not in the run.
+
+The public run lacks three things. Roblox Studio's player scripts, which some documented cases run with. Studio's fonts: it downloads open
+copies of four families (`tools/studio-recordings/fonts.mjs`), and they measure some text differently from Studio's own files (the open
+Source Sans Pro gives other glyph positions than Studio's), so a Studio recording with text is not scored there. And most of Studio's
+captures, which stay in the private repository, so most pictures are not scored there either.
+
+The maintainers' run checks those cases on a PC with Studio installed, with its fonts and every capture:
 
 ```sh
 node tools/parity-page/check-installed.mjs --studio <version>
 ```
 
 runs the groups that have no current record (`--all`: every group; `--group <id>`: one) and writes `data/parity/installed.json`, which is
-committed. Each group holds its cases' results, r-interface's commit, the r-engine pin, Studio's version, the date and a digest of each
-of its sources. Results only, nothing from the install. `--list` shows what is current. `installed.mjs` has the format.
+committed. `docs-<file>` groups are documented cases whose CI record says they did not run for lack of an install (`needs` and `not_run`);
+`studio-<area>` groups are the Studio recordings of an area that the public run can't score (a scene's values where it has text, its
+picture where it has one), run on this checkout's release build. Each group holds its cases' results (pass, fail, or that the
+maintainers' run could not run or score it either, with why) and their counts (values or pixels that match, of how many), r-interface's
+commit, the r-engine pin, Studio's version, the date and a digest of each of its sources. Results and counts only: no values, captures,
+pixels, fonts or font measures. `--list` shows what is current. `installed.mjs` has the format.
 
-- `collect.mjs` counts a case from that file only where CI says it did not run for lack of an install. A case CI ran keeps CI's result.
-- The page gives their number apart ("N checked on a PC with Studio installed"), marks each case and names each run's Studio version and date.
+- `collect.mjs` counts a case from that file only where the public run could not check it. A case that run checked keeps its result.
+- The page marks each case from that run ("maintainers' run"), gives their number apart and names each run by its commit and date.
 - A group is stale once the r-engine pin or one of its sources changes: its case file, the test helpers it shares, or a folder of the code its
-  cases run through. `GROUPS` in `check-installed.mjs` names them, so a change to the input code leaves the font cases current. A stale
-  group's cases are "not run" again until the command is run again, and `collect.mjs` prints them.
+  cases run through (for a `studio-<area>` group: the area's recordings, the tool that scores them and r-interface's code). `GROUPS` in
+  `check-installed.mjs` names them. A stale group's cases are not run here again until the command is run again, with why, and
+  `collect.mjs` prints them, so a record can't go stale silently.
+- The merge train keeps it current: after a batch passes, when `--list` names a stale group, it runs the command on the build that batch
+  made and lands the new record with the batch. A studio group takes about four minutes then, the docs groups no time (they read the
+  batch's own test records); nothing runs when every group is current.
 - A digest is of the text the repository publishes, so the command and the page's build get the same one from any checkout of it.
 
 ## Run it locally
@@ -118,9 +136,11 @@ A category's bar is the sum of its groups. `failing` may list fewer cases than `
 older data does not have) fewer than `match`; the page says how many it leaves out. A failing case may give `match`
 and `total` instead of a `note`: how many of its results (or frames: `unit`) match Roblox, of how many. The page then
 draws it as a small bar with its share. `path` and `line` link a case's results page to its source at `commit`.
-A passing case with `"installed": { "studio": "...", "date": "...", "commit": "..." }` was checked on a PC with Studio installed, in that run. A group may also list `unscored`: cases it does not score, each `{ "name": "...", "reason": "..." }` (a scene whose
-Roblox frames cannot decide it, say). They are in no bar, nor in `total`; the pages count them apart, and the group's
-page lists them below the scored cases with their reasons. A group that scores nothing has `total` 0 and reads "N not
+A case with `"installed": { "studio": "...", "date": "...", "commit": "..." }`, matching or not, was checked in the maintainers' run
+named, on a PC with Studio installed (below). A group may also list `notRun`: cases the run behind the page could not check, each
+`{ "name": "...", "reason": "..." }` with what it lacked ("not run here"), and `unscored`: cases it does not score, in the same form (a
+scene whose Roblox frames cannot decide it, say). Neither is in a bar nor in `total`; the pages count them apart, and the group's page
+lists them below the scored cases with their reasons. A group that scores nothing has `total` 0 and reads "N not run here" or "N not
 scored" in place of a bar.
 `build.mjs` refuses data that does not validate (`validate()` in `render.mjs`).
 

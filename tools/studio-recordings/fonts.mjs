@@ -10,16 +10,21 @@
 //
 // The revision is the same for every family: the last one that had all four as a file per weight and style, which is how
 // r-interface reads a family (the next one, google/fonts 70b0fc8, replaced them with variable fonts). It was not picked by
-// what matches: a scene whose text differs with these files is a miss.
+// what matches.
 //
-// Builder Sans has no such source (its license covers making content for Roblox), so run.mjs leaves the scenes that use
-// it unchecked on such a machine, and the page counts them as misses.
+// These files are not the ones Studio installs (the open Source Sans Pro measures some strings differently from Studio's own
+// copy), so run.mjs scores no scene with text on such a machine: each is "not run here", and the parity page counts it from the
+// maintainers' run on a PC with Studio installed (tools/parity-page/check-installed.mjs). They let a contributor run the scenes
+// with text all the same, close to Studio. Builder Sans has no such source (its license covers making content for Roblox).
+// The folder says it holds these fonts in OPEN_MARKER, which run.mjs reads.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const LIST = join(dirname(fileURLToPath(import.meta.url)), 'fonts.json');
+// (the file in the output folder that says it holds these open fonts, not a Studio install's)
+export const OPEN_MARKER = 'open-fonts.json';
 const WEIGHTS = { Thin: 100, ExtraLight: 200, Light: 300, Regular: 400, Medium: 500, SemiBold: 600, Bold: 700, ExtraBold: 800, Black: 900 };
 
 // "SemiBoldItalic" as { weight: 600, style: "italic" }
@@ -70,6 +75,7 @@ export async function prepareFonts(out, { list = JSON.parse(readFileSync(LIST, '
 		}));
 		writeFileSync(join(fonts, 'families', `${family}.json`), `${JSON.stringify(familyFile(family, Object.keys(files).map((path) => path.split('/').pop())), null, '\t')}\n`);
 	}
+	writeFileSync(join(out, OPEN_MARKER), `${JSON.stringify({ repository: list.repository, revision: list.revision, families: list.families.map((f) => f.family) })}\n`);
 	return out;
 }
 

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { GROUPS, SOURCES, enginePin, exportedText, toRun } from './check-installed.mjs';
+import { GROUPS, SOURCES, STUDIO_AREAS, enginePin, exportedText, toRun } from './check-installed.mjs';
+import { loadPublished } from '../studio-recordings/run.mjs';
 import { coverageCategories, recordedCategories } from './collect.mjs';
 import { INSTALLED_FILE, NEEDS, installedGroup, loadInstalled, sourceDigest, withInstalled } from './installed.mjs';
 import { renderSite, validate } from './render.mjs';
@@ -50,9 +51,13 @@ test('a case CI could not run for lack of an install counts as the PC found it, 
 		const got = withInstalled(record, 'docs-modes', load(root));
 		assert.deepEqual([got.match, got.total], [2, 3]);
 		assert.deepEqual(got.passing.map((c) => [c.name, c.installed]), [['zero', undefined], ['one', RUN]]);
-		assert.deepEqual(got.failing.map((c) => [c.name, c.note]), [['two', 'on a PC with Studio installed: the camera moves']]);
-		assert.equal(withInstalled(record, 'docs-other', load(root)), record);
-		assert.equal(withInstalled(record, 'docs-modes', null), record);
+		assert.deepEqual(got.failing.map((c) => [c.name, c.note, c.installed]), [['two', "in the maintainers' run: the camera moves", RUN]]);
+		assert.equal(got.notRun, undefined);
+		// (with no record of the group, they are not run here: in neither the matches nor the misses, each with its reason)
+		for (const none of [withInstalled(record, 'docs-other', load(root)), withInstalled(record, 'docs-modes', null)]) {
+			assert.deepEqual([none.match, none.total, none.failing], [1, 1, []]);
+			assert.deepEqual(none.notRun, ['one', 'two'].map((name) => ({ name, reason: `${NOTE}; no maintainers' run has recorded it`, path: 'modes.luau', line: 1 })));
+		}
 	});
 });
 
@@ -70,13 +75,14 @@ test('a stale record does not count, and says why', () => {
 		const stale = (installed) => installed.stale.map((s) => [s.group, s.cases, s.why]);
 		const repinned = load(root, { 'r-engine': 'c'.repeat(40) });
 		assert.deepEqual(stale(repinned), [['docs-modes', ['one'], 'the r-engine pin changed'], ['docs-text', ['font'], 'the r-engine pin changed']]);
-		assert.equal(withInstalled(record, 'docs-modes', repinned), record);
+		const notRun = (installed) => withInstalled(record, 'docs-modes', installed).notRun?.map((c) => c.reason);
+		assert.deepEqual(notRun(repinned), [`${NOTE}; the maintainers' run is out of date (the r-engine pin changed)`]);
 		// (the same text with other line ends is the same case)
 		put(root, 'modes.luau', 'Case(1)\r\nCase(2)\r\n');
 		assert.deepEqual(stale(load(root)), []);
 		put(root, 'modes.luau', 'Case(1)\nCase(3)\n');
 		assert.deepEqual(stale(load(root)), [['docs-modes', ['one'], 'modes.luau changed']]);
-		assert.equal(withInstalled(record, 'docs-modes', load(root)), record);
+		assert.deepEqual(notRun(load(root)), [`${NOTE}; the maintainers' run is out of date (modes.luau changed)`]);
 		rmSync(join(root, 'modes.luau'));
 		assert.equal(load(root).stale.length, 1);
 	});
@@ -161,8 +167,8 @@ test('the command runs the groups with no current record, every one, or the one 
 test('a case the record does not have does not count', () => {
 	checkout([ran('one')], [], (root) => {
 		const got = withInstalled({ total: 2, match: 0, passing: [], failing: [missed('one'), missed('new')] }, 'docs-modes', load(root));
-		assert.equal(got.match, 1);
-		assert.deepEqual(got.failing, [missed('new')]);
+		assert.deepEqual([got.match, got.total, got.failing], [1, 1, []]);
+		assert.deepEqual(got.notRun, [{ name: 'new', reason: `${NOTE}; the maintainers' run did not record it`, path: 'modes.luau', line: 1 }]);
 	});
 });
 
@@ -186,11 +192,14 @@ test("r-interface's groups name sources and tests that exist, and every case fil
 	const tests = readFileSync(join(REPO, 'native/src/engine/input/docs_tests.rs'), 'utf8');
 	for (const [id, g] of Object.entries(GROUPS)) {
 		for (const source of g.sources) assert.ok(sourceDigest(REPO, source), `${id}: ${source.path}`);
-		assert.match(tests, new RegExp(`fn ${g.test}\\(\\) \\{\\s+docs(?:_on|_each)?\\(Some\\("${id.slice(5)}"\\)`), id);
+		if (g.area) assert.equal(id, `studio-${g.area}`);
+		else assert.match(tests, new RegExp(`fn ${g.test}\\(\\) \\{\\s+docs(?:_on|_each)?\\(Some\\("${id.slice(5)}"\\)`), id);
 	}
 	const docs = join(REPO, 'native/src/engine/input/docs');
 	const need = readdirSync(docs).filter((f) => f !== 'prelude.luau' && /^Install\(|\binstall = true\b|\bfont = "studio"/m.test(readFileSync(join(docs, f), 'utf8'))).map((f) => `docs-${f.slice(0, -5)}`);
-	assert.deepEqual(need.sort(), Object.keys(SOURCES).sort());
+	assert.deepEqual(need.sort(), Object.keys(SOURCES).filter((id) => id.startsWith('docs-')).sort());
+	// (and a group for every area of Studio recordings)
+	assert.deepEqual([...new Set(loadPublished().map((p) => p.area))].sort(), [...STUDIO_AREAS].sort());
 	assert.ok(!existsSync(join(REPO, INSTALLED_FILE)) || loadInstalled({ root: REPO, pins: enginePin(), sources: SOURCES }));
 });
 
@@ -214,10 +223,10 @@ test('the page counts them in its bars, gives their number apart, marks each and
 		broken.categories[0].groups[0].passing[1].installed = true;
 		assert.ok(validate(broken).length > 0);
 		const pages = Object.fromEntries(renderSite(data).map((p) => [p.dir, p.html]));
-		for (const [at, n] of [['', 2], ['c/', 2], ['c/modes/', 1], ['api-x/camera/', 2]]) assert.match(pages[at], new RegExp(`${n} checked on a PC with Studio installed`), at);
+		for (const [at, n] of [['', 2], ['c/', 2], ['c/modes/', 1], ['api-x/camera/', 2]]) assert.match(pages[at], new RegExp(`${n} checked in the maintainers' run`), at);
 		assert.equal(pages['c/modes/'].match(/class="installed"/g).length, 1);
-		assert.equal(pages['c/modes/'].match(/Studio 0\.751\.0\.1, 2026-12-1\d/g).length, 1);
+		assert.equal(pages['c/modes/'].match(/bbbbbbb, 2026-12-1\d/g).length, 1);
 		// (two groups' runs, each named)
-		assert.deepEqual(pages['api-x/camera/'].match(/Studio 0\.751\.0\.1, 2026-12-1\d/g), ['Studio 0.751.0.1, 2026-12-18', 'Studio 0.751.0.1, 2026-12-19']);
+		assert.deepEqual(pages['api-x/camera/'].match(/bbbbbbb, 2026-12-1\d/g), ['bbbbbbb, 2026-12-18', 'bbbbbbb, 2026-12-19']);
 	});
 });

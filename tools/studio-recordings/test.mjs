@@ -7,9 +7,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, parseEnvelope, ROOT, sameValue, textRefusal } from './run.mjs';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, NOT_RUN, parseEnvelope, robloxFonts, ROOT, runScene, sameValue, textRefusal } from './run.mjs';
 import { textDrawing } from './text-drawing.mjs';
-import { faceOf, LIST, prepareFonts } from './fonts.mjs';
+import { faceOf, LIST, OPEN_MARKER, prepareFonts } from './fonts.mjs';
+import { sceneCase, studioCases } from '../parity-page/check-installed.mjs';
 import { studioCategory } from '../parity-page/collect.mjs';
 import { validate, validateResults } from '../parity-page/render.mjs';
 
@@ -131,6 +132,9 @@ test('the open fonts come from one pinned revision, checked by SHA-256, with the
 		assert.deepEqual(asked.sort(), ['https://raw.githubusercontent.com/o/r/R/ofl/fam/OFL.txt', 'https://raw.githubusercontent.com/o/r/R/ofl/fam/static/Fam-Bold.ttf']);
 		assert.deepEqual(JSON.parse(readFileSync(join(out, 'fonts/families/Fam.json'), 'utf8')), { name: 'Fam', faces: [{ name: 'Bold', weight: 700, style: 'normal', assetId: 'rbxasset://fonts/Fam-Bold.ttf' }] });
 		assert.ok(existsSync(join(out, 'fonts/Fam-Bold.ttf')) && existsSync(join(out, 'licenses/Fam-OFL.txt')));
+		// (the folder says it holds open fonts, so a run there scores no scene with text)
+		assert.deepEqual(JSON.parse(readFileSync(join(out, OPEN_MARKER), 'utf8')), { repository: 'o/r', revision: 'R', families: ['Fam'] });
+		assert.equal(robloxFonts({ R_INTERFACE_ROBLOX_CONTENT: out }), 'open');
 		await prepareFonts(out, { list: small, get });
 		assert.equal(asked.length, 2, 'files already there are not downloaded again');
 		rmSync(join(out, 'fonts/Fam-Bold.ttf'));
@@ -177,7 +181,7 @@ test('a picture whose text was drawn the other way is refused, and one that does
 	assert.equal(textRefusal(text('whole'), 'whole'), null);
 	assert.match(textRefusal(text('quarter'), 'whole').refused, /quarter pixels in that session, and r-interface draws whole/);
 	assert.match(textRefusal(text(undefined), 'whole').note, /^not checked/);
-	assert.match(textRefusal(text('whole'), null).note, /^not checked/);
+	assert.equal(textRefusal(text('whole'), null).notRun, NOT_RUN.drawing);
 	assert.equal(textRefusal({ fonts: false, recorded: {} }, 'whole'), null);
 	// (refused: listed apart, in no count; its values still count)
 	const records = mkdtempSync(join(tmpdir(), 'r-interface-studio-refused-'));
@@ -208,5 +212,82 @@ test('the public repository holds exactly the Studio pictures data/studio/pictur
 		const [area, scene] = name.split('/');
 		const published = loadPublished().find((p) => p.area === area && p.scene === scene);
 		assert.equal(published?.data.pixels?.folder, 'pictures', `${name}: its scene's file finds it in data/studio/pictures/`);
+	}
+});
+
+test('a scene this machine or copy cannot check is not run here, with what it lacks', () => {
+	const content = mkdtempSync(join(tmpdir(), 'r-interface-studio-content-'));
+	try {
+		mkdirSync(join(content, 'fonts'));
+		assert.equal(robloxFonts({ R_INTERFACE_ROBLOX_CONTENT: content }), 'studio');
+		assert.equal(robloxFonts({}), false);
+	} finally {
+		rmSync(content, { recursive: true, force: true });
+	}
+	const data = { fixture: 'print("X")', run_id: 'X', viewport: [10, 10], fonts: true, recorded: { studio: 'Roblox Studio 0.751.1', folder: 'ui-text/none/2026-12-16-x', text_drawing: 'whole' }, rows: [['T', 3]], pixels: { file: 'none.studio.png', scale: 1 } };
+	const entry = { area: 'ui-text', scene: 'none', data };
+	// (open fonts or none: neither values nor picture are scored; a picture with no capture here says that first)
+	assert.deepEqual(runScene('no-engine', entry, { fonts: 'open', pixels: true }), { values: { notRun: NOT_RUN.openFonts }, pixels: { notRun: NOT_RUN.capture } });
+	assert.deepEqual(runScene('no-engine', entry, { fonts: false, pixels: false }), { values: { notRun: NOT_RUN.noFonts }, pixels: { notRun: NOT_RUN.noPixels } });
+});
+
+test("the maintainers' run keeps only a case's result and its counts, for the cases the public run can't score", () => {
+	assert.deepEqual(sceneCase({ total: 4, match: 4, differ: [], extra: [] }, 'values'), { result: 'pass', numbers: { match: 4, total: 4, unit: 'values' } });
+	assert.deepEqual(sceneCase({ total: 9, match: 7, worst: 30 }, 'pixels'), { result: 'fail', numbers: { match: 7, total: 9, unit: 'pixels' } });
+	assert.deepEqual(sceneCase({ notRun: 'no Michroma font' }, 'values'), { result: 'not run', note: 'no Michroma font' });
+	assert.deepEqual(sceneCase({ refused: 'drawn the other way' }, 'pixels'), { result: 'unscored', note: 'drawn the other way' });
+	// (a failure's message names the PC's paths: only what failed is kept)
+	assert.deepEqual(sceneCase({ note: 'r-interface failed: Command failed: C:\\x\\r-interface.exe' }, 'values'), { result: 'fail', note: 'r-interface failed' });
+	assert.deepEqual(sceneCase({ note: 'not checked: the recording does not say' }, 'pixels'), { result: 'fail', note: 'not checked: the recording does not say' });
+	const base = { recorded: { studio: 'Roblox Studio 0.751.1' }, rows: [['A', 1]] };
+	const published = [
+		{ area: 'ui-text', scene: 'words', data: { ...base, fonts: true, pixels: { file: 'w.png' } } },
+		{ area: 'ui-text', scene: 'boxes', data: { ...base } },
+		{ area: 'ui-text', scene: 'later', data: { why: 'not recorded yet' } },
+		{ area: 'ui-draw', scene: 'paint', data: { ...base, pixels: { file: 'p.png' } } },
+	];
+	const run = { scenes: { 'ui-text/words': { values: { total: 1, match: 1, differ: [] }, pixels: { total: 4, match: 3, worst: 9 } }, 'ui-text/boxes': { values: { total: 1, match: 0, differ: [[0, 2]] } } } };
+	// (a scene without text, the public run scores itself; one without a recording has nothing to score)
+	assert.deepEqual(studioCases('ui-text', run, published), { words: { result: 'pass', numbers: { match: 1, total: 1, unit: 'values' } }, 'words (pixels)': { result: 'fail', numbers: { match: 3, total: 4, unit: 'pixels' } } });
+	assert.throws(() => studioCases('ui-draw', run, published), /has no scene ui-draw\/paint/);
+	// (nor one the repository does not publish)
+	assert.deepEqual(studioCases('ui-text', run, published.map((p) => ({ ...p, file: p.scene })), (file) => file !== 'words'), {});
+});
+
+test("the page counts a case not run here from the maintainers' run while it is current, else as not run here", () => {
+	const base = { schema: 1, question: 'q', viewport: [10, 10], run_id: 'PUB', fixture: 'print("PUB")', recorded: { studio: 'Roblox Studio 0.751.1', folder: 'ui-text/x/2026-12-16-x' }, rows: [['T', 3], ['U', 4]] };
+	const published = ['a', 'b', 'c', 'd'].map((scene) => ({ area: 'ui-text', scene, file: `data/studio/recordings/ui-text/${scene}.json`, data: { ...base, fonts: true, pixels: { file: `${scene}.studio.png`, scale: 1 } } }));
+	const records = mkdtempSync(join(tmpdir(), 'r-interface-studio-maintainers-'));
+	try {
+		const away = { values: { notRun: NOT_RUN.openFonts }, pixels: { notRun: NOT_RUN.capture } };
+		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, fonts: 'open', scenes: { 'ui-text/a': away, 'ui-text/b': away, 'ui-text/c': away, 'ui-text/d': away } }));
+		const run = { studio: '0.751.0.1', date: '2026-12-19', commit: 'f'.repeat(40) };
+		const cases = {
+			a: { result: 'pass', numbers: { match: 2, total: 2, unit: 'values' } },
+			'a (pixels)': { result: 'fail', numbers: { match: 7, total: 9, unit: 'pixels' } },
+			b: { result: 'not run', note: 'this machine has no Michroma font' },
+			'b (pixels)': { result: 'unscored', note: 'drawn the other way' },
+			c: { result: 'fail', note: 'r-interface failed: x' },
+		};
+		const installed = { groups: { 'studio-ui-text': { ...run, pins: {}, sources: {}, cases } }, stale: [] };
+		const { category } = studioCategory(records, { published, installed });
+		const text = category.groups.find((g) => g.name === 'Text');
+		assert.deepEqual([text.total, text.match], [3, 1]);
+		assert.deepEqual(text.passing, [{ name: 'a', path: published[0].file, installed: run }]);
+		assert.deepEqual(text.failing, [{ name: 'a (pixels)', match: 7, total: 9, unit: 'pixels', path: published[0].file, installed: run }, { name: 'c', note: "in the maintainers' run: r-interface failed: x", path: published[2].file, installed: run }]);
+		assert.deepEqual(text.unscored, [{ name: 'b (pixels)', reason: 'drawn the other way' }]);
+		assert.deepEqual(text.notRun.map((u) => [u.name, u.reason]), [
+			['b', `${NOT_RUN.openFonts}; the maintainers' run could not run it either: this machine has no Michroma font`],
+			['c (pixels)', `${NOT_RUN.capture}; the maintainers' run did not record it`],
+			['d', `${NOT_RUN.openFonts}; the maintainers' run did not record it`],
+			['d (pixels)', `${NOT_RUN.capture}; the maintainers' run did not record it`],
+		]);
+		assert.deepEqual(validate({ schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] }), []);
+		// (a stale record counts nothing, and says why)
+		const stale = studioCategory(records, { published, installed: { groups: {}, stale: [{ group: 'studio-ui-text', cases: Object.keys(cases), why: 'native/src changed' }] } }).category.groups.find((g) => g.name === 'Text');
+		assert.deepEqual([stale.total, stale.notRun.length], [0, 8]);
+		assert.equal(stale.notRun[0].reason, `${NOT_RUN.openFonts}; the maintainers' run is out of date (native/src changed)`);
+	} finally {
+		rmSync(records, { recursive: true, force: true });
 	}
 });

@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 // Runs r-interface's parity cases that need a Roblox Studio install, on a PC that has one, and writes what they found to
-// data/parity/installed.json (installed.mjs), which the parity page counts them from:
+// data/parity/installed.json (installed.mjs), which the parity page counts them from. This is the maintainers' run: the public run
+// can't check these cases. Two kinds of group:
+// - docs-<file>: documented cases that need Studio's player scripts or fonts, from their Rust test's records.
+// - studio-<area>: the Studio recordings of that area (tools/studio-recordings/) that the public copy can't score, each scene's values
+//   where it has text (the public run has no Studio fonts, only open copies that measure some text differently) and its picture where
+//   it has one (most of Studio's captures stay in this private repository). They run on the release build this checkout has
+//   (native/target/release/r-interface.exe, or R_INTERFACE_BIN), with Studio's own fonts and --pixels: a few minutes. Without that
+//   build or Studio's fonts they are left as they are, and the command says so.
 //
 //   node tools/parity-page/check-installed.mjs --studio <version>          (the groups that are stale or not recorded yet)
 //   node tools/parity-page/check-installed.mjs --studio <version> --all    (every group; --group <id> one)
@@ -16,7 +23,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { INSTALLED_FILE, SCHEMA, installedGroup, installedProblems, loadInstalled, readInstalled } from './installed.mjs';
+import { INSTALLED_FILE, SCHEMA, installedGroup, installedProblems, loadInstalled, readInstalled, sourceDigests } from './installed.mjs';
+import { loadPublished, robloxFonts, runScenes } from '../studio-recordings/run.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DOCS = 'native/src/engine/input/docs';
@@ -35,7 +43,18 @@ const PLAY = { path: 'native/src/play', skip: '(^|_)tests\\.rs$' };
 const TEXT = [{ path: 'native/src/engine/text', skip: '_tests\\.rs$' }, { path: 'native/src/glyphs.rs' }, { path: 'native/src/glyphs' }];
 const RENDER = { path: 'native/src/render', skip: '(^|_)tests\\.rs$' };
 
-// The groups with cases that need an install, each with its test and its sources
+// A Studio recordings area's group: its scenes (the area's folder of them), the tool that runs and scores them, and all of
+// r-interface's code but its tests, which lays out, measures and draws every scene
+export const STUDIO_AREAS = ['ui-draw', 'ui-image', 'ui-layout', 'ui-richtext', 'ui-style', 'ui-text', 'ui-world'];
+const studio = (area) => [
+	{ path: `data/studio/recordings/${area}` },
+	{ path: 'tools/studio-recordings/run.mjs' },
+	{ path: 'tools/studio-recordings/text-drawing.mjs' },
+	{ path: 'native/build.rs' },
+	{ path: 'native/src', skip: '(^|/|_)tests\\.rs$|(^|/)tests/|^engine/input/docs/' },
+];
+
+// The groups with cases that need an install, each with its test (or, for a Studio recordings area, `area`) and its sources
 export const GROUPS = {
 	'docs-modes': { test: 'camera_and_movement_modes_as_documented', sources: group('modes', INPUT, SESSION, PLAY) },
 	'docs-modes_touch': { test: 'touch_camera_and_movement_modes_as_documented', sources: group('modes_touch', INPUT, SESSION, PLAY) },
@@ -43,7 +62,36 @@ export const GROUPS = {
 	'docs-gui_effects_api': { test: 'drawn_effects_and_text_as_documented', sources: group('gui_effects_api', ...TEXT, RENDER) },
 	// (cases that measure text in Studio's fonts: the removed Enum.Font items, tabs)
 	'docs-gui_text_api': { test: 'text_properties_and_fonts_as_documented', sources: group('gui_text_api', ...TEXT) },
+	...Object.fromEntries(STUDIO_AREAS.map((area) => [`studio-${area}`, { area, sources: studio(area) }])),
 };
+
+// A scene's case as the maintainers' run found it: { result: 'pass' | 'fail' | 'not run' | 'unscored', note?, numbers? }, from
+// run.mjs's record of its values or its picture. `numbers` are the counts behind it (values or pixels that match, of how many),
+// nothing else: no value, pixel or font measure.
+export function sceneCase(outcome, unit) {
+	if (outcome.notRun) return { result: 'not run', note: outcome.notRun };
+	if (outcome.refused) return { result: 'unscored', note: outcome.refused };
+	// (a failure to run or draw is kept without its message, which names this PC's paths)
+	if (outcome.note) return { result: 'fail', note: /^(r-interface failed|not drawn):/.test(outcome.note) ? outcome.note.split(':')[0] : outcome.note };
+	const numbers = { match: outcome.match, total: outcome.total, unit };
+	return outcome.match === outcome.total ? { result: 'pass', numbers } : { result: 'fail', numbers };
+}
+
+// The cases of a Studio recordings area that the public run can't score, from a run of its scenes: each recorded scene's values
+// where it has text, and its picture where it has one. A scene the repository does not publish (`shown(file)` false) has none.
+export function studioCases(area, run, published = loadPublished(), shown = () => true) {
+	const cases = {};
+	for (const { scene, file, data } of published.filter((p) => p.area === area && p.data.recorded && shown(p.file))) {
+		const record = run.scenes[`${area}/${scene}`];
+		if (!record) throw new Error(`studio-${area}: the run has no scene ${area}/${scene}`);
+		if (data.fonts) cases[scene] = sceneCase(record.values, 'values');
+		if (data.pixels) cases[`${scene} (pixels)`] = sceneCase(record.pixels, 'pixels');
+	}
+	return cases;
+}
+
+// The release build the Studio recordings groups run on
+export const engineBuild = (root = ROOT, env = process.env) => env.R_INTERFACE_BIN ?? join(root, 'native', 'target', 'release', `r-interface${process.platform === 'win32' ? '.exe' : ''}`);
 export const SOURCES = Object.fromEntries(Object.entries(GROUPS).map(([id, g]) => [id, g.sources]));
 
 // The r-engine commit native/Cargo.toml pins; a build on another one (a path) has none to name
@@ -84,16 +132,17 @@ async function main(argv) {
 	if (!/^\d+\.\d+\.\d+\.\d+$/.test(opts.studio ?? '')) throw new Error('usage: check-installed.mjs --studio <version, such as 0.751.0.7511587> [--all | --group <id>] | --list');
 	if (!run.length) return console.log('every group is current');
 	const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
-	const dirty = git('status', '--porcelain', '--', 'native', 'tools/parity-page');
+	const dirty = git('status', '--porcelain', '--', 'native/src', 'native/build.rs', 'native/Cargo.toml', 'native/Cargo.lock', 'tools/parity-page', 'tools/studio-recordings', 'data/studio/recordings');
 	if (dirty) throw new Error(`commit these first, so the file can name what ran:\n${dirty}`);
 	// (a test run that has written its records already: nothing to build or run)
 	const given = opts.records ? resolve(opts.records) : null;
 	if (given && !existsSync(given)) throw new Error(`no records folder ${given}`);
 	const dir = given ?? mkdtempSync(join(tmpdir(), 'r-interface-installed-'));
 	try {
-		if (!given) {
+		const tests = run.filter((id) => GROUPS[id].test);
+		if (!given && tests.length) {
 		const cargo = process.env.R_INTERFACE_CARGO;
-		const test = ['test', '--release', '--locked', '--no-fail-fast', '--manifest-path', 'native/Cargo.toml', '--lib', '--', ...run.map((id) => `::${GROUPS[id].test}`)];
+		const test = ['test', '--release', '--locked', '--no-fail-fast', '--manifest-path', 'native/Cargo.toml', '--lib', '--', ...tests.map((id) => `::${GROUPS[id].test}`)];
 		const env = { ...process.env, R_INTERFACE_PARITY_RECORDS: dir };
 		const ran = cargo ? spawnSync(`${cargo} ${test.map((a) => JSON.stringify(a)).join(' ')}`, { stdio: 'inherit', shell: true, env, cwd: ROOT }) : spawnSync('cargo', test, { stdio: 'inherit', env, cwd: ROOT });
 		// (a case that fails here is a result: its test fails, having recorded its group's cases first. A group whose test recorded
@@ -103,7 +152,31 @@ async function main(argv) {
 		const from = { root: ROOT, commit: git('rev-parse', 'HEAD'), pins, studio: opts.studio, date: new Date().toISOString().slice(0, 10) };
 		// (the groups not run keep their entries, stale ones too, so --list goes on saying why)
 		const groups = { ...(readInstalled(ROOT)?.groups ?? {}) };
-		for (const id of run) {
+		// (the Studio recordings groups: their scenes run once, on this checkout's release build, with Studio's fonts and pictures. A run
+		// on a test run's records, the merge train's, takes --all for the records it has anyway: a current studio group recorded on this
+		// Studio is left as it is there, as its scenes take minutes to run)
+		const current = (id) => installed?.groups[id]?.studio === opts.studio;
+		const areas = run.filter((id) => GROUPS[id].area && !(given && opts.all && current(id)));
+		if (areas.length) {
+			const engine = engineBuild();
+			const fonts = robloxFonts();
+			const why = !existsSync(engine) ? `no release build at ${engine} (R_INTERFACE_BIN names another)` : fonts !== 'studio' ? "no Studio fonts here (a Studio install, or its content folder in R_INTERFACE_ROBLOX_CONTENT)" : null;
+			if (why) console.log(`${areas.join(', ')}: not run: ${why}; ${areas.length === 1 ? 'it keeps its' : 'they keep their'} entries`);
+			else {
+				const wanted = new Set(areas.map((id) => GROUPS[id].area));
+				const scenes = runScenes(engine, { pixels: true, only: new Set(loadPublished().filter((p) => wanted.has(p.area)).map((p) => `${p.area}/${p.scene}`)) });
+				for (const id of areas) {
+					const digests = sourceDigests(ROOT, SOURCES[id], publicText);
+					const none = Object.entries(digests).filter(([, digest]) => !digest).map(([path]) => path);
+					if (none.length) throw new Error(`${id}: no ${none.join(' or ')}`);
+					const shown = (file) => !publicText || publicText(file, readFileSync(join(ROOT, file))) !== null;
+					groups[id] = { commit: from.commit, pins, studio: from.studio, date: from.date, sources: digests, cases: studioCases(GROUPS[id].area, scenes, loadPublished(), shown) };
+					const cases = Object.values(groups[id].cases);
+					console.log(`${id}: ${cases.filter((c) => c.result === 'pass').length} of ${cases.length} pass, ${cases.filter((c) => c.result === 'not run').length} not run`);
+				}
+			}
+		}
+		for (const id of tests) {
 			const file = join(dir, `${id}.json`);
 			if (!existsSync(file)) throw new Error(`${GROUPS[id].test} recorded nothing (it did not build, or stopped before its cases ran): nothing is written`);
 			const made = installedGroup(id, JSON.parse(readFileSync(file, 'utf8')), { ...from, sources: SOURCES[id], publicText });
