@@ -173,6 +173,14 @@ export function comparePixels(studio, ours) {
 	return { total: studio.width * studio.height, match, worst };
 }
 
+// The size arguments a scene renders with: a pixel scene at its capture's scale, on black; a value scene at the device scale its
+// header names (`scale`, copied into the published file: a scene recorded at another scale than the default 1.5, as
+// ui-text/text-bounds-linegap-1x at 1), else at r-interface's default, with no picture
+export function renderSize(data, pixels) {
+	if (pixels) return ['--scale', String(data.pixels.scale), '--background', '0,0,0'];
+	return [...(data.scale ? ['--scale', String(data.scale)] : []), '--no-png'];
+}
+
 function drawn(engine, entry, work, pixels) {
 	const { data } = entry;
 	const fixture = join(work, `${entry.scene}.luau`);
@@ -181,7 +189,7 @@ function drawn(engine, entry, work, pixels) {
 	mkdirSync(project, { recursive: true });
 	const out = join(work, `out-${entry.area}-${entry.scene}`);
 	const [w, h] = data.viewport;
-	const size = pixels ? ['--scale', String(data.pixels.scale), '--background', '0,0,0'] : ['--no-png'];
+	const size = renderSize(data, pixels);
 	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...size, '--offline', '--time', '1'], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true });
 	return { scene: JSON.parse(readFileSync(join(out, 'scene.json'), 'utf8')), png: join(out, 'render.png') };
 }

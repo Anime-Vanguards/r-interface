@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, NOT_RUN, parseEnvelope, robloxFonts, ROOT, runScene, sameValue, textRefusal } from './run.mjs';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, NOT_RUN, parseEnvelope, renderSize, robloxFonts, ROOT, runScene, sameValue, textRefusal } from './run.mjs';
 import { textDrawing } from './text-drawing.mjs';
 import { faceOf, LIST, OPEN_MARKER, prepareFonts } from './fonts.mjs';
 import { sceneCase, studioCases } from '../parity-page/check-installed.mjs';
@@ -38,6 +38,16 @@ test('every published scene is well formed and carries the fixture it is compare
 		assert.match(data.recorded.folder, new RegExp(`^${area}/${scene}/\\d{4}-\\d\\d-\\d\\d-`), `${at}: names its recording folder`);
 		assert.ok(Array.isArray(data.rows) && data.rows.length > 0 && data.rows.every((r) => Array.isArray(r) && r.length === 2 && typeof r[0] === 'string'), `${at}: values as [key, value]`);
 		assert.equal(new Set(data.rows.map((r) => r[0])).size, data.rows.length, `${at}: each key once`);
+	}
+});
+
+test('a value scene renders at the device scale its header names, and at the default without one', () => {
+	assert.deepEqual(renderSize({ viewport: [800, 600] }, false), ['--no-png']);
+	assert.deepEqual(renderSize({ viewport: [800, 600], scale: 1 }, false), ['--scale', '1', '--no-png']);
+	assert.deepEqual(renderSize({ viewport: [800, 600], pixels: { scale: 1.5 } }, true), ['--scale', '1.5', '--background', '0,0,0']);
+	assert.deepEqual(renderSize({ viewport: [800, 600], scale: 1, pixels: { scale: 1 } }, true), ['--scale', '1', '--background', '0,0,0']);
+	for (const { area, scene, data } of loadPublished()) {
+		if (data.scale !== undefined) assert.ok(typeof data.scale === 'number' && data.scale > 0, `${area}/${scene}: a scale is a device scale`);
 	}
 });
 
