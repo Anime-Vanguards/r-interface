@@ -11,7 +11,7 @@ import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFon
 import { textDrawing } from './text-drawing.mjs';
 import { faceOf, LIST, OPEN_MARKER, prepareFonts } from './fonts.mjs';
 import { sceneCase, studioCases } from '../parity-page/check-installed.mjs';
-import { studioCategory } from '../parity-page/collect.mjs';
+import { olderCaptures, OLDER_CAPTURES, studioCategory } from '../parity-page/collect.mjs';
 import { validate, validateResults } from '../parity-page/render.mjs';
 
 test('every published scene is well formed and carries the fixture it is compared with', () => {
@@ -115,6 +115,7 @@ test('the page counts unrecorded and unchecked scenes as misses, and a scene\'s 
 		const byName = Object.fromEntries(category.groups.map((g) => [g.name, g]));
 		assert.deepEqual(Object.keys(byName), ['Layout', 'Drawing', 'Text', 'Older text captures']);
 		assert.equal(byName['Older text captures'].match, 0);
+		assert.equal(byName['Older text captures'].total, OLDER_CAPTURES.length);
 		assert.ok(byName['Older text captures'].failing.every((f) => /^not measured/.test(f.note) && existsSync(join(ROOT, f.path))));
 		assert.deepEqual([byName.Layout.total, byName.Layout.match], [2, 1]);
 		assert.deepEqual(byName.Layout.failing, [{ name: 'one', match: 1, total: 2, unit: 'values', path: 'data/studio/recordings/ui-layout/one.json' }]);
@@ -308,4 +309,13 @@ test("the page counts a case not run here from the maintainers' run while it is 
 	} finally {
 		rmSync(records, { recursive: true, force: true });
 	}
+});
+
+test('an older text capture leaves its group once a published scene asks its question again, so the question counts once', () => {
+	const published = [{ area: 'ui-text', scene: 'text-dotted-glyphs' }, { area: 'ui-text', scene: 'text-truncate-ellipsis' }, { area: 'ui-text', scene: 'tabs' }];
+	const left = olderCaptures(published);
+	assert.equal(left.length, OLDER_CAPTURES.length - 2);
+	assert.ok(!left.some((f) => f.name === 'Dotted glyphs' || f.name === 'Truncation ellipsis'));
+	assert.ok(left.every((f) => /^not measured/.test(f.note) && /\(as scene ui-text\//.test(f.note) && existsSync(join(ROOT, f.path))));
+	assert.deepEqual(olderCaptures(OLDER_CAPTURES.map(([, , scene]) => ({ area: scene.split('/')[0], scene: scene.split('/')[1] }))), []);
 });

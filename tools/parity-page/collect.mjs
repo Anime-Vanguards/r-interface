@@ -486,19 +486,25 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 // counts as a match without Studio's recorded value. A case this run could not check (no Studio fonts, no Studio capture in this
 // copy) is counted from the maintainers' run (data/parity/installed.json, group studio-<area>) while that is current, marked
 // with it; else it is not run here, a match nor a miss.
-// Older text captures that r-interface's text tests (native/tests/text_studio.rs, text_hinted.rs) compare with. None
-// names an allowed source (a Studio recording through documented APIs), so each is one miss, not measured, until the
-// harness records its question again.
+// Older text captures that r-interface's text tests (native/tests/text_studio.rs, text_hinted.rs) compare with, each with the
+// scene that asks its question again. None names an allowed source (a Studio recording through documented APIs), so each is
+// one miss, not measured, until its scene is published; from then on the question is counted once, as that scene in its area
+// (a scene whose Studio takes disagree is a miss there, with why), and the capture leaves this group.
 export const OLDER_CAPTURES = [
-	['data/studio/text-bounds-1.5x.json', 'Text bounds at 1.5x'],
-	['data/studio/text-bounds-linegap-1.5x.json', 'Line gaps at 1.5x'],
-	['data/studio/text-bounds-linegap-1x.json', 'Line gaps at 1x'],
-	['data/studio/wrap-1.5x.json', 'Wrapping and TextScaled at 1.5x'],
-	['data/studio/sweep-1.5x.json', 'Font and size sweep at 1.5x'],
-	['data/studio/ellipsis.json', 'Truncation ellipsis'],
-	['data/studio/dotted-glyphs.json', 'Dotted glyphs'],
+	['data/studio/text-bounds-1.5x.json', 'Text bounds at 1.5x', 'ui-text/text-bounds-grid'],
+	['data/studio/text-bounds-linegap-1.5x.json', 'Line gaps at 1.5x', 'ui-text/text-bounds-linegap'],
+	['data/studio/text-bounds-linegap-1x.json', 'Line gaps at 1x', 'ui-text/text-bounds-linegap-1x'],
+	['data/studio/wrap-1.5x.json', 'Wrapping and TextScaled at 1.5x', 'ui-text/text-wrap-scaled-lineheight'],
+	['data/studio/sweep-1.5x.json', 'Font and size sweep at 1.5x', 'ui-text/text-size-device-sweep'],
+	['data/studio/ellipsis.json', 'Truncation ellipsis', 'ui-text/text-truncate-ellipsis'],
+	['data/studio/dotted-glyphs.json', 'Dotted glyphs', 'ui-text/text-dotted-glyphs'],
 ];
 const OLDER_NOTE = 'not measured: captured before the source rules, with no Studio recording through documented APIs behind it; waits for the harness to record it again';
+// The older captures whose question no published scene asks yet, each as a miss
+export function olderCaptures(published) {
+	const asked = new Set(published.map(({ area, scene }) => `${area}/${scene}`));
+	return OLDER_CAPTURES.filter(([, , scene]) => !asked.has(scene)).map(([path, name, scene]) => ({ name, note: `${OLDER_NOTE} (as scene ${scene})`, path }));
+}
 const STUDIO_AREAS = { 'ui-layout': 'Layout', 'ui-text': 'Text', 'ui-richtext': 'Rich text', 'ui-draw': 'Drawing', 'ui-image': 'Images', 'ui-style': 'Styles', 'ui-world': 'World GUIs' };
 export function studioCategory(records, { published = loadPublished(), installed = null } = {}) {
 	const file = join(records, 'studio-recordings.json');
@@ -562,7 +568,8 @@ export function studioCategory(records, { published = loadPublished(), installed
 			score(`${scene} (pixels)`, unscored(pixels) ? pixels : { ...pixels, unit: 'pixels' });
 		}
 	}
-	const older = { name: 'Older text captures', total: OLDER_CAPTURES.length, match: 0, failing: OLDER_CAPTURES.map(([path, name]) => ({ name, note: OLDER_NOTE, path })), passing: [] };
+	const waiting = olderCaptures(published);
+	const older = { name: 'Older text captures', total: waiting.length, match: 0, failing: waiting, passing: [] };
 	return {
 		category: {
 			id: 'studio',
@@ -579,9 +586,9 @@ export function studioCategory(records, { published = loadPublished(), installed
 				'Scenes that are written but not recorded in Studio yet are counted as misses.',
 				'A case this run could not check is "not run here": it is listed apart from the misses with what it lacked, and counts as not matching in every share, so it never raises one: a scene with text needs Studio\'s own fonts, and a picture needs Studio\'s capture, which this copy of the repository holds for only some scenes. The public run has open copies of four of Studio\'s fonts (Source Sans Pro, Montserrat, Arimo and Roboto Mono, from github.com/google/fonts at one pinned revision), and they measure some text differently from Studio\'s own files, so it scores no scene with text.',
 				`The maintainers run those cases on a PC with Studio installed, with its fonts and every capture, and commit only each case's result and counts (data/parity/installed.json). The page counts a case from that run while the scenes and the code they run through are as that run found them, and marks it with the run's commit and date; once they change, the case is not run here again until the run is repeated, which happens when a change to them lands.${maintained ? ` ${maintained} cases here are from that run.` : ''}`,
-				'Older text captures that r-interface\'s tests still compare with, taken before these rules, count as misses too: nothing shows they came from an ordinary Studio through documented APIs.',
+				...(older.total ? ['Older text captures that r-interface\'s tests still compare with, taken before these rules, count as misses too: nothing shows they came from an ordinary Studio through documented APIs. Once a scene asks a capture\'s question again in Studio, the capture leaves that group and the question counts once, as the scene.'] : []),
 			],
-			groups: [...groups.values(), older],
+			groups: [...groups.values(), ...(older.total ? [older] : [])],
 		},
 		results,
 	};
