@@ -16,6 +16,20 @@ holds one file per scene:
   the scene's viewport. Studio's pictures stay in the private repository: where one is missing, its picture is "not run
   here", listed apart from the misses and not matching in the share, and the parity page counts it from the maintainers' run while that is current.
 
+A recording is made of several takes of the scene. Where they disagree:
+
+- Pictures: the takes fall into groups of byte-identical pictures. The largest group's picture is published when it holds at
+  least two takes and no other group is as large, with the take it is (`pixels.take`), how many agree
+  (`pixels.takes_agreeing`), and for each other take the pixels that differ and the largest channel difference
+  (`pixels.outliers`). Otherwise no picture is published.
+- Values: only the first take may be left out, and only for a known setup cause (the camera or the character not yet in
+  place when it read its values), when the other takes are identical row for row. Its differing rows go into the file with
+  that cause (`recorded.values.outliers`). If a later take differs, or the first one differs for no known cause, the scene
+  is unsteady and is not published. Nothing is published either when another recording of the scene reads any value
+  otherwise (rows a known change explains, such as a different window size, are named in `recorded.values.second_source`).
+  The scenes wait for their camera, so this is for older recordings; one published this way is replaced once the scene is
+  recorded again.
+
 These files are written by the recording side, never by hand.
 
 ## Fonts in CI
