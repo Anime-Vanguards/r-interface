@@ -325,16 +325,33 @@ fn moving_a_shape_by_whole_pixels_moves_its_edges() {
     }
 }
 
-/// How far a shape's total coverage may be from its area, in square pixels: 0.33 for each of its four corners.
+/// How far a stroke's total coverage may be from its area, in square pixels: 0.3 for each of its four corners (a stroke's
+/// edges are the plain ramp).
 ///
-/// The edge is exact on average beside a straight side. At a corner it is off for two reasons. It counts too much: the
-/// outer half of the edge lies on a longer arc than the inner half, pi/80 + 1/40 = 0.064 for a quarter circle of any radius
-/// above half a pixel, and 0.057 for a square corner between pixels (CORNER_BIAS; the next test holds the average to it).
-/// And it is added up at pixel centres only, so a corner's sum goes up and down with its place between pixels: a square
-/// one's is up to 0.25 off (its point on a pixel's centre), and a round one's up to 0.316 at a 32 px radius (a 64 x 64
-/// pill), where long stretches of its arc run near 45 degrees and the smoothstep over sqrt 2 px is farthest from a pixel's
-/// true share. (The plain ramp it replaced was up to 0.29 off at a 20 px radius.)
-const AREA_TOLERANCE: f64 = 4.0 * 0.33;
+/// The ramp along the distance is exact beside a straight side. At a corner it is off for two reasons. It counts too
+/// much: the outer half of the ramp lies on a longer arc than the inner half, worth pi/48 = 0.065 for a quarter circle of
+/// any radius above half a pixel, and 1/24 + pi/96 = 0.074 for a square corner between pixels (CORNER_BIAS; the next test
+/// holds the average to it). And it is added up at pixel centres only, so a corner's sum goes up and down with its
+/// place between pixels: a square one's is up to 0.25 off (its point on a pixel's centre: half of it by the ramp, a
+/// quarter by its area), and a round one's up to 0.29 at a 20 px radius, where a stretch of its arc runs at 45 degrees
+/// and the ramp is farthest from a pixel's true share (0.043 of it).
+const AREA_TOLERANCE: f64 = 4.0 * 0.3;
+
+/// How far a filled rounded shape's total coverage may be from its area, in square pixels: for each corner of radius r,
+/// 0.25 + 0.009 r. Its edge (corner_edge: a smoothstep over the slope) counts pi/80 + 1/40 = 0.064 too much a round corner
+/// on average (CORNER_BIAS), and summed at pixel centres a corner's total goes up and down with its place between pixels,
+/// by more the longer its arc: over radii 0.5 to 100 px at four places between pixels, the largest is 0.25 + 0.0087 r a
+/// corner (0.13 at 4 px, 0.32 at 32, 0.89 at 90.5). The plain ramp's grows with the radius too (0.43 at 50 px).
+fn filled_area_tolerance(radii: [f64; 4]) -> f64 {
+    radii.iter().map(|r| 0.25 + 0.009 * r).sum()
+}
+
+/// What a filled shape's straight sides may add to that between pixels, in square pixels: 0.0962 for each pixel of side,
+/// the most the smoothstep's 3t^2 - 2t^3 is ever from t (at t = 0.211). Along a side at a pixel boundary every pixel is whole
+/// or empty; one between pixels covers each pixel it crosses by S(t), not t: ui-draw/uiscale-draw and corner-offset-radii,
+/// whose frames sit between pixels, match Studio to the pixel this way. Over every place between pixels it evens out
+/// (a_rounded_shapes_coverage_is_its_area_on_average).
+const SIDE_SAMPLING: f64 = 0.0962;
 
 /// What the edge counts too much on average: for a round corner, and for a square one. A round corner's is
 /// pi/80 + 1/40 (the smoothstep's first moment, 1/40 of the slope squared, over a quarter turn of a slope of
@@ -362,15 +379,16 @@ fn a_rounded_shapes_coverage_is_its_area_on_average() {
 #[test]
 fn a_rounded_shapes_coverage_adds_up_to_its_area() {
     let round = |radii: [f64; 4]| (1.0 - std::f64::consts::FRAC_PI_4) * radii.iter().map(|r| r * r).sum::<f64>();
-    let check = |total: f64, area: f64, name: String| {
-        assert!((total - area).abs() <= AREA_TOLERANCE, "{name}: {total} px^2 of {area}");
+    let check = |total: f64, area: f64, radii: [f64; 4], name: String| {
+        let tolerance = filled_area_tolerance(radii);
+        assert!((total - area).abs() <= tolerance, "{name}: {total} px^2 of {area} (tolerance {tolerance})");
     };
     for (w, h) in [(40u32, 30u32), (17, 9), (64, 64), (200, 20), (7, 150), (2, 2)] {
         let pill = w.min(h) as f64 / 2.0;
         for radii in [[pill; 4], [4.0; 4], [0.6; 4], [pill, 0.0, 2.75, 1.0], [0.0, pill, pill, 0.0]] {
             let radii = radii.map(|r| r.min(pill));
             let total = corner_coverage(w, h, radii).iter().sum();
-            check(total, w as f64 * h as f64 - round(radii), format!("{w}x{h} {radii:?}"));
+            check(total, w as f64 * h as f64 - round(radii), radii, format!("{w}x{h} {radii:?}"));
         }
     }
     // Between pixels: the whole field, from 2 px outside the box
@@ -381,8 +399,11 @@ fn a_rounded_shapes_coverage_adds_up_to_its_area() {
                 let from = half.map(|h| -(h.ceil() as i64) - 2);
                 let size = from.map(|f| (-2 * f + 1) as usize);
                 let place = |i: i64, j: i64| [i as f64 + 0.5 - centre[0], j as f64 + 0.5 - centre[1]];
-                let total = corner_values(from, size, half, radii, place, 1.0).iter().sum();
-                check(total, 4.0 * half[0] * half[1] - round(radii), format!("half {half:?} at {centre:?} {radii:?}"));
+                let total: f64 = corner_values(from, size, half, radii, place, 1.0).iter().sum();
+                let sides = 4.0 * (half[0] + half[1]) - 2.0 * radii.iter().sum::<f64>();
+                let area = 4.0 * half[0] * half[1] - round(radii);
+                let tolerance = filled_area_tolerance(radii) + SIDE_SAMPLING * sides;
+                assert!((total - area).abs() <= tolerance, "half {half:?} at {centre:?} {radii:?}: {total} px^2 of {area} (tolerance {tolerance})");
             }
         }
     }
