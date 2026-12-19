@@ -17,6 +17,10 @@
 		{
 			"pattern": "^TextBox[.:](ClearTextOnFocus|CursorPosition|SelectionStart|MultiLine|ShowNativeInput|TextEditable|CaptureFocus|IsFocused|ReleaseFocus|Focused|FocusLost|ReturnPressedFromOnScreenKeyboard)$",
 			"reason": "text box input is counted in the Input and play API"
+		},
+		{
+			"pattern": "^(SurfaceGui\\.(AlwaysOnTop|Brightness|LightInfluence|ZOffset|ClipsDescendants|MaxDistance)|BillboardGui\\.(AlwaysOnTop|Brightness|LightInfluence|ClipsDescendants|PlayerToHideFrom)|ViewportFrame\\.(Ambient|LightColor|LightDirection))$",
+			"reason": "how a SurfaceGui or BillboardGui is drawn in the 3D world (on top, lit, offset, clipped, hidden from a player, cut off by distance) and how a ViewportFrame's world is lit are drawn by r-object, which counts these in its documented world GUIs; r-engine keeps the properties themselves"
 		}
 	],
 	"groups": [
