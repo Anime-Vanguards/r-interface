@@ -23,7 +23,7 @@
 //!   `-0` as `0`, whole numbers without a fraction.
 //! - **Strings** (values, never keys) are normalized as golden.mjs `normalizeText` does: the frozen
 //!   fonts, state, project and repository folders and the Studio install as their placeholders, printed
-//!   addresses as `0x?`. The folders are the checker's: it sends them with the job ([`Normalizer::from_job`]).
+//!   addresses as `0x?`, a line of r-interface's or r-engine's own Luau as `r-interface.prelude:?`. The folders are the checker's: it sends them with the job ([`Normalizer::from_job`]).
 //! - `diagnostics.timings` and `diagnostics.hint` are left out.
 //!
 //! What cannot be reproduced exactly here is not attempted: [`Normalizer::scene_digest`] answers why
@@ -257,6 +257,41 @@ fn replace_addresses(text: &str) -> Option<String> {
     })
 }
 
+/// The end of the number of a line of r-interface's or r-engine's own Luau at `at`, and where its `:` is (golden.mjs
+/// `ENGINE_LINE`: `\b(r-(?:interface|engine)\.[A-Za-z0-9_.-]+):\d+`): a chunk name's characters can be no `:` and no digit
+/// can be one, so the longest run of them is the only one to try
+fn engine_line(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    let word_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    if at > 0 && word_byte(bytes[at - 1]) {
+        return None;
+    }
+    let rest = &bytes[at..];
+    let prefix = [&b"r-interface."[..], &b"r-engine."[..]].into_iter().find(|prefix| rest.starts_with(prefix))?;
+    let name = at + prefix.len();
+    let mut colon = name;
+    while colon < bytes.len() && (word_byte(bytes[colon]) || bytes[colon] == b'.' || bytes[colon] == b'-') {
+        colon += 1;
+    }
+    if colon == name || bytes.get(colon) != Some(&b':') {
+        return None;
+    }
+    let mut end = colon + 1;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    (end > colon + 1).then_some((colon, end))
+}
+
+/// `text` with each line of the engine's own Luau numbered `?` (golden.mjs: `ENGINE_LINE` to `$1:?`), None when it names none
+fn replace_engine_lines(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    replace_matches(text, |at| engine_line(bytes, at).map(|(_, end)| end), |at, out| {
+        let (colon, _) = engine_line(bytes, at).expect("matched");
+        out.push_str(&text[at..=colon]);
+        out.push('?');
+    })
+}
+
 fn contains_ignoring_case(bytes: &[u8], lower: &[u8]) -> bool {
     bytes.len() >= lower.len() && bytes.windows(lower.len()).any(|window| window.eq_ignore_ascii_case(lower))
 }
@@ -296,7 +331,8 @@ impl Normalizer {
         let bytes = text.as_bytes();
         let paths = bytes.iter().any(|byte| separator(*byte));
         let addresses = text.contains(": 0x");
-        if !paths && !addresses {
+        let engine = text.contains("r-interface.") || text.contains("r-engine.");
+        if !paths && !addresses && !engine {
             return Cow::Borrowed(text);
         }
         let mut result = Cow::Borrowed(text);
@@ -321,6 +357,9 @@ impl Normalizer {
             }
         }
         if addresses && let Some(replaced) = replace_addresses(&result) {
+            result = Cow::Owned(replaced);
+        }
+        if engine && let Some(replaced) = replace_engine_lines(&result) {
             result = Cow::Owned(replaced);
         }
         result
@@ -752,6 +791,12 @@ mod tests {
         assert_eq!(n.text("mytable: 0x12 table: 0x table:0x12 vector: 0x12 _table: 0x1"), "mytable: 0x12 table: 0x table:0x12 vector: 0x12 _table: 0x1");
         assert_eq!(n.text("étable: 0x12 (table: 0x12)"), "étable: 0x? (table: 0x?)");
         assert_eq!(n.text("table: 0x12table: 0x34"), "table: 0x?table: 0x34");
+        assert_eq!(
+            n.text("Fixtures.errors:27\nr-interface.host:203 function MountStory\nr-interface.prelude:687 function CallBody\n"),
+            "Fixtures.errors:27\nr-interface.host:? function MountStory\nr-interface.prelude:? function CallBody\n"
+        );
+        assert_eq!(n.text("r-engine.services:12 and r-engine.x-y.z:3:4"), "r-engine.services:? and r-engine.x-y.z:?:4");
+        assert_eq!(n.text("ar-interface.prelude:1 r-interface.:2 r-interface.prelude: r-interface.prelude:x"), "ar-interface.prelude:1 r-interface.:2 r-interface.prelude: r-interface.prelude:x");
     }
 
     #[test]

@@ -254,6 +254,15 @@ test("normalizeText fast path matches full normalization on plain, address, and 
 	assert.equal(normalizeText("plain label 123"), "plain label 123");
 	assert.equal(normalizeText("table: 0x00ff12AB and function: 0x1234"), "table: 0x? and function: 0x?");
 	assert.equal(
+		normalizeText("Fixtures.errors:27\nr-interface.host:203 function MountStory\nr-interface.prelude:687 function CallBody\n"),
+		"Fixtures.errors:27\nr-interface.host:? function MountStory\nr-interface.prelude:? function CallBody\n",
+	);
+	assert.equal(normalizeText("r-engine.services:12 and r-engine.x-y.z:3:4"), "r-engine.services:? and r-engine.x-y.z:?:4");
+	assert.equal(
+		normalizeText("ar-interface.prelude:1 r-interface.:2 r-interface.prelude: r-interface.prelude:x"),
+		"ar-interface.prelude:1 r-interface.:2 r-interface.prelude: r-interface.prelude:x",
+	);
+	assert.equal(
 		normalizeText("C:/Studio/Roblox/Versions/version-0123456789abcdef/content/fonts/A.ttf"),
 		"<studio-content>/fonts/A.ttf",
 	);

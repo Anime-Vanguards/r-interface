@@ -585,7 +585,7 @@
 			"status": "ok"
 		},
 		"fast/edit/probe-errors": {
-			"digest": "7c322cbcdbc57d8b7234ff7e3715d227183ba93dea7d57ea4e66eb885867cec5",
+			"digest": "a443b226c506c706a41fa9c70c63e9e55e0e888abb30b378a553b277f5d70342",
 			"status": "ok"
 		},
 		"fast/edit/probe-ids": {
@@ -1937,7 +1937,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/probe-errors": {
-			"digest": "a069ee01e57277cd9f764f1c3bbbb8fbac7f8ff11440bc27161ed9464a1b757f",
+			"digest": "c0dc10e3ba2e30f08b0668749839e6c186c21e8bc2f27829807c338dfb78d889",
 			"status": "ok"
 		},
 		"fixtures/edit/probe-ids": {
@@ -3281,7 +3281,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/probe-ids": {
-			"digest": "34321133e2f79d4224faddf286f0026ccb8a2410180fc914c0d9b8fca942df9d",
+			"digest": "981d6fdb7d612476283916f4645b0d80a5f57f21bfe66b4d011faeae2025a997",
 			"status": "error"
 		},
 		"fixtures/play/probe-input": {
@@ -4273,7 +4273,7 @@
 			"status": "live"
 		}
 	},
-	"recorded": "2026-12-19T11:58:21.708Z",
+	"recorded": "2026-12-19T12:08:21.137Z",
 	"fonts": {
 		"frozen": "2026-10-09T23:43:34.099Z",
 		"studio": "version-2366ba214ec740ca",

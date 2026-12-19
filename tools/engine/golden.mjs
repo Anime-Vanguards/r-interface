@@ -1112,10 +1112,15 @@ const DIGESTS_DISAGREED = [];
 // preserved as a failing result even if a diagnostic full-scene rerun happens to match expected.
 const LIVE_MISMATCH = new WeakMap();
 
+// A line of r-interface's or r-engine's own Luau (`r-interface.prelude:687`, a traceback's frame): its number moves with
+// every engine change and is no script's, so it reads as `r-interface.prelude:?` (golden.rs `replace_engine_lines`)
+const ENGINE_LINE = /\b(r-(?:interface|engine)\.[A-Za-z0-9_.-]+):\d+/g;
+
 function normalizeText(text) {
 	const hasSlash = text.includes("/") || text.includes("\\");
 	const hasAddr = text.includes(": 0x");
-	if (!hasSlash && !hasAddr) return text;
+	const hasEngine = text.includes("r-interface.") || text.includes("r-engine.");
+	if (!hasSlash && !hasAddr && !hasEngine) return text;
 	let result = text;
 	if (hasSlash) {
 		for (const [from, to] of FONT_PLACEHOLDERS) result = result.replace(from, to);
@@ -1126,6 +1131,7 @@ function normalizeText(text) {
 		if (/roblox/i.test(result)) result = result.replace(STUDIO_CONTENT, "<studio-content>/").replace(STUDIO_ROOT, "<studio>/");
 	}
 	if (hasAddr) result = result.replace(/\b(table|function|thread|userdata|buffer): 0x[0-9a-fA-F]+/g, "$1: 0x?");
+	if (hasEngine) result = result.replace(ENGINE_LINE, "$1:?");
 	return result;
 }
 
