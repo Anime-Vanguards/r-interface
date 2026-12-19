@@ -234,6 +234,965 @@
 					"note": "with Roblox's click-to-move controller a tap on the floor walks the character nowhere"
 				}
 			}
+		},
+		"studio-ui-draw": {
+			"commit": "09c84ea923042325353b44fe7335454093cc2eb7",
+			"pins": {
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-19",
+			"sources": {
+				"data/studio/recordings/ui-draw": "6b1157db599db5e072d19b52abb13d25b19fbf332782d3c42a6bd8b510372a5e",
+				"tools/studio-recordings/run.mjs": "aaed988e702e417fad25213777441273324ba6d5ec2f89f64f109a684dcdb59a",
+				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
+				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
+				"native/src": "5da85fc7ba767631a59983aa1ca9fd3683540ccd8f9d6ea518c5bec0e8dcddd5"
+			},
+			"cases": {
+				"background-transparency": {
+					"result": "pass",
+					"numbers": {
+						"match": 182,
+						"total": 182,
+						"unit": "values"
+					}
+				},
+				"background-transparency (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 850500,
+						"total": 850500,
+						"unit": "pixels"
+					}
+				},
+				"basic-draw": {
+					"result": "pass",
+					"numbers": {
+						"match": 54,
+						"total": 54,
+						"unit": "values"
+					}
+				},
+				"basic-draw (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 899382,
+						"total": 900000,
+						"unit": "pixels"
+					}
+				},
+				"border-modes (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 850500,
+						"total": 850500,
+						"unit": "pixels"
+					}
+				},
+				"canvasgroup (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1012322,
+						"total": 1012500,
+						"unit": "pixels"
+					}
+				},
+				"clips-descendants (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 971908,
+						"total": 972000,
+						"unit": "pixels"
+					}
+				},
+				"corner-offset-radii (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 727235,
+						"total": 729000,
+						"unit": "pixels"
+					}
+				},
+				"corner-rotated (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 847177,
+						"total": 850500,
+						"unit": "pixels"
+					}
+				},
+				"corner-scale-radii (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1131357,
+						"total": 1134000,
+						"unit": "pixels"
+					}
+				},
+				"frame-defaults": {
+					"result": "pass",
+					"numbers": {
+						"match": 66,
+						"total": 66,
+						"unit": "values"
+					}
+				},
+				"frame-defaults (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1123200,
+						"total": 1123200,
+						"unit": "pixels"
+					}
+				},
+				"gradient-keypoints (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1080581,
+						"total": 1134000,
+						"unit": "pixels"
+					}
+				},
+				"gradient-offset (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 850500,
+						"total": 850500,
+						"unit": "pixels"
+					}
+				},
+				"gradient-on-text-and-image": {
+					"result": "pass",
+					"numbers": {
+						"match": 48,
+						"total": 48,
+						"unit": "values"
+					}
+				},
+				"gradient-on-text-and-image (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 828000,
+						"total": 828000,
+						"unit": "pixels"
+					}
+				},
+				"gradient-rotation (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 850499,
+						"total": 850500,
+						"unit": "pixels"
+					}
+				},
+				"gradient-transparency (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1111725,
+						"total": 1134000,
+						"unit": "pixels"
+					}
+				},
+				"rotation-nested (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1051460,
+						"total": 1053000,
+						"unit": "pixels"
+					}
+				},
+				"shadow-zindex (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 846600,
+						"total": 850500,
+						"unit": "pixels"
+					}
+				},
+				"stroke-border-corner (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1052046,
+						"total": 1053000,
+						"unit": "pixels"
+					}
+				},
+				"stroke-border-thickness (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 848742,
+						"total": 850500,
+						"unit": "pixels"
+					}
+				},
+				"stroke-contextual-text": {
+					"result": "pass",
+					"numbers": {
+						"match": 78,
+						"total": 78,
+						"unit": "values"
+					}
+				},
+				"stroke-contextual-text (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1053000,
+						"total": 1053000,
+						"unit": "pixels"
+					}
+				},
+				"stroke-gradient": {
+					"result": "pass",
+					"numbers": {
+						"match": 37,
+						"total": 37,
+						"unit": "values"
+					}
+				},
+				"stroke-gradient (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 890654,
+						"total": 891000,
+						"unit": "pixels"
+					}
+				},
+				"stroke-linejoin (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 928004,
+						"total": 931500,
+						"unit": "pixels"
+					}
+				},
+				"stroke-position-sizing": {
+					"result": "pass",
+					"numbers": {
+						"match": 65,
+						"total": 65,
+						"unit": "values"
+					}
+				},
+				"stroke-position-sizing (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1172461,
+						"total": 1174500,
+						"unit": "pixels"
+					}
+				},
+				"stroke-transparency-color (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 849734,
+						"total": 850500,
+						"unit": "pixels"
+					}
+				},
+				"uiscale-draw": {
+					"result": "pass",
+					"numbers": {
+						"match": 86,
+						"total": 86,
+						"unit": "values"
+					}
+				},
+				"uiscale-draw (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 890643,
+						"total": 891000,
+						"unit": "pixels"
+					}
+				},
+				"viewportframe-basic (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 596498,
+						"total": 757350,
+						"unit": "pixels"
+					}
+				},
+				"zindex-sibling (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 972000,
+						"total": 972000,
+						"unit": "pixels"
+					}
+				}
+			}
+		},
+		"studio-ui-image": {
+			"commit": "09c84ea923042325353b44fe7335454093cc2eb7",
+			"pins": {
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-19",
+			"sources": {
+				"data/studio/recordings/ui-image": "d14ab5704fad0bad5906327f61c6aeb92c54e1729230416c048470bb84f5c25a",
+				"tools/studio-recordings/run.mjs": "aaed988e702e417fad25213777441273324ba6d5ec2f89f64f109a684dcdb59a",
+				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
+				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
+				"native/src": "5da85fc7ba767631a59983aa1ca9fd3683540ccd8f9d6ea518c5bec0e8dcddd5"
+			},
+			"cases": {
+				"image-alpha (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 608400,
+						"total": 608400,
+						"unit": "pixels"
+					}
+				},
+				"image-color-transparency (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 491400,
+						"total": 491400,
+						"unit": "pixels"
+					}
+				},
+				"image-corner-clip (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 748045,
+						"total": 749250,
+						"unit": "pixels"
+					}
+				},
+				"image-rect (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 511424,
+						"total": 566100,
+						"unit": "pixels"
+					}
+				},
+				"image-rotation (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 991800,
+						"total": 991800,
+						"unit": "pixels"
+					}
+				},
+				"image-uiscale (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1227600,
+						"total": 1227600,
+						"unit": "pixels"
+					}
+				},
+				"imagebutton-default (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 499500,
+						"total": 499500,
+						"unit": "pixels"
+					}
+				},
+				"resample-mode (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 810000,
+						"total": 810000,
+						"unit": "pixels"
+					}
+				},
+				"scaletype-crop (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1071000,
+						"total": 1071000,
+						"unit": "pixels"
+					}
+				},
+				"scaletype-fit (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1071000,
+						"total": 1071000,
+						"unit": "pixels"
+					}
+				},
+				"scaletype-slice (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 576000,
+						"total": 576000,
+						"unit": "pixels"
+					}
+				},
+				"scaletype-stretch (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 900000,
+						"total": 900000,
+						"unit": "pixels"
+					}
+				},
+				"scaletype-tile (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 508950,
+						"total": 508950,
+						"unit": "pixels"
+					}
+				},
+				"slice-edge-cases (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 562523,
+						"total": 585000,
+						"unit": "pixels"
+					}
+				}
+			}
+		},
+		"studio-ui-layout": {
+			"commit": "09c84ea923042325353b44fe7335454093cc2eb7",
+			"pins": {
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-19",
+			"sources": {
+				"data/studio/recordings/ui-layout": "3ea9eaee6b047e78cb50e16bed44e789df27989802450bddd33a20d784f2698e",
+				"tools/studio-recordings/run.mjs": "aaed988e702e417fad25213777441273324ba6d5ec2f89f64f109a684dcdb59a",
+				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
+				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
+				"native/src": "5da85fc7ba767631a59983aa1ca9fd3683540ccd8f9d6ea518c5bec0e8dcddd5"
+			},
+			"cases": {
+				"automatic-size": {
+					"result": "pass",
+					"numbers": {
+						"match": 178,
+						"total": 178,
+						"unit": "values"
+					}
+				},
+				"scrolling-draw (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 2070000,
+						"total": 2070000,
+						"unit": "pixels"
+					}
+				},
+				"size-constraint": {
+					"result": "pass",
+					"numbers": {
+						"match": 163,
+						"total": 163,
+						"unit": "values"
+					}
+				},
+				"uipadding-edge": {
+					"result": "pass",
+					"numbers": {
+						"match": 215,
+						"total": 215,
+						"unit": "values"
+					}
+				},
+				"uiscale-layout": {
+					"result": "pass",
+					"numbers": {
+						"match": 172,
+						"total": 172,
+						"unit": "values"
+					}
+				}
+			}
+		},
+		"studio-ui-richtext": {
+			"commit": "09c84ea923042325353b44fe7335454093cc2eb7",
+			"pins": {
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-19",
+			"sources": {
+				"data/studio/recordings/ui-richtext": "66b807e7a5d9ce00d93445c98b9818c8f80370f2a97af356a1320a43e2748809",
+				"tools/studio-recordings/run.mjs": "aaed988e702e417fad25213777441273324ba6d5ec2f89f64f109a684dcdb59a",
+				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
+				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
+				"native/src": "5da85fc7ba767631a59983aa1ca9fd3683540ccd8f9d6ea518c5bec0e8dcddd5"
+			},
+			"cases": {
+				"richtext-layout": {
+					"result": "pass",
+					"numbers": {
+						"match": 147,
+						"total": 147,
+						"unit": "values"
+					}
+				},
+				"richtext-layout (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1507500,
+						"total": 1507500,
+						"unit": "pixels"
+					}
+				},
+				"richtext-textbox-button": {
+					"result": "pass",
+					"numbers": {
+						"match": 117,
+						"total": 117,
+						"unit": "values"
+					}
+				},
+				"richtext-textbox-button (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1305000,
+						"total": 1305000,
+						"unit": "pixels"
+					}
+				},
+				"tags-breaks-escapes": {
+					"result": "pass",
+					"numbers": {
+						"match": 99,
+						"total": 99,
+						"unit": "values"
+					}
+				},
+				"tags-breaks-escapes (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1483364,
+						"total": 1485000,
+						"unit": "pixels"
+					}
+				},
+				"tags-case": {
+					"result": "pass",
+					"numbers": {
+						"match": 99,
+						"total": 99,
+						"unit": "values"
+					}
+				},
+				"tags-case (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1215000,
+						"total": 1215000,
+						"unit": "pixels"
+					}
+				},
+				"tags-font": {
+					"result": "not run",
+					"note": "this machine has no Michroma, SourceSansPro font, so its text would be measured in another one"
+				},
+				"tags-font (pixels)": {
+					"result": "not run",
+					"note": "this machine has no Michroma, SourceSansPro font, so its text would be measured in another one"
+				},
+				"tags-malformed": {
+					"result": "fail",
+					"numbers": {
+						"match": 238,
+						"total": 243,
+						"unit": "values"
+					}
+				},
+				"tags-malformed (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1574599,
+						"total": 1575000,
+						"unit": "pixels"
+					}
+				},
+				"tags-mark": {
+					"result": "pass",
+					"numbers": {
+						"match": 93,
+						"total": 93,
+						"unit": "values"
+					}
+				},
+				"tags-mark (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1350000,
+						"total": 1350000,
+						"unit": "pixels"
+					}
+				},
+				"tags-stroke": {
+					"result": "pass",
+					"numbers": {
+						"match": 123,
+						"total": 123,
+						"unit": "values"
+					}
+				},
+				"tags-stroke (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1344436,
+						"total": 1350000,
+						"unit": "pixels"
+					}
+				}
+			}
+		},
+		"studio-ui-style": {
+			"commit": "09c84ea923042325353b44fe7335454093cc2eb7",
+			"pins": {
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-19",
+			"sources": {
+				"data/studio/recordings/ui-style": "bcfd18fde6c194cb5fcf2604f1dc5cea7693d8e9025fcc451e0ef02b921b3a7e",
+				"tools/studio-recordings/run.mjs": "aaed988e702e417fad25213777441273324ba6d5ec2f89f64f109a684dcdb59a",
+				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
+				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
+				"native/src": "5da85fc7ba767631a59983aa1ca9fd3683540ccd8f9d6ea518c5bec0e8dcddd5"
+			},
+			"cases": {
+				"style-override": {
+					"result": "pass",
+					"numbers": {
+						"match": 101,
+						"total": 101,
+						"unit": "values"
+					}
+				},
+				"style-override (pixels)": {
+					"result": "fail",
+					"note": "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again"
+				},
+				"style-priority-derive": {
+					"result": "pass",
+					"numbers": {
+						"match": 142,
+						"total": 142,
+						"unit": "values"
+					}
+				},
+				"style-priority-derive (pixels)": {
+					"result": "fail",
+					"note": "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again"
+				},
+				"style-selectors": {
+					"result": "pass",
+					"numbers": {
+						"match": 142,
+						"total": 142,
+						"unit": "values"
+					}
+				},
+				"style-selectors (pixels)": {
+					"result": "fail",
+					"note": "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again"
+				}
+			}
+		},
+		"studio-ui-text": {
+			"commit": "09c84ea923042325353b44fe7335454093cc2eb7",
+			"pins": {
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-19",
+			"sources": {
+				"data/studio/recordings/ui-text": "f218b87496ef684474f55cf624987e034d4a2fc17e34aa63a2a32e45b3f1a9e3",
+				"tools/studio-recordings/run.mjs": "aaed988e702e417fad25213777441273324ba6d5ec2f89f64f109a684dcdb59a",
+				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
+				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
+				"native/src": "5da85fc7ba767631a59983aa1ca9fd3683540ccd8f9d6ea518c5bec0e8dcddd5"
+			},
+			"cases": {
+				"font-enum-families": {
+					"result": "pass",
+					"numbers": {
+						"match": 134,
+						"total": 134,
+						"unit": "values"
+					}
+				},
+				"glyph-positions": {
+					"result": "pass",
+					"numbers": {
+						"match": 381,
+						"total": 381,
+						"unit": "values"
+					}
+				},
+				"glyph-positions (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 3240000,
+						"total": 3240000,
+						"unit": "pixels"
+					}
+				},
+				"opentype-features": {
+					"result": "fail",
+					"numbers": {
+						"match": 193,
+						"total": 215,
+						"unit": "values"
+					}
+				},
+				"size-sweep": {
+					"result": "pass",
+					"numbers": {
+						"match": 1384,
+						"total": 1384,
+						"unit": "values"
+					}
+				},
+				"tabs": {
+					"result": "fail",
+					"numbers": {
+						"match": 533,
+						"total": 576,
+						"unit": "values"
+					}
+				},
+				"text-alignment-pixels": {
+					"result": "pass",
+					"numbers": {
+						"match": 168,
+						"total": 168,
+						"unit": "values"
+					}
+				},
+				"text-alignment-pixels (pixels)": {
+					"result": "fail",
+					"note": "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again"
+				},
+				"text-autosize": {
+					"result": "pass",
+					"numbers": {
+						"match": 406,
+						"total": 406,
+						"unit": "values"
+					}
+				},
+				"text-color-stroke-legacy": {
+					"result": "pass",
+					"numbers": {
+						"match": 168,
+						"total": 168,
+						"unit": "values"
+					}
+				},
+				"text-color-stroke-legacy (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1728000,
+						"total": 1728000,
+						"unit": "pixels"
+					}
+				},
+				"text-direction": {
+					"result": "fail",
+					"numbers": {
+						"match": 192,
+						"total": 198,
+						"unit": "values"
+					}
+				},
+				"text-direction (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1698775,
+						"total": 1728000,
+						"unit": "pixels"
+					}
+				},
+				"text-lineheight": {
+					"result": "pass",
+					"numbers": {
+						"match": 171,
+						"total": 171,
+						"unit": "values"
+					}
+				},
+				"text-lineheight (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 3240000,
+						"total": 3240000,
+						"unit": "pixels"
+					}
+				},
+				"text-maxvisiblegraphemes": {
+					"result": "pass",
+					"numbers": {
+						"match": 183,
+						"total": 183,
+						"unit": "values"
+					}
+				},
+				"text-maxvisiblegraphemes (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 1510956,
+						"total": 1512000,
+						"unit": "pixels"
+					}
+				},
+				"text-rotated": {
+					"result": "pass",
+					"numbers": {
+						"match": 86,
+						"total": 86,
+						"unit": "values"
+					}
+				},
+				"text-rotated (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 2592000,
+						"total": 2592000,
+						"unit": "pixels"
+					}
+				},
+				"text-scaled-constraint": {
+					"result": "pass",
+					"numbers": {
+						"match": 266,
+						"total": 266,
+						"unit": "values"
+					}
+				},
+				"text-size-extremes": {
+					"result": "pass",
+					"numbers": {
+						"match": 234,
+						"total": 234,
+						"unit": "values"
+					}
+				},
+				"text-truncate": {
+					"result": "pass",
+					"numbers": {
+						"match": 219,
+						"total": 219,
+						"unit": "values"
+					}
+				},
+				"text-truncate (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1224000,
+						"total": 1224000,
+						"unit": "pixels"
+					}
+				},
+				"text-unicode": {
+					"result": "fail",
+					"numbers": {
+						"match": 178,
+						"total": 183,
+						"unit": "values"
+					}
+				},
+				"text-unicode (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 2512200,
+						"total": 2520000,
+						"unit": "pixels"
+					}
+				},
+				"text-whitespace": {
+					"result": "fail",
+					"numbers": {
+						"match": 174,
+						"total": 177,
+						"unit": "values"
+					}
+				},
+				"text-whitespace (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 2231819,
+						"total": 2232000,
+						"unit": "pixels"
+					}
+				},
+				"textbox-placeholder-multiline": {
+					"result": "pass",
+					"numbers": {
+						"match": 187,
+						"total": 187,
+						"unit": "values"
+					}
+				},
+				"textbox-placeholder-multiline (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 1872000,
+						"total": 1872000,
+						"unit": "pixels"
+					}
+				},
+				"wrap-align": {
+					"result": "pass",
+					"numbers": {
+						"match": 180,
+						"total": 180,
+						"unit": "values"
+					}
+				}
+			}
+		},
+		"studio-ui-world": {
+			"commit": "09c84ea923042325353b44fe7335454093cc2eb7",
+			"pins": {
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-19",
+			"sources": {
+				"data/studio/recordings/ui-world": "b6bdce1521d6a52b74f6f712f4b7bda297d30f6cf6c5e4f06cf1c3fe42703773",
+				"tools/studio-recordings/run.mjs": "aaed988e702e417fad25213777441273324ba6d5ec2f89f64f109a684dcdb59a",
+				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
+				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
+				"native/src": "5da85fc7ba767631a59983aa1ca9fd3683540ccd8f9d6ea518c5bec0e8dcddd5"
+			},
+			"cases": {
+				"billboard-offset-axes (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 0,
+						"total": 1080000,
+						"unit": "pixels"
+					}
+				},
+				"billboard-text-pens": {
+					"result": "fail",
+					"numbers": {
+						"match": 0,
+						"total": 1,
+						"unit": "values"
+					}
+				},
+				"billboard-text-pens (pixels)": {
+					"result": "fail",
+					"numbers": {
+						"match": 0,
+						"total": 3037500,
+						"unit": "pixels"
+					}
+				}
+			}
 		}
 	}
 }
