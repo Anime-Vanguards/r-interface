@@ -290,3 +290,28 @@ Case("DevTouchMovementMode.Scriptable", "The player's character will not respond
 		Is((Scene.Root.Position - From).Magnitude > 8, "a script's own Move walks the player")
 	end)
 end)
+
+-- A 3.5-stud block across the way, walked into with the dynamic thumbstick: with AutoJumpEnabled the player jumps it, without it the
+-- player stops at it
+Case("Humanoid.AutoJumpEnabled", "AutoJumpEnabled sets whether or not the Humanoid will attempt to automatically jump over an obstacle it is walking towards. Currently, this property only works when ... The Player in question is using touch controls", function()
+	local Went = {}
+	for _, Auto in { true, false } do
+		Play({ DevTouchMovementMode = Any.DevTouchMovementMode.DynamicThumbstick }, function(Scene)
+			Scene.Humanoid.AutoJumpEnabled = Auto
+			local Forward = Flat(Scene.Camera.CFrame.LookVector).Unit
+			local At = Scene.Root.Position + Forward * 6
+			local Block = New("Part", { Anchored = true, Size = Vector3.new(12, 3.5, 2), CFrame = CFrame.lookAt(At, At + Forward) - Vector3.new(0, At.Y - FLOOR.Y - 1.75, 0) }, workspace)
+			local States = {}
+			local Connection = Scene.Humanoid.StateChanged:Connect(function(_, New)
+				table.insert(States, New.Name)
+			end)
+			Drag(120, 480, 0, -60, 120)
+			Connection:Disconnect()
+			Went[Auto] = { (Scene.Root.Position - Block.Position):Dot(Forward), table.find(States, "Jumping") ~= nil }
+			Block:Destroy()
+		end)
+	end
+	Is(Went[true][2] and Went[true][1] > 1, `with AutoJumpEnabled the player jumps the block: jumped {Went[true][2]}, {Went[true][1]} studs past it`)
+	Is(not Went[false][2] and Went[false][1] < 0, `without it the player stops at the block: jumped {Went[false][2]}, {Went[false][1]} studs past it`)
+end, { known = "the player walks into the block and stops, with AutoJumpEnabled or without it: no jump" })
+
