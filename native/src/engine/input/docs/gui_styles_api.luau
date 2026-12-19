@@ -544,17 +544,35 @@ Case("StyleQuery:SetCondition", "Attempts to assign invalid condition names such
 end, { covers = { "StyleQuery:GetConditions" } })
 
 Case("StyleQuery:SetCondition", "Type mismatches such as UDim2 for MaxSize or string for ReducedMotionEnabled will also fail", function(Gui)
-	local Q = New("StyleQuery", {}, New("Frame", {}, Gui))
-	pcall(function()
-		Q:SetCondition("MaxSize", UDim2.fromOffset(1, 1))
-	end)
-	pcall(function()
-		Q:SetCondition("ReducedMotionEnabled", "yes")
-	end)
-	local Got = Q:GetConditions()
-	Eq(Got.MaxSize, nil, "UDim2 for MaxSize")
-	Eq(Got.ReducedMotionEnabled, nil, "string for ReducedMotionEnabled")
-end, { covers = { "StyleQuery:GetConditions" }, known = "r-interface stores a UDim2 MaxSize and a string ReducedMotionEnabled condition" })
+	-- (a 100 x 100 frame's query: a 1 x 1 MaxSize or a MinSize of 500 would make it inactive if it counted)
+	local Wrong = {
+		{ "MaxSize", UDim2.fromOffset(1, 1) },
+		{ "MaxSize", UDim2.fromOffset(500, 500) },
+		{ "MinSize", 500 },
+		{ "ReducedMotionEnabled", "yes" },
+		{ "ReducedMotionEnabled", "no" },
+		{ "AspectRatioRange", 2 },
+		{ "PreferredInput", Enum.PreferredTextSize.Large },
+	}
+	for _, Holding in { false, true } do
+		for _, Each in Wrong do
+			local Name, Value = Each[1], Each[2]
+			local What = Name .. " = " .. tostring(Value) .. (if Holding then ", beside a MinSize that holds" else "")
+			local Box = New("Frame", { Size = UDim2.fromOffset(100, 100) }, Gui)
+			local Q = New("StyleQuery", {}, Box)
+			if Holding then
+				Q:SetCondition("MinSize", Vector2.new(10, 10))
+			end
+			Is(pcall(function()
+				Q:SetCondition(Name, Value)
+			end), What .. ": no error")
+			Eq(Q:GetCondition(Name), Value, What .. ": kept as given")
+			Frames()
+			Eq(Q.IsActive, true, What .. ": it counts for nothing")
+			Box:Destroy()
+		end
+	end
+end, { covers = { "StyleQuery:GetConditions" }, studio = "SetCondition keeps a value of another type, with no error, and it counts for nothing: a 100 x 100 frame's query with a UDim2 MaxSize of 1 x 1, a MinSize of 500 or a string ReducedMotionEnabled stays active, alone or beside a MinSize that holds, recording ui-style/condition-mismatch/2026-12-19-073605-3cbccd-auto" })
 
 Case("StyleQuery:SetConditions", "lets you declare and set multiple conditions of the StyleQuery at once; GetConditions returns a dictionary of the conditions set", function(Gui)
 	local Q = New("StyleQuery", {}, New("Frame", {}, Gui))
