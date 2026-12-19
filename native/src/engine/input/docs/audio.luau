@@ -693,3 +693,42 @@ for _, Class in { "AudioEmitter", "AudioListener" } do
 		Eq(E.AcousticSimulationEnabled, false, "written false")
 	end, { line = debug.info(1, "l") })
 end
+
+-- AudioPlayer:GetWaveformAsync: how many values it gives, their range, and when it gives none or refuses (recordings parity/play_probe_111 and play_probe_116 of 2026-12-19 (a Studio play test's client, two takes alike); TONE is
+-- silent, so its values are 0). Which value each slice gives is not checked: unmeasured. The recording holds Studio's values for two
+-- published sounds, but their bytes download only through a signed-in asset request, so r-engine's values can't be compared with
+-- them. They show a signed value at the slice's start, not its peak or RMS (one value over a whole 147 s sound equals the first of
+-- 8192), but not which sample: the same times read 0.001 to 0.02 apart between a whole-range and a half-range call.
+Case("AudioPlayer:GetWaveformAsync", "Returns a sampling of the waveform data for the loaded Asset, allowing you to check the volume of an asset over its full duration without playing it", function()
+	local Loose = Instance.new("AudioPlayer") :: any
+	local Ok, Err = pcall(function()
+		return Loose:GetWaveformAsync(Range(0, 1), 10)
+	end)
+	Is(not Ok, "one out of a DataModel refuses")
+	Eq(tostring(Err), "GetWaveformAsync cannot be called on AudioPlayers that are not in a DataModel", "its error")
+	local P = Player()
+	for _ = 1, 30 do
+		if P.IsReady then
+			break
+		end
+		Frames()
+	end
+	Is(P.IsReady, "loaded")
+	local Length = P.TimeLength
+	local function Shape(From, To, Count)
+		local W = P:GetWaveformAsync(Range(From, To), Count)
+		for Index, Value in W do
+			Is(type(Value) == "number" and Value >= -1 and Value <= 1, "value " .. Index .. " within -1 and 1: " .. tostring(Value))
+		end
+		return #W
+	end
+	Eq(Shape(0, Length, 12), 12, "12 asked for")
+	Eq(Shape(0, Length / 2, 6), 6, "6 over the first half")
+	Eq(Shape(0, Length, 1), 1, "1")
+	Eq(Shape(0, Length, 1.5), 2, "1.5 gives 2")
+	Eq(Shape(0, Length, 0), 0, "0 gives none")
+	Eq(Shape(0, Length, -1), 0, "-1 gives none")
+	Eq(Shape(0, Length, 100000), 8192, "at most 8192")
+	Eq(Shape(Length + 1, Length + 2, 4), 0, "a range past the end gives none")
+	P:Destroy()
+end)

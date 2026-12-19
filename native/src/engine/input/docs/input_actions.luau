@@ -237,3 +237,13 @@ Case("InputAction.DisplayName", "A custom string used to show a localized displa
 		Eq(#A.DisplayName, #Text, "a name of " .. #Text .. " characters, kept")
 	end
 end)
+
+-- InputBinding.PointerIndex, which the reference lists with no description: what a script reads after a write (recordings parity/play_probe_111 and play_probe_116 of 2026-12-19 (a Studio play test's client, two takes alike))
+Case("InputBinding.PointerIndex", "InputBinding.PointerIndex (listed in the reference, with no description)", function()
+	local B = Instance.new("InputBinding")
+	Eq(B.PointerIndex, 0, "default")
+	for _, Each in { { 1, 1 }, { 2, 2 }, { 0, 0 }, { -1, 0 }, { 1.5, 1 }, { 100, 10 } } do
+		B.PointerIndex = Each[1]
+		Eq(B.PointerIndex, Each[2], "written " .. Each[1] .. ": a whole number from 0 to 10")
+	end
+end)

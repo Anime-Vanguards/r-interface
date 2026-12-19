@@ -40,3 +40,18 @@ Case("TeleportOptions:GetTeleportData", "This function returns the teleport data
 	Eq(Got.note, "x", "note")
 	Eq(#Got.list, 3, "list")
 end, { covers = { "TeleportOptions:SetTeleportData" } })
+
+-- TeleportService:PromptExperienceDetailsAsync on a desktop client: the prompt waits for the player, so the call does not come back
+-- while it is shown (a Studio play test's client: no result within 300 s, two takes; recording parity/play_probe_115 of 2026-12-19)
+Case("TeleportService:PromptExperienceDetailsAsync", "Prompts the specified Player with information of the specified experience. The prompt includes the experience name, creator name, maturity rating, etc. The prompt also includes a Join button which the player can use to be teleported to the target experience", function()
+	local TeleportService = game:GetService("TeleportService") :: any
+	local Done = false
+	task.spawn(function()
+		pcall(function()
+			return TeleportService:PromptExperienceDetailsAsync(Players.LocalPlayer, 1)
+		end)
+		Done = true
+	end)
+	Frames(120)
+	Is(not Done, "still waiting on the prompt two seconds later")
+end, { known = "r-engine has no prompt: its stand-in answers a PromptExperienceDetailsResult at once, where a client waits for the player" })
