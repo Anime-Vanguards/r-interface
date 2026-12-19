@@ -471,3 +471,79 @@ Case("ReplicatedFirst:RemoveDefaultLoadingScreen", "Immediately removes the defa
 	Is(not Ok, "a script can't ask whether it is gone")
 	Eq(tostring(Err), "The current thread cannot call 'IsDefaultLoadingGuiRemoved' (lacking capability RobloxScript)", "its error")
 end)
+
+-- What a script sees of two calls whose effect is out of its sight (Roblox's backend's avatar cache, a prompt of the core GUI): each
+-- returns nothing and raises nothing, on a Studio 0.751 client our own automation tool ran (recording
+-- automation/client/api_calls_client/20261218T172942) and on its server (automation/server/api_calls_server/20261219T074015), and an
+-- unmodified Studio play test's client and server the same (recording parity/observable_members/2026-12-19-104514-04c19f)
+for Name, Quote in {
+	ClearCachedAvatarAppearance = "This method clears the cached avatar appearance for the player",
+	PromptAgeCheck = "This method requests that the player be shown the age verification prompt",
+} do
+	Case(`Player:{Name}`, Quote, function()
+		local Got = table.pack(pcall((Player :: any)[Name], Player))
+		Eq(Got[1], true, "whether a client's call is taken")
+		Eq(Got.n - 1, 0, "how many values it returns")
+	end)
+end
+
+-- Members whose effect a script can't see (a VR headset, the avatar's scaling): what it observes instead, as an unmodified Studio
+-- 0.751 play test's client printed, two sessions alike (recording parity/observable_members/2026-12-19-104514-04c19f): the value, a
+-- write's readback and how often Changed fired for it
+local function Observed(Object, Name, Default, Written, Fires)
+	local Target = Object :: any
+	Eq(Target[Name], Default, `{Name} at first`)
+	local Fired = 0
+	local Connection = Object:GetPropertyChangedSignal(Name):Connect(function()
+		Fired += 1
+	end)
+	Target[Name] = Written
+	Frames(1)
+	local Read = Target[Name]
+	Connection:Disconnect()
+	Target[Name] = Default
+	Eq(Read, Written, `{Name} after a client script writes it`)
+	Eq(Fired, Fires, `times Changed fired for the write`)
+end
+local VRService = game:GetService("VRService") :: any
+Case("VRService.AutomaticScaling", "When set to VRScaling.World, Camera.HeadScale adjusts so that the scale of the world is seen from the avatar's perspective", function()
+	Observed(VRService, "AutomaticScaling", Enum.VRScaling.World, Enum.VRScaling.Off, 1)
+end)
+Case("VRService.AvatarGestures", "When set to true, a VR player will be able to animate their hands and head using their controllers and headset", function()
+	Observed(VRService, "AvatarGestures", false, true, 1)
+end)
+Case("VRService.GuiInputUserCFrame", "This property describes what Enum.UserCFrame is responsible for input in VR", function()
+	Observed(VRService, "GuiInputUserCFrame", Enum.UserCFrame.Head, Enum.UserCFrame.LeftHand, 1)
+end)
+Case("VRService:RecenterUserHeadCFrame", "Recenters the CFrame to the current location of the headset being worn by the user", function()
+	local Got = table.pack(pcall(VRService.RecenterUserHeadCFrame, VRService))
+	Eq(Got[1], true, "whether a client's call is taken")
+	Eq(Got.n - 1, 0, "how many values it returns")
+end)
+Case("Camera.HeadScale", "HeadScale is the scale of the user's perspective of the world when using VR", function()
+	local Camera = workspace.CurrentCamera :: any
+	Observed(Camera, "HeadScale", 1, 2, 1)
+	Camera.HeadScale = -1
+	Eq(Camera.HeadScale, -1, "a negative HeadScale as it reads back")
+	Camera.HeadScale = 1
+end)
+Case("Camera.VRTiltAndRollEnabled", "This property toggles whether to apply tilt and roll from the CFrame property while the player is using a VR device", function()
+	Observed(workspace.CurrentCamera, "VRTiltAndRollEnabled", false, true, 1)
+end)
+local function Rig()
+	local Model = New("Model", {}, workspace)
+	New("Part", { Name = "HumanoidRootPart", Anchored = true }, Model)
+	return New("Humanoid", {}, Model) :: any, Model
+end
+Case("Humanoid.TargetPoint", "This property describes a 3D position in space where the Player controlling this Humanoid last clicked with a Tool equipped", function()
+	local Humanoid, Model = Rig()
+	-- (Studio's Changed did not fire for the write)
+	Observed(Humanoid, "TargetPoint", Vector3.zero, Vector3.new(1, 2, 3), 0)
+	Model:Destroy()
+end, { known = "r-engine fires the changed signal of TargetPoint for a script's write, where Studio's client fires none" })
+Case("Humanoid.AutomaticScalingEnabled", "Changing the value of any of these causes the character's body parts and accessories to change size, but only if AutomaticScalingEnabled is true", function()
+	local Humanoid, Model = Rig()
+	Observed(Humanoid, "AutomaticScalingEnabled", true, false, 1)
+	Model:Destroy()
+end)
+
