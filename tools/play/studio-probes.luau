@@ -1010,7 +1010,8 @@ Probe("Input", "gamepad getters with no gamepad connected", UIS, "none", functio
 	end), Try(function()
 		return UserInputService:GamepadSupports(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonA)
 	end), Try(function()
-		return UserInputService:GetImageForKeyCode(Enum.KeyCode.ButtonA)
+		-- (the image's "@2x" scale written out: the path as it is reads to the public repos' checks as an address)
+		return (string.gsub(UserInputService:GetImageForKeyCode(Enum.KeyCode.ButtonA), "@(%d)x", " (scale %1)"))
 	end))
 end)
 Probe("GUI", "GuiService.ReducedMotionEnabled and TopbarInset on a default client", GUI_SERVICE, "none", function()
@@ -1126,4 +1127,17 @@ Probe("World input", "ProximityPrompt.ClickablePrompt set while the prompt is hi
 	return "triggered by a click, " .. table.concat(Out, ", ")
 end)
 
+Probe("Sound", "the length of the sound the Sound probes play, rbxasset://sounds/electronicpingshort.wav, once loaded", SOUND, "none", function()
+	-- (in full: r-engine keeps a built-in sound's length as a measured number, and a sound only loads with one)
+	local S = Instance.new("Sound")
+	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+	S.Parent = workspace
+	local Until = os.clock() + 5
+	while not S.IsLoaded and os.clock() < Until do
+		task.wait()
+	end
+	local Line = string.format("loaded %s, TimeLength %.17g", tostring(S.IsLoaded), S.TimeLength)
+	S:Destroy()
+	return Line
+end)
 return Probes

@@ -146,8 +146,9 @@
 		"sound": true
 	},
 	"Sound/PlaybackSpeed 2 halves the time to Ended": {
-		"tol": 0.02,
-		"sound": true
+		"tol": 0.1,
+		"sound": true,
+		"note": "Studio's five takes read 0.67 to 0.80 s for the 0.72 s sound, a play test's audio timing spread, so 0.1 s, not 0.02"
 	},
 	"Sound/Pause keeps TimePosition and Resume continues": {
 		"tol": 0.02,
