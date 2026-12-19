@@ -145,11 +145,11 @@ end)
 
 Case("UIGradient.Scale", "Note that Scale is clamped to a minimum of 0.001 to avoid degenerate gradients", function()
 	local Gradient = Instance.new("UIGradient")
-	Gradient.Scale = 0
-	Float(Gradient.Scale, 0.001, "0")
-	Gradient.Scale = -2
-	Float(Gradient.Scale, 0.001, "-2")
-end)
+	for _, Written in { 0, -2, 0.0005, 0.5 } do
+		Gradient.Scale = Written
+		Float(Gradient.Scale, Written, tostring(Written))
+	end
+end, { studio = "a script's write of 0, -2 or 0.0005 reads back as written, recording ui-world/defaults" })
 
 -- UIShadow
 
