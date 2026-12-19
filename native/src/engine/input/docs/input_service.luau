@@ -738,7 +738,7 @@ end)
 -- As a Studio 0.751 client our own automation tool ran answered, two sessions alike (recording
 -- automation/client/sim_menu_and_glyphs/20261219T091143), the same with no gamepad connected, with gamepad 1 connected and after it
 -- disconnected: a gamepad's KeyCode gets the default controller's art under its own name, and a keyboard's none; GetStringForKeyCode
--- names a gamepad's buttons by their KeyCodes
+-- names a gamepad's buttons by their KeyCodes, and Space " "
 Case("UserInputService:GetImageForKeyCode", "This method takes the requested Enum.KeyCode and returns the associated image for the currently connected gamepad device (limited to Xbox, PlayStation, and Windows)", function()
 	local Seen = {}
 	local function Survey(State, Enabled)
@@ -750,6 +750,8 @@ Case("UserInputService:GetImageForKeyCode", "This method takes the requested Enu
 		for _, Name in { "Q", "Space" } do
 			Eq(UIS:GetImageForKeyCode(Enum.KeyCode[Name]), "", `{Name}'s image {State}`)
 		end
+		Eq(UIS:GetStringForKeyCode(Enum.KeyCode.Q), "Q", `Q's string {State}`)
+		Eq(UIS:GetStringForKeyCode(Enum.KeyCode.Space), " ", `Space's string {State}`)
 		table.insert(Seen, State)
 	end
 	Survey("with no gamepad", false)
