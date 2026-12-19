@@ -197,12 +197,14 @@ test('a picture whose text was drawn the other way is refused, and one that does
 test('the public repository holds exactly the Studio pictures data/studio/pictures.json approves, each listed for the export', () => {
 	const root = new URL('../../', import.meta.url);
 	const approved = JSON.parse(readFileSync(new URL('data/studio/pictures.json', root), 'utf8')).approved;
-	const binaries = new Set(JSON.parse(readFileSync(new URL('.oss/export.json', root), 'utf8')).binaries);
+	// (the export's list lives in .oss/, which the export itself leaves out: in the public tree only the rest is checked)
+	const exportFile = new URL('.oss/export.json', root);
+	const binaries = existsSync(exportFile) ? new Set(JSON.parse(readFileSync(exportFile, 'utf8')).binaries) : null;
 	const pictures = fileURLToPath(new URL('data/studio/pictures/', root));
 	const held = existsSync(pictures) ? readdirSync(pictures).flatMap((area) => readdirSync(join(pictures, area)).map((f) => `${area}/${f.replace(/\.studio\.png$/, '')}`)) : [];
 	assert.deepEqual([...held].sort(), [...approved].sort(), 'data/studio/pictures/ holds the approved pictures and nothing else');
 	for (const name of approved) {
-		assert.ok(binaries.has(`data/studio/pictures/${name}.studio.png`), `${name}: listed under binaries in .oss/export.json`);
+		if (binaries) assert.ok(binaries.has(`data/studio/pictures/${name}.studio.png`), `${name}: listed under binaries in .oss/export.json`);
 		const [area, scene] = name.split('/');
 		const published = loadPublished().find((p) => p.area === area && p.scene === scene);
 		assert.equal(published?.data.pixels?.folder, 'pictures', `${name}: its scene's file finds it in data/studio/pictures/`);
