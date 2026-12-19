@@ -193,6 +193,7 @@ test("r-interface's groups name sources and tests that exist, and every case fil
 	for (const [id, g] of Object.entries(GROUPS)) {
 		for (const source of g.sources) assert.ok(sourceDigest(REPO, source), `${id}: ${source.path}`);
 		if (g.area) assert.equal(id, `studio-${g.area}`);
+		else if (g.play) assert.equal(id, 'play-studio');
 		else assert.match(tests, new RegExp(`fn ${g.test}\\(\\) \\{\\s+docs(?:_on|_each)?\\(Some\\("${id.slice(5)}"\\)`), id);
 	}
 	const docs = join(REPO, 'native/src/engine/input/docs');

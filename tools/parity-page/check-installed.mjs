@@ -25,6 +25,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { INSTALLED_FILE, SCHEMA, installedGroup, installedProblems, loadInstalled, readInstalled, sourceDigests } from './installed.mjs';
 import { loadPublished, robloxFonts, runScenes } from '../studio-recordings/run.mjs';
+import { NOT_MEASURED, PROBE_QUEUED, playCategory } from './collect.mjs';
+import { hasPlay, play, playProbe } from '../play/run.mjs';
+import { loadProbeCapture, loadProbes, probeId } from '../play/probe-cases.mjs';
+import { id as scenarioId, loadScenarios } from '../play/scenarios.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DOCS = 'native/src/engine/input/docs';
@@ -54,7 +58,18 @@ const studio = (area) => [
 	{ path: 'native/src', skip: '(^|/|_)tests\\.rs$|(^|/)tests/|^engine/input/docs/' },
 ];
 
-// The groups with cases that need an install, each with its test (or, for a Studio recordings area, `area`) and its sources
+// The Play scenarios and probes that run Roblox's player scripts, which only a Studio install has: the scenarios and probes with
+// their places, Studio's answers to them, the tool that plays them, and all of r-interface's code but its tests
+export const PLAY_GROUP = 'play-studio';
+const PLAY_STUDIO = [
+	...['scenarios.json', 'scenarios.mjs', 'run.mjs', 'probes.luau', 'studio-probes.luau', 'probe-cases.json', 'probe-cases.mjs', 'probe-setups.luau', 'places'].map((f) => ({ path: `tools/play/${f}` })),
+	{ path: 'data/studio/play' },
+	{ path: 'native/build.rs' },
+	{ path: 'native/src', skip: '(^|/|_)tests\\.rs$|(^|/)tests/|^engine/input/docs/' },
+];
+
+// The groups with cases that need an install, each with its test (or, for a Studio recordings area, `area`; for Play's, `play`)
+// and its sources
 export const GROUPS = {
 	'docs-modes': { test: 'camera_and_movement_modes_as_documented', sources: group('modes', INPUT, SESSION, PLAY) },
 	'docs-modes_touch': { test: 'touch_camera_and_movement_modes_as_documented', sources: group('modes_touch', INPUT, SESSION, PLAY) },
@@ -63,7 +78,54 @@ export const GROUPS = {
 	// (cases that measure text in Studio's fonts: the removed Enum.Font items, tabs)
 	'docs-gui_text_api': { test: 'text_properties_and_fonts_as_documented', sources: group('gui_text_api', ...TEXT) },
 	...Object.fromEntries(STUDIO_AREAS.map((area) => [`studio-${area}`, { area, sources: studio(area) }])),
+	[PLAY_GROUP]: { play: true, sources: PLAY_STUDIO },
 };
+
+// The Play cases that need Roblox's player scripts: `<group>/<name>` of each such scenario and probe
+export function playStudioIds(scenarios = loadScenarios(), probes = loadProbes()) {
+	return [...scenarios.scenarios.filter((s) => s.needs === 'studio').map(scenarioId), ...probes.filter((p) => p.place === 'roblox-scripts').map(probeId)];
+}
+
+// Those cases as the maintainers' run found them, from its Play category (collect.mjs playCategory): { result, note?, numbers? },
+// the steps that match of how many, nothing else (no line read in a session). A case the page counts the same whatever the run
+// (not measured, its probe not answered yet) has none.
+export function playCases(category, ids) {
+	const want = new Set(ids);
+	const cases = {};
+	for (const g of category.groups) {
+		const key = (c) => `${g.name}/${c.name}`;
+		for (const c of g.passing ?? []) if (want.has(key(c))) cases[key(c)] = { result: 'pass' };
+		for (const c of g.failing) {
+			if (!want.has(key(c)) || c.note === NOT_MEASURED || c.note === PROBE_QUEUED) continue;
+			cases[key(c)] = Number.isInteger(c.total) ? { result: 'fail', numbers: { match: c.match, total: c.total, unit: c.unit } } : { result: 'fail', note: c.note };
+		}
+		for (const c of g.notRun ?? []) if (want.has(key(c))) cases[key(c)] = { result: 'not run', note: c.reason };
+	}
+	return cases;
+}
+
+// Plays those cases with Roblox's player scripts from `content` (a Studio install's content folder) and scores them as the page
+// does; the other scenarios and probes are left unplayed (`not played in this run`), which no case of the group reads
+export async function playStudio(engine, content, ids = playStudioIds()) {
+	const want = new Set(ids);
+	const dir = mkdtempSync(join(tmpdir(), 'r-interface-play-studio-'));
+	try {
+		const probesText = readFileSync(join(ROOT, 'tools', 'play', 'probes.luau'), 'utf8');
+		const opts = { engine, robloxContent: content };
+		const record = { schema: 1, scenarios: {}, probes: {} };
+		const unplayed = { note: 'not played in this run' };
+		for (const s of loadScenarios().scenarios) record.scenarios[scenarioId(s)] = want.has(scenarioId(s)) ? await play(s, opts, probesText) : unplayed;
+		const answered = loadProbeCapture()?.probes ?? {};
+		for (const p of loadProbes()) {
+			if (want.has(probeId(p))) record.probes[probeId(p)] = await playProbe(p, opts, probesText);
+			else if (answered[probeId(p)]) record.probes[probeId(p)] = unplayed;
+		}
+		writeFileSync(join(dir, 'play.json'), JSON.stringify(record));
+		return playCases(playCategory(dir, null, { causes: {} }).category, ids);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
 
 // A scene's case as the maintainers' run found it: { result: 'pass' | 'fail' | 'not run' | 'unscored', note?, numbers? }, from
 // run.mjs's record of its values or its picture. `numbers` are the counts behind it (values or pixels that match, of how many),
@@ -132,7 +194,7 @@ async function main(argv) {
 	if (!/^\d+\.\d+\.\d+\.\d+$/.test(opts.studio ?? '')) throw new Error('usage: check-installed.mjs --studio <version, such as 0.751.0.7511587> [--all | --group <id>] | --list');
 	if (!run.length) return console.log('every group is current');
 	const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
-	const dirty = git('status', '--porcelain', '--', 'native/src', 'native/build.rs', 'native/Cargo.toml', 'native/Cargo.lock', 'tools/parity-page', 'tools/studio-recordings', 'data/studio/recordings');
+	const dirty = git('status', '--porcelain', '--', 'native/src', 'native/build.rs', 'native/Cargo.toml', 'native/Cargo.lock', 'tools/parity-page', 'tools/studio-recordings', 'data/studio/recordings', 'tools/play', 'data/studio/play');
 	if (dirty) throw new Error(`commit these first, so the file can name what ran:\n${dirty}`);
 	// (a test run that has written its records already: nothing to build or run)
 	const given = opts.records ? resolve(opts.records) : null;
@@ -174,6 +236,23 @@ async function main(argv) {
 					const cases = Object.values(groups[id].cases);
 					console.log(`${id}: ${cases.filter((c) => c.result === 'pass').length} of ${cases.length} pass, ${cases.filter((c) => c.result === 'not run').length} not run`);
 				}
+			}
+		}
+		// (Play's: the scenarios and probes that need Roblox's player scripts, with them from the content folder the Studio recordings
+		// groups take their fonts from)
+		const plays = run.filter((id) => GROUPS[id].play && !(given && opts.all && current(id)));
+		if (plays.length) {
+			const engine = engineBuild();
+			const content = process.env.R_INTERFACE_ROBLOX_CONTENT;
+			const why = !existsSync(engine) ? `no release build at ${engine} (R_INTERFACE_BIN names another)` : !content || robloxFonts() !== 'studio' ? "no Studio content folder in R_INTERFACE_ROBLOX_CONTENT (Roblox's player scripts come from it)" : !hasPlay(engine) ? `${engine} has no r-interface play` : null;
+			if (why) console.log(`${PLAY_GROUP}: not run: ${why}; it keeps its entry`);
+			else {
+				const digests = sourceDigests(ROOT, SOURCES[PLAY_GROUP], publicText);
+				const none = Object.entries(digests).filter(([, digest]) => !digest).map(([path]) => path);
+				if (none.length) throw new Error(`${PLAY_GROUP}: no ${none.join(' or ')}`);
+				groups[PLAY_GROUP] = { commit: from.commit, pins, studio: from.studio, date: from.date, sources: digests, cases: await playStudio(engine, content) };
+				const cases = Object.values(groups[PLAY_GROUP].cases);
+				console.log(`${PLAY_GROUP}: ${cases.filter((c) => c.result === 'pass').length} of ${cases.length} pass, ${cases.filter((c) => c.result === 'not run').length} not run`);
 			}
 		}
 		for (const id of tests) {

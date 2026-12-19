@@ -86,8 +86,10 @@ built".
 
 - **Roblox's player scripts** (the PlayerModule, the character's Animate) come only from a Studio install, and their
   source is never committed or downloaded here. Public CI has no Studio, so the scenarios that need them show
-  "not run here" in their group: listed apart from the misses, not matching in its share. `--roblox-content <Studio's content folder>` plays them
-  where Studio is installed. The playground's own controls exercise the same engine calls in every run.
+  "not run here" there unless the maintainers' run has played them: `tools/parity-page/check-installed.mjs` (group `play-studio`)
+  plays them with `--roblox-content`'s player scripts on a PC with Studio installed and commits only each case's result and step
+  counts, and the page counts them from that while it is current. Not run here, a case is listed apart from the misses and does not
+  match in its share. `--roblox-content <Studio's content folder>` plays them where Studio is installed. The playground's own controls exercise the same engine calls in every run.
 - **Features r-interface play doesn't have yet** fail at their first step: several players (a scenario that `needs`
   `players`), and sound (`sound`) with an r-interface from before it had it. r-interface play says it has one by listing it in its
   `ready` reply's `features`; the scenario then plays like any other.

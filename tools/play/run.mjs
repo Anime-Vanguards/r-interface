@@ -114,8 +114,9 @@ export async function firstFrame(game, probe) {
 	}
 }
 
-// Plays one scenario; returns its steps' lines (null for a step never reached) or { note } / { error }
-async function play(s, opts, probes) {
+// Plays one scenario; returns its steps' lines (null for a step never reached) or { note } / { error } (check-installed.mjs plays
+// those that need Roblox's player scripts in the maintainers' run)
+export async function play(s, opts, probes) {
 	if (s.needs === 'studio' && !opts.robloxContent) return { note: NEEDS.studio };
 	if (s.needs === 'r-object' && !opts.rObject) return { note: NEEDS["r-object"] };
 	const viewport = (s.viewport ?? [1920, 1080]).join('x');
@@ -217,7 +218,7 @@ export function recordedProbeDeltas(p) {
 }
 
 // Plays one probe; returns { line } or { note } / { error }
-async function playProbe(p, opts, probes) {
+export async function playProbe(p, opts, probes) {
 	if (p.place === 'roblox-scripts' && !opts.robloxContent) return { note: NEEDS.studio };
 	const out = mkdtempSync(join(opts.keep ?? tmpdir(), 'probe-'));
 	const argv = [PLACES[p.place], '--headless', '--session', '--fps', '60', '--viewport', '1920x1080', '--out', out];

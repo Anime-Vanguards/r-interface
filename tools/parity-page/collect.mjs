@@ -29,7 +29,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROBES_CAPTURE, PROBES_FILE, loadProbeCapture, studioProbes } from '../play/probe-cases.mjs';
-import { SOURCES, enginePin, exportedText } from './check-installed.mjs';
+import { PLAY_GROUP, SOURCES, enginePin, exportedText } from './check-installed.mjs';
 import { loadInstalled, withInstalled } from './installed.mjs';
 import { NEEDS as PLAY_NEEDS, captureFile, id, loadCauses, loadScenarios, sameLine, scenarioLine, stepLine } from '../play/scenarios.mjs';
 import { membersFileOf, scopeFiles } from './members.mjs';
@@ -359,22 +359,43 @@ export function causeLink(cause, sites) {
 export { PROBES_FILE, studioProbes };
 export const PROBE_QUEUED = 'not measured: a Studio probe is queued for it (tools/play/studio-probes.luau)';
 // A scenario or probe that runs Roblox's player scripts needs them from a Studio install, which the public run does not have: it is
-// not run here: listed apart from the misses, and not matching in the share
+// counted as the maintainers' run found it (data/parity/installed.json, group play-studio) while that is current, marked with
+// it; else not run here: listed apart from the misses, and not matching in the share
 export const PLAY_AWAY = "needs Roblox's player scripts from a Studio install, which this run does not have";
-const playAway = (group, name, where) => {
-	group.total--;
-	(group.notRun ??= []).push({ name, reason: PLAY_AWAY, ...where });
-};
+
+// A case this run could not check (`reason`), counted as the maintainers' run (`installed`, its group `id`, the case's `key` there)
+// found it while that is current; else not run here, with why that run has no answer. Returns whether it counted.
+export function fromMaintainers(group, { name, key = name, where = {}, reason, installed, id }) {
+	const answers = installed?.groups[id];
+	const entry = answers?.cases[key];
+	if (entry?.result === 'pass' || entry?.result === 'fail') {
+		const from = { studio: answers.studio, date: answers.date, commit: answers.commit };
+		const n = entry.numbers;
+		group.total++;
+		if (entry.result === 'pass') { group.match++; (group.passing ??= []).push({ name, ...where, installed: from }); }
+		else if (n && Number.isInteger(n.match) && Number.isInteger(n.total) && n.match < n.total) group.failing.push({ name, match: n.match, total: n.total, unit: n.unit, ...where, installed: from });
+		else group.failing.push({ name, note: `in the maintainers' run: ${entry.note ?? 'differs'}`, ...where, installed: from });
+		return true;
+	}
+	const stale = installed?.stale?.find((s) => s.group === id);
+	const why = entry ? `the maintainers' run could not run it either: ${entry.note}` : stale ? `the maintainers' run is out of date (${stale.why})` : answers ? "the maintainers' run did not record it" : "no maintainers' run has recorded it";
+	(group.notRun ??= []).push({ name, reason: `${reason}; ${why}`, ...where });
+	return false;
+}
 
 // The Play category and its results: a group per scenario group, a case per scenario, a result per step
-export function playCategory(records, sites, { scenarios = loadScenarios(), causes = loadCauses(scenarios), root = ROOT } = {}) {
+export function playCategory(records, sites, { scenarios = loadScenarios(), causes = loadCauses(scenarios), root = ROOT, installed = null } = {}) {
 	const file = join(records, 'play.json');
 	if (!existsSync(file)) throw new Error(`collect: no ${file}: run tools/play/run.mjs`);
 	const { scenarios: played = {}, probes: ran = {} } = readJson(file);
 	const clients = new Set();
-	let automation = 0;
+	let automation = 0, maintained = 0;
 	const results = {};
 	const text = readFileSync(join(root, 'tools', 'play', 'scenarios.json'), 'utf8');
+	const away = (group, name, key, where) => {
+		group.total--;
+		if (fromMaintainers(group, { name, key, where, reason: PLAY_AWAY, installed, id: PLAY_GROUP })) maintained++;
+	};
 	// (every cause is checked, a failing step or not, so a dead one never waits for its step to fail)
 	const links = new Map(Object.entries(causes).flatMap(([key, steps]) => Object.entries(steps).map(([label, list]) => [`${key}\n${label}`, list.map((c) => causeLink(c, sites))])));
 	const groups = scenarios.groups.map((name) => ({ name, total: 0, match: 0, failing: [], passing: [] }));
@@ -394,7 +415,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		group.total++;
 		if (!ALLOWED_SOURCE.test(taken.source ?? '')) { group.failing.push({ name: s.name, note: NOT_MEASURED, ...where }); continue; }
 		if (automated(taken.source)) automation++;
-		if (run.note === PLAY_NEEDS.studio) { playAway(group, s.name, where); continue; }
+		if (run.note === PLAY_NEEDS.studio) { away(group, s.name, id(s), where); continue; }
 		if (run.note) { group.failing.push({ name: s.name, note: run.note, ...where }); continue; }
 		let truth;
 		{
@@ -445,7 +466,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		const build = STUDIO.exec(entry.studio ?? answers.studio ?? '')?.[1];
 		if (!build) throw new Error(`collect: ${PROBES_CAPTURE}'s ${key} names no Roblox Studio build`);
 		clients.add(build);
-		if (run.note === PLAY_NEEDS.studio) { playAway(group, p.name, where); continue; }
+		if (run.note === PLAY_NEEDS.studio) { away(group, p.name, key, where); continue; }
 		if (run.note) { group.failing.push({ name: p.name, note: run.note, ...where }); continue; }
 		const ours = run.line ?? `error ${run.error}`;
 		const same = sameLine(truth, ours, cases[key]?.tol);
@@ -455,7 +476,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 	}
 	const roblox = clients.size ? `Roblox ${[...clients].sort().join(' and ')} client` : 'Roblox client';
 	return {
-		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, ...(automation ? { how: [automationNote(automation, 'measured cases')] } : {}), groups: groups.filter((g) => g.total > 0 || g.unscored || g.notRun) },
+		category: { id: 'play', name: 'Play', match: 'A scenario matches when each of its steps reads as on the client.', roblox, ...(automation || maintained ? { how: [...(automation ? [automationNote(automation, 'measured cases')] : []), ...(maintained ? [`${maintained} cases run Roblox's player scripts, which come only with a Studio install, so this run cannot play them. They are played in the maintainers' run, on a PC with Roblox Studio installed, whose results are committed (data/parity/installed.json: per case whether it matches and how many of its steps do), and are marked with it. They count as that run found them while its record is current: a change to the scenarios, Studio's answers or r-interface's code puts it out of date, and then they are not run here, counted as not matching.`] : [])] } : {}), groups: groups.filter((g) => g.total > 0 || g.unscored || g.notRun) },
 		results,
 	};
 }
@@ -584,7 +605,7 @@ export async function collect(records, { repo, commit, measured = new Date().toI
 		sites = siblings ? await siblingSites(siblings) : {};
 	}
 	sites = { ...sites, "r-interface": { categories } };
-	const play = playCategory(records, sites, { scenarios, causes });
+	const play = playCategory(records, sites, { scenarios, causes, installed });
 	categories.push(play.category);
 	const studio = studioCategory(records, { installed });
 	categories.push(studio.category);

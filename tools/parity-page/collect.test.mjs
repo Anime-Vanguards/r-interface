@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine, clientJob } from '../play/scenarios.mjs';
 import { playsOffline, recordedDeltas, videoArgs } from '../play/run.mjs';
 import { ALLOWED_SOURCE, CATEGORIES, causeLink, coverageCategories, docsMarker, markedGroups, memberKey, NOT_MEASURED, PLAY_AWAY, playCategory, PROBE_QUEUED, PROBES_FILE, recordedCategories, studioProbes, withMarkedGroups } from './collect.mjs';
+import { PLAY_GROUP, playCases, playStudioIds } from './check-installed.mjs';
 import { enumCases, membersFileOf, parseReference, scopeFiles } from './members.mjs';
 import { renderSite, validate, validateResults } from './render.mjs';
 
@@ -86,7 +87,7 @@ test('Play: a scenario is a case, its steps its results, compared within each st
 		assert.deepEqual(category.groups[0].failing, [{ name: 'walks', match: 1, total: 2, unit: 'steps', path: 'tools/play/scenarios.json', line: 27 }]);
 		// (a scenario that needs Studio's player scripts is not run here: neither a match nor a miss)
 		assert.deepEqual(category.groups[1].failing, []);
-		assert.deepEqual(category.groups[1].notRun, [{ name: 'studio', reason: PLAY_AWAY, path: 'tools/play/scenarios.json', line: 51 }]);
+		assert.deepEqual(category.groups[1].notRun, [{ name: 'studio', reason: `${PLAY_AWAY}; no maintainers' run has recorded it`, path: 'tools/play/scenarios.json', line: 51 }]);
 		// (the step that differs names its failing cause, not the one that now matches; the step that matches names none)
 		assert.deepEqual(results.Boot.walks, {
 			lines: ['walks: Running', 'moves: root at 0.00 3.00 -1.00'],
@@ -103,6 +104,41 @@ test('Play: a scenario is a case, its steps its results, compared within each st
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test("Play: a case that needs Roblox's player scripts counts as the maintainers' run found it while its record is current", () => {
+	const played = { 'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] }, 'Boot/walks': { lines: ['walks: Running', 'moves: root at 0.00 3.00 -1.00'] }, 'Input/studio': { note: 'needs Studio' } };
+	const k = kit({ played });
+	const run = { studio: '0.751.0.1', date: '2026-12-19', commit: 'c'.repeat(40) };
+	const where = { path: 'tools/play/scenarios.json', line: 51 };
+	const input = (installed) => playCategory(k.records, sites(), { ...k, causes: {}, installed }).category;
+	try {
+		const recorded = (entry) => ({ groups: { [PLAY_GROUP]: { ...run, cases: { 'Input/studio': entry } } }, stale: [] });
+		const passed = input(recorded({ result: 'pass' }));
+		const group = passed.groups.find((g) => g.name === 'Input');
+		assert.deepEqual([group.match, group.total, group.passing, group.notRun], [1, 1, [{ name: 'studio', ...where, installed: run }], undefined]);
+		assert.match(passed.how.join(' '), /1 cases run Roblox's player scripts/);
+		assert.deepEqual(validate({ schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'c', measured: '2026-12-19T00:00:00Z', categories: [passed] }), []);
+		const failed = input(recorded({ result: 'fail', numbers: { match: 1, total: 3, unit: 'steps' } })).groups.find((g) => g.name === 'Input');
+		assert.deepEqual([failed.match, failed.total, failed.failing], [0, 1, [{ name: 'studio', match: 1, total: 3, unit: 'steps', ...where, installed: run }]]);
+		// (out of date, it does not count, and says why)
+		const stale = input({ groups: {}, stale: [{ group: PLAY_GROUP, cases: ['Input/studio'], why: 'tools/play/run.mjs changed' }] }).groups.find((g) => g.name === 'Input');
+		assert.deepEqual([stale.total, stale.notRun], [0, [{ name: 'studio', reason: `${PLAY_AWAY}; the maintainers' run is out of date (tools/play/run.mjs changed)`, ...where }]]);
+	} finally {
+		rmSync(k.root, { recursive: true, force: true });
+	}
+});
+
+test("Play: the maintainers' run keeps each such case's result and step counts, and none the page counts the same whatever runs", () => {
+	const category = { groups: [
+		{ name: 'Camera', passing: [{ name: 'a' }, { name: 'other' }], failing: [{ name: 'b', match: 2, total: 5, unit: 'steps' }, { name: 'c', note: NOT_MEASURED }, { name: 'd', note: 'not played in this run' }], notRun: [{ name: 'e', reason: 'x' }] },
+		{ name: 'Boot', passing: [], failing: [{ name: 'q', note: PROBE_QUEUED }] },
+	] };
+	const ids = ['Camera/a', 'Camera/b', 'Camera/c', 'Camera/e', 'Boot/q'];
+	assert.deepEqual(playCases(category, ids), { 'Camera/a': { result: 'pass' }, 'Camera/b': { result: 'fail', numbers: { match: 2, total: 5, unit: 'steps' } }, 'Camera/e': { result: 'not run', note: 'x' } });
+	// (the scenarios and probes it plays are the ones that need Roblox's player scripts)
+	const scenarios = { scenarios: [{ group: 'Camera', name: 'a', needs: 'studio' }, { group: 'Camera', name: 'z' }, { group: 'Boot', name: 'r', needs: 'r-object' }] };
+	assert.deepEqual(playStudioIds(scenarios, [{ group: 'Boot', name: 'p', place: 'roblox-scripts' }, { group: 'Boot', name: 'o', place: 'playground' }]), ['Camera/a', 'Boot/p']);
 });
 
 test('Play: a dead cause stops the collect even while its step matches, and so does a missing run or capture', () => {
@@ -523,7 +559,7 @@ test('Play: a probe Studio answered is compared as a step is, within its toleran
 	assert.equal(boot('fell 7.20').passes, false);
 	assert.deepEqual(boot('', { ran: { [key]: { error: 'no line' } } }).result.differ, [[0, 'error no line']]);
 	assert.equal(boot('', { ran: { [key]: { note: 'not built: r-interface play runs one client' } } }).failing.note, 'not built: r-interface play runs one client');
-	assert.deepEqual(boot('', { ran: { [key]: { note: 'needs Studio' } } }).away, [{ name: 'loads', reason: PLAY_AWAY, path: PROBES_FILE, line: 1 }]);
+	assert.deepEqual(boot('', { ran: { [key]: { note: 'needs Studio' } } }).away, [{ name: 'loads', reason: `${PLAY_AWAY}; no maintainers' run has recorded it`, path: PROBES_FILE, line: 1 }]);
 	assert.throws(() => boot('', { ran: {} }), /has no probe Boot\/loads/);
 	assert.throws(() => boot('rose 7.20', { source: 'a simulator' }), /names no allowed source/);
 	// (a probe our own automation tool recorded names its own source and build, is scored, and the category says how many were)
