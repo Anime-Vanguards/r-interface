@@ -352,3 +352,49 @@ Case("ProximityPromptService.PromptTriggered", "This event triggers when the pla
 		Is(Ok, Message)
 	end)
 end, { covers = { "ProximityPromptService.PromptShown", "ProximityPromptService.PromptHidden", "ProximityPromptService.PromptButtonHoldBegan", "ProximityPromptService.PromptButtonHoldEnded", "ProximityPromptService.PromptTriggerEnded" } })
+
+-- ProximityPrompt's UI: r-interface draws Roblox's prompt UI on the client's screen (engine/prompts.rs), a panel centred on the
+-- prompt's point on the screen, which a click presses where the prompt is clickable
+local function Screen(Part)
+	local At = Camera:WorldToViewportPoint(Part.Position)
+	return math.floor(At.X + 0.5), math.floor(At.Y + 0.5)
+end
+-- (a play test's client agrees: a click on the prompt triggered it with ClickablePrompt true and not with it false, the property
+-- set before the prompt showed; RUI-FAST's play probe "ClickablePrompt set while the prompt is hidden", data/studio/play/probes.json)
+Case("ProximityPrompt.ClickablePrompt", "When set to false, the prompt cannot be activated by click/tap except on mobile", function()
+	local Count = {}
+	for _, Clickable in { true, false } do
+		Scene(Aside, function(World)
+			local Part = Block(World)
+			local P = Prompt(Part, { ClickablePrompt = Clickable })
+			local Seen = Log(P.Triggered, {})
+			Frames(10)
+			local X, Y = Screen(Part)
+			Click(X, Y)
+			Frames(5)
+			Count[Clickable] = #Seen
+		end)
+	end
+	Eq(Count[true], 1, "Triggered by a click with ClickablePrompt true")
+	Eq(Count[false], 0, "Triggered by a click with ClickablePrompt false")
+end)
+-- (which way: X to the right and Y up on the screen, as pictures of a play test's client taken with our own automation tool show;
+-- engine/prompts.rs)
+Case("ProximityPrompt.UIOffset", "This property indicates the pixel offset applied to the prompt's UI", function()
+	for _, Row in { { Vector2.new(200, 0), 200, 0 }, { Vector2.new(0, 120), 0, -120 } } do
+		Scene(Aside, function(World)
+			local Part = Block(World)
+			local P = Prompt(Part, { ClickablePrompt = true, UIOffset = Row[1] })
+			local Seen = Log(P.Triggered, {})
+			Frames(10)
+			local X, Y = Screen(Part)
+			Click(X, Y)
+			Frames(5)
+			local Where = #Seen
+			Click(X + Row[2], Y + Row[3])
+			Frames(5)
+			Eq(Where, 0, "Triggered by a click on the point itself, UIOffset " .. tostring(Row[1]))
+			Eq(#Seen, 1, "Triggered by a click moved by the offset, UIOffset " .. tostring(Row[1]))
+		end)
+	end
+end, { covers = { "ProximityPrompt.ClickablePrompt" } })
