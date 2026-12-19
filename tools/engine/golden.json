@@ -3293,7 +3293,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/probe-services": {
-			"digest": "d03cd67ddc4c1e8d2ed22c06f54967bfe1ff53c12e0ed6ddda14e5de473c0522",
+			"digest": "4651c52288ed8e4db5a83bcb1645d6ee643301ad9f68c9ab20fdede2f60d3977",
 			"status": "ok"
 		},
 		"fixtures/play/rects": {

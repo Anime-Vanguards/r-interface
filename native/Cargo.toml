@@ -69,17 +69,17 @@ image = { version = "0.25.8", default-features = false, features = ["png", "jpeg
 # 3D world, the recorder) with its patched Luau VM: r-engine at a pinned commit (`package` names its crate as that
 # commit does). Its features follow ours (native: Luau native code, manifest bundles, meshes). Building against a
 # local checkout instead: `node tools/emulator.mjs link` (docs/how-it-works.md "The engine: r-engine").
-r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "6c8f96e61c9d9c9263dd8a4095efd5ca6a4d7052", default-features = false }
+r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "cd3b83b3698c0d7b285ab07db215b971515e75c4", default-features = false }
 # The emulator's profile viewer (`r-interface profile view|render`, the native build): its crate in the same
 # repository, at the same commit (tools/emulator.mjs pins and links both)
-r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "6c8f96e61c9d9c9263dd8a4095efd5ca6a4d7052", optional = true }
+r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "cd3b83b3698c0d7b285ab07db215b971515e75c4", optional = true }
 # `r-interface play`'s world (src/play/): r-object's renderer and its live scene, drawing on the window's device
 # (both on wgpu 27), at a commit of its private repository that the public one holds; none of its default features (the
 # team's x264 and collision view)
-r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "cbce29a0c29084e5fccc7dabf3cf39b83b6a5ec1", default-features = false, optional = true }
+r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6", default-features = false, optional = true }
 # The pace of the downloads from Roblox, one for the process and the same as r-object's
 # (RateLimit::shared): always at r-object's rev
-r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "cbce29a0c29084e5fccc7dabf3cf39b83b6a5ec1", optional = true }
+r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6", optional = true }
 # `r-interface play`'s gamepads (src/play/window.rs): buttons and sticks on Windows, macOS and Linux (MIT OR Apache-2.0)
 gilrs = { version = "0.11.0", optional = true }
 rbx_binary = "2.0.1"
@@ -87,7 +87,7 @@ rbx_dom_weak = "4.2.0"
 # Roblox archives (.rbx) among downloaded assets: a decal model's texture read from the model an archive holds
 # (resolve.rs model_text). r-object's reader, at the commit the emulator depends on (which reads every
 # model file through it), so cargo checks the repository out once; `node tools/emulator.mjs pin` moves it with the engine.
-r-object-archive = { git = "https://github.com/Anime-Vanguards/r-object", rev = "4dc1e5db310ebf27897d36f37b0f3f4260b9cc71" }
+r-object-archive = { git = "https://github.com/Anime-Vanguards/r-object", rev = "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6" }
 rustc-hash = "2.1.3"
 chrono = "0.4.45"
 # Rust engine text (native/src/engine/text): Studio content lookup like Lune's roblox.studioContentPath,
@@ -146,8 +146,8 @@ mlua-sys = { version = "=0.13.0", features = ["luau-asserts"] }
 # (vendor/mlua-sys), at the same commit as the dependency above (only the workspace root's [patch] applies;
 # tools/emulator.mjs pin moves them all)
 [patch.crates-io]
-luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "6c8f96e61c9d9c9263dd8a4095efd5ca6a4d7052" }
-mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "6c8f96e61c9d9c9263dd8a4095efd5ca6a4d7052" }
+luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "cd3b83b3698c0d7b285ab07db215b971515e75c4" }
+mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "cd3b83b3698c0d7b285ab07db215b971515e75c4" }
 
 # `--release` is the everyday build (the app, agents, tests): full optimisation, incremental, many codegen
 # units, so an edit rebuilds in seconds. `lto = false` keeps cargo's ThinLTO across each crate's own codegen
