@@ -188,7 +188,9 @@ test('a record holds only cases that need an install, one result a name, and non
 });
 
 test("r-interface's groups name sources and tests that exist, and every case file that needs an install has one", () => {
-	assert.match(enginePin()['r-engine'], /^[0-9a-f]{40}$/);
+	// (every record names both pins, so a change to either puts it out of date)
+	assert.deepEqual(Object.keys(enginePin()), ['r-engine', 'r-object']);
+	for (const rev of Object.values(enginePin())) assert.match(rev, /^[0-9a-f]{40}$/);
 	const tests = readFileSync(join(REPO, 'native/src/engine/input/docs_tests.rs'), 'utf8');
 	for (const [id, g] of Object.entries(GROUPS)) {
 		for (const source of g.sources) assert.ok(sourceDigest(REPO, source), `${id}: ${source.path}`);

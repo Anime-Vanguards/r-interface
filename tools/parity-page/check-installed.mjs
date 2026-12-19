@@ -156,12 +156,17 @@ export function studioCases(area, run, published = loadPublished(), shown = () =
 export const engineBuild = (root = ROOT, env = process.env) => env.R_INTERFACE_BIN ?? join(root, 'native', 'target', 'release', `r-interface${process.platform === 'win32' ? '.exe' : ''}`);
 export const SOURCES = Object.fromEntries(Object.entries(GROUPS).map(([id, g]) => [id, g.sources]));
 
-// The r-engine commit native/Cargo.toml pins; a build on another one (a path) has none to name
+// The commits native/Cargo.toml pins r-engine and r-object at, which every group's record names: a change to either puts it out of
+// date (r-object draws Play's world and paces its downloads). A build on another one (a path) has none to name.
+export const PINNED = ['r-engine', 'r-object'];
 export function enginePin(root = ROOT) {
-	const line = readFileSync(join(root, 'native', 'Cargo.toml'), 'utf8').split(/\r?\n/).find((l) => /^r-engine = /.test(l)) ?? '';
-	const rev = /\brev = "([0-9a-f]{40})"/.exec(line)?.[1];
-	if (!rev) throw new Error('native/Cargo.toml pins r-engine at no commit');
-	return { 'r-engine': rev };
+	const lines = readFileSync(join(root, 'native', 'Cargo.toml'), 'utf8').split(/\r?\n/);
+	return Object.fromEntries(PINNED.map((name) => {
+		const line = lines.find((l) => l.startsWith(`${name} = `)) ?? '';
+		const rev = /\brev = "([0-9a-f]{40})"/.exec(line)?.[1];
+		if (!rev) throw new Error(`native/Cargo.toml pins ${name} at no commit`);
+		return [name, rev];
+	}));
 }
 
 // The bytes this repository publishes of a file, where they differ from the checkout's (installed.mjs `publicText`); null: every file

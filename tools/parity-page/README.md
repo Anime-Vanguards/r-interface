@@ -77,19 +77,20 @@ picture where it has one), run on this checkout's release build; the `play-studi
 Roblox's player scripts, which come only from the install's content folder (`R_INTERFACE_ROBLOX_CONTENT`), played on that build. Each
 group holds its cases' results (pass, fail, or that the maintainers' run could not run or score it either, with why) and their counts
 (values, pixels or steps that match, of how many), r-interface's
-commit, the r-engine pin, Studio's version, the date and a digest of each of its sources. Results and counts only: no values, captures,
+commit, the r-engine and r-object pins, Studio's version, the date and a digest of each of its sources. Results and counts only: no values, captures,
 pixels, fonts, font measures or lines read in a session. `--list` shows what is current. `installed.mjs` has the format.
 
 - `collect.mjs` counts a case from that file only where the public run could not check it. A case that run checked keeps its result.
 - The page marks each case from that run ("maintainers' run"), gives their number apart and names each run by its commit and date.
-- A group is stale once the r-engine pin or one of its sources changes: its case file, the test helpers it shares, or a folder of the code its
+- A group is stale once the r-engine or r-object pin or one of its sources changes: its case file, the test helpers it shares, or a folder of the code its
   cases run through (for a `studio-<area>` group: the area's recordings, the tool that scores them and r-interface's code; for
   `play-studio`: the scenarios, probes and places, Studio's answers to them, the tool that plays them and r-interface's code). `GROUPS` in
   `check-installed.mjs` names them. A stale group's cases are not run here again until the command is run again, with why, and
   `collect.mjs` prints them, so a record can't go stale silently.
 - The merge train keeps it current: after a batch passes, when `--list` names a stale group, it runs the command on the build that batch
   made and lands the new record with the batch. The seven studio groups take about a minute together then, `play-studio` about as
-  long, the docs groups no time (they read the batch's own test records); nothing runs when every group is current.
+  long, the docs groups no time (they read the batch's own test records); nothing runs when every group is current. A record made on another Studio build than the one the
+  train is set to is made again on that build, every group of it.
 - A digest is of the text the repository publishes, so the command and the page's build get the same one from any checkout of it.
 
 ## Run it locally
