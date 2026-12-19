@@ -601,7 +601,7 @@
 			"status": "ok"
 		},
 		"fast/edit/probe-services": {
-			"digest": "4271016be886749f2cfcc3f39303632293591e44309bf20ceee0faef173dde7b",
+			"digest": "3d9b301947d2d848201b4c6973fc7a637b5c8dd33c309744fb52fba6780530bb",
 			"status": "ok"
 		},
 		"fast/edit/rects": {
@@ -1953,7 +1953,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/probe-services": {
-			"digest": "403f6f34dc1641d78dec6a6692e4c54ad2178589c02fa36362955dd6a15b7ea3",
+			"digest": "e2d6f743c87c1a6043d876847a64d7f196f631d42d24e582bbcd48addd2ab07b",
 			"status": "ok"
 		},
 		"fixtures/edit/rects": {
@@ -3293,7 +3293,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/probe-services": {
-			"digest": "4651c52288ed8e4db5a83bcb1645d6ee643301ad9f68c9ab20fdede2f60d3977",
+			"digest": "3f5e45fa4476b8a7ba672752a5912f392319326c7b17d4af9d08bcd2895129f3",
 			"status": "ok"
 		},
 		"fixtures/play/rects": {

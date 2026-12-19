@@ -2170,8 +2170,8 @@ dependencies = [
 
 [[package]]
 name = "luau0-src"
-version = "0.22.0+luau750"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=cd3b83b3698c0d7b285ab07db215b971515e75c4#cd3b83b3698c0d7b285ab07db215b971515e75c4"
+version = "0.22.0+luau751"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=bf349c712aa304984cf35962e1b2d55e0957d2bb#bf349c712aa304984cf35962e1b2d55e0957d2bb"
 dependencies = [
  "cc",
 ]
@@ -2179,7 +2179,7 @@ dependencies = [
 [[package]]
 name = "lune-roblox"
 version = "0.3.4"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=cd3b83b3698c0d7b285ab07db215b971515e75c4#cd3b83b3698c0d7b285ab07db215b971515e75c4"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=bf349c712aa304984cf35962e1b2d55e0957d2bb#bf349c712aa304984cf35962e1b2d55e0957d2bb"
 dependencies = [
  "glam",
  "lune-utils",
@@ -2196,7 +2196,7 @@ dependencies = [
 [[package]]
 name = "lune-utils"
 version = "0.3.4"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=cd3b83b3698c0d7b285ab07db215b971515e75c4#cd3b83b3698c0d7b285ab07db215b971515e75c4"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=bf349c712aa304984cf35962e1b2d55e0957d2bb#bf349c712aa304984cf35962e1b2d55e0957d2bb"
 dependencies = [
  "console",
  "dunce",
@@ -2336,7 +2336,7 @@ dependencies = [
 [[package]]
 name = "mlua-sys"
 version = "0.13.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=cd3b83b3698c0d7b285ab07db215b971515e75c4#cd3b83b3698c0d7b285ab07db215b971515e75c4"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=bf349c712aa304984cf35962e1b2d55e0957d2bb#bf349c712aa304984cf35962e1b2d55e0957d2bb"
 dependencies = [
  "cc",
  "cfg-if 1.0.5",
@@ -3141,7 +3141,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 [[package]]
 name = "r-engine"
 version = "0.34.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=cd3b83b3698c0d7b285ab07db215b971515e75c4#cd3b83b3698c0d7b285ab07db215b971515e75c4"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=bf349c712aa304984cf35962e1b2d55e0957d2bb#bf349c712aa304984cf35962e1b2d55e0957d2bb"
 dependencies = [
  "base64 0.13.1",
  "cc",
@@ -3174,7 +3174,7 @@ dependencies = [
 [[package]]
 name = "r-engine-profile-view"
 version = "0.34.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=cd3b83b3698c0d7b285ab07db215b971515e75c4#cd3b83b3698c0d7b285ab07db215b971515e75c4"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=bf349c712aa304984cf35962e1b2d55e0957d2bb#bf349c712aa304984cf35962e1b2d55e0957d2bb"
 dependencies = [
  "fontdue",
  "png 0.18.1",
