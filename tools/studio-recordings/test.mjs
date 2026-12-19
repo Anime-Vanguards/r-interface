@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, NOT_RUN, parseEnvelope, renderSize, robloxFonts, ROOT, runScene, sameValue, textRefusal } from './run.mjs';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, NOT_RUN, outputText, parseEnvelope, RENDER_SECONDS, renderSize, robloxFonts, ROOT, runScene, sameValue, textRefusal } from './run.mjs';
 import { textDrawing } from './text-drawing.mjs';
 import { faceOf, LIST, OPEN_MARKER, prepareFonts } from './fonts.mjs';
 import { sceneCase, studioCases } from '../parity-page/check-installed.mjs';
@@ -49,6 +49,14 @@ test('a value scene renders at the device scale its header names, and at the def
 	for (const { area, scene, data } of loadPublished()) {
 		if (data.scale !== undefined) assert.ok(typeof data.scale === 'number' && data.scale > 0, `${area}/${scene}: a scale is a device scale`);
 	}
+});
+
+test('a scene is read after a second, and again after longer when it printed nothing in that second', () => {
+	assert.equal(RENDER_SECONDS[0], 1);
+	assert.ok(RENDER_SECONDS.length === 2 && RENDER_SECONDS[1] > RENDER_SECONDS[0]);
+	assert.equal(outputText({ output: {} }), '');
+	assert.equal(outputText({}), '');
+	assert.equal(outputText({ output: [{ message: 'a' }, { message: '@@H x 0/1' }] }), 'a\n@@H x 0/1');
 });
 
 test('values match exactly at float32 precision, in Studio\'s order', () => {

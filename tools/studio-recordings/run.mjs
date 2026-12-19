@@ -181,7 +181,17 @@ export function renderSize(data, pixels) {
 	return [...(data.scale ? ['--scale', String(data.scale)] : []), '--no-png'];
 }
 
-function drawn(engine, entry, work, pixels) {
+// How long a scene runs before its result is read, in seconds of the engine's clock: one, and again for longer when it printed
+// no result in that one (a scene that waits in its build while it measures, as ui-text/text-wrap-scaled-lineheight's frame a
+// reading, or warms its fonts first). A scene that prints in time scores as it always has.
+export const RENDER_SECONDS = [1, 60];
+
+// What a render printed, line by line (r-interface writes an empty list as {})
+export function outputText(diagnostics) {
+	return (Array.isArray(diagnostics?.output) ? diagnostics.output : []).map((o) => o.message).join('\n');
+}
+
+function drawn(engine, entry, work, pixels, seconds = RENDER_SECONDS[0]) {
 	const { data } = entry;
 	const fixture = join(work, `${entry.scene}.luau`);
 	writeFileSync(fixture, data.fixture);
@@ -190,14 +200,19 @@ function drawn(engine, entry, work, pixels) {
 	const out = join(work, `out-${entry.area}-${entry.scene}`);
 	const [w, h] = data.viewport;
 	const size = renderSize(data, pixels);
-	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...size, '--offline', '--time', '1'], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true });
+	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...size, '--offline', '--time', String(seconds)], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true });
 	return { scene: JSON.parse(readFileSync(join(out, 'scene.json'), 'utf8')), png: join(out, 'render.png') };
 }
 
 function render(engine, entry, work, pixels) {
 	const { data } = entry;
-	const { scene, png } = drawn(engine, entry, work, pixels);
-	const value = parseEnvelope((scene.diagnostics?.output ?? []).map((o) => o.message).join('\n'), data.run_id);
+	let drawing;
+	for (const seconds of RENDER_SECONDS) {
+		drawing = drawn(engine, entry, work, pixels, seconds);
+		if (outputText(drawing.scene.diagnostics).includes(`@@H ${data.run_id} 0/`)) break;
+	}
+	const { scene, png } = drawing;
+	const value = parseEnvelope(outputText(scene.diagnostics), data.run_id);
 	return { rows: new Map(value.rows ?? []), png: pixels ? png : null, missing: missingFonts(scene.diagnostics) };
 }
 
