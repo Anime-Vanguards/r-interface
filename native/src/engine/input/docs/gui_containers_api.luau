@@ -699,3 +699,26 @@ Case("BillboardGui.Active", "If the BillboardGui contains a GuiButton, that butt
 		Eq(#Clicks, 1, "Active off on the button")
 	end)
 end)
+
+-- A BillboardGui's or SurfaceGui's canvas with ClipsDescendants off, as r-object hands it to r-interface to draw: a Frame marked
+-- RInterfaceWorldCanvas in a ScreenGui marked RInterfaceWorldGui (docs/render.md "World GUIs"). Of three frames, one inside the
+-- canvas, one over its edge and one wholly outside, the third is not drawn and the second is drawn whole.
+for _, Kind in { "BillboardGui", "SurfaceGui" } do
+	Case(Kind .. ".ClipsDescendants", "Even when this property is false, GuiObjects that are completely outside of the canvas will not render", function()
+		local Root = New("ScreenGui", { Name = "WorldCanvas" }, PlayerGui)
+		Root:SetAttribute("RInterfaceWorldGui", Kind)
+		local Canvas = New("Frame", { Position = UDim2.fromOffset(200, 150), Size = UDim2.fromOffset(100, 100), BackgroundTransparency = 1 }, Root)
+		Canvas:SetAttribute("RInterfaceWorldCanvas", true)
+		local function Square(X, Y, W, H, Colour)
+			return New("Frame", { Position = UDim2.fromOffset(X, Y), Size = UDim2.fromOffset(W, H), BorderSizePixel = 0, BackgroundColor3 = Colour }, Canvas)
+		end
+		local Red, Green, Blue = Color3.fromRGB(255, 0, 0), Color3.fromRGB(0, 255, 0), Color3.fromRGB(0, 0, 255)
+		local Inside, Over, Out = Square(10, 10, 40, 40, Red), Square(60, 60, 80, 30, Green), Square(120, 10, 30, 30, Blue)
+		local Pixel = Draw(Root)
+		Drawn(Pixel(Inside, 20, 20), Red, "the frame inside the canvas")
+		Drawn(Pixel(Over, 10, 15), Green, "the frame over the edge, inside")
+		Drawn(Pixel(Over, 70, 15), Green, "the frame over the edge, past the canvas")
+		Drawn(Pixel(Out, 15, 15), Color3.new(), "the frame wholly outside: not drawn")
+		Root:Destroy()
+	end, { line = debug.info(1, "l"), draw = true })
+end
