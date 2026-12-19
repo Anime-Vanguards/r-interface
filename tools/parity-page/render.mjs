@@ -231,13 +231,17 @@ function onlyNotMeasured(item) {
 	return reasons.length > 0 && reasons.every((r) => String(r).startsWith(NOT_MEASURED_HERE));
 }
 
-// A row of something that scores nothing, only cases it does not score or could not run, says so in place of a 0% bar
+// A row of something that scores nothing and runs everything it lists, only cases it does not score, says so in place of a 0% bar
+// (a case not run here still counts against its share: a row of only those is a 0% bar)
 function scoredRow(item, item0) {
 	const apart = unscored(item0), away = notRun(item0);
-	if (item.total !== 0 || apart + away === 0) return { ...item, notRun: away };
-	const said = [...(away ? [`${count(away)} not run here`] : []), ...(apart ? [`${count(apart)} ${onlyNotMeasured(item0) ? NOT_MEASURED_HERE : 'not scored'}`] : [])];
-	return { ...item, total: undefined, note: said.join(', ') };
+	if (item.total !== 0 || away > 0 || apart === 0) return { ...item, notRun: away };
+	return { ...item, total: undefined, note: `${count(apart)} ${onlyNotMeasured(item0) ? NOT_MEASURED_HERE : 'not scored'}` };
 }
+
+// What a row's share is of: its matches and misses, and its cases not run here, which count as not matching, so that a case
+// nothing could check never raises a share
+const base = (item) => item.total + (Number.isInteger(item.notRun) ? item.notRun : 0);
 
 // The line below a list that counts what the list's bars leave out
 const notScored = (n, what = '') => (n > 0 ? `<p class="more">${what}${count(n)} more not scored</p>` : '');
@@ -303,7 +307,8 @@ function meter(match, total) {
 }
 
 // A case's N / M (of its results, frames or values). A row of cases (a category, a group) counts them in three: N match and
-// M differ, and on a line of their own the K not run here, which are in neither (`notRun`, a number on such a row).
+// M differ, and on a line of their own the K not run here, which are in neither but count against the share (`notRun`, a number
+// on such a row).
 const tally = (match, total) => `${count(match)} / ${count(total)}`;
 const tallies = ({ match, total, notRun: away }) => (Number.isInteger(away)
 	? [`${count(match)} match · ${count(total - match)} differ`, ...(away > 0 ? [`${count(away)} not run here`] : [])]
@@ -318,7 +323,7 @@ function row(item) {
 	const head = `<${tag} class="name">${label}</${tag}>`;
 	const figures = plain ? ''
 		: Number.isInteger(total)
-		? `${meter(match, total)}<span class="share">${percent(match, total)}</span><span class="count">${tallies(item).map((t, k) => (k ? `<span class="away">${t}</span>` : t)).join('')}</span>`
+		? `${meter(match, base(item))}<span class="share">${percent(match, base(item))}</span><span class="count">${tallies(item).map((t, k) => (k ? `<span class="away">${t}</span>` : t)).join('')}</span>`
 		: whole ? `${meter(1, 1)}<span class="share">100%</span><span class="count"></span>`
 		: away ? `<span class="note away">${esc(away)}</span>`
 		: note ? `<span class="note">${esc(note)}</span>` : '<span class="differs" role="img" aria-label="differs"></span>';
@@ -339,7 +344,7 @@ function list(items, cls, width = countWidth(items)) {
 
 // A list's rows with the ones that match in full moved below the rest, each part in its own order, so what still
 // differs leads and what matches is still there, in green.
-const met = (i) => i.total > 0 && i.match === i.total;
+const met = (i) => Number.isInteger(i.total) && base(i) > 0 && i.match === base(i);
 const metLast = (items) => [...items.filter((i) => !met(i)), ...items.filter(met)];
 
 function source(data, item) {
@@ -593,16 +598,16 @@ export function renderSummarySvg(data, theme = 'light') {
 	const height = top + (rows - 1) * row + barTop + barHeight + 2;
 	const when = `${data.version ? `v${data.version}, ` : ''}${day(data.measured)}`;
 	const label = cats.length
-		? cats.map((t) => `${t.name} ${t.note ?? `${percent(t.match, t.total)} (${figures(t)})`}`).join(', ')
+		? cats.map((t) => `${t.name} ${t.note ?? `${percent(t.match, base(t))} (${figures(t)})`}`).join(', ')
 		: 'nothing scored yet';
 	const body = cats.length ? cats.map((t, i) => {
 		const y = top + i * row;
-		const w = !t.total ? 0 : (t.match / t.total) * width;
-		const fill = w > 0 ? `<rect x="0" y="${y + barTop}" width="${w.toFixed(2)}" height="${barHeight}" rx="4" fill="${STANDING_COLORS[standing(t.match, t.total)]}"/>` : '';
+		const w = t.note || !base(t) ? 0 : (t.match / base(t)) * width;
+		const fill = w > 0 ? `<rect x="0" y="${y + barTop}" width="${w.toFixed(2)}" height="${barHeight}" rx="4" fill="${STANDING_COLORS[standing(t.match, base(t))]}"/>` : '';
 		return `<text x="0" y="${y + 16}">${esc(t.name)}</text>`
 			+ (t.note
 				? `<text x="${width}" y="${y + 16}" text-anchor="end" class="f m">${esc(t.note)}</text>`
-				: `<text x="${width}" y="${y + 16}" text-anchor="end" class="f"><tspan class="b">${percent(t.match, t.total)}</tspan>  ${figures(t)}</text>`)
+				: `<text x="${width}" y="${y + 16}" text-anchor="end" class="f"><tspan class="b">${percent(t.match, base(t))}</tspan>  ${figures(t)}</text>`)
 			+ `<rect x="0" y="${y + barTop}" width="${width}" height="${barHeight}" rx="4" fill="${c.track}"/>${fill}`;
 	}).join('\n') : `<text x="0" y="${top + 16}" class="m">Nothing scored yet.</text>`;
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="title">

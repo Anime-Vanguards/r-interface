@@ -359,7 +359,7 @@ export function causeLink(cause, sites) {
 export { PROBES_FILE, studioProbes };
 export const PROBE_QUEUED = 'not measured: a Studio probe is queued for it (tools/play/studio-probes.luau)';
 // A scenario or probe that runs Roblox's player scripts needs them from a Studio install, which the public run does not have: it is
-// not run here, neither a match nor a miss
+// not run here: listed apart from the misses, and not matching in the share
 export const PLAY_AWAY = "needs Roblox's player scripts from a Studio install, which this run does not have";
 const playAway = (group, name, where) => {
 	group.total--;
@@ -556,7 +556,7 @@ export function studioCategory(records, { published = loadPublished(), installed
 				'An ordinary Studio 0.751.630.7511057 drew text on whole pixels on 2026-12-17 and at quarter pixels on 2026-12-16. Each recording session stores which it did, and a picture whose text was drawn the other way than r-interface draws it is listed as not scored, to be recorded again. At device scales 1 and 2, and in a player client, our own automation tool running Studio 0.751\'s client found the same whole pixels. Phones were not checked.',
 				'A scene is built one Heartbeat into r-interface\'s run, not before its first frame: a script in a running Studio never reads a value before anything was laid out.',
 				'Scenes that are written but not recorded in Studio yet are counted as misses.',
-				'A case this run could not check is "not run here", in neither the matches nor the misses: a scene with text needs Studio\'s own fonts, and a picture needs Studio\'s capture, which this copy of the repository holds for only some scenes. The public run has open copies of four of Studio\'s fonts (Source Sans Pro, Montserrat, Arimo and Roboto Mono, from github.com/google/fonts at one pinned revision), and they measure some text differently from Studio\'s own files, so it scores no scene with text.',
+				'A case this run could not check is "not run here": it is listed apart from the misses with what it lacked, and counts as not matching in every share, so it never raises one: a scene with text needs Studio\'s own fonts, and a picture needs Studio\'s capture, which this copy of the repository holds for only some scenes. The public run has open copies of four of Studio\'s fonts (Source Sans Pro, Montserrat, Arimo and Roboto Mono, from github.com/google/fonts at one pinned revision), and they measure some text differently from Studio\'s own files, so it scores no scene with text.',
 				`The maintainers run those cases on a PC with Studio installed, with its fonts and every capture, and commit only each case's result and counts (data/parity/installed.json). The page counts a case from that run while the scenes and the code they run through are as that run found them, and marks it with the run's commit and date; once they change, the case is not run here again until the run is repeated, which happens when a change to them lands.${maintained ? ` ${maintained} cases here are from that run.` : ''}`,
 				'Older text captures that r-interface\'s tests still compare with, taken before these rules, count as misses too: nothing shows they came from an ordinary Studio through documented APIs.',
 			],

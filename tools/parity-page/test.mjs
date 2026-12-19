@@ -315,22 +315,27 @@ test('cases a group does not score are listed apart with their reasons and count
 	}
 });
 
-test('cases not run here are neither matches nor misses: each row counts them on a line of their own, with their reasons', () => {
+test('cases not run here are neither matches nor misses but count against every share: each row counts them on a line of their own, with their reasons', () => {
 	const data = rich();
 	data.categories[0].groups[2].notRun = [{ name: 'capture <x>', reason: "Studio's capture is kept out of this copy" }, { name: 'font', reason: 'this machine has no BuilderSans font' }];
 	data.categories[0].groups.push({ name: 'Only away', total: 0, match: 0, failing: [], notRun: [{ name: 'a', reason: "Studio's capture is kept out of this copy" }] });
+	data.categories[0].groups.push({ name: 'All run match', total: 1, match: 1, failing: [], notRun: [{ name: 'b', reason: 'no font' }] });
 	assert.deepEqual(validate(data), []);
 	const pages = renderSite(data, results());
-	// (the bars count what was checked, 15 of 19 as without them; the three counts stand apart)
+	// (a share counts a case not run here as not matching, so it never reads higher than without it: 16 of 24, where the
+	// matches and misses alone would read 16 of 20; the three counts stand apart)
 	const home = pageAt(pages, '');
-	assert.match(home, /<span class="share">78\.9%<\/span><span class="count">15 match · 4 differ<span class="away">3 not run here<\/span><\/span>/);
+	assert.match(home, /<span class="share">66\.6%<\/span><span class="count">16 match · 4 differ<span class="away">4 not run here<\/span><\/span>/);
 	const cat = pageAt(pages, 'script-api/');
-	assert.match(cat, /<p class="more">3 not run here: Studio&#39;s capture is kept out of this copy \(2\); this machine has no BuilderSans font \(1\)<\/p>/);
+	assert.match(cat, /<p class="more">4 not run here: Studio&#39;s capture is kept out of this copy \(2\); this machine has no BuilderSans font \(1\); no font \(1\)<\/p>/);
 	// (the counts column fits the longest line of counts)
 	assert.match(cat, /<ul class="rows" style="--count:19ch">/);
-	assert.match(cat, /<a class="row" href="client-and-server\/"><span class="name">Client and server<\/span><span class="bar serious"[^>]*><span style="width:50\.00%"><\/span><\/span><span class="share">50\.0%<\/span><span class="count">2 match · 2 differ<span class="away">2 not run here<\/span><\/span><\/a>/);
-	// (a group that checked nothing says so in place of a bar)
-	assert.match(cat, /<a class="row" href="only-away\/"><span class="name">Only away<\/span><span class="note">1 not run here<\/span><\/a>/);
+	assert.match(cat, /<a class="row" href="client-and-server\/"><span class="name">Client and server<\/span><span class="bar critical"[^>]*><span style="width:33\.33%"><\/span><\/span><span class="share">33\.3%<\/span><span class="count">2 match · 2 differ<span class="away">2 not run here<\/span><\/span><\/a>/);
+	// (a group that checked nothing is a 0% bar; one whose every checked case matches is neither green nor listed with the
+	// groups that match in full)
+	assert.match(cat, /<a class="row" href="only-away\/"><span class="name">Only away<\/span><span class="bar critical"[^>]*><\/span><span class="share">0%<\/span><span class="count">0 match · 0 differ<span class="away">1 not run here<\/span><\/span><\/a>/);
+	assert.match(cat, /<a class="row" href="all-run-match\/"><span class="name">All run match<\/span><span class="bar serious"[^>]*><span style="width:50\.00%"><\/span><\/span><span class="share">50\.0%<\/span>/);
+	assert.ok(cat.indexOf('href="all-run-match/"') < cat.indexOf('href="signals/"'));
 	// (a group's page lists them below the matching cases, each with its reason, in a note's muted ink)
 	const html = pageAt(pages, 'script-api/client-and-server/');
 	assert.match(html, /<p class="more">2 not run here<\/p><ul class="cases unscored away"><li id="capture-x"><div class="row"><span class="name">capture &lt;x&gt;<\/span><span class="note away">Studio&#39;s capture is kept out of this copy<\/span><\/div><\/li><li id="font">/);
@@ -520,7 +525,8 @@ test('the README picture shows each category with its figures and standing, in b
 	data.categories[1].groups[0].notRun = [{ name: 'b', reason: 'no font here' }];
 	const empty = renderSummarySvg(data, 'light');
 	assert.match(empty, /class="f m">1 not measured on this page<\/text>/);
-	assert.match(empty, /Whole 100% \(4 match · 0 differ · 1 not run here\), Frames 1 not measured on this page<\/title>/);
+	assert.match(empty, /Whole 80\.0% \(4 match · 0 differ · 1 not run here\), Frames 1 not measured on this page<\/title>/);
+	assert.match(empty, new RegExp(`width="512\\.00" height="10" rx="4" fill="${STANDING_COLORS.serious}"`));
 	assert.doesNotMatch(empty, /0%<\/tspan>  0 match/);
 	const dark = renderSummarySvg(data, 'dark');
 	assert.match(dark, /fill:#e6edf3/);

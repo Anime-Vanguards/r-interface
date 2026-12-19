@@ -14,7 +14,7 @@ holds one file per scene:
   the page counts those apart and never calls them an ordinary Studio. A scene not recorded yet says why (`why`) and has no values.
 - `<scene>.studio.png`: for a pixel scene, Studio's capture at the recording's scale (`pixels.scale`), cropped to
   the scene's viewport. Studio's pictures stay in the private repository: where one is missing, its picture is "not run
-  here", neither a match nor a miss, and the parity page counts it from the maintainers' run while that is current.
+  here", listed apart from the misses and not matching in the share, and the parity page counts it from the maintainers' run while that is current.
 
 These files are written by the recording side, never by hand.
 
@@ -49,7 +49,6 @@ The output is what `tools/parity-page/collect.mjs` reads. How it scores:
   0.751.630.7511057, drew quarter pixels on 2026-12-16 and whole ones on 2026-12-17; player clients and phones were not checked.
 - A scene without a current recording is a miss, noted "not recorded in Studio yet". Nothing counts as a match without
   Studio's recorded value.
-- A case this machine or copy can't check is recorded as not run here (`notRun`, with the reason), neither a match nor a
-  miss: text needs Studio's own fonts (installed with Studio, or its content folder named by `R_INTERFACE_ROBLOX_CONTENT`;
+- A case this machine or copy can't check is recorded as not run here (`notRun`, with the reason), apart from the misses and not matching in the page's shares: text needs Studio's own fonts (installed with Studio, or its content folder named by `R_INTERFACE_ROBLOX_CONTENT`;
   `fonts.mjs`'s folder says it holds the open ones), and a scene that uses a family the machine lacks is not run either. A
   picture needs `--pixels`, a renderer and Studio's capture.
