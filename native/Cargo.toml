@@ -89,6 +89,7 @@ rbx_dom_weak = "4.2.0"
 # model file through it), so cargo checks the repository out once; `node tools/emulator.mjs pin` moves it with the engine.
 r-object-archive = { git = "https://github.com/Anime-Vanguards/r-object", rev = "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6" }
 rustc-hash = "2.1.3"
+rustybuzz = "0.20.1"
 chrono = "0.4.45"
 # Rust engine text (native/src/engine/text): Studio content lookup like Lune's roblox.studioContentPath,
 # and SHA-256 keys (src/engine/text/digest.rs)

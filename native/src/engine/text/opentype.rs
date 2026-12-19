@@ -1021,6 +1021,11 @@ impl Font {
     /// `OpenType.Shape`: shapes (code, cluster) pairs with the default features (plus `extra` GSUB
     /// features); advances and offsets in font units.
     pub fn shape(&self, codepoints: &[(u32, u32)], extra: Option<&[&str]>) -> Vec<GlyphInfo> {
+        if codepoints.iter().any(|&(code, _)| indic(code))
+            && let Some(shaped) = self.shape_harfbuzz(codepoints, extra)
+        {
+            return shaped;
+        }
         // HarfBuzz composes a character and the mark after it when the font has the composed glyph
         // (measured, fixtures/text-probe-graphemes.luau CombiningN4: "e" + U+0301 is drawn as the
         // font's "é", not as "e" and the mark after it)
@@ -1044,6 +1049,36 @@ impl Font {
         self.apply_legacy_kern(&mut glyphs);
         glyphs
     }
+
+    /// Text with an Indic letter, shaped as HarfBuzz does (rustybuzz, its port): the Indic shaper reorders a
+    /// pre-base vowel sign, makes half forms and conjuncts and places the marks, which [`Font::shape`]'s own
+    /// passes do not. Measured (Studio 0.751, recording ui-text/text-unicode): "\u{939}\u{93F}\u{928}\u{94D}\u{926}\u{940}"
+    /// in NotoSansDevanagariUI at 22 px and device scale 1.5 is 32 wide, 5 glyphs; shaped glyph by glyph it was 36.
+    /// Advances and offsets in font units, GPOS included; `None` when rustybuzz cannot read the font.
+    fn shape_harfbuzz(&self, codepoints: &[(u32, u32)], extra: Option<&[&str]>) -> Option<Vec<GlyphInfo>> {
+        let face = rustybuzz::Face::from_slice(&self.data, 0)?;
+        let mut buffer = rustybuzz::UnicodeBuffer::new();
+        for &(code, cluster) in codepoints {
+            buffer.add(char::from_u32(code).unwrap_or('\u{FFFD}'), cluster);
+        }
+        buffer.guess_segment_properties();
+        buffer.set_direction(rustybuzz::Direction::LeftToRight);
+        let features: Vec<rustybuzz::Feature> = extra.into_iter().flatten().filter_map(|tag| tag.parse().ok()).collect();
+        let shaped = rustybuzz::shape(&face, &features, buffer);
+        Some(
+            shaped
+                .glyph_infos()
+                .iter()
+                .zip(shaped.glyph_positions())
+                .map(|(info, position)| GlyphInfo { glyph: info.glyph_id, cluster: info.cluster, advance: position.x_advance as i64, x_offset: position.x_offset as i64, kern: [0; 2] })
+                .collect(),
+        )
+    }
+}
+
+/// A letter of an Indic script (Devanagari to Malayalam, and Sinhala), which HarfBuzz shapes with its Indic shaper
+fn indic(code: u32) -> bool {
+    matches!(code, 0x0900..=0x0DFF | 0xA8E0..=0xA8FF | 0x1CD0..=0x1CFF)
 }
 
 fn parse_single_subst(data: &[u8], offset: usize) -> Read<SingleSubst> {
