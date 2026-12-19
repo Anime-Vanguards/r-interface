@@ -528,6 +528,9 @@ pub struct FontRegistry {
     /// Families no face could be read for, not even the Source Sans Pro fallback (no Studio fonts): their text
     /// has no glyphs and is not drawn (the scene's `diagnostics.unavailableFonts`).
     pub unavailable: BTreeSet<String>,
+    /// Fallback fonts that could not be had here (not in the install, a cloud one not cached): said in [`Self::diagnostics`]
+    /// only once a character none of the faces that are here has was laid out ([`Self::note_missing_fallbacks`])
+    missing_fallbacks: Vec<String>,
 }
 
 impl FontRegistry {
@@ -559,6 +562,7 @@ impl FontRegistry {
             diagnostics: BTreeMap::new(),
             missing_assets: BTreeSet::new(),
             unavailable: BTreeSet::new(),
+            missing_fallbacks: Vec::new(),
         };
         registry.preload();
         registry
@@ -759,6 +763,9 @@ impl FontRegistry {
         let mut result = Vec::new();
         for uri in files {
             let Some(path) = self.resolve_uri(uri) else {
+                if !self.missing_fallbacks.iter().any(|missing| missing == uri) {
+                    self.missing_fallbacks.push(uri.to_string());
+                }
                 continue;
             };
             let Some(font) = self.load_file(&path) else {
@@ -776,6 +783,17 @@ impl FontRegistry {
             self.fallbacks = Some(faces);
         }
         self.fallbacks.as_deref().unwrap()
+    }
+
+    /// Says each fallback font this machine lacks in [`Self::diagnostics`]: a character the text's face and the fallbacks that
+    /// are here all lack was laid out, so a fallback that is not here may have drawn it, and text it would draw is measured
+    /// without it (a check of Studio's values then names it, tools/studio-recordings run.mjs missingFonts, and does not score
+    /// the scene: a fresh offline state measured ui-text/text-unicode 168 of 183 where online gives 178, with no font named).
+    /// Text the faces that are here draw says nothing, though a fallback file is missing.
+    pub fn note_missing_fallbacks(&mut self) {
+        for uri in &self.missing_fallbacks {
+            self.diagnostics.entry(uri.clone()).or_insert_with(|| format!("fallback font {uri} is not available offline (fetch it with r-interface fetch); text it would draw is measured without it"));
+        }
     }
 
     /// The fallback faces once [`Self::fallbacks`] has loaded them (empty before).
@@ -806,6 +824,25 @@ fn font_asset(uri: &str) -> Option<AssetRef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fallback font this machine lacks is said once text needed a character the faces that are here lack, and not before
+    /// ([`FontRegistry::note_missing_fallbacks`])
+    #[test]
+    fn a_fallback_font_this_machine_lacks_is_said_once_text_needed_it() {
+        let empty = std::env::temp_dir().join(format!("r-interface-fallback-diag-{}", std::process::id()));
+        std::fs::create_dir_all(&empty).unwrap();
+        let root = empty.to_string_lossy().into_owned();
+        let mut fonts = FontRegistry::new(FontPaths { root: root.clone(), cache: root.clone(), content_root: Some(root.clone()), fonts: Some(root.clone()) });
+        assert!(fonts.fallbacks().is_empty());
+        assert!(fonts.cloud_fallbacks().is_empty());
+        assert!(fonts.diagnostics.is_empty(), "nothing said before text needed a fallback: {:?}", fonts.diagnostics);
+        fonts.note_missing_fallbacks();
+        assert!(fonts.diagnostics.get(CLOUD_FALLBACK_FILES[0]).is_some_and(|message| message.contains("is not available offline")), "{:?}", fonts.diagnostics);
+        for uri in FALLBACK_FILES {
+            assert!(fonts.diagnostics.contains_key(uri), "{uri}: {:?}", fonts.diagnostics);
+        }
+        let _ = std::fs::remove_dir_all(&empty);
+    }
 
     /// The face a Roblox client measures a weight and style with (Studio 0.747, Roblox clients, 2026-12-03: the face each of the 810
     /// weights and styles of the 45 family files a client has measures as): the one asked for, else Bold from SemiBold up and

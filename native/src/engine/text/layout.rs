@@ -475,6 +475,8 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                 }
             }
             if found.is_none() {
+                // (none of the local faces that are here has it: a fallback that is not here may have drawn it)
+                fonts.note_missing_fallbacks();
                 let cloud: Vec<FaceId> = fonts.cloud_fallbacks().to_vec();
                 for fallback in cloud {
                     if fonts.face(fallback).font.has_glyph(code) {
@@ -483,8 +485,10 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                     }
                 }
             }
-            if let Some(found) = found {
-                chosen = found;
+            match found {
+                Some(found) => chosen = found,
+                // (the cloud fallback's own absence, now that it was looked for)
+                None => fonts.note_missing_fallbacks(),
             }
         }
         faces.push(chosen);
