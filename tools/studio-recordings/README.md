@@ -30,6 +30,11 @@ with text. Each is "not run here", and the parity page counts it from the mainta
 (`tools/parity-page/check-installed.mjs`, groups `studio-<area>`). The open fonts still let anyone run those scenes close to
 Studio. Builder Sans has no such source.
 
+Every run keeps r-interface's state, downloads included, in a folder of its own, so a face or asset counts only where that run
+has it, never because a cache on the machine kept it from before. A run is offline unless `--online`: then r-interface fetches
+what a scene names itself, such as the faces Studio's family files list only by asset id (Builder Sans Light, Source Sans Pro
+Bold Italic). Offline, such a face is missing, and the scene is not run here. The maintainers' run is online.
+
 ## Run
 
 ```sh

@@ -26,7 +26,7 @@ export const PUBLISHED = join(ROOT, 'data', 'studio', 'recordings');
 // Studio's pictures the public repository holds (data/studio/pictures.json); a scene's file names them with pixels.folder
 export const PICTURES = join(ROOT, 'data', 'studio', 'pictures');
 export const PIXEL_SLACK = 2;
-const USAGE = 'usage: run.mjs --engine <r-interface> --out <studio-recordings.json> [--only <area/scene>,...] [--pixels] [--keep <dir>]';
+const USAGE = 'usage: run.mjs --engine <r-interface> --out <studio-recordings.json> [--only <area/scene>,...] [--pixels] [--online] [--keep <dir>]';
 
 // Every published scene, in a fixed order: { area, scene, file, data }
 export function loadPublished(dir = PUBLISHED) {
@@ -191,7 +191,9 @@ export function outputText(diagnostics) {
 	return (Array.isArray(diagnostics?.output) ? diagnostics.output : []).map((o) => o.message).join('\n');
 }
 
-function drawn(engine, entry, work, pixels, seconds = RENDER_SECONDS[0]) {
+// (every render of a run keeps its state, downloads included, in the run's own folder: a font face or asset counts only where this
+// run has it, offline only what it was given, online what it fetched itself, never what a cache on this machine kept from before)
+function drawn(engine, entry, work, pixels, { seconds = RENDER_SECONDS[0], online = false, env = process.env } = {}) {
 	const { data } = entry;
 	const fixture = join(work, `${entry.scene}.luau`);
 	writeFileSync(fixture, data.fixture);
@@ -200,15 +202,17 @@ function drawn(engine, entry, work, pixels, seconds = RENDER_SECONDS[0]) {
 	const out = join(work, `out-${entry.area}-${entry.scene}`);
 	const [w, h] = data.viewport;
 	const size = renderSize(data, pixels);
-	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...size, '--offline', '--time', String(seconds)], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true });
+	const state = join(work, 'state');
+	mkdirSync(state, { recursive: true });
+	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...size, ...(online ? [] : ['--offline']), '--time', String(seconds)], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true, env: { ...env, R_INTERFACE_STATE_DIR: state } });
 	return { scene: JSON.parse(readFileSync(join(out, 'scene.json'), 'utf8')), png: join(out, 'render.png') };
 }
 
-function render(engine, entry, work, pixels) {
+function render(engine, entry, work, pixels, how = {}) {
 	const { data } = entry;
 	let drawing;
 	for (const seconds of RENDER_SECONDS) {
-		drawing = drawn(engine, entry, work, pixels, seconds);
+		drawing = drawn(engine, entry, work, pixels, { ...how, seconds });
 		if (outputText(drawing.scene.diagnostics).includes(`@@H ${data.run_id} 0/`)) break;
 	}
 	const { scene, png } = drawing;
@@ -224,9 +228,9 @@ export function missingFonts(diagnostics) {
 }
 
 // How this r-interface draws text: 'whole' or 'quarter', read from its own picture of the same label (text-drawing.mjs)
-export function engineTextDrawing(engine, work) {
+export function engineTextDrawing(engine, work, how) {
 	const entry = { area: 'text', scene: 'drawing', data: { fixture: CONTROL_FIXTURE, viewport: CONTROL.viewport, pixels: { scale: CONTROL.scale } } };
-	return textDrawing(decodePng(readFileSync(drawn(engine, entry, work, true).png)));
+	return textDrawing(decodePng(readFileSync(drawn(engine, entry, work, true, how).png)));
 }
 
 // Why a picture with text can't be scored: { refused } when Studio drew its text the other way than r-interface does (it is in no
@@ -242,7 +246,7 @@ export function textRefusal(data, ours) {
 
 // One scene's record: { values: { total, match, differ, extra } | { note } | { notRun }, pixels?: { total, match, worst } | { note } |
 // { notRun } | { refused } }. `fonts` is robloxFonts()'s answer: a scene with text is scored only with Studio's own.
-export function runScene(engine, entry, { work, fonts, pixels, text = () => null }) {
+export function runScene(engine, entry, { work, fonts, pixels, text = () => null, online = false, env = process.env }) {
 	const { data } = entry;
 	if (!data.recorded) return { note: data.why };
 	const capture = data.pixels ? join(data.pixels.folder === 'pictures' ? PICTURES : PUBLISHED, entry.area, data.pixels.file) : null;
@@ -254,7 +258,7 @@ export function runScene(engine, entry, { work, fonts, pixels, text = () => null
 	}
 	const record = {};
 	try {
-		const { rows, missing } = render(engine, entry, work, false);
+		const { rows, missing } = render(engine, entry, work, false, { online, env });
 		record.values = missing.length ? { notRun: NOT_RUN.family(missing) } : compareRows(data.rows, rows);
 	} catch (error) {
 		record.values = { note: `r-interface failed: ${String(error.message).split('\n')[0]}` };
@@ -264,7 +268,7 @@ export function runScene(engine, entry, { work, fonts, pixels, text = () => null
 		if (absent) record.pixels = absent;
 		else {
 			try {
-				const { png, missing } = render(engine, entry, work, true);
+				const { png, missing } = render(engine, entry, work, true, { online, env });
 				const refusal = missing.length ? { notRun: NOT_RUN.family(missing) } : textRefusal(data, data.fonts ? text() : null);
 				record.pixels = refusal ?? comparePixels(decodePng(readFileSync(capture)), decodePng(readFileSync(png)));
 			} catch (error) {
@@ -279,30 +283,31 @@ async function main(argv) {
 	const opts = {};
 	for (let i = 0; i < argv.length; i++) {
 		const flag = argv[i].replace(/^--/, '');
-		if (flag === 'pixels') opts.pixels = true;
+		if (flag === 'pixels' || flag === 'online') opts[flag] = true;
 		else opts[flag] = argv[++i];
 	}
 	if (!opts.engine || !opts.out) throw new Error(USAGE);
 	const only = opts.only ? new Set(opts.only.split(',')) : null;
-	const run = runScenes(opts.engine, { pixels: Boolean(opts.pixels), only, keep: opts.keep });
+	const run = runScenes(opts.engine, { pixels: Boolean(opts.pixels), online: Boolean(opts.online), only, keep: opts.keep });
 	mkdirSync(dirname(resolve(opts.out)), { recursive: true });
 	writeFileSync(opts.out, `${JSON.stringify(run, null, '\t')}\n`);
 }
 
 // Every published scene (or those `only` names, as area/scene) run in `engine`: { schema: 1, fonts, scenes: { 'area/scene': record } }.
-// check-installed.mjs runs them this way for the maintainers' run.
-export function runScenes(engine, { pixels = false, only = null, keep = null, env = process.env, log = console.log } = {}) {
+// Offline unless `online`, when r-interface fetches what a scene names (a font face Studio's family files list by asset id) itself.
+// check-installed.mjs runs them online this way for the maintainers' run.
+export function runScenes(engine, { pixels = false, online = false, only = null, keep = null, env = process.env, log = console.log } = {}) {
 	const work = keep ? resolve(keep) : mkdtempSync(join(tmpdir(), 'r-interface-studio-recordings-'));
 	mkdirSync(work, { recursive: true });
 	const fonts = robloxFonts(env);
 	const scenes = {};
 	let ours;
-	const text = () => (ours === undefined ? (ours = engineTextDrawing(resolve(engine), work)) : ours);
+	const text = () => (ours === undefined ? (ours = engineTextDrawing(resolve(engine), work, { online, env })) : ours);
 	try {
 		for (const entry of loadPublished()) {
 			const key = `${entry.area}/${entry.scene}`;
 			if (only && !only.has(key)) continue;
-			const record = runScene(resolve(engine), entry, { work, fonts, pixels, text });
+			const record = runScene(resolve(engine), entry, { work, fonts, pixels, text, online, env });
 			scenes[key] = record;
 			const v = record.values;
 			const said = (r) => r.refused ?? r.note ?? (r.notRun ? `not run here: ${r.notRun}` : null);

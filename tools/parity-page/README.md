@@ -64,7 +64,8 @@ copies of four families (`tools/studio-recordings/fonts.mjs`), and they measure 
 Source Sans Pro gives other glyph positions than Studio's), so a Studio recording with text is not scored there. And most of Studio's
 captures, which stay in the private repository, so most pictures are not scored there either.
 
-The maintainers' run checks those cases on a PC with Studio installed, with its fonts and every capture:
+The maintainers' run checks those cases on a PC with Studio installed, with its fonts and every capture, online with a state
+folder of its own, so a font face counts only where that run fetched it (`tools/studio-recordings/README.md`):
 
 ```sh
 node tools/parity-page/check-installed.mjs --studio <version>
@@ -88,7 +89,7 @@ pixels, fonts, font measures or lines read in a session. `--list` shows what is 
   `check-installed.mjs` names them. A stale group's cases are not run here again until the command is run again, with why, and
   `collect.mjs` prints them, so a record can't go stale silently.
 - The merge train keeps it current: after a batch passes, when `--list` names a stale group, it runs the command on the build that batch
-  made and lands the new record with the batch. The seven studio groups take about a minute together then, `play-studio` about as
+  made and lands the new record with the batch. The seven studio groups take about two minutes together then, `play-studio` about as
   long, the docs groups no time (they read the batch's own test records); nothing runs when every group is current. A record made on another Studio build than the one the
   train is set to is made again on that build, every group of it.
 - A digest is of the text the repository publishes, so the command and the page's build get the same one from any checkout of it.

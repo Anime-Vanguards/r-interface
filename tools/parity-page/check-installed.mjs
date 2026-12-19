@@ -231,7 +231,7 @@ async function main(argv) {
 			if (why) console.log(`${areas.join(', ')}: not run: ${why}; ${areas.length === 1 ? 'it keeps its' : 'they keep their'} entries`);
 			else {
 				const wanted = new Set(areas.map((id) => GROUPS[id].area));
-				const scenes = runScenes(engine, { pixels: true, only: new Set(loadPublished().filter((p) => wanted.has(p.area)).map((p) => `${p.area}/${p.scene}`)) });
+				const scenes = runScenes(engine, { pixels: true, online: true, only: new Set(loadPublished().filter((p) => wanted.has(p.area)).map((p) => `${p.area}/${p.scene}`)) });
 				for (const id of areas) {
 					const digests = sourceDigests(ROOT, SOURCES[id], publicText);
 					const none = Object.entries(digests).filter(([, digest]) => !digest).map(([path]) => path);
