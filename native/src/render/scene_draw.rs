@@ -611,7 +611,7 @@ mod tests {
                 let field = mesh.field(bounds);
                 let coverage = if radii.iter().any(|v| *v > 0.) {
                     super::super::coverage::corner_coverage_region_on_screen(
-                        size[0], size[1], radii, limit, at[0], at[1], extent[0], extent[1], super::coverage::corner_blocks_enabled().then_some(screen),
+                        size[0], size[1], radii, limit, at[0], at[1], extent[0], extent[1], super::super::coverage::corner_blocks_enabled().then_some(screen),
                     )
                 } else {
                     vec![1.; (extent[0] * extent[1]) as usize]
