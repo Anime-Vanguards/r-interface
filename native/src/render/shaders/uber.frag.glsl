@@ -434,6 +434,32 @@ vec2 toLocal(vec4 m, vec4 t, vec2 X) {
 	return vec2(m.x * d.x + m.z * d.y + t.x, m.y * d.x + m.w * d.y + t.y);
 }
 
+// The rounded box's distance at the point p from its centre (the quarter's own radius)
+float roundedBoxDistance(vec2 p, vec2 halfSize, vec4 radii) {
+	return boxDistance(p, halfSize, quadrantRadius(p, radii));
+}
+
+// The corner coverage of a turned rounded box at the local point p of the screen pixel X, its slope a GPU's coarse
+// derivative: the differences of the distance from the top left pixel of X's 2 x 2 block of screen pixels (blocks at even
+// pixels) to the pixel beside it and the one below, each taken to the box's space by toLocal (m, t), as coverage.rs's
+// corner_values_at takes it for a snapped fill
+float cornerCoverageBlock(vec2 p, vec4 m, vec4 t, vec2 X, vec2 halfSize, vec4 radii) {
+	vec2 b = floor(X * 0.5) * 2.0 + 0.5;
+	float corner = roundedBoxDistance(toLocal(m, t, b), halfSize, radii);
+	float across = roundedBoxDistance(toLocal(m, t, b + vec2(1.0, 0.0)), halfSize, radii);
+	float down = roundedBoxDistance(toLocal(m, t, b + vec2(0.0, 1.0)), halfSize, radii);
+	return cornerEdge(roundedBoxDistance(p, halfSize, radii), abs(across - corner) + abs(down - corner));
+}
+
+// The corner coverage of a turned rounded box with the exact slope of its distance in the screen's axes: the distance's
+// gradient in the box's axes carried by toLocal's columns, one for a pixel across and one for a pixel down (edges.rs's
+// box_slope; flag 32, R_INTERFACE_CORNER_BLOCKS=0)
+float cornerCoverageScreen(vec2 p, vec4 m, vec2 halfSize, vec4 radii) {
+	float r = quadrantRadius(p, radii);
+	vec2 g = boxGradient(p, halfSize, r);
+	return cornerEdge(boxDistance(p, halfSize, r), abs(g.x * m.x + g.y * m.y) + abs(g.x * m.z + g.y * m.w));
+}
+
 // Coverage of a turned plain quad at its centred local point p: one pixel's ramp past each edge, the nearer
 // edge's alone past a corner
 float turnedQuad(vec2 p, vec2 halfSize) {
@@ -501,7 +527,7 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 		vec2 q = abs(p) - halfSize;
 		a = clamp(1.0 - max(q.x, q.y), 0.0, 1.0);
 	} else {
-		a = cornerCoverage(p, halfSize, rec(6));
+		a = (flags & 32) != 0 ? cornerCoverageScreen(p, m, halfSize, rec(6)) : cornerCoverageBlock(p, m, tr, X, halfSize, rec(6));
 	}
 	if (hole > 0.0 && !rounded && a > 0.0) {
 		if (quarter) {

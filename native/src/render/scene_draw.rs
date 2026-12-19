@@ -606,11 +606,12 @@ mod tests {
                 };
                 taken += 1;
                 let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
-                let banded = gradient_fill_bands(&rows, size, radii, limit, at, extent);
+                let screen = [origin[0] as i64, origin[1] as i64];
+                let banded = gradient_fill_bands(&rows, size, radii, limit, at, extent, screen);
                 let field = mesh.field(bounds);
                 let coverage = if radii.iter().any(|v| *v > 0.) {
-                    super::super::coverage::corner_coverage_region_limited(
-                        size[0], size[1], radii, limit, at[0], at[1], extent[0], extent[1],
+                    super::super::coverage::corner_coverage_region_on_screen(
+                        size[0], size[1], radii, limit, at[0], at[1], extent[0], extent[1], super::coverage::corner_blocks_enabled().then_some(screen),
                     )
                 } else {
                     vec![1.; (extent[0] * extent[1]) as usize]
@@ -2856,7 +2857,9 @@ impl DrawPreparer {
             hole,
             ((quarter as u8)
                 | ((rounded as u8) << 1)
-                | (((matches!(paint, Paint::Gradient { .. }) && !rounded) as u8) << 2)) as f64,
+                | (((matches!(paint, Paint::Gradient { .. }) && !rounded) as u8) << 2)
+                // (flag 32: the corners' slope exact, in the screen's axes, not per 2 x 2 block: corner_blocks_enabled)
+                | ((!super::coverage::corner_blocks_enabled() as u8) << 5)) as f64,
         ]);
         // A turned quad as the rasterizer holds it: its corners on the 1/256 px grid, clockwise on the screen from
         // the local top left, in 1/256 px (two texels). A pixel whose centre is within a few thousandths of a
@@ -3251,6 +3254,11 @@ impl DrawPreparer {
                 crop
             };
             let (w, h) = (crop.w as u32, crop.h as u32);
+            // The screen pixel of the rect's pixel (0, 0): the corners' slopes are taken per 2 x 2 block of screen pixels
+            // (coverage::corner_values_at), so a rect's layer depends on which of the four places in a block it starts at
+            let screen = [(r.x + m[4]).round() as i64, (r.y + m[5]).round() as i64];
+            // (R_INTERFACE_CORNER_BLOCKS=0: the exact slope, the same at every place: no parity in the keys)
+            let parity = if super::coverage::corner_blocks_enabled() { screen.map(|v| v.rem_euclid(2)) } else { [0, 0] };
             let gradient = gradient.is_object().then(|| gradient.clone());
             let straight = gradient.is_some();
             let raw = [p.raw.x, p.raw.y, p.raw.w, p.raw.h];
@@ -3280,7 +3288,8 @@ impl DrawPreparer {
                         [crop.x - r.x, crop.y - r.y, crop.w, crop.h],
                         colour,
                         a,
-                        radii
+                        radii,
+                        parity
                     ))
                     .unwrap_or_default()
                 )
@@ -3293,14 +3302,15 @@ impl DrawPreparer {
                         [crop.x - r.x, crop.y - r.y, crop.w, crop.h],
                         colour,
                         a,
-                        radii
+                        radii,
+                        parity
                     ))
                     .unwrap_or_default()
                 )
             } else {
                 format!(
                     "fill-straight:{}",
-                    super::keys::to_string(&(&gradient, raw, crop.bounds(), r.bounds(), colour, a, radii))
+                    super::keys::to_string(&(&gradient, raw, crop.bounds(), r.bounds(), colour, a, radii, parity))
                         .unwrap_or_default()
                 )
             };
@@ -3315,6 +3325,7 @@ impl DrawPreparer {
                         [(crop.x - r.x) as i32, (crop.y - r.y) as i32],
                         [w, h],
                         (colour, a),
+                        screen,
                     );
                 }
                 let (wu, hu) = (w as usize, h as usize);
@@ -3357,6 +3368,7 @@ impl DrawPreparer {
                         limit,
                         [(crop.x - r.x) as i32, (crop.y - r.y) as i32],
                         [w, h],
+                        screen,
                     );
                     if !straight {
                         premultiply(&mut bytes);
@@ -3373,6 +3385,7 @@ impl DrawPreparer {
                         limit,
                         [(crop.x - r.x) as i32, (crop.y - r.y) as i32],
                         [w, h],
+                        screen,
                     )
                 } else {
                     vec![1.; w as usize * h as usize]
@@ -4656,6 +4669,7 @@ fn solid_fill_pixels(
     at: [i32; 2],
     extent: [u32; 2],
     (colour, a): ([f64; 3], u8),
+    screen: [i64; 2],
 ) -> Vec<u8> {
     let rgb = colour.map(quantize);
     let pixel = |coverage: f64| {
@@ -4669,7 +4683,7 @@ fn solid_fill_pixels(
     }
     let [x0, y0] = at;
     for [l, t, r, b] in corner_band_regions(size, radii, at, extent) {
-        let coverage = super::coverage::corner_coverage_region_limited(
+        let coverage = super::coverage::corner_coverage_region_on_screen(
             size[0],
             size[1],
             radii,
@@ -4678,6 +4692,7 @@ fn solid_fill_pixels(
             t,
             (r - l) as u32,
             (b - t) as u32,
+            super::coverage::corner_blocks_enabled().then_some(screen),
         );
         let pw = (r - l) as usize;
         for (row, line) in coverage.chunks_exact(pw).enumerate() {
@@ -4696,9 +4711,9 @@ fn solid_fill_pixels(
 /// bands (corner_band_regions), computed there alone, the same values (test fill_coverage_is_the_whole_regions):
 /// a large gradient panel's was computed for every pixel, one after another, before its rows were shaded in parallel.
 /// R_INTERFACE_FILL_BANDS=0: the whole region.
-fn fill_coverage(size: [u32; 2], radii: [f64; 4], limit: f64, at: [i32; 2], extent: [u32; 2]) -> Vec<f64> {
+fn fill_coverage(size: [u32; 2], radii: [f64; 4], limit: f64, at: [i32; 2], extent: [u32; 2], screen: [i64; 2]) -> Vec<f64> {
     let region = |l: i32, t: i32, w: u32, h: u32| {
-        super::coverage::corner_coverage_region_limited(size[0], size[1], radii, limit, l, t, w, h)
+        super::coverage::corner_coverage_region_on_screen(size[0], size[1], radii, limit, l, t, w, h, super::coverage::corner_blocks_enabled().then_some(screen))
     };
     let [w, h] = extent;
     if !fill_bands_enabled() {
@@ -4877,6 +4892,7 @@ fn gradient_fill_bands(
     limit: f64,
     at: [i32; 2],
     extent: [u32; 2],
+    screen: [i64; 2],
 ) -> Vec<u8> {
     let [w, h] = extent.map(|v| v as usize);
     let shade = |field: &[f32], coverage: f64, pixel: &mut [u8]| {
@@ -4929,7 +4945,7 @@ fn gradient_fill_bands(
     }
     let [x0, y0] = at;
     for [l, t, r, b] in corner_band_regions(size, radii, at, extent) {
-        let coverage = super::coverage::corner_coverage_region_limited(
+        let coverage = super::coverage::corner_coverage_region_on_screen(
             size[0],
             size[1],
             radii,
@@ -4938,6 +4954,7 @@ fn gradient_fill_bands(
             t,
             (r - l) as u32,
             (b - t) as u32,
+            super::coverage::corner_blocks_enabled().then_some(screen),
         );
         let pw = (r - l) as usize;
         for (row, line) in coverage.chunks_exact(pw).enumerate() {
@@ -5207,8 +5224,9 @@ mod raster_schedule_tests {
             let limit = [w.min(h) as f64 / 2.0, w.min(h) as f64 / 2.0 + 0.4, 6.0][(next() % 3) as usize];
             let at = [(next() % w as u64) as i32, (next() % h as u64) as i32];
             let extent = [1 + (next() % (w as u64 - at[0] as u64)) as u32, 1 + (next() % (h as u64 - at[1] as u64)) as u32];
-            let banded = fill_coverage([w, h], radii, limit, at, extent);
-            let whole = super::super::coverage::corner_coverage_region_limited(w, h, radii, limit, at[0], at[1], extent[0], extent[1]);
+            let screen = [(next() % 7) as i64 - 3, (next() % 7) as i64 - 3];
+            let banded = fill_coverage([w, h], radii, limit, at, extent, screen);
+            let whole = super::super::coverage::corner_coverage_region_on_screen(w, h, radii, limit, at[0], at[1], extent[0], extent[1], Some(screen));
             let differs = banded.iter().zip(&whole).position(|(a, b)| a.to_bits() != b.to_bits());
             assert!(banded.len() == whole.len() && differs.is_none(), "case {case} at {differs:?}: {w}x{h} {radii:?} {limit} {at:?} {extent:?}");
         }

@@ -27,9 +27,23 @@ pub fn corner_coverage_region(w: u32, h: u32, radii: [f64; 4], x0: i32, y0: i32,
 /// corner_coverage_region with the radii clamped to `limit`: half the unsnapped short side of a snapped fill
 #[allow(clippy::too_many_arguments)]
 pub fn corner_coverage_region_limited(w: u32, h: u32, radii: [f64; 4], limit: f64, x0: i32, y0: i32, pw: u32, ph: u32) -> Vec<f64> {
+    corner_coverage_region_on_screen(w, h, radii, limit, x0, y0, pw, ph, None)
+}
+
+/// Whether a fill's corners take their slope per 2 x 2 block of screen pixels ([`corner_values_at`]), as Studio's do.
+/// Kill switch R_INTERFACE_CORNER_BLOCKS=0: the exact slope of the distance, in the screen's axes.
+pub fn corner_blocks_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_CORNER_BLOCKS").as_deref() != Ok("0"))
+}
+
+/// corner_coverage_region_limited for a fill whose pixel (0, 0) is the screen's pixel `origin`: each pixel's slope is
+/// its 2 x 2 block's, as a GPU's coarse derivative takes it ([`corner_values_at`]). None: the exact slope.
+#[allow(clippy::too_many_arguments)]
+pub fn corner_coverage_region_on_screen(w: u32, h: u32, radii: [f64; 4], limit: f64, x0: i32, y0: i32, pw: u32, ph: u32, origin: Option<[i64; 2]>) -> Vec<f64> {
     let half = [w as f64 / 2.0, h as f64 / 2.0];
     let radii = radii.map(|r| r.max(0.0).min(limit));
-    corner_values([x0 as i64, y0 as i64], [pw as usize, ph as usize], half, radii, |i, j| [i as f64 + 0.5 - half[0], j as f64 + 0.5 - half[1]], 1.0)
+    corner_values_at([x0 as i64, y0 as i64], [pw as usize, ph as usize], half, radii, |i, j| [i as f64 + 0.5 - half[0], j as f64 + 0.5 - half[1]], 1.0, origin)
 }
 
 /// A rounded rect of `rw` x `rh` px stretched over `w` x `h` pixels: raw extents keep a CanvasGroup's unsnapped size
@@ -59,7 +73,18 @@ pub fn corner_coverage_window(w: u32, h: u32, radii: [f64; 4], rw: f64, rh: f64,
 /// point from the box's centre, `unit` how many of the box's units a pixel is wide. A pixel far from every side is
 /// covered without asking the edge.
 pub fn corner_values(from: [i64; 2], size: [usize; 2], half: [f64; 2], radii: [f64; 4], place: impl Fn(i64, i64) -> [f64; 2], unit: f64) -> Vec<f64> {
+    corner_values_at(from, size, half, radii, place, unit, None)
+}
+
+/// [`corner_values`] for pixels of which (0, 0) is the screen's pixel `origin`. Studio takes a pixel's slope as a GPU's
+/// coarse derivative: one for each 2 x 2 block of the screen's pixels, the blocks starting at even pixels, each the
+/// differences from the block's top left pixel to the one beside it and the one below. On ui-draw/corner-radius-sweep
+/// (radii 1 to 32 at 1.5x) that leaves 12 pixels more than 2/255 off where the exact slope leaves 60, and blocks starting
+/// at odd pixels 80 to 152. None: the exact slope ([`box_slope`]).
+#[allow(clippy::too_many_arguments)]
+pub fn corner_values_at(from: [i64; 2], size: [usize; 2], half: [f64; 2], radii: [f64; 4], place: impl Fn(i64, i64) -> [f64; 2], unit: f64, origin: Option<[i64; 2]>) -> Vec<f64> {
     let deep = radii.iter().fold(0.0, |most: f64, r| most.max(*r)) + 3.0 * unit;
+    let distance = |i: i64, j: i64| rounded_box_distance(place(i, j), half, radii) / unit;
     let mut out = Vec::with_capacity(size[0] * size[1]);
     for j in from[1]..from[1] + size[1] as i64 {
         for i in from[0]..from[0] + size[0] as i64 {
@@ -67,9 +92,19 @@ pub fn corner_values(from: [i64; 2], size: [usize; 2], half: [f64; 2], radii: [f
             out.push(if half[0] - p[0].abs() > deep && half[1] - p[1].abs() > deep {
                 1.0
             } else {
-                // (the slope from where the next pixel across and the next one down land in the box's units)
-                let (right, below) = (place(i + 1, j), place(i, j + 1));
-                let slope = box_slope(p, half, radii, [right[0] - p[0], right[1] - p[1]], [below[0] - p[0], below[1] - p[1]], unit);
+                let slope = match origin {
+                    // (the block's top left pixel, and the differences to its neighbours across and down)
+                    Some(o) => {
+                        let (bi, bj) = (i - (i + o[0]).rem_euclid(2), j - (j + o[1]).rem_euclid(2));
+                        let corner = distance(bi, bj);
+                        (distance(bi + 1, bj) - corner).abs() + (distance(bi, bj + 1) - corner).abs()
+                    }
+                    // (the slope from where the next pixel across and the next one down land in the box's units)
+                    None => {
+                        let (right, below) = (place(i + 1, j), place(i, j + 1));
+                        box_slope(p, half, radii, [right[0] - p[0], right[1] - p[1]], [below[0] - p[0], below[1] - p[1]], unit)
+                    }
+                };
                 corner_edge(rounded_box_distance(p, half, radii) / unit, slope)
             });
         }
