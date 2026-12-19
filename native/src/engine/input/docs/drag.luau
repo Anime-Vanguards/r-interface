@@ -309,3 +309,34 @@ Case("UIDragDetector.BoundingUI", "the initial input position at drag start and 
 	Near(A.AbsolutePosition.X - Box.AbsolutePosition.X, 0, "as a whole", 1)
 	Up(X, Y)
 end)
+
+-- UIDragSpeedAxisMapping as a script reads and writes it (sim recording rui-gui-2/video-values/20261219T173650, two sessions alike). The speeds it picks act only on a gamepad's
+-- selection-mode drag, which r-interface has none of and no allowed recorder drives: those stay out of the count.
+Case("UIDragDetector.UIDragSpeedAxisMapping", "Enum.UIDragSpeedAxisMapping value that determines the X/Y dimension dragging speeds", function()
+	local D = Instance.new("UIDragDetector") :: any
+	local Mapping = (Enum :: any).UIDragSpeedAxisMapping
+	Eq(D.UIDragSpeedAxisMapping, Mapping.XY, "default")
+	local Changed = 0
+	D:GetPropertyChangedSignal("UIDragSpeedAxisMapping"):Connect(function()
+		Changed += 1
+	end)
+	-- (written, read back, Changed fired: an item, again the same item, its number and its name)
+	for _, Each in { { Mapping.XX, Mapping.XX, 1 }, { Mapping.YY, Mapping.YY, 1 }, { Mapping.XY, Mapping.XY, 1 }, { Mapping.XY, Mapping.XY, 0 }, { 1, Mapping.XX, 1 }, { 2, Mapping.YY, 1 }, { "YY", Mapping.YY, 0 } } do
+		local Before = Changed
+		D.UIDragSpeedAxisMapping = Each[1]
+		Frames(2)
+		Eq(D.UIDragSpeedAxisMapping, Each[2], "written " .. tostring(Each[1]))
+		Eq(Changed - Before, Each[3], "Changed for " .. tostring(Each[1]))
+	end
+	local Ok, Err = pcall(function()
+		D.UIDragSpeedAxisMapping = "Q"
+	end)
+	Is(not Ok, "a name it doesn't have fails")
+	Eq(tostring(Err), 'Unable to assign property UIDragSpeedAxisMapping. Invalid value "Q" for enum UIDragSpeedAxisMapping', "its error")
+	Ok, Err = pcall(function()
+		D.UIDragSpeedAxisMapping = Enum.KeyCode.A
+	end)
+	Is(not Ok, "another enum's item fails")
+	Eq(tostring(Err), "Unable to assign property UIDragSpeedAxisMapping. EnumItem of type UIDragSpeedAxisMapping expected, got an EnumItem of type KeyCode", "its error")
+	Eq(D.UIDragSpeedAxisMapping, Mapping.YY, "the refused writes changed nothing")
+end, { covers = { "Enum.UIDragSpeedAxisMapping.XY", "Enum.UIDragSpeedAxisMapping.XX", "Enum.UIDragSpeedAxisMapping.YY" } })

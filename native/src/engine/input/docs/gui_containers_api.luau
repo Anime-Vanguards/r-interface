@@ -722,3 +722,13 @@ for _, Kind in { "BillboardGui", "SurfaceGui" } do
 		Root:Destroy()
 	end, { line = debug.info(1, "l"), draw = true })
 end
+
+-- VideoFrame.RollOffMode as a script reads and writes it (sim recording rui-gui-2/video-values/20261219T173650, two sessions alike); how the video's sound fades is heard, not drawn
+Case("VideoFrame.RollOffMode", "Controls how the video's audio volume attenuates with distance", function()
+	local V = Instance.new("VideoFrame") :: any
+	Eq(V.RollOffMode, Enum.RollOffMode.Inverse, "default")
+	for _, Item in Enum.RollOffMode:GetEnumItems() do
+		V.RollOffMode = Item
+		Eq(V.RollOffMode, Item, Item.Name .. " reads back")
+	end
+end)
