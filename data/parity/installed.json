@@ -235,6 +235,104 @@
 				}
 			}
 		},
+		"play-studio": {
+			"commit": "8e1d2cff084c4aca6d32b731c5e69a3e52c08afd",
+			"pins": {
+				"r-engine": "34709ecf07acb6745e70eeac51f9198c7159fa18"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-19",
+			"sources": {
+				"tools/play/scenarios.json": "d2f645da1212bd8653ba0b0a90cfee2f72829bc97ad35391d0eaeac854ef7c23",
+				"tools/play/scenarios.mjs": "2a1a942f137ed4cbc6dfaba306a533d3bff35f3067358420340b35760ab67d0e",
+				"tools/play/run.mjs": "7f15966503b6c8f2831f981ecc5afe7daae9c2e35553c0eccb4a481ecd7062cc",
+				"tools/play/probes.luau": "74884b6c8ee90bae32f845184d836a5d81564c7a79f2bf5f373e5cff5538c0f5",
+				"tools/play/studio-probes.luau": "6151e444bc18b71c7735f2aeab9bd2a0620b8ee11815bbf95bbf94bf3e2516f3",
+				"tools/play/probe-cases.json": "10579f7eb960f8b34e53b26d1122eefaad3aefa26c594b97c4813d3c2a5eefce",
+				"tools/play/probe-cases.mjs": "fcf72641747ae91ef421cfe8eb84b24788591a94e03f424f4adca92b614d49bf",
+				"tools/play/probe-setups.luau": "b6a482dcbb920b7b48d5819465163983af8a8dd088407cf438d4e2495c62a864",
+				"tools/play/places": "d82838a91e9defbe611e7e015f025e1e8849b159def233d2b133295da04acc7d",
+				"data/studio/play": "784f3cdc469a7451a5ccec22a4026471316c2aa59b9d5363641f9a3664acea8d",
+				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
+				"native/src": "5da85fc7ba767631a59983aa1ca9fd3683540ccd8f9d6ea518c5bec0e8dcddd5"
+			},
+			"cases": {
+				"Character/Humanoid:Move walks relative to the camera when asked": {
+					"result": "pass"
+				},
+				"Character/arrow keys walk as WASD do": {
+					"result": "pass"
+				},
+				"Character/DevComputerMovementMode ClickToMove walks to a clicked point": {
+					"result": "pass"
+				},
+				"Character/Player:Move walks the character": {
+					"result": "pass"
+				},
+				"Camera/CameraType Fixed while the character walks": {
+					"result": "pass"
+				},
+				"Camera/CameraType Attach while the character walks": {
+					"result": "pass"
+				},
+				"Camera/CameraType Track while the character walks": {
+					"result": "pass"
+				},
+				"Camera/CameraType Follow while the character walks": {
+					"result": "pass"
+				},
+				"Camera/CameraType Orbital while the character walks": {
+					"result": "pass"
+				},
+				"Camera/CameraType Scriptable while the character walks": {
+					"result": "pass"
+				},
+				"Camera/Focus follows the CameraSubject, and not under Scriptable": {
+					"result": "pass"
+				},
+				"Camera/Humanoid.CameraOffset moves the default camera": {
+					"result": "pass"
+				},
+				"Camera/the wheel zooms between CameraMinZoomDistance and CameraMaxZoomDistance": {
+					"result": "pass"
+				},
+				"Camera/CameraMode LockFirstPerson puts the camera in the head and locks the mouse": {
+					"result": "pass"
+				},
+				"Camera/DevComputerCameraMode Follow turns the camera with the character": {
+					"result": "pass"
+				},
+				"Camera/DevCameraOcclusionMode Zoom pulls the camera in front of a wall behind it": {
+					"result": "pass"
+				},
+				"Camera/CameraType Watch while the character walks": {
+					"result": "fail",
+					"numbers": {
+						"match": 0,
+						"total": 1,
+						"unit": "lines"
+					}
+				},
+				"Roblox's player scripts/walks on W": {
+					"result": "pass"
+				},
+				"Roblox's player scripts/camera follows": {
+					"result": "pass"
+				},
+				"Roblox's player scripts/right-drag turns": {
+					"result": "pass"
+				},
+				"Roblox's player scripts/wheel zooms": {
+					"result": "pass"
+				},
+				"Roblox's player scripts/animations": {
+					"result": "pass"
+				},
+				"Roblox's player scripts/PlayerScripts:RegisterComputerMovementMode adds a choice for the player": {
+					"result": "pass"
+				}
+			}
+		},
 		"studio-ui-draw": {
 			"commit": "09c84ea923042325353b44fe7335454093cc2eb7",
 			"pins": {
