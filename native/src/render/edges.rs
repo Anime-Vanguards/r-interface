@@ -7,17 +7,60 @@
 //! `distance` is in device pixels, from the pixel's centre to the nearest point of the edge: below 0 on the painted
 //! side, above 0 on the other side. The answer is the covered share of the pixel, 0 to 1.
 //!
-//! A pixel is a unit square seen through a box filter: the share of it on the painted side of a straight edge along a
-//! pixel row or column is exactly `0.5 - distance`, clamped to 0 to 1. The same ramp along the distance is the usual
-//! estimate for an edge at any other angle or on a curve. Over a curved edge it counts pi/12 px^2 more than the
-//! shape's area per full turn of the outline: the outer half of the ramp lies on a longer arc than the inner half.
+//! A stroke's edges are a unit square seen through a box filter: the share of it on the painted side of a straight edge
+//! along a pixel row or column is exactly `0.5 - distance`, clamped to 0 to 1, and the same ramp along the distance is
+//! the estimate at any other angle or on a curve. A filled shape's edge is Studio's: a smoothstep over the distance's
+//! slope across the pixels ([`corner_edge`]). Over a curved edge it counts pi/20 + 1/10 px^2 more than the shape's
+//! area per full turn of the outline: the outer half of the ramp lies on a longer arc than the inner half.
 use super::coverage::quadrant_radius;
 
-/// The edge of a filled rounded shape: a frame, an image, a CanvasGroup, or a shadow cut by its frame. `radius`: the
-/// corner radius of the shape's quadrant the pixel is in, in device pixels (0: that corner is square). The ramp is
-/// the same whatever the radius: the distance already follows the curve.
-pub fn corner_edge(distance: f64, radius: f64) -> f64 {
-    let _ = radius;
+/// The edge of a filled rounded shape: a frame, an image, a CanvasGroup, or a shadow cut by its frame. `slope`: how much
+/// the distance changes over one pixel across plus one pixel down, |dd/dx| + |dd/dy| (a GPU's fwidth): 1 beside a side
+/// along a row or column, up to sqrt 2 where the outline runs at 45 degrees ([`box_slope`]). Studio's corner is a
+/// smoothstep from 1 to 0 over that slope, centred on the outline: on ui-draw/corner-radius-sweep (radii 8 to 256 at
+/// 1.5x, a blue fill on black) it is within 2/255 of 99.7% of 2385 edge pixels, mean error 0.0004, where the plain ramp
+/// is within 2/255 of 62% (mean 0.013) and a box filter's true share of 63%. The 10-90% width is the same at every
+/// radius: the outline's distance, not a texture of the corner.
+pub fn corner_edge(distance: f64, slope: f64) -> f64 {
+    if distance.is_nan() {
+        return 0.0;
+    }
+    let slope = if slope.is_finite() && slope > 0.0 { slope } else { 1.0 };
+    let t = (0.5 - distance / slope).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The unit direction in which [`box_distance`] grows at `p`, in the box's axes: away from the corner's centre in a
+/// round corner (or from a square corner's point, past it), else straight out of the nearer side
+pub fn box_gradient(p: [f64; 2], half: [f64; 2], radius: f64) -> [f64; 2] {
+    let (x, y) = (p[0].abs() - half[0] + radius, p[1].abs() - half[1] + radius);
+    let g = if x > 0.0 && y > 0.0 {
+        let length = x.hypot(y);
+        [x / length, y / length]
+    } else if x > y {
+        [1.0, 0.0]
+    } else {
+        [0.0, 1.0]
+    };
+    [g[0].copysign(p[0]), g[1].copysign(p[1])]
+}
+
+/// [`corner_edge`]'s slope for the rounded box (`half`, `radii`) at `p`, a point in the box's units: `across` and `down`
+/// are how far that point moves, in the box's units, for one device pixel across and one down, and `unit` how many of
+/// the box's units a device pixel's distance is
+pub fn box_slope(p: [f64; 2], half: [f64; 2], radii: [f64; 4], across: [f64; 2], down: [f64; 2], unit: f64) -> f64 {
+    let g = box_gradient(p, half, quadrant_radius(p[0], p[1], radii));
+    ((g[0] * across[0] + g[1] * across[1]).abs() + (g[0] * down[0] + g[1] * down[1]).abs()) / unit
+}
+
+/// The coverage of the rounded box (`half`, `radii`) at `p`, the pixel centre in the box's units, unturned and unscaled
+/// (one unit a device pixel)
+pub fn rounded_box_edge(p: [f64; 2], half: [f64; 2], radii: [f64; 4]) -> f64 {
+    corner_edge(rounded_box_distance(p, half, radii), box_slope(p, half, radii, [1.0, 0.0], [0.0, 1.0], 1.0))
+}
+
+/// The plain ramp of a straight edge: a glyph's outline as its unblurred shadow takes it
+pub fn edge_ramp(distance: f64) -> f64 {
     ramp(distance)
 }
 

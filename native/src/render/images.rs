@@ -1,7 +1,7 @@
 //! Image geometry and exact CPU raster preparation. The GPU consumes these byte layers without
 //! replacing the measured Roblox mip/filter/quantization rules with hardware texture filtering.
 use super::{
-    geometry::{Rect, apply, device_span, invert},
+    geometry::{Rect, Transform, apply, device_span, invert},
     gradients::gradient_mesh,
     sampling::*,
 };
@@ -1380,7 +1380,7 @@ pub(super) fn plan_image_part(
 
 /// Coverage of a rotated image quad at local point (px, py) from its centre (half size hw x hh): a plain quad gets a
 /// 1 px ramp past its edges, a rounded one (`radius`) its corner edge.
-fn rotated_coverage(px: f64, py: f64, hw: f64, hh: f64, radius: Option<[f64; 4]>) -> f64 {
+fn rotated_coverage(px: f64, py: f64, hw: f64, hh: f64, radius: Option<[f64; 4]>, map: Transform) -> f64 {
     let Some(radii) = radius else {
         let (qx, qy) = (px.abs() - hw, py.abs() - hh);
         // Past a corner the nearer edge's ramp alone: a mitred corner, as a turned frame's
@@ -1389,7 +1389,7 @@ fn rotated_coverage(px: f64, py: f64, hw: f64, hh: f64, radius: Option<[f64; 4]>
     let radii = radii.map(|r| r.max(0.0));
     super::edges::corner_edge(
         super::edges::rounded_box_distance([px, py], [hw, hh], radii),
-        super::coverage::quadrant_radius(px, py, radii),
+        super::edges::box_slope([px, py], [hw, hh], radii, [map[0], map[1]], [map[2], map[3]], 1.0),
     )
 }
 
@@ -1559,7 +1559,7 @@ fn rotated_image(
             let coverage = if rounded {
                 let (qw, qh) = ((q.x1 - q.x0) / 2.0, (q.y1 - q.y0) / 2.0);
                 let radii = if q.unrounded { [0.0; 4] } else { radius };
-                rotated_coverage(lx - q.x0 - qw, ly - q.y0 - qh, qw, qh, Some(radii))
+                rotated_coverage(lx - q.x0 - qw, ly - q.y0 - qh, qw, qh, Some(radii), maps[if first { 0 } else { 1 }])
             } else if quarter {
                 if x >= screen[0] && x < screen[2] && y >= screen[1] && y < screen[3] {
                     1.0
@@ -1567,7 +1567,7 @@ fn rotated_image(
                     0.0
                 }
             } else {
-                rotated_coverage(lx - bounds[0] - hw, ly - bounds[1] - hh, hw, hh, None)
+                rotated_coverage(lx - bounds[0] - hw, ly - bounds[1] - hh, hw, hh, None, maps[if first { 0 } else { 1 }])
             };
             if coverage <= 0.0 {
                 continue;

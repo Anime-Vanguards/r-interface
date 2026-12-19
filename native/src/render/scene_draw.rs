@@ -3909,7 +3909,7 @@ impl DrawPreparer {
                 let p = [lx - ox - fx, ly - oy - fy];
                 let coverage = super::edges::corner_edge(
                     super::edges::rounded_box_distance(p, half, radii),
-                    super::coverage::quadrant_radius(p[0], p[1], radii),
+                    super::edges::box_slope(p, half, radii, [to_local[0], to_local[1]], [to_local[2], to_local[3]], 1.0),
                 );
                 let keep = if inset { coverage } else { 1. - coverage };
                 if keep <= 0. {

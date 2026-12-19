@@ -1,5 +1,6 @@
 //! Shadows: their strength over a box, round its corners and past its reach, against a plain sum of the filter.
 use super::super::coverage::corner_coverage;
+use super::super::edges::rounded_box_distance;
 use super::*;
 
 const BLURS: [f64; 7] = [0.25, 0.8, 1.5, 4.0, 10.0, 24.0, 60.0];

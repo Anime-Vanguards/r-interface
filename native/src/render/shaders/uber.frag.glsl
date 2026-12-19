@@ -350,8 +350,11 @@ float edgeRamp(float d) {
 	return clamp(0.5 - d, 0.0, 1.0);
 }
 
-float cornerEdge(float d, float radius) {
-	return edgeRamp(d);
+// A filled rounded shape's edge: a smoothstep over the distance's slope across one pixel and down one (fwidth), as edges.rs's
+float cornerEdge(float d, float slope) {
+	float s = slope > 0.0 ? slope : 1.0;
+	float t = clamp(0.5 - d / s, 0.0, 1.0);
+	return t * t * (3.0 - 2.0 * t);
 }
 
 float strokeOuterEdge(float d, float radius, float width, float pixelScale) {
@@ -385,10 +388,18 @@ float boxDistance(vec2 p, vec2 halfSize, float r) {
 	return (q.x > 0.0 && q.y > 0.0 ? length(q) : max(q.x, q.y)) - r;
 }
 
-// The corner coverage of the rounded box (per-quadrant radii) at the point p from its centre
+// The unit direction boxDistance grows in at p, as edges.rs's box_gradient
+vec2 boxGradient(vec2 p, vec2 halfSize, float r) {
+	vec2 q = abs(p) - halfSize + r;
+	vec2 g = q.x > 0.0 && q.y > 0.0 ? q / length(q) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+	return vec2(p.x < 0.0 ? -g.x : g.x, p.y < 0.0 ? -g.y : g.y);
+}
+
+// The corner coverage of the rounded box (per-quadrant radii) at the point p from its centre, in device pixels unturned
 float cornerCoverage(vec2 p, vec2 halfSize, vec4 radii) {
 	float r = quadrantRadius(p, radii);
-	return cornerEdge(boxDistance(p, halfSize, r), r);
+	vec2 g = boxGradient(p, halfSize, r);
+	return cornerEdge(boxDistance(p, halfSize, r), abs(g.x) + abs(g.y));
 }
 
 // Kinds

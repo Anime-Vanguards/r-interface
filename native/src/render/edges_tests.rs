@@ -167,7 +167,6 @@ fn assert_ramp(name: &str, edge: impl Fn(f64) -> f64) {
 fn an_edge_covers_all_inside_nothing_outside_and_never_less_farther_in() {
     for (radius, width, scale) in settings() {
         let name = format!("radius {radius} width {width} scale {scale}");
-        assert_ramp(&format!("corner, {name}"), |d| corner_edge(d, radius));
         assert_ramp(&format!("outer, {name}"), |d| stroke_outer_edge(d, radius, width, scale));
         assert_ramp(&format!("inner, {name}"), |d| stroke_inner_edge(d, radius, width, scale));
     }
@@ -177,7 +176,34 @@ fn an_edge_covers_all_inside_nothing_outside_and_never_less_farther_in() {
             assert!((0.0..=1.0).contains(&covered), "{covered} from {outer} and {inner}");
         }
     }
-    assert_eq!(corner_edge(f64::NAN, 4.0), 0.0);
+    // A filled shape's edge over every slope a distance can have across a pixel: 1 along a row, sqrt 2 at 45 degrees
+    for slope in [1.0, 1.1, 1.25, std::f64::consts::SQRT_2] {
+        assert_ramp(&format!("corner, slope {slope}"), |d| corner_edge(d, slope));
+    }
+    assert_eq!(corner_edge(f64::NAN, 1.0), 0.0);
+    assert_eq!(corner_edge(-0.25, 0.0), corner_edge(-0.25, 1.0), "a slope of 0 is taken as 1");
+}
+
+/// Studio's rounded corner is a smoothstep over the slope of the distance (ui-draw/corner-radius-sweep 2026-12-19 at 1.5x):
+/// an edge along a row ramps from 0.5 - d through a smoothstep, one at 45 degrees over sqrt 2 px
+#[test]
+fn a_corner_edge_is_a_smoothstep_over_its_slope() {
+    assert_eq!(corner_edge(0.0, 1.0), 0.5);
+    assert_eq!(corner_edge(-0.5, 1.0), 1.0);
+    assert_eq!(corner_edge(0.5, 1.0), 0.0);
+    assert!((corner_edge(-0.25, 1.0) - 0.84375).abs() < 1e-12, "{}", corner_edge(-0.25, 1.0));
+    let diagonal = std::f64::consts::SQRT_2;
+    assert!(corner_edge(0.6, diagonal) > 0.0 && corner_edge(0.75, diagonal) == 0.0, "at 45 degrees the edge reaches 0.707 px out");
+    // The slope of a round corner's distance: 1 beside its sides, sqrt 2 halfway round
+    let (half, radii) = ([20.0, 20.0], [10.0; 4]);
+    let side = box_slope([0.0, -20.0], half, radii, [1.0, 0.0], [0.0, 1.0], 1.0);
+    let middle = 10.0 + 10.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let round = box_slope([-middle, -middle], half, radii, [1.0, 0.0], [0.0, 1.0], 1.0);
+    assert!((side - 1.0).abs() < 1e-12 && (round - diagonal).abs() < 1e-12, "{side} {round}");
+    // Turned 45 degrees, the side runs diagonally across the pixels
+    let (c, sn) = (std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2);
+    let turned = box_slope([0.0, -20.0], half, radii, [c, -sn], [sn, c], 1.0);
+    assert!((turned - diagonal).abs() < 1e-12, "{turned}");
 }
 
 /// A shader edge and its Rust twin, given the same single-precision numbers, agree to a millionth
@@ -212,7 +238,7 @@ fn the_shader_has_the_same_edges() {
     let (half, radii) = ([20.5, 13.25], [0.0, 3.0, 13.25, 7.5]);
     for k in 0..60 * 40 {
         let p = [(k % 60) as f64 - 29.6, (k / 60) as f64 - 19.7];
-        let rust = corner_edge(rounded_box_distance(p, half, radii), quadrant_radius(p[0], p[1], radii));
+        let rust = rounded_box_edge(p, half, radii);
         let args = [p.map(|v| v as f32).into(), half.map(|v| v as f32).into(), radii.map(|v| v as f32).into()];
         let glsl = shader.float("cornerCoverage", &args) as f64;
         assert!((glsl - rust).abs() <= 1e-5, "{glsl} in the shader, {rust} in Rust at {p:?}");
@@ -310,8 +336,10 @@ fn moving_a_shape_by_whole_pixels_moves_its_edges() {
 /// and the ramp is farthest from a pixel's true share (0.043 of it).
 const AREA_TOLERANCE: f64 = 4.0 * 0.3;
 
-/// What the ramp counts too much on average: for a round corner, and for a square one
-const CORNER_BIAS: [f64; 2] = [std::f64::consts::PI / 48.0, 1.0 / 24.0 + std::f64::consts::PI / 96.0];
+/// What the edge counts too much on average: for a round corner, and for a square one. A round corner's is
+/// pi/80 + 1/40 (the smoothstep's first moment, 1/40 of the slope squared, over a quarter turn of a slope of
+/// |cos| + |sin|); a square one's, integrated numerically, 0.05713.
+const CORNER_BIAS: [f64; 2] = [std::f64::consts::PI / 80.0 + 1.0 / 40.0, 0.05713];
 
 /// Over every place between pixels the sampling evens out, and what is left is the ramp's own bias: a shape that moves
 /// slowly keeps its weight

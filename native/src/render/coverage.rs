@@ -1,5 +1,5 @@
 //! UICorner and UIStroke coverage in device space. How an edge covers a pixel is edges.rs's; shadows are shadows.rs's.
-use super::edges::{box_distance, corner_edge, rounded_box_distance, stroke_cover, stroke_hole, stroke_inner_edge, stroke_outer_edge};
+use super::edges::{box_distance, box_slope, corner_edge, rounded_box_distance, stroke_cover, stroke_hole, stroke_inner_edge, stroke_outer_edge};
 use super::geometry::{Rect, Transform, apply};
 
 /// The UICorner radius of the quadrant holding the rect-centred point (px, py): radii are (tl, tr, br, bl)
@@ -67,7 +67,10 @@ pub fn corner_values(from: [i64; 2], size: [usize; 2], half: [f64; 2], radii: [f
             out.push(if half[0] - p[0].abs() > deep && half[1] - p[1].abs() > deep {
                 1.0
             } else {
-                corner_edge(rounded_box_distance(p, half, radii) / unit, quadrant_radius(p[0], p[1], radii) / unit)
+                // (the slope from where the next pixel across and the next one down land in the box's units)
+                let (right, below) = (place(i + 1, j), place(i, j + 1));
+                let slope = box_slope(p, half, radii, [right[0] - p[0], right[1] - p[1]], [below[0] - p[0], below[1] - p[1]], unit);
+                corner_edge(rounded_box_distance(p, half, radii) / unit, slope)
             });
         }
     }
