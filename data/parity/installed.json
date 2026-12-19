@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "876b837daf56c926a6806210085f7055d684a85c",
+			"commit": "b4963814ce989cd7b271454ae62c67bfb70146a9",
 			"pins": {
 				"r-engine": "d9fbaf9f65e5df4815ac56a752f452ba61ad1007"
 			},
@@ -25,7 +25,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "876b837daf56c926a6806210085f7055d684a85c",
+			"commit": "b4963814ce989cd7b271454ae62c67bfb70146a9",
 			"pins": {
 				"r-engine": "d9fbaf9f65e5df4815ac56a752f452ba61ad1007"
 			},
@@ -64,7 +64,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "876b837daf56c926a6806210085f7055d684a85c",
+			"commit": "b4963814ce989cd7b271454ae62c67bfb70146a9",
 			"pins": {
 				"r-engine": "d9fbaf9f65e5df4815ac56a752f452ba61ad1007"
 			},
@@ -176,7 +176,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "876b837daf56c926a6806210085f7055d684a85c",
+			"commit": "b4963814ce989cd7b271454ae62c67bfb70146a9",
 			"pins": {
 				"r-engine": "d9fbaf9f65e5df4815ac56a752f452ba61ad1007"
 			},
@@ -946,14 +946,14 @@
 			}
 		},
 		"studio-ui-style": {
-			"commit": "876b837daf56c926a6806210085f7055d684a85c",
+			"commit": "b4963814ce989cd7b271454ae62c67bfb70146a9",
 			"pins": {
 				"r-engine": "d9fbaf9f65e5df4815ac56a752f452ba61ad1007"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-19",
 			"sources": {
-				"data/studio/recordings/ui-style": "bcfd18fde6c194cb5fcf2604f1dc5cea7693d8e9025fcc451e0ef02b921b3a7e",
+				"data/studio/recordings/ui-style": "a0201620dfa8cf2c9d8153e3f77924b23a59c1f77f72ab081da541caabf8b4d1",
 				"tools/studio-recordings/run.mjs": "aaed988e702e417fad25213777441273324ba6d5ec2f89f64f109a684dcdb59a",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
@@ -970,7 +970,11 @@
 				},
 				"style-override (pixels)": {
 					"result": "fail",
-					"note": "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again"
+					"numbers": {
+						"match": 1259977,
+						"total": 1260000,
+						"unit": "pixels"
+					}
 				},
 				"style-priority-derive": {
 					"result": "pass",
@@ -981,8 +985,12 @@
 					}
 				},
 				"style-priority-derive (pixels)": {
-					"result": "fail",
-					"note": "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again"
+					"result": "pass",
+					"numbers": {
+						"match": 1260000,
+						"total": 1260000,
+						"unit": "pixels"
+					}
 				},
 				"style-selectors": {
 					"result": "pass",
@@ -994,7 +1002,11 @@
 				},
 				"style-selectors (pixels)": {
 					"result": "fail",
-					"note": "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again"
+					"numbers": {
+						"match": 1349781,
+						"total": 1350000,
+						"unit": "pixels"
+					}
 				}
 			}
 		},
