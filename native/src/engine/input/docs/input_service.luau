@@ -734,3 +734,33 @@ Case("UserInputService:RecenterUserHeadCFrame", "This method recenters the CFram
 	Eq(UserInputService:GetUserCFrame(Enum.UserCFrame.Head), CFrame.new(), "the head after")
 	Eq(select("#", UserInputService:RecenterUserHeadCFrame()), 0, "a second call returns nothing too")
 end)
+
+-- As a Studio 0.751 client our own automation tool ran answered, two sessions alike (recording
+-- automation/client/sim_menu_and_glyphs/20261219T091143), the same with no gamepad connected, with gamepad 1 connected and after it
+-- disconnected: a gamepad's KeyCode gets the default controller's art under its own name, and a keyboard's none; GetStringForKeyCode
+-- names a gamepad's buttons by their KeyCodes
+Case("UserInputService:GetImageForKeyCode", "This method takes the requested Enum.KeyCode and returns the associated image for the currently connected gamepad device (limited to Xbox, PlayStation, and Windows)", function()
+	local Seen = {}
+	local function Survey(State, Enabled)
+		Eq(UIS.GamepadEnabled, Enabled, `GamepadEnabled {State}`)
+		for _, Name in { "ButtonA", "ButtonX", "ButtonR2", "DPadUp", "Thumbstick1", "ButtonSelect" } do
+			Eq(UIS:GetImageForKeyCode(Enum.KeyCode[Name]), `rbxasset://textures/ui/Controls/DefaultController/{Name}@2x.png`, `{Name}'s image {State}`)
+			Eq(UIS:GetStringForKeyCode(Enum.KeyCode[Name]), Name, `{Name}'s string {State}`)
+		end
+		for _, Name in { "Q", "Space" } do
+			Eq(UIS:GetImageForKeyCode(Enum.KeyCode[Name]), "", `{Name}'s image {State}`)
+		end
+		table.insert(Seen, State)
+	end
+	Survey("with no gamepad", false)
+	Send({ type = "gamepad", connected = true, gamepad = 1 })
+	Frames(2)
+	local Ok, Message = pcall(Survey, "with gamepad 1 connected", true)
+	Send({ type = "gamepad", connected = false, gamepad = 1 })
+	Frames(2)
+	if not Ok then
+		error(Message, 0)
+	end
+	Survey("after it disconnected", false)
+end)
+

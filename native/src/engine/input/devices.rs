@@ -23,7 +23,7 @@ use rbx_dom_weak::types as dom;
 use serde_json::Value as Json;
 
 use super::{
-    Cx, Engine, Input, InstanceId, Value, convert, enum_arg, enum_item_value, instance_value, json_number, method, services, touch_buttons, values,
+    Cx, Engine, Input, InstanceId, Value, convert, enum_arg, enum_item_value, instance_value, json_number, method, touch_buttons, values,
     vector3,
 };
 
@@ -215,12 +215,9 @@ pub(super) fn event(cx: &Cx, kind: &str, event: &Json) -> LuaResult<bool> {
             if connected && event.get("micro") == Some(&Json::Bool(true)) {
                 devices.micro.borrow_mut().push(pad);
             }
-            if first {
-                cx.engine.gamepad_brand.set(connected.then_some(services::GamepadBrand::Xbox));
-                if let Some(uis) = cx.service("UserInputService") {
-                    cx.set_silent(uis, n.GamepadEnabled, Value::Bool(!connected));
-                    cx.set(uis, n.GamepadEnabled, Value::Bool(connected));
-                }
+            if first && let Some(uis) = cx.service("UserInputService") {
+                cx.set_silent(uis, n.GamepadEnabled, Value::Bool(!connected));
+                cx.set(uis, n.GamepadEnabled, Value::Bool(connected));
             }
             if connected {
                 cx.prefer(devices.pad_preferred())?;
@@ -270,9 +267,9 @@ pub(super) fn install(engine: &Rc<Engine>, input: &Rc<Input>) {
     let n = &input.n;
     let mut behaviors = engine.behaviors.borrow_mut();
     if engine.options.profile.device.gamepad_enabled() {
+        // (a pad of no known make: GetStringForKeyCode names its buttons by their KeyCodes, as a Studio client named a connected
+        // gamepad's, recording automation/client/sim_menu_and_glyphs/20261219T091143)
         input.devices.pads.borrow_mut().push(1);
-        // (GetStringForKeyCode names its buttons as an Xbox controller's, as GetImageForKeyCode below draws them)
-        engine.gamepad_brand.set(Some(services::GamepadBrand::Xbox));
     }
     let i = input.clone();
     behaviors.add_getter(uis, n.PreferredInput, Rc::new(move |lua, engine, _| {

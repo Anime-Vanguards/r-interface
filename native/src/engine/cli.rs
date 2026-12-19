@@ -2966,7 +2966,9 @@ mod device_tests {
     #[test]
     fn controller_and_touch_input_reach_the_scripts() {
         let pad = flow("gamepad");
-        assert!(pad.contains("preferred=Gamepad glyph=rbxasset://textures/ui/Controls/XboxController/ButtonRT@2x.png"), "{pad}");
+        // (the glyph: the default controller's art under the KeyCode's name, as a Studio client gives a connected gamepad's, recording
+        // automation/client/sim_menu_and_glyphs/20261219T091143)
+        assert!(pad.contains("preferred=Gamepad glyph=rbxasset://textures/ui/Controls/DefaultController/ButtonR2"), "{pad}");
         // (High's and Under's binds cancel Low and Sinks, the top bindings of their keys: r-engine's measured rule; then
         // GuiService:Select's selection cancels Low, ButtonA's top binding, as a 0.747 client's start does: U-CAS-NAV-CANCEL)
         assert!(pad.contains("low:Cancel sinks low:Cancel selected=First"), "{pad}");
@@ -2981,7 +2983,8 @@ mod device_tests {
         let handset = flow("phone");
         assert!(handset.contains("preferred=Touch"), "{handset}");
         assert!(handset.contains("touch=Touch same=true"), "{handset}");
-        assert!(flow("desktop").contains("preferred=KeyboardAndMouse glyph= "), "desktop");
+        // (with no gamepad connected too: the default controller's art, recording automation/client/sim_menu_and_glyphs/20261219T091143)
+        assert!(flow("desktop").contains("preferred=KeyboardAndMouse glyph=rbxasset://textures/ui/Controls/DefaultController/ButtonR2"), "desktop");
     }
 
     /// Runs on different devices or insets never share a standby VM.
