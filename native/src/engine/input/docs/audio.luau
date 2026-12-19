@@ -683,3 +683,13 @@ Case("AudioPlayer.Looped", "This event does not fire if the audio is looped manu
 	Eq(Manual, 0, "Looped events after TimePosition is set back to 0")
 	Eq(#Seen, 1, "Looped events after it reaches its end")
 end, { covers = { "AudioPlayer.TimePosition", "AudioPlayer.Looping" } })
+
+-- AudioEmitter's and AudioListener's acoustic simulation switch, as a client's script reads and writes it (recordings parity/play_probe_107 to play_probe_114 of 2026-12-19 (a Studio play test's client, two takes alike))
+for _, Class in { "AudioEmitter", "AudioListener" } do
+	Case(Class .. ".AcousticSimulationEnabled", "Determines whether acoustic simulation should be used for this " .. Class, function()
+		local E = Instance.new(Class) :: any
+		Eq(E.AcousticSimulationEnabled, true, "default")
+		E.AcousticSimulationEnabled = false
+		Eq(E.AcousticSimulationEnabled, false, "written false")
+	end, { line = debug.info(1, "l") })
+end

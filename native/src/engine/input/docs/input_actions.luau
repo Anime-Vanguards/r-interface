@@ -227,3 +227,13 @@ Case("InputContext.Sink", "When Sink is set to true, inputs will not be processe
 	Eq(table.concat(HighSeen, ","), "pressed,released", "the higher context")
 	Eq(table.concat(LowSeen, ","), "pressed,released", "the lower context, with Sink false")
 end)
+
+-- What a script reads of InputAction.DisplayName, which Roblox's own controls menu shows (recordings parity/play_probe_107 to play_probe_114 of 2026-12-19 (a Studio play test's client, two takes alike))
+Case("InputAction.DisplayName", "A custom string used to show a localized display name for this action in UI elements such as a controls help menu", function()
+	local A = Instance.new("InputAction")
+	Eq(A.DisplayName, "", "default")
+	for _, Text in { "Jump", "", string.rep("x", 300) } do
+		A.DisplayName = Text
+		Eq(#A.DisplayName, #Text, "a name of " .. #Text .. " characters, kept")
+	end
+end)

@@ -278,3 +278,29 @@ Served("TeleportState.Failed", "The teleport failed. TeleportResult.Failure: The
 		Eq(State, Enum.TeleportState.Failed, "OnTeleport's state on the client")
 	end,
 }, { covers = { "Enum.TeleportResult.Failure", "TeleportService.TeleportInitFailed" } })
+
+-- TextService:FilterStringAsync in a Studio play test: Roblox's filter is a web service a Studio session doesn't ask, so plain text
+-- comes back as it was (recording parity/play_probe_106 of 2026-12-19 (a Studio play test's server and client, two takes alike))
+Served("TextService:FilterStringAsync", "This method filters a string being received from a user and returns a TextFilterResult which can be used to distribute the correctly filtered text accordingly", {
+	Server = function()
+		local Player = Joined()
+		local TextService = game:GetService("TextService")
+		for _, Plain in { "hello world", "", "Hello, World! 123" } do
+			local Result = TextService:FilterStringAsync(Plain, Player.UserId)
+			Eq(typeof(Result), "Instance", "a result for " .. Plain)
+			Eq(Result.ClassName, "TextFilterResult", "its class")
+			Eq(Result:GetNonChatStringForBroadcastAsync(), Plain, "GetNonChatStringForBroadcastAsync")
+			Eq(Result:GetNonChatStringForUserAsync(Player.UserId), Plain, "GetNonChatStringForUserAsync")
+			Eq(Result:GetChatForUserAsync(Player.UserId), Plain, "GetChatForUserAsync")
+		end
+		local Chat = TextService:FilterStringAsync("hello world", Player.UserId, Enum.TextFilterContext.PublicChat)
+		Eq(Chat:GetNonChatStringForBroadcastAsync(), "hello world", "with the PublicChat context")
+	end,
+	Client = function()
+		local Ok, Err = pcall(function()
+			return game:GetService("TextService"):FilterStringAsync("hello world", Players.LocalPlayer.UserId)
+		end)
+		Is(not Ok, "a client's call fails")
+		Is(string.find(tostring(Err), "Must only be called from server scripts", 1, true) ~= nil, "with " .. tostring(Err))
+	end,
+}, { covers = { "TextFilterResult:GetNonChatStringForBroadcastAsync", "TextFilterResult:GetNonChatStringForUserAsync", "TextFilterResult:GetChatForUserAsync" } })

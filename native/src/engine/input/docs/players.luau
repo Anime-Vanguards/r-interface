@@ -433,3 +433,41 @@ Case("StarterGui.ShowDevelopmentGui", "Determines whether the contents of Starte
 	Eq((game:GetService("StarterGui") :: any).ShowDevelopmentGui, true, "ShowDevelopmentGui as a client reads it")
 end)
 
+-- PlayerScripts' movement mode lists and the default loading screen: their effect is Roblox's own settings menu and loading screen;
+-- a client's script sees what these calls return and how they refuse (recordings parity/play_probe_107 to play_probe_114 of 2026-12-19 (a Studio play test's client, two takes alike))
+local Kinds = {
+	{ "ComputerMovementMode", Enum.ComputerMovementMode.KeyboardMouse },
+	{ "ComputerCameraMovementMode", Enum.ComputerCameraMovementMode.Classic },
+	{ "TouchMovementMode", Enum.TouchMovementMode.Thumbstick },
+	{ "TouchCameraMovementMode", Enum.TouchCameraMovementMode.Follow },
+}
+for _, Kind in Kinds do
+	local Name, Item = Kind[1], Kind[2]
+	Case("PlayerScripts:Register" .. Name, "Adds the mode to the set of Enum." .. Name .. " options a player can select in the in-experience settings menu", function()
+		local PS = Players.LocalPlayer:WaitForChild("PlayerScripts") :: any
+		Eq(select("#", PS["Register" .. Name](PS, Item)), 0, "it returns nothing")
+		Eq(select("#", PS["Register" .. Name](PS, Item)), 0, "again")
+		local Ok, Err = pcall(PS["Register" .. Name], PS, "x")
+		Is(not Ok, "a string fails")
+		Eq(tostring(Err), "Unable to cast string to " .. Name, "its error")
+		local Read, Why = pcall(PS["GetRegistered" .. Name .. "s"], PS)
+		Is(not Read, "a script can't read the list")
+		Eq(tostring(Why), "The current thread cannot call 'GetRegistered" .. Name .. "s' (lacking capability RobloxScript)", "the reader's error")
+	end, { line = debug.info(1, "l") })
+	Case("PlayerScripts:Clear" .. Name .. "s", "Removes every Enum." .. Name .. " currently registered on this PlayerScripts instance", function()
+		local PS = Players.LocalPlayer:WaitForChild("PlayerScripts") :: any
+		Eq(select("#", PS["Clear" .. Name .. "s"](PS)), 0, "it returns nothing")
+		Eq(select("#", PS["Clear" .. Name .. "s"](PS)), 0, "again")
+	end, { line = debug.info(1, "l") })
+end
+
+Case("ReplicatedFirst:RemoveDefaultLoadingScreen", "Immediately removes the default Roblox loading screen", function()
+	local RF = game:GetService("ReplicatedFirst") :: any
+	Eq(select("#", RF:RemoveDefaultLoadingScreen()), 0, "it returns nothing")
+	Eq(select("#", RF:RemoveDefaultLoadingScreen()), 0, "again")
+	local Ok, Err = pcall(function()
+		return RF:IsDefaultLoadingGuiRemoved()
+	end)
+	Is(not Ok, "a script can't ask whether it is gone")
+	Eq(tostring(Err), "The current thread cannot call 'IsDefaultLoadingGuiRemoved' (lacking capability RobloxScript)", "its error")
+end)

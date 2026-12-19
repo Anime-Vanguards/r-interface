@@ -637,3 +637,39 @@ Case("GuiService:GetInsetArea", "returns a Rect describing the inset region rela
 	end
 	Eq(GuiService:GetInsetArea(Enum.ScreenInsets.CoreUISafeInsets).Min, Vector2.zero)
 end)
+
+-- Members of a phone's on-screen keyboard and of the mouse lock, as a desktop client's script reads them (recordings parity/play_probe_107 to play_probe_114 of 2026-12-19 (a Studio play test's client, two takes alike))
+Case("TextBox.ShowNativeInput", "If set to true, input native to the platform is used instead of Roblox's built-in keyboard", function(Gui)
+	local T = New("TextBox", { Size = UDim2.fromOffset(200, 40) }, Gui)
+	Eq(T.ShowNativeInput, true, "default")
+	T.ShowNativeInput = false
+	Eq(T.ShowNativeInput, false, "written false")
+	T.ShowNativeInput = true
+	T:CaptureFocus()
+	Frames()
+	Eq(T:IsFocused(), true, "focused")
+	Eq(UserInputService.OnScreenKeyboardVisible, false, "no on-screen keyboard on a desktop")
+	Eq(UserInputService.OnScreenKeyboardPosition, Vector2.zero, "its position")
+	Eq(UserInputService.OnScreenKeyboardSize, Vector2.zero, "its size")
+	T:ReleaseFocus()
+end)
+
+Case("GuiButton.Modal", "If true while the GUI element is visible, the mouse will not be locked unless the right mouse button is down", function(Gui)
+	local B = New("TextButton", { Size = UDim2.fromOffset(100, 40) }, Gui)
+	Eq(B.Modal, false, "default")
+	for _, Behavior in { Enum.MouseBehavior.LockCenter, Enum.MouseBehavior.LockCurrentPosition, Enum.MouseBehavior.Default } do
+		UserInputService.MouseBehavior = Behavior
+		Frames()
+		B.Modal = true
+		Frames()
+		Eq(UserInputService.MouseBehavior, Behavior, Behavior.Name .. ": MouseBehavior reads as written with a visible Modal button")
+		B.Visible = false
+		Frames()
+		Eq(UserInputService.MouseBehavior, Behavior, Behavior.Name .. ": with it hidden")
+		B.Visible = true
+		B.Modal = false
+		Frames()
+		Eq(UserInputService.MouseBehavior, Behavior, Behavior.Name .. ": not modal")
+	end
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+end)

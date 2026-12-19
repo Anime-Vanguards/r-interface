@@ -703,3 +703,11 @@ Case("UserInputType.TextInput", "Input of Text into a text-based GuiObject. Norm
 	end)
 end)
 
+-- UserInputService:RecenterUserHeadCFrame on a desktop, with no headset (recordings parity/play_probe_107 to play_probe_114 of 2026-12-19 (a Studio play test's client, two takes alike))
+Case("UserInputService:RecenterUserHeadCFrame", "This method recenters the CFrame of the VR headset to the current orientation of the headset worn by the user. This means that the headset's current orientation is set to CFrame.new()", function()
+	Eq(UserInputService.VREnabled, false, "no headset")
+	Eq(UserInputService:GetUserCFrame(Enum.UserCFrame.Head), CFrame.new(), "the head before")
+	Eq(select("#", UserInputService:RecenterUserHeadCFrame()), 0, "it returns nothing")
+	Eq(UserInputService:GetUserCFrame(Enum.UserCFrame.Head), CFrame.new(), "the head after")
+	Eq(select("#", UserInputService:RecenterUserHeadCFrame()), 0, "a second call returns nothing too")
+end)

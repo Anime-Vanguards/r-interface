@@ -556,3 +556,32 @@ Rolling("SoundService.RolloffScale", "A higher RolloffScale means the volume of 
 	Eq(Gains[2][4], 0, "the gain at the maximum at scale 2")
 end)
 
+-- SoundService's reverb, acoustic simulation and character sounds settings, as a client's script reads and writes them (recordings parity/play_probe_107 to play_probe_114 of 2026-12-19 (a Studio play test's client, two takes alike))
+Case("SoundService.AmbientReverb", "The ambient sound environment preset applied to all Sounds", function()
+	local SoundService = game:GetService("SoundService")
+	Eq(SoundService.AmbientReverb, Enum.ReverbType.NoReverb, "default")
+	for _, Item in Enum.ReverbType:GetEnumItems() do
+		SoundService.AmbientReverb = Item
+		Eq(SoundService.AmbientReverb, Item, Item.Name .. " reads back")
+	end
+	SoundService.AmbientReverb = Enum.ReverbType.NoReverb
+end)
+
+Case("SoundService.AcousticSimulationEnabled", "Determines whether acoustic simulation is enabled globally in the advanced audio system", function()
+	local SoundService = game:GetService("SoundService")
+	Eq(SoundService.AcousticSimulationEnabled, false, "default")
+	SoundService.AcousticSimulationEnabled = true
+	Eq(SoundService.AcousticSimulationEnabled, true, "written true")
+	SoundService.AcousticSimulationEnabled = false
+end)
+
+Case("SoundService.CharacterSoundsUseNewApi", "Determines whether the default character sounds will use instances in the advanced audio system vs. Sounds", function()
+	local SoundService = game:GetService("SoundService")
+	Eq(SoundService.CharacterSoundsUseNewApi, Enum.RolloutState.Default, "default")
+	local Ok, Err = pcall(function()
+		SoundService.CharacterSoundsUseNewApi = Enum.RolloutState.Enabled
+	end)
+	Is(not Ok, "a script's write fails")
+	Eq(tostring(Err), "The current thread cannot write 'CharacterSoundsUseNewApi' (lacking capability Plugin)", "its error")
+	Eq(SoundService.CharacterSoundsUseNewApi, Enum.RolloutState.Default, "unchanged")
+end)
