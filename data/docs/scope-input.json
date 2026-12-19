@@ -6,7 +6,8 @@
 		"roblox": "Roblox's API reference (creator-docs)"
 	},
 	"exclude": [
-		{ "pattern": "Enum\\.KeyCode\\.World\\d+", "reason": "the 96 World keys are codes for non-standard buttons that no keyboard or gamepad here sends" }
+		{ "pattern": "Enum\\.KeyCode\\.World\\d+", "reason": "the 96 World keys are codes for non-standard buttons that no keyboard or gamepad here sends" },
+		{ "pattern": "Humanoid\\.(DisplayDistanceType|HealthDisplayDistance|NameDisplayDistance|NameOcclusion)", "reason": "a character's name and health bar are drawn by r-object, which counts these four in its documented world GUIs; r-engine keeps the properties themselves" }
 	],
 	"groups": [
 		{ "name": "GuiService", "classes": ["GuiService"] },
