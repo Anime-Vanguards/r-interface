@@ -358,3 +358,16 @@ Served("StarterPlayer:GetLoadCharacterLayeredClothing", "Reads StarterPlayer.Loa
 		Eq(Message, "The current thread cannot call 'GetLoadCharacterLayeredClothing' (lacking capability PluginOrOpenCloud)", "the error")
 	end,
 })
+
+-- LoadCharacterWithAvatarRulesAsync given a table that names no rules category: what a Studio 0.751 server our own automation tool ran
+-- raised, two sessions alike (recording automation/server/api_calls_server/20261219T074015)
+Served("Player:LoadCharacterWithAvatarRulesAsync", "The method raises an error if avatarRules is nil or isn't a valid tree", {
+	Server = function()
+		local Player = Joined()
+		local Ok, Message = pcall(function()
+			return Player:LoadCharacterWithAvatarRulesAsync({})
+		end)
+		Eq(Ok, false, "whether a table naming no category is taken")
+		Eq(Message, "Player::LoadCharacterWithAvatarRulesAsync(): avatarRules table expected a table with an 'AvatarRules' key naming at least one rules category", "the error")
+	end,
+})
