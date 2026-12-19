@@ -585,7 +585,7 @@
 			"status": "ok"
 		},
 		"fast/edit/probe-errors": {
-			"digest": "2861654a52dbf2b36d741dce1129ae6bc88f564375550ca3192fee72e6a4c171",
+			"digest": "7c322cbcdbc57d8b7234ff7e3715d227183ba93dea7d57ea4e66eb885867cec5",
 			"status": "ok"
 		},
 		"fast/edit/probe-ids": {
@@ -4273,7 +4273,7 @@
 			"status": "live"
 		}
 	},
-	"recorded": "2026-12-18T21:58:15.695Z",
+	"recorded": "2026-12-19T11:58:21.708Z",
 	"fonts": {
 		"frozen": "2026-10-09T23:43:34.099Z",
 		"studio": "version-2366ba214ec740ca",
