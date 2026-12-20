@@ -405,10 +405,12 @@ local function Wired(Parent, When)
 	Eq(Wire.TargetInstance, Output, `the Wire's target {When}`)
 end
 
--- A server whose place saves `Location`: its player spawns, and again once the client has looked
+-- A server whose place saves `Location` (none: it does not save the property): its player spawns, and again once the client has looked
 local function Listening(Location)
 	return function()
-		Saved("SoundService", "DefaultListenerLocation", "ListenerLocation", Location)
+		if Location then
+			Saved("SoundService", "DefaultListenerLocation", "ListenerLocation", Location)
+		end
 		Place()
 		local Player = Joined()
 		Spawned(Player)
@@ -468,5 +470,14 @@ Served("SoundService.DefaultListenerLocation", "None: No AudioListener will be c
 		local Own = New("AudioListener", {}, workspace.CurrentCamera)
 		Eq(AudioObjects().AudioListener, Own, `a script's own {When}`)
 		Own:Destroy()
+	end),
+})
+
+-- (a place that does not save the property and has no voice chat: recording automation/client/default_listener_core,
+-- Default/20261220T092023, two sessions alike)
+Served("SoundService.DefaultListenerLocation", "Default: Behavior depends on the value of VoiceChatService.EnableDefaultVoice and VoiceChatService.UseAudioApi", {
+	Server = Listening(nil),
+	Client = Looks(function(_, When)
+		Is(next(AudioObjects()) == nil, `no audio object {When}`)
 	end),
 })
