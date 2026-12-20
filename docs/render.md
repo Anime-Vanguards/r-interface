@@ -291,7 +291,7 @@ node cli/r-interface.mjs sweep [--place all] [--jobs 4] [--timeout 90] [--out ou
 `r-interface sweep` renders every story in the project in `--jobs` worker processes (the binary's `r-interface render --worker`), each rendering one story after another with its GPU device, fonts and caches kept. A story that hangs is killed with its worker after `--timeout` seconds, a story that crashes its worker is retried at the end (`--retries 1`), and the next story starts a fresh worker. `R_INTERFACE_SWEEP_ISOLATED=1` (or `--profile`) renders each story in an `r-interface render` process of its own instead. The sweep writes `report.json`, `summary.md` (status per story, grouped failure causes, unemulated APIs, missing images/fonts, slowest stories), and per-story outputs under `<out>/stories/<story>/`.
 
 **Sweep options:**
-- `--filter a|b`: render only stories whose path matches any pipe-separated substring.
+- `--filter a|b`: render only stories whose key (the path in the project with `/`, as the report prints it) contains any pipe-separated substring, in any case. An absolute path matches the stories below it.
 - `--limit N`: stop after `N` stories.
 - `--failed`: re-run only non-clean stories from the previous report and merge results.
 - `--summarize`: regenerate `summary.md` and totals from `report.json` without rendering.

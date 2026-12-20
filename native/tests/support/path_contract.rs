@@ -298,7 +298,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/story_render.rs",
         "pub fn sequence_cli(",
-        0xca19482827b7f2d6,
+        0xcbef7054f0e9a36b,
     ),
     (
         Crate::Native,
@@ -324,13 +324,13 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/sweep.rs",
         "pub fn cli(",
-        0x90969bde0a0ab1b3,
+        0xdc980f41b01b28da,
     ),
     (
         Crate::Native,
         "src/diff.rs",
         "pub fn cli(",
-        0xab055e66464b3f3f,
+        0xd0b6642e03126f10,
     ),
     (
         Crate::Native,

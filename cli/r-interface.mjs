@@ -656,6 +656,13 @@ export async function sequence(args, { service = false, env = process.env } = {}
 	return summary;
 }
 
+// A story's key: its path in the project with "/" separators, or its whole path when it is outside the project (the
+// name the sweep prints it by: native/src/sweep.rs story_key)
+export function storyKey(project, file) {
+	const relative = path.relative(project, file).replace(/\\/g, "/");
+	return relative.startsWith("..") || path.isAbsolute(relative) ? file.replace(/\\/g, "/") : relative;
+}
+
 function listStories(args) {
 	const results = [];
 	const walk = dir => {
@@ -683,9 +690,12 @@ function listStories(args) {
 		skipWalk(path.dirname(path.resolve(rojoFileOf(args))));
 	}
 	results.splice(0, results.length, ...new Set(results.map(file => path.resolve(file))));
-	// --filter: case-insensitive substring; "a|b" matches either
-	const filters = args.filter && args.filter !== true ? String(args.filter).toLowerCase().split("|").filter(Boolean) : [];
-	return results.filter(file => !filters.length || filters.some(filter => file.toLowerCase().includes(filter))).sort();
+	// --filter: case-insensitive substring of each story's key (storyKey, as the sweep prints it); "a|b" matches either,
+	// and a "\" reads as "/". An absolute path also matches the stories whose own path starts with it
+	const project = path.resolve(args.project && args.project !== true ? String(args.project) : DEFAULT_PROJECT);
+	const filters = args.filter && args.filter !== true ? String(args.filter).toLowerCase().replace(/\\/g, "/").split("|").filter(Boolean) : [];
+	const whole = file => file.replace(/\\/g, "/").toLowerCase();
+	return results.filter(file => !filters.length || filters.some(filter => storyKey(project, file).toLowerCase().includes(filter) || (path.isAbsolute(filter) && whole(file).startsWith(filter)))).sort();
 }
 
 // Every story of the project with the place whose roots mount it (a story under a root two places share
@@ -702,8 +712,7 @@ export function storyEntries(args) {
 		}
 	}
 	return [...seen].map(([file, place]) => {
-		const relative = path.relative(project, file).replace(/\\/g, "/");
-		const key = relative.startsWith("..") || path.isAbsolute(relative) ? file.replace(/\\/g, "/") : relative;
+		const key = storyKey(project, file);
 		// Short, readable output directory names (Windows paths stay well under MAX_PATH)
 		const slug = key
 			.replace(/^[A-Za-z]:/, "")
@@ -813,6 +822,8 @@ async function jsonResult(args, work, shape = value => value) {
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	const command = args._[0];
+	// `--help` / `-h` on sequence: its usage is the binary's (native/src/story_render.rs), so it is forwarded like sweep's
+	const helpAsked = process.argv.slice(3).some(arg => arg === "--help" || arg === "-h");
 	// A story beside a Rojo project (default.project.json) and no project options: that project is the run's
 	if (["render", "sequence", "compare", "record"].includes(command)) {
 		const note = detectRojoProject(args, DEFAULT_PROJECT);
@@ -829,7 +840,7 @@ async function main() {
 		for (const line of diagnosticLines(summary)) process.stderr.write(`r-interface: ${line}
 `);
 		if (summary.status === "error") process.exitCode = 2;
-	} else if (command === "sequence") {
+	} else if (command === "sequence" && !helpAsked) {
 		const summary = await jsonResult(args, async () => {
 			const { serviceDisabled } = await import("./paths.mjs");
 			return sequence(args, { service: !serviceDisabled() });
@@ -844,9 +855,9 @@ async function main() {
 		process.exitCode = result.status ?? 1;
 	} else if (command === "cost") {
 		throw new UsageError("r-interface cost was removed: its draw counts and timings came from GPU captures and profiler traces of an instrumented Roblox client");
-	} else if (command === "sweep" || command === "diff") {
-		// `r-interface sweep` / `r-interface diff` (native/src/sweep.rs, diff.rs): the same arguments, with this checkout as
-		// the renderer; their output, files and exit code are the command's
+	} else if (command === "sweep" || command === "diff" || (command === "sequence" && helpAsked)) {
+		// `r-interface sweep` / `r-interface diff` (native/src/sweep.rs, diff.rs), and `sequence --help` (story_render.rs): the
+		// same arguments, with this checkout as the renderer; their output, files and exit code are the command's
 		const executable = await ensureEngine();
 		const result = spawnSync(executable, [command, "--repo", ROOT, ...process.argv.slice(3)], { cwd: process.cwd(), stdio: "inherit", windowsHide: true });
 		if (result.error) throw result.error;

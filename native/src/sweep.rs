@@ -79,7 +79,7 @@ fn walk(dir: &Path, skip: bool, results: &mut Vec<PathBuf>) -> Result<(), String
 }
 
 /// The storybook stories of a run's project (its roots, the folders it mounts, and the Rojo project's own folder),
-/// `--filter` applied (case-insensitive substrings, `a|b` either), sorted
+/// `--filter` applied (see [`matches_filter`]), sorted
 pub fn list_stories(context: &Context, args: &Args) -> Result<Vec<PathBuf>, String> {
     let mut results = Vec::new();
     for root in context.project_roots(args) {
@@ -101,8 +101,9 @@ pub fn list_stories(context: &Context, args: &Args) -> Result<Vec<PathBuf>, Stri
     let mut seen = HashSet::new();
     // (the folders walked are absolute already: each file is as path.resolve gives it)
     let mut files: Vec<PathBuf> = results.into_iter().filter(|file| seen.insert(file.clone())).collect();
-    let filters: Vec<String> = args.value("--filter").map(|filter| filter.to_lowercase().split('|').filter(|part| !part.is_empty()).map(str::to_string).collect()).unwrap_or_default();
-    files.retain(|file| filters.is_empty() || filters.iter().any(|filter| file.to_string_lossy().to_lowercase().contains(filter.as_str())));
+    let project = context.project(args);
+    let filter = args.value("--filter").unwrap_or_default();
+    files.retain(|file| matches_filter(&project, file, &filter));
     files.sort_by(|a, b| a.to_string_lossy().encode_utf16().cmp(b.to_string_lossy().encode_utf16()));
     Ok(files)
 }
@@ -121,6 +122,16 @@ fn story_key(project: &Path, file: &Path) -> String {
         }
     }
     parts.as_path().to_string_lossy().replace('\\', "/")
+}
+
+/// Whether a story passes `--filter`: its key ([`story_key`], the name the sweep prints it by) contains one of the
+/// `|`-separated parts, in any case; a `\` in the filter reads as `/`, the key's separator. A part that is an absolute
+/// path also matches the stories whose own path starts with it. A filter with no parts (none given) matches every story.
+fn matches_filter(project: &Path, file: &Path, filter: &str) -> bool {
+    let parts: Vec<String> = filter.to_lowercase().replace('\\', "/").split('|').filter(|part| !part.is_empty()).map(str::to_string).collect();
+    let key = story_key(project, file).to_lowercase();
+    let whole = file.to_string_lossy().to_lowercase().replace('\\', "/");
+    parts.is_empty() || parts.iter().any(|part| key.contains(part.as_str()) || (Path::new(part).is_absolute() && whole.starts_with(part.as_str())))
 }
 
 /// A story's output folder name: its key's folders joined with dots (short, so Windows paths stay well under MAX_PATH)
@@ -976,9 +987,54 @@ pub fn exit_code(totals: &Json) -> i32 {
     if count("clean") < count("stories") { 1 } else { 0 }
 }
 
+const USAGE: &str = "usage: r-interface sweep [--filter a|b] [--place <name>|all] [--jobs <n>] [--timeout <s>] [--out <dir>] [--no-png]
+                     [--failed] [--limit <n>] [--retries <n>] [--summarize] [--profile] [render options]
+
+Renders every story of the project in --jobs worker processes, writes report.json and summary.md under --out and prints
+the totals' headline as JSON. Exits 0 when every story is clean, 1 when one is not (or the sweep could not run), 64 for a
+bad option.
+Options:
+  --filter a|b            only the stories whose key (the path in the project, with / separators) contains a or b, in any case
+  --place <name>|all      the place to sweep (default all)
+  --jobs <n>              worker processes (default a third of the CPUs, at most 8)
+  --timeout <s>           a story still running after s seconds is stopped and reported (default 90)
+  --out <dir>             the output folder (default out/sweep)
+  --no-png                no render.png for each story
+  --failed                re-run the stories the last report has as not clean, and merge them into it
+  --limit <n>             the first n stories only
+  --retries <n>           run a crashed story again at the end, n times (default 1)
+  --summarize             rebuild the totals and summary.md from report.json without rendering
+  --profile               render each story in an r-interface render process of its own, not the worker pool (also R_INTERFACE_SWEEP_ISOLATED=1)
+  --repo <dir>            the renderer checkout
+  --state-dir <dir>       the state folder (caches, builds, logs)
+Render options, given to every story:
+  --viewport <WxH>        the logical viewport (default 1200x900)
+  --time <s>              virtual seconds simulated before each capture (default 1)
+  --scale <n>             the DPI scale (default 1.5)
+  --mode edit|play        the client mode
+  --player <name>         the emulated player
+  --background <value>    r,g,b, transparent or sky
+  --project <dir>         the project folder (default R_INTERFACE_PROJECT, else the checkout's)
+  --roots <dir;dir>       the source folders, instead of the place's roots
+  --place-id <n>          the place id
+  --rotation-clipping enabled|disabled
+  --device desktop|touch|gamepad
+  --topbar-inset <px>     the top bar's inset in play mode
+  --rojo <file>           a Rojo project file, whose trees are mounted
+  --rojo-at <Service/Name>  where a Rojo project's trees that are not the DataModel mount
+  --git-ref <ref>         the sources as they are at a git ref
+  --plugin [json|file]    the plugin global, seeded with these settings
+  --mount <Service/Name=dir|file>  mount a folder or file (repeatable)
+  --offline               no HTTP downloads";
+
 /// `r-interface sweep ...`: the sweep, then the totals' headline as JSON on stdout; returns the exit code (0 when every
-/// story is clean, 1 when one is not or the sweep could not run, 64 for a bad option)
+/// story is clean, 1 when one is not or the sweep could not run, 64 for a bad option). `--help` and `-h` print the usage
+/// and return 0 before anything runs.
 pub fn cli(argv: &[String]) -> i32 {
+    if argv.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{USAGE}");
+        return 0;
+    }
     let run = || -> Result<Json, Failure> {
         let (context, args) = Context::new(argv)?;
         let report = sweep(&context, &args)?;
@@ -1144,5 +1200,53 @@ mod tests {
         // The headline cli() prints carries the totals' counts, so its code is the same
         assert_eq!(exit_code(&Json::object().with("stories", 2.0).with("clean", 1.0)), 1);
         assert_eq!(exit_code(&Json::object().with("stories", 2.0).with("clean", 2.0)), 0);
+    }
+
+    /// `--filter` matches a story's printed key (its path in the project, with `/`): in either separator, in any case,
+    /// `a|b` for either. The folders above the project are not in the key, so a project kept in a folder whose name holds
+    /// the filter text does not match; a story outside the project keeps its whole path as its key, and an absolute path
+    /// still picks the stories it leads to
+    #[test]
+    fn filter_matches_the_printed_key() {
+        let dir = std::env::temp_dir().join(format!("r-interface-sweep-filter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let project = dir.join("pick-app");
+        let stories = project.join("Stories");
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(&stories).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(stories.join("Plain.story.luau"), "").unwrap();
+        std::fs::write(stories.join("Other.story.luau"), "").unwrap();
+        std::fs::write(elsewhere.join("Far.story.luau"), "").unwrap();
+        let project_arg = project.display().to_string();
+        let roots = format!("{};{}", project.display(), elsewhere.display());
+        let found = |filter: &str| -> Vec<String> {
+            let argv: Vec<String> = ["--project", project_arg.as_str(), "--roots", roots.as_str(), "--filter", filter].iter().map(|arg| arg.to_string()).collect();
+            let (context, args) = Context::new(&argv).unwrap();
+            list_stories(&context, &args).unwrap().iter().map(|file| file.file_name().unwrap().to_string_lossy().into_owned()).collect()
+        };
+        assert_eq!(found("Stories/Plain"), ["Plain.story.luau"]);
+        assert_eq!(found("Stories\\Plain"), ["Plain.story.luau"]);
+        assert_eq!(found("stories/PLAIN"), ["Plain.story.luau"]);
+        assert_eq!(found("Other|Plain"), ["Other.story.luau", "Plain.story.luau"]);
+        assert_eq!(found("elsewhere/far"), ["Far.story.luau"]);
+        assert_eq!(found("elsewhere\\FAR"), ["Far.story.luau"]);
+        assert_eq!(found(&stories.join("Plain").display().to_string()), ["Plain.story.luau"]);
+        assert_eq!(found(&stories.display().to_string()), ["Other.story.luau", "Plain.story.luau"]);
+        assert!(found("pick").is_empty(), "the project's own folder is not part of a story's key");
+        assert!(found("Missing").is_empty());
+        assert_eq!(found("").len(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `--help` and `-h` print the usage and return 0 before anything runs: no output folder is made
+    #[test]
+    fn help_runs_no_sweep() {
+        let out = std::env::temp_dir().join(format!("r-interface-sweep-help-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        for flag in ["--help", "-h"] {
+            assert_eq!(cli(&[flag.to_string(), "--out".to_string(), out.display().to_string()]), 0);
+            assert!(!out.exists(), "{flag} made {}", out.display());
+        }
     }
 }

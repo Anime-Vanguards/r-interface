@@ -270,8 +270,30 @@ pub fn diff(context: &Context, args: &Args) -> Result<Json, Failure> {
         .with("out", out.as_path()))
 }
 
-/// `r-interface diff ...`: the diff's result as JSON on stdout (the first 200 changes); returns the exit code
+const USAGE: &str = "usage: r-interface diff --git-ref <ref> --story <file> | --module <file> | --model <file> | --fixture <file>
+                    [--out <dir>] [--tag <name>] [--keep] [--json] [render options]
+
+Renders the source as it is at <ref> (before, in <out>/before) and in the working tree (after, in <out>/after), each in an
+r-interface render process of its own, then compares their layout and pixels: <out>/diff.png, and the result as JSON on
+stdout (one line with --json). Exits 2 when either render's story failed, 1 when the diff could not run, 64 for a bad option.
+Options:
+  --git-ref <ref>         the commit rendered as before (required)
+  --story <file>          the story (or --module, --model or --fixture <file>)
+  --out <dir>             the output folder (default out/<name>-diff)
+  --tag <name>            a subfolder of the output folder
+  --keep                  a numbered sibling folder when the output folder already holds a render
+  --json                  the result on one line
+  --repo <dir>            the renderer checkout
+  --state-dir <dir>       the state folder (caches, builds, logs)
+Render options: those of r-interface render (docs/render.md), such as --viewport, --time, --scale and --offline.";
+
+/// `r-interface diff ...`: the diff's result as JSON on stdout (the first 200 changes); returns the exit code. `--help`
+/// and `-h` print the usage and return 0 before anything runs.
 pub fn cli(argv: &[String]) -> i32 {
+    if argv.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{USAGE}");
+        return 0;
+    }
     let run = || -> Result<(Json, bool), Failure> {
         let (context, args) = Context::new(argv)?;
         let mut result = diff(&context, &args)?;
@@ -343,5 +365,16 @@ mod tests {
         let node = Json::parse(r#"{"class": "Frame", "name": "Box", "rect": [0.005, 1.234, 2, 3], "bg": {"color": [1, 0, 0.5], "transparency": 0.25}, "corner": [4, 4.5], "rotation": 12.345}"#).unwrap();
         assert_eq!(describe(&node, Some(&vec!["culled, not drawn: x".into()]), 1.0), "Frame Box [0.01, 1.23, 2, 3] rot=12.35 bg=#ff0080@0.75 corner=4/4.5 [culled, not drawn: x]");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `--help` and `-h` print the usage and return 0 before anything runs: no render starts and no output folder is made
+    #[test]
+    fn help_runs_no_diff() {
+        let out = std::env::temp_dir().join(format!("r-interface-diff-help-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        for flag in ["--help", "-h"] {
+            assert_eq!(cli(&[flag.to_string(), "--out".to_string(), out.display().to_string()]), 0);
+            assert!(!out.exists(), "{flag} made {}", out.display());
+        }
     }
 }

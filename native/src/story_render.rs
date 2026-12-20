@@ -757,12 +757,41 @@ fn pretty(value: &Value) -> Vec<u8> {
     out
 }
 
+const SEQUENCE_USAGE: &str = "usage: r-interface sequence --dir <out> --story <file> | --module <file> | --model <file> | --fixture <file>
+                         [--from <s>] [--to <s> | --frames <n> | --duration <s>] [--fps <n>] [options] [render options]
+
+Mounts the story once and captures a frame at from + i / fps for each frame i, into <out>: frames/, trace.json,
+video.mp4, video-quarter.mp4 and summary.json. Prints the result as one JSON line on stdout.
+Options:
+  --dir <out>             the output folder (required)
+  --from <s>              the first moment (default 0)
+  --to <s>                the moment the range ends at, not included
+  --frames <n>            the number of frames, instead of --to
+  --duration <s>          the length in seconds, instead of --to (default 1)
+  --fps <n>               frames a second (default 60)
+  --crop <node|x,y,w,h>   crop to a node's box on frame 0, or to a rectangle
+  --pad <px>              padding around the crop
+  --no-png                no frames/*.png
+  --no-video              no video files
+  --scenes                save every frame's scene.json
+  --cursor                draw the platform's cursor at the scripted pointer positions
+  --offline               no HTTP downloads
+  --profile <kinds>       the engine's profiles, as r-interface render takes them (with --profile-out <dir>, --profile-top <n>)
+  --repo <dir>            the renderer checkout
+  --state-dir <dir>       the state folder (caches, builds, logs)
+Render options: those of r-interface render (docs/render.md), such as --time, --viewport, --actions and --scale.";
+
 /// `r-interface sequence --dir <out> [--from s] [--to s | --frames n | --duration s] [--fps n]
 /// [--crop node|x,y,w,h] [--pad px] [--no-png] [--scenes] [--no-video] [--cursor] [--offline]
 /// [--profile <kinds> [--profile-out <dir>]] <engine arguments>`: one sequence (sequence.rs) in this process, the
 /// engine half in a fresh VM (profiled on its thread: [`crate::sequence::start_fresh_profiled`]). Prints the result as
-/// one JSON line on stdout; returns the exit code.
+/// one JSON line on stdout; returns the exit code. `--help` and `-h` print [`SEQUENCE_USAGE`] and return 0 before
+/// anything runs.
 pub fn sequence_cli(argv: &[String]) -> i32 {
+    if argv.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{SEQUENCE_USAGE}");
+        return 0;
+    }
     let argv = match crate::engine::cli::with_rojo_project(argv) {
         Ok(argv) => argv,
         Err(error) => {
@@ -1171,6 +1200,18 @@ mod tests {
 
     fn strings(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    /// `--help` and `-h` print the usage and return 0 before anything runs: no sequence starts and no output folder is made
+    #[test]
+    fn sequence_help_runs_nothing() {
+        let out = std::env::temp_dir().join(format!("r-interface-sequence-help-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        let dir = out.display().to_string();
+        for flag in ["--help", "-h"] {
+            assert_eq!(sequence_cli(&strings(&[flag, "--dir", dir.as_str()])), 0);
+            assert!(!out.exists(), "{flag} made {}", out.display());
+        }
     }
 
     /// `--profile <kinds>` and its options come out of a render's or a sequence's arguments, the rest are the engine's;
