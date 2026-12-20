@@ -108,7 +108,7 @@ names!(
     MinDragAngle, MaxDragAngle, DragRotation, TouchStarted, TouchMoved, TouchEnded, AutomaticSize,
     SelectionChanged, GuiNavigationEnabled, AutoSelectGuiEnabled, ElasticBehavior, GetButton, TouchControlsEnabled,
     ModalEnabled, TouchTap, TouchTapInWorld, TouchLongPress, TouchPan, TouchPinch, TouchRotate, TouchSwipe, TouchDrag,
-    PointerAction, MouseBehavior, MouseDeltaSensitivity,
+    PointerAction, MouseBehavior, MouseDeltaSensitivity, Modal,
     Adornee, AlwaysOnTop, MaxDistance, StudsOffset, ExtentsOffset, StudsOffsetWorldSpace, ExtentsOffsetWorldSpace, SizeOffset,
     Size, CFrame, FieldOfView, PrimaryPart, PivotOffset, WorldPivot,
     InputSink, AnchorPoint,
@@ -391,6 +391,9 @@ pub struct Input {
     touch_controls: Cell<bool>,
     modal: Cell<bool>,
     touch_shown: Cell<bool>,
+    /// Whether a ScreenGui on screen shows a GuiButton with Modal on, and whether that is to be looked up anew ([`Input::modal_shown`])
+    modal_button: Cell<bool>,
+    modal_stale: Cell<bool>,
     /// The gamepads connected, the motion sensors, the window's focus and PreferredInput (devices.rs)
     devices: devices::Devices,
     /// The GuiButtons the player holds and what holds each ([`ui_button`]), as r-engine's InputActions heard them
@@ -600,12 +603,18 @@ impl Cx<'_> {
         services::get_service(self.engine, self.engine.world().game, name).ok()
     }
 
-    /// Whether the client holds the mouse: UserInputService.MouseBehavior LockCenter or LockCurrentPosition
+    /// Whether the client holds the mouse: UserInputService.MouseBehavior LockCurrentPosition, or LockCenter with no Modal button shown
+    /// ([`Input::modal_shown`])
     fn mouse_locked(&self) -> bool {
         let Some(service) = services::find_service(self.engine, self.engine.world().game, "UserInputService") else { return false };
         let Some(name) = self.engine.reflection.name_id("MouseBehavior") else { return false };
         let state = self.engine.state.borrow();
-        matches!(state.dom.raw_get(service, name), Some(Value::EnumItem(item)) if matches!(&*self.engine.reflection.enum_item_info(*item).name, "LockCenter" | "LockCurrentPosition"))
+        let Some(Value::EnumItem(item)) = state.dom.raw_get(service, name) else { return false };
+        match &*self.engine.reflection.enum_item_info(*item).name {
+            "LockCenter" => !self.i.modal_shown(self.engine, &state),
+            "LockCurrentPosition" => true,
+            _ => false,
+        }
     }
 
     /// Marks an instance's export stale without a script-visible property change (caret blink,
@@ -741,6 +750,8 @@ impl Input {
             touch_controls: Cell::new(true),
             modal: Cell::new(false),
             touch_shown: Cell::new(true),
+            modal_button: Cell::new(false),
+            modal_stale: Cell::new(true),
             devices: devices::Devices::new(),
             ui_buttons: RefCell::default(),
             clicked_this_frame: Cell::new(false),
@@ -1719,7 +1730,8 @@ fn locked_motion(cx: &Cx) -> LuaResult<bool> {
         (behavior, sensitivity)
     };
     let reflection = &cx.engine.reflection;
-    let centre = behavior.is_some() && behavior == reflection.enum_item("MouseBehavior", "LockCenter");
+    // (a Modal button on screen frees a mouse locked to the centre, MouseBehavior still reading LockCenter: [`Input::modal_shown`])
+    let centre = behavior.is_some() && behavior == reflection.enum_item("MouseBehavior", "LockCenter") && !cx.i.modal_shown(cx.engine, &cx.engine.state.borrow());
     if !centre && (behavior.is_none() || behavior != reflection.enum_item("MouseBehavior", "LockCurrentPosition")) {
         if was_centred {
             mouse.centred = false;
@@ -3687,10 +3699,15 @@ fn install_hooks(engine: &Rc<Engine>, input: &Rc<Input>) {
         }
         if name == n.Visible && input.class_is(class, input.c.GuiObject) {
             input.scroll.bump_snapshot();
+            input.modal_stale.set(true);
             visibility_changed(&engine, &input, state, id);
         }
         if name == n.Enabled && input.class_is(class, input.c.LayerCollector) {
             input.scroll.bump_snapshot();
+            input.modal_stale.set(true);
+        }
+        if name == n.Modal {
+            input.modal_stale.set(true);
         }
         // (a ScreenGui turned off forgets what the cursor was over in it, and what a held press reached there: they keep their
         // GuiState; the mouse's objects get MouseMoved at the cursor as it goes, measured, U05 pergui)
@@ -3740,9 +3757,13 @@ fn install_hooks(engine: &Rc<Engine>, input: &Rc<Input>) {
     hooks.hierarchy_changed.push(Box::new(move |state, id, old, new| {
         if let Some(input) = weak.upgrade() {
             // (the ScreenGuis it left and joined, and its own if it is one)
-            input.invalidate_hit_at(state, id);
+            let mut in_screen = input.invalidate_hit_at(state, id);
             for parent in [old, new].into_iter().flatten() {
-                input.invalidate_hit_at(state, parent);
+                in_screen |= input.invalidate_hit_at(state, parent);
+            }
+            // (a Folder may bring ScreenGuis along)
+            if in_screen || state.dom.get(id).is_some_and(|instance| Some(instance.class) == input.c.Folder) {
+                input.modal_stale.set(true);
             }
             scrolling::hierarchy_changed(state, &input, id);
             // (the selected object's parent: a change of it, a destroy's too)

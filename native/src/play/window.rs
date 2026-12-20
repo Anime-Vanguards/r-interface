@@ -677,6 +677,8 @@ impl PlayApp {
                 (MouseLock::of(&behavior), icon)
             }
         };
+        // (a Modal button on screen frees a mouse locked to the centre: the input layer's `modal_shown`)
+        let behavior = if behavior == MouseLock::Center && modal_shown(&self.play) { MouseLock::Free } else { behavior };
         let free = self.console.open || self.overlay.micro_open();
         let lock = !free && behavior != MouseLock::Free;
         let locking = lock && self.locked.is_none();
@@ -909,6 +911,12 @@ fn pad_of(gilrs: &gilrs::Gilrs, gilrs::Event { id, event, .. }: gilrs::Event) ->
         }
         _ => None,
     }
+}
+
+/// Whether the client shows a GuiButton with Modal on, which frees a mouse MouseBehavior locks to the centre
+fn modal_shown(play: &Play) -> bool {
+    let engine = play.engine();
+    crate::engine::input::get(engine).is_some_and(|input| input.modal_shown(engine, &engine.state.borrow()))
 }
 
 /// The client's UserInputService.MouseBehavior (its item's name) and MouseIconEnabled (true until a script turns it off:

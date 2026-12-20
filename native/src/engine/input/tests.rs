@@ -9404,6 +9404,92 @@ fn removed_selections_move_as_a_clients() {
 }
 
 
+/// GuiButton.Modal and the mouse lock, as recorded with our own automation tool (docs_input_play_11, two sessions alike): a Modal button
+/// on screen frees a mouse LockCenter locks, while MouseBehavior still reads LockCenter; its moves then have no Delta and move the
+/// pointer. Hidden, the mouse is locked again. LockCurrentPosition holds it either way. (Hidden by a Frame above it or by its
+/// ScreenGui, and a copy of it, are this layer's own reading of "visible", not measured.)
+#[test]
+fn a_modal_button_on_screen_frees_a_mouse_locked_to_the_centre() {
+    let (lua, engine) = start(1280.0, 720.0);
+    run(
+        &lua,
+        &engine,
+        r##"
+local UIS = game:GetService("UserInputService")
+local PlayerGui = game:GetService("Players").LocalPlayer.PlayerGui
+local Delta
+UIS.InputChanged:Connect(function(Input)
+	if Input.UserInputType == Enum.UserInputType.MouseMovement then
+		Delta = Vector2.new(Input.Delta.X, Input.Delta.Y)
+	end
+end)
+local function Frame()
+	TakeInput()
+	Flush()
+end
+-- (one relative move of 60, 0 from where the mouse is after a frame)
+local function Expect(Name, Behavior, Locked)
+	Frame()
+	Frame()
+	local Before = UIS:GetMouseLocation()
+	Delta = nil
+	Dispatch({ type = "move", dx = 60, dy = 0 })
+	Frame()
+	assert(UIS.MouseBehavior == Behavior, Name .. ": MouseBehavior " .. UIS.MouseBehavior.Name)
+	assert(Delta == (if Locked then Vector2.new(60, 0) else Vector2.zero), Name .. ": Delta " .. tostring(Delta))
+	local Moved = UIS:GetMouseLocation() - Before
+	assert(Moved == (if Locked then Vector2.zero else Vector2.new(60, 0)), Name .. ": the pointer moved " .. tostring(Moved))
+end
+local Gui = Instance.new("ScreenGui")
+local Holder = Instance.new("Frame")
+Holder.Size = UDim2.fromOffset(50, 50)
+Holder.Parent = Gui
+local Button = Instance.new("TextButton")
+Button.Size = UDim2.fromOffset(50, 50)
+Button.Parent = Holder
+Gui.Parent = PlayerGui
+local Centre = Enum.MouseBehavior.LockCenter
+UIS.MouseBehavior = Centre
+Expect("not modal", Centre, true)
+Button.Modal = true
+Expect("modal", Centre, false)
+Button.Visible = false
+Expect("hidden", Centre, true)
+Button.Visible = true
+Expect("shown", Centre, false)
+Holder.Visible = false
+Expect("its Frame hidden", Centre, true)
+Holder.Visible = true
+Gui.Enabled = false
+Expect("its ScreenGui off", Centre, true)
+Gui.Enabled = true
+Expect("on again", Centre, false)
+Gui.Parent = nil
+Expect("its ScreenGui gone", Centre, true)
+-- (a copy comes with Modal on: no write of it happens on screen)
+local Copy = Gui:Clone()
+Copy.Parent = PlayerGui
+Expect("a copy", Centre, false)
+Copy.Frame.TextButton:Destroy()
+Expect("the copy's button destroyed", Centre, true)
+local Folder = Instance.new("Folder")
+Gui.Parent = Folder
+Folder.Parent = PlayerGui
+Expect("in a Folder", Centre, false)
+Folder.Parent = nil
+Expect("its Folder gone", Centre, true)
+Gui.Parent = PlayerGui
+local Held = Enum.MouseBehavior.LockCurrentPosition
+UIS.MouseBehavior = Held
+Expect("LockCurrentPosition", Held, true)
+UIS.MouseBehavior = Centre
+Expect("LockCenter after it", Centre, false)
+UIS.MouseBehavior = Enum.MouseBehavior.Default
+Expect("free", Enum.MouseBehavior.Default, false)
+"##,
+    );
+}
+
 /// A mouse that UserInputService.MouseBehavior locks, measured on a 0.747 client (VirtualInputManager's absolute and relative moves
 /// on the sim's frame clock, two sessions alike; PLAY-2): the cursor stays where it was locked (LockCenter: it moves to the screen's
 /// centre at the lock's first input step, with an InputChanged of no motion even from the centre, and the first input step after

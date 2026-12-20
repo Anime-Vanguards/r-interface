@@ -629,19 +629,54 @@ impl Input {
     }
 
     /// Hit.Invalidate(OrderChanged) for a change at `id`: also marks each ScreenGui above it (and it, if it is one), whose part
-    /// of the order is then collected anew while the other ScreenGuis' parts are kept
-    pub(crate) fn invalidate_hit_at(&self, state: &State, id: InstanceId) {
+    /// of the order is then collected anew while the other ScreenGuis' parts are kept.
+    /// Whether there was one.
+    pub(crate) fn invalidate_hit_at(&self, state: &State, id: InstanceId) -> bool {
         self.hit_dirty.set(true);
-        let Some(screen_gui) = self.c.ScreenGui else { return };
+        let Some(screen_gui) = self.c.ScreenGui else { return false };
+        let mut found = false;
         let mut at = Some(id);
         let mut dirty = self.hit_dirty_roots.borrow_mut();
         while let Some(node) = at {
             let Some(instance) = state.dom.get(node) else { break };
             if self.class_is(instance.class, Some(screen_gui)) {
                 dirty.insert(node);
+                found = true;
             }
             at = instance.parent;
         }
+        found
+    }
+
+    /// Whether a ScreenGui on screen shows a GuiButton with Modal on: it frees a mouse that UserInputService.MouseBehavior LockCenter
+    /// locks, a script's lock or first person's, while MouseBehavior goes on reading LockCenter: the pointer moves, its moves have no
+    /// Delta and the camera stays. LockCurrentPosition holds the mouse all the same. (Recorded with our own automation tool:
+    /// docs_input_play_11, two sessions alike. Not measured: the right mouse button held away from the button, which the documentation
+    /// says locks it again, and a button of a SurfaceGui or BillboardGui.) Looked up anew only after a change that can matter, and only
+    /// while the centre lock asks.
+    pub(crate) fn modal_shown(&self, engine: &Engine, state: &State) -> bool {
+        if self.modal_stale.replace(false) {
+            self.modal_button.set(self.find_modal(engine, state));
+        }
+        self.modal_button.get()
+    }
+
+    fn find_modal(&self, engine: &Engine, state: &State) -> bool {
+        let mut stack = self.displayed_roots(engine, state);
+        stack.retain(|&root| {
+            state.dom.get(root).is_some_and(|gui| self.class_is(gui.class, self.c.ScreenGui)) && !matches!(styled::get(state, root, self.n.Enabled), Some(Value::Bool(false)))
+        });
+        while let Some(id) = stack.pop() {
+            let Some(instance) = state.dom.get(id) else { continue };
+            if self.class_is(instance.class, self.c.GuiObject) && matches!(styled::get(state, id, self.n.Visible), Some(Value::Bool(false))) {
+                continue;
+            }
+            if self.class_is(instance.class, self.c.GuiButton) && matches!(styled::get(state, id, self.n.Modal), Some(Value::Bool(true))) {
+                return true;
+            }
+            stack.extend(instance.children.iter().copied());
+        }
+        false
     }
 
     /// Tests: the displayed ScreenGuis' part of the draw order collected anew, and where a ScreenGui's kept part lives

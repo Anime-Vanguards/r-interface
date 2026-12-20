@@ -279,18 +279,29 @@ Case("GuiButton.Modal", "Unless there is a visible GUI present with the GuiButto
 	Play({ CameraMode = Enum.CameraMode.LockFirstPerson }, function(Scene)
 		Frames(5)
 		Eq(UIS.MouseBehavior, Enum.MouseBehavior.LockCenter, "MouseBehavior in first person")
-		local Button = New("TextButton", { Modal = true, Size = UDim2.fromOffset(50, 50) }, Gui)
-		Frames(30)
-		Eq(UIS.MouseBehavior, Enum.MouseBehavior.Default, "MouseBehavior with a visible Modal button")
-		local Before = Scene.Camera.CFrame
-		Send({ type = "move", x = 500, y = 300 })
-		Frames(2)
-		Near(TurnedBy(Before, Scene.Camera.CFrame), 0, "degrees the camera turned as the free mouse moved", 0.5)
-		Button.Visible = false
-		Frames(30)
-		Eq(UIS.MouseBehavior, Enum.MouseBehavior.LockCenter, "MouseBehavior once the button is hidden")
+		-- (one move of 60 px to the right: the degrees the camera turned about the vertical by it, and how far the pointer went. The
+		-- recording has the angle between its two look directions, 27.63 degrees: a turn of 30 with the camera 22.7 degrees down, 15 and the
+		-- 7.7 of its first move of 30, 20, whose 16.13 degrees are a turn of 15 and those 7.7)
+		local function Moved()
+			Frames(30)
+			local Before, At = Scene.Camera.CFrame, UIS:GetMouseLocation()
+			Send({ type = "move", dx = 60, dy = 0 })
+			Frames(5)
+			return TurnedBy(Before, Scene.Camera.CFrame), UIS:GetMouseLocation() - At
+		end
+		local Button = New("TextButton", { Modal = true, Visible = false, Size = UDim2.fromOffset(50, 50) }, Gui)
+		for _, Shown in { false, true, false } do
+			Button.Visible = Shown
+			local Turned, Pointer = Moved()
+			local Name = if Shown then "with a visible Modal button" else "with it hidden"
+			Near(Turned, if Shown then 0 else 30, "degrees the camera turned " .. Name, 0.05)
+			Eq(Pointer, if Shown then Vector2.new(60, 0) else Vector2.zero, "how far the pointer moved " .. Name)
+			Eq(UIS.MouseBehavior, Enum.MouseBehavior.LockCenter, "MouseBehavior " .. Name)
+		end
 	end)
-end, { known = "a visible Modal button leaves the mouse locked in first person" })
+end, {
+	studio = "a visible Modal button frees the mouse in first person and the camera stays, but MouseBehavior still reads LockCenter, recording docs_input_play_11, made with our own automation tool",
+})
 
 -- The camera movement modes on a computer: through the player's setting (with the developer's UserChoice) and through the developer's
 -- property, which a server sets and a joining player takes from StarterPlayer
