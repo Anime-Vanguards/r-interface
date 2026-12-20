@@ -11,9 +11,9477 @@
 	],
 	"fonts": true,
 	"wants_pixels": false,
-	"scene_sha256": "0cbfa13dc299d7224b1a8b640aff7a25bf0d95dd48cb39fe4ce95ce2936c2392",
+	"scene_sha256": "84c95c9e45e256531add850091ff26594ce8db2170887edc2a5028fd42ea218c",
 	"run_id": "PUBLISHED",
-	"fixture": "local H = (function()\n-- studio-harness recorder: the measuring half of every scene script. The same text runs in Studio (through MCP\n-- execute_luau) and in r-interface or r-object, so both sides measure with the same code. It reads documented\n-- properties only and returns them as JSON in numbered pieces, each with the run's ID and a CRC-32\n-- (PLAN-NEXT 1.2 step 5).\nlocal H = {}\nH.runId = \"PUBLISHED\"\nlocal rows = {}\nH.rows = rows\n\nlocal function fmt(n)\n\tif n ~= n then\n\t\treturn '\"nan\"'\n\telseif n == math.huge then\n\t\treturn '\"inf\"'\n\telseif n == -math.huge then\n\t\treturn '\"-inf\"'\n\telseif n == math.floor(n) and math.abs(n) < 1e15 then\n\t\treturn string.format(\"%d\", n)\n\tend\n\treturn string.format(\"%.9g\", n)\nend\n\nlocal escapes = { ['\"'] = '\\\\\"', [\"\\\\\"] = \"\\\\\\\\\", [\"\\n\"] = \"\\\\n\", [\"\\r\"] = \"\\\\r\", [\"\\t\"] = \"\\\\t\" }\n-- ASCII only, so pieces can be cut at any byte: other code points as \\u escapes (surrogate pairs above U+FFFF)\nlocal function encString(s)\n\tlocal out = {}\n\tlocal ok = pcall(function()\n\t\tfor _, cp in utf8.codes(s) do\n\t\t\tif cp >= 0x10000 then\n\t\t\t\tlocal v = cp - 0x10000\n\t\t\t\ttable.insert(out, string.format(\"\\\\u%04x\\\\u%04x\", 0xD800 + bit32.rshift(v, 10), 0xDC00 + bit32.band(v, 0x3FF)))\n\t\t\telseif cp >= 0x7F or cp < 0x20 or cp == 0x22 or cp == 0x5C then\n\t\t\t\tlocal ch = utf8.char(cp)\n\t\t\t\ttable.insert(out, escapes[ch] or string.format(\"\\\\u%04x\", cp))\n\t\t\telse\n\t\t\t\ttable.insert(out, utf8.char(cp))\n\t\t\tend\n\t\tend\n\tend)\n\tif not ok then\n\t\treturn '\"<invalid utf-8>\"'\n\tend\n\treturn '\"' .. table.concat(out) .. '\"'\nend\n\nlocal encode\nfunction encode(v)\n\tlocal t = typeof(v)\n\tif t == \"nil\" then\n\t\treturn \"null\"\n\telseif t == \"number\" then\n\t\treturn fmt(v)\n\telseif t == \"boolean\" then\n\t\treturn v and \"true\" or \"false\"\n\telseif t == \"string\" then\n\t\treturn encString(v)\n\telseif t == \"Vector2\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \"]\"\n\telseif t == \"Vector3\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \",\" .. fmt(v.Z) .. \"]\"\n\telseif t == \"UDim2\" then\n\t\treturn \"[\" .. fmt(v.X.Scale) .. \",\" .. fmt(v.X.Offset) .. \",\" .. fmt(v.Y.Scale) .. \",\" .. fmt(v.Y.Offset) .. \"]\"\n\telseif t == \"UDim\" then\n\t\treturn \"[\" .. fmt(v.Scale) .. \",\" .. fmt(v.Offset) .. \"]\"\n\telseif t == \"Color3\" then\n\t\treturn \"[\" .. fmt(v.R) .. \",\" .. fmt(v.G) .. \",\" .. fmt(v.B) .. \"]\"\n\telseif t == \"EnumItem\" then\n\t\treturn encString(tostring(v))\n\telseif t == \"table\" then\n\t\tif #v > 0 or next(v) == nil then\n\t\t\tlocal parts = {}\n\t\t\tfor i = 1, #v do\n\t\t\t\tparts[i] = encode(v[i])\n\t\t\tend\n\t\t\treturn \"[\" .. table.concat(parts, \",\") .. \"]\"\n\t\tend\n\t\tlocal keys = {}\n\t\tfor k in pairs(v) do\n\t\t\ttable.insert(keys, tostring(k))\n\t\tend\n\t\ttable.sort(keys)\n\t\tlocal parts = {}\n\t\tfor _, k in ipairs(keys) do\n\t\t\ttable.insert(parts, encString(k) .. \":\" .. encode(v[k]))\n\t\tend\n\t\treturn \"{\" .. table.concat(parts, \",\") .. \"}\"\n\tend\n\treturn encString(t .. \":\" .. tostring(v))\nend\nH.encode = encode\n\nlocal crcTable = {}\nfor i = 0, 255 do\n\tlocal c = i\n\tfor _ = 1, 8 do\n\t\tif bit32.band(c, 1) == 1 then\n\t\t\tc = bit32.bxor(0xEDB88320, bit32.rshift(c, 1))\n\t\telse\n\t\t\tc = bit32.rshift(c, 1)\n\t\tend\n\tend\n\tcrcTable[i] = c\nend\nlocal function crc32(s)\n\tlocal c = 0xFFFFFFFF\n\tfor i = 1, #s do\n\t\tc = bit32.bxor(crcTable[bit32.band(bit32.bxor(c, string.byte(s, i)), 0xFF)], bit32.rshift(c, 8))\n\tend\n\treturn string.format(\"%08x\", bit32.bxor(c, 0xFFFFFFFF))\nend\nH.crc32 = crc32\n\n-- A scene's own measurement: record(\"Label.TextBounds\", label.TextBounds)\nfunction H.record(key, value)\n\ttable.insert(rows, { key, value })\nend\n\n-- Waits `n` frames, so layout and text settle.\nfunction H.settle(n)\n\tfor _ = 1, n or 6 do\n\t\ttask.wait()\n\tend\nend\n\n-- Every GuiBase2d under `target`, by its path from `target`; positions are relative to `target`'s.\nfunction H.gui(target)\n\tlocal origin = target.AbsolutePosition\n\tlocal seen = {}\n\tlocal function pathOf(inst)\n\t\tlocal names = {}\n\t\tlocal cur = inst\n\t\twhile cur and cur ~= target do\n\t\t\ttable.insert(names, 1, cur.Name)\n\t\t\tcur = cur.Parent\n\t\tend\n\t\tlocal p = table.concat(names, \".\")\n\t\tif seen[p] and seen[p] ~= inst then\n\t\t\tlocal i = 2\n\t\t\twhile seen[p .. \"#\" .. i] do\n\t\t\t\ti += 1\n\t\t\tend\n\t\t\tp = p .. \"#\" .. i\n\t\tend\n\t\tseen[p] = inst\n\t\treturn p\n\tend\n\tfor _, inst in ipairs(target:GetDescendants()) do\n\t\tlocal p = pathOf(inst)\n\t\tif inst:IsA(\"GuiBase2d\") then\n\t\t\tH.record(p .. \".AbsolutePosition\", inst.AbsolutePosition - origin)\n\t\t\tH.record(p .. \".AbsoluteSize\", inst.AbsoluteSize)\n\t\t\tH.record(p .. \".AbsoluteRotation\", inst.AbsoluteRotation)\n\t\tend\n\t\tif inst:IsA(\"TextLabel\") or inst:IsA(\"TextButton\") or inst:IsA(\"TextBox\") then\n\t\t\tH.record(p .. \".TextBounds\", inst.TextBounds)\n\t\t\tH.record(p .. \".TextFits\", inst.TextFits)\n\t\tend\n\t\tif inst:IsA(\"ScrollingFrame\") then\n\t\t\tH.record(p .. \".AbsoluteCanvasSize\", inst.AbsoluteCanvasSize)\n\t\t\tH.record(p .. \".AbsoluteWindowSize\", inst.AbsoluteWindowSize)\n\t\t\tH.record(p .. \".CanvasPosition\", inst.CanvasPosition)\n\t\tend\n\t\tif inst:IsA(\"UIGridStyleLayout\") then\n\t\t\tH.record(p .. \".AbsoluteContentSize\", inst.AbsoluteContentSize)\n\t\tend\n\t\tif inst:IsA(\"UIGridLayout\") then\n\t\t\tH.record(p .. \".AbsoluteCellSize\", inst.AbsoluteCellSize)\n\t\t\tH.record(p .. \".AbsoluteCellCount\", inst.AbsoluteCellCount)\n\t\tend\n\tend\nend\n\n-- 3D scenes: Lighting back to one baseline (no children, fixed values), then the scene's own values on top.\n-- Lighting.Technology isn't scriptable; the place file sets it (Future).\nfunction H.lighting(props)\n\tlocal Lighting = game:GetService(\"Lighting\")\n\tfor _, child in ipairs(Lighting:GetChildren()) do\n\t\tchild:Destroy()\n\tend\n\tlocal base = {\n\t\tAmbient = Color3.fromRGB(70, 70, 70),\n\t\tBrightness = 2,\n\t\tClockTime = 14,\n\t\tGeographicLatitude = 0,\n\t\tEnvironmentDiffuseScale = 1,\n\t\tEnvironmentSpecularScale = 1,\n\t\tExposureCompensation = 0,\n\t\tFogColor = Color3.fromRGB(192, 192, 192),\n\t\tFogEnd = 100000,\n\t\tFogStart = 0,\n\t\tGlobalShadows = true,\n\t\tOutdoorAmbient = Color3.fromRGB(128, 128, 128),\n\t\tShadowSoftness = 0.2,\n\t\tColorShift_Bottom = Color3.new(0, 0, 0),\n\t\tColorShift_Top = Color3.new(0, 0, 0),\n\t}\n\t-- newer properties: set one by one, so a Studio without one still runs the scene (recorded as \"unsupported\")\n\tlocal newer = {\n\t\tLightingStyle = Enum.LightingStyle.Realistic,\n\t\tPrioritizeLightingQuality = true,\n\t\tAmbientOcclusionIntensity = 1,\n\t}\n\tfor k, v in pairs(props or {}) do\n\t\tif newer[k] ~= nil then\n\t\t\tnewer[k] = v\n\t\telse\n\t\t\tbase[k] = v\n\t\tend\n\tend\n\tfor k, v in pairs(base) do\n\t\tLighting[k] = v\n\tend\n\tfor k in pairs(base) do\n\t\tH.record(\"Lighting.\" .. k, Lighting[k])\n\tend\n\tfor k, v in pairs(newer) do\n\t\tlocal ok = pcall(function()\n\t\t\tLighting[k] = v\n\t\tend)\n\t\tH.record(\"Lighting.\" .. k, if ok then Lighting[k] else \"unsupported\")\n\tend\n\treturn Lighting\nend\n\n-- The result as numbered lines: \"@@H <run> 0/<n> <crc of body> <length>\" then \"@@H <run> <i>/<n> <crc> <piece>\".\nfunction H.finish(extra)\n\tlocal body = encode({ run = H.runId, rows = rows, extra = extra })\n\tlocal size = 1800\n\tlocal n = math.max(1, math.ceil(#body / size))\n\tlocal lines = { string.format(\"@@H %s 0/%d %s %d\", H.runId, n, crc32(body), #body) }\n\tfor i = 1, n do\n\t\tlocal piece = string.sub(body, (i - 1) * size + 1, i * size)\n\t\ttable.insert(lines, string.format(\"@@H %s %d/%d %s %s\", H.runId, i, n, crc32(piece), piece))\n\tend\n\tfor _, line in ipairs(lines) do\n\t\tprint(line)\n\tend\n\tshared.studioHarness = shared.studioHarness or {}\n\tshared.studioHarness[H.runId] = lines\n\treturn table.concat(lines, \"\\n\")\nend\n\n-- Studio side: a fixed-size target to build into, as r-interface's StoryTarget is (a Frame in a ScreenGui).\nfunction H.mountStudio(width, height)\n\tlocal StarterGui = game:GetService(\"StarterGui\")\n\tlocal old = StarterGui:FindFirstChild(\"StudioHarness\")\n\tif old then\n\t\told:Destroy()\n\tend\n\tlocal gui = Instance.new(\"ScreenGui\")\n\tgui.Name = \"StudioHarness\"\n\tgui.IgnoreGuiInset = true\n\tgui.ResetOnSpawn = false\n\tlocal target = Instance.new(\"Frame\")\n\ttarget.Name = \"StoryTarget\"\n\ttarget.BackgroundTransparency = 1\n\ttarget.BorderSizePixel = 0\n\ttarget.Position = UDim2.fromOffset(0, 0)\n\ttarget.Size = UDim2.fromOffset(width, height)\n\ttarget.Parent = gui\n\tgui.Parent = StarterGui\n\tH.mounted = gui\n\treturn target\nend\n\nfunction H.unmount()\n\tif H.mounted then\n\t\tH.mounted:Destroy()\n\t\tH.mounted = nil\n\tend\nend\n\nreturn H\n\nend)()\nlocal build = (function()\nreturn function(Target, record)\n\tlocal TextService = game:GetService(\"TextService\")\n\tlocal families = { \"SourceSansPro\", \"FredokaOne\" }\n\tfor _, family in ipairs(families) do\n\t\tlocal params = Instance.new(\"GetTextBoundsParams\")\n\t\tparams.Text = \"Warm up\"\n\t\tparams.Font = Font.new(\"rbxasset://fonts/families/\" .. family .. \".json\")\n\t\tparams.Size = 20\n\t\tpcall(TextService.GetTextBoundsAsync, TextService, params)\n\tend\n\ttask.wait(0.3)\n\tlocal label = Instance.new(\"TextLabel\")\n\tlabel.Name = \"Measure\"\n\tlabel.Parent = Target\n\tlocal texts = {\n\t\t\"The quick brown fox jumps over the lazy dog\",\n\t\t\"Supercalifragilisticexpialidocious word\",\n\t\t\"a  b   c    d\",\n\t\t\"   leading spaces here\",\n\t\t\"trailing spaces here   \",\n\t\t\"line one\\nline two is longer\\n\\nfour\",\n\t\t\"\\u{65E5}\\u{672C}\\u{8A9E}\\u{306E}\\u{30C6}\\u{30AD}\\u{30B9}\\u{30C8}\\u{3092}\\u{6298}\\u{308A}\\u{8FD4}\\u{3059}\",\n\t\t\"one-two-three four-five\",\n\t\t\"x\",\n\t\t\"\",\n\t}\n\tlocal widths = { 10, 30, 50, 80, 100, 120, 150, 200, 400 }\n\tlocal sizes = { 14, 20, 32 }\n\tlocal function read(key)\n\t\trecord(key .. \".TextBounds\", label.TextBounds)\n\t\trecord(key .. \".TextFits\", label.TextFits)\n\tend\n\tfor _, family in ipairs(families) do\n\t\tlabel.FontFace = Font.new(\"rbxasset://fonts/families/\" .. family .. \".json\")\n\t\tlabel.TextWrapped = true\n\t\tlabel.TextScaled = false\n\t\tfor _, size in ipairs(sizes) do\n\t\t\tlabel.TextSize = size\n\t\t\tfor t, text in ipairs(texts) do\n\t\t\t\tfor _, width in ipairs(widths) do\n\t\t\t\t\tlabel.Size = UDim2.fromOffset(width, 500)\n\t\t\t\t\tlabel.Text = text\n\t\t\t\t\ttask.wait()\n\t\t\t\t\tread(string.format(\"wrap %s %d t%d w%d\", family, size, t, width))\n\t\t\t\tend\n\t\t\tend\n\t\tend\n\tend\n\tlocal boxes = { { 50, 20 }, { 100, 30 }, { 200, 50 }, { 300, 100 }, { 80, 80 }, { 400, 40 }, { 30, 200 } }\n\tfor _, family in ipairs(families) do\n\t\tlabel.FontFace = Font.new(\"rbxasset://fonts/families/\" .. family .. \".json\")\n\t\tlabel.TextScaled = true\n\t\tfor _, wrapped in ipairs({ false, true }) do\n\t\t\tlabel.TextWrapped = wrapped\n\t\t\tfor t, text in ipairs(texts) do\n\t\t\t\tfor _, box in ipairs(boxes) do\n\t\t\t\t\tlabel.Size = UDim2.fromOffset(box[1], box[2])\n\t\t\t\t\tlabel.Text = text\n\t\t\t\t\ttask.wait()\n\t\t\t\t\tread(string.format(\"scaled %s %s t%d %dx%d\", family, tostring(wrapped), t, box[1], box[2]))\n\t\t\t\tend\n\t\t\tend\n\t\tend\n\tend\n\tlabel.TextScaled = false\n\tlabel.TextWrapped = false\n\tlabel.Size = UDim2.fromOffset(600, 500)\n\tlabel.FontFace = Font.new(\"rbxasset://fonts/families/SourceSansPro.json\")\n\tfor _, size in ipairs(sizes) do\n\t\tlabel.TextSize = size\n\t\tfor _, lineHeight in ipairs({ 0.5, 0.8, 1, 1.2, 1.5, 2, 3 }) do\n\t\t\tlabel.LineHeight = lineHeight\n\t\t\tfor n, text in ipairs({ \"one\", \"one\\ntwo\", \"one\\ntwo\\nthree\" }) do\n\t\t\t\tlabel.Text = text\n\t\t\t\ttask.wait()\n\t\t\t\trecord(string.format(\"lineheight %d %s lines%d.TextBounds\", size, tostring(lineHeight), n), label.TextBounds)\n\t\t\tend\n\t\tend\n\tend\n\tlabel:Destroy()\nend\n\nend)()\nreturn function(Target)\n\tlocal Gui = Target:FindFirstAncestorOfClass(\"ScreenGui\")\n\tif Gui then\n\t\tGui.ZIndexBehavior = Instance.new(\"ScreenGui\").ZIndexBehavior\n\tend\n\ttask.spawn(function()\n\t\ttask.wait()\n\t\tlocal ok, err = pcall(build, Target, H.record)\n\t\tif not ok then\n\t\t\tH.record(\"error\", tostring(err))\n\t\tend\n\t\tH.settle(30)\n\t\tH.gui(Target)\n\t\tH.finish()\n\tend)\nend\n",
-	"recorded": null,
-	"why": "its recording fails its checks: not usable: recorded in a session with no network, where the cloud font faces it measures (the fallback face of its Japanese text) cannot load"
+	"fixture": "local H = (function()\n-- studio-harness recorder: the measuring half of every scene script. The same text runs in Studio (through MCP\n-- execute_luau) and in r-interface or r-object, so both sides measure with the same code. It reads documented\n-- properties only and returns them as JSON in numbered pieces, each with the run's ID and a CRC-32\n-- (PLAN-NEXT 1.2 step 5).\nlocal H = {}\nH.runId = \"PUBLISHED\"\nlocal rows = {}\nH.rows = rows\n\nlocal function fmt(n)\n\tif n ~= n then\n\t\treturn '\"nan\"'\n\telseif n == math.huge then\n\t\treturn '\"inf\"'\n\telseif n == -math.huge then\n\t\treturn '\"-inf\"'\n\telseif n == math.floor(n) and math.abs(n) < 1e15 then\n\t\treturn string.format(\"%d\", n)\n\tend\n\treturn string.format(\"%.9g\", n)\nend\n\nlocal escapes = { ['\"'] = '\\\\\"', [\"\\\\\"] = \"\\\\\\\\\", [\"\\n\"] = \"\\\\n\", [\"\\r\"] = \"\\\\r\", [\"\\t\"] = \"\\\\t\" }\n-- ASCII only, so pieces can be cut at any byte: other code points as \\u escapes (surrogate pairs above U+FFFF)\nlocal function encString(s)\n\tlocal out = {}\n\tlocal ok = pcall(function()\n\t\tfor _, cp in utf8.codes(s) do\n\t\t\tif cp >= 0x10000 then\n\t\t\t\tlocal v = cp - 0x10000\n\t\t\t\ttable.insert(out, string.format(\"\\\\u%04x\\\\u%04x\", 0xD800 + bit32.rshift(v, 10), 0xDC00 + bit32.band(v, 0x3FF)))\n\t\t\telseif cp >= 0x7F or cp < 0x20 or cp == 0x22 or cp == 0x5C then\n\t\t\t\tlocal ch = utf8.char(cp)\n\t\t\t\ttable.insert(out, escapes[ch] or string.format(\"\\\\u%04x\", cp))\n\t\t\telse\n\t\t\t\ttable.insert(out, utf8.char(cp))\n\t\t\tend\n\t\tend\n\tend)\n\tif not ok then\n\t\treturn '\"<invalid utf-8>\"'\n\tend\n\treturn '\"' .. table.concat(out) .. '\"'\nend\n\nlocal encode\nfunction encode(v)\n\tlocal t = typeof(v)\n\tif t == \"nil\" then\n\t\treturn \"null\"\n\telseif t == \"number\" then\n\t\treturn fmt(v)\n\telseif t == \"boolean\" then\n\t\treturn v and \"true\" or \"false\"\n\telseif t == \"string\" then\n\t\treturn encString(v)\n\telseif t == \"Vector2\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \"]\"\n\telseif t == \"Vector3\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \",\" .. fmt(v.Z) .. \"]\"\n\telseif t == \"UDim2\" then\n\t\treturn \"[\" .. fmt(v.X.Scale) .. \",\" .. fmt(v.X.Offset) .. \",\" .. fmt(v.Y.Scale) .. \",\" .. fmt(v.Y.Offset) .. \"]\"\n\telseif t == \"UDim\" then\n\t\treturn \"[\" .. fmt(v.Scale) .. \",\" .. fmt(v.Offset) .. \"]\"\n\telseif t == \"Color3\" then\n\t\treturn \"[\" .. fmt(v.R) .. \",\" .. fmt(v.G) .. \",\" .. fmt(v.B) .. \"]\"\n\telseif t == \"EnumItem\" then\n\t\treturn encString(tostring(v))\n\telseif t == \"table\" then\n\t\tif #v > 0 or next(v) == nil then\n\t\t\tlocal parts = {}\n\t\t\tfor i = 1, #v do\n\t\t\t\tparts[i] = encode(v[i])\n\t\t\tend\n\t\t\treturn \"[\" .. table.concat(parts, \",\") .. \"]\"\n\t\tend\n\t\tlocal keys = {}\n\t\tfor k in pairs(v) do\n\t\t\ttable.insert(keys, tostring(k))\n\t\tend\n\t\ttable.sort(keys)\n\t\tlocal parts = {}\n\t\tfor _, k in ipairs(keys) do\n\t\t\ttable.insert(parts, encString(k) .. \":\" .. encode(v[k]))\n\t\tend\n\t\treturn \"{\" .. table.concat(parts, \",\") .. \"}\"\n\tend\n\treturn encString(t .. \":\" .. tostring(v))\nend\nH.encode = encode\n\nlocal crcTable = {}\nfor i = 0, 255 do\n\tlocal c = i\n\tfor _ = 1, 8 do\n\t\tif bit32.band(c, 1) == 1 then\n\t\t\tc = bit32.bxor(0xEDB88320, bit32.rshift(c, 1))\n\t\telse\n\t\t\tc = bit32.rshift(c, 1)\n\t\tend\n\tend\n\tcrcTable[i] = c\nend\nlocal function crc32(s)\n\tlocal c = 0xFFFFFFFF\n\tfor i = 1, #s do\n\t\tc = bit32.bxor(crcTable[bit32.band(bit32.bxor(c, string.byte(s, i)), 0xFF)], bit32.rshift(c, 8))\n\tend\n\treturn string.format(\"%08x\", bit32.bxor(c, 0xFFFFFFFF))\nend\nH.crc32 = crc32\n\n-- A scene's own measurement: record(\"Label.TextBounds\", label.TextBounds)\nfunction H.record(key, value)\n\ttable.insert(rows, { key, value })\nend\n\n-- Waits `n` frames, so layout and text settle.\nfunction H.settle(n)\n\tfor _ = 1, n or 6 do\n\t\ttask.wait()\n\tend\nend\n\n-- Every GuiBase2d under `target`, by its path from `target`; positions are relative to `target`'s.\nfunction H.gui(target)\n\tlocal origin = target.AbsolutePosition\n\tlocal seen = {}\n\tlocal function pathOf(inst)\n\t\tlocal names = {}\n\t\tlocal cur = inst\n\t\twhile cur and cur ~= target do\n\t\t\ttable.insert(names, 1, cur.Name)\n\t\t\tcur = cur.Parent\n\t\tend\n\t\tlocal p = table.concat(names, \".\")\n\t\tif seen[p] and seen[p] ~= inst then\n\t\t\tlocal i = 2\n\t\t\twhile seen[p .. \"#\" .. i] do\n\t\t\t\ti += 1\n\t\t\tend\n\t\t\tp = p .. \"#\" .. i\n\t\tend\n\t\tseen[p] = inst\n\t\treturn p\n\tend\n\tfor _, inst in ipairs(target:GetDescendants()) do\n\t\tlocal p = pathOf(inst)\n\t\tif inst:IsA(\"GuiBase2d\") then\n\t\t\tH.record(p .. \".AbsolutePosition\", inst.AbsolutePosition - origin)\n\t\t\tH.record(p .. \".AbsoluteSize\", inst.AbsoluteSize)\n\t\t\tH.record(p .. \".AbsoluteRotation\", inst.AbsoluteRotation)\n\t\tend\n\t\tif inst:IsA(\"TextLabel\") or inst:IsA(\"TextButton\") or inst:IsA(\"TextBox\") then\n\t\t\tH.record(p .. \".TextBounds\", inst.TextBounds)\n\t\t\tH.record(p .. \".TextFits\", inst.TextFits)\n\t\tend\n\t\tif inst:IsA(\"ScrollingFrame\") then\n\t\t\tH.record(p .. \".AbsoluteCanvasSize\", inst.AbsoluteCanvasSize)\n\t\t\tH.record(p .. \".AbsoluteWindowSize\", inst.AbsoluteWindowSize)\n\t\t\tH.record(p .. \".CanvasPosition\", inst.CanvasPosition)\n\t\tend\n\t\tif inst:IsA(\"UIGridStyleLayout\") then\n\t\t\tH.record(p .. \".AbsoluteContentSize\", inst.AbsoluteContentSize)\n\t\tend\n\t\tif inst:IsA(\"UIGridLayout\") then\n\t\t\tH.record(p .. \".AbsoluteCellSize\", inst.AbsoluteCellSize)\n\t\t\tH.record(p .. \".AbsoluteCellCount\", inst.AbsoluteCellCount)\n\t\tend\n\tend\nend\n\n-- 3D scenes: Lighting back to one baseline (no children, fixed values), then the scene's own values on top.\n-- Lighting.Technology isn't scriptable; the place file sets it (Future).\nfunction H.lighting(props)\n\tlocal Lighting = game:GetService(\"Lighting\")\n\tfor _, child in ipairs(Lighting:GetChildren()) do\n\t\tchild:Destroy()\n\tend\n\tlocal base = {\n\t\tAmbient = Color3.fromRGB(70, 70, 70),\n\t\tBrightness = 2,\n\t\tClockTime = 14,\n\t\tGeographicLatitude = 0,\n\t\tEnvironmentDiffuseScale = 1,\n\t\tEnvironmentSpecularScale = 1,\n\t\tExposureCompensation = 0,\n\t\tFogColor = Color3.fromRGB(192, 192, 192),\n\t\tFogEnd = 100000,\n\t\tFogStart = 0,\n\t\tGlobalShadows = true,\n\t\tOutdoorAmbient = Color3.fromRGB(128, 128, 128),\n\t\tShadowSoftness = 0.2,\n\t\tColorShift_Bottom = Color3.new(0, 0, 0),\n\t\tColorShift_Top = Color3.new(0, 0, 0),\n\t}\n\t-- newer properties: set one by one, so a Studio without one still runs the scene (recorded as \"unsupported\")\n\tlocal newer = {\n\t\tLightingStyle = Enum.LightingStyle.Realistic,\n\t\tPrioritizeLightingQuality = true,\n\t\tAmbientOcclusionIntensity = 1,\n\t}\n\tfor k, v in pairs(props or {}) do\n\t\tif newer[k] ~= nil then\n\t\t\tnewer[k] = v\n\t\telse\n\t\t\tbase[k] = v\n\t\tend\n\tend\n\tfor k, v in pairs(base) do\n\t\tLighting[k] = v\n\tend\n\tfor k in pairs(base) do\n\t\tH.record(\"Lighting.\" .. k, Lighting[k])\n\tend\n\tfor k, v in pairs(newer) do\n\t\tlocal ok = pcall(function()\n\t\t\tLighting[k] = v\n\t\tend)\n\t\tH.record(\"Lighting.\" .. k, if ok then Lighting[k] else \"unsupported\")\n\tend\n\treturn Lighting\nend\n\n-- The result as numbered lines: \"@@H <run> 0/<n> <crc of body> <length>\" then \"@@H <run> <i>/<n> <crc> <piece>\".\nfunction H.finish(extra)\n\tlocal body = encode({ run = H.runId, rows = rows, extra = extra })\n\tlocal size = 1800\n\tlocal n = math.max(1, math.ceil(#body / size))\n\tlocal lines = { string.format(\"@@H %s 0/%d %s %d\", H.runId, n, crc32(body), #body) }\n\tfor i = 1, n do\n\t\tlocal piece = string.sub(body, (i - 1) * size + 1, i * size)\n\t\ttable.insert(lines, string.format(\"@@H %s %d/%d %s %s\", H.runId, i, n, crc32(piece), piece))\n\tend\n\tfor _, line in ipairs(lines) do\n\t\tprint(line)\n\tend\n\tshared.studioHarness = shared.studioHarness or {}\n\tshared.studioHarness[H.runId] = lines\n\treturn table.concat(lines, \"\\n\")\nend\n\n-- Studio side: a fixed-size target to build into, as r-interface's StoryTarget is (a Frame in a ScreenGui).\nfunction H.mountStudio(width, height)\n\tlocal StarterGui = game:GetService(\"StarterGui\")\n\tlocal old = StarterGui:FindFirstChild(\"StudioHarness\")\n\tif old then\n\t\told:Destroy()\n\tend\n\tlocal gui = Instance.new(\"ScreenGui\")\n\tgui.Name = \"StudioHarness\"\n\tgui.IgnoreGuiInset = true\n\tgui.ResetOnSpawn = false\n\tlocal target = Instance.new(\"Frame\")\n\ttarget.Name = \"StoryTarget\"\n\ttarget.BackgroundTransparency = 1\n\ttarget.BorderSizePixel = 0\n\ttarget.Position = UDim2.fromOffset(0, 0)\n\ttarget.Size = UDim2.fromOffset(width, height)\n\ttarget.Parent = gui\n\tgui.Parent = StarterGui\n\tH.mounted = gui\n\treturn target\nend\n\nfunction H.unmount()\n\tif H.mounted then\n\t\tH.mounted:Destroy()\n\t\tH.mounted = nil\n\tend\nend\n\nreturn H\n\nend)()\nlocal build = (function()\nreturn function(Target, record)\n\tlocal TextService = game:GetService(\"TextService\")\n\tlocal families = { \"SourceSansPro\", \"FredokaOne\" }\n\tfor _, family in ipairs(families) do\n\t\tlocal params = Instance.new(\"GetTextBoundsParams\")\n\t\tparams.Text = \"Warm up\"\n\t\tparams.Font = Font.new(\"rbxasset://fonts/families/\" .. family .. \".json\")\n\t\tparams.Size = 20\n\t\tpcall(TextService.GetTextBoundsAsync, TextService, params)\n\tend\n\ttask.wait(0.3)\n\tlocal label = Instance.new(\"TextLabel\")\n\tlabel.Name = \"Measure\"\n\tlabel.Parent = Target\n\tlocal texts = {\n\t\t\"The quick brown fox jumps over the lazy dog\",\n\t\t\"Supercalifragilisticexpialidocious word\",\n\t\t\"a  b   c    d\",\n\t\t\"   leading spaces here\",\n\t\t\"trailing spaces here   \",\n\t\t\"line one\\nline two is longer\\n\\nfour\",\n\t\t\"\\u{65E5}\\u{672C}\\u{8A9E}\\u{306E}\\u{30C6}\\u{30AD}\\u{30B9}\\u{30C8}\\u{3092}\\u{6298}\\u{308A}\\u{8FD4}\\u{3059}\",\n\t\t\"one-two-three four-five\",\n\t\t\"x\",\n\t\t\"\",\n\t}\n\tlocal widths = { 10, 30, 50, 80, 100, 120, 150, 200, 400 }\n\tlocal sizes = { 14, 20, 32 }\n\t-- (each read waits until TextBounds and TextFits have held for 2 frames, at most 30: read one frame after a change, the\n\t-- 12-19 takes gave some labels the TextFits or TextBounds of the label's previous text or size)\n\tlocal RunService = game:GetService(\"RunService\")\n\tlocal function settle()\n\t\tlocal last, held = nil, 0\n\t\tfor _ = 1, 30 do\n\t\t\tRunService.Heartbeat:Wait()\n\t\t\tlocal now = tostring(label.TextBounds) .. tostring(label.TextFits)\n\t\t\theld = if now == last then held + 1 else 0\n\t\t\tlast = now\n\t\t\tif held >= 2 then\n\t\t\t\tbreak\n\t\t\tend\n\t\tend\n\tend\n\tlocal function read(key)\n\t\tsettle()\n\t\trecord(key .. \".TextBounds\", label.TextBounds)\n\t\trecord(key .. \".TextFits\", label.TextFits)\n\tend\n\tfor _, family in ipairs(families) do\n\t\tlabel.FontFace = Font.new(\"rbxasset://fonts/families/\" .. family .. \".json\")\n\t\tlabel.TextWrapped = true\n\t\tlabel.TextScaled = false\n\t\tfor _, size in ipairs(sizes) do\n\t\t\tlabel.TextSize = size\n\t\t\tfor t, text in ipairs(texts) do\n\t\t\t\tfor _, width in ipairs(widths) do\n\t\t\t\t\tlabel.Size = UDim2.fromOffset(width, 500)\n\t\t\t\t\tlabel.Text = text\n\t\t\t\t\tread(string.format(\"wrap %s %d t%d w%d\", family, size, t, width))\n\t\t\t\tend\n\t\t\tend\n\t\tend\n\tend\n\tlocal boxes = { { 50, 20 }, { 100, 30 }, { 200, 50 }, { 300, 100 }, { 80, 80 }, { 400, 40 }, { 30, 200 } }\n\tfor _, family in ipairs(families) do\n\t\tlabel.FontFace = Font.new(\"rbxasset://fonts/families/\" .. family .. \".json\")\n\t\tlabel.TextScaled = true\n\t\tfor _, wrapped in ipairs({ false, true }) do\n\t\t\tlabel.TextWrapped = wrapped\n\t\t\tfor t, text in ipairs(texts) do\n\t\t\t\tfor _, box in ipairs(boxes) do\n\t\t\t\t\tlabel.Size = UDim2.fromOffset(box[1], box[2])\n\t\t\t\t\tlabel.Text = text\n\t\t\t\t\tread(string.format(\"scaled %s %s t%d %dx%d\", family, tostring(wrapped), t, box[1], box[2]))\n\t\t\t\tend\n\t\t\tend\n\t\tend\n\tend\n\tlabel.TextScaled = false\n\tlabel.TextWrapped = false\n\tlabel.Size = UDim2.fromOffset(600, 500)\n\tlabel.FontFace = Font.new(\"rbxasset://fonts/families/SourceSansPro.json\")\n\tfor _, size in ipairs(sizes) do\n\t\tlabel.TextSize = size\n\t\tfor _, lineHeight in ipairs({ 0.5, 0.8, 1, 1.2, 1.5, 2, 3 }) do\n\t\t\tlabel.LineHeight = lineHeight\n\t\t\tfor n, text in ipairs({ \"one\", \"one\\ntwo\", \"one\\ntwo\\nthree\" }) do\n\t\t\t\tlabel.Text = text\n\t\t\t\tsettle()\n\t\t\t\trecord(string.format(\"lineheight %d %s lines%d.TextBounds\", size, tostring(lineHeight), n), label.TextBounds)\n\t\t\tend\n\t\tend\n\tend\n\tlabel:Destroy()\nend\n\nend)()\nreturn function(Target)\n\tlocal Gui = Target:FindFirstAncestorOfClass(\"ScreenGui\")\n\tif Gui then\n\t\tGui.ZIndexBehavior = Instance.new(\"ScreenGui\").ZIndexBehavior\n\tend\n\ttask.spawn(function()\n\t\ttask.wait()\n\t\tlocal ok, err = pcall(build, Target, H.record)\n\t\tif not ok then\n\t\t\tH.record(\"error\", tostring(err))\n\t\tend\n\t\tH.settle(30)\n\t\tH.gui(Target)\n\t\tH.finish()\n\tend)\nend\n",
+	"recorded": {
+		"folder": "ui-text/text-wrap-scaled-lineheight/2026-12-20-162500-7402b2-auto",
+		"source": "studio-automation ui-text/text-wrap-scaled-lineheight/2026-12-20-162500-7402b2-auto",
+		"studio": "Roblox 0.751.0.7511587 client",
+		"started_utc": "2026-12-20T16:25:48.188Z",
+		"repeats": 3
+	},
+	"rows": [
+		[
+			"wrap SourceSansPro 14 t1 w10.TextBounds",
+			[
+				10,
+				406
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t1 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t1 w30.TextBounds",
+			[
+				30,
+				126
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t1 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t1 w50.TextBounds",
+			[
+				48,
+				70
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t1 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t1 w80.TextBounds",
+			[
+				73,
+				56
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t1 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t1 w100.TextBounds",
+			[
+				98,
+				42
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t1 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t1 w120.TextBounds",
+			[
+				115,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t1 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t1 w150.TextBounds",
+			[
+				131,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t1 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t1 w200.TextBounds",
+			[
+				195,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t1 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t1 w400.TextBounds",
+			[
+				216,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t1 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t2 w10.TextBounds",
+			[
+				10,
+				350
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t2 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t2 w30.TextBounds",
+			[
+				30,
+				98
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t2 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t2 w50.TextBounds",
+			[
+				50,
+				56
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t2 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t2 w80.TextBounds",
+			[
+				78,
+				42
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t2 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t2 w100.TextBounds",
+			[
+				96,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t2 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t2 w120.TextBounds",
+			[
+				120,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t2 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t2 w150.TextBounds",
+			[
+				150,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t2 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t2 w200.TextBounds",
+			[
+				188,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t2 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t2 w400.TextBounds",
+			[
+				188,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t2 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t3 w10.TextBounds",
+			[
+				7,
+				56
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t3 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t3 w30.TextBounds",
+			[
+				30,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t3 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t3 w50.TextBounds",
+			[
+				46,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t3 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t3 w80.TextBounds",
+			[
+				46,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t3 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t3 w100.TextBounds",
+			[
+				46,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t3 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t3 w120.TextBounds",
+			[
+				46,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t3 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t3 w150.TextBounds",
+			[
+				46,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t3 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t3 w200.TextBounds",
+			[
+				46,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t3 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t3 w400.TextBounds",
+			[
+				46,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t3 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t4 w10.TextBounds",
+			[
+				10,
+				210
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t4 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t4 w30.TextBounds",
+			[
+				30,
+				70
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t4 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t4 w50.TextBounds",
+			[
+				44,
+				42
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t4 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t4 w80.TextBounds",
+			[
+				78,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t4 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t4 w100.TextBounds",
+			[
+				78,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t4 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t4 w120.TextBounds",
+			[
+				103,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t4 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t4 w150.TextBounds",
+			[
+				103,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t4 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t4 w200.TextBounds",
+			[
+				103,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t4 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t4 w400.TextBounds",
+			[
+				103,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t4 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t5 w10.TextBounds",
+			[
+				10,
+				196
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t5 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t5 w30.TextBounds",
+			[
+				30,
+				56
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t5 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t5 w50.TextBounds",
+			[
+				35,
+				42
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t5 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t5 w80.TextBounds",
+			[
+				70,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t5 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t5 w100.TextBounds",
+			[
+				94,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t5 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t5 w120.TextBounds",
+			[
+				101,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t5 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t5 w150.TextBounds",
+			[
+				101,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t5 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t5 w200.TextBounds",
+			[
+				101,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t5 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t5 w400.TextBounds",
+			[
+				101,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t5 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t6 w10.TextBounds",
+			[
+				10,
+				280
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t6 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t6 w30.TextBounds",
+			[
+				29,
+				112
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t6 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t6 w50.TextBounds",
+			[
+				50,
+				70
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t6 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t6 w80.TextBounds",
+			[
+				50,
+				70
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t6 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t6 w100.TextBounds",
+			[
+				83,
+				56
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t6 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t6 w120.TextBounds",
+			[
+				83,
+				56
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t6 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t6 w150.TextBounds",
+			[
+				83,
+				56
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t6 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t6 w200.TextBounds",
+			[
+				83,
+				56
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t6 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t6 w400.TextBounds",
+			[
+				83,
+				56
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t6 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t7 w10.TextBounds",
+			[
+				10,
+				182
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t7 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t7 w30.TextBounds",
+			[
+				30,
+				70
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t7 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t7 w50.TextBounds",
+			[
+				50,
+				42
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t7 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t7 w80.TextBounds",
+			[
+				79,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t7 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t7 w100.TextBounds",
+			[
+				99,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t7 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t7 w120.TextBounds",
+			[
+				119,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t7 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t7 w150.TextBounds",
+			[
+				129,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t7 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t7 w200.TextBounds",
+			[
+				129,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t7 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t7 w400.TextBounds",
+			[
+				129,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t7 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t8 w10.TextBounds",
+			[
+				10,
+				210
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t8 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t8 w30.TextBounds",
+			[
+				30,
+				70
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t8 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t8 w50.TextBounds",
+			[
+				48,
+				42
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t8 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t8 w80.TextBounds",
+			[
+				70,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t8 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t8 w100.TextBounds",
+			[
+				70,
+				28
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t8 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t8 w120.TextBounds",
+			[
+				113,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t8 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t8 w150.TextBounds",
+			[
+				113,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t8 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t8 w200.TextBounds",
+			[
+				113,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t8 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t8 w400.TextBounds",
+			[
+				113,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t8 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t9 w10.TextBounds",
+			[
+				6,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t9 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t9 w30.TextBounds",
+			[
+				6,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t9 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t9 w50.TextBounds",
+			[
+				6,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t9 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t9 w80.TextBounds",
+			[
+				6,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t9 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t9 w100.TextBounds",
+			[
+				6,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t9 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t9 w120.TextBounds",
+			[
+				6,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t9 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t9 w150.TextBounds",
+			[
+				6,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t9 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t9 w200.TextBounds",
+			[
+				6,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t9 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t9 w400.TextBounds",
+			[
+				6,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t9 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t10 w10.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t10 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t10 w30.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t10 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t10 w50.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t10 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t10 w80.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t10 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t10 w100.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t10 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t10 w120.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t10 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t10 w150.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t10 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t10 w200.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t10 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 14 t10 w400.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap SourceSansPro 14 t10 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t1 w10.TextBounds",
+			[
+				14,
+				500
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t1 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 20 t1 w30.TextBounds",
+			[
+				30,
+				260
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t1 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t1 w50.TextBounds",
+			[
+				45,
+				180
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t1 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t1 w80.TextBounds",
+			[
+				76,
+				100
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t1 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t1 w100.TextBounds",
+			[
+				83,
+				80
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t1 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t1 w120.TextBounds",
+			[
+				115,
+				60
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t1 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t1 w150.TextBounds",
+			[
+				139,
+				60
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t1 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t1 w200.TextBounds",
+			[
+				185,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t1 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t1 w400.TextBounds",
+			[
+				304,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t1 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t2 w10.TextBounds",
+			[
+				12,
+				500
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t2 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 20 t2 w30.TextBounds",
+			[
+				30,
+				220
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t2 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t2 w50.TextBounds",
+			[
+				48,
+				120
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t2 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t2 w80.TextBounds",
+			[
+				77,
+				80
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t2 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t2 w100.TextBounds",
+			[
+				100,
+				60
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t2 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t2 w120.TextBounds",
+			[
+				120,
+				60
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t2 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t2 w150.TextBounds",
+			[
+				142,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t2 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t2 w200.TextBounds",
+			[
+				198,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t2 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t2 w400.TextBounds",
+			[
+				265,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t2 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t3 w10.TextBounds",
+			[
+				10,
+				80
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t3 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t3 w30.TextBounds",
+			[
+				30,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t3 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t3 w50.TextBounds",
+			[
+				42,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t3 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t3 w80.TextBounds",
+			[
+				64,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t3 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t3 w100.TextBounds",
+			[
+				64,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t3 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t3 w120.TextBounds",
+			[
+				64,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t3 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t3 w150.TextBounds",
+			[
+				64,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t3 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t3 w200.TextBounds",
+			[
+				64,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t3 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t3 w400.TextBounds",
+			[
+				64,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t3 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t4 w10.TextBounds",
+			[
+				10,
+				360
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t4 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t4 w30.TextBounds",
+			[
+				30,
+				140
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t4 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t4 w50.TextBounds",
+			[
+				46,
+				100
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t4 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t4 w80.TextBounds",
+			[
+				80,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t4 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t4 w100.TextBounds",
+			[
+				80,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t4 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t4 w120.TextBounds",
+			[
+				110,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t4 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t4 w150.TextBounds",
+			[
+				144,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t4 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t4 w200.TextBounds",
+			[
+				144,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t4 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t4 w400.TextBounds",
+			[
+				144,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t4 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t5 w10.TextBounds",
+			[
+				10,
+				340
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t5 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t5 w30.TextBounds",
+			[
+				28,
+				120
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t5 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t5 w50.TextBounds",
+			[
+				49,
+				60
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t5 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t5 w80.TextBounds",
+			[
+				80,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t5 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t5 w100.TextBounds",
+			[
+				98,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t5 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t5 w120.TextBounds",
+			[
+				98,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t5 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t5 w150.TextBounds",
+			[
+				142,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t5 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t5 w200.TextBounds",
+			[
+				142,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t5 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t5 w400.TextBounds",
+			[
+				142,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t5 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t6 w10.TextBounds",
+			[
+				12,
+				500
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t6 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 20 t6 w30.TextBounds",
+			[
+				30,
+				180
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t6 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t6 w50.TextBounds",
+			[
+				44,
+				140
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t6 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t6 w80.TextBounds",
+			[
+				70,
+				100
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t6 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t6 w100.TextBounds",
+			[
+				70,
+				100
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t6 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t6 w120.TextBounds",
+			[
+				117,
+				80
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t6 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t6 w150.TextBounds",
+			[
+				117,
+				80
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t6 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t6 w200.TextBounds",
+			[
+				117,
+				80
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t6 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t6 w400.TextBounds",
+			[
+				117,
+				80
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t6 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t7 w10.TextBounds",
+			[
+				14,
+				280
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t7 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 20 t7 w30.TextBounds",
+			[
+				28,
+				140
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t7 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t7 w50.TextBounds",
+			[
+				42,
+				100
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t7 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t7 w80.TextBounds",
+			[
+				70,
+				60
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t7 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t7 w100.TextBounds",
+			[
+				98,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t7 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t7 w120.TextBounds",
+			[
+				112,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t7 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t7 w150.TextBounds",
+			[
+				140,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t7 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t7 w200.TextBounds",
+			[
+				182,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t7 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t7 w400.TextBounds",
+			[
+				182,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t7 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t8 w10.TextBounds",
+			[
+				12,
+				400
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t8 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 20 t8 w30.TextBounds",
+			[
+				30,
+				120
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t8 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t8 w50.TextBounds",
+			[
+				50,
+				80
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t8 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t8 w80.TextBounds",
+			[
+				77,
+				60
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t8 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t8 w100.TextBounds",
+			[
+				98,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t8 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t8 w120.TextBounds",
+			[
+				98,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t8 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t8 w150.TextBounds",
+			[
+				98,
+				40
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t8 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t8 w200.TextBounds",
+			[
+				160,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t8 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t8 w400.TextBounds",
+			[
+				160,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t8 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t9 w10.TextBounds",
+			[
+				8,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t9 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t9 w30.TextBounds",
+			[
+				8,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t9 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t9 w50.TextBounds",
+			[
+				8,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t9 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t9 w80.TextBounds",
+			[
+				8,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t9 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t9 w100.TextBounds",
+			[
+				8,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t9 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t9 w120.TextBounds",
+			[
+				8,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t9 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t9 w150.TextBounds",
+			[
+				8,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t9 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t9 w200.TextBounds",
+			[
+				8,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t9 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t9 w400.TextBounds",
+			[
+				8,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t9 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t10 w10.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t10 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t10 w30.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t10 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t10 w50.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t10 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t10 w80.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t10 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t10 w100.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t10 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t10 w120.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t10 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t10 w150.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t10 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t10 w200.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t10 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 20 t10 w400.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap SourceSansPro 20 t10 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t1 w10.TextBounds",
+			[
+				22,
+				480
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t1 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t1 w30.TextBounds",
+			[
+				29,
+				480
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t1 w30.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t1 w50.TextBounds",
+			[
+				48,
+				384
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t1 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t1 w80.TextBounds",
+			[
+				70,
+				288
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t1 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t1 w100.TextBounds",
+			[
+				90,
+				224
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t1 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t1 w120.TextBounds",
+			[
+				108,
+				160
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t1 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t1 w150.TextBounds",
+			[
+				130,
+				128
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t1 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t1 w200.TextBounds",
+			[
+				200,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t1 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t1 w400.TextBounds",
+			[
+				386,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t1 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t2 w10.TextBounds",
+			[
+				19,
+				480
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t2 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t2 w30.TextBounds",
+			[
+				30,
+				480
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t2 w30.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t2 w50.TextBounds",
+			[
+				47,
+				352
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t2 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t2 w80.TextBounds",
+			[
+				76,
+				192
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t2 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t2 w100.TextBounds",
+			[
+				98,
+				160
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t2 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t2 w120.TextBounds",
+			[
+				118,
+				128
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t2 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t2 w150.TextBounds",
+			[
+				144,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t2 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t2 w200.TextBounds",
+			[
+				200,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t2 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t2 w400.TextBounds",
+			[
+				358,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t2 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t3 w10.TextBounds",
+			[
+				33,
+				160
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t3 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t3 w30.TextBounds",
+			[
+				15,
+				128
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t3 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t3 w50.TextBounds",
+			[
+				48,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t3 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t3 w80.TextBounds",
+			[
+				66,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t3 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t3 w100.TextBounds",
+			[
+				66,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t3 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t3 w120.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t3 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t3 w150.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t3 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t3 w200.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t3 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t3 w400.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t3 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t4 w10.TextBounds",
+			[
+				19,
+				480
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t4 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t4 w30.TextBounds",
+			[
+				28,
+				320
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t4 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t4 w50.TextBounds",
+			[
+				50,
+				192
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t4 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t4 w80.TextBounds",
+			[
+				73,
+				160
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t4 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t4 w100.TextBounds",
+			[
+				96,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t4 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t4 w120.TextBounds",
+			[
+				96,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t4 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t4 w150.TextBounds",
+			[
+				127,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t4 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t4 w200.TextBounds",
+			[
+				174,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t4 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t4 w400.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t4 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t5 w10.TextBounds",
+			[
+				29,
+				480
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t5 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t5 w30.TextBounds",
+			[
+				30,
+				256
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t5 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t5 w50.TextBounds",
+			[
+				50,
+				160
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t5 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t5 w80.TextBounds",
+			[
+				78,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t5 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t5 w100.TextBounds",
+			[
+				78,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t5 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t5 w120.TextBounds",
+			[
+				78,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t5 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t5 w150.TextBounds",
+			[
+				143,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t5 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t5 w200.TextBounds",
+			[
+				156,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t5 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t5 w400.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t5 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t6 w10.TextBounds",
+			[
+				19,
+				480
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t6 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t6 w30.TextBounds",
+			[
+				28,
+				480
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t6 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t6 w50.TextBounds",
+			[
+				48,
+				288
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t6 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t6 w80.TextBounds",
+			[
+				70,
+				224
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t6 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t6 w100.TextBounds",
+			[
+				92,
+				160
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t6 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t6 w120.TextBounds",
+			[
+				110,
+				160
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t6 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t6 w150.TextBounds",
+			[
+				110,
+				160
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t6 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t6 w200.TextBounds",
+			[
+				184,
+				128
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t6 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t6 w400.TextBounds",
+			[
+				184,
+				128
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t6 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t7 w10.TextBounds",
+			[
+				23,
+				448
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t7 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t7 w30.TextBounds",
+			[
+				23,
+				416
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t7 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t7 w50.TextBounds",
+			[
+				44,
+				224
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t7 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t7 w80.TextBounds",
+			[
+				66,
+				160
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t7 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t7 w100.TextBounds",
+			[
+				88,
+				128
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t7 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t7 w120.TextBounds",
+			[
+				111,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t7 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t7 w150.TextBounds",
+			[
+				132,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t7 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t7 w200.TextBounds",
+			[
+				198,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t7 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t7 w400.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t7 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t8 w10.TextBounds",
+			[
+				19,
+				480
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t8 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t8 w30.TextBounds",
+			[
+				30,
+				352
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t8 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t8 w50.TextBounds",
+			[
+				50,
+				192
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t8 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t8 w80.TextBounds",
+			[
+				80,
+				128
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t8 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t8 w100.TextBounds",
+			[
+				98,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t8 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t8 w120.TextBounds",
+			[
+				107,
+				96
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t8 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t8 w150.TextBounds",
+			[
+				143,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t8 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t8 w200.TextBounds",
+			[
+				156,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t8 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t8 w400.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t8 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t9 w10.TextBounds",
+			[
+				12,
+				64
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t9 w10.TextFits",
+			false
+		],
+		[
+			"wrap SourceSansPro 32 t9 w30.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t9 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t9 w50.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t9 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t9 w80.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t9 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t9 w100.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t9 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t9 w120.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t9 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t9 w150.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t9 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t9 w200.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t9 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t9 w400.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t9 w400.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t10 w10.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t10 w10.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t10 w30.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t10 w30.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t10 w50.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t10 w50.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t10 w80.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t10 w80.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t10 w100.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t10 w100.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t10 w120.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t10 w120.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t10 w150.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t10 w150.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t10 w200.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t10 w200.TextFits",
+			true
+		],
+		[
+			"wrap SourceSansPro 32 t10 w400.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap SourceSansPro 32 t10 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t1 w10.TextBounds",
+			[
+				11,
+				462
+			]
+		],
+		[
+			"wrap FredokaOne 14 t1 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 14 t1 w30.TextBounds",
+			[
+				30,
+				154
+			]
+		],
+		[
+			"wrap FredokaOne 14 t1 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t1 w50.TextBounds",
+			[
+				50,
+				98
+			]
+		],
+		[
+			"wrap FredokaOne 14 t1 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t1 w80.TextBounds",
+			[
+				73,
+				56
+			]
+		],
+		[
+			"wrap FredokaOne 14 t1 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t1 w100.TextBounds",
+			[
+				96,
+				42
+			]
+		],
+		[
+			"wrap FredokaOne 14 t1 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t1 w120.TextBounds",
+			[
+				118,
+				42
+			]
+		],
+		[
+			"wrap FredokaOne 14 t1 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t1 w150.TextBounds",
+			[
+				140,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t1 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t1 w200.TextBounds",
+			[
+				185,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t1 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t1 w400.TextBounds",
+			[
+				261,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t1 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t2 w10.TextBounds",
+			[
+				10,
+				434
+			]
+		],
+		[
+			"wrap FredokaOne 14 t2 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t2 w30.TextBounds",
+			[
+				30,
+				112
+			]
+		],
+		[
+			"wrap FredokaOne 14 t2 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t2 w50.TextBounds",
+			[
+				50,
+				70
+			]
+		],
+		[
+			"wrap FredokaOne 14 t2 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t2 w80.TextBounds",
+			[
+				80,
+				42
+			]
+		],
+		[
+			"wrap FredokaOne 14 t2 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t2 w100.TextBounds",
+			[
+				98,
+				42
+			]
+		],
+		[
+			"wrap FredokaOne 14 t2 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t2 w120.TextBounds",
+			[
+				117,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t2 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t2 w150.TextBounds",
+			[
+				148,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t2 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t2 w200.TextBounds",
+			[
+				192,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t2 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t2 w400.TextBounds",
+			[
+				225,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t2 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t3 w10.TextBounds",
+			[
+				8,
+				56
+			]
+		],
+		[
+			"wrap FredokaOne 14 t3 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t3 w30.TextBounds",
+			[
+				26,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t3 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t3 w50.TextBounds",
+			[
+				36,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t3 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t3 w80.TextBounds",
+			[
+				56,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t3 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t3 w100.TextBounds",
+			[
+				56,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t3 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t3 w120.TextBounds",
+			[
+				56,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t3 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t3 w150.TextBounds",
+			[
+				56,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t3 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t3 w200.TextBounds",
+			[
+				56,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t3 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t3 w400.TextBounds",
+			[
+				56,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t3 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t4 w10.TextBounds",
+			[
+				10,
+				238
+			]
+		],
+		[
+			"wrap FredokaOne 14 t4 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t4 w30.TextBounds",
+			[
+				28,
+				84
+			]
+		],
+		[
+			"wrap FredokaOne 14 t4 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t4 w50.TextBounds",
+			[
+				43,
+				56
+			]
+		],
+		[
+			"wrap FredokaOne 14 t4 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t4 w80.TextBounds",
+			[
+				69,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t4 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t4 w100.TextBounds",
+			[
+				94,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t4 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t4 w120.TextBounds",
+			[
+				94,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t4 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t4 w150.TextBounds",
+			[
+				124,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t4 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t4 w200.TextBounds",
+			[
+				124,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t4 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t4 w400.TextBounds",
+			[
+				124,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t4 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t5 w10.TextBounds",
+			[
+				10,
+				224
+			]
+		],
+		[
+			"wrap FredokaOne 14 t5 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t5 w30.TextBounds",
+			[
+				28,
+				70
+			]
+		],
+		[
+			"wrap FredokaOne 14 t5 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t5 w50.TextBounds",
+			[
+				43,
+				42
+			]
+		],
+		[
+			"wrap FredokaOne 14 t5 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t5 w80.TextBounds",
+			[
+				78,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t5 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t5 w100.TextBounds",
+			[
+				85,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t5 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t5 w120.TextBounds",
+			[
+				114,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t5 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t5 w150.TextBounds",
+			[
+				124,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t5 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t5 w200.TextBounds",
+			[
+				124,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t5 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t5 w400.TextBounds",
+			[
+				124,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t5 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t6 w10.TextBounds",
+			[
+				10,
+				336
+			]
+		],
+		[
+			"wrap FredokaOne 14 t6 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t6 w30.TextBounds",
+			[
+				26,
+				126
+			]
+		],
+		[
+			"wrap FredokaOne 14 t6 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t6 w50.TextBounds",
+			[
+				47,
+				84
+			]
+		],
+		[
+			"wrap FredokaOne 14 t6 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t6 w80.TextBounds",
+			[
+				59,
+				70
+			]
+		],
+		[
+			"wrap FredokaOne 14 t6 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t6 w100.TextBounds",
+			[
+				100,
+				56
+			]
+		],
+		[
+			"wrap FredokaOne 14 t6 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t6 w120.TextBounds",
+			[
+				100,
+				56
+			]
+		],
+		[
+			"wrap FredokaOne 14 t6 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t6 w150.TextBounds",
+			[
+				100,
+				56
+			]
+		],
+		[
+			"wrap FredokaOne 14 t6 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t6 w200.TextBounds",
+			[
+				100,
+				56
+			]
+		],
+		[
+			"wrap FredokaOne 14 t6 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t6 w400.TextBounds",
+			[
+				100,
+				56
+			]
+		],
+		[
+			"wrap FredokaOne 14 t6 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t7 w10.TextBounds",
+			[
+				10,
+				182
+			]
+		],
+		[
+			"wrap FredokaOne 14 t7 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t7 w30.TextBounds",
+			[
+				30,
+				70
+			]
+		],
+		[
+			"wrap FredokaOne 14 t7 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t7 w50.TextBounds",
+			[
+				50,
+				42
+			]
+		],
+		[
+			"wrap FredokaOne 14 t7 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t7 w80.TextBounds",
+			[
+				79,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t7 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t7 w100.TextBounds",
+			[
+				99,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t7 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t7 w120.TextBounds",
+			[
+				119,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t7 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t7 w150.TextBounds",
+			[
+				129,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t7 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t7 w200.TextBounds",
+			[
+				129,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t7 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t7 w400.TextBounds",
+			[
+				129,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t7 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t8 w10.TextBounds",
+			[
+				10,
+				294
+			]
+		],
+		[
+			"wrap FredokaOne 14 t8 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t8 w30.TextBounds",
+			[
+				30,
+				84
+			]
+		],
+		[
+			"wrap FredokaOne 14 t8 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t8 w50.TextBounds",
+			[
+				49,
+				56
+			]
+		],
+		[
+			"wrap FredokaOne 14 t8 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t8 w80.TextBounds",
+			[
+				80,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t8 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t8 w100.TextBounds",
+			[
+				86,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t8 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t8 w120.TextBounds",
+			[
+				86,
+				28
+			]
+		],
+		[
+			"wrap FredokaOne 14 t8 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t8 w150.TextBounds",
+			[
+				143,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t8 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t8 w200.TextBounds",
+			[
+				143,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t8 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t8 w400.TextBounds",
+			[
+				143,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t8 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t9 w10.TextBounds",
+			[
+				7,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t9 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t9 w30.TextBounds",
+			[
+				7,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t9 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t9 w50.TextBounds",
+			[
+				7,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t9 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t9 w80.TextBounds",
+			[
+				7,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t9 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t9 w100.TextBounds",
+			[
+				7,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t9 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t9 w120.TextBounds",
+			[
+				7,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t9 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t9 w150.TextBounds",
+			[
+				7,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t9 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t9 w200.TextBounds",
+			[
+				7,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t9 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t9 w400.TextBounds",
+			[
+				7,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t9 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t10 w10.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t10 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t10 w30.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t10 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t10 w50.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t10 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t10 w80.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t10 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t10 w100.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t10 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t10 w120.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t10 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t10 w150.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t10 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t10 w200.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t10 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 14 t10 w400.TextBounds",
+			[
+				0,
+				14
+			]
+		],
+		[
+			"wrap FredokaOne 14 t10 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t1 w10.TextBounds",
+			[
+				15,
+				500
+			]
+		],
+		[
+			"wrap FredokaOne 20 t1 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 20 t1 w30.TextBounds",
+			[
+				30,
+				300
+			]
+		],
+		[
+			"wrap FredokaOne 20 t1 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t1 w50.TextBounds",
+			[
+				48,
+				180
+			]
+		],
+		[
+			"wrap FredokaOne 20 t1 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t1 w80.TextBounds",
+			[
+				80,
+				100
+			]
+		],
+		[
+			"wrap FredokaOne 20 t1 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t1 w100.TextBounds",
+			[
+				90,
+				100
+			]
+		],
+		[
+			"wrap FredokaOne 20 t1 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t1 w120.TextBounds",
+			[
+				102,
+				80
+			]
+		],
+		[
+			"wrap FredokaOne 20 t1 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t1 w150.TextBounds",
+			[
+				136,
+				60
+			]
+		],
+		[
+			"wrap FredokaOne 20 t1 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t1 w200.TextBounds",
+			[
+				196,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t1 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t1 w400.TextBounds",
+			[
+				367,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t1 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t2 w10.TextBounds",
+			[
+				14,
+				500
+			]
+		],
+		[
+			"wrap FredokaOne 20 t2 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 20 t2 w30.TextBounds",
+			[
+				30,
+				260
+			]
+		],
+		[
+			"wrap FredokaOne 20 t2 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t2 w50.TextBounds",
+			[
+				50,
+				140
+			]
+		],
+		[
+			"wrap FredokaOne 20 t2 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t2 w80.TextBounds",
+			[
+				79,
+				100
+			]
+		],
+		[
+			"wrap FredokaOne 20 t2 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t2 w100.TextBounds",
+			[
+				97,
+				80
+			]
+		],
+		[
+			"wrap FredokaOne 20 t2 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t2 w120.TextBounds",
+			[
+				116,
+				60
+			]
+		],
+		[
+			"wrap FredokaOne 20 t2 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t2 w150.TextBounds",
+			[
+				146,
+				60
+			]
+		],
+		[
+			"wrap FredokaOne 20 t2 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t2 w200.TextBounds",
+			[
+				198,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t2 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t2 w400.TextBounds",
+			[
+				316,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t2 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t3 w10.TextBounds",
+			[
+				10,
+				80
+			]
+		],
+		[
+			"wrap FredokaOne 20 t3 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t3 w30.TextBounds",
+			[
+				29,
+				60
+			]
+		],
+		[
+			"wrap FredokaOne 20 t3 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t3 w50.TextBounds",
+			[
+				36,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t3 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t3 w80.TextBounds",
+			[
+				78,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t3 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t3 w100.TextBounds",
+			[
+				78,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t3 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t3 w120.TextBounds",
+			[
+				78,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t3 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t3 w150.TextBounds",
+			[
+				78,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t3 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t3 w200.TextBounds",
+			[
+				78,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t3 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t3 w400.TextBounds",
+			[
+				78,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t3 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t4 w10.TextBounds",
+			[
+				11,
+				360
+			]
+		],
+		[
+			"wrap FredokaOne 20 t4 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 20 t4 w30.TextBounds",
+			[
+				29,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 20 t4 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t4 w50.TextBounds",
+			[
+				50,
+				100
+			]
+		],
+		[
+			"wrap FredokaOne 20 t4 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t4 w80.TextBounds",
+			[
+				74,
+				60
+			]
+		],
+		[
+			"wrap FredokaOne 20 t4 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t4 w100.TextBounds",
+			[
+				97,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t4 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t4 w120.TextBounds",
+			[
+				97,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t4 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t4 w150.TextBounds",
+			[
+				133,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t4 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t4 w200.TextBounds",
+			[
+				174,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t4 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t4 w400.TextBounds",
+			[
+				174,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t4 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t5 w10.TextBounds",
+			[
+				13,
+				340
+			]
+		],
+		[
+			"wrap FredokaOne 20 t5 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 20 t5 w30.TextBounds",
+			[
+				30,
+				140
+			]
+		],
+		[
+			"wrap FredokaOne 20 t5 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t5 w50.TextBounds",
+			[
+				50,
+				80
+			]
+		],
+		[
+			"wrap FredokaOne 20 t5 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t5 w80.TextBounds",
+			[
+				60,
+				60
+			]
+		],
+		[
+			"wrap FredokaOne 20 t5 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t5 w100.TextBounds",
+			[
+				97,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t5 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t5 w120.TextBounds",
+			[
+				120,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t5 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t5 w150.TextBounds",
+			[
+				120,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t5 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t5 w200.TextBounds",
+			[
+				174,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t5 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t5 w400.TextBounds",
+			[
+				174,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t5 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t6 w10.TextBounds",
+			[
+				14,
+				500
+			]
+		],
+		[
+			"wrap FredokaOne 20 t6 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 20 t6 w30.TextBounds",
+			[
+				30,
+				200
+			]
+		],
+		[
+			"wrap FredokaOne 20 t6 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t6 w50.TextBounds",
+			[
+				48,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 20 t6 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t6 w80.TextBounds",
+			[
+				71,
+				100
+			]
+		],
+		[
+			"wrap FredokaOne 20 t6 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t6 w100.TextBounds",
+			[
+				83,
+				100
+			]
+		],
+		[
+			"wrap FredokaOne 20 t6 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t6 w120.TextBounds",
+			[
+				83,
+				100
+			]
+		],
+		[
+			"wrap FredokaOne 20 t6 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t6 w150.TextBounds",
+			[
+				141,
+				80
+			]
+		],
+		[
+			"wrap FredokaOne 20 t6 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t6 w200.TextBounds",
+			[
+				141,
+				80
+			]
+		],
+		[
+			"wrap FredokaOne 20 t6 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t6 w400.TextBounds",
+			[
+				141,
+				80
+			]
+		],
+		[
+			"wrap FredokaOne 20 t6 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t7 w10.TextBounds",
+			[
+				14,
+				280
+			]
+		],
+		[
+			"wrap FredokaOne 20 t7 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 20 t7 w30.TextBounds",
+			[
+				28,
+				140
+			]
+		],
+		[
+			"wrap FredokaOne 20 t7 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t7 w50.TextBounds",
+			[
+				42,
+				100
+			]
+		],
+		[
+			"wrap FredokaOne 20 t7 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t7 w80.TextBounds",
+			[
+				70,
+				60
+			]
+		],
+		[
+			"wrap FredokaOne 20 t7 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t7 w100.TextBounds",
+			[
+				98,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t7 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t7 w120.TextBounds",
+			[
+				112,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t7 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t7 w150.TextBounds",
+			[
+				140,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t7 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t7 w200.TextBounds",
+			[
+				182,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t7 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t7 w400.TextBounds",
+			[
+				182,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t7 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t8 w10.TextBounds",
+			[
+				14,
+				420
+			]
+		],
+		[
+			"wrap FredokaOne 20 t8 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 20 t8 w30.TextBounds",
+			[
+				28,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 20 t8 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t8 w50.TextBounds",
+			[
+				49,
+				100
+			]
+		],
+		[
+			"wrap FredokaOne 20 t8 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t8 w80.TextBounds",
+			[
+				76,
+				60
+			]
+		],
+		[
+			"wrap FredokaOne 20 t8 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t8 w100.TextBounds",
+			[
+				94,
+				60
+			]
+		],
+		[
+			"wrap FredokaOne 20 t8 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t8 w120.TextBounds",
+			[
+				112,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t8 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t8 w150.TextBounds",
+			[
+				122,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t8 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t8 w200.TextBounds",
+			[
+				122,
+				40
+			]
+		],
+		[
+			"wrap FredokaOne 20 t8 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t8 w400.TextBounds",
+			[
+				201,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t8 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t9 w10.TextBounds",
+			[
+				10,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t9 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t9 w30.TextBounds",
+			[
+				10,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t9 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t9 w50.TextBounds",
+			[
+				10,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t9 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t9 w80.TextBounds",
+			[
+				10,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t9 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t9 w100.TextBounds",
+			[
+				10,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t9 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t9 w120.TextBounds",
+			[
+				10,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t9 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t9 w150.TextBounds",
+			[
+				10,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t9 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t9 w200.TextBounds",
+			[
+				10,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t9 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t9 w400.TextBounds",
+			[
+				10,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t9 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t10 w10.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t10 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t10 w30.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t10 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t10 w50.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t10 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t10 w80.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t10 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t10 w100.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t10 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t10 w120.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t10 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t10 w150.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t10 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t10 w200.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t10 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 20 t10 w400.TextBounds",
+			[
+				0,
+				20
+			]
+		],
+		[
+			"wrap FredokaOne 20 t10 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t1 w10.TextBounds",
+			[
+				24,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t1 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t1 w30.TextBounds",
+			[
+				29,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t1 w30.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t1 w50.TextBounds",
+			[
+				48,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t1 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t1 w80.TextBounds",
+			[
+				75,
+				288
+			]
+		],
+		[
+			"wrap FredokaOne 32 t1 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t1 w100.TextBounds",
+			[
+				81,
+				288
+			]
+		],
+		[
+			"wrap FredokaOne 32 t1 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t1 w120.TextBounds",
+			[
+				112,
+				224
+			]
+		],
+		[
+			"wrap FredokaOne 32 t1 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t1 w150.TextBounds",
+			[
+				142,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 32 t1 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t1 w200.TextBounds",
+			[
+				192,
+				128
+			]
+		],
+		[
+			"wrap FredokaOne 32 t1 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t1 w400.TextBounds",
+			[
+				345,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t1 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t2 w10.TextBounds",
+			[
+				22,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t2 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t2 w30.TextBounds",
+			[
+				30,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t2 w30.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t2 w50.TextBounds",
+			[
+				49,
+				384
+			]
+		],
+		[
+			"wrap FredokaOne 32 t2 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t2 w80.TextBounds",
+			[
+				80,
+				224
+			]
+		],
+		[
+			"wrap FredokaOne 32 t2 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t2 w100.TextBounds",
+			[
+				95,
+				192
+			]
+		],
+		[
+			"wrap FredokaOne 32 t2 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t2 w120.TextBounds",
+			[
+				117,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 32 t2 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t2 w150.TextBounds",
+			[
+				147,
+				128
+			]
+		],
+		[
+			"wrap FredokaOne 32 t2 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t2 w200.TextBounds",
+			[
+				200,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t2 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t2 w400.TextBounds",
+			[
+				399,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t2 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t3 w10.TextBounds",
+			[
+				42,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 32 t3 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t3 w30.TextBounds",
+			[
+				17,
+				128
+			]
+		],
+		[
+			"wrap FredokaOne 32 t3 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t3 w50.TextBounds",
+			[
+				46,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t3 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t3 w80.TextBounds",
+			[
+				80,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t3 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t3 w100.TextBounds",
+			[
+				80,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t3 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t3 w120.TextBounds",
+			[
+				80,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t3 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t3 w150.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t3 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t3 w200.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t3 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t3 w400.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t3 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t4 w10.TextBounds",
+			[
+				23,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t4 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t4 w30.TextBounds",
+			[
+				30,
+				384
+			]
+		],
+		[
+			"wrap FredokaOne 32 t4 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t4 w50.TextBounds",
+			[
+				45,
+				256
+			]
+		],
+		[
+			"wrap FredokaOne 32 t4 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t4 w80.TextBounds",
+			[
+				80,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 32 t4 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t4 w100.TextBounds",
+			[
+				96,
+				128
+			]
+		],
+		[
+			"wrap FredokaOne 32 t4 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t4 w120.TextBounds",
+			[
+				116,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t4 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t4 w150.TextBounds",
+			[
+				116,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t4 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t4 w200.TextBounds",
+			[
+				153,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t4 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t4 w400.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t4 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t5 w10.TextBounds",
+			[
+				36,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t5 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t5 w30.TextBounds",
+			[
+				30,
+				352
+			]
+		],
+		[
+			"wrap FredokaOne 32 t5 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t5 w50.TextBounds",
+			[
+				48,
+				192
+			]
+		],
+		[
+			"wrap FredokaOne 32 t5 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t5 w80.TextBounds",
+			[
+				79,
+				128
+			]
+		],
+		[
+			"wrap FredokaOne 32 t5 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t5 w100.TextBounds",
+			[
+				95,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t5 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t5 w120.TextBounds",
+			[
+				95,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t5 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t5 w150.TextBounds",
+			[
+				95,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t5 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t5 w200.TextBounds",
+			[
+				189,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t5 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t5 w400.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t5 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t6 w10.TextBounds",
+			[
+				23,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t6 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t6 w30.TextBounds",
+			[
+				29,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t6 w30.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t6 w50.TextBounds",
+			[
+				50,
+				320
+			]
+		],
+		[
+			"wrap FredokaOne 32 t6 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t6 w80.TextBounds",
+			[
+				76,
+				256
+			]
+		],
+		[
+			"wrap FredokaOne 32 t6 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t6 w100.TextBounds",
+			[
+				85,
+				224
+			]
+		],
+		[
+			"wrap FredokaOne 32 t6 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t6 w120.TextBounds",
+			[
+				112,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 32 t6 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t6 w150.TextBounds",
+			[
+				130,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 32 t6 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t6 w200.TextBounds",
+			[
+				130,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 32 t6 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t6 w400.TextBounds",
+			[
+				222,
+				128
+			]
+		],
+		[
+			"wrap FredokaOne 32 t6 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t7 w10.TextBounds",
+			[
+				23,
+				448
+			]
+		],
+		[
+			"wrap FredokaOne 32 t7 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t7 w30.TextBounds",
+			[
+				23,
+				416
+			]
+		],
+		[
+			"wrap FredokaOne 32 t7 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t7 w50.TextBounds",
+			[
+				44,
+				224
+			]
+		],
+		[
+			"wrap FredokaOne 32 t7 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t7 w80.TextBounds",
+			[
+				66,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 32 t7 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t7 w100.TextBounds",
+			[
+				88,
+				128
+			]
+		],
+		[
+			"wrap FredokaOne 32 t7 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t7 w120.TextBounds",
+			[
+				111,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t7 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t7 w150.TextBounds",
+			[
+				132,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t7 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t7 w200.TextBounds",
+			[
+				198,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t7 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t7 w400.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t7 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t8 w10.TextBounds",
+			[
+				23,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t8 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t8 w30.TextBounds",
+			[
+				29,
+				480
+			]
+		],
+		[
+			"wrap FredokaOne 32 t8 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t8 w50.TextBounds",
+			[
+				48,
+				256
+			]
+		],
+		[
+			"wrap FredokaOne 32 t8 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t8 w80.TextBounds",
+			[
+				78,
+				160
+			]
+		],
+		[
+			"wrap FredokaOne 32 t8 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t8 w100.TextBounds",
+			[
+				99,
+				128
+			]
+		],
+		[
+			"wrap FredokaOne 32 t8 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t8 w120.TextBounds",
+			[
+				119,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t8 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t8 w150.TextBounds",
+			[
+				150,
+				96
+			]
+		],
+		[
+			"wrap FredokaOne 32 t8 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t8 w200.TextBounds",
+			[
+				192,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t8 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t8 w400.TextBounds",
+			[
+				318,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t8 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t9 w10.TextBounds",
+			[
+				16,
+				64
+			]
+		],
+		[
+			"wrap FredokaOne 32 t9 w10.TextFits",
+			false
+		],
+		[
+			"wrap FredokaOne 32 t9 w30.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t9 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t9 w50.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t9 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t9 w80.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t9 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t9 w100.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t9 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t9 w120.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t9 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t9 w150.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t9 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t9 w200.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t9 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t9 w400.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t9 w400.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t10 w10.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t10 w10.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t10 w30.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t10 w30.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t10 w50.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t10 w50.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t10 w80.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t10 w80.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t10 w100.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t10 w100.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t10 w120.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t10 w120.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t10 w150.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t10 w150.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t10 w200.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t10 w200.TextFits",
+			true
+		],
+		[
+			"wrap FredokaOne 32 t10 w400.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"wrap FredokaOne 32 t10 w400.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t1 50x20.TextBounds",
+			[
+				480,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t1 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t1 100x30.TextBounds",
+			[
+				480,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t1 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t1 200x50.TextBounds",
+			[
+				480,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t1 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t1 300x100.TextBounds",
+			[
+				480,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t1 300x100.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t1 80x80.TextBounds",
+			[
+				480,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t1 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t1 400x40.TextBounds",
+			[
+				480,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t1 400x40.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t1 30x200.TextBounds",
+			[
+				480,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t1 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t2 50x20.TextBounds",
+			[
+				419,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t2 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t2 100x30.TextBounds",
+			[
+				419,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t2 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t2 200x50.TextBounds",
+			[
+				419,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t2 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t2 300x100.TextBounds",
+			[
+				419,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t2 300x100.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t2 80x80.TextBounds",
+			[
+				419,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t2 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t2 400x40.TextBounds",
+			[
+				419,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t2 400x40.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t2 30x200.TextBounds",
+			[
+				419,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t2 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t3 50x20.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t3 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t3 100x30.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t3 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t3 200x50.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t3 200x50.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t3 300x100.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t3 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t3 80x80.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t3 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t3 400x40.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t3 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t3 30x200.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t3 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t4 50x20.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t4 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t4 100x30.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t4 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t4 200x50.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t4 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t4 300x100.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t4 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t4 80x80.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t4 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t4 400x40.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t4 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t4 30x200.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t4 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t5 50x20.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t5 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t5 100x30.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t5 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t5 200x50.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t5 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t5 300x100.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t5 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t5 80x80.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t5 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t5 400x40.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t5 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t5 30x200.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t5 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t6 50x20.TextBounds",
+			[
+				184,
+				128
+			]
+		],
+		[
+			"scaled SourceSansPro false t6 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t6 100x30.TextBounds",
+			[
+				184,
+				128
+			]
+		],
+		[
+			"scaled SourceSansPro false t6 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t6 200x50.TextBounds",
+			[
+				184,
+				128
+			]
+		],
+		[
+			"scaled SourceSansPro false t6 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t6 300x100.TextBounds",
+			[
+				184,
+				128
+			]
+		],
+		[
+			"scaled SourceSansPro false t6 300x100.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t6 80x80.TextBounds",
+			[
+				184,
+				128
+			]
+		],
+		[
+			"scaled SourceSansPro false t6 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t6 400x40.TextBounds",
+			[
+				184,
+				128
+			]
+		],
+		[
+			"scaled SourceSansPro false t6 400x40.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t6 30x200.TextBounds",
+			[
+				184,
+				128
+			]
+		],
+		[
+			"scaled SourceSansPro false t6 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t7 50x20.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t7 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t7 100x30.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t7 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t7 200x50.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t7 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t7 300x100.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t7 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t7 80x80.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t7 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t7 400x40.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t7 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t7 30x200.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t7 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t8 50x20.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t8 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t8 100x30.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t8 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t8 200x50.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t8 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t8 300x100.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t8 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t8 80x80.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t8 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t8 400x40.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t8 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t8 30x200.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t8 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t9 50x20.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t9 50x20.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t9 100x30.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t9 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t9 200x50.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t9 200x50.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t9 300x100.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t9 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t9 80x80.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t9 80x80.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t9 400x40.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t9 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t9 30x200.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t9 30x200.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t10 50x20.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t10 50x20.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t10 100x30.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t10 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro false t10 200x50.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t10 200x50.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t10 300x100.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t10 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t10 80x80.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t10 80x80.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t10 400x40.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t10 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro false t10 30x200.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro false t10 30x200.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t1 50x20.TextBounds",
+			[
+				48,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t1 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t1 100x30.TextBounds",
+			[
+				90,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t1 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t1 200x50.TextBounds",
+			[
+				200,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t1 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t1 300x100.TextBounds",
+			[
+				292,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t1 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t1 80x80.TextBounds",
+			[
+				70,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t1 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t1 400x40.TextBounds",
+			[
+				386,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t1 400x40.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t1 30x200.TextBounds",
+			[
+				29,
+				192
+			]
+		],
+		[
+			"scaled SourceSansPro true t1 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t2 50x20.TextBounds",
+			[
+				47,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t2 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t2 100x30.TextBounds",
+			[
+				98,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t2 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t2 200x50.TextBounds",
+			[
+				200,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t2 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t2 300x100.TextBounds",
+			[
+				300,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t2 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t2 80x80.TextBounds",
+			[
+				76,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t2 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t2 400x40.TextBounds",
+			[
+				358,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t2 400x40.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t2 30x200.TextBounds",
+			[
+				30,
+				192
+			]
+		],
+		[
+			"scaled SourceSansPro true t2 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t3 50x20.TextBounds",
+			[
+				48,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t3 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t3 100x30.TextBounds",
+			[
+				66,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t3 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t3 200x50.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t3 200x50.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t3 300x100.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t3 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t3 80x80.TextBounds",
+			[
+				66,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t3 80x80.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t3 400x40.TextBounds",
+			[
+				101,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t3 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t3 30x200.TextBounds",
+			[
+				15,
+				128
+			]
+		],
+		[
+			"scaled SourceSansPro true t3 30x200.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t4 50x20.TextBounds",
+			[
+				50,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t4 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t4 100x30.TextBounds",
+			[
+				96,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t4 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t4 200x50.TextBounds",
+			[
+				174,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t4 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t4 300x100.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t4 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t4 80x80.TextBounds",
+			[
+				73,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t4 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t4 400x40.TextBounds",
+			[
+				228,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t4 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t4 30x200.TextBounds",
+			[
+				28,
+				192
+			]
+		],
+		[
+			"scaled SourceSansPro true t4 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t5 50x20.TextBounds",
+			[
+				50,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t5 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t5 100x30.TextBounds",
+			[
+				78,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t5 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t5 200x50.TextBounds",
+			[
+				156,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t5 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t5 300x100.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t5 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t5 80x80.TextBounds",
+			[
+				78,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t5 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t5 400x40.TextBounds",
+			[
+				225,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t5 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t5 30x200.TextBounds",
+			[
+				30,
+				192
+			]
+		],
+		[
+			"scaled SourceSansPro true t5 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t6 50x20.TextBounds",
+			[
+				48,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t6 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t6 100x30.TextBounds",
+			[
+				92,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t6 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t6 200x50.TextBounds",
+			[
+				184,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t6 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t6 300x100.TextBounds",
+			[
+				184,
+				96
+			]
+		],
+		[
+			"scaled SourceSansPro true t6 300x100.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t6 80x80.TextBounds",
+			[
+				70,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t6 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t6 400x40.TextBounds",
+			[
+				184,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t6 400x40.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t6 30x200.TextBounds",
+			[
+				28,
+				192
+			]
+		],
+		[
+			"scaled SourceSansPro true t6 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t7 50x20.TextBounds",
+			[
+				44,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t7 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t7 100x30.TextBounds",
+			[
+				88,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t7 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t7 200x50.TextBounds",
+			[
+				198,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t7 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t7 300x100.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t7 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t7 80x80.TextBounds",
+			[
+				66,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t7 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t7 400x40.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t7 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t7 30x200.TextBounds",
+			[
+				23,
+				192
+			]
+		],
+		[
+			"scaled SourceSansPro true t7 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t8 50x20.TextBounds",
+			[
+				50,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t8 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t8 100x30.TextBounds",
+			[
+				98,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t8 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t8 200x50.TextBounds",
+			[
+				156,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t8 200x50.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t8 300x100.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t8 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t8 80x80.TextBounds",
+			[
+				80,
+				64
+			]
+		],
+		[
+			"scaled SourceSansPro true t8 80x80.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t8 400x40.TextBounds",
+			[
+				252,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t8 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t8 30x200.TextBounds",
+			[
+				30,
+				192
+			]
+		],
+		[
+			"scaled SourceSansPro true t8 30x200.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t9 50x20.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t9 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t9 100x30.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t9 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t9 200x50.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t9 200x50.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t9 300x100.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t9 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t9 80x80.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t9 80x80.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t9 400x40.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t9 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t9 30x200.TextBounds",
+			[
+				12,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t9 30x200.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t10 50x20.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t10 50x20.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t10 100x30.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t10 100x30.TextFits",
+			false
+		],
+		[
+			"scaled SourceSansPro true t10 200x50.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t10 200x50.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t10 300x100.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t10 300x100.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t10 80x80.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t10 80x80.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t10 400x40.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t10 400x40.TextFits",
+			true
+		],
+		[
+			"scaled SourceSansPro true t10 30x200.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled SourceSansPro true t10 30x200.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t1 50x20.TextBounds",
+			[
+				580,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t1 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t1 100x30.TextBounds",
+			[
+				580,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t1 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t1 200x50.TextBounds",
+			[
+				580,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t1 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t1 300x100.TextBounds",
+			[
+				580,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t1 300x100.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t1 80x80.TextBounds",
+			[
+				580,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t1 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t1 400x40.TextBounds",
+			[
+				580,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t1 400x40.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t1 30x200.TextBounds",
+			[
+				580,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t1 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t2 50x20.TextBounds",
+			[
+				500,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t2 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t2 100x30.TextBounds",
+			[
+				500,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t2 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t2 200x50.TextBounds",
+			[
+				500,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t2 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t2 300x100.TextBounds",
+			[
+				500,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t2 300x100.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t2 80x80.TextBounds",
+			[
+				500,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t2 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t2 400x40.TextBounds",
+			[
+				500,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t2 400x40.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t2 30x200.TextBounds",
+			[
+				500,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t2 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t3 50x20.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t3 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t3 100x30.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t3 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t3 200x50.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t3 200x50.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t3 300x100.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t3 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t3 80x80.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t3 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t3 400x40.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t3 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t3 30x200.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t3 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t4 50x20.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t4 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t4 100x30.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t4 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t4 200x50.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t4 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t4 300x100.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t4 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t4 80x80.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t4 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t4 400x40.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t4 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t4 30x200.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t4 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t5 50x20.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t5 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t5 100x30.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t5 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t5 200x50.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t5 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t5 300x100.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t5 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t5 80x80.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t5 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t5 400x40.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t5 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t5 30x200.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t5 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t6 50x20.TextBounds",
+			[
+				222,
+				128
+			]
+		],
+		[
+			"scaled FredokaOne false t6 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t6 100x30.TextBounds",
+			[
+				222,
+				128
+			]
+		],
+		[
+			"scaled FredokaOne false t6 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t6 200x50.TextBounds",
+			[
+				222,
+				128
+			]
+		],
+		[
+			"scaled FredokaOne false t6 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t6 300x100.TextBounds",
+			[
+				222,
+				128
+			]
+		],
+		[
+			"scaled FredokaOne false t6 300x100.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t6 80x80.TextBounds",
+			[
+				222,
+				128
+			]
+		],
+		[
+			"scaled FredokaOne false t6 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t6 400x40.TextBounds",
+			[
+				222,
+				128
+			]
+		],
+		[
+			"scaled FredokaOne false t6 400x40.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t6 30x200.TextBounds",
+			[
+				222,
+				128
+			]
+		],
+		[
+			"scaled FredokaOne false t6 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t7 50x20.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t7 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t7 100x30.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t7 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t7 200x50.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t7 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t7 300x100.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t7 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t7 80x80.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t7 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t7 400x40.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t7 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t7 30x200.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t7 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t8 50x20.TextBounds",
+			[
+				318,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t8 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t8 100x30.TextBounds",
+			[
+				318,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t8 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t8 200x50.TextBounds",
+			[
+				318,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t8 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t8 300x100.TextBounds",
+			[
+				318,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t8 300x100.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t8 80x80.TextBounds",
+			[
+				318,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t8 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t8 400x40.TextBounds",
+			[
+				318,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t8 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t8 30x200.TextBounds",
+			[
+				318,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t8 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t9 50x20.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t9 50x20.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t9 100x30.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t9 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t9 200x50.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t9 200x50.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t9 300x100.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t9 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t9 80x80.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t9 80x80.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t9 400x40.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t9 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t9 30x200.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t9 30x200.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t10 50x20.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t10 50x20.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t10 100x30.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t10 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne false t10 200x50.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t10 200x50.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t10 300x100.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t10 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t10 80x80.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t10 80x80.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t10 400x40.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t10 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne false t10 30x200.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne false t10 30x200.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t1 50x20.TextBounds",
+			[
+				48,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t1 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t1 100x30.TextBounds",
+			[
+				81,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t1 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t1 200x50.TextBounds",
+			[
+				192,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t1 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t1 300x100.TextBounds",
+			[
+				263,
+				96
+			]
+		],
+		[
+			"scaled FredokaOne true t1 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t1 80x80.TextBounds",
+			[
+				75,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t1 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t1 400x40.TextBounds",
+			[
+				345,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t1 400x40.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t1 30x200.TextBounds",
+			[
+				29,
+				192
+			]
+		],
+		[
+			"scaled FredokaOne true t1 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t2 50x20.TextBounds",
+			[
+				49,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t2 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t2 100x30.TextBounds",
+			[
+				95,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t2 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t2 200x50.TextBounds",
+			[
+				200,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t2 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t2 300x100.TextBounds",
+			[
+				298,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t2 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t2 80x80.TextBounds",
+			[
+				80,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t2 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t2 400x40.TextBounds",
+			[
+				399,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t2 400x40.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t2 30x200.TextBounds",
+			[
+				30,
+				192
+			]
+		],
+		[
+			"scaled FredokaOne true t2 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t3 50x20.TextBounds",
+			[
+				46,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t3 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t3 100x30.TextBounds",
+			[
+				80,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t3 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t3 200x50.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t3 200x50.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t3 300x100.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t3 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t3 80x80.TextBounds",
+			[
+				80,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t3 80x80.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t3 400x40.TextBounds",
+			[
+				124,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t3 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t3 30x200.TextBounds",
+			[
+				17,
+				128
+			]
+		],
+		[
+			"scaled FredokaOne true t3 30x200.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t4 50x20.TextBounds",
+			[
+				45,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t4 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t4 100x30.TextBounds",
+			[
+				96,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t4 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t4 200x50.TextBounds",
+			[
+				153,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t4 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t4 300x100.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t4 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t4 80x80.TextBounds",
+			[
+				80,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t4 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t4 400x40.TextBounds",
+			[
+				276,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t4 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t4 30x200.TextBounds",
+			[
+				30,
+				192
+			]
+		],
+		[
+			"scaled FredokaOne true t4 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t5 50x20.TextBounds",
+			[
+				48,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t5 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t5 100x30.TextBounds",
+			[
+				95,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t5 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t5 200x50.TextBounds",
+			[
+				189,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t5 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t5 300x100.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t5 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t5 80x80.TextBounds",
+			[
+				79,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t5 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t5 400x40.TextBounds",
+			[
+				275,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t5 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t5 30x200.TextBounds",
+			[
+				30,
+				192
+			]
+		],
+		[
+			"scaled FredokaOne true t5 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t6 50x20.TextBounds",
+			[
+				50,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t6 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t6 100x30.TextBounds",
+			[
+				85,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t6 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t6 200x50.TextBounds",
+			[
+				130,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t6 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t6 300x100.TextBounds",
+			[
+				222,
+				96
+			]
+		],
+		[
+			"scaled FredokaOne true t6 300x100.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t6 80x80.TextBounds",
+			[
+				76,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t6 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t6 400x40.TextBounds",
+			[
+				222,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t6 400x40.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t6 30x200.TextBounds",
+			[
+				29,
+				192
+			]
+		],
+		[
+			"scaled FredokaOne true t6 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t7 50x20.TextBounds",
+			[
+				44,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t7 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t7 100x30.TextBounds",
+			[
+				88,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t7 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t7 200x50.TextBounds",
+			[
+				198,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t7 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t7 300x100.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t7 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t7 80x80.TextBounds",
+			[
+				66,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t7 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t7 400x40.TextBounds",
+			[
+				286,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t7 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t7 30x200.TextBounds",
+			[
+				23,
+				192
+			]
+		],
+		[
+			"scaled FredokaOne true t7 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t8 50x20.TextBounds",
+			[
+				48,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t8 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t8 100x30.TextBounds",
+			[
+				99,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t8 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t8 200x50.TextBounds",
+			[
+				192,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t8 200x50.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t8 300x100.TextBounds",
+			[
+				192,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t8 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t8 80x80.TextBounds",
+			[
+				78,
+				64
+			]
+		],
+		[
+			"scaled FredokaOne true t8 80x80.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t8 400x40.TextBounds",
+			[
+				318,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t8 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t8 30x200.TextBounds",
+			[
+				29,
+				192
+			]
+		],
+		[
+			"scaled FredokaOne true t8 30x200.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t9 50x20.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t9 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t9 100x30.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t9 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t9 200x50.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t9 200x50.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t9 300x100.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t9 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t9 80x80.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t9 80x80.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t9 400x40.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t9 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t9 30x200.TextBounds",
+			[
+				16,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t9 30x200.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t10 50x20.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t10 50x20.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t10 100x30.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t10 100x30.TextFits",
+			false
+		],
+		[
+			"scaled FredokaOne true t10 200x50.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t10 200x50.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t10 300x100.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t10 300x100.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t10 80x80.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t10 80x80.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t10 400x40.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t10 400x40.TextFits",
+			true
+		],
+		[
+			"scaled FredokaOne true t10 30x200.TextBounds",
+			[
+				0,
+				32
+			]
+		],
+		[
+			"scaled FredokaOne true t10 30x200.TextFits",
+			true
+		],
+		[
+			"lineheight 14 0.5 lines1.TextBounds",
+			[
+				19,
+				14
+			]
+		],
+		[
+			"lineheight 14 0.5 lines2.TextBounds",
+			[
+				19,
+				21
+			]
+		],
+		[
+			"lineheight 14 0.5 lines3.TextBounds",
+			[
+				26,
+				28
+			]
+		],
+		[
+			"lineheight 14 0.8 lines1.TextBounds",
+			[
+				19,
+				14
+			]
+		],
+		[
+			"lineheight 14 0.8 lines2.TextBounds",
+			[
+				19,
+				26
+			]
+		],
+		[
+			"lineheight 14 0.8 lines3.TextBounds",
+			[
+				26,
+				37
+			]
+		],
+		[
+			"lineheight 14 1 lines1.TextBounds",
+			[
+				19,
+				14
+			]
+		],
+		[
+			"lineheight 14 1 lines2.TextBounds",
+			[
+				19,
+				28
+			]
+		],
+		[
+			"lineheight 14 1 lines3.TextBounds",
+			[
+				26,
+				42
+			]
+		],
+		[
+			"lineheight 14 1.2 lines1.TextBounds",
+			[
+				19,
+				14
+			]
+		],
+		[
+			"lineheight 14 1.2 lines2.TextBounds",
+			[
+				19,
+				31
+			]
+		],
+		[
+			"lineheight 14 1.2 lines3.TextBounds",
+			[
+				26,
+				48
+			]
+		],
+		[
+			"lineheight 14 1.5 lines1.TextBounds",
+			[
+				19,
+				14
+			]
+		],
+		[
+			"lineheight 14 1.5 lines2.TextBounds",
+			[
+				19,
+				35
+			]
+		],
+		[
+			"lineheight 14 1.5 lines3.TextBounds",
+			[
+				26,
+				56
+			]
+		],
+		[
+			"lineheight 14 2 lines1.TextBounds",
+			[
+				19,
+				14
+			]
+		],
+		[
+			"lineheight 14 2 lines2.TextBounds",
+			[
+				19,
+				42
+			]
+		],
+		[
+			"lineheight 14 2 lines3.TextBounds",
+			[
+				26,
+				70
+			]
+		],
+		[
+			"lineheight 14 3 lines1.TextBounds",
+			[
+				19,
+				14
+			]
+		],
+		[
+			"lineheight 14 3 lines2.TextBounds",
+			[
+				19,
+				56
+			]
+		],
+		[
+			"lineheight 14 3 lines3.TextBounds",
+			[
+				26,
+				98
+			]
+		],
+		[
+			"lineheight 20 0.5 lines1.TextBounds",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"lineheight 20 0.5 lines2.TextBounds",
+			[
+				26,
+				30
+			]
+		],
+		[
+			"lineheight 20 0.5 lines3.TextBounds",
+			[
+				37,
+				40
+			]
+		],
+		[
+			"lineheight 20 0.8 lines1.TextBounds",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"lineheight 20 0.8 lines2.TextBounds",
+			[
+				26,
+				36
+			]
+		],
+		[
+			"lineheight 20 0.8 lines3.TextBounds",
+			[
+				37,
+				52
+			]
+		],
+		[
+			"lineheight 20 1 lines1.TextBounds",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"lineheight 20 1 lines2.TextBounds",
+			[
+				26,
+				40
+			]
+		],
+		[
+			"lineheight 20 1 lines3.TextBounds",
+			[
+				37,
+				60
+			]
+		],
+		[
+			"lineheight 20 1.2 lines1.TextBounds",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"lineheight 20 1.2 lines2.TextBounds",
+			[
+				26,
+				44
+			]
+		],
+		[
+			"lineheight 20 1.2 lines3.TextBounds",
+			[
+				37,
+				68
+			]
+		],
+		[
+			"lineheight 20 1.5 lines1.TextBounds",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"lineheight 20 1.5 lines2.TextBounds",
+			[
+				26,
+				50
+			]
+		],
+		[
+			"lineheight 20 1.5 lines3.TextBounds",
+			[
+				37,
+				80
+			]
+		],
+		[
+			"lineheight 20 2 lines1.TextBounds",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"lineheight 20 2 lines2.TextBounds",
+			[
+				26,
+				60
+			]
+		],
+		[
+			"lineheight 20 2 lines3.TextBounds",
+			[
+				37,
+				100
+			]
+		],
+		[
+			"lineheight 20 3 lines1.TextBounds",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"lineheight 20 3 lines2.TextBounds",
+			[
+				26,
+				80
+			]
+		],
+		[
+			"lineheight 20 3 lines3.TextBounds",
+			[
+				37,
+				140
+			]
+		],
+		[
+			"lineheight 32 0.5 lines1.TextBounds",
+			[
+				42,
+				32
+			]
+		],
+		[
+			"lineheight 32 0.5 lines2.TextBounds",
+			[
+				42,
+				48
+			]
+		],
+		[
+			"lineheight 32 0.5 lines3.TextBounds",
+			[
+				58,
+				64
+			]
+		],
+		[
+			"lineheight 32 0.8 lines1.TextBounds",
+			[
+				42,
+				32
+			]
+		],
+		[
+			"lineheight 32 0.8 lines2.TextBounds",
+			[
+				42,
+				58
+			]
+		],
+		[
+			"lineheight 32 0.8 lines3.TextBounds",
+			[
+				58,
+				84
+			]
+		],
+		[
+			"lineheight 32 1 lines1.TextBounds",
+			[
+				42,
+				32
+			]
+		],
+		[
+			"lineheight 32 1 lines2.TextBounds",
+			[
+				42,
+				64
+			]
+		],
+		[
+			"lineheight 32 1 lines3.TextBounds",
+			[
+				58,
+				96
+			]
+		],
+		[
+			"lineheight 32 1.2 lines1.TextBounds",
+			[
+				42,
+				32
+			]
+		],
+		[
+			"lineheight 32 1.2 lines2.TextBounds",
+			[
+				42,
+				71
+			]
+		],
+		[
+			"lineheight 32 1.2 lines3.TextBounds",
+			[
+				58,
+				109
+			]
+		],
+		[
+			"lineheight 32 1.5 lines1.TextBounds",
+			[
+				42,
+				32
+			]
+		],
+		[
+			"lineheight 32 1.5 lines2.TextBounds",
+			[
+				42,
+				80
+			]
+		],
+		[
+			"lineheight 32 1.5 lines3.TextBounds",
+			[
+				58,
+				128
+			]
+		],
+		[
+			"lineheight 32 2 lines1.TextBounds",
+			[
+				42,
+				32
+			]
+		],
+		[
+			"lineheight 32 2 lines2.TextBounds",
+			[
+				42,
+				96
+			]
+		],
+		[
+			"lineheight 32 2 lines3.TextBounds",
+			[
+				58,
+				160
+			]
+		],
+		[
+			"lineheight 32 3 lines1.TextBounds",
+			[
+				42,
+				32
+			]
+		],
+		[
+			"lineheight 32 3 lines2.TextBounds",
+			[
+				42,
+				128
+			]
+		],
+		[
+			"lineheight 32 3 lines3.TextBounds",
+			[
+				58,
+				224
+			]
+		]
+	]
 }
