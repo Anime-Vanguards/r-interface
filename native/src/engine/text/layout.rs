@@ -438,6 +438,13 @@ fn continues_emoji(code: u32) -> bool {
     matches!(code, 0xFE00..=0xFE0F | 0x200D | 0x1F3FB..=0x1F3FF | 0x20E3 | 0xE0020..=0xE007F)
 }
 
+/// A combining mark any letter can carry (the blocks of combining diacritical marks; U+20E3 ends a keycap emoji,
+/// [`continues_emoji`]). A script's own marks come from the face its letters come from.
+#[inline]
+fn combining(code: u32) -> bool {
+    matches!(code, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20E2 | 0x20E4..=0x20F0 | 0xFE20..=0xFE2F)
+}
+
 /// Default ignorables HarfBuzz hides when no ligature took them (hb_ot_hide_default_ignorables): zero
 /// width spaces and joiners, word joiners, variation selectors, the BOM and tags.
 #[inline]
@@ -492,6 +499,27 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
             }
         }
         faces.push(chosen);
+    }
+    // A character and the combining marks after it are one grapheme cluster, and a cluster takes a face that has all of it: where
+    // the character's face lacks one of its marks, all of it comes from the first fallback that has them all. Measured (Studio
+    // 0.751, 1.5x, recording ui-text/text-unicode): the "l", "g" and "o" of "l\u{335}g\u{336}o\u{337}" are Arimo's, so the text
+    // they end is 45 px in SourceSans and 46 in BuilderSans at 22, and 115 at 56, where the label's own letters give 42, 44, 110.
+    let mut start = 0;
+    while start < codepoints.len() {
+        let end = start + 1 + codepoints[start + 1..].iter().take_while(|&&(code, _)| combining(code)).count();
+        let cluster = &codepoints[start..end];
+        let whole = |id: FaceId| cluster.iter().all(|&(code, _)| fonts.face(id).font.has_glyph(code));
+        if cluster.len() > 1 && !is_space(cluster[0].0) && !whole(faces[start]) {
+            let mut found = fonts.loaded_fallbacks().iter().copied().find(|&id| whole(id));
+            if found.is_none() {
+                let cloud: Vec<FaceId> = fonts.cloud_fallbacks().to_vec();
+                found = cloud.into_iter().find(|&id| cluster.iter().all(|&(code, _)| fonts.face(id).font.has_glyph(code)));
+            }
+            if let Some(found) = found {
+                faces[start..end].fill(found);
+            }
+        }
+        start = end;
     }
     // A joiner (ZWJ, ZWNJ) is one grapheme cluster with the character before it, and a cluster takes a face that has
     // all of it: where the character's face has no joiner, both come from the first fallback that has them. Measured
