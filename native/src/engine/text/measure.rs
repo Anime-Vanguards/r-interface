@@ -350,6 +350,7 @@ impl TextEngine {
             None if pixel_size.is_some() => used_size * scale,
             None => super::layout::scaled_text_size(clamp(used_size.floor(), 1.0, 100.0), scale),
         };
+        let rejected = parsed_rich.as_ref().is_some_and(|parsed| !parsed.valid);
         let mut measured = TextMeasure {
             text_size: used_size,
             effective_size,
@@ -358,14 +359,16 @@ impl TextEngine {
             absolute_y,
             bounds_x: local_bounds(absolute_x),
             bounds_y: local_bounds(absolute_y),
-            fit_x: local_bounds(exact_x),
+            fit_x: if rejected { 0.0 } else { local_bounds(exact_x) },
             fit_y: local_bounds(exact_y),
             cut_to_nothing,
             cut_size,
             weight: object.weight,
             style: object.style.to_string(),
             quad_scale,
-            layout_fits: result.fits,
+            // Measured (Studio 0.751, ui-richtext/tags-malformed: four rich labels whose markup is rejected, 259 to 451 px in a 236 px
+            // box, read TextFits true; the same text not rich reads false)
+            layout_fits: result.fits || rejected,
             layout: result,
             world_scale: None,
         };
