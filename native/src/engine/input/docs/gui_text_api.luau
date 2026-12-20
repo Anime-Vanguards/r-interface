@@ -109,9 +109,11 @@ Case("TextButton.OpenTypeFeaturesError", "Read-only message produced when a tag 
 end, { covers = { "TextBox.OpenTypeFeaturesError" } })
 
 Case("TextLabel.Text", "This property may contain newline characters. Similarly, this property may contain a tab character, but it will render as a space instead", function(Gui)
-	-- (what the recording, at device scale 1.5, shows in Source Sans and this runner, at scale 1, can compare: "a\tb" as wide as
-	-- "a    b" at 24 in the three classes and at 47 in a TextLabel, and wider than "a b" at 14, 24 and 47; at 14 its tab came out
-	-- 2 px wider than four spaces, a rounding at that scale, not compared here)
+	-- (a tab is four spaces of its face and size, each rounded half up to a whole device px: at device scale 1.5 the recording
+	-- ui-text/tabs gives "a\tb" 24, 37 and 70 wide in Source Sans at 14, 24 and 47, against "a    b" 22, 37 and 70. This runner
+	-- is at scale 1, where the rule makes "a\tb" 21, 37 and 72 (Source Sans's space is 2.39, 3.98 and 7.64 px, so a tab 8, 16
+	-- and 32) and "a    b" 22, 37 and 71; scene ui-text/tabs-1x asks Studio the same at 1)
+	local Want, WantFour = { [14] = 21, [24] = 37, [47] = 72 }, { [14] = 22, [24] = 37, [47] = 71 }
 	for _, Class in Classes do
 		for _, Size in { 14, 24, 47 } do
 			if Class == Label or Size == 24 then
@@ -121,9 +123,8 @@ Case("TextLabel.Text", "This property may contain newline characters. Similarly,
 				local At = Class .. " at " .. Size
 				local Tab, Space, Four = Width("a\tb"), Width("a b"), Width("a    b")
 				Is(Tab > Space, At .. ": a tab is wider than a space, " .. Tab .. " and " .. Space)
-				if Size ~= 14 then
-					Eq(Tab, Four, At .. ": a tab is as wide as four spaces")
-				end
+				Eq(Tab, Want[Size], At .. ": a tab is four spaces each rounded to a whole px")
+				Eq(Four, WantFour[Size], At .. ": four spaces typed one after another")
 			end
 		end
 		local Space = Text(Gui, { Text = "a b" }, Class).TextBounds

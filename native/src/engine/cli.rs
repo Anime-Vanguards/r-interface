@@ -3213,36 +3213,64 @@ end
         assert!(["Early", "Late", "Off", "RInterfaceStory"].iter().all(|name| drawn.iter().any(|layer| layer.as_str() == *name)), "{drawn:?}");
     }
 
-    /// A tab is four spaces of its run's face and size, drawn as nothing (a 0.747 client: fixtures/text-probe-tabs.luau):
-    /// plain, several, alone, in a rich run of another size and in a TextBox. The test font stands in for Studio's (beside
-    /// "|", which it kerns with no space: a tab beside a letter a face kerns with a space is not measured).
+    /// A tab is four spaces of its run's face and size, each space's advance rounded half up to a whole device px, drawn as
+    /// nothing (a 0.747 client: fixtures/text-probe-tabs.luau; the rounding as Studio 0.751 lays it out, scene ui-text/tabs):
+    /// plain, several, alone, in a rich run of another size and in a TextBox. Where the glyph after each tab is drawn, in device
+    /// px, is the rule's exact prediction from the test font's own space (it stands in for Studio's; beside "|", which it kerns
+    /// with no space: a tab beside a letter a face kerns with a space is not measured). Four typed spaces come out elsewhere.
     #[test]
     fn a_tab_is_four_spaces() {
+        use crate::engine::text::{layout::{glyph_advance, scales}, opentype::Font};
+        let file = crate::assets::tests::test_font().expect("the labels need a TrueType font: set R_INTERFACE_TEST_FONT");
+        let font = Font::parse(std::fs::read(&file).unwrap(), "the test font").unwrap();
+        // a glyph's exact advance and a tab, at a device px size
+        let advance = |code: u32, px: f64| {
+            let (x_scale, hb_scale) = scales(&font, px);
+            glyph_advance(font.advance(font.cmap.get(&code).unwrap()) as f64, 0.0, x_scale, hb_scale, font.units_per_em)
+        };
+        let round = |x: f64| (x + 0.5).floor();
+        let tab = |px: f64| 4.0 * round(advance(32, px));
+        // (the first TextSize, drawn at scale 1.5, at which this font's tab is not as wide as four spaces typed one after another)
+        let size = (14..60).find(|size| tab((size * 3 / 2) as f64) != round(4.0 * advance(32, (size * 3 / 2) as f64))).expect("a size that shows the rounding");
+        let px = (size * 3 / 2) as f64;
         let directory = crate::test_dirs::unique("r-interface-tabs");
         std::fs::create_dir_all(&directory).unwrap();
         let fixture = directory.join("tabs.luau");
         std::fs::write(&fixture, r#"return function(Target)
 	local function Width(Text, Rich, Class)
 		local L = Instance.new(Class or "TextLabel")
+		L.Font = Enum.Font.SourceSans
 		L.Size = UDim2.fromOffset(280, 60)
-		L.TextSize = 24
+		L.TextSize = TEXT_SIZE
 		L.RichText = Rich or false
 		L.Text = Text
 		L.Parent = Target
 		return L.TextBounds.X
 	end
-	local Same = {}
-	for _, Pair in { { "|\t|", "|    |" }, { "\t|", "    |" }, { "Hello\t\t|", "Hello        |" } } do
-		table.insert(Same, tostring(Width(Pair[1]) == Width(Pair[2])))
+	for _, Text in { "|\t|", "\t|", "    |", "Hello|", "Hello\t\t|" } do
+		Width(Text)
 	end
-	table.insert(Same, tostring(Width("A<font size=\"40\">\t</font>B", true) == Width("A<font size=\"40\">    </font>B", true)))
-	table.insert(Same, tostring(Width("|\t|", false, "TextBox") == Width("|    |", false, "TextBox")))
-	table.insert(Same, tostring(Width("A\tB") > Width("AB") + 10))
-	print("tabs " .. table.concat(Same, " "))
+	Width("A<font size=\"40\">\t</font>B", true)
+	Width("|\t|", false, "TextBox")
+	print("tabs " .. tostring(Width("A\tB") > Width("AB") + 10))
 end
-"#).unwrap();
+"#.replace("TEXT_SIZE", &size.to_string())).unwrap();
         let output = run_once_with_fonts(&args(&fixture, &[]), &own_fonts(&directory, &crate::engine::default_repo())).unwrap();
-        assert!(output.text.contains("tabs true true true true true true"), "{}", output.text);
+        assert!(output.text.contains("tabs true"), "{}", output.text);
+        // the x of each drawn glyph of every node showing `text`, in device px from its line's start
+        let drawn = |text: &str| -> Vec<Vec<f64>> {
+            let nodes: Vec<Vec<f64>> = output.scene["nodes"].as_array().unwrap().iter().filter(|n| n["props"]["text"].as_str() == Some(text))
+                .map(|n| n["text"]["lines"][0]["glyphs"].as_array().unwrap().iter().map(|g| g[2].as_f64().unwrap()).collect()).collect();
+            assert!(!nodes.is_empty(), "no node shows {text:?}");
+            nodes
+        };
+        let after = |text: &str| drawn(text).iter().map(|x| *x.last().unwrap()).collect::<Vec<_>>();
+        let (bar, hello) = (round(advance('|' as u32, px)), after("Hello|")[0]);
+        assert_eq!(after("\t|"), [tab(px)], "a lone tab");
+        assert_eq!(after("|\t|"), [bar + tab(px); 2], "a tab between bars, in a TextLabel and a TextBox");
+        assert_eq!(after("Hello\t\t|"), [hello + 2.0 * tab(px)], "two tabs after Hello (Hello| at {hello})");
+        assert_eq!(after("A<font size=\"40\">\t</font>B"), [round(advance('A' as u32, px)) + tab(60.0)], "a tab in a run of size 40");
+        assert_ne!(after("    |"), [tab(px)], "four typed spaces carry each space's fraction (a space {})", advance(32, px));
         std::fs::remove_dir_all(directory).unwrap();
     }
 
