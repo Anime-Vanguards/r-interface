@@ -371,3 +371,102 @@ Served("Player:LoadCharacterWithAvatarRulesAsync", "The method raises an error i
 		Eq(Message, "Player::LoadCharacterWithAvatarRulesAsync(): avatarRules table expected a table with an 'AvatarRules' key naming at least one rules category", "the error")
 	end,
 })
+
+-- The place's default AudioListener (each quote is Enum.ListenerLocation's, which the property's page points to). A Studio 0.751 client
+-- our own automation tool ran with Roblox's core scripts made the same, at the spawn and after a respawn, two sessions of each place
+-- alike (recordings automation/client/default_listener_core, Camera/20261220T063755, Character/20261220T064022, None/20261220T064054)
+local SoundService = game:GetService("SoundService")
+
+-- What a client has of its place's default listener: every AudioListener, AudioDeviceOutput and Wire in the Workspace and SoundService
+local function AudioObjects()
+	local Found = {}
+	for _, Root in { workspace :: Instance, SoundService } do
+		for _, Object in Root:GetDescendants() do
+			if Object:IsA("AudioListener") or Object:IsA("AudioDeviceOutput") or Object:IsA("Wire") then
+				Is(not Found[Object.ClassName], `one {Object.ClassName}`)
+				Found[Object.ClassName] = Object
+			end
+		end
+	end
+	return Found
+end
+
+-- The listener under `Parent`, wired to an AudioDeviceOutput in SoundService
+local function Wired(Parent, When)
+	local Found = AudioObjects()
+	local Listener, Output, Wire = Found.AudioListener, Found.AudioDeviceOutput, Found.Wire
+	Is(Listener and Output and Wire, `the three objects {When}`)
+	Eq(Listener.Parent, Parent, `the AudioListener's parent {When}`)
+	Eq(Listener.AudioInteractionGroup, "", `the AudioListener's group {When}`)
+	Eq(Output.Parent, SoundService, `the AudioDeviceOutput's parent {When}`)
+	Eq(Output.Player, nil, `the AudioDeviceOutput's Player {When}`)
+	Eq(Wire.Parent, Listener, `the Wire's parent {When}`)
+	Eq(Wire.SourceInstance, Listener, `the Wire's source {When}`)
+	Eq(Wire.TargetInstance, Output, `the Wire's target {When}`)
+end
+
+-- A server whose place saves `Location`: its player spawns, and again once the client has looked
+local function Listening(Location)
+	return function()
+		Saved("SoundService", "DefaultListenerLocation", "ListenerLocation", Location)
+		Place()
+		local Player = Joined()
+		Spawned(Player)
+		Until(function()
+			return Told("looked")
+		end, "the client's look")
+		Player:LoadCharacter()
+	end
+end
+
+-- The client's two looks, half a second after each spawn
+local function Looks(Look)
+	return function()
+		local Player = Players.LocalPlayer
+		local First = Spawned(Player)
+		task.wait(0.5)
+		Look(First, "at the spawn")
+		Tell("looked", true)
+		local Second = Until(function()
+			local Character = Player.Character
+			return Character ~= First and Character and Character:IsDescendantOf(workspace) and Character
+		end, "the respawn", 15)
+		task.wait(0.5)
+		Look(Second, "after a respawn")
+	end
+end
+
+Served("SoundService.DefaultListenerLocation", "Camera: An AudioListener will be created and parented to Workspace.CurrentCamera. An AudioDeviceOutput will be created and parented to SoundService. A Wire will be created and parented to the previously-created AudioListener", {
+	Server = Listening("Camera"),
+	Client = Looks(function(_, When)
+		Wired(workspace.CurrentCamera, When)
+	end),
+})
+
+Served("SoundService.DefaultListenerLocation", "Character: An Attachment will be created and parented to the PrimaryPart of the local player's Character model. An AudioListener will be created and parented to the Attachment. ... The previously-created Attachment will be updated once per frame to face the same direction as Workspace.CurrentCamera", {
+	Server = Listening("Character"),
+	Client = Looks(function(Character, When)
+		local Listener = Character.PrimaryPart:FindFirstChildWhichIsA("AudioListener", true)
+		Is(Listener and Listener.Parent:IsA("Attachment"), `an AudioListener in an Attachment {When}`)
+		local Attachment = Listener.Parent
+		Eq(Attachment.Parent, Character.PrimaryPart, `the Attachment's parent {When}`)
+		Wired(Attachment, When)
+		local Camera = workspace.CurrentCamera
+		Camera.CameraType = Enum.CameraType.Scriptable
+		for _, Turn in { 0.4, 2.1 } do
+			Camera.CFrame = CFrame.new(20, 30, 40) * CFrame.Angles(-0.3, Turn, 0)
+			task.wait(0.1)
+			Near(Attachment.WorldCFrame.LookVector, Camera.CFrame.LookVector, `where the Attachment faces {When}`, 0.001)
+		end
+	end),
+})
+
+Served("SoundService.DefaultListenerLocation", "None: No AudioListener will be created by default, but they can be created separately by scripts", {
+	Server = Listening("None"),
+	Client = Looks(function(_, When)
+		Is(next(AudioObjects()) == nil, `no audio object {When}`)
+		local Own = New("AudioListener", {}, workspace.CurrentCamera)
+		Eq(AudioObjects().AudioListener, Own, `a script's own {When}`)
+		Own:Destroy()
+	end),
+})
