@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -14,10 +14,10 @@
 				"native/src/engine/input/docs/gui_effects_api.luau": "ea09e193b199fd54769bc18adca37da9f14974525dcac485e93819375c01b43e",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "ced672a723bd0d32b0fe3902bd9291c61ffe4db80059972f928b0a3068efaac9",
-				"native/src/engine/text": "28845d371fa097c32374c11bcc7a017eccf864056b6e9b49060832b95aa97fa5",
+				"native/src/engine/text": "3ca8f90365b67c08671b75c54aac34d839bc2d8979214597ba22c9e4d86e98e7",
 				"native/src/glyphs.rs": "5f116dfce45205a002c5c3d4d75c8954fdcd7936f6e278d22c741a05d938dcb6",
 				"native/src/glyphs": "fa2ffe4d827981ef8dd653987d51c6a87fc8ec8775814f4767ba7c271eacbe2f",
-				"native/src/render": "54f0c5b142c146112a82b235027b08ef9c27adce301fcc9df3b0f4b48f9dd161"
+				"native/src/render": "74f7fe3754ad5c03e248cd82f0520ddac94c18e358b95f758c7fe14c25f3fca3"
 			},
 			"cases": {
 				"TextLabel.TextColor3: It is possible to render emoji... and other symbols which aren't affected by the TextColor3 property": {
@@ -26,7 +26,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -37,7 +37,7 @@
 				"native/src/engine/input/docs/gui_text_api.luau": "af753a77abba9f44d3fc922223a643d996751d95bb2c2606570d0b7fbab5f351",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "ced672a723bd0d32b0fe3902bd9291c61ffe4db80059972f928b0a3068efaac9",
-				"native/src/engine/text": "28845d371fa097c32374c11bcc7a017eccf864056b6e9b49060832b95aa97fa5",
+				"native/src/engine/text": "3ca8f90365b67c08671b75c54aac34d839bc2d8979214597ba22c9e4d86e98e7",
 				"native/src/glyphs.rs": "5f116dfce45205a002c5c3d4d75c8954fdcd7936f6e278d22c741a05d938dcb6",
 				"native/src/glyphs": "fa2ffe4d827981ef8dd653987d51c6a87fc8ec8775814f4767ba7c271eacbe2f"
 			},
@@ -66,7 +66,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -77,7 +77,7 @@
 				"native/src/engine/input/docs/modes.luau": "e94b0b7acca4916c88504f8ecbccf979f3b6f49f9a9acf096ed59c33a80a1260",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "ced672a723bd0d32b0fe3902bd9291c61ffe4db80059972f928b0a3068efaac9",
-				"native/src/engine/input": "c5d8a3d06d6d16205f0df610cff6f8b90ab4b70ae171e3fa59f1834b1b3ea311",
+				"native/src/engine/input": "7cc055daa5c3d732d383ba9e61e48a4b70ae89f7ee4da1f46d9f05990eda4a80",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
 			},
@@ -179,7 +179,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -187,10 +187,10 @@
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-20",
 			"sources": {
-				"native/src/engine/input/docs/modes_touch.luau": "ed51c89bdac9cb00a7b46e969112f84e75df459257ea72f5d1910993e38024ce",
+				"native/src/engine/input/docs/modes_touch.luau": "8f5fbd0a3b72fe65f5360785d7438cbe28bea5773aa8c9903afa006d1e111691",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "ced672a723bd0d32b0fe3902bd9291c61ffe4db80059972f928b0a3068efaac9",
-				"native/src/engine/input": "c5d8a3d06d6d16205f0df610cff6f8b90ab4b70ae171e3fa59f1834b1b3ea311",
+				"native/src/engine/input": "7cc055daa5c3d732d383ba9e61e48a4b70ae89f7ee4da1f46d9f05990eda4a80",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
 			},
@@ -236,11 +236,15 @@
 				"DevTouchMovementMode.UserChoice: Allows players to choose their desired control scheme from the in-experience menu": {
 					"result": "fail",
 					"note": "with Roblox's click-to-move controller a tap on the floor walks the character nowhere"
+				},
+				"Humanoid.AutoJumpEnabled: AutoJumpEnabled sets whether or not the Humanoid will attempt to automatically jump over an obstacle it is walking towards. Currently, this property only works when ... The Player in question is using touch controls": {
+					"result": "fail",
+					"note": "the player walks into the block and stops, with AutoJumpEnabled or without it: no jump"
 				}
 			}
 		},
 		"play-studio": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -259,7 +263,7 @@
 				"tools/play/places": "d82838a91e9defbe611e7e015f025e1e8849b159def233d2b133295da04acc7d",
 				"data/studio/play": "784f3cdc469a7451a5ccec22a4026471316c2aa59b9d5363641f9a3664acea8d",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "8a807b9ccfca4c7a8ae3ed0c2c068328fa00a6dc94f590964006398417f9b45b"
+				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
 			},
 			"cases": {
 				"Character/Humanoid:Move walks relative to the camera when asked": {
@@ -339,7 +343,7 @@
 			}
 		},
 		"studio-ui-draw": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -351,7 +355,7 @@
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "8a807b9ccfca4c7a8ae3ed0c2c068328fa00a6dc94f590964006398417f9b45b"
+				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
 			},
 			"cases": {
 				"background-transparency": {
@@ -379,9 +383,9 @@
 					}
 				},
 				"basic-draw (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 899714,
+						"match": 900000,
 						"total": 900000,
 						"unit": "pixels"
 					}
@@ -419,9 +423,9 @@
 					}
 				},
 				"corner-rotated (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 848982,
+						"match": 850500,
 						"total": 850500,
 						"unit": "pixels"
 					}
@@ -501,15 +505,15 @@
 				"rotation-nested (pixels)": {
 					"result": "fail",
 					"numbers": {
-						"match": 1051460,
+						"match": 1052998,
 						"total": 1053000,
 						"unit": "pixels"
 					}
 				},
 				"shadow-zindex (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 846600,
+						"match": 850500,
 						"total": 850500,
 						"unit": "pixels"
 					}
@@ -523,9 +527,9 @@
 					}
 				},
 				"stroke-border-thickness (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 848742,
+						"match": 850500,
 						"total": 850500,
 						"unit": "pixels"
 					}
@@ -555,9 +559,9 @@
 					}
 				},
 				"stroke-gradient (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 890658,
+						"match": 891000,
 						"total": 891000,
 						"unit": "pixels"
 					}
@@ -565,7 +569,7 @@
 				"stroke-linejoin (pixels)": {
 					"result": "fail",
 					"numbers": {
-						"match": 928103,
+						"match": 931492,
 						"total": 931500,
 						"unit": "pixels"
 					}
@@ -579,17 +583,17 @@
 					}
 				},
 				"stroke-position-sizing (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 1172698,
+						"match": 1174500,
 						"total": 1174500,
 						"unit": "pixels"
 					}
 				},
 				"stroke-transparency-color (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 849734,
+						"match": 850500,
 						"total": 850500,
 						"unit": "pixels"
 					}
@@ -629,7 +633,7 @@
 			}
 		},
 		"studio-ui-image": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -641,7 +645,7 @@
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "8a807b9ccfca4c7a8ae3ed0c2c068328fa00a6dc94f590964006398417f9b45b"
+				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
 			},
 			"cases": {
 				"image-alpha (pixels)": {
@@ -661,9 +665,9 @@
 					}
 				},
 				"image-corner-clip (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 748995,
+						"match": 749250,
 						"total": 749250,
 						"unit": "pixels"
 					}
@@ -759,7 +763,7 @@
 			}
 		},
 		"studio-ui-layout": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -771,7 +775,7 @@
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "8a807b9ccfca4c7a8ae3ed0c2c068328fa00a6dc94f590964006398417f9b45b"
+				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
 			},
 			"cases": {
 				"automatic-size": {
@@ -817,7 +821,7 @@
 			}
 		},
 		"studio-ui-richtext": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -829,7 +833,7 @@
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "8a807b9ccfca4c7a8ae3ed0c2c068328fa00a6dc94f590964006398417f9b45b"
+				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
 			},
 			"cases": {
 				"richtext-layout": {
@@ -955,7 +959,7 @@
 			}
 		},
 		"studio-ui-style": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -967,7 +971,7 @@
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "8a807b9ccfca4c7a8ae3ed0c2c068328fa00a6dc94f590964006398417f9b45b"
+				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
 			},
 			"cases": {
 				"style-override": {
@@ -1011,9 +1015,9 @@
 					}
 				},
 				"style-selectors (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 1349964,
+						"match": 1350000,
 						"total": 1350000,
 						"unit": "pixels"
 					}
@@ -1021,7 +1025,7 @@
 			}
 		},
 		"studio-ui-text": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -1033,7 +1037,7 @@
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "8a807b9ccfca4c7a8ae3ed0c2c068328fa00a6dc94f590964006398417f9b45b"
+				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
 			},
 			"cases": {
 				"font-enum-families": {
@@ -1233,9 +1237,9 @@
 					}
 				},
 				"text-unicode": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 180,
+						"match": 183,
 						"total": 183,
 						"unit": "values"
 					}
@@ -1243,7 +1247,7 @@
 				"text-unicode (pixels)": {
 					"result": "fail",
 					"numbers": {
-						"match": 2513714,
+						"match": 2516830,
 						"total": 2520000,
 						"unit": "pixels"
 					}
@@ -1291,7 +1295,7 @@
 			}
 		},
 		"studio-ui-world": {
-			"commit": "b6f416a9baed0c189443d0fae060865e5f8e7f91",
+			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -1303,7 +1307,7 @@
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "8a807b9ccfca4c7a8ae3ed0c2c068328fa00a6dc94f590964006398417f9b45b"
+				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
 			},
 			"cases": {
 				"billboard-offset-axes (pixels)": {
