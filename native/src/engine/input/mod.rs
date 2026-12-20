@@ -4346,27 +4346,13 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             let getter: GetterFn = Rc::new(move |_, engine, _| Ok(LuaValue::Boolean(i.mouse_icon_enabled(engine))));
             behaviors.add_getter(uis, n.MouseIconEnabled, getter);
         }
-        let i = input.clone();
-        // The default controller's art under the KeyCode's own name, with no gamepad connected, with one and after it left alike: a
-        // Studio 0.751 client our own automation tool ran, two sessions alike, recording
-        // automation/client/sim_menu_and_glyphs/20261219T091143. It asked for these six keys; the others are not recorded and keep
-        // what r-interface gave before: nothing with no gamepad, Xbox art with one
-        const RECORDED: [&str; 6] = ["ButtonA", "ButtonX", "ButtonR2", "DPadUp", "Thumbstick1", "ButtonSelect"];
+        // The default controller's art under the KeyCode's own name for every button, D-pad and thumbstick KeyCode, and nothing for a
+        // thumbstick's directions, with no gamepad connected, with one and after it left alike: a Studio 0.751 client our own automation
+        // tool ran, two sessions alike, recording automation/client/glyphs_all_keys_pad/20261220T063602
         behaviors.add_method(uis, n.GetImageForKeyCode, method(move |lua, engine, _, args| {
             let code = enum_arg(args.get(1)).map(|item| engine.reflection.enum_item_info(item).name.to_string()).unwrap_or_default();
-            let file = match code.as_str() {
-                "ButtonL1" => "ButtonLB",
-                "ButtonR1" => "ButtonRB",
-                "ButtonL2" => "ButtonLT",
-                "ButtonL3" => "ButtonLS",
-                "ButtonR3" => "ButtonRS",
-                other => other,
-            };
-            let known = file.starts_with("Button") || file.starts_with("DPad");
-            let image = if RECORDED.contains(&code.as_str()) {
+            let image = if devices::GAMEPAD_KEYS.contains(&code.as_str()) || devices::MICRO_KEYS.contains(&code.as_str()) {
                 format!("rbxasset://textures/ui/Controls/DefaultController/{code}@2x.png")
-            } else if known && i.devices.any_pad() {
-                format!("rbxasset://textures/ui/Controls/XboxController/{file}@2x.png")
             } else {
                 String::new()
             };

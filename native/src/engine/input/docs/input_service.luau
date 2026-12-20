@@ -735,24 +735,30 @@ Case("UserInputService:RecenterUserHeadCFrame", "This method recenters the CFram
 	Eq(select("#", UserInputService:RecenterUserHeadCFrame()), 0, "a second call returns nothing too")
 end)
 
--- As a Studio 0.751 client our own automation tool ran answered, two sessions alike (recording
--- automation/client/sim_menu_and_glyphs/20261219T091143), the same with no gamepad connected, with gamepad 1 connected and after it
--- disconnected: a gamepad's KeyCode gets the default controller's art under its own name, and a keyboard's none; GetStringForKeyCode
--- names a gamepad's buttons by their KeyCodes, and Space " "
+-- As a Studio 0.751 client our own automation tool ran answered, two sessions alike, the same with no gamepad connected, with gamepad 1
+-- connected and after it disconnected: every button, D-pad and thumbstick KeyCode gets the default controller's art under its own name,
+-- a thumbstick's directions and a keyboard's keys none (recordings automation/client/glyphs_all_keys_pad/20261220T063602 and
+-- sim_menu_and_glyphs/20261219T091143); GetStringForKeyCode names a gamepad's buttons by their KeyCodes, and Space " ". The strings of
+-- ButtonUp, Down, Left, Right, Center and Back and of a thumbstick's directions ("" in a Studio play test, recording
+-- parity/glyphs_all_keys/2026-12-20-075513-f6001c) are not checked yet: the pinned r-engine gives their names
 Case("UserInputService:GetImageForKeyCode", "This method takes the requested Enum.KeyCode and returns the associated image for the currently connected gamepad device (limited to Xbox, PlayStation, and Windows)", function()
-	local Seen = {}
 	local function Survey(State, Enabled)
 		Eq(UIS.GamepadEnabled, Enabled, `GamepadEnabled {State}`)
-		for _, Name in { "ButtonA", "ButtonX", "ButtonR2", "DPadUp", "Thumbstick1", "ButtonSelect" } do
-			Eq(UIS:GetImageForKeyCode(Enum.KeyCode[Name]), `rbxasset://textures/ui/Controls/DefaultController/{Name}@2x.png`, `{Name}'s image {State}`)
-			Eq(UIS:GetStringForKeyCode(Enum.KeyCode[Name]), Name, `{Name}'s string {State}`)
+		for _, Name in {
+			"ButtonA", "ButtonB", "ButtonX", "ButtonY", "ButtonL1", "ButtonL2", "ButtonL3", "ButtonR1", "ButtonR2", "ButtonR3", "ButtonStart",
+			"ButtonSelect", "DPadUp", "DPadDown", "DPadLeft", "DPadRight", "Thumbstick1", "Thumbstick2",
+		} do
+			Eq(UIS:GetImageForKeyCode((Enum.KeyCode :: any)[Name]), `rbxasset://textures/ui/Controls/DefaultController/{Name}@2x.png`, `{Name}'s image {State}`)
+			Eq(UIS:GetStringForKeyCode((Enum.KeyCode :: any)[Name]), Name, `{Name}'s string {State}`)
 		end
-		for _, Name in { "Q", "Space" } do
-			Eq(UIS:GetImageForKeyCode(Enum.KeyCode[Name]), "", `{Name}'s image {State}`)
+		for _, Name in { "ButtonUp", "ButtonDown", "ButtonLeft", "ButtonRight", "ButtonCenter", "ButtonBack" } do
+			Eq(UIS:GetImageForKeyCode((Enum.KeyCode :: any)[Name]), `rbxasset://textures/ui/Controls/DefaultController/{Name}@2x.png`, `{Name}'s image {State}`)
+		end
+		for _, Name in { "Thumbstick1Up", "Thumbstick2Left", "Q", "Space" } do
+			Eq(UIS:GetImageForKeyCode((Enum.KeyCode :: any)[Name]), "", `{Name}'s image {State}`)
 		end
 		Eq(UIS:GetStringForKeyCode(Enum.KeyCode.Q), "Q", `Q's string {State}`)
 		Eq(UIS:GetStringForKeyCode(Enum.KeyCode.Space), " ", `Space's string {State}`)
-		table.insert(Seen, State)
 	end
 	Survey("with no gamepad", false)
 	Send({ type = "gamepad", connected = true, gamepad = 1 })

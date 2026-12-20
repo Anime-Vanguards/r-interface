@@ -93,10 +93,6 @@ impl Devices {
         if self.pads.borrow().iter().all(|&pad| self.is_micro(pad)) { "MicroGamepad" } else { "Gamepad" }
     }
 
-    pub(super) fn any_pad(&self) -> bool {
-        !self.pads.borrow().is_empty()
-    }
-
     /// PreferredInput as a script reads it
     pub(super) fn preferred(&self, engine: &Engine) -> &'static str {
         self.preferred.get().unwrap_or_else(|| built_in(engine))
