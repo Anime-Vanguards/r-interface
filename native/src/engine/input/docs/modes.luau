@@ -290,17 +290,24 @@ Case("GuiButton.Modal", "Unless there is a visible GUI present with the GuiButto
 			return TurnedBy(Before, Scene.Camera.CFrame), UIS:GetMouseLocation() - At
 		end
 		local Button = New("TextButton", { Modal = true, Visible = false, Size = UDim2.fromOffset(50, 50) }, Gui)
-		for _, Shown in { false, true, false } do
-			Button.Visible = Shown
+		local function Check(Name, Free)
 			local Turned, Pointer = Moved()
-			local Name = if Shown then "with a visible Modal button" else "with it hidden"
-			Near(Turned, if Shown then 0 else 30, "degrees the camera turned " .. Name, 0.05)
-			Eq(Pointer, if Shown then Vector2.new(60, 0) else Vector2.zero, "how far the pointer moved " .. Name)
+			Near(Turned, if Free then 0 else 30, "degrees the camera turned " .. Name, 0.05)
+			Eq(Pointer, if Free then Vector2.new(60, 0) else Vector2.zero, "how far the pointer moved " .. Name)
 			Eq(UIS.MouseBehavior, Enum.MouseBehavior.LockCenter, "MouseBehavior " .. Name)
 		end
+		Check("with it hidden", false)
+		Button.Visible = true
+		Check("with a visible Modal button", true)
+		Down(400, 300, 2)
+		Check("with the right button held beside it", false)
+		Up(400, 300, 2)
+		Check("with the right button let go", true)
+		Button.Visible = false
+		Check("with it hidden again", false)
 	end)
 end, {
-	studio = "a visible Modal button frees the mouse in first person and the camera stays, but MouseBehavior still reads LockCenter, recording docs_input_play_11, made with our own automation tool",
+	studio = "a visible Modal button frees the mouse in first person and the camera stays, but MouseBehavior still reads LockCenter; the right button held beside it locks the mouse again, recordings docs_input_play_11 and docs_input_play_13, made with our own automation tool",
 })
 
 -- The camera movement modes on a computer: through the player's setting (with the developer's UserChoice) and through the developer's

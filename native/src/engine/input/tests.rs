@@ -9406,7 +9406,8 @@ fn removed_selections_move_as_a_clients() {
 
 /// GuiButton.Modal and the mouse lock, as recorded with our own automation tool (docs_input_play_11, two sessions alike): a Modal button
 /// on screen frees a mouse LockCenter locks, while MouseBehavior still reads LockCenter; its moves then have no Delta and move the
-/// pointer. Hidden, the mouse is locked again. LockCurrentPosition holds it either way. (Hidden by a Frame above it or by its
+/// pointer. Hidden, the mouse is locked again, and while the right button is held from a press beside it (docs_input_play_13; one on
+/// it leaves the mouse free). LockCurrentPosition holds it either way. (Hidden by a Frame above it or by its
 /// ScreenGui, and a copy of it, are this layer's own reading of "visible", not measured.)
 #[test]
 fn a_modal_button_on_screen_frees_a_mouse_locked_to_the_centre() {
@@ -9457,6 +9458,16 @@ Button.Visible = false
 Expect("hidden", Centre, true)
 Button.Visible = true
 Expect("shown", Centre, false)
+Dispatch({ type = "down", x = 640, y = 360, button = 2 })
+Expect("the right button held beside it", Centre, true)
+Dispatch({ type = "up", x = 640, y = 360, button = 2 })
+Expect("let go", Centre, false)
+Dispatch({ type = "down", x = 640, y = 360, button = 1 })
+Expect("the left button held beside it", Centre, false)
+Dispatch({ type = "up", x = 640, y = 360, button = 1 })
+Dispatch({ type = "down", x = 25, y = 25, button = 2 })
+Expect("the right button held on it", Centre, false)
+Dispatch({ type = "up", x = 25, y = 25, button = 2 })
 Holder.Visible = false
 Expect("its Frame hidden", Centre, true)
 Holder.Visible = true

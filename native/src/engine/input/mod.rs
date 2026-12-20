@@ -603,15 +603,15 @@ impl Cx<'_> {
         services::get_service(self.engine, self.engine.world().game, name).ok()
     }
 
-    /// Whether the client holds the mouse: UserInputService.MouseBehavior LockCurrentPosition, or LockCenter with no Modal button shown
-    /// ([`Input::modal_shown`])
+    /// Whether the client holds the mouse: UserInputService.MouseBehavior LockCurrentPosition, or LockCenter while no Modal button frees it
+    /// ([`Input::centre_freed`])
     fn mouse_locked(&self) -> bool {
         let Some(service) = services::find_service(self.engine, self.engine.world().game, "UserInputService") else { return false };
         let Some(name) = self.engine.reflection.name_id("MouseBehavior") else { return false };
         let state = self.engine.state.borrow();
         let Some(Value::EnumItem(item)) = state.dom.raw_get(service, name) else { return false };
         match &*self.engine.reflection.enum_item_info(*item).name {
-            "LockCenter" => !self.i.modal_shown(self.engine, &state),
+            "LockCenter" => !self.i.centre_freed(self.engine, &state),
             "LockCurrentPosition" => true,
             _ => false,
         }
@@ -1730,8 +1730,8 @@ fn locked_motion(cx: &Cx) -> LuaResult<bool> {
         (behavior, sensitivity)
     };
     let reflection = &cx.engine.reflection;
-    // (a Modal button on screen frees a mouse locked to the centre, MouseBehavior still reading LockCenter: [`Input::modal_shown`])
-    let centre = behavior.is_some() && behavior == reflection.enum_item("MouseBehavior", "LockCenter") && !cx.i.modal_shown(cx.engine, &cx.engine.state.borrow());
+    // (a Modal button on screen frees a mouse locked to the centre, MouseBehavior still reading LockCenter: [`Input::centre_freed`])
+    let centre = behavior.is_some() && behavior == reflection.enum_item("MouseBehavior", "LockCenter") && !cx.i.centre_freed(cx.engine, &cx.engine.state.borrow());
     if !centre && (behavior.is_none() || behavior != reflection.enum_item("MouseBehavior", "LockCurrentPosition")) {
         if was_centred {
             mouse.centred = false;

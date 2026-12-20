@@ -651,14 +651,21 @@ impl Input {
     /// Whether a ScreenGui on screen shows a GuiButton with Modal on: it frees a mouse that UserInputService.MouseBehavior LockCenter
     /// locks, a script's lock or first person's, while MouseBehavior goes on reading LockCenter: the pointer moves, its moves have no
     /// Delta and the camera stays. LockCurrentPosition holds the mouse all the same. (Recorded with our own automation tool:
-    /// docs_input_play_11, two sessions alike. Not measured: the right mouse button held away from the button, which the documentation
-    /// says locks it again, and a button of a SurfaceGui or BillboardGui.) Looked up anew only after a change that can matter, and only
+    /// docs_input_play_11, two sessions alike. Not measured: a button of a SurfaceGui or BillboardGui.) Looked up anew only after a change that can matter, and only
     /// while the centre lock asks.
     pub(crate) fn modal_shown(&self, engine: &Engine, state: &State) -> bool {
         if self.modal_stale.replace(false) {
             self.modal_button.set(self.find_modal(engine, state));
         }
         self.modal_button.get()
+    }
+
+    /// Whether a Modal button frees a mouse locked to the centre now: one is shown, and the right mouse button isn't held from a press
+    /// that no GUI button took, which locks the mouse as if there were none ("the mouse will not be locked unless the right mouse
+    /// button is down"; recorded: docs_input_play_13 pressed beside the button, docs_input_play_11 on it, which leaves the mouse free).
+    /// Not measured: a press an Active object that is no button takes.
+    pub(crate) fn centre_freed(&self, engine: &Engine, state: &State) -> bool {
+        self.modal_shown(engine, state) && !self.presses.borrow().iter().any(|(button, press)| *button == 2.0 && press.sink.is_none())
     }
 
     fn find_modal(&self, engine: &Engine, state: &State) -> bool {
