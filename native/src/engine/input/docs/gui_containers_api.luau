@@ -732,3 +732,56 @@ Case("VideoFrame.RollOffMode", "Controls how the video's audio volume attenuates
 		Eq(V.RollOffMode, Item, Item.Name .. " reads back")
 	end
 end)
+
+-- VideoFrame's sound and stream settings as a script reads and writes them (sim recording rui-gui-2/video-values/20261219T173650, two sessions alike);
+-- the sound is heard, not drawn, and no video streams here
+Case("VideoFrame.Volume", "This property determines how loud the VideoFrame.Video plays back. It can be set to a number between 0 and 100", function()
+	local V = Instance.new("VideoFrame") :: any
+	Eq(V.Volume, 1, "default")
+	for _, Each in { { 0, 0 }, { 0.5, 0.5 }, { 2, 2 }, { 10, 10 }, { 50, 10 }, { 100, 10 }, { 1000, 10 }, { -1, 0 } } do
+		V.Volume = Each[1]
+		Eq(V.Volume, Each[2], "written " .. Each[1])
+	end
+end, { studio = "a write above 10 reads 10 and one below 0 reads 0, recording rui-gui-2/video-values/20261219T173650" })
+
+Case("VideoFrame.RollOffMinDistance", "The minimum distance, in studs, at which the VideoFrame's audio begins to attenuate (decrease in volume)", function()
+	for _, Each in { { 5, 5 }, { 0, 0 }, { -5, 0 }, { 9999, 9999 }, { 20000, 20000 } } do
+		local V = Instance.new("VideoFrame") :: any
+		V.RollOffMinDistance = Each[1]
+		Eq(V.RollOffMinDistance, Each[2], "written " .. Each[1] .. ": 0 or more")
+		Eq(V.RollOffMaxDistance, 10000, "the maximum stays")
+	end
+end)
+
+Case("VideoFrame.RollOffMaxDistance", "The maximum distance, in studs, a client's listener can be from the VideoFrame's part and still hear its audio", function()
+	for _, Each in { { 50, 50 }, { 1, 1 }, { 0.5, 0.5 }, { 0, 0 }, { -5, 0 } } do
+		local V = Instance.new("VideoFrame") :: any
+		V.RollOffMaxDistance = Each[1]
+		Eq(V.RollOffMaxDistance, Each[2], "written " .. Each[1] .. ": 0 or more")
+		Eq(V.RollOffMinDistance, 1, "the minimum stays")
+	end
+	for _, Order in { { "RollOffMinDistance", "RollOffMaxDistance" }, { "RollOffMaxDistance", "RollOffMinDistance" } } do
+		local V = Instance.new("VideoFrame") :: any
+		local Values = { RollOffMinDistance = 50, RollOffMaxDistance = 20 }
+		V[Order[1]] = Values[Order[1]]
+		V[Order[2]] = Values[Order[2]]
+		Eq(V.RollOffMinDistance, 50, "a minimum above the maximum is kept, " .. Order[1] .. " first")
+		Eq(V.RollOffMaxDistance, 20, "and the maximum below it")
+	end
+end)
+
+Case("VideoFrame.MaximumResolution", "Internal-only. Caps the resolution the video is allowed to stream at, as an Enum.VideoSampleSize rather than exact pixel dimensions", function()
+	local V = Instance.new("VideoFrame") :: any
+	local Ok, Err = pcall(function()
+		return V.MaximumResolution
+	end)
+	Is(not Ok, "a game script can't read it")
+	Eq(tostring(Err), "The current thread cannot read 'MaximumResolution' (lacking capability InternalTest)", "its error")
+	for _, Item in Enum.VideoSampleSize:GetEnumItems() do
+		local Wrote, Why = pcall(function()
+			V.MaximumResolution = Item
+		end)
+		Is(not Wrote, "nor write " .. Item.Name)
+		Eq(tostring(Why), "The current thread cannot write 'MaximumResolution' (lacking capability InternalTest)", "its error")
+	end
+end)
