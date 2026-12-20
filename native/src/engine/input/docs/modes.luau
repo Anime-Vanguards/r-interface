@@ -136,7 +136,6 @@ local function WalkRight(Seconds)
 end
 
 local STUDIO = "Roblox's own camera script does otherwise here; a Studio recording is asked for (camera_orbital_watch)"
-local CLICK = "with Roblox's click-to-move controller a click on the floor walks the character nowhere. A Studio 0.751 play test did the same with a click sent through CreateVirtualInput, but there the click's Mouse.Hit was some 9,700 studs from the floor point it was sent at (recording parity/click_to_move_log/2026-12-18-092814-d636f2), so the controller had no click on the floor to act on and neither result is taken"
 
 -- Enum.CameraType
 Case("CameraType.Custom", "Default mode used by Roblox core scripts", function()
@@ -425,12 +424,14 @@ Case("DevCameraOcclusionMode.Invisicam", "Any objects between the camera and its
 	end)
 end)
 
--- The movement modes on a computer. A click on the floor 12 studs to the character's side
-local function ClickFloor(Scene, Offset)
+-- The movement modes on a computer. A click on the floor, `Offset` from the character, with the right button unless `Button` says
+-- otherwise: the documentation names no button, and a Studio play test's character walks to a right click and not to a left one
+-- (recording docs_input_play_12, 2026-12-20-155636-b448d2, three play tests alike; presses of 0.1 s)
+local function ClickFloor(Scene, Offset, Button)
 	local Goal = Flat(Scene.Root.Position) + Vector3.new(0, FLOOR.Y, 0) + Offset
 	local At, Seen = Scene.Camera:WorldToViewportPoint(Goal)
 	Is(Seen, "the goal is on the screen")
-	Click(At.X, At.Y)
+	Click(At.X, At.Y, Button or 2)
 	return Goal
 end
 local MOVES = {
@@ -452,6 +453,10 @@ local MOVES = {
 		Is(TurnedBy(Before, Scene.Camera.CFrame) > 10, "the mouse steers the camera")
 	end,
 	ClickToMove = function(Scene)
+		local From = Scene.Root.Position
+		ClickFloor(Scene, Vector3.new(8, 0, 0), 1)
+		Frames(90)
+		V3(Flat(Scene.Root.Position), Flat(From), "where the player is after a left click", 0.2)
 		local Goal = ClickFloor(Scene, Vector3.new(8, 0, 0))
 		Frames(90)
 		V3(Flat(Scene.Root.Position), Flat(Goal), "where the player is after the click", 1.5)
@@ -477,7 +482,7 @@ for Name, Row in {
 } do
 	Case(`ComputerMovementMode.{Name}`, Row[1], function()
 		Play({ DevComputerMovementMode = DevMove.UserChoice, ["Settings.ComputerMovementMode"] = Any.ComputerMovementMode[Name] }, MOVES[Row[2]])
-	end, { known = if Name == "ClickToMove" then CLICK else nil })
+	end)
 end
 for Name, Quote in {
 	KeyboardMouse = "The player's character will be controlled using the keyboard and mouse",
@@ -486,7 +491,7 @@ for Name, Quote in {
 	Case(`DevComputerMovementMode.{Name}`, Quote, function()
 		local Own = if Name == "KeyboardMouse" then "ClickToMove" else "KeyboardMouse"
 		Play({ DevComputerMovementMode = DevMove[Name], ["Settings.ComputerMovementMode"] = Any.ComputerMovementMode[Own] }, MOVES[Name])
-	end, { known = if Name == "ClickToMove" then CLICK else nil })
+	end)
 end
 -- (a Studio 0.751 play test agrees: W sent through CreateVirtualInput walked its character 0.00 studs in a second in ClickToMove, and 16
 -- studs in KeyboardMouse, recordings parity/click_to_move/2026-12-18-082605-b44c41 and 2026-12-18-084720-e1b8a7)
@@ -503,12 +508,14 @@ end)
 Case("DevComputerMovementMode.UserChoice", "Allows players to choose their desired control scheme from the in-experience menu", function()
 	Play({ DevComputerMovementMode = DevMove.UserChoice, ["Settings.ComputerMovementMode"] = Any.ComputerMovementMode.KeyboardMouse }, function(Scene)
 		MOVES.KeyboardMouse(Scene)
+		-- (the camera back to where it looked from: turned, the click behind the wall would be on the wall)
+		RightDrag(-100)
 		-- (the player chooses the other scheme while they play)
 		Settings.ComputerMovementMode = Any.ComputerMovementMode.ClickToMove
 		Frames(60)
 		MOVES.ClickToMove(Scene)
 	end)
-end, { known = CLICK })
+end)
 Case("DevComputerMovementMode.Scriptable", "Disables all default controls and allows you to script your own control scheme", function()
 	Play({ DevComputerMovementMode = DevMove.Scriptable }, function(Scene)
 		local From = Scene.Root.Position
