@@ -8,6 +8,25 @@ use sha2::{Digest, Sha256};
 /// Unmodeled properties ROR reads; the rest (physics and mesh blobs) would only grow every snapshot
 /// and its digest.
 const FORWARDED_UNMODELED: &[&str] = &["InitialSize"];
+/// The same of a solid (a PartOperation), whose mesh is no property of the engine's: the asset that holds it
+const FORWARDED_OF_SOLIDS: &[&str] = &["AssetId", "Content"];
+/// A solid's mesh in the model itself, under the names a file or the operation that made it gives it, the first that has any:
+/// the snapshot holds it as MeshData, which r-object reads each of them from
+const SOLID_MESHES: &[&str] = &["MeshData", "MeshData2", "SolidMeshHolder", "REngineMesh"];
+
+/// A solid's mesh data, if it holds any itself
+fn solid_mesh(unmodeled: &crate::engine::project::Unmodeled) -> Option<Variant> {
+    SOLID_MESHES.iter().find_map(|wanted| {
+        let (_, held) = unmodeled.iter().find(|(name, _)| name == wanted)?;
+        let bytes: &[u8] = match &held {
+            Variant::BinaryString(bytes) => bytes.as_ref(),
+            Variant::SharedString(bytes) => bytes.data(),
+            Variant::NetAssetRef(bytes) => bytes.data(),
+            _ => return None,
+        };
+        (!bytes.is_empty()).then(|| Variant::BinaryString(bytes.to_vec().into()))
+    })
+}
 
 fn value(ctx: &Ctx, value: &Value) -> Option<Variant> {
     Some(match value {
@@ -222,8 +241,12 @@ fn instance_entry(ctx: &Ctx, current: InstanceId, parent: u32) -> Map<String, Js
     // r-object draws the mesh at its native size, so Size (ScaleTo, accessory sizing) is ignored and
     // a scaled model shows oversized parts.
     if let Some(unmodeled) = &instance.cold().unmodeled {
+        let solid = ctx.reflection.is_a(instance.class, "PartOperation");
+        if solid && let Some(mesh) = solid_mesh(unmodeled) {
+            properties.insert("MeshData".into(), serde_json::to_value(mesh).unwrap_or(Json::Null));
+        }
         for (name, property) in unmodeled.iter() {
-            if FORWARDED_UNMODELED.contains(&name) && !properties.contains_key(name) {
+            if (FORWARDED_UNMODELED.contains(&name) || (solid && FORWARDED_OF_SOLIDS.contains(&name))) && !properties.contains_key(name) {
                 properties.insert(name.into(), serde_json::to_value(property).unwrap_or(Json::Null));
             }
         }

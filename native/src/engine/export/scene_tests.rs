@@ -1448,6 +1448,70 @@ fn viewport_snapshot_is_logical_size_over_its_fill_with_the_places_materials() {
     assert_eq!(service["properties"]["Use2022MaterialsXml"], serde_json::json!({ "Bool": true }), "r-interface.json use2022Materials");
 }
 
+/// A solid in a ViewportFrame takes its mesh into the snapshot: the one a model file holds, under each name Studio saves it as, the
+/// asset that holds it, and the one a solid made in the run has. The snapshot held none of them, so the frame drew without the solid.
+/// A MeshPart's collision data and what Studio edits a solid from stay out.
+#[test]
+fn viewport_snapshot_carries_a_solids_mesh() {
+    use rbx_dom_weak::types::{BinaryString, ContentId, SharedString, Variant, Vector3};
+    use rbx_dom_weak::{InstanceBuilder, WeakDom};
+    let project = std::env::temp_dir().join(format!("r-interface-viewport-solids-{}", std::process::id()));
+    let storage = project.join("src/ReplicatedStorage");
+    std::fs::create_dir_all(&storage).unwrap();
+    let size = Vector3::new(6.0, 4.0, 2.0);
+    let solid = |class: &str, name: &str| InstanceBuilder::new(class).with_name(name).with_property("Size", size).with_property("InitialSize", size);
+    let model = InstanceBuilder::new("Model")
+        .with_name("Solids")
+        .with_child(solid("UnionOperation", "Inline").with_property("MeshData", BinaryString::from(b"one".to_vec())).with_property("ChildData", BinaryString::from(b"parts".to_vec())))
+        .with_child(solid("IntersectOperation", "Newer").with_property("MeshData2", SharedString::new(b"two".to_vec())))
+        .with_child(solid("UnionOperation", "Published").with_property("AssetId", ContentId::from("rbxassetid://123456789")))
+        .with_child(InstanceBuilder::new("MeshPart").with_name("Mesh").with_property("PhysicalConfigData", SharedString::new(b"CSGPHS".to_vec())));
+    let dom = WeakDom::new(InstanceBuilder::new("DataModel").with_child(model));
+    rbx_binary::to_writer(std::fs::File::create(storage.join("Solids.rbxm")).unwrap(), &dom, dom.root().children()).unwrap();
+    let fixture = project.join("Solids.luau");
+    std::fs::write(
+        &fixture,
+        r##"
+return function(Target)
+	local Frame = Instance.new("ViewportFrame")
+	Frame.Size = UDim2.fromOffset(200, 200)
+	Frame.Parent = Target
+	game:GetService("ReplicatedStorage"):WaitForChild("Solids"):Clone().Parent = Frame
+	local A, B = Instance.new("Part"), Instance.new("Part")
+	local Made = game:GetService("GeometryService"):UnionAsync(A, { B }, { SplitApart = false })[1]
+	Made.Name = "Made"
+	Made.Parent = Frame
+end
+"##,
+    )
+    .unwrap();
+    let out = project.join("scene.json");
+    let args: Vec<String> = ["--roots", &project.join("src").to_string_lossy(), "--fixture", &fixture.to_string_lossy(), "--viewport", "400x400", "--time", "0.2", "--dump-scene", &out.to_string_lossy()]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(crate::engine::cli::run(crate::engine::cli::parse(&args).expect("args")).expect("render"), 0);
+    let scene: Json = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let _ = std::fs::remove_dir_all(&project);
+    let viewport = scene["nodes"].as_array().unwrap().iter().find_map(|node| node.get("viewport")).expect("a viewport node");
+    let property = |name: &str, property: &str| -> Option<Variant> {
+        let instance = viewport["instances"].as_array().unwrap().iter().find(|instance| instance["name"] == name).unwrap_or_else(|| panic!("no {name}"));
+        instance["properties"].get(property).map(|value| serde_json::from_value(value.clone()).unwrap())
+    };
+    let mesh = |name: &str| match property(name, "MeshData") {
+        Some(Variant::BinaryString(bytes)) => AsRef::<[u8]>::as_ref(&bytes).to_vec(),
+        other => panic!("{name}: {other:?}"),
+    };
+    assert_eq!((mesh("Inline"), mesh("Newer")), (b"one".to_vec(), b"two".to_vec()));
+    assert!(mesh("Made").starts_with(b"RENGMESH"));
+    // (rbx-dom files AssetId under its newer name)
+    assert!(matches!(property("Published", "Content"), Some(Variant::Content(content)) if content.as_uri() == Some("rbxassetid://123456789")));
+    for name in ["Inline", "Newer", "Published", "Made"] {
+        assert!(matches!(property(name, "InitialSize"), Some(Variant::Vector3(_))), "{name}");
+    }
+    assert!(property("Inline", "ChildData").is_none() && property("Mesh", "PhysicalConfigData").is_none());
+}
+
 /// Turns that cancel: a frame turned back by its parent's turn about the same centre is drawn as an unturned one
 /// (no matrix: its rect snaps to whole pixels as a client draws it, fixtures/group-probe-stroke-gradient.luau);
 /// a turn that does not cancel, one about another centre, or a whole turn keeps its matrix.

@@ -722,7 +722,7 @@ impl WorldDraw {
                 DrawAssets::Window => renderer.render_interactive(live_scene, &[view], kept)?,
                 DrawAssets::Complete => renderer.render_kept(live_scene, &[view], kept)?,
             };
-            left_of(&stats, left);
+            left_of(&stats, &live_scene.warnings, left);
             let drawn = images.pop().and_then(|image| image.texture).context("r-object drew no texture")?;
             if let Some(old) = texture.replace(drawn) {
                 renderer.give_back(old);
@@ -734,16 +734,21 @@ impl WorldDraw {
 }
 
 /// What a world frame `stats` drew without, into `left` (its reason, and the GUI it was): the world GUIs r-object skipped for a
-/// fault, not for where the camera is ([`left_out::ordinary_gui_skip`]), and the assets that did not load.
-fn left_of(stats: &r_object::render::RenderStats, left: &mut Vec<(left_out::Kind, String, Option<String>)>) {
+/// fault, not for where the camera is ([`left_out::ordinary_gui_skip`]), and the assets that did not load. Of the scene's
+/// `warnings`, the solids that come with no mesh at all, which the renderer never sees ([`MESHLESS_SOLID`]).
+fn left_of(stats: &r_object::render::RenderStats, warnings: &[String], left: &mut Vec<(left_out::Kind, String, Option<String>)>) {
     left.clear();
     for skip in stats.gui_report.skipped.iter().filter(|skip| !left_out::ordinary_gui_skip(&skip.reason)) {
         left.push((left_out::Kind::WorldGui, skip.reason.clone(), Some(skip.path.clone())));
     }
-    for missing in &stats.missing {
+    for missing in stats.missing.iter().chain(warnings.iter().filter(|warning| warning.contains(MESHLESS_SOLID))) {
         left.push((left_out::Kind::Asset, missing.clone(), None));
     }
 }
+
+/// How r-object's warning for a union or intersection without mesh data or an asset of it reads after its path (Studio draws
+/// nothing for one either)
+const MESHLESS_SOLID: &str = ": union without a mesh";
 
 /// r-interface: what draws the GUI over the world.
 struct GuiDraw {
@@ -3313,12 +3318,13 @@ impl Play {
         }
         let view = self.view(false);
         let world = self.world.as_mut().expect(BACK);
-        let Some((read_world, stats)) = world.renderer.try_capture_interactive(world.live.frame()?, view, &mut world.kept)? else {
+        let scene = world.live.frame()?;
+        let Some((read_world, stats)) = world.renderer.try_capture_interactive(scene, view, &mut world.kept)? else {
             return Ok(None);
         };
-        self.mark_drawn();
         let mut left = Vec::new();
-        left_of(&stats, &mut left);
+        left_of(&stats, &scene.warnings, &mut left);
+        self.mark_drawn();
         self.note_left(&left);
         self.note_world_drawn();
         self.draw_gui(false)?;
@@ -3332,9 +3338,10 @@ impl Play {
         self.mark_drawn();
         let view = self.view(false);
         let world = self.world.as_mut().expect(BACK);
-        let (mut images, stats) = world.renderer.render_kept(world.live.frame()?, &[view], &world.kept)?;
+        let scene = world.live.frame()?;
+        let (mut images, stats) = world.renderer.render_kept(scene, &[view], &world.kept)?;
         let mut left = Vec::new();
-        left_of(&stats, &mut left);
+        left_of(&stats, &scene.warnings, &mut left);
         self.note_left(&left);
         let world = images.pop().context("r-object drew no image")?;
         self.note_world_drawn();
@@ -3354,9 +3361,10 @@ impl Play {
         self.mark_drawn();
         let view = self.view(false);
         let world = self.world.as_mut().expect(BACK);
-        let (read_world, stats) = world.renderer.capture_kept(world.live.frame()?, view, &world.kept)?;
+        let scene = world.live.frame()?;
+        let (read_world, stats) = world.renderer.capture_kept(scene, view, &world.kept)?;
         let mut left = Vec::new();
-        left_of(&stats, &mut left);
+        left_of(&stats, &scene.warnings, &mut left);
         self.note_left(&left);
         self.note_world_drawn();
         self.draw_gui(true)?;
@@ -3398,9 +3406,10 @@ impl Play {
         self.mark_drawn();
         let view = self.view(false);
         let world = self.world.as_mut().expect(BACK);
-        let (mut images, stats) = world.renderer.render_kept(world.live.frame()?, &[view], &world.kept)?;
+        let scene = world.live.frame()?;
+        let (mut images, stats) = world.renderer.render_kept(scene, &[view], &world.kept)?;
         let mut left = Vec::new();
-        left_of(&stats, &mut left);
+        left_of(&stats, &scene.warnings, &mut left);
         self.note_left(&left);
         let world = images.pop().context("r-object drew no image")?;
         self.note_world_drawn();
@@ -3948,6 +3957,30 @@ mod clouds_tests;
 #[cfg(test)]
 mod tests {
     use super::Options;
+
+    /// A union or intersection that comes with neither mesh data nor an asset of it is said to be left out of the world, as a
+    /// MeshPart whose mesh does not load is; what else r-object warns of is not.
+    #[test]
+    fn a_solid_without_a_mesh_is_left_out_of_the_world() {
+        use rbx_dom_weak::{InstanceBuilder, WeakDom};
+        let place = |class: &str, name: &str| InstanceBuilder::new(class).with_name(name).with_property("CFrame", rbx_dom_weak::types::CFrame::identity());
+        let dom = WeakDom::new(
+            InstanceBuilder::new("DataModel")
+                .with_child(InstanceBuilder::new("Workspace").with_child(place("UnionOperation", "Bare")).with_child(place("IntersectOperation", "Plain")).with_child(place("Part", "Drawn"))),
+        );
+        let folder = std::env::temp_dir().join(format!("r-interface-meshless-solids-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("place.rbxl");
+        rbx_binary::to_writer(std::fs::File::create(&file).unwrap(), &dom, dom.root().children()).unwrap();
+        let scene = r_object::scene::extract::extract(&r_object::scene::load::read_file(&file).unwrap());
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut left = Vec::new();
+        super::left_of(&r_object::render::RenderStats::default(), &scene.warnings, &mut left);
+        let reasons: Vec<&str> = left.iter().map(|(_, reason, _)| reason.as_str()).collect();
+        assert!(left.iter().all(|(kind, ..)| *kind == super::left_out::Kind::Asset));
+        assert_eq!(reasons.len(), 2, "{reasons:?}, of {:?}", scene.warnings);
+        assert!(reasons[0].contains("Bare") && reasons[1].contains("Plain"), "{reasons:?}");
+    }
 
     fn parse(words: &[&str]) -> anyhow::Result<Options> {
         Options::parse(&words.iter().map(|word| word.to_string()).collect::<Vec<_>>())

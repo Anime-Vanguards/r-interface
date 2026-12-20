@@ -40,7 +40,7 @@ Lookup order: `R_INTERFACE_VIEWPORT_WORKER` → `../r-object/target/release/r-ob
 
 **Snapshot contents:**
 - Logical `width`/`height` (capped at 2048 px per axis), `CurrentCamera` (`CFrame` + `FieldOfView`), and `background` (`color` `0..1`, `transparency`).
-- `instances`: `ViewportFrame` first (`Ambient`, `LightColor`, `LightDirection`), followed by descendants (`MeshPart`s include `InitialSize` for `Size / InitialSize` scaling), plus the place's `MaterialService` (`Use2022MaterialsXml`, the materials' overrides such as `GrassName`, and `MaterialVariant`s) as an additional root.
+- `instances`: `ViewportFrame` first (`Ambient`, `LightColor`, `LightDirection`), followed by descendants (`MeshPart`s and solids include `InitialSize` for `Size / InitialSize` scaling, a `UnionOperation` or `IntersectOperation` its mesh as `MeshData` or the asset that holds it), plus the place's `MaterialService` (`Use2022MaterialsXml`, the materials' overrides such as `GrassName`, and `MaterialVariant`s) as an additional root.
 - `quality` (whole number, 1-21) and `deviceScale` (above 0, at most 8): the graphics quality level and GUI scale the frame is seen at, from which the worker picks its edge samples. Both are added when the picture is asked for and are not part of the snapshot's hash in the image URI. A render scale above 8 is sent as 8, which draws the same edges. `r-object` 0.24.0 and older ignore both fields and always draw four samples.
 - If the worker renders over `background`, it returns `"background": true`. If it returns a transparent PNG instead, `r-interface` composites it over the fill (`opacity = c + b * (1 - c)`).
 
