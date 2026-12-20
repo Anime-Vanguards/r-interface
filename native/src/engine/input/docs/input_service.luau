@@ -738,9 +738,9 @@ end)
 -- As a Studio 0.751 client our own automation tool ran answered, two sessions alike, the same with no gamepad connected, with gamepad 1
 -- connected and after it disconnected: every button, D-pad and thumbstick KeyCode gets the default controller's art under its own name,
 -- a thumbstick's directions and a keyboard's keys none (recordings automation/client/glyphs_all_keys_pad/20261220T063602 and
--- sim_menu_and_glyphs/20261219T091143); GetStringForKeyCode names a gamepad's buttons by their KeyCodes, and Space " ". The strings of
--- ButtonUp, Down, Left, Right, Center and Back and of a thumbstick's directions ("" in a Studio play test, recording
--- parity/glyphs_all_keys/2026-12-20-075513-f6001c) are not checked yet: the pinned r-engine gives their names
+-- sim_menu_and_glyphs/20261219T091143); GetStringForKeyCode names a gamepad's buttons by their KeyCodes, and Space " ", but gives ""
+-- for ButtonUp, Down, Left, Right, Center and Back and for a thumbstick's directions (a Studio play test too, two sessions alike,
+-- recording parity/glyphs_all_keys/2026-12-20-075513-f6001c)
 Case("UserInputService:GetImageForKeyCode", "This method takes the requested Enum.KeyCode and returns the associated image for the currently connected gamepad device (limited to Xbox, PlayStation, and Windows)", function()
 	local function Survey(State, Enabled)
 		Eq(UIS.GamepadEnabled, Enabled, `GamepadEnabled {State}`)
@@ -753,6 +753,10 @@ Case("UserInputService:GetImageForKeyCode", "This method takes the requested Enu
 		end
 		for _, Name in { "ButtonUp", "ButtonDown", "ButtonLeft", "ButtonRight", "ButtonCenter", "ButtonBack" } do
 			Eq(UIS:GetImageForKeyCode((Enum.KeyCode :: any)[Name]), `rbxasset://textures/ui/Controls/DefaultController/{Name}@2x.png`, `{Name}'s image {State}`)
+			Eq(UIS:GetStringForKeyCode((Enum.KeyCode :: any)[Name]), "", `{Name}'s string {State}`)
+		end
+		for _, Name in { "Thumbstick1Up", "Thumbstick2Left" } do
+			Eq(UIS:GetStringForKeyCode((Enum.KeyCode :: any)[Name]), "", `{Name}'s string {State}`)
 		end
 		for _, Name in { "Thumbstick1Up", "Thumbstick2Left", "Q", "Space" } do
 			Eq(UIS:GetImageForKeyCode((Enum.KeyCode :: any)[Name]), "", `{Name}'s image {State}`)
