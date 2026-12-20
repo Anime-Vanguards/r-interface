@@ -1087,6 +1087,53 @@ mod tests {
         }
     }
 
+    /// A sequence runs each action when its clock reaches it and none after its last frame, and every frame shows what
+    /// `render --time` shows at its moment with the same actions: a click at 10 s opens nothing in frames up to 0.2 s, a
+    /// click at 0.15 s opens the window from the frame at 0.2 s on
+    #[test]
+    fn a_sequence_runs_no_action_after_its_last_frame() {
+        let dir = crate::test_dirs::unique("r-interface-sequence-late-actions");
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = dir.join("open-window.luau");
+        std::fs::write(
+            &fixture,
+            "return function(Target)\n\tlocal Window = Instance.new(\"Frame\")\n\tWindow.Name = \"Window\"\n\tWindow.Position = UDim2.fromOffset(240, 40)\n\tWindow.Size = UDim2.fromOffset(120, 80)\n\tWindow.Visible = false\n\tWindow.Parent = Target\n\tlocal Open = Instance.new(\"TextButton\")\n\tOpen.Name = \"Open\"\n\tOpen.Position = UDim2.fromOffset(40, 40)\n\tOpen.Size = UDim2.fromOffset(120, 60)\n\tOpen.Parent = Target\n\tOpen.Activated:Connect(function()\n\t\tWindow.Visible = true\n\tend)\nend\n",
+        )
+        .unwrap();
+        let repo = crate::engine::default_repo();
+        let args = |extra: &[&str]| {
+            let mut argv: Vec<String> = vec![
+                "--repo".into(), repo.to_string_lossy().into_owned(),
+                "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
+                "--fixture".into(), fixture.to_string_lossy().into_owned(),
+                "--viewport".into(), "400x240".into(), "--no-snapshots".into(),
+            ];
+            argv.extend(extra.iter().map(|arg| arg.to_string()));
+            parse(&argv).unwrap()
+        };
+        let shown = |nodes: &mut dyn Iterator<Item = &Value>| nodes.filter(|node| node["path"].as_str().is_some_and(|path| path.ends_with(".Window"))).any(|node| node["visible"] == true);
+        for (actions, expected) in [(r#"[{"t": 10, "type": "click", "node": "Open"}]"#, [false, false, false]), (r#"[{"t": 0.15, "type": "click", "node": "Open"}]"#, [false, false, true])] {
+            let mut scene = SceneStore::default();
+            let mut seen = Vec::new();
+            for message in capture(&args(&["--actions", actions]), &SequenceSpec { from: 0.0, frames: 3, fps: 10.0, collect_cursor: false }) {
+                match message {
+                    SequenceMessage::Frame(frame) => {
+                        let SequenceFrame { time, mut reply, .. } = *frame;
+                        scene.apply_owned(&mut reply).unwrap();
+                        let once = run_once(&args(&["--time", &time.to_string(), "--actions", actions])).unwrap();
+                        let rendered = shown(&mut once.scene["nodes"].as_array().unwrap().iter());
+                        let framed = shown(&mut scene.ordered_nodes());
+                        assert_eq!(framed, rendered, "{actions}: the frame at {time} s and the render at it");
+                        seen.push(framed);
+                    }
+                    SequenceMessage::End(end) => assert_eq!(end.unwrap()["status"], "ok"),
+                }
+            }
+            assert_eq!(seen, expected, "{actions}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// `--time` captures the engine frame nearest it: 1/60 written to a few places is frame 1, not frame 2
     #[test]
     fn a_time_a_hair_past_a_frame_is_that_frame() {

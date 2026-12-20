@@ -541,8 +541,7 @@ impl Context {
             .ok_or_else(|| Failure::Error("render needs --story, --module, --model, --fixture or --scene".into()))?;
         // A bad --actions list is a usage error before anything runs or is written
         if let Some(actions) = args.get("--actions") {
-            let time = if args.given("--time").is_some() { args.number("--time") } else { 1.0 };
-            check_actions(actions, time)?;
+            check_actions(actions)?;
         }
         let name = source_name(&source, true);
         let out = self.render_out_dir(&args, &name);
@@ -795,10 +794,9 @@ fn physical_size(viewport: &str) -> Option<[f64; 2]> {
     Some([number(width)?, number(height)?])
 }
 
-/// `--actions <JSON list | file>` checked as the engine checks it (input/actions.rs), and each action against the
-/// capture at `time` (one starting or ending after it would be squeezed onto that moment): a usage error when it can't
-/// be used
-fn check_actions(actions: &Opt, time: f64) -> Result<(), Failure> {
+/// `--actions <JSON list | file>` checked as the engine checks it (input/actions.rs): a usage error when it can't be used.
+/// An action after the capture is no error: the render runs the ones due by its `--time` (story.rs `Timeline`)
+fn check_actions(actions: &Opt) -> Result<(), Failure> {
     let Opt::Value(text) = actions else { return Err(Failure::Usage("--actions needs a JSON list or a JSON file".into())) };
     if text.trim().is_empty() {
         return Err(Failure::Usage("--actions needs a JSON list or a JSON file".into()));
@@ -815,27 +813,7 @@ fn check_actions(actions: &Opt, time: f64) -> Result<(), Failure> {
         (json, format!("--actions {}", file.display()))
     };
     let value: serde_json::Value = serde_json::from_str(&json).map_err(|error| Failure::Usage(format!("{source}: not valid JSON: {error}")))?;
-    let late = || {
-        for (index, action) in value.as_array()?.iter().enumerate() {
-            let kind = action.get("type").and_then(serde_json::Value::as_str);
-            let number = |key: &str, default: f64| action.get(key).and_then(serde_json::Value::as_f64).unwrap_or(default);
-            let span = match kind {
-                Some("click") => number("hold", 0.0),
-                Some("drag") => number("duration", 0.25),
-                _ => 0.0,
-            };
-            let end = number("t", 0.0) + span;
-            if end > time + 1e-9 {
-                let label = format!("--actions[{index}]{}", kind.map(|kind| format!(" ({kind})")).unwrap_or_default());
-                let at = crate::glyphs::js_number_string(crate::js::to_fixed(end, 6).parse().unwrap_or(end));
-                let what = if span != 0.0 { format!("ends at {at} s") } else { format!("is at {at} s") };
-                return Some(format!("{label}: {what}, after the capture at --time {}; raise --time", crate::glyphs::js_number_string(time)));
-            }
-        }
-        None
-    };
     crate::engine::input::actions::validate(&value)
-        .and_then(|()| late().map_or(Ok(()), Err))
         .map_err(|error| Failure::Usage(if inline { error } else { format!("{error} (in {})", &source["--actions ".len()..]) }))
 }
 

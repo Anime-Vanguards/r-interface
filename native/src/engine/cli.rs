@@ -987,16 +987,17 @@ fn mount_and_run(
     // (a profile's phase from here: the frames, apart from the mount, as `r-engine run` marks them)
     crate::luau_profile::mark_frames();
 
-    let run_time = capture_time(engine, args.time.unwrap_or(1.0));
+    let asked = args.time.unwrap_or(1.0);
+    let run_time = capture_time(engine, asked);
     let exec_start = Instant::now();
     // Renderer-side phases (frame loop, layout, export) must not take the whole run down
     let frame_loop = match (&project.roster, &args.actions) {
         // (a session of several clients: one timeline by the server's clock from the join, each action to its client)
-        (Some(session), Some(spec)) => story::read_actions(spec).map_err(LuaError::runtime).and_then(|actions| session.run(lua, engine, actions, run_time)),
+        (Some(session), Some(spec)) => story::read_actions(spec).map_err(LuaError::runtime).and_then(|actions| session.run(lua, engine, actions, run_time, asked)),
         (Some(session), None) => session.run_until(lua, engine, run_time),
         (None, Some(spec)) => story::load_actions(lua, spec)
             .map_err(LuaError::runtime)
-            .and_then(|actions| story::run_timeline(lua, engine, &actions, run_time, &mut story::input_dispatch)),
+            .and_then(|actions| story::run_timeline(lua, engine, &actions, run_time, asked, &mut story::input_dispatch)),
         (None, None) => super::scheduler::run_until(lua, engine, run_time),
     };
     mounted.protected(engine, "frame loop", frame_loop);
@@ -1940,15 +1941,17 @@ impl Preloaded {
         });
         let noted = super::files::stop_noting();
         let (story, base_roots, actions, step) = ran?;
-        let Step { output, reached, mut refusal } = step?;
+        let Step { output, reached, dispatched, mut refusal } = step?;
         if let Some(why) = noted.changed() {
             refusal.get_or_insert(why);
         }
+        let mut actions = actions.and_then(Result::ok).unwrap_or_default();
+        actions.truncate(dispatched);
         let kept = Kept {
             story,
             key: run_key(args),
             reached,
-            dispatched: actions.and_then(Result::ok).unwrap_or_default(),
+            dispatched: actions,
             base_roots,
             noted: if noted.len() > 0 { vec![noted] } else { Vec::new() },
             given,
@@ -1986,7 +1989,8 @@ pub fn run_key(args: &Args) -> String {
 /// loop of `render --time t` over a story's frames then costs a frame each instead of a mount each.
 ///
 /// A run is gone on from only while that is a run from the start ([`Kept::refusal`]): no action
-/// ran at the capture instead of at its own later time, the frame loop did not fail, no mount was
+/// ran at the capture instead of at its own later time, no click, drag or wheel was under way at
+/// the capture, the frame loop did not fail, no mount was
 /// still yielding, settling, laying out and exporting wrote no output and queued no event, there is
 /// no recorded clock or sibling-order replay, and no file a run read has changed since
 /// ([`Kept::changed`]; the service checks the project's structure too, serve.rs `fingerprint`).
@@ -2084,9 +2088,9 @@ impl Kept {
         let step = run_on(lua, &engine, args, project, &mut self.story, &mut self.base_roots, source.as_ref(), actions.map(|actions| Ok(actions[done..].to_vec())));
         let noted = super::files::stop_noting();
         match step {
-            Ok(Step { output, reached, refusal }) => {
+            Ok(Step { output, reached, dispatched, refusal }) => {
                 self.reached = reached;
-                self.dispatched = all;
+                self.dispatched = all[..done + dispatched].to_vec();
                 self.refusal = refusal.or_else(|| noted.changed());
                 if noted.len() > 0 {
                     self.noted.push(noted);
@@ -2144,6 +2148,8 @@ fn given_files(args: &Args) -> Vec<(String, Option<super::files::Stamp>)> {
 struct Step {
     output: SceneOutput,
     reached: f64,
+    /// How many of the actions it was given ran (the first ones; the rest come after `reached`)
+    dispatched: usize,
     refusal: Option<String>,
 }
 
@@ -2164,17 +2170,23 @@ fn run_on(
 ) -> Result<Step, String> {
     let lua_error = |error: LuaError| error.to_string();
     let mut refusal: Option<String> = None;
-    let reached = capture_time(engine, args.time.unwrap_or(1.0));
+    let asked = args.time.unwrap_or(1.0);
+    let reached = capture_time(engine, asked);
     let exec_start = Instant::now();
+    let mut dispatched = 0;
     let frame_loop = match actions {
         None => super::scheduler::run_until(lua, engine, reached),
         Some(Err(error)) => Err(LuaError::runtime(error)),
         Some(Ok(actions)) => {
             let mut timeline = story::Timeline::new(actions);
-            let advanced = timeline.advance(lua, engine, reached, true, &mut story::input_dispatch, &mut |lua, engine, at| super::scheduler::run_until(lua, engine, at));
+            let advanced = timeline.advance(lua, engine, reached, asked, &mut story::input_dispatch, &mut |lua, engine, at| super::scheduler::run_until(lua, engine, at));
             if timeline.clamped() {
                 refusal.get_or_insert_with(|| "an action ran at the capture instead of at its own later time".into());
             }
+            if timeline.under_way() {
+                refusal.get_or_insert_with(|| "a click, drag or wheel was under way at the capture".into());
+            }
+            dispatched = timeline.dispatched();
             advanced.and_then(|()| timeline.finish())
         }
     };
@@ -2210,7 +2222,7 @@ fn run_on(
     if engine.state.borrow().sched.has_recorded_clock() {
         refusal.get_or_insert_with(|| "a recorded clock".into());
     }
-    Ok(Step { output, reached, refusal })
+    Ok(Step { output, reached, dispatched, refusal })
 }
 
 /// What a sequence captures (`r-interface sequence`, sequence.rs): `frames` frames `1 / fps` s apart, the first at
@@ -2252,7 +2264,8 @@ pub enum SequenceMessage {
 /// when `fps` divides 60 (whole engine frames, as `render --time` steps them: frame `i` is `--time` at its
 /// moment), else one display-cadence render step of `1 / fps` s per frame (a high-refresh display: the
 /// edit-mode Heartbeats keep their own 240 Hz deadlines). Actions run when the clock reaches their time
-/// (story::Timeline); later ones wait for later frames. `sink` returns false when nobody takes frames
+/// (story::Timeline); later ones wait for later frames, and those after the last frame do not run.
+/// `sink` returns false when nobody takes frames
 /// any more (the draw half failed or restarts): the run stops there.
 fn run_sequence(
     lua: &Lua,
@@ -2290,7 +2303,7 @@ fn run_sequence(
     };
     let mut timeline = story::Timeline::new(actions);
     let mut whole_frames = |lua: &Lua, engine: &Rc<Engine>, at: f64| super::scheduler::run_until(lua, engine, at);
-    let start = timeline.advance(lua, engine, moment(0), spec.frames == 1, &mut story::input_dispatch, &mut whole_frames);
+    let start = timeline.advance(lua, engine, moment(0), spec.from, &mut story::input_dispatch, &mut whole_frames);
     mounted.protected(engine, "frame loop", start);
     mounted.settle(lua, engine).map_err(lua_error)?;
     story::add_plugin_widgets(&project, &mut mounted);
@@ -2325,10 +2338,9 @@ fn run_sequence(
             input.clear_frame_click();
         }
         let until = moment(index);
-        let last = index + 1 == spec.frames;
         let steps_before = engine.state.borrow().sched.frame;
         let result = if whole {
-            timeline.advance(lua, engine, until, last, &mut story::input_dispatch, &mut whole_frames)
+            timeline.advance(lua, engine, until, until, &mut story::input_dispatch, &mut whole_frames)
         } else {
             // One render step from the previous frame's moment to this one's, however many actions fall
             // between them (they run at this frame)
@@ -2339,7 +2351,7 @@ fn run_sequence(
                 }
                 Ok(())
             };
-            timeline.advance(lua, engine, until, last, &mut story::input_dispatch, &mut display)
+            timeline.advance(lua, engine, until, until, &mut story::input_dispatch, &mut display)
         };
         session.story.protected(engine, "frame loop", result);
         if args.all_layers {
@@ -2815,6 +2827,34 @@ mod kept_tests {
         let clamped = at("0.0167", "[{\"t\":0.0167,\"type\":\"move\",\"x\":5,\"y\":5}]");
         let (_, kept) = Preloaded::load(&clamped).unwrap().run_kept(&clamped).unwrap();
         assert!(kept.refusal().is_some_and(|why| why.contains("its own later time")), "{:?}", kept.refusal());
+    }
+
+    /// A render runs only the actions due by its `--time`: a click scheduled after it opens nothing yet, and one
+    /// that falls by the time asked for runs. A kept run goes on to the later click as a run from the start does,
+    /// and one that captured a click mid-way (its release still to come) is not gone on from
+    #[test]
+    fn a_render_runs_only_the_actions_due_by_its_time() {
+        let directory = crate::test_dirs::unique("r-interface-late-actions");
+        std::fs::create_dir_all(&directory).unwrap();
+        let shown = directory.join("open-window.luau");
+        std::fs::write(&shown, "return function(Target)\n\tlocal Window = Instance.new(\"Frame\")\n\tWindow.Name = \"Window\"\n\tWindow.Position = UDim2.fromOffset(240, 40)\n\tWindow.Size = UDim2.fromOffset(120, 80)\n\tWindow.Visible = false\n\tWindow.Parent = Target\n\tlocal Open = Instance.new(\"TextButton\")\n\tOpen.Name = \"Open\"\n\tOpen.Position = UDim2.fromOffset(40, 40)\n\tOpen.Size = UDim2.fromOffset(120, 60)\n\tOpen.Parent = Target\n\tOpen.Activated:Connect(function()\n\t\tWindow.Visible = true\n\tend)\nend\n").unwrap();
+        let root = oracle_root();
+        let at = |time: &str, actions: &str| args(&shown, &root, &["--time", time, "--actions", actions]);
+        let window = |output: &SceneOutput| output.scene["nodes"].as_array().unwrap().iter().find(|node| node["path"].as_str().is_some_and(|path| path.ends_with(".Window"))).map(|node| node["visible"] == true);
+        let late = r#"[{"t": 10, "type": "click", "node": "Open"}]"#;
+        assert_eq!(window(&run_once(&at("1.2", late)).unwrap()), Some(false), "a click at 10 s in a render at 1.2 s");
+        assert_eq!(window(&run_once(&at("10.5", late)).unwrap()), Some(true), "the same click in a render at 10.5 s");
+        assert_eq!(window(&run_once(&at("1.2", r#"[{"t": 1.2, "type": "click", "node": "Open"}]"#)).unwrap()), Some(true), "a click at the render's own time");
+        let (first, mut kept) = Preloaded::load(&at("1.2", late)).unwrap().run_kept(&at("1.2", late)).unwrap();
+        assert_eq!(window(&first), Some(false));
+        assert_eq!(kept.refusal(), None);
+        let output = comparable(&resumed(&mut kept, &at("10.5", late)));
+        let fresh = comparable(&run_once(&at("10.5", late)).unwrap());
+        assert!(output == fresh, "at 10.5: {}", first_difference(&output, &fresh));
+        let held = r#"[{"t": 1.1, "type": "click", "node": "Open", "hold": 0.3}]"#;
+        let (_, kept) = Preloaded::load(&at("1.2", held)).unwrap().run_kept(&at("1.2", held)).unwrap();
+        assert!(kept.refusal().is_some_and(|why| why.contains("under way")), "{:?}", kept.refusal());
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     /// A run is not gone on from once a file it read changed: the fixture itself (read by the mount)

@@ -170,6 +170,25 @@ fn a_held_press_lasts_through_another_clients_click() {
     let _ = setup;
 }
 
+/// The session's timeline runs only what is due by the render's `--time` (0.6 s): a click held past it is pressed but not
+/// released, and a click after it does not run
+#[test]
+fn a_session_runs_only_the_actions_due_by_its_time() {
+    let setup = setup("due");
+    let actions = r#"[
+        {"t":0.1,"type":"click","node":"Pad.Go"},
+        {"t":0.5,"type":"click","client":93,"node":"Pad.Go","hold":0.3},
+        {"t":5,"type":"click","node":"Pad.Go"}
+    ]"#;
+    let output = setup.run(&["--client-profile", ROSTER, "--actions", actions]);
+    let lines = lines(&output);
+    assert_eq!(output.status, "ok", "{lines:#?}");
+    at(&lines, "client[93] print: down 93");
+    assert!(!lines.iter().any(|line| line.starts_with("client[93] print: up 93")), "93's release at 0.8 s ran: {lines:#?}");
+    assert!(!lines.iter().any(|line| line.starts_with("server print: server heard 93")), "{lines:#?}");
+    assert_eq!(lines.iter().filter(|line| line.starts_with("client[41] print: down 41")).count(), 1, "the click at 5 s ran: {lines:#?}");
+}
+
 /// A harness entry that fails after a yield on another client (a late assertion on B's screen) fails the run, its error line
 /// on that client's side
 #[test]

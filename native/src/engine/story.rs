@@ -1150,10 +1150,12 @@ pub fn load_actions(lua: &Lua, spec: &str) -> Result<Vec<Json>, String> {
 /// reaches its time. A click / drag / wheel at a node (input/actions.rs) is located against the
 /// layout of that moment and becomes timed move / down / up / wheel events, dispatched as the
 /// clock reaches them (before a later action of the same time); one whose node is not found is
-/// skipped, and the run fails at the end with every such error.
-pub fn run_timeline(lua: &Lua, engine: &Rc<Engine>, actions: &[Json], until: f64, dispatch: Dispatch) -> LuaResult<()> {
+/// skipped, and the run fails at the end with every such error. `asked`: the moment the caller
+/// asked for (`--time`), whose nearest engine frame `until` may lie before it: what is due by
+/// either runs ([`Timeline::advance`]), and nothing later.
+pub fn run_timeline(lua: &Lua, engine: &Rc<Engine>, actions: &[Json], until: f64, asked: f64, dispatch: Dispatch) -> LuaResult<()> {
     let mut timeline = Timeline::new(actions.to_vec());
-    timeline.advance(lua, engine, until, true, dispatch, &mut |lua, engine, at| scheduler::run_until(lua, engine, at))?;
+    timeline.advance(lua, engine, until, asked, dispatch, &mut |lua, engine, at| scheduler::run_until(lua, engine, at))?;
     timeline.finish()
 }
 
@@ -1169,7 +1171,7 @@ pub struct Timeline {
     /// Expanded events not dispatched yet, in time order (equal times in insertion order)
     queue: std::collections::VecDeque<(f64, Json)>,
     failures: Vec<String>,
-    /// An action or event ran at the end rather than at its own later time ([`Timeline::clamped`])
+    /// An action or event ran at an advance's `until` rather than at its own later time ([`Timeline::clamped`])
     clamped: bool,
 }
 
@@ -1178,11 +1180,22 @@ impl Timeline {
         Timeline { actions, next: 0, queue: Default::default(), failures: Vec::new(), clamped: false }
     }
 
-    /// Whether the last advance ran an action or event at its `until` instead of at its own later
-    /// time (a timeline whose actions end after the capture): a run that goes on from there would
-    /// have run it later (cli.rs Kept)
+    /// Whether an advance ran an action or event at its `until` instead of at its own later time
+    /// (one due by the moment asked for, after the frame captured for it): a run that goes on from
+    /// there would have run it later (cli.rs Kept)
     pub fn clamped(&self) -> bool {
         self.clamped
+    }
+
+    /// How many of the actions have been dispatched (the first ones, in time order)
+    pub fn dispatched(&self) -> usize {
+        self.next
+    }
+
+    /// Whether events of a dispatched click, drag or wheel wait for a later moment (a click's
+    /// release after the capture): a new timeline of the remaining actions would not run them
+    pub fn under_way(&self) -> bool {
+        !self.queue.is_empty()
     }
 
     fn drain(&mut self, lua: &Lua, engine: &Rc<Engine>, to: f64, until: f64, dispatch: Dispatch, step_to: StepTo) -> LuaResult<()> {
@@ -1199,12 +1212,15 @@ impl Timeline {
     }
 
     /// Dispatches what is due by `until` (each action and expanded event when the clock reaches it,
-    /// `step_to` moving the clock there), then moves the clock to `until`. With `last` the timeline
-    /// ends there: later actions and events happen at `until`, as a capture's own run clamps them.
-    pub fn advance(&mut self, lua: &Lua, engine: &Rc<Engine>, until: f64, last: bool, dispatch: Dispatch, step_to: StepTo) -> LuaResult<()> {
+    /// `step_to` moving the clock there), then moves the clock to `until`. `asked`: the moment the
+    /// caller asked for, when `until` is the engine frame nearest it: what falls after that frame
+    /// but by `asked` runs at `until`. Later actions and events wait for a later advance; a capture
+    /// that ends here shows them not yet happened.
+    pub fn advance(&mut self, lua: &Lua, engine: &Rc<Engine>, until: f64, asked: f64, dispatch: Dispatch, step_to: StepTo) -> LuaResult<()> {
+        let due = until.max(asked) + 1e-9;
         while let Some(action) = self.actions.get(self.next) {
             let time = action.get("t").and_then(Json::as_f64).unwrap_or(0.0);
-            if !last && time > until {
+            if time > due {
                 break;
             }
             let action = action.clone();
@@ -1235,7 +1251,7 @@ impl Timeline {
                 }
             }
         }
-        self.drain(lua, engine, if last { f64::INFINITY } else { until }, until, &mut *dispatch, &mut *step_to)?;
+        self.drain(lua, engine, due, until, &mut *dispatch, &mut *step_to)?;
         step_to(lua, engine, until)
     }
 

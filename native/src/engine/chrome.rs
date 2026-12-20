@@ -2808,7 +2808,6 @@ end
                 60.5 / 60.0,
                 if press { format!(r#",{{"t":{},"type":"down","button":1,"x":{x},"y":{y}}}"#, 99.5 / 60.0) } else { String::new() },
             );
-            // (a capture runs later actions too: no frame before the press)
             let frames: &[u32] = if press { &[100, 101] } else { &[61, 62, 63] };
             frames
                 .iter()

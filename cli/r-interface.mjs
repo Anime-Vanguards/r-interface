@@ -454,7 +454,7 @@ export async function render(args, { service = false, env = process.env } = {}) 
 	const source = args.story || args.module || args.model || args.fixture || args.scene;
 	if (!source) throw new Error("render needs --story, --module, --model, --fixture or --scene");
 	// A bad --actions list is a usage error before anything runs or is written (cli/actions.mjs)
-	const actions = args.actions !== undefined && !args.scene ? readActions(args.actions, { time: args.time !== undefined && args.time !== true ? Number(args.time) : 1 }) : [];
+	const actions = args.actions !== undefined && !args.scene ? readActions(args.actions) : [];
 	if (!args.scene) checkClientSelectors(args, actions);
 	const name = path.basename(String(source)).replace(/\.(story\.)?luau$|\.rbxmx?$|\.rbx$|\.json$/, "");
 	const outDir = renderOutDir(args, name);
@@ -603,10 +603,7 @@ export async function sequence(args, { service = false, env = process.env } = {}
 	if (args.cursor) options.cursor = true;
 	const frames = sequenceFrames(options);
 	if (!(frames >= 1 && frames <= 99999)) throw new UsageError(`a sequence takes 1 to 99999 frames (got ${frames}: check --to / --frames / --duration)`);
-	const fps = options.fps === undefined ? 60 : Number(options.fps);
-	const from = options.from === undefined ? 0 : Number(options.from);
-	// Actions happen by the last frame's moment at the latest (cli/actions.mjs checks them against it)
-	if (args.actions !== undefined) readActions(args.actions, { time: from + (frames - 1) / fps });
+	if (args.actions !== undefined) readActions(args.actions);
 	const name = path.basename(String(source)).replace(/\.(story\.)?luau$|\.rbxmx?$|\.rbx$/, "");
 	const outDir = renderOutDir(args, `${name}-sequence`);
 	fs.mkdirSync(outDir, { recursive: true });

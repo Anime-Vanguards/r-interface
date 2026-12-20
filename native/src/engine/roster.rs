@@ -123,9 +123,11 @@ impl Session {
     }
 
     /// The run's frames to `until` (seconds from the join), dispatching each of `actions` (`--actions`, checked) to its client
-    /// as the clock reaches it ([`super::story::Timeline`]'s rules, by the session's clock). An action whose node is not found,
-    /// or whose client has left by then, is skipped, and the run fails at the end with every such error.
-    pub fn run(&self, lua: &Lua, engine: &Rc<Engine>, actions: Vec<Json>, until: f64) -> LuaResult<()> {
+    /// as the clock reaches it ([`super::story::Timeline`]'s rules, by the session's clock: what is due by `until` or by the
+    /// moment `asked` for runs, nothing later). An action whose node is not found, or whose client has left by then, is
+    /// skipped, and the run fails at the end with every such error.
+    pub fn run(&self, lua: &Lua, engine: &Rc<Engine>, actions: Vec<Json>, until: f64, asked: f64) -> LuaResult<()> {
+        let due = until.max(asked) + 1e-9;
         let clients = clients(lua, engine);
         // (one timeline: in time order, actions at the same moment in list order)
         let time = |action: &Json| action.get("t").and_then(Json::as_f64).unwrap_or(0.0);
@@ -162,6 +164,9 @@ impl Session {
             Ok(())
         };
         for (index, action) in order {
+            if time(&action) > due {
+                break;
+            }
             let at = time(&action).min(until);
             drain(&mut queue, &mut failures, at)?;
             if at > self.now(engine) {
@@ -191,7 +196,7 @@ impl Session {
                 Err(error) => failures.push(format!("{} on user {}: {error}", label(index, &action, at), clients[client].2)),
             }
         }
-        drain(&mut queue, &mut failures, f64::INFINITY)?;
+        drain(&mut queue, &mut failures, due)?;
         self.step_to(lua, engine, until)?;
         if failures.is_empty() { Ok(()) } else { Err(LuaError::runtime(failures.join("; "))) }
     }

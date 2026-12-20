@@ -74,7 +74,7 @@ Every render starts at `t = 0` and steps scripts, tweens, and springs at 60 Hz (
 
 ## Timed input (`--actions`)
 
-Pass a JSON array (inline or file path) of input events scheduled at `t` seconds of virtual time (default `0`). Invalid specs fail immediately with exit code `64`.
+Pass a JSON array (inline or file path) of input events scheduled at `t` seconds of virtual time (default `0`). Invalid specs fail immediately with exit code `64`. A render runs the actions due by its `--time` (or by the engine frame it captures, when that lies after it); later ones do not run, and a click, drag or wheel still under way then is captured as it stands (a press whose release comes later is held). `r-interface sequence` runs each action when its clock reaches it and none after its last frame.
 
 | `type` | Fields |
 |---|---|

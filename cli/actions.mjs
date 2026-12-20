@@ -115,13 +115,6 @@ function checkButton(object) {
 	if (button !== undefined && ![1, 2, 3].includes(button)) throw new Error(`\`button\` must be 1, 2 or 3, not ${button}`);
 }
 
-// Seconds after its start that an action's last event comes (a click's hold, a drag's duration)
-function span(action) {
-	if (action.type === "click") return action.hold ?? 0;
-	if (action.type === "drag") return action.duration ?? 0.25;
-	return 0;
-}
-
 function check(action) {
 	if (!isObject(action)) throw new Error(`an action is an object, not ${describe(action)}`);
 	if (!("type" in action)) throw new Error(`\`type\` is missing (one of ${ACTION_TYPES.join(", ")})`);
@@ -187,9 +180,9 @@ function check(action) {
 	}
 }
 
-// Throws a UsageError naming the first bad action (`--actions[<index>] (<type>): ...`). `time`: the
-// run's --time; an action starting or ending after it would be squeezed onto the capture moment.
-export function validateActions(actions, { time } = {}) {
+// Throws a UsageError naming the first bad action (`--actions[<index>] (<type>): ...`). An action after
+// a render's --time is no error: it has not happened by the capture, which runs only the ones due by then.
+export function validateActions(actions) {
 	if (!Array.isArray(actions)) throw new UsageError(`--actions: a JSON list of actions expected, not ${describe(actions)}`);
 	actions.forEach((action, index) => {
 		const label = `--actions[${index}]${isObject(action) && typeof action.type === "string" ? ` (${action.type})` : ""}`;
@@ -198,18 +191,12 @@ export function validateActions(actions, { time } = {}) {
 		} catch (error) {
 			throw new UsageError(`${label}: ${error.message}`);
 		}
-		if (time !== undefined) {
-			const end = (action.t ?? 0) + span(action);
-			if (end > time + 1e-9) {
-				throw new UsageError(`${label}: ${span(action) ? `ends at ${+end.toFixed(6)} s` : `is at ${+end.toFixed(6)} s`}, after the capture at --time ${time}; raise --time`);
-			}
-		}
 	});
 	return actions;
 }
 
 // The list of `--actions <inline JSON | file>`, validated (UsageError when it cannot be used)
-export function readActions(spec, { time } = {}) {
+export function readActions(spec) {
 	if (spec === true || spec === undefined || spec === null || String(spec).trim() === "") throw new UsageError("--actions needs a JSON list or a JSON file");
 	const text = String(spec);
 	const inline = text.trim().startsWith("[") || text.trim().startsWith("{");
@@ -231,7 +218,7 @@ export function readActions(spec, { time } = {}) {
 		throw new UsageError(`${source}: not valid JSON: ${error.message}`);
 	}
 	try {
-		return validateActions(actions, { time });
+		return validateActions(actions);
 	} catch (error) {
 		if (inline || !(error instanceof UsageError)) throw error;
 		throw new UsageError(`${error.message} (in ${source.slice("--actions ".length)})`);

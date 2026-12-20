@@ -934,7 +934,7 @@ end
         ]"#,
     )
     .unwrap();
-    let error = crate::engine::story::run_timeline(&lua, &engine, &actions, 1.0, &mut crate::engine::story::input_dispatch).unwrap_err().to_string();
+    let error = crate::engine::story::run_timeline(&lua, &engine, &actions, 1.0, 1.0, &mut crate::engine::story::input_dispatch).unwrap_err().to_string();
     assert!(error.contains("--actions[3] (click at t=0.8): no GUI node matches \"Missing.Button\"; nodes named \"Button\": CoreGui.RInterfaceStory.StoryTarget.Button, CoreGui.RInterfaceStory.StoryTarget.Stack.Button"), "{error}");
     assert!(error.contains("--actions[4] (click at t=0.8): \"Twin\" matches 2 visible nodes (CoreGui.RInterfaceStory.StoryTarget.TwinA.Twin, CoreGui.RInterfaceStory.StoryTarget.TwinB.Twin); give a longer path"), "{error}");
     assert!(engine.state.borrow().sched.now >= 1.0 - 1e-9, "the timeline ran to the end");
@@ -1002,7 +1002,7 @@ Scroller("Right", Strip, 200, 0)
         ]"#,
     )
     .unwrap();
-    let result = crate::engine::story::run_timeline(&lua, &engine, &actions, 1.5, &mut crate::engine::story::input_dispatch);
+    let result = crate::engine::story::run_timeline(&lua, &engine, &actions, 1.5, 1.5, &mut crate::engine::story::input_dispatch);
     run(
         &lua,
         &engine,
@@ -1022,6 +1022,67 @@ Check(Target.Strip.Left, 0, nil, nil)
     assert_eq!(super::get(&engine).unwrap().mouse_location(), (50.0 + 300.0 - 10.0, 350.0 + 75.0), "the pointer moved to the last wheel's point");
     let error = result.unwrap_err().to_string();
     assert!(error.contains("--actions[5] (wheel at t=0.4): no GUI node matches \"Missing\""), "{error}");
+}
+
+/// A timeline run to a moment dispatches only what is due by then: an action scheduled later does not run, and a click
+/// whose release falls after the moment is still held there (its press went in, its activation did not)
+#[test]
+fn a_timeline_runs_only_what_is_due_by_its_moment() {
+    let (lua, engine) = start(800.0, 600.0);
+    run(
+        &lua,
+        &engine,
+        r#"
+local Root = Instance.new("ScreenGui")
+Root.Name = "RInterfaceStory"
+Root.IgnoreGuiInset = true
+Root.Parent = game:GetService("CoreGui")
+local Target = Instance.new("Frame")
+Target.Name = "StoryTarget"
+Target.Size = UDim2.fromScale(1, 1)
+Target.Parent = Root
+local Window = Instance.new("Frame")
+Window.Name = "Window"
+Window.Position = UDim2.fromOffset(300, 100)
+Window.Size = UDim2.fromOffset(300, 200)
+Window.Visible = false
+Window.Parent = Target
+local Open = Instance.new("TextButton")
+Open.Name = "Open"
+Open.Position = UDim2.fromOffset(40, 40)
+Open.Size = UDim2.fromOffset(160, 60)
+Open.Parent = Target
+Open.Activated:Connect(function() Window.Visible = true end)
+local Held = Instance.new("TextButton")
+Held.Name = "Held"
+Held.Position = UDim2.fromOffset(40, 200)
+Held.Size = UDim2.fromOffset(160, 60)
+Held.Parent = Target
+Held.MouseButton1Down:Connect(function() Held:SetAttribute("Down", (Held:GetAttribute("Down") or 0) + 1) end)
+Held.Activated:Connect(function() Held:SetAttribute("Activated", true) end)
+"#,
+    );
+    let actions = crate::engine::story::load_actions(
+        &lua,
+        r#"[
+            {"t": 1.1, "type": "click", "node": "Held", "hold": 0.3},
+            {"t": 10, "type": "click", "node": "Open"}
+        ]"#,
+    )
+    .unwrap();
+    crate::engine::story::run_timeline(&lua, &engine, &actions, 1.2, 1.2, &mut crate::engine::story::input_dispatch).unwrap();
+    let now = engine.state.borrow().sched.now;
+    assert!((now - 1.2).abs() < 1e-6, "the clock stops at the moment: {now}");
+    run(
+        &lua,
+        &engine,
+        r#"
+local Target = game:GetService("CoreGui").RInterfaceStory.StoryTarget
+assert(not Target.Window.Visible, "the click at 10 s ran at 1.2 s")
+assert(Target.Held:GetAttribute("Down") == 1, `the press at 1.1 s: {Target.Held:GetAttribute("Down")}`)
+assert(Target.Held:GetAttribute("Activated") == nil, "the release at 1.4 s ran at 1.2 s")
+"#,
+    );
 }
 
 /// A bad list is refused before it runs, naming the action
@@ -3484,7 +3545,7 @@ UIS.TouchEnded:Connect(function() Root:SetAttribute("Distinct", #Seen == 2 and S
         ]"#,
     )
     .unwrap();
-    crate::engine::story::run_timeline(&lua, &engine, &actions, 0.5, &mut crate::engine::story::input_dispatch).unwrap();
+    crate::engine::story::run_timeline(&lua, &engine, &actions, 0.5, 0.5, &mut crate::engine::story::input_dispatch).unwrap();
     run(
         &lua,
         &engine,
