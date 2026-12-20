@@ -849,8 +849,11 @@ impl Rasterizer {
                 for &(layer, color, foreground) in layers.iter() {
                     // A layer is an outline (FreeType loads layers without FT_LOAD_COLOR too)
                     let quarter = style.and_then(|style| style.split('+').find(|token| token.starts_with('q') && token.len() == 2));
-                    let layer_style = if field { Some(FIELD) } else { quarter };
-                    out.push(GlyphLayer { bitmap: self.rasterize(file, ppem, layer, 0.0, layer_style)?, color, foreground });
+                    // Studio draws the layers as designed, without the hinting of text: hinted, each layer's edges moved on their
+                    // own by part of a pixel (Studio 0.751, the emoji of recording ui-text/text-unicode at 28 and 71 px)
+                    let unhinted = unhinted_style(quarter);
+                    let layer_style = if field { FIELD } else { unhinted.as_str() };
+                    out.push(GlyphLayer { bitmap: self.rasterize(file, ppem, layer, 0.0, Some(layer_style))?, color, foreground });
                 }
                 let bitmap = Arc::new(GlyphBitmap { width: 0, rows: 0, left: 0, top: 0, coverage: Box::new([]), layers: out });
                 self.fonts.get_mut(file).unwrap().bitmaps.insert(key, bitmap.clone());
@@ -1270,6 +1273,11 @@ mod tests {
         assert!(stroked.layers.is_empty() && stroked.w == 0, "a UIStroke draws nothing around an emoji");
         let sizes = |row: &AtlasGlyph| row.layers.iter().map(|layer| (layer.w, layer.h, layer.left, layer.top, layer.color)).collect::<Vec<_>>();
         assert_eq!(sizes(bold), sizes(plain), "no synthetic bold on colour glyphs");
+        let drawn = rasterizer.glyph(&file, 28.44444, glyph, 0.0, Some("q0")).unwrap();
+        for (layer, (id, ..)) in drawn.layers.iter().zip(rasterizer.color_layers(&file, glyph).unwrap().iter()) {
+            let designed = rasterizer.rasterize(&file, 28.44444, *id, 0.0, Some(UNHINTED)).unwrap();
+            assert!(layer.bitmap.coverage == designed.coverage, "layer {id} is drawn unhinted");
+        }
         let json: Value = serde_json::from_str(&atlas.json_text()).unwrap();
         assert_eq!(json["glyphs"][0]["layers"].as_array().unwrap().len(), plain.layers.len());
         assert!(json["glyphs"][1].get("layers").is_none());
