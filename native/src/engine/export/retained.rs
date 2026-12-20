@@ -444,6 +444,13 @@ impl Retained {
                 }
             }
         }));
+        // (a ParticleEmitter2D's particles move with no property write: particles.rs says which emitter changed)
+        let weak = Rc::downgrade(&versions);
+        crate::engine::GuiEngine::gui(&**engine).particles.listen(Box::new(move |state, id| {
+            if let Some(versions) = weak.upgrade() {
+                versions.borrow_mut().bump(state, id, false);
+            }
+        }));
         let weak = Rc::downgrade(&versions);
         hooks.instance_freed.push(Box::new(move |_, id| {
             if let Some(versions) = weak.upgrade() {

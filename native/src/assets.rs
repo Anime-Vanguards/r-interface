@@ -1638,10 +1638,13 @@ fn needs_reads_enabled() -> bool {
     *ON.get_or_init(|| std::env::var("R_INTERFACE_NEEDS_READS").map_or(true, |value| value != "0"))
 }
 
-/// The images one node draws: its image and its scroll bars' (with the @2x variant the scene lists)
+/// The images one node draws: its image, its particles' texture and its scroll bars' (with the @2x variant the scene lists)
 fn node_images(node: &Value, scale: f64, listed: &[Value]) -> Vec<String> {
     let mut images = Vec::new();
     if let Some(uri) = node["image"]["uri"].as_str().filter(|uri| !uri.is_empty()) {
+        images.push(uri.to_owned());
+    }
+    if let Some(uri) = node["particles2d"]["texture"].as_str().filter(|uri| !uri.is_empty()) {
         images.push(uri.to_owned());
     }
     for key in ["topImage", "midImage", "bottomImage"] {
@@ -2574,6 +2577,38 @@ fn decode_file(id: AssetId, file: &Path, byte_limit: usize) -> Result<TextureAss
     decode_bytes(id, file, bytes, byte_limit)
 }
 
+/// A DDS file's first image as straight RGBA8 (its first level, first layer), None for other bytes
+#[cfg(feature = "native")]
+fn dds(id: &AssetId, bytes: &[u8], byte_limit: usize) -> Option<Result<(u32, u32, Vec<u8>), String>> {
+    if !bytes.starts_with(b"DDS ") {
+        return None;
+    }
+    let decode = || {
+        let image = r_object_image::decode(bytes).map_err(|error| format!("Cannot decode image {}: {error}", id.0))?;
+        let (width, height) = (image.width, image.height);
+        if u64::from(width) * u64::from(height) * 4 > byte_limit as u64 {
+            return Err("Image exceeds the native asset memory budget".to_string());
+        }
+        let premultiplied = image.premultiplied_alpha;
+        let mut rgba = r_object_image::to_rgba8(&image).levels.into_iter().next().ok_or_else(|| format!("Cannot decode image {}: no level", id.0))?;
+        rgba.truncate(width as usize * height as usize * 4);
+        if premultiplied {
+            for pixel in rgba.chunks_exact_mut(4).filter(|pixel| pixel[3] != 0) {
+                for channel in 0..3 {
+                    pixel[channel] = ((u32::from(pixel[channel]) * 255 + u32::from(pixel[3]) / 2) / u32::from(pixel[3])).min(255) as u8;
+                }
+            }
+        }
+        Ok((width, height, rgba))
+    };
+    Some(decode())
+}
+
+#[cfg(not(feature = "native"))]
+fn dds(_: &AssetId, _: &[u8], _: usize) -> Option<Result<(u32, u32, Vec<u8>), String>> {
+    None
+}
+
 /// `bytes`, the content of `file` (whose extension may say it is an SVG), decoded
 fn decode_bytes(id: AssetId, file: &Path, bytes: Vec<u8>, byte_limit: usize) -> Result<TextureAsset, String> {
     let svg = file
@@ -2586,7 +2621,9 @@ fn decode_bytes(id: AssetId, file: &Path, bytes: Vec<u8>, byte_limit: usize) -> 
             .collect::<Vec<_>>()
             .windows(4)
             .any(|part| part == b"<svg");
-    let (width, height, rgba) = if svg {
+    let (width, height, rgba) = if let Some(dds) = dds(&id, &bytes, byte_limit) {
+        dds?
+    } else if svg {
         let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default())
             .map_err(|_| "Invalid SVG image")?;
         let size = tree.size().to_int_size();
@@ -3163,6 +3200,30 @@ pub(crate) mod tests {
         std::fs::remove_file(&copied).unwrap();
         assert!(decode_reusing(&cache, AssetId("gone".into()), &copied, 1 << 20).is_err());
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// A DDS texture (Studio's built-in particle textures are DDS) decodes to straight RGBA: a 2 x 1 uncompressed BGRA file
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_dds_texture_decodes() {
+        let file = std::env::temp_dir().join(format!("r-interface-dds-{}.dds", std::process::id()));
+        let mut bytes = b"DDS ".to_vec();
+        let mut word = |value: u32| bytes.extend_from_slice(&value.to_le_bytes());
+        for value in [124, 0x1007, 1, 2, 8, 0, 1] {
+            word(value);
+        }
+        for _ in 0..11 {
+            word(0);
+        }
+        for value in [32, 0x41, 0, 32, 0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000, 0x1000, 0, 0, 0, 0] {
+            word(value);
+        }
+        bytes.extend_from_slice(&[30, 20, 10, 255, 3, 2, 1, 128]);
+        std::fs::write(&file, &bytes).unwrap();
+        let texture = decode_texture(AssetId("rbxasset://textures/particles/test.dds".into()), &file, 1 << 20).unwrap();
+        assert_eq!((texture.width, texture.height), (2, 1));
+        assert_eq!(&*texture.rgba, &[10, 20, 30, 255, 1, 2, 3, 128]);
+        let _ = std::fs::remove_file(file);
     }
 
     /// A manifest handed over by its writer loads as the one on disk does, without manifest.json or the atlas image

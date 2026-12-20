@@ -1344,7 +1344,8 @@ vec4 kindLayer(ivec2 P, vec2 X) {
 		q = ivec2(tile.x * 16 + (q.x & 15), ((whole.y + 15) >> 4) + tile.y * 16 + (q.y & 15));
 	}
 	ivec4 v = toBytes(imageTexel(int(h.y), q + at, 0));
-	if (v.a == 0) {
+	// (a premultiplied texel of colour without alpha adds its light: an additive particle, render/particles2d.rs)
+	if (v.a == 0 && v.r == 0 && v.g == 0 && v.b == 0) {
 		DISCARD
 	}
 	return fromBytes(v);

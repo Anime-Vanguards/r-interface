@@ -2410,6 +2410,13 @@ impl DrawPreparer {
             }
             return Ok(());
         }
+        if node["particles2d"].is_object() {
+            // (a ParticleEmitter2D's node holds its particles only)
+            if parts == "all" || parts == "over" {
+                self.particles2d(ctx, node, assets);
+            }
+            return Ok(());
+        }
         let physical = physical_rect(node, self.scale);
         let radii = if in_group {
             [0.; 4]
@@ -2591,6 +2598,41 @@ impl DrawPreparer {
         let probation = u64::from(width) * u64::from(height) <= 65536;
         let (.., id) = self.cached_layer_with(key, at.x as i32, at.y as i32, width, height, Box::new(raster), probation);
         self.layer(ctx, at, id, clip, 0, &[]);
+    }
+    /// A ParticleEmitter2D's particles (particles2d.rs), oldest first, each a premultiplied layer over the box it covers.
+    /// A layer is kept by what it shows relative to its own corner, so a particle that comes back to the same place and
+    /// look reuses it.
+    fn particles2d(&mut self, ctx: &mut BuildContext, node: &Value, assets: &AssetStore) {
+        let Some(emitter) = super::particles2d::Emitter::of(node) else { return };
+        if emitter.items.is_empty() {
+            return;
+        }
+        let Some(asset) = assets.image(&emitter.texture) else { return };
+        let stamp = assets.image_stamp(&emitter.texture);
+        let levels = std::sync::Arc::new(super::sampling::asset_levels(asset));
+        let scale = self.scale;
+        let clip = clip_rect(node, ctx.origin, scale);
+        for item in &emitter.items {
+            let Some(mut layer) = super::particles2d::Layer::of(&emitter, item, scale) else { continue };
+            let whole = Rect::new(layer.x as f64, layer.y as f64, f64::from(layer.width), f64::from(layer.height));
+            if over_texture_limit(whole) {
+                let shown = visible_part(ctx, whole, [-ctx.origin[0], -ctx.origin[1]], clip);
+                if shown.w <= 0. || shown.h <= 0. {
+                    continue;
+                }
+                layer = layer.cropped(shown.x as i64, shown.y as i64, shown.w as u32, shown.h as u32);
+            }
+            let at = Rect::new(layer.x as f64 - ctx.origin[0], layer.y as f64 - ctx.origin[1], f64::from(layer.width), f64::from(layer.height));
+            if Self::culled(ctx, at.bounds(), clip) {
+                continue;
+            }
+            let key = format!("particle2d:{stamp:x}:{:016x}:{}x{}", layer.key(), layer.width, layer.height);
+            let (width, height) = (layer.width, layer.height);
+            let levels = levels.clone();
+            let raster = move || layer.raster(&levels);
+            let (.., id) = self.cached_layer_with(key, at.x as i32, at.y as i32, width, height, Box::new(raster), true);
+            self.layer(ctx, at, id, clip, 0, &[]);
+        }
     }
     /// The Sky backdrop under everything, texel for pixel: the header's `sky` drawn by r-object at the frame's
     /// size (crate::backdrop). Without its picture the frame keeps its clear colour (the Grey backdrop).

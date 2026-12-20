@@ -93,6 +93,35 @@ Measured in Studio 0.747:
 
 Fixtures: `path2d-strokes`, `path2d-edges`, `path2d-curves`, `path2d-thick`, `path2d-order`, `path2d-zindex`, `path2d-zindex-global`, `path2d-layout`, `path2d-probe-wide`.
 
+## ParticleEmitter2D
+
+From Roblox's documentation of 2D particle emitters; not yet compared with Studio. Every frame steps each emitter after the
+layout: its particles age, move (Acceleration, then Drag halving the speed every `1 / Drag` seconds) and turn (RotSpeed),
+expire at their Lifetime, then its Rate and any `Emit(n)` burst (16 without a count, also while disabled) spawn new ones
+from its parent GuiObject; `Clear()` removes them. TimeScale scales the step. A still `render --time t` shows the particles
+of the frames up to `t` (60 a second) and `sequence` steps them frame by frame, the same pixels at the same moment: each
+emitter's random draws come from a generator seeded by the instance, so a story gives the same particles every run.
+
+- **Emission:** EmissionAngle in degrees, 0 up the screen and clockwise, plus up to SpreadAngle either way, turned with the
+  parent. `Point` emits from the parent's centre moved by EmissionOffset; `BoundingBox` from anywhere in the parent's box
+  grown by EmissionSpread (pixels, half on each side) and moved by EmissionOffset. With LockedToParent a particle moves
+  with its parent.
+- **Look over life:** Size (half the drawn size), Squash (the height stretched by `1 + s`, the width narrowed alike),
+  Transparency and Color, each NumberSequence's envelope giving each particle its own value; Rotation at birth; the
+  flipbook's frame (Grid2x2, Grid4x4, Grid8x8 or Custom, in Loop, OneShot, PingPong or Random, crossfaded with
+  FlipbookBlendFrames).
+- **Drawing:** each particle is the texture (TextureContent; DDS textures such as the default are decoded) sampled as an
+  image over its turned square, a pixel being the particle's where its centre lies inside, times Color and Brightness.
+  `Blend` 0 draws it over what is under it, 1 adds its light, a value between mixes the two.
+- **Ordering & clipping:** as a `Path2D`: above its parent's background, image, text and strokes, below child
+  `GuiObject`s of the same `ZIndex`, ordered among them by the emitter's `ZIndex`; cut by clipping ancestors, not by its
+  parent's `UICorner`. Oldest particles are drawn first.
+- **Scene:** an emitter's node has `particles2d` (`texture`, `blend`, `brightness`, the flipbook `grid` when it has one,
+  `origin`, and `items`, one a particle: `[x, y, halfWidth, halfHeight, rotation, r, g, b, transparency, frame,
+  nextFrame, crossfade]`, GUI pixels and degrees) and `rect`, the box its particles cover.
+- Not drawn: `LightInfluence` (for GUIs drawn in the 3D world), emitters in a world GUI's canvas, an `EditableImage`
+  texture.
+
 ## Scroll bars
 
 Rendered as three image quads (top, middle, bottom) tinted by `ScrollBarImageColor3` and `ScrollBarImageTransparency`:

@@ -3212,6 +3212,7 @@ dependencies = [
  "r-object",
  "r-object-archive",
  "r-object-assets",
+ "r-object-image",
  "raw-window-handle",
  "rayon",
  "rbx_binary 2.0.1",

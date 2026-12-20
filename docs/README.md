@@ -14,7 +14,7 @@ Reference guides for running `r-interface`, understanding its Studio parity rule
 | [stories.md](stories.md) | UI Labs, Flipbook, module, model, and fixture formats; controls; timed `--actions` |
 | [layout.md](layout.md) | Measured Studio layout rules: float32 math, `AutomaticSize`, lists/flex/grids, scrolling, `Path2D`, and text boxes |
 | [text.md](text.md) | Pens, fonts, FreeType metrics, shaping, strokes, and rich text |
-| [images.md](images.md) | Compositing rules: alpha/blending, edge snapping, images, `CanvasGroup`, gradients, strokes, shadows, `Path2D`, scrollbars |
+| [images.md](images.md) | Compositing rules: alpha/blending, edge snapping, images, `CanvasGroup`, gradients, strokes, shadows, `Path2D`, `ParticleEmitter2D`, scrollbars |
 | [interaction.md](interaction.md) | Input rules: hover, clicks, keyboard, InputActions, wheel scroll spring, `TextBox`, and drag |
 | [play.md](play.md) | `r-interface play`: a place played live in a window (r-object's world, r-interface's GUI, real input), `--session` and `--headless` for programs, the `r_interface::play` library |
 | [live-preview.md](live-preview.md) | Background render service, kept runs, live stdio session protocol, and service HTTP API |

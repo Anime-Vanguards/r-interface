@@ -20,6 +20,7 @@ pub mod golden;
 pub mod input;
 pub mod inspect;
 pub mod order;
+pub mod particles;
 pub mod prompts;
 pub mod roster;
 #[cfg(feature = "native")]
@@ -71,12 +72,15 @@ pub struct Gui {
     pub chrome: chrome::Chrome,
     /// Roblox's own ProximityPrompt UI (prompts.rs): the prompts drawn and the ones a pointer holds
     pub prompts: prompts::Prompts,
+    /// The ParticleEmitter2Ds' live particles (particles.rs)
+    pub particles: particles::Particles,
 }
 
 impl Extension for Gui {
     fn teardown(&self) {
         drop(self.input.borrow_mut().take());
         drop(self.text.borrow_mut().take());
+        self.particles.teardown();
     }
 }
 
@@ -110,6 +114,7 @@ impl Layer for GuiLayer {
         input::install(engine);
         chrome::install(engine);
         prompts::install(engine);
+        particles::install(engine);
     }
 }
 

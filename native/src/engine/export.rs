@@ -201,6 +201,7 @@ pub(crate) struct Classes {
     ui_gradient: Option<ClassId>,
     player_gui: Option<ClassId>,
     path2d: Option<ClassId>,
+    particle_emitter2d: Option<ClassId>,
 }
 
 impl Classes {
@@ -232,6 +233,7 @@ impl Classes {
             ui_gradient: id("UIGradient"),
             player_gui: id("PlayerGui"),
             path2d: id("Path2D"),
+            particle_emitter2d: id("ParticleEmitter2D"),
         }
     }
 }
@@ -355,19 +357,22 @@ impl Ctx<'_> {
         }
     }
 
-    /// The children a walk visits in order: the instance's own Path2Ds, then its GuiChildren, sorted by
-    /// ZIndex (then that order) unless the root is Global. Measured (fixtures/path2d-order.luau, Studio
+    /// The children a walk visits in order: the instance's own Path2Ds and ParticleEmitter2Ds, then its GuiChildren,
+    /// sorted by ZIndex (then that order) unless the root is Global. Measured (fixtures/path2d-order.luau, Studio
     /// 0.747): a path draws under its parent's GuiObjects of the same ZIndex wherever it sits among them,
     /// and over an earlier path of the same ZIndex; under a Global root it takes its place by ZIndex among
-    /// every descendant, as if it were its parent's first child.
+    /// every descendant, as if it were its parent's first child. A GuiObject's emitters take a path's place (the docs
+    /// say only that ZIndex orders the particles among the other UI objects: notes/particles2d.md).
     fn ordered_children(&self, id: InstanceId, global: bool) -> Vec<InstanceId> {
         let flags = self.layout.real_child_flags(self.state, id);
-        if flags & (F::PATH_2D | F::GUI_OBJECT | F::FOLDER) == 0 {
+        let emitters = super::particles::any(self.state, self.c.particle_emitter2d) && self.is(id, self.c.gui_object);
+        if flags & (F::PATH_2D | F::GUI_OBJECT | F::FOLDER) == 0 && !emitters {
             return Vec::new();
         }
         let mut children = Vec::new();
-        if flags & F::PATH_2D != 0 && self.c.path2d.is_some() {
-            children.extend(self.children(id).iter().copied().filter(|&child| self.is_exactly(child, self.c.path2d)));
+        if (flags & F::PATH_2D != 0 && self.c.path2d.is_some()) || emitters {
+            let (path2d, emitter) = (self.c.path2d, self.c.particle_emitter2d.filter(|_| emitters));
+            children.extend(self.children(id).iter().copied().filter(|&child| self.is_exactly(child, path2d) || self.is_exactly(child, emitter)));
         }
         if flags & (F::GUI_OBJECT | F::FOLDER) != 0 {
             self.gui_children_into(id, &mut children);
@@ -1944,10 +1949,102 @@ fn path_json(ctx: &Ctx, id: InstanceId, record: &Record, parent: u32, clip: Opti
     node
 }
 
-/// A node's image URIs (`images`): its image, its scroll bar images and their @2x variants.
+/// A ParticleEmitter2D's node: `rect` is the box its particles cover (GUI pixels; its parent's centre with no size while
+/// it has none) and `particles2d` what draws (render/particles2d.rs): the texture, Blend, Brightness, the flipbook
+/// sheet's `grid` (columns, rows) and one `items` entry a particle, oldest first: [x, y, half width, half height,
+/// rotation (degrees, clockwise), r, g, b, transparency, frame, next frame, crossfade]. Each is the particle at the
+/// simulation's last step (particles.rs) with Size, Squash, Transparency and Color read at its age over its life; a
+/// particle locked to its parent is placed by where the parent is now. `origin` is `rect`'s corner when the items were
+/// made: a renderer that finds `rect` moved (a predicted scroll) moves them by the difference.
+#[allow(clippy::too_many_arguments)]
+fn particles_json(ctx: &Ctx, id: InstanceId, record: &Record, parent: u32, clip: Option<[f64; 4]>, visible: bool, z: &ZInfo, path: Option<String>) -> Map<String, Json> {
+    use super::particles::{Frame, color_at, flipbook_frame, flipbook_grid, number_at, squash_stretch};
+    let instance = ctx.state.dom.at(id);
+    let frame = Frame::of(record);
+    let property = |name: &str| ctx.reflection.name_id(name).and_then(|name| ctx.get(id, name));
+    let sequence = |name: &str| match property(name) {
+        Some(Value::NumberSequence(sequence)) => Some(sequence.clone()),
+        _ => None,
+    };
+    let (size, transparency, squash) = (sequence("Size"), sequence("Transparency"), sequence("Squash"));
+    let color = match property("Color") {
+        Some(Value::ColorSequence(sequence)) => Some(sequence.clone()),
+        _ => None,
+    };
+    let mode = property("FlipbookMode").and_then(Value::as_enum).map(|item| ctx.reflection.enum_item_info(item).name.to_string()).unwrap_or_default();
+    let crossfade = !matches!(property("FlipbookBlendFrames"), Some(Value::Bool(false)));
+    let (columns, rows) = flipbook_grid(ctx.engine, ctx.state, id);
+    let mut items = Vec::new();
+    let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for particle in ctx.engine.gui().particles.of(id) {
+        let t = (particle.age / particle.life.max(1e-9)).clamp(0.0, 1.0);
+        let half = number_at(size.as_deref(), t, particle.shares[0], 32.0).max(0.0);
+        let stretch = squash_stretch(number_at(squash.as_deref(), t, particle.shares[2], 0.0));
+        let (half_w, half_h) = (half / stretch, half * stretch);
+        let shown = number_at(transparency.as_deref(), t, particle.shares[1], 0.0).clamp(0.0, 1.0);
+        if half <= 0.0 || shown >= 1.0 {
+            continue;
+        }
+        let (centre, rotation) = if particle.locked {
+            (frame.locked(particle.position), particle.rotation + frame.rotation)
+        } else {
+            (particle.position, particle.rotation)
+        };
+        let (sin, cos) = rotation.to_radians().sin_cos();
+        let reach = [half_w * cos.abs() + half_h * sin.abs(), half_w * sin.abs() + half_h * cos.abs()];
+        bounds = [bounds[0].min(centre[0] - reach[0]), bounds[1].min(centre[1] - reach[1]), bounds[2].max(centre[0] + reach[0]), bounds[3].max(centre[1] + reach[1])];
+        let rgb = color_at(color.as_deref(), t);
+        let (shown_frame, next, fade) = flipbook_frame(&particle, columns * rows, &mode, crossfade);
+        items.push(Json::Array(
+            [centre[0], centre[1], half_w, half_h, rotation, rgb[0], rgb[1], rgb[2], shown, f64::from(shown_frame), f64::from(next), fade]
+                .into_iter()
+                .map(|value| number(float32(value)))
+                .collect(),
+        ));
+    }
+    let rect = if items.is_empty() {
+        let centre = frame.locked([0.0, 0.0]);
+        [centre[0], centre[1], 0.0, 0.0]
+    } else {
+        [bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]]
+    }
+    .map(float32);
+    let mut node = Map::new();
+    node.insert("id".into(), Json::from(instance.serial));
+    node.insert("class".into(), Json::String(ctx.class_name(id).into()));
+    node.insert("name".into(), Json::String(instance.name.to_string()));
+    node.insert("path".into(), Json::String(path.unwrap_or_else(|| ctx.state.dom.full_name(ctx.reflection, id))));
+    node.insert("zIndex".into(), number(ctx.number(id, K::ZIndex as NameId).unwrap_or(1.0)));
+    node.insert("parent".into(), Json::from(parent));
+    node.insert("rect".into(), numbers(&rect));
+    node.insert("rotation".into(), Json::from(0));
+    if let Some(clip) = clip {
+        node.insert("clip".into(), numbers(&clip));
+    }
+    node.insert("visible".into(), Json::Bool(visible));
+    let mut particles = Map::new();
+    particles.insert("texture".into(), Json::String(uri(property("TextureContent"))));
+    particles.insert("blend".into(), number(property("Blend").and_then(Value::as_number).unwrap_or(0.0).clamp(0.0, 1.0)));
+    particles.insert("brightness".into(), number(property("Brightness").and_then(Value::as_number).unwrap_or(1.0).max(0.0)));
+    if columns * rows > 1 {
+        particles.insert("grid".into(), numbers(&[f64::from(columns), f64::from(rows)]));
+    }
+    particles.insert("origin".into(), numbers(&rect[..2]));
+    particles.insert("items".into(), Json::Array(items));
+    node.insert("particles2d".into(), Json::Object(particles));
+    z.write(&mut node);
+    node
+}
+
+/// A node's image URIs (`images`): its image, its particles' texture, its scroll bar images and their @2x variants.
 /// (`known`: URIs the caller will skip anyway; the node's own image is not copied for them)
 fn node_images(node: &Map<String, Json>, known: &FxHashSet<String>, images: &mut Vec<String>) {
     if let Some(uri) = node.get("image").and_then(|i| i.get("uri")).and_then(|u| u.as_str()) {
+        if !known.contains(uri) {
+            images.push(uri.to_string());
+        }
+    }
+    if let Some(uri) = node.get("particles2d").and_then(|p| p.get("texture")).and_then(|u| u.as_str()).filter(|uri| !uri.is_empty()) {
         if !known.contains(uri) {
             images.push(uri.to_string());
         }
@@ -2508,6 +2605,10 @@ impl Walk<'_, '_, '_, '_> {
                 self.visit_path(child, id, parent_id, flat, tree, clip, cull != Cull::No, owners);
                 continue;
             }
+            if self.ctx.is_exactly(child, self.ctx.c.particle_emitter2d) {
+                self.visit_particles(child, id, parent_id, flat, tree, clip, cull != Cull::No, owners);
+                continue;
+            }
             if let Some(inputs) = &inputs {
                 if self.reuse_subtree(child, inputs, flat) {
                     continue;
@@ -2607,6 +2708,107 @@ impl Walk<'_, '_, '_, '_> {
             tree.push(GlobalItem {
                 id: serial,
                 z: ctx.number(path, K::ZIndex as NameId).unwrap_or(1.0),
+                sequence: self.sequence,
+                group: false,
+                post: false,
+                skip_self: false,
+                children: Vec::new(),
+            });
+        } else {
+            flat.push(Draw::Id(serial as i64));
+        }
+    }
+
+    /// A ParticleEmitter2D of `parent` (whose node is `parent_id`): its node and its draw entry, as a Path2D's
+    /// ([`Self::visit_path`]): drawn over its parent's own content (background, image, text, strokes: the docs' "Particles
+    /// render above the parent's strokes and inset shadows") and cut by the clip its parent's children get. The node is
+    /// rebuilt when its particles move (particles.rs tells the retained export) and when its parent's record changes.
+    #[allow(clippy::too_many_arguments)]
+    fn visit_particles(
+        &mut self,
+        emitter: InstanceId,
+        parent: InstanceId,
+        parent_id: u32,
+        flat: &mut Vec<Draw>,
+        tree: &mut Vec<GlobalItem>,
+        clip: Option<[f64; 4]>,
+        suppressed: bool,
+        owners: Option<&Rc<[u32]>>,
+    ) {
+        let ctx = self.ctx;
+        let Some(record) = ctx.record(parent) else { return };
+        if self.canvas.is_some() {
+            return;
+        }
+        self.sequence += 1;
+        let serial = ctx.state.dom.at(emitter).serial;
+        let visible = record.visible;
+        let z = ZInfo { culled: suppressed, clip_owners: owners.cloned(), rotation_cull: None, display_order: None, enabled: None };
+        match self.cache.as_deref_mut() {
+            None => {
+                let mut node = particles_json(ctx, emitter, record, parent_id, clip, visible, &z, None);
+                node.insert("order".into(), Json::from(self.sequence));
+                self.nodes.push(Json::Object(node));
+            }
+            Some(cache) => {
+                let (version, _) = cache.versions.of(emitter);
+                let structure = cache.versions.structure;
+                cache.exported.push((serial, emitter));
+                let reused = cache.entries.get_mut(emitter).is_some_and(|entry| {
+                    let same = entry.sent
+                        && entry.version == version
+                        && entry.structure == structure
+                        && entry.record_version == record.version
+                        && entry.parent == Some(parent_id)
+                        && entry.z == z
+                        && entry.clip == clip;
+                    if same {
+                        entry.exported = cache.frame;
+                    }
+                    same
+                });
+                if !reused {
+                    cache.misses += 1;
+                    let mut entry = cache.entries.take(emitter).unwrap_or_default();
+                    let path_version = cache.versions.path_of(emitter);
+                    let name = match &entry.path {
+                        Some((version, name)) if *version == path_version => name.clone(),
+                        _ => {
+                            let name = ctx.state.dom.full_name(ctx.reflection, emitter);
+                            entry.path = Some((path_version, name.clone()));
+                            name
+                        }
+                    };
+                    let node = particles_json(ctx, emitter, record, parent_id, clip, visible, &z, Some(name));
+                    let mut images = Vec::new();
+                    node_images(&node, cache.announced, &mut images);
+                    for image in images {
+                        if cache.announced.insert(image.clone()) {
+                            cache.new_images.push(image);
+                        }
+                    }
+                    self.nodes.push(Json::Object(node));
+                    entry.built = true;
+                    entry.sent = true;
+                    entry.exported = cache.frame;
+                    entry.version = version;
+                    entry.structure = structure;
+                    entry.record_version = record.version;
+                    entry.parent = Some(parent_id);
+                    entry.z = z;
+                    entry.matrix = None;
+                    entry.clip = clip;
+                    cache.entries.set(emitter, entry);
+                }
+            }
+        }
+        if !visible || suppressed {
+            return;
+        }
+        if self.global {
+            tree.push(GlobalItem {
+                id: serial,
+                z: ctx.number(emitter, K::ZIndex as NameId).unwrap_or(1.0),
                 sequence: self.sequence,
                 group: false,
                 post: false,
