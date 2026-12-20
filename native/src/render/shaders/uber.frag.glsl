@@ -508,8 +508,9 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 	float hole = shape.z;
 	int flags = int(shape.w);
 	bool quarter = (flags & 1) != 0, rounded = (flags & 2) != 0;
-	// Flag 4: a UIGradient's fill or border. Studio draws a turned one without anti-aliased edges: the pixels
-	// whose centre lies in the quad (fixtures/group-probe-border.luau PlainTurnBanded)
+	// Flag 4: a UIGradient's fill or border, or a fill under a UICorner of radius 0 (ui-draw/corner-rotated's SharpRot45).
+	// Studio draws a turned one without anti-aliased edges: the pixels whose centre lies in the quad
+	// (fixtures/group-probe-border.luau PlainTurnBanded)
 	bool hard = (flags & 4) != 0;
 	// Flag 8: texels 7 and 8 hold the quad's corners on the 1/256 px grid (gridQuad), not the quarter turn's extents
 	bool exact = (flags & 8) != 0;
@@ -526,6 +527,9 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 		// to the corner point
 		vec2 q = abs(p) - halfSize;
 		a = clamp(1.0 - max(q.x, q.y), 0.0, 1.0);
+	} else if (exact && !gridQuad(7, P)) {
+		// A rounded fill's soft edge ends at its quad: pixels centred outside it are empty (ui-draw/corner-rotated)
+		a = 0.0;
 	} else {
 		a = (flags & 32) != 0 ? cornerCoverageScreen(p, m, halfSize, rec(6)) : cornerCoverageBlock(p, m, tr, X, halfSize, rec(6));
 	}

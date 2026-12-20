@@ -2825,6 +2825,7 @@ impl DrawPreparer {
         let (.., id) = self.cached_layer(key, x as i32, y as i32, w, h, Box::new(raster));
         self.image_layer(ctx, Rect::new(x, y, w as f64, h as f64), id, clip);
     }
+    #[allow(clippy::too_many_arguments)]
     fn rotated_fill(
         &mut self,
         ctx: &mut BuildContext,
@@ -2833,6 +2834,8 @@ impl DrawPreparer {
         clip: Option<[f64; 4]>,
         paint: Paint,
         hole: f64,
+        // Whether a UICorner rounds it, of radius 0 too: its edges then end at its quad, as a UIGradient's do
+        cornered: bool,
     ) {
         if r.w <= 0. || r.h <= 0. {
             return;
@@ -2851,23 +2854,23 @@ impl DrawPreparer {
         let quarter = !self.group_cache.fringe
             && ((m[1].abs() < 1e-9 && m[2].abs() < 1e-9) || (m[0].abs() < 1e-9 && m[3].abs() < 1e-9));
         let rounded = radii.iter().any(|v| *v > 0.);
+        let hard = (cornered || matches!(paint, Paint::Gradient { .. })) && !rounded;
         self.push([
             r.w / 2.,
             r.h / 2.,
             hole,
             ((quarter as u8)
                 | ((rounded as u8) << 1)
-                | (((matches!(paint, Paint::Gradient { .. }) && !rounded) as u8) << 2)
+                | ((hard as u8) << 2)
                 // (flag 32: the corners' slope exact, in the screen's axes, not per 2 x 2 block: corner_blocks_enabled)
                 | ((!super::coverage::corner_blocks_enabled() as u8) << 5)) as f64,
         ]);
         // A turned quad as the rasterizer holds it: its corners on the 1/256 px grid, clockwise on the screen from
         // the local top left, in 1/256 px (two texels). A pixel whose centre is within a few thousandths of a
         // pixel of an edge is in or out by the sign of the edge function on these, top and left edges
-        // included: where the coverage has a step there (no anti-aliasing under a UIGradient; half and up
-        // inside a rounded Frame's straight edge, nothing outside), Studio's pixels follow it
+        // included: where the coverage has a step there (no anti-aliasing under a UIGradient or a UICorner of radius 0;
+        // half and up inside a rounded Frame's straight edge, nothing outside), Studio's pixels follow it
         // (tools/studio/edge-probe-*.luau: 690 of 691 pixel centres within 0.004 px of an edge).
-        let hard = matches!(paint, Paint::Gradient { .. }) && !rounded;
         let origin = ctx.origin;
         let grid = |x: f64, y: f64| {
             let p = apply(m, x, y);
@@ -3059,6 +3062,7 @@ impl DrawPreparer {
                         clip,
                         paint_for(colour, [fb[0], fb[1]], false),
                         0.,
+                        false,
                     );
                 }
                 let outer = Rect::new(
@@ -3075,6 +3079,7 @@ impl DrawPreparer {
                     clip,
                     paint_for(color(&border["color"], [0.; 3]), [ob[0], ob[1]], false),
                     border_size,
+                    false,
                 );
             } else {
                 let s = self.scale;
@@ -3217,6 +3222,7 @@ impl DrawPreparer {
                 clip,
                 paint_for(colour, [bounds[0], bounds[1]], false),
                 0.,
+                !node["corner"].is_null(),
             );
             return Ok(());
         }
