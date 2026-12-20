@@ -15,7 +15,7 @@ Measured in Studio 0.747 (`fixtures/viewport-probe-fade.luau`, `viewport-probe-l
 - How many samples a part's edge has depends on the graphics quality level and the device scale (Studio 0.747 and 0.750). Below scale 2: one at levels 1-16 (hard edges), two at level 17, four from level 18. At scale 2 and up: four at every level measured.
 - With two or four samples, part edges average against the full-strength `BackgroundColor3` regardless of `BackgroundTransparency`, so a frame at `BackgroundTransparency = 1` shows a thin outline in its `BackgroundColor3`. With one sample there is no outline. At 1.5x DPI, upscaling softens part edges across ~3 device pixels.
 - `r-interface` draws `ViewportFrame`s for level 21, the highest, so a render below scale 2 has the outline where a Studio or client at a low level has none. `r-interface compare` draws them for the level that Studio was at ([studio.md](studio.md#graphics-quality-level)), and `r-interface play --quality` for the level it is given.
-- Parts use the place's material generation (places without `MaterialService.Use2022Materials` use pre-2022 materials; configure per root via `use2022Materials` in [r-interface.json](projects.md#additional-r-interfacejson-settings)).
+- Parts use the place's material generation: its saved `MaterialService.Use2022Materials`, or `use2022Materials` in [r-interface.json](projects.md#additional-r-interfacejson-settings) where the project sets it. Places with neither use the pre-2022 materials.
 
 ## Installing `r-object`
 
@@ -40,7 +40,7 @@ Lookup order: `R_INTERFACE_VIEWPORT_WORKER` → `../r-object/target/release/r-ob
 
 **Snapshot contents:**
 - Logical `width`/`height` (capped at 2048 px per axis), `CurrentCamera` (`CFrame` + `FieldOfView`), and `background` (`color` `0..1`, `transparency`).
-- `instances`: `ViewportFrame` first (`Ambient`, `LightColor`, `LightDirection`), followed by descendants (`MeshPart`s include `InitialSize` for `Size / InitialSize` scaling), plus the place's `MaterialService` (`Use2022MaterialsXml` and `MaterialVariant`s) as an additional root.
+- `instances`: `ViewportFrame` first (`Ambient`, `LightColor`, `LightDirection`), followed by descendants (`MeshPart`s include `InitialSize` for `Size / InitialSize` scaling), plus the place's `MaterialService` (`Use2022MaterialsXml`, the materials' overrides such as `GrassName`, and `MaterialVariant`s) as an additional root.
 - `quality` (whole number, 1-21) and `deviceScale` (above 0, at most 8): the graphics quality level and GUI scale the frame is seen at, from which the worker picks its edge samples. Both are added when the picture is asked for and are not part of the snapshot's hash in the image URI. A render scale above 8 is sent as 8, which draws the same edges. `r-object` 0.24.0 and older ignore both fields and always draw four samples.
 - If the worker renders over `background`, it returns `"background": true`. If it returns a transparent PNG instead, `r-interface` composites it over the fill (`opacity = c + b * (1 - c)`).
 

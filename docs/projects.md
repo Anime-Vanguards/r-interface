@@ -42,7 +42,7 @@ Per-root settings take the form `{ "<key>": { "<root folder name>": value } }`:
 |---|---|
 | `placeIds` | Sets `game.PlaceId` for stories in that root (`--place-id` overrides). |
 | `streamingTargetRadius` | Enables workspace streaming with the given radius. |
-| `use2022Materials` | Set to `true` if the place uses 2022 materials (`MaterialService.Use2022Materials` is unreadable from Luau; defaults to pre-2022, matching Studio for places without the property). Used by `ViewportFrame`s. |
+| `use2022Materials` | `true` draws the place with the 2022 materials, `false` with the ones before them, whatever the place saves. Without it the place's saved `MaterialService.Use2022Materials` decides (a place file opened with `--snapshot`, or a Rojo project's `$properties`), and a place that saves none gets the pre-2022 materials, the property's default, as in Studio. Scripts can't read the property. |
 | `clientGui` | Dotted path to a `ModuleScript` whose `Mount()` builds the client's `PlayerGui`, invoked once when an edit-mode story first accesses `PlayerGui`. |
 
 Project-wide setting:

@@ -19,6 +19,7 @@ pub mod export;
 pub mod golden;
 pub mod input;
 pub mod inspect;
+pub mod materials;
 pub mod order;
 pub mod particles;
 pub mod prompts;

@@ -277,22 +277,18 @@ pub(super) fn export(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Recor
         _ => [0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.],
     };
     let mut instances = Vec::new();
-    // The DataModel's MaterialService (another root of the snapshot): which built-in materials the world is
-    // drawn with and the place's MaterialVariants. Studio draws a ViewportFrame's parts with the place's
-    // materials: a place without Use2022Materials shows the pre-2022 ones in its frames as in its world
-    // (Studio 0.747, fixtures/viewport-probe-materials.luau: flat Plastic, grey Brick, knit Fabric).
+    // The DataModel's MaterialService (another root of the snapshot): the materials the world is drawn with, which Studio
+    // draws a ViewportFrame's parts with too (engine/materials.rs; Studio 0.747, fixtures/viewport-probe-materials.luau:
+    // flat Plastic, grey Brick, knit Fabric in a place without Use2022Materials).
     let mut game = id;
     while let Some(parent) = ctx.state.dom.at(game).parent {
         game = parent;
     }
     let service = ctx.state.dom.at(game).children.iter().copied().find(|child| ctx.class_name(*child) == "MaterialService");
-    let use_2022 = service
-        .and_then(|service| ctx.get_opt(service, ctx.reflection.name_id("Use2022MaterialsXml")))
-        .and_then(|value| match value {
-            Value::Bool(on) => Some(*on),
-            _ => None,
-        })
-        .unwrap_or(false);
+    let materials: Map<String, Json> = crate::engine::materials::service_values(ctx.state, ctx.reflection, service)
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), serde_json::to_value(value).unwrap_or(Json::Null)))
+        .collect();
     let mut cache = out.viewport_instances.as_deref_mut().filter(|_| instance_cache_enabled());
     let cache_on = cache.is_some();
     let mut joined = SnapshotInstances { bytes: Vec::new(), count: 0 };
@@ -310,7 +306,7 @@ pub(super) fn export(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Recor
         }
         if Some(current) == service {
             let entry = json!({"id":instance.serial,"parent":0,"class":"MaterialService","name":"MaterialService",
-                "properties":{"Use2022MaterialsXml":serde_json::to_value(Variant::Bool(use_2022)).unwrap_or(Json::Null)},"references":{}});
+                "properties":materials,"references":{}});
             if cache_on {
                 joined.push(&serde_json::to_vec(&entry).unwrap());
             }
@@ -328,7 +324,7 @@ pub(super) fn export(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Recor
     if service.is_none() {
         // (serials count up from 1; this one is never an instance's)
         let entry = json!({"id":u32::MAX,"parent":0,"class":"MaterialService","name":"MaterialService",
-            "properties":{"Use2022MaterialsXml":serde_json::to_value(Variant::Bool(use_2022)).unwrap_or(Json::Null)},"references":{}});
+            "properties":materials,"references":{}});
         if cache_on {
             joined.push(&serde_json::to_vec(&entry).unwrap());
         }

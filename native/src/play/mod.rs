@@ -33,6 +33,8 @@ mod gui_images;
 pub mod guis;
 pub mod keys;
 pub mod left_out;
+#[cfg(test)]
+mod materials_tests;
 
 /// Whether a play's asset downloads are off (r-object's, and the GUI's images): `--offline`, or a replay that must draw from the
 /// store its reference kept and nothing else (`R_INTERFACE_REPLAY_STORE_ONLY=1`, which profile replay sets when it starts from a

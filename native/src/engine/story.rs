@@ -24,7 +24,7 @@ use super::{
         globals::{CallOutcome, call, randomseed},
         instance_value,
     },
-    mount, project, scheduler, services,
+    materials, mount, project, scheduler, services,
     value::{Str, Value},
 };
 
@@ -240,15 +240,9 @@ pub fn mount_project(lua: &Lua, engine: &Rc<Engine>, spec: &ProjectSpec, started
         engine.state.borrow_mut().project.client_gui_mount = Some(function);
     }
 
-    // The place's material generation (MaterialService.Use2022Materials, which scripts cannot read): the
-    // root's r-interface.json `use2022Materials`. Without it the DataModel has none, as a place saved without it,
-    // where Studio 0.747 draws the pre-2022 materials (ViewportFrames read it: export/viewport.rs).
-    if let Some(Json::Bool(on)) = through(template, || project::project_setting(&spec.roots, "use2022Materials")) {
-        let game = engine.world().game;
-        if let (Ok(service), Some(name)) = (services::get_service(engine, game, "MaterialService"), engine.reflection.name_id("Use2022MaterialsXml")) {
-            let mut state = engine.state.borrow_mut();
-            super::instance::raw_set_silent(&mut state, &engine.reflection, service, name, Value::Bool(on));
-        }
+    // (a loopback client mounts no roots: its server is given the setting, and the join brings it here)
+    if let Some(on) = through(template, || materials::setting(&spec.roots)) {
+        materials::give(engine, on);
     }
 
     let core = match template {
