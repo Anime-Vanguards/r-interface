@@ -1090,8 +1090,12 @@ fn reply_u32_field(line: &str, key: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// Whether standby wake is allowed for this launch's flags and environment.
-fn standby_wake_allowed(args: &[String], extra_cli: &[String]) -> bool {
+/// Whether standby wake is allowed for this launch's flags and environment. `env` reads the variables an API key may come from:
+/// a launch that may have one starts cold, as a parked process has no key (`standby_key::may_have_api_key`).
+fn standby_wake_allowed(args: &[String], extra_cli: &[String], env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    if standby_key::may_have_api_key(env) {
+        return false;
+    }
     if std::env::var("R_INTERFACE_PLAY_STANDBY").as_deref() == Ok("0") {
         return false;
     }
@@ -1256,7 +1260,7 @@ fn stop_standby_for_swap(_app_dir: &Path) {}
 /// Returns `Some(exit_code)` when standby took over; `None` falls through to cold launch immediately.
 #[cfg(windows)]
 fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: i64, show_dialog: bool) -> Option<i32> {
-    if !standby_wake_allowed(&launch.args, extra_cli) {
+    if !standby_wake_allowed(&launch.args, extra_cli, &|name| std::env::var_os(name)) {
         return None;
     }
     let session = extra_cli.iter().any(|a| a == "--session") || launch.args.iter().any(|a| a == "--session");
@@ -1781,17 +1785,102 @@ mod tests {
         let _ = fs::remove_dir_all(&app);
     }
 
+    /// A pipe that stands in for `app`'s parked standby: it answers every request "stale" and returns them all once told to stop
+    #[cfg(windows)]
+    fn fake_standby(app: &Path) -> std::thread::JoinHandle<Vec<String>> {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn CreateNamedPipeW(name: *const u16, open: u32, mode: u32, instances: u32, out: u32, input: u32, timeout: u32, attrs: *const std::ffi::c_void) -> isize;
+            fn ConnectNamedPipe(pipe: isize, overlapped: *mut Overlapped) -> i32;
+            fn DisconnectNamedPipe(pipe: isize) -> i32;
+            fn FlushFileBuffers(pipe: isize) -> i32;
+        }
+        const DUPLEX: u32 = 3;
+        const REJECT_REMOTE_CLIENTS: u32 = 8;
+        const ERROR_PIPE_CONNECTED: u32 = 535;
+        let name: Vec<u16> = standby_key::pipe_name(app).encode_utf16().chain([0]).collect();
+        // SAFETY: a NUL-terminated name; the pipe is closed by the thread below.
+        let pipe = unsafe { CreateNamedPipeW(name.as_ptr(), DUPLEX, REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, std::ptr::null()) };
+        assert!(pipe != -1 && pipe != 0, "the pipe was not made");
+        std::thread::spawn(move || {
+            let mut requests: Vec<String> = Vec::new();
+            while !requests.last().is_some_and(|request| request.contains("\"stop\"")) {
+                let (mut buf, mut got, mut put) = ([0u8; 4096], 0u32, 0u32);
+                let reply = b"{\"status\":\"stale\"}\n";
+                // SAFETY: blocking calls on this thread's own pipe, with buffers that outlive them.
+                unsafe {
+                    if ConnectNamedPipe(pipe, std::ptr::null_mut()) == 0 && GetLastError() != ERROR_PIPE_CONNECTED {
+                        DisconnectNamedPipe(pipe);
+                        continue;
+                    }
+                    if ReadFile(pipe, buf.as_mut_ptr(), buf.len() as u32, &mut got, std::ptr::null_mut()) != 0 {
+                        requests.push(String::from_utf8_lossy(&buf[..got as usize]).into_owned());
+                        WriteFile(pipe, reply.as_ptr(), reply.len() as u32, &mut put, std::ptr::null_mut());
+                        FlushFileBuffers(pipe);
+                    }
+                    DisconnectNamedPipe(pipe);
+                }
+            }
+            // SAFETY: the pipe made above, closed once.
+            unsafe { CloseHandle(pipe) };
+            requests
+        })
+    }
+
+    /// A launch with an API key's variable set starts the app itself and asks nothing of a standby that is parked; without one
+    /// it asks the standby first, as before. Run in child test processes, since it changes the environment.
+    #[cfg(windows)]
+    #[test]
+    fn r_interface_launch_with_an_api_key_leaves_a_parked_standby_alone() {
+        const CHILD: &str = "R_INTERFACE_TEST_LAUNCH_KEY";
+        const SOURCES: [&str; 2] = ["ROBLOX_ASSET_DELIVERY_API_KEY", "R_INTERFACE_COOKIE_ENV"];
+        let Some(asks) = std::env::var_os(CHILD) else {
+            // (the file is never opened: a name that does not exist counts as a key too)
+            for (set, asks) in [(None, "yes"), (Some((SOURCES[0], "")), "yes"), (Some((SOURCES[0], "dummy-launch-key")), "no"), (Some((SOURCES[1], "dummy-launch-key.env")), "no")] {
+                let mut command = Command::new(std::env::current_exe().unwrap());
+                command.args(["--exact", "tests::r_interface_launch_with_an_api_key_leaves_a_parked_standby_alone", "--test-threads", "1"]);
+                for name in SOURCES.into_iter().chain(["R_INTERFACE_PLAY_STANDBY"]) {
+                    command.env_remove(name);
+                }
+                if let Some((name, value)) = set {
+                    command.env(name, value);
+                }
+                let output = command.env(CHILD, asks).output().unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(output.status.success() && stdout.contains("1 passed"), "{set:?}: {stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+            }
+            return;
+        };
+        let app = temp_app("standby-key");
+        fs::write(app.join("launch.json"), shell_launch_json("echo cold-ok & exit /B 0", "echo cold-ok; exit 0")).unwrap();
+        let standby = fake_standby(&app);
+        assert_eq!(run_in(&app, &[], 1, false), 0);
+        while !standby.is_finished() {
+            stop_standby_for_swap(&app);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let requests = standby.join().unwrap();
+        assert!(fs::read_to_string(app.join("logs").join("last-run.log")).unwrap().contains("cold-ok"));
+        let woken = requests.iter().filter(|request| request.contains("\"wake\"")).count();
+        assert_eq!(woken, usize::from(asks == "yes"), "{requests:?}");
+        let _ = fs::remove_dir_all(&app);
+    }
+
     #[test]
     fn r_interface_launch_honours_no_standby_and_falls_back_cold() {
         let args_normal = vec!["play".to_string(), "--place".to_string(), "lobby".to_string()];
-        assert!(standby_wake_allowed(&args_normal, &[]));
+        let no_key = |_: &str| None;
+        assert!(standby_wake_allowed(&args_normal, &[], &no_key));
+        for name in ["ROBLOX_ASSET_DELIVERY_API_KEY", "R_INTERFACE_COOKIE_ENV"] {
+            assert!(!standby_wake_allowed(&args_normal, &[], &|asked| (asked == name).then(|| "dummy".into())), "{name}");
+        }
         let args_off = vec!["play".to_string(), NO_STANDBY.to_string()];
-        assert!(!standby_wake_allowed(&args_off, &[]));
+        assert!(!standby_wake_allowed(&args_off, &[], &no_key));
         let args_headless = vec!["play".to_string(), "--headless".to_string()];
-        assert!(!standby_wake_allowed(&args_headless, &[]));
+        assert!(!standby_wake_allowed(&args_headless, &[], &no_key));
         // Without R_INTERFACE_PLAY_STANDBY_SESSION=1, --session bypasses standby
         if std::env::var("R_INTERFACE_PLAY_STANDBY_SESSION").as_deref() != Ok("1") {
-            assert!(!standby_wake_allowed(&args_normal, &["--session".to_string()]));
+            assert!(!standby_wake_allowed(&args_normal, &["--session".to_string()], &no_key));
         }
         // When no standby pipe is running, launcher seamlessly falls back to cold launch
         let app = temp_app("standby-fallback");

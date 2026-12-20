@@ -32,6 +32,7 @@ An [Open Cloud API key](https://create.roblox.com/docs/cloud/auth/api-keys) with
 A source checkout's `.env` is not read for the key. A value with a space, a control character, or a character outside ASCII is not used (`r-interface doctor` says so, without the value).
 
 - **What uses it:** everything `r-interface` downloads that can be private: the GUI's images, cloud fonts, the meshes and textures of `r-interface play`'s world and its SurfaceGuis and BillboardGuis, the sky behind a story, and ViewportFrames.
+- **Start-up:** an app started with `r-interface-launch` on Windows normally opens faster from a copy that an earlier window left waiting in the background. That copy is never given the key, so a start with `ROBLOX_ASSET_DELIVERY_API_KEY` or `R_INTERFACE_COOKIE_ENV` set doesn't use or leave one: it takes the normal, slower path. `r-interface-launch` doesn't open the file, so a file without a key counts too.
 - **Where it goes:** only in the `x-api-key` header, only over HTTPS to `https://apis.roblox.com/asset-delivery-api/v1/assetId/<id>`, and only after the public route answered 401 or 403. Its answer's CDN location is downloaded without it, and a redirect is never followed with it.
 - **Order:** after the public route and before a cookie or broker, when you turned one on. The error lists each answer.
 - **One request per asset:** Open Cloud has no batch route. With a key, the batch lookup goes without the cookie, so every private asset is asked with the key first.

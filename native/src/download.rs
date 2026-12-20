@@ -32,6 +32,7 @@
 //! link_or_copy), and a link must keep the content it was made with.
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    ffi::OsString,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -493,7 +494,7 @@ impl ApiKey {
 
 /// The API key's variable as r-interface started with it, once [`take_api_key_from_environment`] has taken it
 /// out of the environment: Some(None) when it was unset
-static TAKEN_API_KEY: OnceLock<Option<String>> = OnceLock::new();
+static TAKEN_API_KEY: OnceLock<Option<OsString>> = OnceLock::new();
 
 /// Takes the API key's variable (any case) out of this process's environment and keeps its value here, so no
 /// child process inherits it: not the ViewportFrame worker, git, ffmpeg or Node, nor a process the engine
@@ -504,7 +505,7 @@ static TAKEN_API_KEY: OnceLock<Option<String>> = OnceLock::new();
 ///
 /// Changes the environment: call it before any other thread can read it (r-interface's `main` does).
 pub unsafe fn take_api_key_from_environment() {
-    let _ = TAKEN_API_KEY.set(std::env::var(API_KEY_VARIABLE).ok());
+    let _ = TAKEN_API_KEY.set(std::env::var_os(API_KEY_VARIABLE));
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().eq_ignore_ascii_case(API_KEY_VARIABLE) {
             // SAFETY: the caller guarantees that no other thread exists yet
@@ -515,7 +516,7 @@ pub unsafe fn take_api_key_from_environment() {
 
 /// `R_INTERFACE_COOKIE_ENV` as r-interface started with it, once [`drop_account_from_environment`] has taken it out:
 /// the API key may be in that file
-static TAKEN_COOKIE_FILE: OnceLock<Option<String>> = OnceLock::new();
+static TAKEN_COOKIE_FILE: OnceLock<Option<OsString>> = OnceLock::new();
 
 /// Unless the user turned the account on ([`COOKIE_SETTING`]), takes every variable that gives one out of this process's
 /// environment: r-object's downloads, in this process (`r-interface play`) or a child, look for a cookie and a broker
@@ -534,7 +535,7 @@ pub unsafe fn drop_account_from_environment(allow: bool) {
     // Roblox Studio's own account is never read, with the setting or without it
     let keep = cookie_setting(&|name| std::env::var(name).ok());
     if !keep {
-        let _ = TAKEN_COOKIE_FILE.set(std::env::var("R_INTERFACE_COOKIE_ENV").ok());
+        let _ = TAKEN_COOKIE_FILE.set(std::env::var_os("R_INTERFACE_COOKIE_ENV"));
     }
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -549,9 +550,13 @@ pub unsafe fn drop_account_from_environment(allow: bool) {
     }
 }
 
-/// The environment as the downloader reads it: the API key's variable and file as r-interface started with them, any
-/// other as it is now
+/// The environment as the downloader reads it ([`variable_at_start`]); a value that is not Unicode counts as unset
 pub(crate) fn env_variable(name: &str) -> Option<String> {
+    variable_at_start(name).and_then(|value| value.into_string().ok())
+}
+
+/// The API key's variable and file as r-interface started with them, any other variable as it is now
+pub(crate) fn variable_at_start(name: &str) -> Option<OsString> {
     let taken = match name {
         API_KEY_VARIABLE => TAKEN_API_KEY.get(),
         "R_INTERFACE_COOKIE_ENV" => TAKEN_COOKIE_FILE.get(),
@@ -559,7 +564,7 @@ pub(crate) fn env_variable(name: &str) -> Option<String> {
     };
     match taken {
         Some(taken) => taken.clone(),
-        None => std::env::var(name).ok(),
+        None => std::env::var_os(name),
     }
 }
 
@@ -571,10 +576,10 @@ pub(crate) fn configured_api_key() -> Option<Result<ApiKey, String>> {
 /// Gives a child that is r-interface rendering (a batch job, a story's render) the API key's variable as this
 /// process started with it; the key in a R_INTERFACE_COOKIE_ENV file the child reads itself
 pub fn with_api_key(command: &mut Command) -> &mut Command {
-    if let Some(Some(key)) = TAKEN_API_KEY.get() {
+    if TAKEN_API_KEY.get().is_some() && let Some(key) = env_variable(API_KEY_VARIABLE) {
         command.env(API_KEY_VARIABLE, key);
     }
-    if let Some(Some(file)) = TAKEN_COOKIE_FILE.get() {
+    if TAKEN_COOKIE_FILE.get().is_some() && let Some(file) = env_variable("R_INTERFACE_COOKIE_ENV") {
         command.env("R_INTERFACE_COOKIE_ENV", file);
     }
     command
@@ -1878,6 +1883,16 @@ pub(crate) mod key_handover {
     /// its variable in one, in the file `R_INTERFACE_COOKIE_ENV` names in the other. Then a child process that one starts
     /// must find the key nowhere in its environment. `test` is the calling test's full name; `check` gets an empty folder.
     pub(crate) fn started_with_a_key(test: &str, check: impl FnOnce(&Path)) {
+        started(test, &["variable", "file"], check);
+    }
+
+    /// [`started_with_a_key`] with no key configured
+    #[cfg(feature = "desktop")]
+    pub(crate) fn started_without_a_key(test: &str, check: impl FnOnce(&Path)) {
+        started(test, &["nowhere"], check);
+    }
+
+    fn started(test: &str, keys: &[&str], check: impl FnOnce(&Path)) {
         let run = |command: &mut Command, what: &str| {
             let output = command.args(["--exact", test, "--test-threads", "1"]).output().unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1886,18 +1901,21 @@ pub(crate) mod key_handover {
         let this = std::env::current_exe().unwrap();
         match std::env::var(ROLE).as_deref() {
             Err(_) => {
-                for from in ["variable", "file"] {
+                for &from in keys {
                     let folder = crate::test_dirs::unique("r-interface-key-handover");
                     std::fs::create_dir_all(&folder).unwrap();
                     let mut command = Command::new(&this);
-                    // (nothing of this machine's own credentials, nor r-object's shared store)
+                    // (nothing of this machine's own credentials, nor r-object's shared store, nor a standby setting)
                     for name in CREDENTIAL_VARIABLES.into_iter().chain([COOKIE_SETTING, "R_OBJECT_COOKIE_ENV", "R_INTERFACE_COOKIE_ENV"]) {
+                        command.env_remove(name);
+                    }
+                    for name in ["R_INTERFACE_PLAY_STANDBY", "R_INTERFACE_STANDBY_NO_REPLENISH", "R_INTERFACE_PLAY_OFFSCREEN"] {
                         command.env_remove(name);
                     }
                     command.env(ROLE, &folder).env("R_OBJECT_STATE_DIR", folder.join("state")).env("R_OBJECT_STORE", "0").env("R_OBJECT_ROBLOX_CONTENT", folder.join("content"));
                     if from == "variable" {
                         command.env(API_KEY_VARIABLE, DUMMY);
-                    } else {
+                    } else if from == "file" {
                         let file = folder.join("key.env");
                         std::fs::write(&file, format!("{API_KEY_VARIABLE}=\"{DUMMY}\"\n")).unwrap();
                         command.env("R_INTERFACE_COOKIE_ENV", file);

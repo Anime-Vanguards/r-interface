@@ -204,6 +204,17 @@ const KEY_ENV_VARS: &[&str] = &[
     "R_OBJECT_STATE_DIR",
 ];
 
+/// The variables an Open Cloud API key may come from: the key itself, and the file that may hold it
+const API_KEY_SOURCES: [&str; 2] = ["ROBLOX_ASSET_DELIVERY_API_KEY", "R_INTERFACE_COOKIE_ENV"];
+
+/// Whether a start with this environment (`env`: a variable's value, None when unset) may have an Open Cloud API key. Such a
+/// start neither wakes a standby nor leaves one: a parked process is never given the key, so a window woken from it would go
+/// without private assets. The file is not opened, so one that holds no key counts too. The answer, like the key, is never
+/// part of the boot key, the pipe's name or a request.
+pub(crate) fn may_have_api_key(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    API_KEY_SOURCES.iter().any(|name| env(name).is_some_and(|value| !value.is_empty()))
+}
+
 fn hash_file_stamp(h: &mut Sha256, tag: &str, path: &Path, header_bytes: usize) {
     h.update_field("path-tag", tag.as_bytes());
     h.update_field("path-norm", canonical_key_path(path).as_bytes());
@@ -332,6 +343,18 @@ mod tests {
         assert_eq!(utc_date_from_unix_secs(0), "1970-01-01");
         assert_eq!(utc_date_from_unix_secs(1_735_689_600), "2025-01-01");
         assert_eq!(utc_date_from_unix_secs(1_797_120_000), "2026-12-13");
+    }
+
+    #[test]
+    fn an_api_key_s_variables_are_seen_and_stay_out_of_the_boot_key() {
+        let with = |set: &'static str, value: &'static str| move |name: &str| (name == set).then(|| std::ffi::OsString::from(value));
+        for name in API_KEY_SOURCES {
+            assert!(may_have_api_key(&with(name, "dummy")), "{name}");
+            assert!(!may_have_api_key(&with(name, "")), "{name}: empty is unset");
+            assert!(!KEY_ENV_VARS.contains(&name), "{name} in the boot key");
+        }
+        assert!(!may_have_api_key(&|_| None));
+        assert!(!may_have_api_key(&with("R_INTERFACE_STATE_DIR", "dummy")));
     }
 
     #[test]

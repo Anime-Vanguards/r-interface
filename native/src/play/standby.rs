@@ -18,6 +18,9 @@
 //!   - `R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB=<N>`: low system commit exit threshold in MiB (default 8192).
 //!   - `R_INTERFACE_STANDBY_TTL_SECS=<N>`: max parked age before auto-reboot (default 3600).
 //!   - `R_INTERFACE_STANDBY_NO_REPLENISH=1`: suppresses spawning a fresh standby on window exit.
+//!
+//! A start that may have an Open Cloud API key has no standby either (`standby_key::may_have_api_key`): a parked process is
+//! never given the key, so it could not draw private assets.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -46,9 +49,10 @@ const MEMORY_POLL_MS: u32 = 1_000;
 /// Default maximum parked lifetime (seconds) before refreshing standby clocks (60 min).
 const DEFAULT_TTL_SECS: u64 = 3600;
 
-/// Whether the play standby host is enabled (`R_INTERFACE_PLAY_STANDBY=0` disables).
+/// Whether the play standby host is enabled: not with `R_INTERFACE_PLAY_STANDBY=0`, nor when this process started with what may
+/// be an Open Cloud API key (its variables have left the environment by now: download.rs).
 pub fn enabled() -> bool {
-    std::env::var("R_INTERFACE_PLAY_STANDBY").as_deref() != Ok("0")
+    std::env::var("R_INTERFACE_PLAY_STANDBY").as_deref() != Ok("0") && !standby_key::may_have_api_key(&crate::download::variable_at_start)
 }
 
 /// Minimum free physical memory (MiB) below which standby exits cleanly.
@@ -194,12 +198,14 @@ fn resolve_app_dir(options: &Options) -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-/// Spawns one detached low-priority `r-interface play-standby` process after a clean window close.
+/// Whether a window of `options` leaves a standby behind when it closes
+fn leaves_standby(options: &Options) -> bool {
+    enabled() && !options.no_standby && !options.session && !options.headless && !replenish_suppressed() && std::env::var("R_INTERFACE_PLAY_OFFSCREEN").as_deref() != Ok("1")
+}
+
+/// Spawns one detached low-priority `r-interface play-standby` process after a clean window close ([`leaves_standby`]).
 pub fn maybe_replenish(options: &Options, original_argv: &[String]) {
-    if !enabled() || options.no_standby || options.session || options.headless || replenish_suppressed() {
-        return;
-    }
-    if std::env::var("R_INTERFACE_PLAY_OFFSCREEN").as_deref() == Ok("1") {
+    if !leaves_standby(options) {
         return;
     }
     let Ok(exe) = std::env::current_exe() else { return };
@@ -1531,6 +1537,27 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With an API key, from its variable or the file's, a window leaves no standby behind and `play-standby` parks nothing
+    #[test]
+    fn a_start_with_an_api_key_has_no_standby() {
+        crate::download::key_handover::started_with_a_key("play::standby::tests::a_start_with_an_api_key_has_no_standby", |folder| {
+            assert!(!leaves_standby(&Options::default()));
+            // (it would fail on the missing project)
+            let missing = folder.join("no-project").to_string_lossy().into_owned();
+            assert_eq!(cli(&["--project".to_string(), missing]), 0);
+        });
+    }
+
+    #[test]
+    fn a_start_without_an_api_key_leaves_a_standby_as_before() {
+        crate::download::key_handover::started_without_a_key("play::standby::tests::a_start_without_an_api_key_leaves_a_standby_as_before", |_| {
+            assert!(enabled() && leaves_standby(&Options::default()));
+            for options in [Options { no_standby: true, ..Default::default() }, Options { session: true, ..Default::default() }, Options { headless: true, ..Default::default() }] {
+                assert!(!leaves_standby(&options));
+            }
+        });
+    }
 
     #[test]
     fn app_dir_change_filter_ignores_logs_and_flags_updates() {
