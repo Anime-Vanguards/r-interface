@@ -39,6 +39,12 @@ pub fn corner_blocks_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_CORNER_BLOCKS").as_deref() != Ok("0"))
 }
 
+/// The place in a 2 x 2 block of screen pixels of the pixel at (x, y), for [`corner_values_at`]: 0 or 1 across and down.
+/// None: the exact slope (corner_blocks_enabled)
+pub fn block_place(x: f64, y: f64) -> Option<[i64; 2]> {
+    corner_blocks_enabled().then(|| [x, y].map(|v| (v.round() as i64).rem_euclid(2)))
+}
+
 /// corner_coverage_region_limited for a fill whose pixel (0, 0) is the screen's pixel `origin`: each pixel's slope is
 /// its 2 x 2 block's, as a GPU's coarse derivative takes it ([`corner_values_at`]). None: the exact slope.
 #[allow(clippy::too_many_arguments)]

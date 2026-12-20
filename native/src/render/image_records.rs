@@ -19,6 +19,8 @@ struct MaskKey {
     /// The quad's unsnapped size (quad_corner_mask's span)
     span: [u64; 2],
     radii: [u64; 4],
+    /// The place of the quad's first pixel in a 2 x 2 block of screen pixels (quad_corner_mask's block)
+    block: Option<[i64; 2]>,
     /// The part of the quad the mask holds (x, y, width, height): all of it, unless the quad is wider or taller
     /// than a texture can be
     region: [u32; 4],
@@ -136,12 +138,14 @@ impl DrawPreparer {
         span: [f64; 2],
         radii: [f64; 4],
         region: [u32; 4],
+        block: Option<[i64; 2]>,
     ) -> TextureId {
         let key = MaskKey {
             width,
             height,
             span: span.map(f64::to_bits),
             radii: radii.map(f64::to_bits),
+            block,
             region,
         };
         if let Some(entry) = self.gpu_image_cache.masks.get_mut(&key) {
@@ -155,6 +159,7 @@ impl DrawPreparer {
             span,
             radii,
             region.map(|v| v as usize),
+            block,
         );
         let bytes = bytemuck::cast_slice(&coverage).to_vec();
         let size = bytes.len();
@@ -360,7 +365,8 @@ impl DrawPreparer {
             let edge = |at: f64, first: f64| if first > 0. { at.trunc() + first } else { at };
             // The mask's rounded rect over the snapped quad (ImageQuad::mask_span)
             let span = q.mask_span([width, height]);
-            let mask = rounded.then(|| self.image_mask_texture(width as u32, height as u32, span, radii, region));
+            let block = super::coverage::block_place(x0 + tx, y0 + ty);
+            let mask = rounded.then(|| self.image_mask_texture(width as u32, height as u32, span, radii, region, block));
             let start = self.begin(
                 ctx,
                 [
@@ -1071,13 +1077,13 @@ mod tests {
     fn mask_cache_lifetime_is_validated_for_retained_records() {
         let mut draw = DrawPreparer::new();
         draw.frame = 1;
-        let first = draw.image_mask_texture(4, 5, [4., 5.], [2.; 4], [0, 0, 4, 5]);
-        assert_eq!(first, draw.image_mask_texture(4, 5, [4., 5.], [2.; 4], [0, 0, 4, 5]));
+        let first = draw.image_mask_texture(4, 5, [4., 5.], [2.; 4], [0, 0, 4, 5], None);
+        assert_eq!(first, draw.image_mask_texture(4, 5, [4., 5.], [2.; 4], [0, 0, 4, 5], None));
         assert_eq!(draw.packet.textures.len(), 1);
         assert!(draw.gpu_image_cache.touch(first, 2));
         let mut masks = Vec::new();
         for index in 0..512 {
-            masks.push(draw.image_mask_texture(4, 5, [4., 5.], [index as f64 / 1000.; 4], [0, 0, 4, 5]));
+            masks.push(draw.image_mask_texture(4, 5, [4., 5.], [index as f64 / 1000.; 4], [0, 0, 4, 5], None));
         }
         assert_eq!(draw.gpu_image_cache.mask_bytes, 513 * 4 * 5 * 4);
         // Eviction preserves a retained node's current-frame reference.
@@ -1088,7 +1094,7 @@ mod tests {
         assert_eq!(draw.gpu_image_cache.mask_bytes, 512 * 4 * 5 * 4);
         draw.frame = 3;
         let index = masks.iter().position(|id| *id == evicted[0]).unwrap();
-        let second = draw.image_mask_texture(4, 5, [4., 5.], [index as f64 / 1000.; 4], [0, 0, 4, 5]);
+        let second = draw.image_mask_texture(4, 5, [4., 5.], [index as f64 / 1000.; 4], [0, 0, 4, 5], None);
         assert_ne!(evicted[0], second);
         draw.reset_resources();
         assert!(draw.retired.contains(&first));
@@ -1120,11 +1126,11 @@ mod tests {
         };
         let (width, fit) = mask("Fit", [10., 280., 150., 150.], [541, 261], 36.);
         assert_eq!(width, 225);
-        assert_eq!(fit, super::super::images::quad_corner_mask(225, 109, [225., 261. * 225. / 541.], [36.; 4]));
+        assert_eq!(fit, super::super::images::quad_corner_mask(225, 109, [225., 261. * 225. / 541.], [36.; 4], Some([1, 0])));
         // A Stretch image of 181.5 x 181.5 px (snapped 182 x 181) keeps its snapped quad's mask
         let (width, stretch) = mask("Stretch", [830., 11., 121., 121.], [8, 8], 90.75);
         assert_eq!(width, 182);
-        let snapped = super::super::images::quad_corner_mask(182, 181, [182., 181.], [90.75; 4]);
+        let snapped = super::super::images::quad_corner_mask(182, 181, [182., 181.], [90.75; 4], Some([1, 1]));
         assert_eq!(stretch, snapped);
     }
     /// A rounded image quad wider than a texture can be (a 9255 x 5 px bar under a UICorner) keeps the corner mask
@@ -1159,8 +1165,8 @@ mod tests {
     /// quad_corner_mask_region's pixels are the whole mask's there
     #[test]
     fn a_mask_region_is_that_part_of_the_whole_mask() {
-        let whole = super::super::images::quad_corner_mask(13, 7, [12.6, 7.3], [3.5, 2., 0., 4.]);
-        let part = quad_corner_mask_region(13, 7, [12.6, 7.3], [3.5, 2., 0., 4.], [3, 2, 9, 4]);
+        let whole = super::super::images::quad_corner_mask(13, 7, [12.6, 7.3], [3.5, 2., 0., 4.], Some([1, 0]));
+        let part = quad_corner_mask_region(13, 7, [12.6, 7.3], [3.5, 2., 0., 4.], [3, 2, 9, 4], Some([1, 0]));
         let expected: Vec<f32> = (0..4).flat_map(|j| whole[(2 + j) * 13 + 3..(2 + j) * 13 + 12].to_vec()).collect();
         assert_eq!(part, expected);
     }

@@ -335,12 +335,21 @@ impl ImageCache {
     /// (keep_pending_samples). An image whose size animates (a UIScale tween) needs a new mask every frame: ~0.3 ms
     /// each on the GUI thread, 9 ms in a menu's opening frames (FREEZE-1). R_INTERFACE_IMAGE_MASK_LATER=0: made here.
     #[allow(clippy::too_many_arguments)]
-    fn mask_or_later(&mut self, source: &TextureAsset, w: usize, h: usize, span: [f64; 2], radii: [f64; 4], later: bool) -> QuadMask {
+    fn mask_or_later(
+        &mut self,
+        source: &TextureAsset,
+        w: usize,
+        h: usize,
+        span: [f64; 2],
+        radii: [f64; 4],
+        block: Option<[i64; 2]>,
+        later: bool,
+    ) -> QuadMask {
         if !mask_cache_enabled() {
-            return QuadMask::Ready(quad_corner_mask(w, h, span, radii).into());
+            return QuadMask::Ready(quad_corner_mask(w, h, span, radii, block).into());
         }
         self.clock = self.clock.wrapping_add(1);
-        let key = format!("mask:{w}x{h}:{:?}:{:?}", span.map(f64::to_bits), radii.map(f64::to_bits));
+        let key = format!("mask:{w}x{h}:{:?}:{:?}:{block:?}", span.map(f64::to_bits), radii.map(f64::to_bits));
         if let Some(entry) = self.samples.get_mut(&key) {
             entry.used = self.clock;
             return QuadMask::Ready(entry.values.clone());
@@ -348,9 +357,9 @@ impl ImageCache {
         if later && mask_later_enabled() {
             let slot = Arc::new(std::sync::OnceLock::new());
             self.pending_samples.push((key, source.rgba.clone(), slot.clone()));
-            return QuadMask::Later { w, h, span, radii, slot };
+            return QuadMask::Later { w, h, span, radii, block, slot };
         }
-        let values: Arc<[f32]> = quad_corner_mask(w, h, span, radii).into();
+        let values: Arc<[f32]> = quad_corner_mask(w, h, span, radii, block).into();
         self.keep_values(key, values.clone(), source);
         QuadMask::Ready(values)
     }
@@ -744,8 +753,12 @@ pub fn image_quads(
 /// `span` is the size of the rounded rect in device px (ImageQuad::mask_span): the mask's local coordinate runs
 /// from 0 to it across the snapped quad (pixel centre i + 0.5 is local (i + 0.5) span / w). A Stretch image's
 /// span is its snapped size; a Fit, Crop, Tile or Slice quad's its unsnapped size.
-pub fn quad_corner_mask(w: usize, h: usize, span: [f64; 2], radii: [f64; 4]) -> Vec<f32> {
-    quad_corner_mask_region(w, h, span, radii, [0, 0, w, h])
+///
+/// `block`: the place of the quad's first pixel in a 2 x 2 block of screen pixels (coverage::block_place). The mask takes
+/// its slope per block, as a fill's corners do: ui-image/image-corner-clip's rounded 9-slice (parts 6 px deep under a 30 px
+/// radius) 44 pixels more than 2/255 off -> 0, its 8 px corners 8 -> 0.
+pub fn quad_corner_mask(w: usize, h: usize, span: [f64; 2], radii: [f64; 4], block: Option<[i64; 2]>) -> Vec<f32> {
+    quad_corner_mask_region(w, h, span, radii, [0, 0, w, h], block)
 }
 
 /// Where a mask's pixels lie in its rounded rect's local units: pixel (i, j)'s centre is at
@@ -770,16 +783,17 @@ impl MaskGrid {
 
 /// quad_corner_mask's pixels in `region` (x, y, width, height within the quad) alone: each the same as the whole
 /// mask's (a quad wider or taller than a texture can be keeps a mask of the part that shows)
-pub fn quad_corner_mask_region(w: usize, h: usize, span: [f64; 2], radii: [f64; 4], region: [usize; 4]) -> Vec<f32> {
-    corner_mask_region(MaskGrid::screen(w, h, span), radii, region)
+pub fn quad_corner_mask_region(w: usize, h: usize, span: [f64; 2], radii: [f64; 4], region: [usize; 4], block: Option<[i64; 2]>) -> Vec<f32> {
+    corner_mask_region(MaskGrid::screen(w, h, span), radii, region, block)
 }
 
-/// The corner mask's pixels in `region` (x, y, width, height of the grid's pixels)
-pub fn corner_mask_region(grid: MaskGrid, radii: [f64; 4], region: [usize; 4]) -> Vec<f32> {
+/// The corner mask's pixels in `region` (x, y, width, height of the grid's pixels); `block` as quad_corner_mask's, None for
+/// the exact slope (a CanvasGroup's texture)
+pub fn corner_mask_region(grid: MaskGrid, radii: [f64; 4], region: [usize; 4], block: Option<[i64; 2]>) -> Vec<f32> {
     let half = [grid.span[0] / 2.0, grid.span[1] / 2.0];
     let place = |i: i64, j: i64| [grid.first[0] + i as f64 * grid.step[0] - half[0], grid.first[1] + j as f64 * grid.step[1] - half[1]];
     let unit = (grid.step[0] * grid.step[1]).abs().sqrt();
-    super::coverage::corner_values([region[0] as i64, region[1] as i64], [region[2], region[3]], half, radii.map(|r| r.max(0.0)), place, unit)
+    super::coverage::corner_values_at([region[0] as i64, region[1] as i64], [region[2], region[3]], half, radii.map(|r| r.max(0.0)), place, unit, block)
         .into_iter()
         .map(|value| value as f32)
         .collect()
@@ -1013,6 +1027,7 @@ enum QuadMask {
         h: usize,
         span: [f64; 2],
         radii: [f64; 4],
+        block: Option<[i64; 2]>,
         slot: Arc<std::sync::OnceLock<Arc<[f32]>>>,
     },
     /// The part (x, y, width, height in the quad) of a `size` quad's mask that shows
@@ -1020,6 +1035,7 @@ enum QuadMask {
         size: [usize; 2],
         span: [f64; 2],
         radii: [f64; 4],
+        block: Option<[i64; 2]>,
         part: [usize; 4],
     },
 }
@@ -1029,12 +1045,12 @@ impl QuadMask {
     fn values(self) -> Arc<[f32]> {
         match self {
             QuadMask::Ready(values) => values,
-            QuadMask::Later { w, h, span, radii, slot } => {
-                let values: Arc<[f32]> = quad_corner_mask(w, h, span, radii).into();
+            QuadMask::Later { w, h, span, radii, block, slot } => {
+                let values: Arc<[f32]> = quad_corner_mask(w, h, span, radii, block).into();
                 let _ = slot.set(values.clone());
                 values
             }
-            QuadMask::Part { size, span, radii, part } => quad_corner_mask_region(size[0], size[1], span, radii, part).into(),
+            QuadMask::Part { size, span, radii, block, part } => quad_corner_mask_region(size[0], size[1], span, radii, part, block).into(),
         }
     }
 }
@@ -1127,6 +1143,10 @@ pub(super) fn plan_image_part(
         return None;
     }
     let translation_invariant = rect.snapped && !node["gradient"].is_object();
+    // The place in a 2 x 2 block of screen pixels of a rounded quad's first pixel (quad_corner_mask)
+    let block_of = |x: f64, y: f64| {
+        if radius.iter().any(|r| *r > 0.0) { super::coverage::block_place(x + transform[4], y + transform[5]) } else { None }
+    };
     let key = if translation_invariant {
         // Raw positions may round differently at another magnitude. Key the actual snapped
         // quad geometry relative to the layer, exactly as the canonical JS image cache does.
@@ -1156,6 +1176,7 @@ pub(super) fn plan_image_part(
             rect.w,
             rect.h,
             radius,
+            block_of(rect.x, rect.y),
         ))
         .ok()?
     } else {
@@ -1257,6 +1278,7 @@ pub(super) fn plan_image_part(
                     size: [qw, qh],
                     span: quad.mask_span([qw as f64, qh as f64]),
                     radii: radius,
+                    block: block_of(x0, y0),
                     part: [l, t, r - l, b - t],
                 };
             }
@@ -1266,6 +1288,7 @@ pub(super) fn plan_image_part(
                 qh,
                 quad.mask_span([qw as f64, qh as f64]),
                 radius,
+                block_of(x0, y0),
                 deferred,
             )
         });
@@ -1760,6 +1783,7 @@ pub fn plan_texture_image(
                     },
                     radius,
                     [ix0, iy0, ix1 - ix0, iy1 - iy0],
+                    None,
                 )
             });
             let grid = SamplingGrid {
@@ -1943,7 +1967,8 @@ mod texture_mask_tests {
         let mut cache = ImageCache::default();
         let layer = prepare_texture_image(&node, &texture, rect, [13.5; 4], space, 1.5, &mut cache).unwrap();
         assert_eq!((layer.x, layer.y, layer.width, layer.height), (31, 17, 55, 42));
-        let mask = quad_corner_mask(55, 42, [55., 42.], [13.5; 4]);
+        // (with the exact slope: the texture is not the screen)
+        let mask = quad_corner_mask(55, 42, [55., 42.], [13.5; 4], None);
         let alpha: Vec<u8> = layer.rgba.chunks_exact(4).map(|p| p[3]).collect();
         let expected: Vec<u8> = mask.iter().map(|v| gpu8(*v as f64)).collect();
         assert_eq!(alpha, expected);
@@ -1974,6 +1999,28 @@ mod texture_mask_tests {
                 assert!(sync.rgba[..] == (pending.job)()[..], "{node} {radii:?}");
             }
         }
+    }
+
+    /// A rounded image's corners depend on where it starts in a 2 x 2 block of screen pixels, and its cached layer and mask
+    /// with them: moved by one pixel it is shaded as a fresh cache shades it there, by two it is the same layer
+    #[test]
+    fn a_rounded_image_follows_the_screens_blocks() {
+        let texture = TextureAsset { id: crate::assets::AssetId("white".into()), width: 4, height: 4, rgba: vec![255; 64].into(), coverage: false };
+        let node = serde_json::json!({"image":{"uri":"white","scaleType":"Stretch"}});
+        let shade = |x: f64, y: f64, moved: f64, cache: &mut ImageCache| {
+            let rect = ImageRect { x, y, w: 40., h: 31., raw: [x, y, 40., 31.], snapped: true };
+            prepare_image(&node, &texture, rect, [4.5; 4], [1., 0., 0., 1., moved, 0.], 1.5, cache).unwrap().rgba
+        };
+        let mut cache = ImageCache::default();
+        let mut seen = std::collections::HashSet::new();
+        for (x, y) in [(30., 18.), (31., 18.), (30., 19.), (31., 19.), (32., 20.), (33., 18.)] {
+            let kept = shade(x, y, 0., &mut cache);
+            assert!(kept[..] == shade(x, y, 0., &mut ImageCache::default())[..], "at {x}, {y}");
+            seen.insert(kept.to_vec());
+        }
+        assert_eq!(seen.len(), 4, "four places in a block");
+        // The transform moves it on the screen as its rect does
+        assert!(shade(30., 18., 1., &mut cache)[..] == shade(31., 18., 0., &mut cache)[..]);
     }
 
     /// A deferred rounded image's corner mask is made in its job, not where it is planned (the GUI thread), and kept
