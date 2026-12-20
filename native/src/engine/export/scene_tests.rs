@@ -1422,10 +1422,16 @@ fn viewport_snapshots(roots: Option<&std::path::Path>) -> Vec<Json> {
 /// pre-2022 materials, as a place saved without the property does in Studio 0.747.
 #[test]
 fn viewport_snapshot_is_logical_size_over_its_fill_with_the_places_materials() {
-    let project = std::env::temp_dir().join(format!("r-interface-viewport-materials-{}", std::process::id()));
-    std::fs::create_dir_all(project.join("src")).unwrap();
-    std::fs::write(project.join("r-interface.json"), "{}").unwrap();
-    let snapshots = viewport_snapshots(Some(&project.join("src")));
+    // A folder for each r-interface.json: a play running beside this test freezes the files read in the whole process.
+    let snapshots_with = |name: &str, config: &str| {
+        let project = std::env::temp_dir().join(format!("r-interface-viewport-materials-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::write(project.join("r-interface.json"), config).unwrap();
+        let snapshots = viewport_snapshots(Some(&project.join("src")));
+        let _ = std::fs::remove_dir_all(&project);
+        snapshots
+    };
+    let snapshots = snapshots_with("place", "{}");
     assert_eq!(snapshots.len(), 3);
     for snapshot in &snapshots {
         assert_eq!((snapshot["width"].as_u64(), snapshot["height"].as_u64()), (Some(240), Some(280)), "the frame's logical size at 1.5x");
@@ -1437,9 +1443,7 @@ fn viewport_snapshot_is_logical_size_over_its_fill_with_the_places_materials() {
         let service = instances.iter().find(|i| i["class"] == "MaterialService").expect("the place's MaterialService");
         assert_eq!((service["parent"].as_u64(), &service["properties"]["Use2022MaterialsXml"]), (Some(0), &serde_json::json!({ "Bool": false })));
     }
-    std::fs::write(project.join("r-interface.json"), r#"{ "use2022Materials": { "src": true } }"#).unwrap();
-    let snapshots = viewport_snapshots(Some(&project.join("src")));
-    let _ = std::fs::remove_dir_all(&project);
+    let snapshots = snapshots_with("project", r#"{ "use2022Materials": { "src": true } }"#);
     let service = snapshots[0]["instances"].as_array().unwrap().iter().find(|i| i["class"] == "MaterialService").unwrap().clone();
     assert_eq!(service["properties"]["Use2022MaterialsXml"], serde_json::json!({ "Bool": true }), "r-interface.json use2022Materials");
 }
