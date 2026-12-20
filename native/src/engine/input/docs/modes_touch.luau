@@ -171,9 +171,7 @@ Case("DevTouchCameraMovementMode.UserChoice", "The camera will move based on the
 	end)
 end)
 
-local CLICK = "with Roblox's click-to-move controller a tap on the floor walks the character nowhere"
-
--- A tap on the floor beside the character
+-- A tap on the floor, `Offset` from the character
 local function TapFloor(Scene, Offset)
 	local Goal = Flat(Scene.Root.Position) + Vector3.new(0, FLOOR.Y, 0) + Offset
 	local At, Seen = Scene.Camera:WorldToViewportPoint(Goal)
@@ -184,7 +182,8 @@ local function TapFloor(Scene, Offset)
 end
 local MOVES = {
 	ClickToMove = function(Scene)
-		local Goal = TapFloor(Scene, Vector3.new(8, 0, 0))
+		-- (ahead of it: 8 studs to its right is under the jump button, which takes the tap)
+		local Goal = TapFloor(Scene, Vector3.new(0, 0, -8))
 		Frames(90)
 		Near((Flat(Scene.Root.Position) - Flat(Goal)).Magnitude, 0, "how far the player is from the place tapped", 1.5)
 	end,
@@ -256,7 +255,7 @@ for Name, Quote in {
 } do
 	Case(`TouchMovementMode.{Name}`, Quote, function()
 		Play({ DevTouchMovementMode = DevMove.UserChoice, ["Settings.TouchMovementMode"] = Any.TouchMovementMode[Name] }, MOVES[Name])
-	end, { known = if Name == "ClickToMove" then CLICK else nil })
+	end)
 end
 for Name, Quote in {
 	ClickToMove = "The player's character will attempt to move to a location in the world when the player taps a location",
@@ -265,7 +264,7 @@ for Name, Quote in {
 	Case(`DevTouchMovementMode.{Name}`, Quote, function()
 		local Own = if Name == "ClickToMove" then "DynamicThumbstick" else "ClickToMove"
 		Play({ DevTouchMovementMode = DevMove[Name], ["Settings.TouchMovementMode"] = Any.TouchMovementMode[Own] }, MOVES[Name])
-	end, { known = if Name == "ClickToMove" then CLICK else nil })
+	end)
 end
 Case("DevTouchMovementMode.UserChoice", "Allows players to choose their desired control scheme from the in-experience menu", function()
 	Play({ DevTouchMovementMode = DevMove.UserChoice, ["Settings.TouchMovementMode"] = Any.TouchMovementMode.DynamicThumbstick }, function(Scene)
@@ -275,7 +274,7 @@ Case("DevTouchMovementMode.UserChoice", "Allows players to choose their desired 
 		Frames(60)
 		MOVES.ClickToMove(Scene)
 	end)
-end, { known = CLICK })
+end)
 Case("DevTouchMovementMode.Scriptable", "The player's character will not respond to default controls; any character movement must be defined in custom scripts", function()
 	Play({ DevTouchMovementMode = DevMove.Scriptable }, function(Scene)
 		local From = Scene.Root.Position
