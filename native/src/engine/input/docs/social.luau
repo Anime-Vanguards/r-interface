@@ -1,6 +1,7 @@
 -- Friends, groups, names, avatars and teleports: what a server and its client ask of Roblox's web and what a player arrives with. The
 -- web's own answers are the profile's in docs_pairs.rs: Ada (41), with a head of red, whose friends are Bo (42, online in this
 -- experience) and Cy (43, offline), rank 9 "Mod" in group 7, who came by a teleport with the data { Wave = 9 }.
+-- Bo has played the experience before; Cy's avatar wears a hat and a face accessory; outfit 500 has a head of green.
 -- (create.roblox.com/docs/reference/engine/classes/Player, Players, TeleportService and TeleportAsyncResult)
 
 local TeleportService = game:GetService("TeleportService")
@@ -341,5 +342,74 @@ Served("Player.Chatted", "This event fires when a Player types a message and pre
 		local Channel = game:GetService("TextChatService"):WaitForChild("ChattedChannel", 10) :: any
 		Eq(Channel:SendAsync("hello there").Text, "hello there", "the sent message's text")
 		Check("the client's")
+	end,
+})
+
+-- (an unmodified Studio 0.751 play test's server raised "GetFriendsWhoPlayedAsync request failed", two sessions alike, recording
+-- parity-server/api_calls_server/2026-12-19-104515-80d643: its web request failed. The case takes the web's answer as the docs give it)
+Served("Player:GetFriendsWhoPlayedAsync", "Returns an array of user IDs of any friends who have previously played this game", {
+	Server = function()
+		local Played = Joined():GetFriendsWhoPlayedAsync()
+		Eq(#Played, 1, "how many friends have played")
+		Eq(Played[1], 42, "the friend who has")
+	end,
+	Client = function()
+		local Played = Players.LocalPlayer:GetFriendsWhoPlayedAsync()
+		Eq(#Played, 1, "how many friends have played, on the client")
+		Eq(Played[1], 42, "the friend who has, on the client")
+	end,
+})
+
+Served("Players:GetCharacterAppearanceInfoAsync", "This function returns information about a player's avatar on the Roblox website in the form of a dictionary", {
+	Server = function()
+		local Info = Players:GetCharacterAppearanceInfoAsync(43)
+		Eq(Info.playerAvatarType, "R15", "playerAvatarType")
+		Eq(type(Info.defaultPantsApplied), "boolean", "defaultPantsApplied's type")
+		Eq(type(Info.defaultShirtApplied), "boolean", "defaultShirtApplied's type")
+		Eq(type(Info.emotes), "table", "emotes' type")
+		for _, Name in { "bodyType", "head", "height", "proportion", "depth", "width" } do
+			Eq(type(Info.scales[Name]), "number", `scales.{Name}'s type`)
+		end
+		Near(Info.scales.height, 1.05, "scales.height", 0.001)
+		-- ("each a number corresponding to a BrickColor ID number which can be used with BrickColor.new(id)")
+		for _, Name in { "leftArm", "torso", "rightArm", "head", "leftLeg", "rightLeg" } do
+			Eq(type(Info.bodyColors[`{Name}ColorId`]), "number", `bodyColors.{Name}ColorId's type`)
+		end
+		Eq(BrickColor.new(Info.bodyColors.headColorId).Color, Color3.new(1, 0, 0), "the head's colour by its BrickColor number")
+		Eq(BrickColor.new(Info.bodyColors.torsoColorId).Color, Color3.new(0, 0, 1), "the torso's colour by its BrickColor number")
+		Eq(#Info.assets, 2, "how many assets")
+		local Found = {}
+		for _, Asset in Info.assets do
+			Found[Asset.id] = Asset
+		end
+		-- (the page's example: a "Hat" is 8 and a "Face Accessory" 42)
+		for Id, Want in { [1031492] = { "Striped Hat", "Hat", 8 }, [13062491] = { "Vision", "Face Accessory", 42 } } do
+			local Asset = Found[Id]
+			Is(Asset, `asset {Id}`)
+			Eq(Asset.name, Want[1], `asset {Id}'s name`)
+			Eq(Asset.assetType.name, Want[2], `asset {Id}'s assetType.name`)
+			Eq(Asset.assetType.id, Want[3], `asset {Id}'s assetType.id`)
+		end
+	end,
+})
+
+Served("Players:GetHumanoidDescriptionFromOutfitIdAsync", "Returns the HumanoidDescription for a specified outfitId, which will be set with the parts/colors/Animations etc of the outfit", {
+	Server = function()
+		local Description = Players:GetHumanoidDescriptionFromOutfitIdAsync(500)
+		Is(Description:IsA("HumanoidDescription"), "a HumanoidDescription")
+		Eq(Description.HeadColor, Color3.new(0, 1, 0), "the head's colour")
+		Near(Description.WidthScale, 0.9, "the width", 0.001)
+	end,
+})
+
+Served("Players:GetProfileConfigurationFromUserIdAsync", "The dictionary can include a BackgroundAssetId field ... and a FrameAssetId field ... Can only be called from the server", {
+	Server = function()
+		local Configuration = Players:GetProfileConfigurationFromUserIdAsync(41)
+		Eq(type(Configuration), "table", "what a server's call gives")
+		Eq(Configuration.BackgroundAssetId, 1818, "BackgroundAssetId")
+		Eq(Configuration.FrameAssetId, nil, "a FrameAssetId the user has none of")
+	end,
+	Client = function()
+		Is(not pcall(Players.GetProfileConfigurationFromUserIdAsync, Players, 41), "a client's call refused")
 	end,
 })

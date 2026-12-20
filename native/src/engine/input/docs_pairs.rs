@@ -43,11 +43,21 @@ fn profile() -> ClientProfile {
         "social": {
             "groups": [{ "id": 7, "rank": 9, "role": "Mod" }],
             "friends": [
-                { "userId": 42, "name": "Bo", "displayName": "Bobo", "online": true, "universeId": 1, "presence": { "PlaceId": 3, "GameId": "job" } },
+                { "userId": 42, "name": "Bo", "displayName": "Bobo", "online": true, "played": true, "universeId": 1, "presence": { "PlaceId": 3, "GameId": "job" } },
                 { "userId": 43, "name": "Cy" }
             ]
         },
-        "web": { "avatars": { "41": { "HeadColor": [1, 0, 0], "TorsoColor": [0, 0, 1], "HeightScale": 1.05 } } },
+        "web": {
+            "avatars": {
+                "41": { "HeadColor": [1, 0, 0], "TorsoColor": [0, 0, 1], "HeightScale": 1.05 },
+                "43": {
+                    "HeadColor": [1, 0, 0], "TorsoColor": [0, 0, 1], "HeightScale": 1.05, "rigType": "R15",
+                    "assets": [{ "id": 1031492, "type": "Hat", "name": "Striped Hat" }, { "id": 13062491, "type": "FaceAccessory", "name": "Vision" }]
+                }
+            },
+            "outfits": { "500": { "HeadColor": [0, 1, 0], "WidthScale": 0.9 } },
+            "profileConfigurations": { "41": { "BackgroundAssetId": 1818 } }
+        },
         "joinData": { "SourcePlaceId": 11, "Members": [41], "TeleportData": { "Wave": 9 } }
     }"#;
     ClientProfile::parse(json).expect("the pair's profile")
