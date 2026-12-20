@@ -1,7 +1,9 @@
 //! The edges of rounded shapes and border strokes: each edge function, its shader twin, and the shapes they make.
-use super::super::coverage::{border_stroke_alpha, corner_coverage, corner_values, corner_values_at, quadrant_radius, stroke_alpha_byte};
-use super::super::geometry::{IDENTITY, Rect, Transform, apply};
-use super::super::shader_eval::Shader;
+use super::super::coverage::{
+    border_stroke_alpha, corner_coverage, corner_values, corner_values_at, quadrant_radius, square_stroke_quads, stroke_alpha_byte,
+};
+use super::super::geometry::{IDENTITY, Rect, Transform, apply, grid_inside, invert};
+use super::super::shader_eval::{Shader, Value};
 use super::*;
 
 const POSITIONS: [&str; 3] = ["Outer", "Center", "Inner"];
@@ -79,7 +81,16 @@ impl Stroke {
         } + if self.position == "Inner" { 4.0 } else { 0.0 };
         let prm = [outward as f32, inward as f32, self.scale as f32, flags];
         let single = |v: [f64; 2]| v.map(|v| v as f32).into();
-        let args = [single(at), [a, b, c, d].into(), [e, f, 0.0, 0.0].into(), single(centre), single(half), radii.into(), prm.into()];
+        let mut args = vec![single(at), [a, b, c, d].into(), [e, f, 0.0, 0.0].into(), single(centre), single(half)];
+        if self.is_square() {
+            // (the record holds the quads' corners, the CPU's own)
+            let quads = square_stroke_quads(self.rect, outward, inward, self.joins == "Round", invert(to_local));
+            let held = quads.map(|quad| Value::Bool(vec![grid_inside(&quad, at[0].floor() as i64, at[1].floor() as i64)]));
+            args.push(prm.into());
+            args.extend(held);
+            return shader.float("squareStroke", &args);
+        }
+        args.extend([radii.into(), prm.into()]);
         shader.float("strokeCoverage", &args)
     }
     /// The share of each pixel that the shape covers, counted on 16 x 16 points of it: whether a point is in the
@@ -589,7 +600,7 @@ fn a_square_frames_round_stroke_is_studios() {
     assert_eq!(row(1.5), ([0, 0, 128, 255], [255, 0, 0, 0]));
     assert_eq!(row(2.25), ([0, 0, 255, 255], [255, 255, 0, 0]));
     assert_eq!(row(4.5), ([128, 255, 255, 255], [255, 255, 255, 128]));
-    // Moved by whole 2 x 2 blocks it is the same, and an offset stroke's square corner is a Miter's
+    // Moved by whole 2 x 2 blocks it is the same
     let at = |x: i32, y: i32| {
         let rect = Rect::new(45.0 + x as f64, 45.0 + y as f64, 61.5, 40.0);
         border_stroke_alpha(rect, [0.0; 4], 20.0, 6.0, "Outer", "Round", [36 + x, 36 + y], [80, 58], IDENTITY, 1.5)

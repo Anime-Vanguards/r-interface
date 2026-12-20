@@ -4175,6 +4175,7 @@ impl DrawPreparer {
                     // The vertex alpha byte
                     alpha8(alpha) as f64,
                 ]);
+                let quads_at = self.packet.texels.len();
                 self.push([1., 0., 0., 0.]);
                 let outer = Rect::new(
                     rect.x - outward,
@@ -4192,6 +4193,18 @@ impl DrawPreparer {
                     false,
                 )
                 .append(&mut self.packet.texels, start);
+                // The quads of a square frame's stroke. The shader's integer edge function holds 20 bits a difference (as
+                // rotated_fill's): a longer stroke keeps the edges of a rounded frame's
+                let quads = super::coverage::square_stroke_quads(rect, outward, inner, round, m);
+                let fits = quads.iter().flatten().flatten().all(|v| v.abs() < 4_000_000)
+                    && quads.iter().all(|q| q.iter().all(|c| (c[0] - q[0][0]).abs() < 500_000 && (c[1] - q[0][1]).abs() < 500_000));
+                if square && fits {
+                    self.packet.texels[quads_at][1] = (self.packet.texels.len() - start) as f32;
+                    for [tl, tr, br, bl] in quads {
+                        self.push([tl[0] as f64, tl[1] as f64, tr[0] as f64, tr[1] as f64]);
+                        self.push([br[0] as f64, br[1] as f64, bl[0] as f64, bl[1] as f64]);
+                    }
+                }
                 self.emit(ctx, start, DrawBatch::default());
                 continue;
             }

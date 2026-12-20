@@ -586,18 +586,15 @@ float strokeDistance(vec4 m, vec4 t, vec2 X, vec2 c, vec2 halfSize, float r) {
 }
 
 // The coverage of a border stroke around a square frame at the screen pixel centred on X: coverage.rs
-// square_stroke_alpha, whose comments say why (its ties: 1/4096 px down, twice that to the right)
-float squareStroke(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 prm) {
+// square_stroke_alpha, whose comments say why (a bevel's ties: 1/4096 px down, twice that to the right). inHole, inOuter:
+// whether the quads of its hole and of its outer box, on the 1/256 px grid, hold the pixel (gridQuad)
+float squareStroke(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 prm, bool inHole, bool inOuter) {
 	float outward = prm.x, inward = prm.y;
 	int flags = int(prm.w);
 	bool roundJoin = (flags & 1) != 0, bevel = (flags & 2) != 0, inner = (flags & 4) != 0;
 	vec2 p = toLocal(m, t, X + vec2(0.00048828125, 0.000244140625)) - c;
 	vec2 q = halfSize - abs(p);
-	if (q.x > inward && q.y > inward && !(bevel && inner && q.x + q.y < 3.0 * inward)) {
-		return 0.0;
-	}
-	float reach = outward + (roundJoin && outward >= 2.625 ? 0.15 : 0.0);
-	if (q.x < -reach || q.y < -reach) {
+	if (!inOuter || (inHole && !(bevel && inner && q.x + q.y < 3.0 * inward))) {
 		return 0.0;
 	}
 	if (bevel && outward > 0.0 && q.x + q.y + outward < 0.0) {
@@ -623,13 +620,10 @@ float squareStroke(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 prm) {
 }
 
 // The coverage of a border stroke at the screen pixel centred on X, which toLocal (m, t) takes to the space of its rect
-// (centre c, half size halfSize, corner radii (tl, tr, br, bl)), prm = (outward, inward, device px per GUI px, flags: 1
-// round joins, 2 bevel, 4 inner, 32 the exact slope): the steps of coverage.rs border_stroke_alpha (edges.rs's tests
-// hold the two together)
+// (centre c, half size halfSize, corner radii (tl, tr, br, bl), all 0 only for a stroke too long for squareStroke)), prm =
+// (outward, inward, device px per GUI px, flags: 1 round joins, 2 bevel, 4 inner, 32 the exact slope): the steps of
+// coverage.rs border_stroke_alpha (edges.rs's tests hold the two together)
 float strokeCoverage(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 radii, vec4 prm) {
-	if (radii.x == 0.0 && radii.y == 0.0 && radii.z == 0.0 && radii.w == 0.0) {
-		return squareStroke(X, m, t, c, halfSize, prm);
-	}
 	vec2 p = toLocal(m, t, X) - c;
 	float outward = prm.x, inward = prm.y, width = outward + inward;
 	int flags = int(prm.w);
@@ -664,11 +658,14 @@ float strokeCoverage(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 radii, 
 // STROKE (a turned border stroke with a UIGradient; every other one is a layer from coverage.rs border_stroke_alpha,
 // whose geometry this repeats): rect edges (X0, Y0, X1, Y1) in local space, radii, (outward, inward, device px per GUI
 // px, flags: 1 round joins, 2 bevel, 4 inner, 32 exact slope), inverse (a, b, c, d), (e, f, ox, oy) to local space, (0, alpha, rgb,
-// vertex alpha byte alpha8), (gradient?, 0, 0, 0), gradient paint (source-in over the stroke layer)
+// vertex alpha byte alpha8), (gradient?, a square frame's quads: the record's texel where the hole's corners start, then
+// the outer box's, two texels each, 0: none; 0, 0), gradient paint (source-in over the stroke layer)
 vec4 kindStroke(ivec2 P, vec2 X) {
 	vec4 edges = rec(3), radii = rec(4), prm = rec(5), style = rec(8);
 	vec2 halfSize = (edges.zw - edges.xy) * 0.5;
-	float a = strokeCoverage(X, rec(6), rec(7), edges.xy + halfSize, halfSize, radii, prm);
+	int quads = int(rec(9).y);
+	float a = quads > 0 ? squareStroke(X, rec(6), rec(7), edges.xy + halfSize, halfSize, prm, gridQuad(quads, P), gridQuad(quads + 2, P))
+		: strokeCoverage(X, rec(6), rec(7), edges.xy + halfSize, halfSize, radii, prm);
 	int a8 = int(floor(a * style.w + 0.5));
 	if (a8 <= 0) {
 		DISCARD
