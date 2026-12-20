@@ -384,6 +384,8 @@ fn screen_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>) -> Lua
             Ok(())
         })?,
     )?;
+    // (whether this machine has a Studio install, whose files r-engine reads in place: an `install` case's condition)
+    env.raw_set("StudioInstall", lua.create_function(|_, ()| Ok(r_engine::player_scripts::install().is_some()))?)?;
     let e = engine.clone();
     env.raw_set(
         "PlayerScripts",

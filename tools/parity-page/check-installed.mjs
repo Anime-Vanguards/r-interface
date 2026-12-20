@@ -77,6 +77,8 @@ export const GROUPS = {
 	'docs-gui_effects_api': { test: 'drawn_effects_and_text_as_documented', sources: group('gui_effects_api', ...TEXT, RENDER) },
 	// (cases that measure text in Studio's fonts: the removed Enum.Font items, tabs)
 	'docs-gui_text_api': { test: 'text_properties_and_fonts_as_documented', sources: group('gui_text_api', ...TEXT) },
+	// (a case that reads a sound of Studio's own)
+	'docs-audio': { test: 'audio_api_as_documented', sources: group('audio', INPUT, SESSION) },
 	...Object.fromEntries(STUDIO_AREAS.map((area) => [`studio-${area}`, { area, sources: studio(area) }])),
 	[PLAY_GROUP]: { play: true, sources: PLAY_STUDIO },
 };

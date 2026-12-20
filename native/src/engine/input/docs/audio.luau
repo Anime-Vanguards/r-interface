@@ -695,10 +695,8 @@ for _, Class in { "AudioEmitter", "AudioListener" } do
 end
 
 -- AudioPlayer:GetWaveformAsync: how many values it gives, their range, and when it gives none or refuses (recordings parity/play_probe_111 and play_probe_116 of 2026-12-19 (a Studio play test's client, two takes alike); TONE is
--- silent, so its values are 0). Which value each slice gives is not checked: unmeasured. The recording holds Studio's values for two
--- published sounds, but their bytes download only through a signed-in asset request, so r-engine's values can't be compared with
--- them. They show a signed value at the slice's start, not its peak or RMS (one value over a whole 147 s sound equals the first of
--- 8192), but not which sample: the same times read 0.001 to 0.02 apart between a whole-range and a half-range call.
+-- silent, so its values are 0). The values
+-- themselves are the last case's, on a sound of Studio's own
 Case("AudioPlayer:GetWaveformAsync", "Returns a sampling of the waveform data for the loaded Asset, allowing you to check the volume of an asset over its full duration without playing it", function()
 	local Loose = Instance.new("AudioPlayer") :: any
 	local Ok, Err = pcall(function()
@@ -732,3 +730,27 @@ Case("AudioPlayer:GetWaveformAsync", "Returns a sampling of the waveform data fo
 	Eq(Shape(Length + 1, Length + 2, 4), 0, "a range past the end gives none")
 	P:Destroy()
 end)
+
+-- AudioPlayer:GetWaveformAsync's values on a sound of Studio's own, which r-engine reads from the user's install as it runs (sim
+-- recording automation/client/waveform_install/20261219T223255, two sessions alike): twelve over its 10 s, and 64 asked for over 64 of its
+-- samples, the last of which has none after it to go towards. The decoders differ by a step or two of 16-bit audio. A machine without
+-- an install (CI) can't run it: recorded as not run, a miss
+Install(StudioInstall())
+Case("AudioPlayer:GetWaveformAsync", "A table of samples numbers ranging between -1 and 1 representing the sampled waveform, or an empty table if a waveform could not be read", function()
+	local P = Player({ Asset = "rbxasset://sounds/action_falling.ogg" })
+	for _ = 1, 30 do
+		if P.IsReady then
+			break
+		end
+		Frames()
+	end
+	Is(P.IsReady, "loaded")
+	local Want = { -0.00622577593, -0.00534073915, 0.00155644398, 0.009704886, -0.00189214759, 0.00949125644, 0.00100711081, 0.00253303628, -0.00848414563, 0.00335703604, -0.00415051728, 0.00823999755 }
+	local Got = P:GetWaveformAsync(Range(0, P.TimeLength), #Want)
+	Eq(#Got, #Want, "values over the whole sound")
+	for Index, Value in Want do
+		Near(Got[Index], Value, "value " .. Index, 1e-4)
+	end
+	Eq(#P:GetWaveformAsync(Range(0.1, 0.1 + 64 / 44100), 64), 63, "64 asked for over 64 samples")
+	P:Destroy()
+end, { install = true, studio = "64 asked for over 64 samples of a sound gives 63, the last having none after it, recording automation/client/waveform_install/20261219T223255" })
