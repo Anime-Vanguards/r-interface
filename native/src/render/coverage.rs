@@ -1,5 +1,7 @@
 //! UICorner and UIStroke coverage in device space. How an edge covers a pixel is edges.rs's; shadows are shadows.rs's.
-use super::edges::{box_distance, box_slope, corner_edge, rounded_box_distance, stroke_cover, stroke_hole, stroke_inner_edge, stroke_outer_edge};
+use super::edges::{
+    TIE, box_distance, box_slope, corner_edge, rounded_box_distance, stroke_cover, stroke_hole, stroke_inner_edge, stroke_margin, stroke_outer_edge,
+};
 use super::geometry::{Rect, Transform, apply};
 
 /// The UICorner radius of the quadrant holding the rect-centred point (px, py): radii are (tl, tr, br, bl)
@@ -115,6 +117,7 @@ pub fn corner_values_at(from: [i64; 2], size: [usize; 2], half: [f64; 2], radii:
 /// The coverage of a border UIStroke of width `thickness` around `rect` (both in device px), a value for each of the
 /// `size` pixels from `grid`, `to_local` taking a pixel to the rect's space. `position`: Inner, Center or Outer;
 /// `joins`: Round, Miter or Bevel; `limit`: what the radii are clamped to; `scale`: device px per GUI px.
+/// `grid` is the screen's pixel: a Round stroke around a square frame takes its slope per 2 x 2 block of them.
 #[allow(clippy::too_many_arguments)]
 pub fn border_stroke_alpha(
     rect: Rect,
@@ -141,6 +144,8 @@ pub fn border_stroke_alpha(
     // Pixels farther in than this are in the hole whatever the corners do
     let deep = inward + radii.iter().fold(0.0, |most: f64, r| most.max(*r)) + 3.0 + if bevel { inward } else { 0.0 };
     let most = stroke_hole(half, inward, bevel && inner);
+    let square = radii == [0.0; 4];
+    let blocks = corner_blocks_enabled();
     let mut out = vec![0.0; size[0] as usize * size[1] as usize];
     for (k, value) in out.iter_mut().enumerate() {
         let (i, j) = (k % size[0] as usize, k / size[0] as usize);
@@ -151,6 +156,15 @@ pub fn border_stroke_alpha(
         if u > deep && v > deep {
             continue;
         }
+        if square {
+            let screen = [grid[0] as f64 + i as f64 + 0.5, grid[1] as f64 + j as f64 + 0.5];
+            let at = |x: f64, y: f64| {
+                let [x, y] = apply(to_local, x, y);
+                [x - centre[0], y - centre[1]]
+            };
+            *value = square_stroke_alpha(half, [outward, inward], (round, bevel, inner), screen, at, blocks) as f32;
+            continue;
+        }
         let radius = quadrant_radius(p[0], p[1], radii);
         let outer_radius = if round || inner { radius + outward } else { 0.0 };
         let inner_radius = if round || !inner { (radius - inward).max(0.0) } else { 0.0 };
@@ -158,7 +172,15 @@ pub fn border_stroke_alpha(
         let mut hole = box_distance(p, [half[0] - inward, half[1] - inward], inner_radius);
         if bevel && outward > 0.0 {
             let legs = if radius == 0.0 && position == "Center" { outward } else { thickness };
-            outside = outside.max((legs - u - v - 2.0 * outward) * std::f64::consts::FRAC_1_SQRT_2);
+            let past = legs - u - v - 2.0 * outward;
+            if radius > 0.0 {
+                // A hard cut that keeps the pixels centred on it, at all four corners (ui-draw/stroke-linejoin)
+                if past > TIE {
+                    continue;
+                }
+            } else {
+                outside = outside.max(past * std::f64::consts::FRAC_1_SQRT_2);
+            }
         }
         if bevel && inner {
             hole = hole.max((3.0 * inward - u - v) * std::f64::consts::FRAC_1_SQRT_2);
@@ -169,6 +191,53 @@ pub fn border_stroke_alpha(
         }
     }
     out
+}
+
+/// The coverage of a border stroke around a square frame (`half` size) that reaches `[outward, inward]` device px out of
+/// it and into it, at the screen pixel centred on `screen`; `at` takes a point of the screen to one from the frame's
+/// centre, `joins` is (round, bevel, inner position) and `blocks` [`corner_blocks_enabled`].
+///
+/// Studio cuts such a stroke hard: a pixel is in the hole, or past a Miter's or Bevel's outer edge, or not, by its centre,
+/// and a centre on an edge counts for a left or top one ([`TIE`]). Only a Round join's outer edge is soft: a fill's
+/// smoothstep over the slope in the pixel's 2 x 2 block (corner_values_at), around a box whose corners have the reach and
+/// half a pixel more as their radius, cut [`stroke_margin`] past the box. On ui-draw/stroke-border-thickness,
+/// stroke-linejoin, stroke-position-sizing and basic-draw (1.5x) that leaves no pixel more than 2/255 off.
+fn square_stroke_alpha(
+    half: [f64; 2],
+    [outward, inward]: [f64; 2],
+    (round, bevel, inner): (bool, bool, bool),
+    screen: [f64; 2],
+    at: impl Fn(f64, f64) -> [f64; 2],
+    blocks: bool,
+) -> f64 {
+    let p = at(screen[0] + 2.0 * TIE, screen[1] + TIE);
+    let (u, v) = (half[0] - p[0].abs(), half[1] - p[1].abs());
+    if u > inward && v > inward && !(bevel && inner && u + v < 3.0 * inward) {
+        return 0.0;
+    }
+    let reach = outward + if round { stroke_margin(outward) } else { 0.0 };
+    if u < -reach || v < -reach {
+        return 0.0;
+    }
+    // (a Center bevel's legs are the outer half of the stroke, an Outer one's the whole)
+    if bevel && outward > 0.0 && u + v + outward < 0.0 {
+        return 0.0;
+    }
+    if !round || outward <= 0.0 {
+        return 1.0;
+    }
+    let (outer, radius) = ([half[0] + outward, half[1] + outward], outward + 0.5);
+    let distance = |x: f64, y: f64| box_distance(at(x, y), outer, radius);
+    let [x, y] = screen;
+    let slope = if blocks {
+        let (bx, by) = (((x - 0.5) / 2.0).floor() * 2.0 + 0.5, ((y - 0.5) / 2.0).floor() * 2.0 + 0.5);
+        let corner = distance(bx, by);
+        (distance(bx + 1.0, by) - corner).abs() + (distance(bx, by + 1.0) - corner).abs()
+    } else {
+        let (q, right, below) = (at(x, y), at(x + 1.0, y), at(x, y + 1.0));
+        box_slope(q, outer, [radius; 4], [right[0] - q[0], right[1] - q[1]], [below[0] - q[0], below[1] - q[1]], 1.0)
+    };
+    corner_edge(distance(x, y), slope)
 }
 
 /// A border UIStroke's alpha byte of a pixel from its coverage and vertex alpha `a` (0 to 255)

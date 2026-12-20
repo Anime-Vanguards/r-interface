@@ -576,10 +576,57 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 	return fromBytes(mulDiv255(layer, mask));
 }
 
-// The coverage of a border stroke at the point p from its rect's centre (half size halfSize, corner radii (tl, tr,
-// br, bl)), prm = (outward, inward, device px per GUI px, flags: 1 round joins, 2 bevel, 4 inner): the steps of
-// coverage.rs border_stroke_alpha (edges.rs's tests hold the two together)
-float strokeCoverage(vec2 p, vec2 halfSize, vec4 radii, vec4 prm) {
+// The distance of the screen's point X from the outline of a box about the centre c of a border stroke's rect
+float strokeDistance(vec4 m, vec4 t, vec2 X, vec2 c, vec2 halfSize, float r) {
+	return boxDistance(toLocal(m, t, X) - c, halfSize, r);
+}
+
+// The coverage of a border stroke around a square frame at the screen pixel centred on X: coverage.rs
+// square_stroke_alpha, whose comments say why (its ties: 1/4096 px down, twice that to the right)
+float squareStroke(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 prm) {
+	float outward = prm.x, inward = prm.y;
+	int flags = int(prm.w);
+	bool roundJoin = (flags & 1) != 0, bevel = (flags & 2) != 0, inner = (flags & 4) != 0;
+	vec2 p = toLocal(m, t, X + vec2(0.00048828125, 0.000244140625)) - c;
+	vec2 q = halfSize - abs(p);
+	if (q.x > inward && q.y > inward && !(bevel && inner && q.x + q.y < 3.0 * inward)) {
+		return 0.0;
+	}
+	float reach = outward + (roundJoin && outward >= 2.625 ? 0.15 : 0.0);
+	if (q.x < -reach || q.y < -reach) {
+		return 0.0;
+	}
+	if (bevel && outward > 0.0 && q.x + q.y + outward < 0.0) {
+		return 0.0;
+	}
+	if (!roundJoin || outward <= 0.0) {
+		return 1.0;
+	}
+	vec2 outer = halfSize + outward;
+	float r = outward + 0.5;
+	float slope;
+	if ((flags & 32) != 0) {
+		vec2 g = boxGradient(toLocal(m, t, X) - c, outer, r);
+		slope = abs(g.x * m.x + g.y * m.y) + abs(g.x * m.z + g.y * m.w);
+	} else {
+		vec2 b = floor(X * 0.5) * 2.0 + 0.5;
+		float corner = strokeDistance(m, t, b, c, outer, r);
+		float across = strokeDistance(m, t, b + vec2(1.0, 0.0), c, outer, r);
+		float down = strokeDistance(m, t, b + vec2(0.0, 1.0), c, outer, r);
+		slope = abs(across - corner) + abs(down - corner);
+	}
+	return cornerEdge(strokeDistance(m, t, X, c, outer, r), slope);
+}
+
+// The coverage of a border stroke at the screen pixel centred on X, which toLocal (m, t) takes to the space of its rect
+// (centre c, half size halfSize, corner radii (tl, tr, br, bl)), prm = (outward, inward, device px per GUI px, flags: 1
+// round joins, 2 bevel, 4 inner, 32 the exact slope): the steps of coverage.rs border_stroke_alpha (edges.rs's tests
+// hold the two together)
+float strokeCoverage(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 radii, vec4 prm) {
+	if (radii.x == 0.0 && radii.y == 0.0 && radii.z == 0.0 && radii.w == 0.0) {
+		return squareStroke(X, m, t, c, halfSize, prm);
+	}
+	vec2 p = toLocal(m, t, X) - c;
 	float outward = prm.x, inward = prm.y, width = outward + inward;
 	int flags = int(prm.w);
 	bool roundJoin = (flags & 1) != 0, bevel = (flags & 2) != 0, inner = (flags & 4) != 0;
@@ -593,7 +640,14 @@ float strokeCoverage(vec2 p, vec2 halfSize, vec4 radii, vec4 prm) {
 		float within = halfSize.x - abs(p.x) + halfSize.y - abs(p.y);
 		if (outward > 0.0) {
 			float legs = r == 0.0 && inward > 0.0 ? outward : width;
-			outside = max(outside, (legs - within - 2.0 * outward) * 0.7071067811865476);
+			float past = legs - within - 2.0 * outward;
+			if (r > 0.0) {
+				if (past > 0.000244140625) {
+					return 0.0;
+				}
+			} else {
+				outside = max(outside, past * 0.7071067811865476);
+			}
 		}
 		if (inner) {
 			hole = max(hole, (3.0 * inward - within) * 0.7071067811865476);
@@ -605,13 +659,12 @@ float strokeCoverage(vec2 p, vec2 halfSize, vec4 radii, vec4 prm) {
 
 // STROKE (a turned border stroke with a UIGradient; every other one is a layer from coverage.rs border_stroke_alpha,
 // whose geometry this repeats): rect edges (X0, Y0, X1, Y1) in local space, radii, (outward, inward, device px per GUI
-// px, flags: 1 round joins, 2 bevel, 4 inner), inverse (a, b, c, d), (e, f, ox, oy) to local space, (0, alpha, rgb,
+// px, flags: 1 round joins, 2 bevel, 4 inner, 32 exact slope), inverse (a, b, c, d), (e, f, ox, oy) to local space, (0, alpha, rgb,
 // vertex alpha byte alpha8), (gradient?, 0, 0, 0), gradient paint (source-in over the stroke layer)
 vec4 kindStroke(ivec2 P, vec2 X) {
 	vec4 edges = rec(3), radii = rec(4), prm = rec(5), style = rec(8);
 	vec2 halfSize = (edges.zw - edges.xy) * 0.5;
-	vec2 p = toLocal(rec(6), rec(7), X) - edges.xy - halfSize;
-	float a = strokeCoverage(p, halfSize, radii, prm);
+	float a = strokeCoverage(X, rec(6), rec(7), edges.xy + halfSize, halfSize, radii, prm);
 	int a8 = int(floor(a * style.w + 0.5));
 	if (a8 <= 0) {
 		DISCARD

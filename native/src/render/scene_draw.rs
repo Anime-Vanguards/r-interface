@@ -4053,6 +4053,13 @@ impl DrawPreparer {
             } else {
                 thickness
             };
+            // A stroke that BorderOffset puts wholly inside a square frame has square corners, whatever a Round join does
+            // around one (ui-draw/stroke-position-sizing's OffsetMinus6)
+            let square = radii.iter().all(|v| *v <= 0.);
+            let joins = match stroke["joins"].as_str().unwrap_or("Round") {
+                "Round" if square && offset < 0. && offset + outward <= 0. => "Miter",
+                joins => joins,
+            };
             let m = match space {
                 Some((transform, _)) => transform,
                 None => node_transform(node, ctx.origin, self.scale),
@@ -4081,7 +4088,6 @@ impl DrawPreparer {
             }
             let rotated = m[1].abs() > 1e-9 || m[2].abs() > 1e-9;
             if rotated && stroke["gradient"].is_object() {
-                let joins = stroke["joins"].as_str().unwrap_or("Round");
                 let round = joins != "Miter" && joins != "Bevel";
                 let bevel = joins == "Bevel";
                 let inner = if position == "Inner" {
@@ -4104,8 +4110,10 @@ impl DrawPreparer {
                     outward,
                     inner,
                     self.scale,
-                    ((round as u8) | ((bevel as u8) << 1) | (((position == "Inner") as u8) << 2))
-                        as f64,
+                    ((round as u8)
+                        | ((bevel as u8) << 1)
+                        | (((position == "Inner") as u8) << 2)
+                        | ((!super::coverage::corner_blocks_enabled() as u8) << 5)) as f64,
                 ]);
                 for texel in local_texels(invert(m), [x, y], [0., 0.]) {
                     self.push(texel)
@@ -4142,7 +4150,14 @@ impl DrawPreparer {
             let rgb = color(&stroke["color"], [1.; 3]).map(quantize);
             let limit = limit.unwrap_or((rect.w / 2.).min(rect.h / 2.));
             let position = position.to_string();
-            let joins = stroke["joins"].as_str().unwrap_or("Round").to_string();
+            // A soft Round join takes its slope per 2 x 2 block of screen pixels (coverage::square_stroke_alpha): its layer
+            // depends on which of the four places in a block it starts at
+            let parity = if square && joins == "Round" && outward > 0. && super::coverage::corner_blocks_enabled() {
+                [x, y].map(|v| (v as i64).rem_euclid(2))
+            } else {
+                [0, 0]
+            };
+            let joins = joins.to_string();
             let gradient = (stroke["gradient"].is_object() && !rotated).then(|| stroke["gradient"].clone());
             let scale = self.scale;
             // Under a scale (a resampled CanvasGroup's texture) the gradient spans the stroke in the node's own
@@ -4201,7 +4216,8 @@ impl DrawPreparer {
                         outward,
                         rgb,
                         a8,
-                        local_mesh
+                        local_mesh,
+                        parity
                     ))
                     .unwrap_or_default()
                 )
@@ -4258,7 +4274,8 @@ impl DrawPreparer {
                         &joins,
                         [w, h],
                         scale,
-                        outward
+                        outward,
+                        parity
                     ))
                     .unwrap_or_default()
                 )

@@ -69,6 +69,18 @@ pub fn stroke_outer_edge(distance: f64, radius: f64, width: f64, pixel_scale: f6
     ramp(distance)
 }
 
+/// How far right of and below its centre a pixel is tested against a hard edge, in device pixels (twice this to the
+/// right), so that a centre on a left or top edge is inside the shape and one on a right or bottom edge is not
+pub const TIE: f64 = 1.0 / 4096.0;
+
+/// How far past its outer box a Round border stroke around a square frame may draw, in device pixels, when it reaches
+/// `outward` of them out of the frame. Measured at 1.5x: a reach of 0.75 to 2.25 px stops at the box, one of 4.5 px or
+/// more goes 0.15 px past it (ui-draw/stroke-linejoin's 30 degree square: 0 pixels off at 0.15, 24 at 0.1 and 0.2), and
+/// one of 3 px fits both
+pub fn stroke_margin(outward: f64) -> f64 {
+    if outward < 2.625 { 0.0 } else { 0.15 }
+}
+
 /// The inner edge of a border stroke, arguments as [`stroke_outer_edge`]'s (`radius`: the inner edge's own). The
 /// painted side is the stroke's, so `distance` is above 0 in the hole.
 pub fn stroke_inner_edge(distance: f64, radius: f64, width: f64, pixel_scale: f64) -> f64 {

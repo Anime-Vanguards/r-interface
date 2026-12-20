@@ -65,10 +65,11 @@ impl Stroke {
             _ => (self.width, 0.0),
         }
     }
-    /// The shader's answer at the point `at` (device pixels, unturned)
-    fn shader_alpha(&self, shader: &Shader, at: [f64; 2]) -> f32 {
+    /// The shader's answer at the screen pixel centred on `at`, which `to_local` takes to the rect's space
+    fn shader_alpha(&self, shader: &Shader, at: [f64; 2], to_local: Transform) -> f32 {
         let half = [self.rect.w / 2.0, self.rect.h / 2.0];
-        let p = [at[0] - self.rect.x - half[0], at[1] - self.rect.y - half[1]];
+        let centre = [self.rect.x + half[0], self.rect.y + half[1]];
+        let [a, b, c, d, e, f] = to_local.map(|v| v as f32);
         let radii = self.radii.map(|r| r.min(self.limit()) as f32);
         let (outward, inward) = self.reach();
         let flags = match self.joins {
@@ -77,7 +78,9 @@ impl Stroke {
             _ => 0.0,
         } + if self.position == "Inner" { 4.0 } else { 0.0 };
         let prm = [outward as f32, inward as f32, self.scale as f32, flags];
-        shader.float("strokeCoverage", &[p.map(|v| v as f32).into(), half.map(|v| v as f32).into(), radii.into(), prm.into()])
+        let single = |v: [f64; 2]| v.map(|v| v as f32).into();
+        let args = [single(at), [a, b, c, d].into(), [e, f, 0.0, 0.0].into(), single(centre), single(half), radii.into(), prm.into()];
+        shader.float("strokeCoverage", &args)
     }
     /// The share of each pixel that the shape covers, counted on 16 x 16 points of it: whether a point is in the
     /// stroke is drawn from what Position and LineJoinMode mean, without the code under test
@@ -123,6 +126,10 @@ impl Stroke {
             }
         }
         out
+    }
+    /// Whether the stroke goes round a square frame, whose strokes Studio cuts by pixel centres (square_stroke_alpha)
+    fn is_square(&self) -> bool {
+        self.radii == [0.0; 4]
     }
     fn name(&self) -> String {
         format!("{} {} {} px of {:?} at {}x", self.position, self.joins, self.width, self.radii, self.scale)
@@ -310,11 +317,16 @@ fn a_mirrored_or_turned_shape_has_the_same_edges() {
     for position in POSITIONS {
         for joins in JOINS {
             for radii in [[0.0; 4], [7.0, 0.0, 2.5, 4.0]] {
-                // (a 50 x 40 field with the rect at (6.25, 5.5), 31.5 x 26.25: every edge on sixteenths)
+                // (a square frame's Round outer edge follows the screen's 2 x 2 blocks, which a mirror does not keep)
+                if radii == [0.0; 4] && joins == "Round" && position != "Inner" {
+                    continue;
+                }
+                // (a 50 x 40 field with the rect at (6.25, 5.5), 31.5 x 26.25: every edge on sixteenths; a square frame's at
+                // (6.1875, 5.375), where no hard edge or cut goes through a pixel's centre)
                 let alpha = |rect: Rect, radii: [f64; 4], size: [u32; 2]| {
                     border_stroke_alpha(rect, radii, 13.0, 2.5, position, joins, [0, 0], size, IDENTITY, 1.0)
                 };
-                let (x, y, w, h) = (6.25, 5.5, 31.5, 26.25);
+                let (x, y, w, h) = if radii == [0.0; 4] { (6.1875, 5.375, 31.5, 26.25) } else { (6.25, 5.5, 31.5, 26.25) };
                 let plain = alpha(Rect::new(x, y, w, h), radii, [50, 40]);
                 let mirror = alpha(Rect::new(50.0 - x - w, y, w, h), mirrored_radii(radii), [50, 40]);
                 assert_eq!(mirror, mirrored(&plain, 50), "{position} {joins} {radii:?} mirrored");
@@ -478,21 +490,25 @@ fn a_square_corner_beside_round_ones_stays_square() {
 
 #[test]
 fn a_stroke_covers_what_its_shape_does() {
-    for stroke in strokes() {
+    for stroke in strokes().into_iter().filter(|stroke| !stroke.is_square()) {
         let name = stroke.name();
         let (alpha, counted) = (stroke.alpha(), stroke.counted());
         let w = stroke.size[0] as usize;
         for (k, (a, b)) in alpha.iter().zip(&counted).enumerate() {
             assert!((0.0..=1.0).contains(a), "{name}: {a}");
+            // (a bevel round a round corner is a hard cut: half a pixel more where it goes through a pixel's centre)
+            let hard = if stroke.joins == "Bevel" && stroke.position != "Inner" { 0.5 } else { 0.0 };
             // (the ramp is farthest from a pixel's true share at a right-angled point: by 0.25 at a square corner on the
             // pixel's centre, by up to 0.28 at one turned by 45 degrees, where an inner stroke's bevels meet)
-            assert!((*a as f64 - b).abs() <= 0.28, "{name}: {a} of pixel {}, {}, which has {b}", k % w, k / w);
+            assert!((*a as f64 - b).abs() <= 0.28 + hard, "{name}: {a} of pixel {}, {}, which has {b}", k % w, k / w);
         }
         // Its edge pixels add up to its area, each edge within a fill's tolerance. A bevel's cuts run at 45 degrees,
-        // where the ramp at pixel centres is up to 0.061 px^2 off for each pixel of length
+        // where the ramp at pixel centres is up to 0.061 px^2 off for each pixel of length, and a hard cut that goes through
+        // the centre of one pixel every sqrt 2 px half of each of them: 0.354
         let cuts = if stroke.joins == "Bevel" { 4.0 * std::f64::consts::SQRT_2 * stroke.width } else { 0.0 };
+        let cuts = cuts * if stroke.position == "Inner" { 0.061 } else { 0.5 * std::f64::consts::FRAC_1_SQRT_2 };
         let (total, area) = (alpha.iter().map(|a| *a as f64).sum::<f64>(), counted.iter().sum::<f64>());
-        assert!((total - area).abs() <= 2.0 * AREA_TOLERANCE + 0.061 * cuts, "{name}: {total} px^2 of {area}");
+        assert!((total - area).abs() <= 2.0 * AREA_TOLERANCE + cuts, "{name}: {total} px^2 of {area}");
         // Beside a straight side, the pixels across it add up to its width, however thin (an inner bevel starts twice the
         // width from its corner: past the middle of the side, there is no straight side left)
         let straight = stroke.joins != "Bevel" || stroke.position != "Inner" || 2.0 * stroke.width + 1.0 < stroke.rect.h / 2.0;
@@ -505,13 +521,90 @@ fn a_stroke_covers_what_its_shape_does() {
     }
 }
 
+/// The share of a pixel row that Studio's stroke around a square frame paints beside a straight side, on average over
+/// every place between pixels: `width` of it inside a soft outer edge that goes `margin` past the side (soft: a Round
+/// stroke outside its frame), whose smoothstep S(t) = 3t^2 - 2t^3 adds up to t^3 - t^4 / 2 from 0 to t
+fn square_side(width: f64, margin: f64, soft: bool) -> f64 {
+    let sum = |t: f64| t.powi(3) - t.powi(4) / 2.0;
+    if soft { sum((0.5 + width).min(1.0)) - sum(0.5 - margin) + (width - 0.5).max(0.0) } else { width }
+}
+
+/// A stroke around a square frame is cut by pixel centres: wholly covered pixels are whole, pixels it does not reach are
+/// empty, and over every place between pixels its sides add up to their width (Miter, Bevel and Inner) or to what the
+/// soft edge and its cut leave of it (a Round one's outer edge)
+#[test]
+fn a_square_frames_stroke_is_cut_at_pixel_centres() {
+    for scale in SCALES {
+        for position in POSITIONS {
+            for joins in JOINS {
+                for width in [0.25, 1.0, 2.5, 7.0] {
+                    let stroke = Stroke::new([0.0; 4], width, position, joins, scale);
+                    let (name, w) = (stroke.name(), stroke.size[0] as usize);
+                    let (alpha, counted) = (stroke.alpha(), stroke.counted());
+                    let soft = joins == "Round" && position != "Inner";
+                    for (k, a) in alpha.iter().enumerate() {
+                        assert!(soft && (0.0..=1.0).contains(a) || *a == 0.0 || *a == 1.0, "{name}: {a}");
+                        // Pixels with the same answer all round them
+                        let around = |share: f64| {
+                            let (i, j) = (k % w, k / w);
+                            i > 0 && j > 0 && i + 1 < w && j + 1 < stroke.size[1] as usize
+                                && (0..9).all(|n| counted[(j + n / 3 - 1) * w + i + n % 3 - 1] == share)
+                        };
+                        assert!(!around(1.0) || *a == 1.0, "{name}: {a} inside it at {}, {}", k % w, k / w);
+                        assert!(!around(0.0) || *a == 0.0, "{name}: {a} away from it at {}, {}", k % w, k / w);
+                    }
+                    // The left side at 256 places between pixels, on a row halfway down
+                    let (outward, _) = stroke.reach();
+                    let mut across = 0.0;
+                    for n in 0..256 {
+                        let rect = Rect::new(stroke.rect.x + (n as f64 + 0.5) / 256.0, stroke.rect.y, stroke.rect.w, stroke.rect.h);
+                        let row = (rect.y + rect.h / 2.0) as i32;
+                        let half = (rect.x + rect.w / 2.0) as i32 - stroke.grid[0];
+                        let line = border_stroke_alpha(
+                            rect, [0.0; 4], stroke.limit(), stroke.width, position, joins, [stroke.grid[0], row], [half as u32, 1], IDENTITY, scale,
+                        );
+                        across += line.iter().map(|a| *a as f64).sum::<f64>() / 256.0;
+                    }
+                    let straight = joins != "Bevel" || position != "Inner" || 2.0 * stroke.width + 1.0 < stroke.rect.h / 2.0;
+                    // (the soft edge reaches half a pixel in from the outer side, past the frame's own in a thin Center stroke)
+                    let expected = square_side(stroke.width, stroke_margin(outward), soft);
+                    assert!(!straight || (across - expected).abs() < 0.01, "{name}: {across} px across its left side, {expected} expected");
+                }
+            }
+        }
+    }
+}
+
+/// ui-draw/stroke-border-thickness (2026-12-17, 1.5x): strokes of 1, 1.5 and 3 GUI px around square frames whose edges fall
+/// on whole pixels. A side that ends on a pixel's centre keeps that pixel on the left and top only, at half, unless it is
+/// wide enough for the fringe; one that ends a quarter pixel past a centre is whole up to it
+#[test]
+fn a_square_frames_round_stroke_is_studios() {
+    let row = |thickness: f64| {
+        let rect = Rect::new(45.0, 45.0, 150.0, 90.0);
+        let line = border_stroke_alpha(rect, [0.0; 4], 45.0, thickness, "Outer", "Round", [38, 90], [166, 1], IDENTITY, 1.5);
+        let byte = |k: usize| stroke_alpha_byte(line[k] as f64, 255.0);
+        ([byte(2), byte(4), byte(5), byte(6)], [byte(157), byte(158), byte(159), byte(161)])
+    };
+    assert_eq!(row(1.5), ([0, 0, 128, 255], [255, 0, 0, 0]));
+    assert_eq!(row(2.25), ([0, 0, 255, 255], [255, 255, 0, 0]));
+    assert_eq!(row(4.5), ([128, 255, 255, 255], [255, 255, 255, 128]));
+    // Moved by whole 2 x 2 blocks it is the same, and an offset stroke's square corner is a Miter's
+    let at = |x: i32, y: i32| {
+        let rect = Rect::new(45.0 + x as f64, 45.0 + y as f64, 61.5, 40.0);
+        border_stroke_alpha(rect, [0.0; 4], 20.0, 6.0, "Outer", "Round", [36 + x, 36 + y], [80, 58], IDENTITY, 1.5)
+    };
+    assert_eq!(at(0, 0), at(-84, 1080));
+}
+
 /// A stroke as thick as its frame is deep has no hole, and one that leaves a slit narrower than a pixel leaves that slit
+/// (around a rounded frame: a square one's hole is cut at pixel centres)
 #[test]
 fn a_stroke_that_closes_its_hole_is_whole() {
     for joins in JOINS {
         for (width, slit) in [(9.5, 0.0), (9.6, 0.0), (12.0, 0.0), (9.25, 0.5), (9.4, 0.2)] {
             let rect = Rect::new(2.0, 2.0, 60.0, 19.0);
-            let alpha = border_stroke_alpha(rect, [0.0; 4], 9.5, width, "Inner", joins, [2, 2], [60, 19], IDENTITY, 1.0);
+            let alpha = border_stroke_alpha(rect, [3.0; 4], 9.5, width, "Inner", joins, [2, 2], [60, 19], IDENTITY, 1.0);
             let column: Vec<f64> = (0..19).map(|j| alpha[j * 60 + 30] as f64).collect();
             assert!((column.iter().sum::<f64>() - 19.0 + slit).abs() < 1e-5, "{joins} {width}: {column:?}");
             assert!((column[9] - 1.0 + slit).abs() < 1e-6, "{joins} {width}: {column:?}");
@@ -546,7 +639,7 @@ fn a_strokes_joins_differ_at_its_corner() {
 #[test]
 fn a_shader_stroke_looks_like_the_cpus() {
     let shader = Shader::fragment();
-    let (mut soft, mut compared) = (0, 0);
+    let (mut soft, mut compared, mut cut) = (0, 0, 0);
     for stroke in strokes() {
         let half = [stroke.rect.x + stroke.rect.w / 2.0, stroke.rect.y + stroke.rect.h / 2.0];
         // Unturned, and turned about its middle as the shader's are
@@ -557,8 +650,22 @@ fn a_shader_stroke_looks_like_the_cpus() {
             let step = (alpha.len() / 400).max(1) | 1;
             for (k, cpu) in alpha.iter().enumerate().step_by(step) {
                 let (i, j) = (k % stroke.size[0] as usize, k / stroke.size[0] as usize);
-                let at = apply(to_local, stroke.grid[0] as f64 + i as f64 + 0.5, stroke.grid[1] as f64 + j as f64 + 0.5);
-                let gpu = stroke.shader_alpha(&shader, at);
+                let at = [stroke.grid[0] as f64 + i as f64 + 0.5, stroke.grid[1] as f64 + j as f64 + 0.5];
+                let gpu = stroke.shader_alpha(&shader, at, to_local);
+                // A hard cut within single precision of a turned pixel's centre may fall on either side of it
+                if to_local != IDENTITY && (gpu - cpu).abs() > 1e-4 {
+                    let near = [-1e-3, 1e-3].map(|d| {
+                        let moved = [to_local[0], to_local[1], to_local[2], to_local[3], to_local[4] + d, to_local[5] + 2.0 * d];
+                        let one = border_stroke_alpha(
+                            stroke.rect, stroke.radii, stroke.limit(), stroke.width, stroke.position, stroke.joins,
+                            [stroke.grid[0] + i as i32, stroke.grid[1] + j as i32], [1, 1], moved, stroke.scale,
+                        );
+                        one[0]
+                    });
+                    assert!((near[0] - near[1]).abs() > 1e-2, "{}: {gpu} in the shader, {cpu} on the CPU at {at:?}", stroke.name());
+                    cut += 1;
+                    continue;
+                }
                 assert!((gpu - cpu).abs() <= 1e-4, "{}: {gpu} in the shader, {cpu} on the CPU at {at:?}", stroke.name());
                 let bytes = [gpu, *cpu].map(|v| stroke_alpha_byte(v as f64, 255.0));
                 assert!(bytes[0].abs_diff(bytes[1]) <= 1, "{}: {bytes:?}", stroke.name());
@@ -567,5 +674,5 @@ fn a_shader_stroke_looks_like_the_cpus() {
             }
         }
     }
-    assert!(compared > 100_000 && soft > 5_000, "{compared} pixels compared, {soft} of them soft");
+    assert!(compared > 100_000 && soft > 5_000 && cut < 20, "{compared} pixels compared, {soft} of them soft, {cut} on a cut");
 }
