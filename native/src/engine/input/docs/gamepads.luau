@@ -121,6 +121,14 @@ Case("UserInputService:GetGamepadState", "This method returns an array of InputO
 		Eq(Of(Enum.KeyCode.ButtonX).UserInputState, Enum.UserInputState.End, "ButtonX let go")
 		Near(Of(Enum.KeyCode.Thumbstick2).Position.X, 0, "Thumbstick2 at rest")
 	end)
+	-- (a gamepad that is not connected still lists its inputs, ended and at 0, as a desktop client with no gamepad gave them)
+	local None = UIS:GetGamepadState(Enum.UserInputType.Gamepad3)
+	Eq(#None, 24, "inputs of a gamepad that is not connected")
+	for _, Object in None do
+		Eq(Object.UserInputType, Enum.UserInputType.Gamepad3, Object.KeyCode.Name .. "'s UserInputType")
+		Eq(Object.UserInputState, Enum.UserInputState.End, Object.KeyCode.Name .. "'s state")
+		Eq(Object.Position, Vector3.zero, Object.KeyCode.Name .. "'s Position")
+	end
 end)
 Case("UserInputService.PreferredInput", "The value of PreferredInput changes based on built-in device inputs and the player's most recent interaction with a connected gamepad or keyboard/mouse", function()
 	local Changes = {}

@@ -36,6 +36,15 @@ pub(super) const GAMEPAD_KEYS: [&str; 18] = [
 /// The directional buttons of a gamepad without a thumbstick, in place of the D-pad's, and a TV remote's two
 pub(super) const MICRO_KEYS: [&str; 6] = ["ButtonUp", "ButtonDown", "ButtonLeft", "ButtonRight", "ButtonCenter", "ButtonBack"];
 
+/// What GetGamepadState lists for a gamepad that is not connected, in its order: a desktop client with no gamepad gives these for
+/// Gamepad1 and Gamepad2 alike, each ended and at 0, while GetSupportedGamepadKeyCodes gives none (recording
+/// automation/client/play_probe_106/20261220T101129Z)
+const UNCONNECTED_KEYS: [&str; 24] = [
+    "ButtonStart", "ButtonA", "ButtonSelect", "ButtonB", "ButtonX", "ButtonY", "ButtonL1", "ButtonR1", "ButtonL2", "ButtonR2", "ButtonL3",
+    "ButtonUp", "ButtonR3", "ButtonLeft", "DPadUp", "DPadDown", "DPadLeft", "DPadRight", "Thumbstick1", "Thumbstick2", "ButtonCenter",
+    "ButtonBack", "ButtonDown", "ButtonRight",
+];
+
 /// The KeyCodes of a gamepad's inputs
 fn keys_of(micro: bool) -> Vec<&'static str> {
     if !micro {
@@ -309,10 +318,16 @@ pub(super) fn install(engine: &Rc<Engine>, input: &Rc<Input>) {
     let i = input.clone();
     behaviors.add_method(uis, n.GetGamepadState, method(move |lua, engine, _, args| {
         let table = lua.create_table()?;
-        if let Some(pad) = pad_of(engine, args.get(1)).filter(|&pad| i.devices.connected(pad)) {
+        if let Some(pad) = pad_of(engine, args.get(1)) {
             let cx = Cx { lua, engine, i: &i };
-            for key in keys_of(i.devices.is_micro(pad)) {
-                table.raw_push(instance_value(lua, engine, cx.pad_object(pad, key))?)?;
+            let connected = i.devices.connected(pad);
+            for key in if connected { keys_of(i.devices.is_micro(pad)) } else { UNCONNECTED_KEYS.to_vec() } {
+                let object = cx.pad_object(pad, key);
+                // (an input that has had none yet reads End, as recorded; one that has keeps its last state)
+                if !connected && cx.enum_name(object, i.n.UserInputState) == "None" {
+                    cx.set_silent(object, i.n.UserInputState, cx.item("UserInputState", "End"));
+                }
+                table.raw_push(instance_value(lua, engine, object)?)?;
             }
         }
         Ok(values([LuaValue::Table(table)]))
