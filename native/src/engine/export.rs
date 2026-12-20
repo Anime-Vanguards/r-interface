@@ -1073,6 +1073,7 @@ fn text_lines(
     let reveal = text_reveal(ctx, text, id, result);
     // Quarter-pixel text under a text glow: each glyph entry's exact pen (`pens`), which its glow follows
     let glow_pens = !rotated && text_glow(ctx, id);
+    let label_italic = font_parts(ctx, id).2 == "italic";
     let mut lines = Vec::with_capacity(result.lines.len());
     // A line after the first at a LineHeight other than 1 sits at the block's whole pixel plus its offset floored, the
     // offset summed in float32 (sim client 0.747, fixtures/text-probe-linepitch.luau: 599 of 600 lines at 1x, 1.5x,
@@ -1265,6 +1266,19 @@ fn text_lines(
             Some(cut) => reveal_line(line, cut, glyphs, runs, result.runs.as_ref().map_or(0, |runs| runs.len()) as u64, &starts, &mut entry),
             None => (glyphs, runs),
         };
+        // `slants`: [entry index, exact pen] of the glyphs drawn with a synthetic italic whose exact pen is not their
+        // whole pixel: the lean is taken from the exact pen (render/text.rs `italic_lean`). An ellipsis
+        // MaxVisibleGraphemes moved stands at its own pen.
+        if !rotated && PEN_STEPS == 1.0 {
+            let moved = entry.get("ellipsis").and_then(Json::as_u64).unwrap_or(0) as usize;
+            let slants = slants(line, size, &glyphs, &pens, pens.len().saturating_sub(moved), |glyph| {
+                let run = result.runs.as_ref().and_then(|runs| runs.get((glyph.run as usize).checked_sub(1)?));
+                (label_italic || run.is_some_and(|run| run.style.italic)) && text.face(glyph.face).style != "italic"
+            });
+            if !slants.is_empty() {
+                entry.insert("slants".into(), Json::Array(slants));
+            }
+        }
         entry.insert("glyphs".into(), glyphs);
         if !copies.is_empty() {
             entry.insert("copies".into(), Json::Array(copies));
@@ -1406,6 +1420,21 @@ fn rises(line: &Line, size: f64, k: f64) -> Option<Json> {
     // (the entries are the glyphs that are drawn: no whitespace, none of 0 px)
     let drawn = line.glyphs.iter().filter(|glyph| !is_space(glyph.code) && (glyph.size != 0.0 || size != 0.0));
     Some(Json::Array(drawn.enumerate().filter(|(_, glyph)| glyph.rise != 0.0).map(|(index, glyph)| json!([index, number((glyph.rise * k).round())])).collect()))
+}
+
+/// `slants`: [entry index, exact pen] of the first `count` glyph entries of a line that are drawn `slanted` and stand at a whole
+/// pixel beside their exact pen.
+fn slants(line: &Line, size: f64, glyphs: &Json, pens: &[(f64, f64, f64, f64)], count: usize, slanted: impl Fn(&super::text::layout::Glyph) -> bool) -> Vec<Json> {
+    // (the entries are the glyphs that are drawn: no whitespace, none of 0 px)
+    let drawn = line.glyphs.iter().filter(|glyph| !is_space(glyph.code) && (glyph.size != 0.0 || size != 0.0));
+    let entries = glyphs.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    drawn
+        .zip(entries.iter().zip(pens))
+        .take(count)
+        .enumerate()
+        .filter(|(_, (glyph, (entry, pen)))| entry[2].as_f64() != Some(pen.0) && slanted(glyph))
+        .map(|(index, (_, (_, pen)))| json!([index, number(pen.0)]))
+        .collect()
 }
 
 /// MaxVisibleGraphemes per line (text/reveal.rs); None when it hides nothing. Measured (fixtures/

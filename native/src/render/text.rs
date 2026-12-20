@@ -58,6 +58,8 @@ struct Placement {
     /// Rasterized unhinted (a text with `soft`: a BillboardGui's TextScaled text, export.rs world_text_lines)
     soft: bool,
     x: f64,
+    /// How far right of `x` a synthetic italic glyph's exact pen is (the line's `slants`, export.rs), px
+    past: f64,
     /// Quarter-pixel text under a text glow: the glyph's exact pen (the line's `pens`, export.rs), which its glow
     /// follows (`field_glow`)
     exact: Option<f64>,
@@ -105,9 +107,14 @@ struct Quad {
 /// (fixtures/text-probe-synth.luau FaceItalic18 217 -> 0 px, FaceItalic36 538 -> 0, RichPermanentMarker
 /// 249 -> 0, RichStrokeBold 819 -> 0).
 const TEXT_ITALIC_SKEW: f64 = 0.21985;
-/// Whole px a synthetic italic quad whose bottom edge is `depth` px below the baseline starts further left.
-fn italic_lean(skew: f64, depth: f64) -> f64 {
-    (skew * depth + 0.5).floor()
+/// Whole px a synthetic italic quad whose bottom edge is `depth` px below the baseline starts further left than its glyph's whole
+/// pixel, which the exact pen is `past` px right of (negative: left). The quad starts at the whole pixel nearest to the exact pen
+/// less the lean, the lean in 1/64 px, so a letter on the baseline moves too where its pen was rounded up by little.
+/// Measured in Roblox Studio 0.751 at 1.5x (recording ui-text/text-fontface-weights-styles, Builder Sans Regular and Bold at 36
+/// px): all 38 letters, where the pen and the lean rounded apart put 9 of them a pixel right.
+fn italic_lean(skew: f64, depth: f64, past: f64) -> f64 {
+    let lean = (skew * depth * 64.0).round() / 64.0;
+    if lean == 0.0 { 0.0 } else { -(past - lean + 0.5).floor() }
 }
 impl Quad {
     /// The coverage box: the quad's box, widened on the right by ceil(skew x height)
@@ -283,6 +290,7 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
                     (true, false) => (num(&glyph[2], 0.0) + 0.125).floor(),
                     (false, _) => snap(num(&glyph[2], 0.0)),
                 },
+                past: arr(&line["slants"]).iter().find(|slant| slant[0].as_u64() == Some(index as u64)).map_or(0.0, |slant| num(&slant[1], 0.0) - snap(num(&glyph[2], 0.0))),
                 exact: if rotated { None } else { line["pens"].get(index).and_then(Value::as_f64).map(|pen| ox + pen) },
                 copies: None,
                 // (the line's baseline is added below; a mark stands above it: export.rs `rises`)
@@ -795,7 +803,7 @@ fn placed_quad(
         // -13 to 45 degrees: every glyph's centroid within 0.05 px of the client's, where the whole lean put them 0.2 to
         // 0.5 px off by their depth)
         let depth = bounds[3] - (p.baseline + offset[1]);
-        let lean = if p.unsnapped { skew * depth } else { italic_lean(skew, depth) };
+        let lean = if p.unsnapped { skew * depth } else { italic_lean(skew, depth, p.past) };
         (x - lean, [bounds[0] - lean, bounds[1], bounds[2] - lean, bounds[3]])
     };
     Quad {
@@ -2788,14 +2796,22 @@ mod tests {
     #[test]
     fn synthetic_italic_leans_left_by_its_depth_below_the_baseline() {
         // A glyph on the baseline (its padded quad 2 px below it) stays; deeper ones start whole px left
-        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 2.0), 0.0);
-        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 3.0), 1.0);
-        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 7.0), 2.0);
-        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 12.0), 3.0);
+        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 2.0, 0.0), 0.0);
+        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 3.0, 0.0), 1.0);
+        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 7.0, 0.0), 2.0);
+        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 12.0, 0.0), 3.0);
         // a glyph that ends above the baseline (a quote, "^") leans right
-        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, -2.0), 0.0);
-        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, -20.0), -4.0);
-        assert_eq!(super::italic_lean(0.0, 12.0), 0.0);
+        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, -2.0, 0.0), 0.0);
+        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, -20.0, 0.0), -4.0);
+        assert_eq!(super::italic_lean(0.0, 12.0, 0.0), 0.0);
+        // the lean comes off the exact pen: 2 px deep (28/64) at a pen 0.1 px left of its whole pixel moves, at one 0.1 px right
+        // stays; 7 px deep (98/64) at a pen 0.1 px right moves 1 px, not 2
+        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 2.0, -0.1), 1.0);
+        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 2.0, 0.1), 0.0);
+        assert_eq!(super::italic_lean(super::TEXT_ITALIC_SKEW, 7.0, 0.1), 1.0);
+        // and an upright glyph stays at its whole pixel, a pen halfway too
+        assert_eq!(super::italic_lean(0.0, 12.0, 0.5), 0.0);
+        assert_eq!(super::italic_lean(0.0, 12.0, -0.5), 0.0);
     }
 
     /// A scaled quad (whole-pixel text at a size that is not whole pixels) is skewed about the baseline before
@@ -2815,6 +2831,7 @@ mod tests {
             quarter: None,
             soft: false,
             x,
+            past: 0.0,
             exact: None,
             copies: None,
             baseline,
@@ -2851,6 +2868,7 @@ mod tests {
             quarter: None,
             soft: false,
             x: 100.0,
+            past: 0.0,
             exact: None,
             copies: None,
             baseline: 50.0,
