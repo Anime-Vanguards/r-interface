@@ -1337,7 +1337,7 @@
 			"status": "ok"
 		},
 		"fast/edit/world-guis": {
-			"digest": "e646f34c058467baed3be42f972f4b0cf538a9a2a12322d03ca717c3c8e461e5",
+			"digest": "1cbd4b4e3032bd03d828b1f0b87fc971fad2b92f1ace691344644706e410476f",
 			"status": "ok"
 		},
 		"fast/live/input/60hz-input-probe": {
@@ -2689,7 +2689,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/world-guis": {
-			"digest": "7edcd265208e260cc1db8db4df39054d576e54aa72060b817bb5809dd921fd59",
+			"digest": "2ab27860b188d93cff416bcbe70e24be81751631ecd24beb32bb66f8c32dc6e0",
 			"status": "ok"
 		},
 		"fixtures/play/anim-mount": {
@@ -4029,7 +4029,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/world-guis": {
-			"digest": "b70d7b7c08d9bbb57890d636c853d584a36c54c0f87e51304d3f2bfc80052b06",
+			"digest": "d4998b7faf802534f873916e75044149c6f13e4081bc74e2c4027184e369a5a4",
 			"status": "ok"
 		},
 		"live/input/120hz-input-probe": {
