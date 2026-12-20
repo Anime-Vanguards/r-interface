@@ -631,6 +631,17 @@ fn screens_with_cutouts_as_documented() {
     });
 }
 
+/// A phone held on its side, then one held upright: the second run records nothing, the cases being the same
+#[test]
+fn a_phones_orientation_as_documented() {
+    for (file, viewport) in [(Some("orientation"), (844.0, 390.0)), (None, (390.0, 844.0))] {
+        docs_on(file, include_str!("docs/orientation.luau"), true, |device| {
+            device.kind = Some(r_engine::client_profile::DeviceKind::Phone);
+            device.viewport = Some(viewport);
+        });
+    }
+}
+
 #[test]
 fn gui_drawing_as_documented() {
     docs(Some("gui_draw_api"), include_str!("docs/gui_draw_api.luau"), false);

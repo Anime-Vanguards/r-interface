@@ -30,6 +30,7 @@ pub mod drag;
 mod gestures;
 pub mod hit;
 pub mod navigation;
+mod orientation;
 pub mod scrolling;
 pub mod textbox;
 mod touch;
@@ -4391,6 +4392,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
 
     drop(behaviors);
     devices::install(engine, input);
+    orientation::install(engine);
     let mut behaviors = engine.behaviors.borrow_mut();
 
     // GuiService:Select(parent): the shown Selectable descendant with the lowest SelectionOrder

@@ -85,7 +85,7 @@ export const CATEGORIES = [
 			['docs-keys', 'Keys and gamepad buttons pressed in the window'],
 			['docs-virtual_keys', 'Keys sent through UserInputService:CreateVirtualInput()'],
 			['docs-input_types', 'Kinds of input, modifier keys and input actions of the mouse'],
-			['docs-input_types_touch', 'Kinds of input on a touch device'],
+			['docs-input_types_touch', 'Kinds of input on a touch device'], ['docs-orientation', 'A phone\'s orientation'],
 			['docs-world_objects', 'Prompts, click and drag detectors, tools'],
 			['docs-gui_pointer_input', 'GUI pointer input, TextBox focus and action bindings'],
 			['docs-touch_and_gui_input', 'Touches and gestures'],
