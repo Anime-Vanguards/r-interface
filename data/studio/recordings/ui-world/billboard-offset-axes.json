@@ -25,6 +25,25 @@
 			"why": "the black wall stood 100 studs behind the boards and read 2 to 4 of 255 everywhere (haze), where the scene means 0; replaced by a recording with the wall before the camera (scene commit f45a4498)"
 		}
 	],
-	"recorded": null,
-	"why": "the scene changed since its recording: record it again"
+	"recorded": {
+		"folder": "ui-world/billboard-offset-axes/2026-12-20-105716-91748e-auto",
+		"source": "studio-automation ui-world/billboard-offset-axes/2026-12-20-105716-91748e-auto",
+		"studio": "Roblox 0.751.0.7511587 client",
+		"started_utc": "2026-12-20T11:06:18.050Z",
+		"repeats": 3
+	},
+	"rows": [
+		[
+			"ViewportSize",
+			[
+				1920,
+				1080
+			]
+		]
+	],
+	"pixels": {
+		"file": "billboard-offset-axes.studio.png",
+		"scale": 1.5,
+		"folder": "pictures"
+	}
 }
