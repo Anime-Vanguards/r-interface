@@ -4867,14 +4867,22 @@ fn corner_band_regions(size: [u32; 2], radii: [f64; 4], at: [i32; 2], extent: [u
 }
 
 /// A UIShadow layer's alpha bytes: `size` pixels from the layer's corner `origin`, of the shadow of a `rect` sized box
-/// about `centre`
+/// about `centre`. Without blur and round corners it is a hard box: the pixels whose centre lies in it, one on its left
+/// or top edge too, as Studio's (ui-draw/shadow-zindex: a box from 82.5 to 217.5 px paints pixels 82 to 216 whole)
 fn shadow_alpha_bytes(origin: [f64; 2], centre: [f64; 2], size: [u32; 2], rect: [f64; 2], blur: f64, radii: [f64; 4], opacity: f64) -> Vec<u8> {
     let half = [rect[0] / 2., rect[1] / 2.];
+    let hard = blur <= 0. && radii.iter().all(|r| *r <= 0.);
+    let within = |v: f64, half: f64| (-half..half).contains(&(v + super::edges::TIE));
     let mut alpha = Vec::with_capacity(size[0] as usize * size[1] as usize);
     for py in 0..size[1] {
         for px in 0..size[0] {
             let p = [origin[0] + px as f64 + 0.5 - centre[0], origin[1] + py as f64 + 0.5 - centre[1]];
-            alpha.push(super::shadows::shadow_byte(super::shadows::shadow_share(p, half, radii, blur), opacity));
+            let share = if hard {
+                f64::from(within(p[0], half[0]) && within(p[1], half[1]))
+            } else {
+                super::shadows::shadow_share(p, half, radii, blur)
+            };
+            alpha.push(super::shadows::shadow_byte(share, opacity));
         }
     }
     alpha
@@ -5228,6 +5236,16 @@ fn exact_shadow_boxes(scene: &SceneStore, scale: f64) -> HashMap<(u64, usize), [
 mod raster_schedule_tests {
     use super::*;
 
+    /// ui-draw/shadow-zindex: a 135 x 90 px box whose sides fall on pixel centres is hard, with its left and top pixels
+    #[test]
+    fn a_shadow_without_blur_is_a_hard_box() {
+        let bytes = shadow_alpha_bytes([81., 80.], [150., 127.5], [139, 95], [135., 90.], 0., [0.; 4], 1.);
+        for (k, alpha) in bytes.iter().enumerate() {
+            let (x, y) = (81 + k % 139, 80 + k / 139);
+            let inside = (82..217).contains(&x) && (82..172).contains(&y);
+            assert_eq!(*alpha, if inside { 255 } else { 0 }, "at {x}, {y}");
+        }
+    }
     /// fill_coverage (the corners' bands alone) is corner_coverage_region_limited over the whole crop, bit for bit:
     /// radii equal, mixed, past half the size, crops inside and at the edges
     #[test]
