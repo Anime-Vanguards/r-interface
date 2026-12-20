@@ -582,7 +582,7 @@ mod last_run_tests {
     }
 
     fn glyph(code: u32, advance: f64) -> Glyph {
-        Glyph { glyph: 1, face: 0, x: 0.0, x_offset: 0.0, advance, cluster: 1, code, size: 16.0, run: 0, pen: 0.0, end: advance, offset: 0.0 }
+        Glyph { glyph: 1, face: 0, x: 0.0, x_offset: 0.0, advance, cluster: 1, code, size: 16.0, run: 0, pen: 0.0, end: advance, offset: 0.0, rise: 0.0 }
     }
 
     fn line(glyphs: Vec<Glyph>, paragraph_end: bool) -> Line {

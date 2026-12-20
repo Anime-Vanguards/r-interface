@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use super::fonts::{FaceId, FontRegistry};
 use super::num::{clamp, f32r, idiv, lmax};
-use super::opentype::Font;
+use super::opentype::{Font, combining};
 use super::utf8::{Codepoint, codepoints_into};
 use super::{KeyHasher, TextEngine};
 use crate::cache_counts::{self, Cache};
@@ -39,6 +39,8 @@ pub struct Glyph {
     pub end: f64,
     /// The GPOS x offset in px, exact in 26.6 (`x_offset` is it in whole pixels).
     pub offset: f64,
+    /// How many whole px above the baseline the glyph stands: a mark its font places on a letter; 0 for the rest.
+    pub rise: f64,
 }
 
 impl Glyph {
@@ -438,13 +440,6 @@ fn continues_emoji(code: u32) -> bool {
     matches!(code, 0xFE00..=0xFE0F | 0x200D | 0x1F3FB..=0x1F3FF | 0x20E3 | 0xE0020..=0xE007F)
 }
 
-/// A combining mark any letter can carry (the blocks of combining diacritical marks; U+20E3 ends a keycap emoji,
-/// [`continues_emoji`]). A script's own marks come from the face its letters come from.
-#[inline]
-fn combining(code: u32) -> bool {
-    matches!(code, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20E2 | 0x20E4..=0x20F0 | 0xFE20..=0xFE2F)
-}
-
 /// Default ignorables HarfBuzz hides when no ligature took them (hb_ot_hide_default_ignorables): zero
 /// width spaces and joiners, word joiners, variation selectors, the BOM and tags.
 #[inline]
@@ -582,6 +577,7 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                     pen: 0.0,
                     end: 0.0,
                     offset: 0.0,
+                    rise: 0.0,
                 });
                 continue;
             }
@@ -601,6 +597,7 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                     pen: 0.0,
                     end: 0.0,
                     offset: 0.0,
+                    rise: 0.0,
                 });
                 continue;
             }
@@ -625,6 +622,7 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                 pen: 0.0,
                 end: 0.0,
                 offset: (idiv(info.x_offset as f64 * hb_scale, units_per_em) + kern_second) / 64.0,
+                rise: idiv(idiv(info.y_offset as f64 * hb_scale, units_per_em) + 32.0, 64.0),
             });
         }
     }
@@ -1959,6 +1957,7 @@ mod truncation_tests {
                     pen,
                     end: pen + width,
                     offset: 0.0,
+                    rise: 0.0,
                 };
                 pen += width;
                 glyph
@@ -1967,7 +1966,7 @@ mod truncation_tests {
     }
 
     fn ellipsis(width: f64, face: FaceId) -> Arc<(Vec<Glyph>, f64)> {
-        let glyph = Glyph { glyph: 9, face, x: 0.0, x_offset: 0.0, advance: width, cluster: 1, code: 0x2026, size: 0.0, run: 0, pen: -width - 1.0, end: -1.0, offset: 0.0 };
+        let glyph = Glyph { glyph: 9, face, x: 0.0, x_offset: 0.0, advance: width, cluster: 1, code: 0x2026, size: 0.0, run: 0, pen: -width - 1.0, end: -1.0, offset: 0.0, rise: 0.0 };
         Arc::new((vec![glyph], width))
     }
 

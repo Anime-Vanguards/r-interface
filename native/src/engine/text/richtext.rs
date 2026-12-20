@@ -754,7 +754,7 @@ mod tests {
         assert_eq!(ft_advance(1108.0, 80530.0), 1362.0);
         assert_eq!(ft_advance(500.0, 103439.0), 789.0);
         // the exact pens before and after each glyph stay beside the whole-pixel advances
-        let glyph = |advance: f64| Glyph { glyph: 1, face: 0, x: 0.0, x_offset: 0.0, advance, cluster: 0, code: 97, size: 0.0, run: 0, pen: 0.0, end: 0.0, offset: 0.0 };
+        let glyph = |advance: f64| Glyph { glyph: 1, face: 0, x: 0.0, x_offset: 0.0, advance, cluster: 0, code: 97, size: 0.0, run: 0, pen: 0.0, end: 0.0, offset: 0.0, rise: 0.0 };
         let mut line = vec![glyph(795.0 / 64.0), glyph(795.0 / 64.0), glyph(316.0 / 64.0)];
         round_pen(std::slice::from_mut(&mut line));
         assert_eq!(line.iter().map(|glyph| glyph.pen * 64.0).collect::<Vec<_>>(), [0.0, 795.0, 1590.0]);

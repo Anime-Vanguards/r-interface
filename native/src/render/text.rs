@@ -285,7 +285,8 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
                 },
                 exact: if rotated { None } else { line["pens"].get(index).and_then(Value::as_f64).map(|pen| ox + pen) },
                 copies: None,
-                baseline: 0.0,
+                // (the line's baseline is added below; a mark stands above it: export.rs `rises`)
+                baseline: -arr(&line["rises"]).iter().find(|rise| rise[0].as_u64() == Some(index as u64)).map_or(0.0, |rise| num(&rise[1], 0.0)),
             };
             let mut p = p;
             if let Some(copy) = arr(&line["copies"]).iter().find(|copy| copy[0].as_u64() == Some(index as u64)) {
@@ -311,9 +312,9 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
             }
         }
         for p in &mut local {
-            p.baseline = top + asc;
+            p.baseline += top + asc;
             for copy in p.copies.iter_mut().flat_map(|copies| copies.iter_mut()) {
-                copy.baseline = top + asc;
+                copy.baseline += top + asc;
             }
         }
         if let Some(main) = main {

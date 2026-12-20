@@ -654,6 +654,8 @@ pub struct GlyphInfo {
     pub cluster: u32,
     pub advance: i64,
     pub x_offset: i64,
+    /// How far above the baseline the glyph stands, where a font places a mark on its letter ([`Font::shape_harfbuzz`])
+    pub y_offset: i64,
     /// A `kern` table pair's value in font units, on the pair's first glyph and on its second: the pair is
     /// scaled whole and then halved (layout.rs `shape_paragraph`), so it is not in `advance` or `x_offset`.
     pub kern: [i64; 2],
@@ -1021,7 +1023,7 @@ impl Font {
     /// `OpenType.Shape`: shapes (code, cluster) pairs with the default features (plus `extra` GSUB
     /// features); advances and offsets in font units.
     pub fn shape(&self, codepoints: &[(u32, u32)], extra: Option<&[&str]>) -> Vec<GlyphInfo> {
-        if codepoints.iter().any(|&(code, _)| indic(code))
+        if codepoints.iter().any(|&(code, _)| indic(code) || combining(code))
             && let Some(shaped) = self.shape_harfbuzz(codepoints, extra)
         {
             return shaped;
@@ -1038,7 +1040,7 @@ impl Font {
                 last_code = Some(composed);
                 continue;
             }
-            glyphs.push(GlyphInfo { glyph: self.cmap.lookup(code).unwrap_or(0), cluster, advance: 0, x_offset: 0, kern: [0; 2] });
+            glyphs.push(GlyphInfo { glyph: self.cmap.lookup(code).unwrap_or(0), cluster, advance: 0, x_offset: 0, y_offset: 0, kern: [0; 2] });
             last_code = Some(code);
         }
         self.apply_gsub(&mut glyphs, extra);
@@ -1050,7 +1052,9 @@ impl Font {
         glyphs
     }
 
-    /// Text with an Indic letter, shaped as HarfBuzz does (rustybuzz, its port): the Indic shaper reorders a
+    /// Text with an Indic letter or a combining mark, shaped as HarfBuzz does (rustybuzz, its port). A mark goes where the
+    /// font's `mark` and `mkmk` tables put it on its letter or on the mark below it: the circumflex and tilde of "a\u{301}\u{302}\u{303}" stand
+    /// over the "\u{E1}" in BuilderSans, 375 units back and 221 up (the same recording's picture). The Indic shaper reorders a
     /// pre-base vowel sign, makes half forms and conjuncts and places the marks, which [`Font::shape`]'s own
     /// passes do not. Measured (Studio 0.751, recording ui-text/text-unicode): "\u{939}\u{93F}\u{928}\u{94D}\u{926}\u{940}"
     /// in NotoSansDevanagariUI at 22 px and device scale 1.5 is 32 wide, 5 glyphs; shaped glyph by glyph it was 36.
@@ -1070,10 +1074,17 @@ impl Font {
                 .glyph_infos()
                 .iter()
                 .zip(shaped.glyph_positions())
-                .map(|(info, position)| GlyphInfo { glyph: info.glyph_id, cluster: info.cluster, advance: position.x_advance as i64, x_offset: position.x_offset as i64, kern: [0; 2] })
+                .map(|(info, position)| GlyphInfo { glyph: info.glyph_id, cluster: info.cluster, advance: position.x_advance as i64, x_offset: position.x_offset as i64, y_offset: position.y_offset as i64, kern: [0; 2] })
                 .collect(),
         )
     }
+}
+
+/// A combining mark any letter can carry (the blocks of combining diacritical marks; U+20E3 ends a keycap emoji). A script's own
+/// marks come from the face its letters come from.
+#[inline]
+pub(super) fn combining(code: u32) -> bool {
+    matches!(code, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20E2 | 0x20E4..=0x20F0 | 0xFE20..=0xFE2F)
 }
 
 /// A letter of an Indic script (Devanagari to Malayalam, and Sinhala), which HarfBuzz shapes with its Indic shaper
@@ -1316,7 +1327,7 @@ mod tests {
             ]],
         };
         // Exactness with skipped marks (glyph 500 is a mark)
-        let mk = |g: u32, c: u32| GlyphInfo { glyph: g, cluster: c, advance: 0, x_offset: 0, kern: [0; 2] };
+        let mk = |g: u32, c: u32| GlyphInfo { glyph: g, cluster: c, advance: 0, x_offset: 0, y_offset: 0, kern: [0; 2] };
         let mut with_marks = vec![mk(10, 0), mk(500, 1), mk(11, 2), mk(500, 3), mk(10, 4), mk(11, 5), mk(12, 6)];
         apply_ligatures_linear(&mut with_marks, &ligs, |g| g == 500);
         let ids: Vec<(u32, u32)> = with_marks.iter().map(|g| (g.glyph, g.cluster)).collect();
@@ -1381,7 +1392,7 @@ mod tests {
     /// costs in proportion to n where the reference moved n^2 / 2 glyph records.
     #[test]
     fn the_ligature_pass_is_the_reference_pass_and_scales_with_the_run() {
-        let mk = |glyph: u32, cluster: u32| GlyphInfo { glyph, cluster, advance: cluster as i64, x_offset: 0, kern: [0; 2] };
+        let mk = |glyph: u32, cluster: u32| GlyphInfo { glyph, cluster, advance: cluster as i64, x_offset: 0, y_offset: 0, kern: [0; 2] };
         let mut coverage = IntMap::default();
         coverage.insert(10, 0);
         coverage.insert(20, 1);

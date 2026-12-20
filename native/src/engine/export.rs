@@ -1267,6 +1267,9 @@ fn text_lines(
         if !copies.is_empty() {
             entry.insert("copies".into(), Json::Array(copies));
         }
+        if let Some(rises) = rises(line, size, 1.0) {
+            entry.insert("rises".into(), rises);
+        }
         if let Some(runs) = runs {
             entry.insert("runs".into(), runs);
         }
@@ -1335,6 +1338,9 @@ fn world_text_lines(ctx: &Ctx, text: &TextEngine, registry: &mut Registry, id: I
         entry.insert("height".into(), number(round(line.height * k, 6)));
         entry.insert("width".into(), number(round(width, 6)));
         entry.insert("glyphs".into(), Json::Array(glyphs));
+        if let Some(rises) = rises(line, result.size, k) {
+            entry.insert("rises".into(), rises);
+        }
         lines.push(Json::Object(entry));
     }
     let content = numbers(&[round(content_x, 3), round(content_y, 3), round(content_w, 3), round(content_h, 3)]);
@@ -1387,6 +1393,17 @@ fn text_glow(ctx: &Ctx, id: InstanceId) -> bool {
             && ctx.enabled(PartRef::Pseudo(p))
             && ctx.enum_name(ctx.get(PartRef::Pseudo(p), K::Mode as NameId)) == Some("Text")
     })
+}
+
+/// `rises`: [entry index, px above the baseline] of the line's glyph entries that a font places above or below it (a mark on its
+/// letter), `k` times as high; None for a line of none.
+fn rises(line: &Line, size: f64, k: f64) -> Option<Json> {
+    if line.glyphs.iter().all(|glyph| glyph.rise == 0.0) {
+        return None;
+    }
+    // (the entries are the glyphs that are drawn: no whitespace, none of 0 px)
+    let drawn = line.glyphs.iter().filter(|glyph| !is_space(glyph.code) && (glyph.size != 0.0 || size != 0.0));
+    Some(Json::Array(drawn.enumerate().filter(|(_, glyph)| glyph.rise != 0.0).map(|(index, glyph)| json!([index, number((glyph.rise * k).round())])).collect()))
 }
 
 /// MaxVisibleGraphemes per line (text/reveal.rs); None when it hides nothing. Measured (fixtures/

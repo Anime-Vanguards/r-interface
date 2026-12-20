@@ -160,7 +160,7 @@ mod tests {
             .enumerate()
             .map(|(at, c)| {
                 let advance = if bidi_class(c) == BidiClass::NSM { 0.0 } else { 10.0 };
-                let glyph = Glyph { glyph: c as u32, face: 0, x: pen, x_offset: 0.0, advance, cluster: at as u32 + 1, code: c as u32, size: 10.0, run: 0, pen, end: pen + advance, offset: 0.0 };
+                let glyph = Glyph { glyph: c as u32, face: 0, x: pen, x_offset: 0.0, advance, cluster: at as u32 + 1, code: c as u32, size: 10.0, run: 0, pen, end: pen + advance, offset: 0.0, rise: 0.0 };
                 pen += advance;
                 glyph
             })
