@@ -75,7 +75,7 @@ fn begin(lua: &Lua, engine: &Rc<r_engine::Engine>, side: usize, chunk: &str, ind
         crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Case")
     };
     let env = r_engine::lua::modules::environment(lua, engine, script).expect("environment");
-    hooks(lua, &env, side, index, told).expect("the pair's hooks");
+    hooks(lua, engine, &env, side, index, told).expect("the pair's hooks");
     let function = lua.load(chunk).set_name("=Case").set_environment(env).into_function().expect("compile");
     let call = call(lua, engine, function, LuaMultiValue::new()).expect("call");
     if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
@@ -83,8 +83,16 @@ fn begin(lua: &Lua, engine: &Rc<r_engine::Engine>, side: usize, chunk: &str, ind
     }
 }
 
+/// Stores `item` of the enum `kind` as a service's `property`, as a place file that saves it gives a server: some a script can't write
+fn save(engine: &r_engine::Engine, service: &str, property: &str, kind: &str, item: &str) -> Option<()> {
+    let service = r_engine::services::get_service(engine, engine.world().game, service).ok()?;
+    let (name, item) = (engine.reflection.name_id(property)?, engine.reflection.enum_item(kind, item)?);
+    r_engine::instance::raw_set_silent(&mut engine.state.borrow_mut(), &engine.reflection, service, name, r_engine::Value::EnumItem(item));
+    Some(())
+}
+
 /// The prelude's hooks
-fn hooks(lua: &Lua, env: &LuaTable, side: usize, index: u32, told: &Told) -> LuaResult<()> {
+fn hooks(lua: &Lua, engine: &Rc<r_engine::Engine>, env: &LuaTable, side: usize, index: u32, told: &Told) -> LuaResult<()> {
     env.raw_set("Side", ["Server", "Client"][side])?;
     env.raw_set("Only", index + 1)?;
     let listed = told.listed.clone();
@@ -117,6 +125,14 @@ fn hooks(lua: &Lua, env: &LuaTable, side: usize, index: u32, told: &Told) -> Lua
     env.raw_set("Told", read)?;
     if let Some(on_request) = r_engine::lua::stubs::on_request(lua).filter(|_| side == 0) {
         env.raw_set("OnRequest", on_request)?;
+    }
+    if side == 0 {
+        let server = Rc::downgrade(engine);
+        let saved = lua.create_function(move |_, (service, property, kind, item): (String, String, String, String)| {
+            let engine = server.upgrade().ok_or_else(|| LuaError::runtime("the server is gone"))?;
+            save(&engine, &service, &property, &kind, &item).ok_or_else(|| LuaError::runtime(format!("no {service}.{property} or Enum.{kind}.{item}")))
+        })?;
+        env.raw_set("Saved", saved)?;
     }
     Ok(())
 }

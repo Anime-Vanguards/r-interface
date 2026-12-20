@@ -1,5 +1,6 @@
 -- (docs_pairs.rs: `Side` is "Server" or "Client", `Only` the case this pair runs; `Tell(name, value)` leaves a value the other side
--- reads with `Told(name)`; `OnRequest` on the server answers its scripts' requests of Roblox's services)
+-- reads with `Told(name)`; `OnRequest` on the server answers its scripts' requests of Roblox's services; `Saved(service,
+-- property, enum, item)` on the server, before its first wait, is what the place file holds of a property no script can write)
 local Players = game:GetService("Players")
 
 local function New(Class, Props, Parent)

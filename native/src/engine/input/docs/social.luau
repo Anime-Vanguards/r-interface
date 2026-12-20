@@ -304,3 +304,42 @@ Served("TextService:FilterStringAsync", "This method filters a string being rece
 		Is(string.find(tostring(Err), "Must only be called from server scripts", 1, true) ~= nil, "with " .. tostring(Err))
 	end,
 }, { covers = { "TextFilterResult:GetNonChatStringForBroadcastAsync", "TextFilterResult:GetNonChatStringForUserAsync", "TextFilterResult:GetChatForUserAsync" } })
+
+-- A message sent to a TextChannel, as the chat bar sends one: an unmodified Studio 0.751 play test's server and client each heard
+-- Chatted once, with the text and no recipient, three sessions alike (recording
+-- parity-loopback/player_chatted/2026-12-19-104933-b7788c, whose place has TextChatService.ChatVersion TextChatService)
+local function HeardBy(Player)
+	local Heard = {}
+	Player.Chatted:Connect(function(...)
+		table.insert(Heard, table.pack(...))
+	end)
+	return function(Whose)
+		Until(function()
+			return #Heard > 0
+		end, `{Whose} Chatted`)
+		task.wait(0.5)
+		Eq(#Heard, 1, `times {Whose} Chatted fired`)
+		Eq(Heard[1][1], "hello there", `{Whose} message`)
+		Eq(Heard[1][2], nil, `{Whose} recipient`)
+	end
+end
+Served("Player.Chatted", "This event fires when a Player types a message and presses Enter in Roblox's provided chat bar", {
+	Server = function()
+		Saved("TextChatService", "ChatVersion", "ChatVersion", "TextChatService")
+		local Player = Joined()
+		local Check = HeardBy(Player)
+		local Channel = New("TextChannel", { Name = "ChattedChannel" }, game:GetService("TextChatService"))
+		Channel:AddUserAsync(Player.UserId)
+		Tell("channel", true)
+		Check("the server's")
+	end,
+	Client = function()
+		local Check = HeardBy(Players.LocalPlayer)
+		Until(function()
+			return Told("channel")
+		end, "the server's channel")
+		local Channel = game:GetService("TextChatService"):WaitForChild("ChattedChannel", 10) :: any
+		Eq(Channel:SendAsync("hello there").Text, "hello there", "the sent message's text")
+		Check("the client's")
+	end,
+})
