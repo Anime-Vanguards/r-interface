@@ -1,10 +1,19 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-automation automation/client/play_roblox_s_player_scripts_first_person/20261220T100516Z",
+	"studio": "Roblox 0.751.0.7511587 client",
+	"captured": "2026-12-20",
+	"how": "a client our own automation tool ran against Roblox Studio's engine (script identity 2, Roblox's core scripts loaded as a play test loads them), its keys and mouse sent as window input, a frame 1/60 s of elapsed time; no Studio window take of a locked mouse exists to check it against",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"automation/client/play_roblox_s_player_scripts_first_person/20261220T100516Z",
+		"automation/client/play_roblox_s_player_scripts_first_person/20261220T100709Z"
+	],
 	"lines": [
 		"zooming all the way in hides the head: transparency 1.00",
-		"and locks the pointer: at 640 360, LockCenter, icon on"
+		"and locks the pointer: at 960 540, LockCenter, icon on"
 	]
 }

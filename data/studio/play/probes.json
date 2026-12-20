@@ -311,6 +311,15 @@
 				"parity/play_probe_042/2026-12-18-060412-00cafd"
 			]
 		},
+		"Input/MouseDeltaSensitivity scales GetMouseDelta while the mouse is locked": {
+			"line": "100 px gives Delta 100.00 at 1, 50.00 at 0.5, 200.00 at 2",
+			"source": "studio-automation automation/client/play_probe_043__motion/20261219T065514Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_043__motion/20261219T065514Z",
+				"automation/client/play_probe_043__motion/20261220T100855Z"
+			]
+		},
 		"Input/ContextActionService: an action bound later with the same priority takes the key first": {
 			"line": "Second Begin, First Begin, Second End, First End",
 			"studio": "Roblox Studio 0.751.630.7511057",
@@ -700,6 +709,15 @@
 				"automation/client/play_probe_095/20261218T172549Z"
 			]
 		},
+		"Input/gamepad getters with no gamepad connected": {
+			"line": "connected 0, GetGamepadState 24, GamepadSupports ButtonA false, GetImageForKeyCode ButtonA rbxasset://textures/ui/Controls/DefaultController/ButtonA (scale 2).png",
+			"source": "studio-automation automation/client/play_probe_096/20261219T104609Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_096/20261219T104609Z",
+				"automation/client/play_probe_096/20261219T104716Z"
+			]
+		},
 		"GUI/GuiService.ReducedMotionEnabled and TopbarInset on a default client": {
 			"line": "reduced motion false, top bar inset 164 0 to 1920 58",
 			"source": "studio-automation automation/client/play_probe_097/20261218T141456Z",
@@ -717,12 +735,39 @@
 				"parity/play_probe_102/2026-12-18-092530-0f8e33"
 			]
 		},
+		"Input/GuiButton.Modal frees a mouse locked to the centre": {
+			"line": "MouseBehavior LockCenter, Modal shown: 200 px from the centre, hidden: 0 px from the centre",
+			"source": "studio-automation automation/client/play_probe_103/20261219T065535Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_103/20261219T065535Z",
+				"automation/client/play_probe_103/20261220T100905Z"
+			]
+		},
 		"World input/ProximityPrompt.ClickablePrompt set while the prompt is hidden: a click on the prompt triggers it": {
 			"line": "triggered by a click, ClickablePrompt true: 1, ClickablePrompt false: 0",
 			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
 				"parity/play_probe_104/2026-12-18-101508-1008d5",
 				"parity/play_probe_104/2026-12-18-102451-183f70"
+			]
+		},
+		"Sound/the length of the sound the Sound probes play, rbxasset://sounds/electronicpingshort.wav, once loaded": {
+			"line": "loaded true, TimeLength 0.71999999999999997",
+			"source": "studio-automation automation/client/play_probe_105/20261220T101137Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_105/20261220T101137Z",
+				"automation/client/play_probe_105/20261220T101155Z"
+			]
+		},
+		"Input/GetGamepadState of a gamepad that is not connected, input by input": {
+			"line": "Gamepad1 supports 0, has 24: ButtonStart End 0.00 0.00 0.00, ButtonA End 0.00 0.00 0.00, ButtonSelect End 0.00 0.00 0.00, ButtonB End 0.00 0.00 0.00, ButtonX End 0.00 0.00 0.00, ButtonY End 0.00 0.00 0.00, ButtonL1 End 0.00 0.00 0.00, ButtonR1 End 0.00 0.00 0.00, ButtonL2 End 0.00 0.00 0.00, ButtonR2 End 0.00 0.00 0.00, ButtonL3 End 0.00 0.00 0.00, ButtonUp End 0.00 0.00 0.00, ButtonR3 End 0.00 0.00 0.00, ButtonLeft End 0.00 0.00 0.00, DPadUp End 0.00 0.00 0.00, DPadDown End 0.00 0.00 0.00, DPadLeft End 0.00 0.00 0.00, DPadRight End 0.00 0.00 0.00, Thumbstick1 End 0.00 0.00 0.00, Thumbstick2 End 0.00 0.00 0.00, ButtonCenter End 0.00 0.00 0.00, ButtonBack End 0.00 0.00 0.00, ButtonDown End 0.00 0.00 0.00, ButtonRight End 0.00 0.00 0.00; Gamepad2 supports 0, has 24: ButtonStart End 0.00 0.00 0.00, ButtonA End 0.00 0.00 0.00, ButtonSelect End 0.00 0.00 0.00, ButtonB End 0.00 0.00 0.00, ButtonX End 0.00 0.00 0.00, ButtonY End 0.00 0.00 0.00, ButtonL1 End 0.00 0.00 0.00, ButtonR1 End 0.00 0.00 0.00, ButtonL2 End 0.00 0.00 0.00, ButtonR2 End 0.00 0.00 0.00, ButtonL3 End 0.00 0.00 0.00, ButtonUp End 0.00 0.00 0.00, ButtonR3 End 0.00 0.00 0.00, ButtonLeft End 0.00 0.00 0.00, DPadUp End 0.00 0.00 0.00, DPadDown End 0.00 0.00 0.00, DPadLeft End 0.00 0.00 0.00, DPadRight End 0.00 0.00 0.00, Thumbstick1 End 0.00 0.00 0.00, Thumbstick2 End 0.00 0.00 0.00, ButtonCenter End 0.00 0.00 0.00, ButtonBack End 0.00 0.00 0.00, ButtonDown End 0.00 0.00 0.00, ButtonRight End 0.00 0.00 0.00",
+			"source": "studio-automation automation/client/play_probe_106/20261220T101129Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_106/20261220T101129Z",
+				"automation/client/play_probe_106/20261220T101147Z"
 			]
 		}
 	}

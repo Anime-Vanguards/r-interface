@@ -1132,12 +1132,24 @@ Probe("Sound", "the length of the sound the Sound probes play, rbxasset://sounds
 	local S = Instance.new("Sound")
 	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
 	S.Parent = workspace
-	local Until = os.clock() + 5
+	-- (a take whose 5 s ran out read it unloaded, so it gets longer; it usually loads at once)
+	local Until = os.clock() + 20
 	while not S.IsLoaded and os.clock() < Until do
 		task.wait()
 	end
 	local Line = string.format("loaded %s, TimeLength %.17g", tostring(S.IsLoaded), S.TimeLength)
 	S:Destroy()
 	return Line
+end)
+Probe("Input", "GetGamepadState of a gamepad that is not connected, input by input", UIS, "none", function()
+	local Out = {}
+	for _, Pad in { Enum.UserInputType.Gamepad1, Enum.UserInputType.Gamepad2 } do
+		local List = {}
+		for _, O in UserInputService:GetGamepadState(Pad) do
+			table.insert(List, string.format("%s%s %s %s", O.KeyCode.Name, if O.UserInputType == Pad then "" else " as " .. O.UserInputType.Name, O.UserInputState.Name, V(O.Position)))
+		end
+		table.insert(Out, string.format("%s supports %d, has %d: %s", Pad.Name, #UserInputService:GetSupportedGamepadKeyCodes(Pad), #List, table.concat(List, ", ")))
+	end
+	return table.concat(Out, "; ")
 end)
 return Probes

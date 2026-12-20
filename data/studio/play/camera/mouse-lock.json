@@ -1,11 +1,20 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-automation automation/client/play_camera_mouse_lock__motion/20261219T062322Z",
+	"studio": "Roblox 0.751.0.7511587 client",
+	"captured": "2026-12-19",
+	"how": "a client our own automation tool ran against Roblox Studio's engine (script identity 2, Roblox's core scripts loaded as a play test loads them), its keys and mouse sent as window input, a frame 1/60 s of elapsed time; no Studio window take of a locked mouse exists to check it against",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"automation/client/play_camera_mouse_lock__motion/20261219T062322Z",
+		"automation/client/play_camera_mouse_lock__motion/20261220T100650Z"
+	],
 	"lines": [
-		"L locks the pointer to the centre: at 640 360, LockCenter, icon on",
+		"L locks the pointer to the centre: at 960 540, LockCenter, icon on",
 		"moving the mouse turns the camera: at -3.55 9.61 10.70, looking 0.30 -0.34 -0.89",
-		"L frees it: at 640 360, Default, icon on"
+		"L frees it: at 960 540, Default, icon on"
 	]
 }
