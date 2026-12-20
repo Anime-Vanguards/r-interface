@@ -449,7 +449,11 @@ fn hidden(code: u32) -> bool {
 
 /// `TextLayout.ShapeParagraph`: shapes one paragraph (no newlines) into glyphs with pixel advances,
 /// taking missing glyphs from the fallback faces (cloud fallbacks last). Appends to `out`.
-pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face: FaceId, size: f64, extra: Option<&[&str]>, out: &mut Vec<Glyph>) {
+/// `lettered`: whether the text had a letter before this paragraph or run. What stands before a text's first letter is shaped as a
+/// run of its own, so the kern into that letter is not applied. Measured (Studio 0.751): `1, "quoted", Diva's & co` is drawn with
+/// all 17 glyphs from the "q" on where the pen without the kern of `"q` puts them (recording ui-richtext/tags-breaks-escapes), as
+/// TextService measures ".T" unkerned and "a.T" kerned (r-engine's text_measure.rs, recording parity/text_fit).
+pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face: FaceId, size: f64, extra: Option<&[&str]>, lettered: &mut bool, out: &mut Vec<Glyph>) {
     if codepoints.is_empty() {
         return;
     }
@@ -538,8 +542,10 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
     }
     let mut runs: Vec<(FaceId, usize, usize)> = Vec::new();
     for (index, &chosen) in faces.iter().enumerate() {
+        let first_letter = !*lettered && char::from_u32(codepoints[index].0).is_some_and(char::is_alphabetic);
+        *lettered |= first_letter;
         match runs.last_mut() {
-            Some(run) if run.0 == chosen => run.2 = index + 1,
+            Some(run) if run.0 == chosen && !first_letter => run.2 = index + 1,
             _ => runs.push((chosen, index, index + 1)),
         }
     }
@@ -1539,15 +1545,16 @@ impl TextEngine {
         codepoints_into(text, &mut points);
         let mut result: Vec<Vec<Glyph>> = if !text.contains(&b'\n') && !text.contains(&b'\r') {
             let mut shaped = Vec::new();
-            shape_paragraph(&mut self.fonts, &points, face, size, None, &mut shaped);
+            shape_paragraph(&mut self.fonts, &points, face, size, None, &mut false, &mut shaped);
             vec![shaped]
         } else {
             let mut result: Vec<Vec<Glyph>> = Vec::new();
             let mut paragraph: Vec<Codepoint> = Vec::new();
+            let mut lettered = false;
             for &entry in &points {
                 if entry.0 == 10 {
                     let mut shaped = Vec::new();
-                    shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut shaped);
+                    shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut lettered, &mut shaped);
                     result.push(shaped);
                     paragraph.clear();
                 } else if entry.0 != 13 {
@@ -1555,7 +1562,7 @@ impl TextEngine {
                 }
             }
             let mut shaped = Vec::new();
-            shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut shaped);
+            shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut lettered, &mut shaped);
             result.push(shaped);
             result
         };
@@ -1592,7 +1599,7 @@ impl TextEngine {
         let text: &[u8] = if font.has_glyph(0x2026) { "\u{2026}".as_bytes() } else { b"..." };
         let points = super::utf8::codepoints(text);
         let mut glyphs = Vec::new();
-        shape_paragraph(&mut self.fonts, &points, face, size, None, &mut glyphs);
+        shape_paragraph(&mut self.fonts, &points, face, size, None, &mut true, &mut glyphs);
         round_pen(std::slice::from_mut(&mut glyphs));
         let width: f64 = glyphs.iter().map(|glyph| glyph.advance).sum();
         // The ellipsis is a pen of its own: its exact pens sit below zero, under every pen of the text it

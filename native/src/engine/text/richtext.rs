@@ -664,6 +664,7 @@ impl TextEngine {
         let mut segment: Vec<Codepoint> = Vec::new();
         let mut points = std::mem::take(&mut self.scratch_codepoints);
         let mut shaped: Vec<Glyph> = Vec::new();
+        let mut lettered = false;
         for (index, run) in runs.iter().enumerate() {
             let run_index = index as u32 + 1;
             let style = &run.style;
@@ -699,7 +700,7 @@ impl TextEngine {
             if !text.contains(&b'\n') && !text.contains(&b'\r') {
                 if let (false, Some(face)) = (points.is_empty(), face) {
                     shaped.clear();
-                    shape_paragraph(&mut self.fonts, &points, face, size, extra, &mut shaped);
+                    shape_paragraph(&mut self.fonts, &points, face, size, extra, &mut lettered, &mut shaped);
                     let paragraph = paragraphs.last_mut().unwrap();
                     paragraph.reserve(shaped.len());
                     for mut glyph in shaped.drain(..) {
@@ -712,7 +713,7 @@ impl TextEngine {
             let mut flush_segment = |segment: &mut Vec<Codepoint>, paragraphs: &mut Vec<Vec<Glyph>>, fonts: &mut FontRegistry| {
                 if let (false, Some(face)) = (segment.is_empty(), face) {
                     shaped.clear();
-                    shape_paragraph(fonts, segment, face, size, extra, &mut shaped);
+                    shape_paragraph(fonts, segment, face, size, extra, &mut lettered, &mut shaped);
                     let paragraph = paragraphs.last_mut().unwrap();
                     paragraph.reserve(shaped.len());
                     for mut glyph in shaped.drain(..) {
