@@ -3943,6 +3943,9 @@ fn world_view(pixels: [u32; 2], camera: r_object::render::camera::CameraSpec, te
 }
 
 #[cfg(test)]
+mod clouds_tests;
+
+#[cfg(test)]
 mod tests {
     use super::Options;
 

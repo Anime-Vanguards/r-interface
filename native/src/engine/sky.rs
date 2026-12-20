@@ -107,13 +107,17 @@ pub fn descriptor(engine: &Engine) -> Json {
     }
     let workspace = child(engine, &state, game, "Workspace");
     let terrain = workspace.and_then(|workspace| child(engine, &state, workspace, "Terrain").map(|terrain| (workspace, terrain)));
-    if let Some((workspace, terrain)) = terrain
-        && let Some(clouds) = child(engine, &state, terrain, "Clouds")
-    {
-        // (r-object finds the Clouds at Workspace.Terrain.Clouds, by name)
-        let workspace = instance(workspace, 0, Map::new());
-        let terrain = instance(terrain, workspace, Map::new());
-        instance(clouds, terrain, properties(engine, &state, clouds));
+    if let Some((workspace, terrain)) = terrain {
+        // (every one of them: r-object draws the first that is switched on)
+        let held = &state.dom.at(terrain).children;
+        let clouds: Vec<InstanceId> = held.iter().copied().filter(|&child| &*engine.reflection.class(state.dom.at(child).class).name == "Clouds").collect();
+        if !clouds.is_empty() {
+            let workspace = instance(workspace, 0, Map::new());
+            let terrain = instance(terrain, workspace, Map::new());
+            for id in clouds {
+                instance(id, terrain, properties(engine, &state, id));
+            }
+        }
     }
     // (whether r-object may download the textures of the place's own Sky: the run's --offline)
     json!({"version": VERSION, "camera": default_camera(), "instances": instances, "offline": engine.options.offline})
