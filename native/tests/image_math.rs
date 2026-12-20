@@ -51,7 +51,7 @@ fn check_layer(actual: Option<ImageLayer>, expected: &Value, index: usize, mode:
     if let Some(out) = std::env::var_os("R_INTERFACE_IMAGE_GOLDEN_FIELDS") {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
-        writeln!(file, "{mode} {index} 0 {} {}", expected["hash"].as_str().unwrap(), hash(&actual.rgba)).unwrap();
+        writeln!(file, "{mode} {index} 0 {} {}", expected["hash"].as_str().unwrap_or("none"), hash(&actual.rgba)).unwrap();
         return;
     }
     // (a rounded image's pixels have no recorded hash)
@@ -106,7 +106,10 @@ fn canonical_js_image_goldens() {
         );
         if let Some(hashes) = c["vertexHashes"].as_array() {
             for (j, q) in quads.iter().enumerate() {
-                if hashes[j].is_null() {
+                // (a part past the recorded ones has no hash yet: listed, never compared)
+                let recorded = hashes.get(j).cloned().unwrap_or(Value::Null);
+                let listing = std::env::var_os("R_INTERFACE_IMAGE_GOLDEN_FIELDS").is_some();
+                if recorded.is_null() && !(listing && j >= hashes.len()) {
                     continue;
                 }
                 let vertices = r_interface::render::gradients::gradient_vertex_field(
@@ -122,23 +125,31 @@ fn canonical_js_image_goldens() {
                 if let Some(out) = std::env::var_os("R_INTERFACE_IMAGE_GOLDEN_FIELDS") {
                     use std::io::Write;
                     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
-                    writeln!(file, "vertex {i} {j} {} {}", hashes[j].as_str().unwrap(), float_hash(&vertices)).unwrap();
+                    writeln!(file, "vertex {i} {j} {} {}", recorded.as_str().unwrap_or("none"), float_hash(&vertices)).unwrap();
                     continue;
                 }
                 assert_eq!(
                     float_hash(&vertices),
-                    hashes[j].as_str().unwrap(),
+                    recorded.as_str().unwrap(),
                     "vertex field {i}/{j}"
                 );
             }
         }
         let actual = serde_json::to_value(quads).unwrap();
-        assert_eq!(
-            actual.as_array().unwrap().len(),
-            c["quads"].as_array().unwrap().len(),
-            "quad count {i}"
-        );
-        for (j, q) in actual.as_array().unwrap().iter().enumerate() {
+        // (R_INTERFACE_IMAGE_GOLDEN_FIELDS lists a case's quads too, when they are not the recorded ones)
+        let listed = std::env::var_os("R_INTERFACE_IMAGE_GOLDEN_FIELDS");
+        if let Some(out) = &listed {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
+            writeln!(file, "quads {i} {}", serde_json::to_string(&actual).unwrap()).unwrap();
+        } else {
+            assert_eq!(
+                actual.as_array().unwrap().len(),
+                c["quads"].as_array().unwrap().len(),
+                "quad count {i}"
+            );
+        }
+        for (j, q) in actual.as_array().unwrap().iter().enumerate().filter(|_| listed.is_none()) {
             for field in ["x0", "y0", "x1", "y1", "u0", "v0", "u1", "v1"] {
                 assert_eq!(
                     f(&q[field]),

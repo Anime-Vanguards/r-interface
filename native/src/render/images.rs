@@ -671,6 +671,17 @@ pub fn image_quads(
         }
         "Slice" => {
             let [cx0, cy0, cx1, cy1] = a(&image["sliceCenter"], [0.0; 4]);
+            // Neither the rect nor the SliceCenter is cut, to the texture or to each other: what reaches past the texture
+            // repeats its edge texel (the sampler's clamp), and a SliceCenter past the rect shows the texels beside it.
+            // Studio 0.751, ui-image/image-rect (a 4 to 12 centre in an 8 x 4 rect; a rect half past the texture) and
+            // slice-edge-cases (a centre of -4 to 20 on 16 texels): 37,031 px of 7 labels more than 2/255 off -> 0 in the
+            // model. (A rect of negative size, which flips, keeps the cut.)
+            // (only a rect that reaches past the texture takes this path: one inside keeps the cut path's numbers to the bit)
+            let uncut = |start: f64, length: f64, extent: f64, cut: [f64; 3]| {
+                if length > 0.0 && (start < 0.0 || start + length > extent) { [start / extent, (start + length) / extent, length] } else { cut }
+            };
+            let [u0, u1, rw] = uncut(offset[0], size[0], iw, [u0, u1, rw]);
+            let [v0, v1, rh] = uncut(offset[1], size[1], ih, [v0, v1, rh]);
             let (left, top, right, bottom) = (
                 cx0.max(0.0),
                 cy0.max(0.0),
@@ -710,18 +721,18 @@ pub fn image_quads(
             // At most one texel per logical px of the unsnapped centre; a smaller centre shows only its first
             // texels (1.5x: 19.5 device px show 13 texels, not the snapped 20 px's 13.33;
             // fixtures/image-probe-slicecorner.luau 3712 -> 80 px > 2)
-            let center_x = (rw - right - left).min((xs[2] - xs[1]).max(0.0) / pixel_scale);
-            let center_y = (rh - bottom - top).min((ys[2] - ys[1]).max(0.0) / pixel_scale);
+            let center_x = (cx1 - cx0).min((xs[2] - xs[1]).max(0.0) / pixel_scale);
+            let center_y = (cy1 - cy0).min((ys[2] - ys[1]).max(0.0) / pixel_scale);
             let du = (u1 - u0) / if rw == 0.0 { 1.0 } else { rw };
             let dv = (v1 - v0) / if rh == 0.0 { 1.0 } else { rh };
             let us = [
                 [u0, u0 + left * du],
-                [u0 + left * du, u0 + (left + center_x.max(0.0)) * du],
+                [u0 + cx0 * du, u0 + (cx0 + center_x.max(0.0)) * du],
                 [u0 + (rw - right) * du, u1],
             ];
             let vs = [
                 [v0, v0 + top * dv],
-                [v0 + top * dv, v0 + (top + center_y.max(0.0)) * dv],
+                [v0 + cy0 * dv, v0 + (cy0 + center_y.max(0.0)) * dv],
                 [v0 + (rh - bottom) * dv, v1],
             ];
             // UICorner rounds each part on its own, except a part with no texels on an axis (a degenerate
@@ -2272,6 +2283,35 @@ mod docs_tests {
             .collect()
     }
 
+    /// A slice's parts hold the texels its SliceCenter names, also past its ImageRect or the texture, whose edge texels the
+    /// sampler repeats (ui-image/image-rect's Strip and Beyond, slice-edge-cases' Outside)
+    #[test]
+    fn a_slice_is_not_cut_to_its_rect_or_texture() {
+        let parts = |image: Value, texture: u32, box_: [f64; 2]| -> Vec<([f64; 4], [f64; 4])> {
+            let t = texture as f64;
+            image_quads(&image, [texture; 2], [0., 0., box_[0] * 1.5, box_[1] * 1.5], 1.5, 1.)
+                .iter()
+                .map(|q| ([q.x0, q.y0, q.x1, q.y1], [q.u0 * t, q.v0 * t, q.u1 * t, q.v1 * t]))
+                .collect()
+        };
+        // The centre 4 to 12 of an 8 x 4 rect at (4, 4) of 32 texels: texels 8 to 16, and no right or bottom border
+        let strip = parts(json!({"scaleType":"Slice","rectOffset":[4,4],"rectSize":[8,4],"sliceCenter":[4,4,12,12]}), 32, [100., 60.]);
+        assert_eq!(strip.len(), 4);
+        assert_eq!(strip[3], ([6., 6., 150., 90.], [8., 8., 16., 16.]));
+        // A rect from 24 to 40 of 32 texels: the far border is texels 36 to 40
+        let beyond = parts(json!({"scaleType":"Slice","rectOffset":[24,24],"rectSize":[16,16],"sliceCenter":[4,4,12,12]}), 32, [100., 60.]);
+        assert_eq!(beyond[4], ([6., 6., 144., 84.], [28., 28., 36., 36.]));
+        assert_eq!(beyond[8], ([144., 84., 150., 90.], [36., 36., 40., 40.]));
+        // A centre past the texture on both sides is the whole box, at most a texel a logical px from its start
+        let outside = json!({"scaleType":"Slice","sliceCenter":[-4,-4,20,20]});
+        assert_eq!(parts(outside.clone(), 16, [120., 80.]), vec![([0., 0., 180., 120.], [-4., -4., 20., 20.])]);
+        assert_eq!(parts(outside, 16, [60., 4.]), vec![([0., 0., 90., 6.], [-4., -4., 20., 0.])]);
+        // An ordinary slice, with and without a rect, is what it was
+        let plain = parts(json!({"scaleType":"Slice","sliceCenter":[4,4,12,12]}), 16, [100., 60.]);
+        assert_eq!(plain[4], ([6., 6., 144., 84.], [4., 4., 12., 12.]));
+        let quadrant = parts(json!({"scaleType":"Slice","rectOffset":[16,0],"rectSize":[16,16],"sliceCenter":[4,4,12,12]}), 32, [100., 60.]);
+        assert_eq!(quadrant[8], ([144., 84., 150., 90.], [28., 12., 32., 16.]));
+    }
     /// ImageRectSize: "If either dimension is set to 0, the entire image is displayed instead."
     #[test]
     fn a_rect_size_with_a_zero_shows_the_entire_image() {
