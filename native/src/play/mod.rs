@@ -1564,9 +1564,9 @@ fn configure_r_object_state_dir(repo: &Path) {
 }
 
 /// r-object's assets for the world, whose built-in files (`rbxasset://`) come from the Roblox install r-interface reads
-/// its own from ([`world_asset_config`])
+/// its own from ([`world_asset_config`]), with the user's API key for its private meshes and textures
 fn world_assets(offline: bool) -> r_object::r_object_assets::Assets {
-    r_object::r_object_assets::Assets::new(world_asset_config(r_object::output::state_dir(), offline, std::env::var_os("R_OBJECT_ROBLOX_CONTENT")))
+    crate::download::in_process_assets(world_asset_config(r_object::output::state_dir(), offline, std::env::var_os("R_OBJECT_ROBLOX_CONTENT")))
 }
 
 /// r-object's asset config with r-interface's `content` folder ([`crate::studio::content_folder`]), so the world gets the
@@ -3984,6 +3984,15 @@ mod tests {
 
     fn parse(words: &[&str]) -> anyhow::Result<Options> {
         Options::parse(&words.iter().map(|word| word.to_string()).collect::<Vec<_>>())
+    }
+
+    /// The world's meshes and textures are asked for with the API key r-interface started with, as the GUI's images are (a
+    /// private mesh was left out with HTTP 401 while `r-interface assets fetch` got it); no child process gets it
+    #[test]
+    fn the_world_has_the_api_key_r_interface_started_with() {
+        crate::download::key_handover::started_with_a_key("play::tests::the_world_has_the_api_key_r_interface_started_with", |_| {
+            crate::download::key_handover::assert_handed(&super::world_assets(true));
+        });
     }
 
     /// The world's built-in files (`rbxasset://`) come from the `content` folder r-interface was given

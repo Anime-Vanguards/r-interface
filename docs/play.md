@@ -88,7 +88,7 @@ default 1600x900), `--scale S` (device pixels per GUI pixel, default 1), `--phys
 
 `--roblox-cookie` lets this run use your Roblox cookie or account broker for private assets, as
 `ROBLOX_ASSET_DELIVERY_USE_COOKIE=1` does ([assets.md](assets.md#roblox-cookie-roblosecurity)); without either, none is used. An Open Cloud API key
-reads the GUI's private images here; the world's private meshes and textures don't use it yet.
+needs no option: the GUI's private images and the world's private meshes and textures are read with it ([assets.md](assets.md#open-cloud-api-key)).
 And:
 
 | Option | |

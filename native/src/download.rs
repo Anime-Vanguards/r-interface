@@ -497,7 +497,8 @@ static TAKEN_API_KEY: OnceLock<Option<String>> = OnceLock::new();
 
 /// Takes the API key's variable (any case) out of this process's environment and keeps its value here, so no
 /// child process inherits it: not the ViewportFrame worker, git, ffmpeg or Node, nor a process the engine
-/// library starts. r-interface's own render processes get it back ([`with_api_key`]).
+/// library starts. r-interface's own render processes get it back ([`with_api_key`]), and r-object's downloads in this
+/// process are handed it ([`in_process_assets`]).
 ///
 /// # Safety
 ///
@@ -577,6 +578,15 @@ pub fn with_api_key(command: &mut Command) -> &mut Command {
         command.env("R_INTERFACE_COOKIE_ENV", file);
     }
     command
+}
+
+/// r-object's asset store for what this process draws itself (`r-interface play`'s world, the sky), with the API key
+/// r-interface started with ([`configured_api_key`]). r-object looks for a key only in the environment and the files it
+/// names, which r-interface has cleared by then, so the key is handed over in memory: nothing goes back into the
+/// environment, and no child process gets it. Every r-object asset store of this process is made here.
+pub fn in_process_assets(config: r_object_assets::AssetConfig) -> r_object_assets::Assets {
+    let key = configured_api_key().and_then(Result::ok).and_then(|key| r_object_assets::ApiKey::new(key.secret()));
+    r_object_assets::Assets::with_api_key(config, key)
 }
 
 /// What a rate limit waits on: the system's clock, or a test's that moves only when waited on
@@ -1856,6 +1866,73 @@ pub fn cli(args: &[String]) -> i32 {
 fn download_recheck() -> bool {
     std::env::var("R_INTERFACE_DOWNLOAD_RECHECK").as_deref() != Ok("0")
 }
+/// Test processes started with a dummy API key as `r-interface` starts, for the tests of what gets the key
+#[cfg(test)]
+pub(crate) mod key_handover {
+    use super::*;
+
+    pub(crate) const DUMMY: &str = "dummy-handed-over-key-0123456789";
+    const ROLE: &str = "R_INTERFACE_TEST_KEY_HANDOVER";
+
+    /// Runs `check` in processes of their own, after r-interface's startup took the key out of the environment: the key in
+    /// its variable in one, in the file `R_INTERFACE_COOKIE_ENV` names in the other. Then a child process that one starts
+    /// must find the key nowhere in its environment. `test` is the calling test's full name; `check` gets an empty folder.
+    pub(crate) fn started_with_a_key(test: &str, check: impl FnOnce(&Path)) {
+        let run = |command: &mut Command, what: &str| {
+            let output = command.args(["--exact", test, "--test-threads", "1"]).output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed"), "{what}: {stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+        };
+        let this = std::env::current_exe().unwrap();
+        match std::env::var(ROLE).as_deref() {
+            Err(_) => {
+                for from in ["variable", "file"] {
+                    let folder = crate::test_dirs::unique("r-interface-key-handover");
+                    std::fs::create_dir_all(&folder).unwrap();
+                    let mut command = Command::new(&this);
+                    // (nothing of this machine's own credentials, nor r-object's shared store)
+                    for name in CREDENTIAL_VARIABLES.into_iter().chain([COOKIE_SETTING, "R_OBJECT_COOKIE_ENV", "R_INTERFACE_COOKIE_ENV"]) {
+                        command.env_remove(name);
+                    }
+                    command.env(ROLE, &folder).env("R_OBJECT_STATE_DIR", folder.join("state")).env("R_OBJECT_STORE", "0").env("R_OBJECT_ROBLOX_CONTENT", folder.join("content"));
+                    if from == "variable" {
+                        command.env(API_KEY_VARIABLE, DUMMY);
+                    } else {
+                        let file = folder.join("key.env");
+                        std::fs::write(&file, format!("{API_KEY_VARIABLE}=\"{DUMMY}\"\n")).unwrap();
+                        command.env("R_INTERFACE_COOKIE_ENV", file);
+                    }
+                    run(&mut command, from);
+                    let _ = std::fs::remove_dir_all(&folder);
+                }
+            }
+            Ok("child") => {
+                assert!(std::env::var_os(API_KEY_VARIABLE).is_none() && std::env::var_os("R_INTERFACE_COOKIE_ENV").is_none(), "a child inherits the key");
+                assert!(std::env::vars_os().all(|(_, value)| !value.to_string_lossy().contains(DUMMY)), "a child has the key under another name");
+            }
+            Ok(folder) => {
+                // SAFETY: this test process runs this one test, on one thread
+                unsafe {
+                    take_api_key_from_environment();
+                    drop_account_from_environment(false);
+                }
+                check(Path::new(folder));
+                run(Command::new(&this).env(ROLE, "child"), "a child process");
+            }
+        }
+    }
+
+    /// `assets` has the key it was handed, and shows it nowhere
+    #[cfg(feature = "desktop")]
+    pub(crate) fn assert_handed(assets: &r_object_assets::Assets) {
+        assert_eq!(assets.api_key_source().as_deref(), Some("given by the program"));
+        assert!(assets.has_api_key());
+        let error = assets.fetch("rbxassetid://1").unwrap_err();
+        let shown = format!("{error} {error:?} {:?} {:?}", assets.config(), assets.api_key_source());
+        assert!(!shown.contains(DUMMY), "{shown}");
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -2738,6 +2815,52 @@ pub(crate) mod tests {
         let mut render = Command::new("r-interface");
         with_api_key(&mut render);
         assert_eq!(render.get_envs().map(|(name, value)| (name.to_string_lossy().into_owned(), value.map(|value| value.to_string_lossy().into_owned()))).collect::<Vec<_>>(), [(API_KEY_VARIABLE.to_string(), Some("dummy-startup-key".to_string()))]);
+    }
+
+    /// What r-interface downloads itself (the GUI's images, the world GUIs', cloud fonts) and the ViewportFrame worker have
+    /// the key r-interface started with, from the variable and from the file
+    #[test]
+    fn the_downloader_and_the_viewport_worker_have_the_key_r_interface_started_with() {
+        key_handover::started_with_a_key("download::tests::the_downloader_and_the_viewport_worker_have_the_key_r_interface_started_with", |folder| {
+            // (r-object's own lookup finds none by now, which left private meshes out of the world)
+            let state = |name: &str| r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(folder.join(name)) };
+            assert!(!r_object_assets::Assets::new(state("own")).has_api_key(), "r-object finds a key itself");
+            assert!(in_process_assets(state("handed")).has_api_key(), "r-object is handed the key");
+            let downloader = Downloader::new(Path::new("."));
+            let key = (downloader.load_api_key)();
+            assert!(key == Some(Ok(ApiKey(key_handover::DUMMY.into()))), "the downloader's key");
+            assert!(!format!("{key:?}").contains(key_handover::DUMMY));
+            let mut worker = Command::new("worker");
+            for_viewport_worker(&mut worker);
+            assert!(worker.get_envs().any(|(name, value)| name == API_KEY_VARIABLE && value.is_some_and(|value| value == key_handover::DUMMY)), "the worker's key");
+        });
+    }
+
+    /// A store made by r-object's own constructor finds no API key in this process (it left the environment at startup), so
+    /// private assets would be missing from what it draws: every one is made by [`in_process_assets`]
+    #[test]
+    fn every_r_object_asset_store_of_this_process_is_handed_the_key() {
+        let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let (mut files, mut found) = (0, Vec::new());
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    files += 1;
+                    let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+                    // (a file's tests, its last module, may make one of their own)
+                    // (written in two parts, so that this line is not what it finds in this file)
+                    let code = text.rsplit_once(concat!("mod ", "tests {")).map_or(text.as_str(), |(code, _)| code);
+                    if code.contains("Assets::new(") {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+        assert!(files > 100, "{files} files");
+        assert!(found.is_empty(), "use download::in_process_assets: {found:?}");
     }
 
     /// The former tools/tests/asset_records.mjs: the cache serves only what r-interface downloaded

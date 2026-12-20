@@ -202,13 +202,18 @@ mod draw {
     }
 
     fn renderer(repo: &Path, offline: bool) -> anyhow::Result<r_object::render::Renderer> {
+        let assets = assets(repo, offline);
+        let gpu = Arc::new(r_object::render::gpu::Gpu::new()?);
+        r_object::render::Renderer::new(gpu, assets)
+    }
+
+    /// r-object's assets for the sky (its textures may be private ones), with the user's API key
+    pub(super) fn assets(repo: &Path, offline: bool) -> r_object::r_object_assets::Assets {
         // r-object's caches beside r-interface's (as `r-interface play`'s): the content store every build shares holds the assets
         if std::env::var_os("R_OBJECT_STATE_DIR").is_none() {
             r_object::output::set_state_dir(crate::engine::state_dir(repo).join("r-object"));
         }
-        let config = asset_config(r_object::output::state_dir(), offline, std::env::var_os("R_OBJECT_ROBLOX_CONTENT"));
-        let gpu = Arc::new(r_object::render::gpu::Gpu::new()?);
-        r_object::render::Renderer::new(gpu, r_object::r_object_assets::Assets::new(config))
+        crate::download::in_process_assets(asset_config(r_object::output::state_dir(), offline, std::env::var_os("R_OBJECT_ROBLOX_CONTENT")))
     }
 
     /// r-object's asset config for the sky: Roblox's built-in content (the default sky's textures, the sun and the moon)
@@ -315,6 +320,15 @@ mod tests {
         assert!(matches!(super::sky(&default_sky(), 64, 40, &repo), Sky::Ready(again) if Arc::ptr_eq(&again, &rgba)));
         assert_eq!(revision, super::revision());
         assert!(uri(&default_sky()).starts_with("r-interface-sky://"));
+    }
+
+    /// The sky's textures are asked for with the API key r-interface started with, as the GUI's images are; no child process
+    /// gets it
+    #[test]
+    fn the_sky_has_the_api_key_r_interface_started_with() {
+        crate::download::key_handover::started_with_a_key("backdrop::tests::the_sky_has_the_api_key_r_interface_started_with", |folder| {
+            crate::download::key_handover::assert_handed(&super::draw::assets(folder, true));
+        });
     }
 
     /// The sky's built-in files (`rbxasset://`) come from the content folder r-interface was given
