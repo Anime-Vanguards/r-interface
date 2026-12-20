@@ -25,6 +25,26 @@
 			"why": "recorded second in its session: billboard-offset-axes left its boards in the workspace, and they show in this picture; also the wall haze (2 to 4 of 255). Replaced by a recording made with the recorder resetting the workspace after every take"
 		}
 	],
-	"recorded": null,
-	"why": "the scene changed since its recording: record it again"
+	"recorded": {
+		"folder": "ui-world/billboard-text-pens/2026-12-20-112352-38e7db-auto",
+		"source": "studio-automation ui-world/billboard-text-pens/2026-12-20-112352-38e7db-auto",
+		"studio": "Roblox 0.751.0.7511587 client",
+		"started_utc": "2026-12-20T11:24:31.743Z",
+		"repeats": 3,
+		"text_drawing": "whole"
+	},
+	"rows": [
+		[
+			"ViewportSize",
+			[
+				1920,
+				1080
+			]
+		]
+	],
+	"pixels": {
+		"file": "billboard-text-pens.studio.png",
+		"scale": 1.5,
+		"folder": "pictures"
+	}
 }
