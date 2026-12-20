@@ -5,8 +5,8 @@
 //! Text is laid out in the order it is written: the lines break there, and their widths, TextBounds and alignment do not depend on
 //! its direction. [`order`] then puts each line's glyphs in the order they are drawn in, from left to right, with pens that follow
 //! it. The crate unicode-bidi gives the levels; this module adds what UAX #9 leaves to the program that draws: the whitespace a line
-//! ends with (L1), marks kept on their base (L3) and mirrored brackets (L4). Letters that join (Arabic) keep the shapes the
-//! layout gave them.
+//! ends with (L1), marks kept on their base (L3) and mirrored brackets (L4). Letters that join (Arabic) have the shapes their
+//! neighbours give them already (opentype.rs `shape_harfbuzz`).
 
 use r_engine::gui::text::TextDirection;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};

@@ -1023,7 +1023,7 @@ impl Font {
     /// `OpenType.Shape`: shapes (code, cluster) pairs with the default features (plus `extra` GSUB
     /// features); advances and offsets in font units.
     pub fn shape(&self, codepoints: &[(u32, u32)], extra: Option<&[&str]>) -> Vec<GlyphInfo> {
-        if codepoints.iter().any(|&(code, _)| indic(code) || combining(code))
+        if codepoints.iter().any(|&(code, _)| indic(code) || arabic(code) || combining(code))
             && let Some(shaped) = self.shape_harfbuzz(codepoints, extra)
         {
             return shaped;
@@ -1066,17 +1066,24 @@ impl Font {
             buffer.add(char::from_u32(code).unwrap_or('\u{FFFD}'), cluster);
         }
         buffer.guess_segment_properties();
-        buffer.set_direction(rustybuzz::Direction::LeftToRight);
+        // (Arabic letters take the form their neighbours give them, which HarfBuzz works out in its own direction: "\u{645}\u{631}\u{62D}\u{628}\u{627} 2025 abc"
+        // is 104 px at 22 in Studio 0.751, recording ui-text/text-direction, and 112 letter by letter)
+        let right_to_left = codepoints.iter().any(|&(code, _)| arabic(code));
+        buffer.set_direction(if right_to_left { rustybuzz::Direction::RightToLeft } else { rustybuzz::Direction::LeftToRight });
         let features: Vec<rustybuzz::Feature> = extra.into_iter().flatten().filter_map(|tag| tag.parse().ok()).collect();
         let shaped = rustybuzz::shape(&face, &features, buffer);
-        Some(
+        let mut glyphs: Vec<GlyphInfo> =
             shaped
                 .glyph_infos()
                 .iter()
                 .zip(shaped.glyph_positions())
                 .map(|(info, position)| GlyphInfo { glyph: info.glyph_id, cluster: info.cluster, advance: position.x_advance as i64, x_offset: position.x_offset as i64, y_offset: position.y_offset as i64, kern: [0; 2] })
-                .collect(),
-        )
+                .collect();
+        if right_to_left {
+            // (back in the order it is written: direction.rs puts a line's glyphs in the order they are drawn in)
+            glyphs.reverse();
+        }
+        Some(glyphs)
     }
 }
 
@@ -1085,6 +1092,11 @@ impl Font {
 #[inline]
 pub(super) fn combining(code: u32) -> bool {
     matches!(code, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20E2 | 0x20E4..=0x20F0 | 0xFE20..=0xFE2F)
+}
+
+/// A letter of the Arabic script, presentation forms included
+fn arabic(code: u32) -> bool {
+    matches!(code, 0x0600..=0x06FF | 0x0750..=0x077F | 0x0870..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFE)
 }
 
 /// A letter of an Indic script (Devanagari to Malayalam, and Sinhala), which HarfBuzz shapes with its Indic shaper
