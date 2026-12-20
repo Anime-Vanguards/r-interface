@@ -161,12 +161,24 @@ Case("InputObject.Delta", "A Vector3 describing the delta (change) between input
 	Try(function()
 		Move(130, 120)
 		Is(Last ~= nil, "InputChanged fired")
-		Near(Vector2.new(Last.X, Last.Y), Vector2.new(30, 20), "delta", 0.5)
-		Eq(Last.Z, 0, "Z")
+		Eq(Last, Vector3.zero, "a free mouse's delta")
+		for _, Behavior in { Enum.MouseBehavior.LockCurrentPosition, Enum.MouseBehavior.LockCenter } do
+			UIS.MouseBehavior = Behavior
+			Frames()
+			Last = nil
+			Send({ type = "move", dx = 30, dy = 20 })
+			Frames()
+			Is(Last ~= nil, `InputChanged fired, {Behavior.Name}`)
+			Near(Vector2.new(Last.X, Last.Y), Vector2.new(30, 20), `delta, {Behavior.Name}`, 0.5)
+			Eq(Last.Z, 0, "Z")
+		end
 	end, function()
 		C:Disconnect()
+		UIS.MouseBehavior = Enum.MouseBehavior.Default
 	end)
-end, { known = "r-interface's InputChanged for an unlocked mouse move passes a Delta of 0, 0, 0 (a 30, 20 px move)" })
+end, {
+	studio = "a 30, 20 px move has a Delta of 0, 0 while the mouse is free, and of 30, 20 while MouseBehavior locks it, recording docs_input_play_7, made with our own automation tool",
+})
 Case("InputObject.Position", "For the mouse wheel input, the Z component describes whether the wheel was moved forward (positive number), backwards (negative number)", function()
 	Move(500, 300)
 	local Z = {}
@@ -259,17 +271,28 @@ Case("UserInputService.MouseDeltaSensitivity", "When sensitivity is 0, events th
 	Try(function()
 		UIS.MouseDeltaSensitivity = 1
 		Move(130, 120)
-		Is(#Deltas >= 1 and Deltas[#Deltas].Magnitude > 1, "a delta at sensitivity 1")
-		table.clear(Deltas)
-		UIS.MouseDeltaSensitivity = 0
-		Move(160, 140)
-		Is(#Deltas >= 1, "InputChanged still fires")
-		Eq(Deltas[#Deltas], Vector3.zero, "delta at sensitivity 0")
+		Is(#Deltas >= 1, "InputChanged fires for a free mouse")
+		Eq(Deltas[#Deltas], Vector3.zero, "a free mouse's delta at sensitivity 1")
+		UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
+		for _, Sensitivity in { 1, 2, 0 } do
+			UIS.MouseDeltaSensitivity = Sensitivity
+			Frames()
+			table.clear(Deltas)
+			Send({ type = "move", dx = 30, dy = 20 })
+			Frames()
+			Is(#Deltas >= 1, `InputChanged still fires at sensitivity {Sensitivity}`)
+			local Delta = Deltas[#Deltas]
+			Near(Vector2.new(Delta.X, Delta.Y), Vector2.new(30, 20) * Sensitivity, `delta at sensitivity {Sensitivity}`, 0.5)
+			Near(UIS:GetMouseDelta(), Vector2.new(30, 20) * Sensitivity, `GetMouseDelta at sensitivity {Sensitivity}`, 0.5)
+		end
 	end, function()
 		C:Disconnect()
+		UIS.MouseBehavior = Enum.MouseBehavior.Default
 		UIS.MouseDeltaSensitivity = Before
 	end)
-end, { known = "r-interface's MouseMovement Delta is 0, 0, 0 at every sensitivity, so sensitivity 0 cannot be told apart" })
+end, {
+	studio = "under LockCenter a 30, 20 px move has a Delta of 30, 20 at sensitivity 1, 60, 40 at 2 and 0, 0 at 0, where InputChanged still fires; a free mouse's is 0, 0 at 1 as at 0, recording docs_input_play_7, made with our own automation tool",
+})
 Case("UserInputService:CreateVirtualInput", "This method throws a runtime error if VirtualInput is not supported in the current context ... or if target is invalid, unparented, or inaccessible to the calling script", function()
 	Is(not pcall(function()
 		UIS:CreateVirtualInput(Instance.new("ScreenGui"))
