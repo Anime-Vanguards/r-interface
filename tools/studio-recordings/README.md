@@ -62,6 +62,8 @@ The output is what `tools/parity-page/collect.mjs` reads. How it scores:
 - A value matches when it is exactly Studio's at 32-bit float precision (Roblox's Vector2 and UDim2 hold float32).
   A scene's case matches only when every one of its values does.
 - A picture matches when no channel of any pixel is more than 2/255 from Studio's.
+- A `ui-world` scene's picture is of BillboardGuis and SurfaceGuis in the 3D world: a headless `r-interface play` builds the scene on its
+  client and draws the world alone. Every other picture is `r-interface render`'s.
 - A picture with text is scored only when Studio drew its text as r-interface does, on whole or at quarter pixels
   (`recorded.text_drawing`, read from a picture at the start of each recording session, and from r-interface's own picture of the
   same label; `text-drawing.mjs`). Drawn the other way, it is listed as not scored, to be recorded again. The same Studio version,

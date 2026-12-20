@@ -11,7 +11,8 @@
 // text measures 0 px wide; a family that is missing is measured in another one. On such a machine the scene is recorded as not
 // run here (`notRun`, with the reason), which the page counts as neither a match nor a miss, and so is a picture whose Studio
 // capture this copy of the repository does not hold. With --pixels, a pixel scene is also drawn at the recording's scale and its
-// pixels compared: they match when no channel of any pixel differs from Studio's by more than 2/255.
+// pixels compared: they match when no channel of any pixel differs from Studio's by more than 2/255. A picture of the 3D world
+// (the ui-world scenes: BillboardGuis and SurfaceGuis on parts) is drawn by a headless `r-interface play`, as `render` draws none of it.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -220,6 +221,58 @@ function render(engine, entry, work, pixels, how = {}) {
 	return { rows: new Map(value.rows ?? []), png: pixels ? png : null, missing: missingFonts(scene.diagnostics) };
 }
 
+// Whether a scene's picture is of the 3D world, which `render --fixture` draws nothing of
+export const drawsWorld = ({ area }) => area === 'ui-world';
+
+// How many frames, at 60 a second, such a scene plays before its picture is taken, and again when it printed no result in those
+// (its character's spawn and its camera come first, and it prints 60 frames after it was built)
+export const PLAY_FRAMES = [300, 3600];
+
+// What a headless `r-interface play` is sent for a scene's picture: the scene on the client, as a client's script would build it, its
+// frames, and the world alone as a picture (no top bar or player list over it)
+export function playCommands(data, frames, png) {
+	const source = `local fixture = (function()\n${data.fixture}\nend)()
+local screen = Instance.new("ScreenGui")
+screen.IgnoreGuiInset = true
+local target = Instance.new("Frame")
+target.Size = UDim2.fromScale(1, 1)
+target.BackgroundTransparency = 1
+target.Parent = screen
+screen.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+fixture(target)`;
+	return [
+		{ cmd: 'eval', side: 'client', source },
+		{ cmd: 'step', frames },
+		{ cmd: 'screenshot', layer: 'world', file: png },
+		{ cmd: 'quit' },
+	];
+}
+
+const EMPTY_PLACE = '<roblox version="4"><Item class="Workspace" referent="W"><Properties><string name="Name">Workspace</string></Properties></Item></roblox>';
+
+// The picture of a scene in the 3D world, as `r-interface play` draws it: the PNG's path
+export function playedWorld(engine, entry, work, { online = false, env = process.env, run = execFileSync } = {}) {
+	const { data } = entry;
+	const out = join(work, `play-${entry.area}-${entry.scene}`);
+	const state = join(work, 'state');
+	for (const dir of [out, state]) mkdirSync(dir, { recursive: true });
+	const place = join(out, 'place.rbxlx');
+	writeFileSync(place, EMPTY_PLACE);
+	const png = join(out, 'world.png');
+	const [w, h] = data.viewport;
+	for (const frames of PLAY_FRAMES) {
+		// (a picture an earlier run left is never this run's)
+		rmSync(png, { force: true });
+		const input = playCommands(data, frames, png).map((command) => `${JSON.stringify(command)}\n`).join('');
+		const stdout = String(run(engine, ['play', place, '--headless', '--viewport', `${w}x${h}`, '--scale', String(data.pixels.scale), '--out', out, ...(online ? [] : ['--offline'])],
+			{ input, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true, env: { ...env, R_INTERFACE_STATE_DIR: state } }));
+		const failed = stdout.split(/\r?\n/).filter((line) => line.startsWith('@@R-INTERFACE ')).map((line) => JSON.parse(line.slice('@@R-INTERFACE '.length))).find((reply) => reply.type === 'error' || reply.status === 'error');
+		if (failed) throw new Error(`r-interface play: ${failed.message ?? failed.error ?? JSON.stringify(failed).slice(0, 200)}`);
+		if (stdout.includes(`@@H ${data.run_id} 0/`)) return png;
+	}
+	throw new Error(`the scene printed no result in ${PLAY_FRAMES.at(-1)} frames of r-interface play`);
+}
+
 // The font families a render drew or measured in another font because this machine has no file for them, by name
 export function missingFonts(diagnostics) {
 	// (an empty list is written as {})
@@ -257,8 +310,10 @@ export function runScene(engine, entry, { work, fonts, pixels, text = () => null
 		return { values: { notRun }, ...(data.pixels ? { pixels: pictureHere() ?? { notRun } } : {}) };
 	}
 	const record = {};
+	let lacks = [];
 	try {
 		const { rows, missing } = render(engine, entry, work, false, { online, env });
+		lacks = missing;
 		record.values = missing.length ? { notRun: NOT_RUN.family(missing) } : compareRows(data.rows, rows);
 	} catch (error) {
 		record.values = { note: `r-interface failed: ${String(error.message).split('\n')[0]}` };
@@ -268,7 +323,7 @@ export function runScene(engine, entry, { work, fonts, pixels, text = () => null
 		if (absent) record.pixels = absent;
 		else {
 			try {
-				const { png, missing } = render(engine, entry, work, true, { online, env });
+				const { png, missing } = drawsWorld(entry) ? { png: playedWorld(engine, entry, work, { online, env }), missing: lacks } : render(engine, entry, work, true, { online, env });
 				const refusal = missing.length ? { notRun: NOT_RUN.family(missing) } : textRefusal(data, data.fonts ? text() : null);
 				record.pixels = refusal ?? comparePixels(decodePng(readFileSync(capture)), decodePng(readFileSync(png)));
 			} catch (error) {

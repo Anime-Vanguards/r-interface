@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { comparePixels, compareRows, crc32, decodePng, loadPublished, missingFonts, NOT_RUN, outputText, parseEnvelope, RENDER_SECONDS, renderSize, robloxFonts, ROOT, runScene, sameValue, textRefusal } from './run.mjs';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, drawsWorld, missingFonts, NOT_RUN, outputText, parseEnvelope, PLAY_FRAMES, playCommands, playedWorld, RENDER_SECONDS, renderSize, robloxFonts, ROOT, runScene, sameValue, textRefusal } from './run.mjs';
 import { textDrawing } from './text-drawing.mjs';
 import { faceOf, LIST, OPEN_MARKER, prepareFonts } from './fonts.mjs';
 import { sceneCase, studioCases } from '../parity-page/check-installed.mjs';
@@ -57,6 +57,39 @@ test('a scene is read after a second, and again after longer when it printed not
 	assert.equal(outputText({ output: {} }), '');
 	assert.equal(outputText({}), '');
 	assert.equal(outputText({ output: [{ message: 'a' }, { message: '@@H x 0/1' }] }), 'a\n@@H x 0/1');
+});
+
+test('a picture of the 3D world is drawn by a headless r-interface play, longer when the scene printed nothing in time', () => {
+	assert.ok(drawsWorld({ area: 'ui-world' }) && !drawsWorld({ area: 'ui-draw' }));
+	const data = { run_id: 'R', viewport: [1920, 1080], pixels: { scale: 1.5 }, fixture: 'return function(Target) print("built", Target) end' };
+	const commands = playCommands(data, 300, 'x.png');
+	assert.deepEqual(commands.map((c) => c.cmd), ['eval', 'step', 'screenshot', 'quit']);
+	assert.ok(commands[0].side === 'client' && commands[0].source.includes(data.fixture));
+	assert.deepEqual([commands[1].frames, commands[2].layer, commands[2].file], [300, 'world', 'x.png']);
+	const work = mkdtempSync(join(tmpdir(), 'r-interface-played-world-'));
+	try {
+		const entry = { area: 'ui-world', scene: 'boards', data };
+		// (an engine that answers with `replies[k]` on its k-th run)
+		const engine = (replies) => {
+			const runs = [];
+			const run = (exe, argv, { input }) => { runs.push({ argv, input: input.trim().split('\n').map((line) => JSON.parse(line)) }); return replies[runs.length - 1]; };
+			return { run, runs };
+		};
+		const result = '@@R-INTERFACE {"type":"step","output":{"lines":["@@H R 0/1 00000000 2"]}}\n';
+		const late = engine(['@@R-INTERFACE {"type":"step"}\n', result]);
+		const png = playedWorld('engine', entry, work, { run: late.run });
+		assert.equal(late.runs.at(-1).input[2].file, png);
+		assert.deepEqual(late.runs.map((r) => r.input[1].frames), PLAY_FRAMES);
+		assert.deepEqual([late.runs[0].argv[0], ...late.runs[0].argv.slice(2, 7)], ['play', '--headless', '--viewport', '1920x1080', '--scale', '1.5']);
+		assert.ok(late.runs[0].argv.includes('--offline'));
+		const online = engine([result]);
+		playedWorld('engine', entry, work, { run: online.run, online: true });
+		assert.ok(online.runs.length === 1 && !online.runs[0].argv.includes('--offline'));
+		assert.throws(() => playedWorld('engine', entry, work, { run: engine(['', '']).run }), /printed no result/);
+		assert.throws(() => playedWorld('engine', entry, work, { run: engine(['@@R-INTERFACE {"type":"error","message":"no adapter"}\n']).run }), /no adapter/);
+	} finally {
+		rmSync(work, { recursive: true, force: true });
+	}
 });
 
 test('values match exactly at float32 precision, in Studio\'s order', () => {
