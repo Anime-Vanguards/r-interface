@@ -823,7 +823,7 @@ fn color_json(color: &Option<[f64; 3]>) -> Option<Json> {
 /// is not, in the run's colour and stroke and outside its decorations; and, when no glyph is kept before
 /// it, the same in the label's colour (fixtures/text-probe-richtrunc.luau: 0 px over tolerance with the
 /// label's glyph synthesized, 37 or more per label with the run's own face at any quarter pixel).
-fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::text::Run], lines: &[Line], ellipsis: bool) -> Json {
+fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::text::Run], lines: &[Line], ellipsis: bool, size: f64) -> Json {
     let (family, weight, style) = font_parts(ctx, id);
     let mut result = Vec::new();
     for run in runs {
@@ -847,7 +847,9 @@ fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::
             if let Some(color) = color_json(&stroke.color) {
                 map.insert("color".into(), color);
             }
-            map.insert("thickness".into(), number(stroke.thickness));
+            // Measured (Studio 0.751, recording ui-richtext/tags-stroke): thickness 0.1 scaled is 2.8 px on text of 28, the share of the
+            // text's size a UIStroke's ScaledSize is
+            map.insert("thickness".into(), number(if stroke.scaled { f32r(stroke.thickness * size) } else { stroke.thickness }));
             map.insert("transparency".into(), number(stroke.transparency));
             map.insert("joins".into(), Json::String(stroke.joins.clone()));
             entry.insert("stroke".into(), Json::Object(map));
@@ -1559,7 +1561,7 @@ fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record
     if let Some(runs) = &result.runs {
         export.insert("rich".into(), Json::Bool(true));
         let ellipsis = result.lines.iter().any(|line| line.glyphs.last().is_some_and(|glyph| glyph.is_ellipsis()));
-        let mut runs = export_runs(ctx, text, id, runs, &result.lines, ellipsis);
+        let mut runs = export_runs(ctx, text, id, runs, &result.lines, ellipsis, info.effective_size);
         // (a <font size> run's glyphs carry their exact ppem in scaled text: no stretch)
         if info.world_scale.is_some() {
             for run in runs.as_array_mut().into_iter().flatten() {

@@ -20,6 +20,8 @@ pub struct Stroke {
     /// None: an unparseable `color` attribute (the Luau ParseColor returned nil).
     pub color: Option<Color>,
     pub thickness: f64,
+    /// `sizing="scaled"`: the thickness is a share of the text's size
+    pub scaled: bool,
     pub transparency: f64,
     pub joins: String,
 }
@@ -459,6 +461,7 @@ pub fn parse(fonts: &mut FontRegistry, source: &[u8]) -> (Vec<Run>, bool) {
                         next.stroke = Some(Stroke {
                             color: Some(color(b"color")?.unwrap_or([0.0, 0.0, 0.0])),
                             thickness: number(b"thickness", number_value)?.or(number(b"th", number_value)?).unwrap_or(1.0),
+                            scaled: attribute(attributes, b"sizing").is_some_and(|sizing| sizing.eq_ignore_ascii_case(b"scaled")),
                             transparency: number(b"transparency", number_value)?.or(number(b"tr", number_value)?).unwrap_or(0.0),
                             joins: text_of(joins),
                         });
