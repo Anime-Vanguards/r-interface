@@ -1789,8 +1789,11 @@ impl TextEngine {
         }
         let mut fits = lines.len() <= fit;
         if let Some(bounds_box) = bounds_box {
-            for line in &lines {
-                if line.width > bounds_box + 1e-6 {
+            for (index, line) in lines.iter().enumerate() {
+                // Measured (Studio 0.751: "two words      " in ui-text/text-whitespace, "trailing spaces here   " in 54 boxes of
+                // ui-text/text-wrap-scaled-lineheight): the spaces a wrapped text ends with hang over its box
+                let hanging = if max_width.is_some() && index + 1 == lines.len() { trailing_space(line).min(line.width) } else { 0.0 };
+                if line.width - hanging > bounds_box + 1e-6 {
                     fits = false;
                 }
             }
