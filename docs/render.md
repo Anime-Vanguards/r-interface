@@ -60,6 +60,18 @@ Every render writes into `--out` (and prints diagnostics to stderr):
 - `dependencies.json`: every source file required during the run.
 - `manifest.json`, `glyphs.png`, and `assets/`: bundled glyph atlas and hard links to cached images.
 
+In a newly generated `scene.json` and in session replies, these four fields of `diagnostics` are arrays, including `[]` when empty.
+Older scenes can have `{}` for an empty list in any of these fields. Readers accept both forms.
+
+| Field | Each entry |
+| --- | --- |
+| `fonts` | A font diagnostic with `key` and `message` |
+| `missingFontAssets` | A cloud font asset ID or versioned URI as a string |
+| `output` | A script output line with `kind`, `message` and `time`, in the order written |
+| `unemulated` | An API `member` and its use `count` |
+
+The scene's top-level `fonts` registry is separate. Diagnostic objects such as `studioOnly` and `timings` remain objects.
+
 
 For details on the background render service, kept runs, `--no-service`, and `--isolated`, see [live-preview.md](live-preview.md#how-a-render-runs).
 

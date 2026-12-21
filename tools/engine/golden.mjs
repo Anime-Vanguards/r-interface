@@ -1185,6 +1185,10 @@ function normalizeScene(scene) {
 		delete copy.diagnostics.timings;
 		// (advice on what to mount, made from the failure the output already records: native/src/rojo.rs)
 		delete copy.diagnostics.hint;
+		// Match the recorded digests for empty lists only (native/src/engine/golden.rs).
+		for (const key of ["fonts", "missingFontAssets", "output", "unemulated"]) {
+			if (Array.isArray(copy.diagnostics[key]) && !copy.diagnostics[key].length) copy.diagnostics[key] = {};
+		}
 		for (const key of ["fonts", "missingFontAssets"]) {
 			if (Array.isArray(copy.diagnostics[key])) copy.diagnostics[key] = [...copy.diagnostics[key]].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 		}

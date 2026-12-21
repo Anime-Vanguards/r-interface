@@ -256,6 +256,5 @@ pub fn output(engine: &Engine) -> Json {
             Json::Object(line)
         })
         .collect();
-    // (Lune's encoder writes an empty list as `{}`, as the rest of the scene)
-    if lines.is_empty() { Json::Object(Map::new()) } else { Json::Array(lines) }
+    Json::Array(lines)
 }

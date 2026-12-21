@@ -1000,18 +1000,8 @@ fn error_reply(error: &LuaError) -> Json {
 
 pub(crate) const PREFIX: &str = "@@R-INTERFACE ";
 
-/// Luau's serializer writes an empty table as `{}`.
-fn empty_arrays_as_objects(value: &mut Json) {
-    match value {
-        Json::Array(items) if items.is_empty() => *value = Json::Object(Map::new()),
-        Json::Array(items) => items.iter_mut().for_each(empty_arrays_as_objects),
-        Json::Object(map) => map.values_mut().for_each(empty_arrays_as_objects),
-        _ => {}
-    }
-}
-
 fn write_reply(out: &mut impl Write, buf: &mut Vec<u8>, mut reply: Json, flush: bool) -> std::io::Result<()> {
-    empty_arrays_as_objects(&mut reply);
+    super::export::prepare_json(&mut reply);
     buf.clear();
     buf.extend_from_slice(PREFIX.as_bytes());
     if let Err(e) = serde_json::to_writer(&mut *buf, &reply) {
@@ -1042,7 +1032,7 @@ fn strip_scene_volatile(scene: &mut Json) {
 }
 
 fn write_dedup_scene(out: &mut impl Write, buf: &mut Vec<u8>, prev_scene: &mut Option<Json>, mut reply: Json) -> std::io::Result<()> {
-    empty_arrays_as_objects(&mut reply);
+    super::export::prepare_json(&mut reply);
     let mut cur_scene = reply.get_mut("scene").map(Json::take).unwrap_or(Json::Null);
     strip_scene_volatile(&mut cur_scene);
     if !cur_scene.is_object() || scene_has_editable_images(&cur_scene) {
@@ -1145,7 +1135,7 @@ struct DigestedScene {
 /// {...}}` for a scene whose digest is the checker's alone to make (golden.rs). The scene was exported
 /// in full either way; one that equals the scene before it (timings aside) has that scene's digest.
 fn write_digested_scene(out: &mut impl Write, buf: &mut Vec<u8>, last: &mut Option<DigestedScene>, digests: SceneDigests<'_>, mut reply: Json) -> std::io::Result<()> {
-    empty_arrays_as_objects(&mut reply);
+    super::export::prepare_json(&mut reply);
     let mut scene = reply.get_mut("scene").map(Json::take).unwrap_or(Json::Null);
     strip_scene_volatile(&mut scene);
     let digest = match last.take() {
@@ -1258,6 +1248,26 @@ pub fn run_stdio(lua: &Lua, session: &mut Session) -> Result<(), String> {
 mod dedup_tests {
     use super::*;
 
+    #[test]
+    fn diagnostic_lists_in_ready_replies_keep_their_contents() {
+        for diagnostics in [
+            json!({"fonts": [], "missingFontAssets": [], "output": [], "unemulated": [], "studioOnly": {}}),
+            json!({
+                "fonts": [{"key": "family", "message": "no face"}],
+                "missingFontAssets": ["6", "rbxassetid://5&version=4"],
+                "output": [{"kind": "warn", "message": "first", "time": 0}, {"kind": "print", "message": "second", "time": 1}],
+                "unemulated": [{"member": "Example.Method", "count": 2}],
+                "studioOnly": {"count": 0}
+            }),
+        ] {
+            let mut wire = Vec::new();
+            write_reply(&mut wire, &mut Vec::new(), json!({"type": "ready", "diagnostics": diagnostics, "fonts": []}), false).unwrap();
+            let reply: Json = serde_json::from_slice(&wire[PREFIX.len()..]).unwrap();
+            assert_eq!(reply["diagnostics"], diagnostics);
+            assert_eq!(reply["fonts"], json!({}));
+        }
+    }
+
     /// A session answered with digests: each scene's digest (the one before's when only its timings
     /// changed), the scene itself where the checker must digest it or asked for it, and the last scene
     /// at the end when only its digest went out
@@ -1277,9 +1287,9 @@ mod dedup_tests {
         let again = json!({ "nodes": [{ "id": 1, "children": [] }], "diagnostics": { "timings": { "total": 0.2 }, "hint": "x", "output": [] } });
         let moved = json!({ "nodes": [{ "id": 1, "children": [], "x": 2 }], "diagnostics": { "timings": { "total": 0.1 }, "output": [] } });
         let editable = json!({ "nodes": [], "images": ["C:/state/editable-images/7-1.png"] });
-        // (empty arrays are written as objects, as every reply's are; the timings and the hint are no part)
-        let written_first = json!({ "nodes": [{ "id": 1, "children": {} }], "diagnostics": { "output": {} } });
-        let written_moved = json!({ "nodes": [{ "id": 1, "children": {}, "x": 2 }], "diagnostics": { "output": {} } });
+        // The empty children table stays an object, but diagnostics.output stays a list.
+        let written_first = json!({ "nodes": [{ "id": 1, "children": {} }], "diagnostics": { "output": [] } });
+        let written_moved = json!({ "nodes": [{ "id": 1, "children": {}, "x": 2 }], "diagnostics": { "output": [] } });
         let digest = normalizer.session_scene_digest(&written_first).unwrap();
         let digest_moved = normalizer.session_scene_digest(&written_moved).unwrap();
         assert_ne!(digest, digest_moved);
@@ -1436,9 +1446,7 @@ mod dedup_tests {
         let mut prev_scene = None;
         let mut expected_scenes = Vec::new();
         for frame in &frames {
-            let mut expected = frame.clone();
-            empty_arrays_as_objects(&mut expected);
-            let mut scene = expected["scene"].clone();
+            let mut scene = frame["scene"].clone();
             strip_scene_volatile(&mut scene);
             expected_scenes.push(scene);
             write_dedup_scene(&mut wire, &mut buf, &mut prev_scene, frame.clone()).unwrap();

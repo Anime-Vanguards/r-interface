@@ -42,6 +42,39 @@ use super::{
     world::WorldGui,
 };
 
+/// These fields are lists even when the run has no diagnostics to report.
+pub(super) const DIAGNOSTIC_LISTS: [&str; 4] = ["fonts", "missingFontAssets", "output", "unemulated"];
+
+/// Keep Luau's empty-table encoding except for the typed lists in a scene or a session reply.
+pub(super) fn prepare_json(value: &mut Json) {
+    empty_arrays_as_objects(value);
+    restore_diagnostic_lists(value);
+    if let Some(scene) = value.get_mut("scene") {
+        restore_diagnostic_lists(scene);
+    }
+}
+
+fn restore_diagnostic_lists(value: &mut Json) {
+    if let Some(diagnostics) = value.get_mut("diagnostics") {
+        for key in DIAGNOSTIC_LISTS {
+            if let Some(list) = diagnostics.get_mut(key)
+                && list.as_object().is_some_and(Map::is_empty)
+            {
+                *list = Json::Array(Vec::new());
+            }
+        }
+    }
+}
+
+fn empty_arrays_as_objects(value: &mut Json) {
+    match value {
+        Json::Array(items) if items.is_empty() => *value = Json::Object(Map::new()),
+        Json::Array(items) => items.iter_mut().for_each(empty_arrays_as_objects),
+        Json::Object(map) => map.values_mut().for_each(empty_arrays_as_objects),
+        _ => {}
+    }
+}
+
 /// Marker returned by the layout step (`story::layout`); the records themselves live in
 /// `engine.layout`.
 #[derive(Default)]

@@ -103,6 +103,16 @@ impl Drop for Setup {
     }
 }
 
+#[test]
+fn diagnostic_lists_include_empty_roster_output() {
+    let setup = setup("quiet");
+    std::fs::write(&setup.harness, "return { Server = function() end, Client = function() end }").unwrap();
+    let output = setup.run(&["--client-profile", ROSTER]);
+    assert_eq!(output.status, "ok");
+    let scene: Json = serde_json::from_str(&output.text).unwrap();
+    assert_eq!(scene["diagnostics"]["output"], serde_json::json!([]));
+}
+
 /// A scene's output lines as `side[userId] kind: message @time`
 fn lines(output: &SceneOutput) -> Vec<String> {
     output.scene["diagnostics"]["output"]

@@ -1227,10 +1227,9 @@ fn render(
     Ok(0)
 }
 
-/// The scene of a one-shot run, as `--out` writes it: sorted keys, empty arrays as objects (the Luau
-/// runtime's encoder), plus what the run reports.
+/// The scene of a one-shot run as `--out` writes it, plus what the run reports.
 pub struct SceneOutput {
-    /// The scene JSON as written (sorted keys, `[]` as `{}`)
+    /// The scene JSON as written (sorted keys, see `export::prepare_json`)
     pub text: String,
     /// The same scene as a value
     pub scene: Json,
@@ -2558,7 +2557,7 @@ fn scene_output_core(
     if let Some(timings) = scene.pointer_mut("/diagnostics/timings").and_then(Json::as_object_mut) {
         timings.insert("export".into(), export::number(export_start.elapsed().as_secs_f64()));
     }
-    empty_arrays_as_objects(&mut scene);
+    export::prepare_json(&mut scene);
     let nodes = scene.get("nodes").and_then(Json::as_array).map_or(0, Vec::len);
     let (lines, frames, seconds, fps) = {
         let state = engine.state.borrow();
@@ -2569,16 +2568,6 @@ fn scene_output_core(
     // (`text` false: a caller that may not need the text writes it itself, a batch job answered with the scene's digest)
     let text = if text { serde_json::to_string(&scene).map_err(|e| e.to_string())? } else { String::new() };
     Ok(SceneOutput { text, scene, status, nodes, lines, dependencies: super::lua::modules::required_files(engine), frames, seconds, fps })
-}
-
-/// Lune's JSON encoder writes an empty table as `{}`.
-fn empty_arrays_as_objects(value: &mut Json) {
-    match value {
-        Json::Array(items) if items.is_empty() => *value = Json::Object(Map::new()),
-        Json::Array(items) => items.iter_mut().for_each(empty_arrays_as_objects),
-        Json::Object(map) => map.values_mut().for_each(empty_arrays_as_objects),
-        _ => {}
-    }
 }
 
 
@@ -2746,6 +2735,18 @@ mod kept_tests {
 
     fn oracle_root() -> std::path::PathBuf {
         crate::engine::default_repo().join("tools/tests/oracle-root")
+    }
+
+    #[test]
+    fn diagnostic_lists_in_one_shot_json_are_arrays_even_when_empty() {
+        let output = run_once(&args(&fixture("corners.luau"), &oracle_root(), &[])).unwrap();
+        let scene: Json = serde_json::from_str(&output.text).unwrap();
+        assert_eq!(output.status, "ok");
+        for key in ["fonts", "missingFontAssets", "output", "unemulated"] {
+            assert_eq!(scene["diagnostics"][key], json!([]), "{key}");
+        }
+        assert!(scene["diagnostics"]["studioOnly"].is_object());
+        assert!(scene["fonts"].is_object());
     }
 
     /// The scene as two runs of one moment must both write it: all of it but the wall-clock timings

@@ -440,6 +440,21 @@ pub fn write_summary(out: &Path, summary: &Json) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn diagnostic_lists_in_historical_scenes_read_as_empty() {
+        let out = crate::test_dirs::unique("r-interface-summary-lists");
+        std::fs::create_dir_all(&out).unwrap();
+        let read = |diagnostics: &str| {
+            let scene = format!(r#"{{"status":"ok","nodes":[],"diagnostics":{diagnostics}}}"#);
+            std::fs::write(out.join("scene.json"), scene).unwrap();
+            render_summary(&out, false, &Json::object(), 0.0, None).unwrap()
+        };
+        let old = read(r#"{"fonts":{},"missingFontAssets":{},"output":{},"unemulated":{}}"#);
+        let current = read(r#"{"fonts":[],"missingFontAssets":[],"output":[],"unemulated":[]}"#);
+        assert_eq!(old, current);
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
     /// A render whose drawing failed (its renderErrors) wrote no render.png: it reports status "error", the drawing
     /// error as its failure and no png. A story that failed keeps its own failure.
     #[test]

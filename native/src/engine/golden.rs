@@ -365,8 +365,7 @@ impl Normalizer {
         result
     }
 
-    /// The digest golden.mjs has of `scene` (a one-shot run's, as it is written: empty arrays as
-    /// objects): SHA-256, in hex, of `JSON.stringify({ status: "scene", scene: normalizeScene(scene) })`.
+    /// The digest golden.mjs has of `scene` (a one-shot run's, as it is written): SHA-256, in hex, of `JSON.stringify({ status: "scene", scene: normalizeScene(scene) })`.
     /// Err says why it is not made here.
     pub fn scene_digest(&self, scene: &Json) -> Result<String, String> {
         let mut hash = Hash::new();
@@ -416,7 +415,15 @@ impl Normalizer {
                 return Err(format!("the checker sorts diagnostics.{key} by its locale's collation"));
             }
         }
-        self.object(out, diagnostics, &["timings", "hint"], &mut |out, _, value| self.value(out, value))
+        self.object(out, diagnostics, &["timings", "hint"], &mut |out, key, value| {
+            // The recorded digests predate array encoding for empty diagnostic lists (golden.mjs).
+            if super::export::DIAGNOSTIC_LISTS.contains(&key) && value.as_array().is_some_and(Vec::is_empty) {
+                out.put(b"{}");
+                Ok(())
+            } else {
+                self.value(out, value)
+            }
+        })
     }
 
     fn value(&self, out: &mut impl Sink, value: &Json) -> Result<(), String> {
@@ -797,6 +804,19 @@ mod tests {
         );
         assert_eq!(n.text("r-engine.services:12 and r-engine.x-y.z:3:4"), "r-engine.services:? and r-engine.x-y.z:?:4");
         assert_eq!(n.text("ar-interface.prelude:1 r-interface.:2 r-interface.prelude: r-interface.prelude:x"), "ar-interface.prelude:1 r-interface.:2 r-interface.prelude: r-interface.prelude:x");
+    }
+
+    #[test]
+    fn diagnostic_lists_match_historical_digests_only_when_empty() {
+        let n = normalizer();
+        let old = json!({"diagnostics": {"fonts": {}, "missingFontAssets": {}, "output": {}, "unemulated": {}}});
+        let mut scene = json!({"diagnostics": {"fonts": [], "missingFontAssets": [], "output": [], "unemulated": []}});
+        assert_eq!(n.scene_digest(&scene).unwrap(), n.scene_digest(&old).unwrap());
+        for key in ["fonts", "missingFontAssets", "output", "unemulated"] {
+            scene["diagnostics"][key] = json!(["entry"]);
+            assert_ne!(n.scene_digest(&scene).unwrap(), n.scene_digest(&old).unwrap());
+            scene["diagnostics"][key] = json!([]);
+        }
     }
 
     #[test]

@@ -32,6 +32,21 @@ import {
 } from "./golden.mjs";
 import { computeCacheKey, corpusTag } from "./golden-base-cache.mjs";
 
+test("scene digests use the historical shape only for empty diagnostic lists", () => {
+	const old = { fonts: {}, missingFontAssets: {}, output: {}, unemulated: {}, studioOnly: {} };
+	const empty = { fonts: [], missingFontAssets: [], output: [], unemulated: [], studioOnly: {} };
+	const scene = { fonts: [], diagnostics: empty };
+	assert.deepEqual(normalizeScene(scene), { fonts: [], diagnostics: old });
+	const populated = {
+		fonts: [{ key: "family", message: "no face" }],
+		missingFontAssets: ["6"],
+		output: [{ kind: "print", message: "ready", time: 0 }],
+		unemulated: [{ member: "Example.Method", count: 2 }],
+	};
+	assert.deepEqual(normalizeScene({ diagnostics: structuredClone(populated) }).diagnostics, populated);
+	assert.deepEqual(normalizeScene({ diagnostics: { output: { extra: true } } }).diagnostics, { output: { extra: true } });
+});
+
 function slowNormalizeValue(value) {
 	if (typeof value === "string") return normalizeText(value);
 	if (Array.isArray(value)) return value.map(slowNormalizeValue);
