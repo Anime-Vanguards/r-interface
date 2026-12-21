@@ -1029,7 +1029,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-case": {
-			"digest": "52a663b1f8589e767453021f448f4352ec51a3f03613e152c16b46072b3723e2",
+			"digest": "9e0746d8c204fc4623b6535045fd686fcbcca9af4f764bc3cd995a79b1dc9bc8",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-decor": {
@@ -1085,7 +1085,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-grouptext": {
-			"digest": "5a49c8437abfaa14bd0defd4e7bc54aa13cb974bf51f65c554b0d09bec3dd5d3",
+			"digest": "7be16e5e7fbf736f23f0121509f59014e937ac8e70e64179632df56fd740d421",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-groupturned": {
@@ -1145,7 +1145,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-rich": {
-			"digest": "4f44104bbd0c9b16def41b413dcd4cf6bff54b4ba2f7d928d76fb3da9824d545",
+			"digest": "be30a1de49f1a93ab92f1a614bf86c6e41d7032a64378e0812fb579c8930c0c6",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richcap": {
@@ -1173,7 +1173,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richtrunc": {
-			"digest": "f412b9c1365925359d33d0801390afac6de261674ddce3374ba2560e992d93f1",
+			"digest": "04c3522df48728ccc4695b821494ca7732530d27b9e3c017331af47f30bc4db4",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richtrunc-band": {
@@ -1193,7 +1193,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richwrap-trunc-styled": {
-			"digest": "fb1aecaec1acd7f5332139da510c80ca575a597bafecb7c9556473ecfb0a69d8",
+			"digest": "2cb4331a3fa92fec42e05c2a1f83a3abc4b498c8b932fdc941a40adf11b4e7db",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-rotate": {
@@ -1209,7 +1209,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-runs": {
-			"digest": "0ee2f271e5d079f24d46b376297c8d511cf385080d44537a80a69588ba671912",
+			"digest": "9e330dce4de41dc04b5261e515564ba921aec11af51630b06d0fb879ce1fcafe",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-scaled-steps": {
@@ -1237,15 +1237,15 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-synth": {
-			"digest": "75fbe6048df02dd488f98ee902773c618e9fe351635ebe2650d1ec55d2a90947",
+			"digest": "5ca0d764d5b4d8d90ec5c27aa33be93a47ad69ed857d63faf7096fb680548be5",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-synth-rotated": {
-			"digest": "cde10026102641c3a285fb4e1dd9e955b7bf1b29b4fcd682bfdd7a6419cd81ed",
+			"digest": "dc016b1b94b876e29ad2034ea3d3aef73240c335ccaa26e2f22876485c159295",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-synthscaled": {
-			"digest": "b620195ea9244943c53e007be04d221a21eccdd03adeabb7893cbadcc7e2767c",
+			"digest": "384d3830ea57994e966ca5e23541e534a2f37f0ff7884d6de02e1a9868481525",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-tabs": {
