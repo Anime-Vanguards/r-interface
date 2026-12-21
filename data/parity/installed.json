@@ -2,8 +2,29 @@
 	"schema": 1,
 	"repo": "r-interface",
 	"groups": {
+		"docs-audio": {
+			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
+			"pins": {
+				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
+				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-21",
+			"sources": {
+				"native/src/engine/input/docs/audio.luau": "cd71ec0a8dbb9558e4a324bdcb6862eb5f345fd9fd1b9ca284c16981c2bf5bd9",
+				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
+				"native/src/engine/input/docs_tests.rs": "8f935975cffb93829b733478ba7d8c9d658111bd29c0ef3c788f83633739ee24",
+				"native/src/engine/input": "c80dd7ad68ca34da9fc4602c2721f3317fd4c9f5fdb5c9b601075104d1a79857",
+				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159"
+			},
+			"cases": {
+				"AudioPlayer:GetWaveformAsync: A table of samples numbers ranging between -1 and 1 representing the sampled waveform, or an empty table if a waveform could not be read [Studio answers otherwise: 64 asked for over 64 samples of a sound gives 63, the last having none after it, recording automation/client/waveform_install/20261219T223255]": {
+					"result": "pass"
+				}
+			}
+		},
 		"docs-gui_effects_api": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
 			"pins": {
 				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -13,7 +34,7 @@
 			"sources": {
 				"native/src/engine/input/docs/gui_effects_api.luau": "ea09e193b199fd54769bc18adca37da9f14974525dcac485e93819375c01b43e",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
-				"native/src/engine/input/docs_tests.rs": "bfec9d0fe9a6aefefa26a8f06649509037287a2b66bf6a45db1bea447a50a745",
+				"native/src/engine/input/docs_tests.rs": "8f935975cffb93829b733478ba7d8c9d658111bd29c0ef3c788f83633739ee24",
 				"native/src/engine/text": "c2159add36c3513999d068371638568652a75527423d97a799c821dd6ce9fede",
 				"native/src/glyphs.rs": "42fc4e4213b6348c34487f00dc5a0ead4b8f8f5e0a877c7ec0c83635836272e2",
 				"native/src/glyphs": "fa2ffe4d827981ef8dd653987d51c6a87fc8ec8775814f4767ba7c271eacbe2f",
@@ -26,7 +47,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
 			"pins": {
 				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -36,7 +57,7 @@
 			"sources": {
 				"native/src/engine/input/docs/gui_text_api.luau": "3cadf6f06644025a8b59b975ec2a8da859b9b96c986d76a0500f54ed615fada2",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
-				"native/src/engine/input/docs_tests.rs": "bfec9d0fe9a6aefefa26a8f06649509037287a2b66bf6a45db1bea447a50a745",
+				"native/src/engine/input/docs_tests.rs": "8f935975cffb93829b733478ba7d8c9d658111bd29c0ef3c788f83633739ee24",
 				"native/src/engine/text": "c2159add36c3513999d068371638568652a75527423d97a799c821dd6ce9fede",
 				"native/src/glyphs.rs": "42fc4e4213b6348c34487f00dc5a0ead4b8f8f5e0a877c7ec0c83635836272e2",
 				"native/src/glyphs": "fa2ffe4d827981ef8dd653987d51c6a87fc8ec8775814f4767ba7c271eacbe2f"
@@ -66,7 +87,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
 			"pins": {
 				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -76,7 +97,7 @@
 			"sources": {
 				"native/src/engine/input/docs/modes.luau": "6aea5191a4690f95377ecd8f2b665de25c5cde180e4cce07357a61ee93f844a7",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
-				"native/src/engine/input/docs_tests.rs": "bfec9d0fe9a6aefefa26a8f06649509037287a2b66bf6a45db1bea447a50a745",
+				"native/src/engine/input/docs_tests.rs": "8f935975cffb93829b733478ba7d8c9d658111bd29c0ef3c788f83633739ee24",
 				"native/src/engine/input": "c80dd7ad68ca34da9fc4602c2721f3317fd4c9f5fdb5c9b601075104d1a79857",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "9700d0c36b38647b9555fceb0d87c220a4797c6e0eddfd13477951a25b5bcd33"
@@ -175,7 +196,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
 			"pins": {
 				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -185,7 +206,7 @@
 			"sources": {
 				"native/src/engine/input/docs/modes_touch.luau": "78c3d77ea1185ebe760541b6cfc3b36e823b07a6bfa38d88f6f530d28ebdef21",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
-				"native/src/engine/input/docs_tests.rs": "bfec9d0fe9a6aefefa26a8f06649509037287a2b66bf6a45db1bea447a50a745",
+				"native/src/engine/input/docs_tests.rs": "8f935975cffb93829b733478ba7d8c9d658111bd29c0ef3c788f83633739ee24",
 				"native/src/engine/input": "c80dd7ad68ca34da9fc4602c2721f3317fd4c9f5fdb5c9b601075104d1a79857",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
 				"native/src/play": "9700d0c36b38647b9555fceb0d87c220a4797c6e0eddfd13477951a25b5bcd33"
