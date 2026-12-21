@@ -16,8 +16,8 @@ everything left for play without counting anything twice.
   `stick`, a `touch`, typed `text`, or an `act` the place's scripts carry out; a `client:` act runs on the client, such as
   `client:walk-forward` and `client:walk-stop` (Humanoid:Move each frame), `client:jump` (Humanoid.Jump) and
   `client:prompt-hold-begin`/`-end` (ProximityPrompt:InputHoldBegin/End), so Studio can record those scenarios with no input) and its `steps` (each at frame `f`: a
-  `label`, a `probe` with its `args`, and `tol`, how far each number in its line may be off). `place` (`playground` or
-  `roblox-scripts`), `device` (`touch`), `viewport`, `note` (why a step reads what it reads), `clients` and `needs` (`studio`, `r-object`, `sound` or `players`)
+  `label`, a `probe` with its `args`, and `tol`, how far each number in its line may be off). `place` (`playground`,
+  `roblox-scripts` or `relay`), `device` (`touch`), `viewport`, `note` (why a step reads what it reads), `clients` and `needs` (`studio`, `r-object`, `sound` or `players`)
   are optional.
 - `probes.luau`: what the steps read, the functions of a `Probe` table. Each returns one line and never yields. Both
   sides run this file as it is: the capture's job on the client (`clientJob` in `scenarios.mjs`) and `run.mjs`'s
@@ -30,9 +30,14 @@ everything left for play without counting anything twice.
     ask of it (`PlayServer`), and its own controls (`PlayerModule`): walking, jumping and a camera built on the same
     engine calls as Roblox's.
   - `roblox-scripts.rbxlx` is the same place without the controls, so the client adds Roblox's own player scripts.
+  - `relay.rbxlx` uses the playground's controls on a small platform. J scores a point in two displays. Only the round
+    display resets on spawn. The two buttons in the scrolling list are one window height apart, so a click at the same
+    point can reach a different button after scrolling. A separate ticket exchange uses one client and one server.
+    Edit `place/Relay.client.luau` and `place/Relay.server.luau`, then regenerate the places from the repository root.
 - `run.mjs` plays the scenarios in `r-interface play --headless --session` and writes what each step read.
-- `data/studio/play/<group>/<name>.json`: what each step read on a headless Roblox 0.747 client running its core
-  scripts, on a frame clock, with the events sent through VirtualInputManager. Each scenario played in a session of its
+- `data/studio/play/<group>/<name>.json` holds the client's lines. The oldest captures show what each step read on a
+  headless Roblox 0.747 client running its core scripts, on a frame clock, with the events sent through
+  VirtualInputManager. Each scenario played in a session of its
   own, twice, and its file was written only where the two sessions read the same. No new ones are taken this way, and
   these no longer count as Roblox's answer: a capture counts only once it names an allowed source in a `source` field
   (`studio-public-api <file>`, a Studio recording through documented APIs, or `studio-automation <file>`, one
@@ -58,6 +63,29 @@ records it yet (`left`). `data/studio/play/probes.json` holds Studio's lines, ea
 Studio's. One without a line from Studio is a miss.
 
 A scenario and a probe run at a 1920x1080 viewport unless the scenario names another: the view the Studio recordings are taken at.
+
+## Relay checks
+
+Run the four checks offline with a built executable. Each gets a fresh session. The test checks the scripts embedded in
+the place and prints each step. It fails on startup or probe errors, a missing line, a yielding probe or an unfinished
+ticket exchange.
+
+```sh
+node tools/tests/play-relay.mjs native/target/release/r-interface.exe
+```
+
+- **Round score after respawn** presses J, asks the server to reload the character and scores again. The probe reads
+  the character marker and both score labels. This goes beyond checking which screens exist.
+- **Claim a ticket** sends a request through `PlaySetup`. The client handles the returned event by invoking `Claim`
+  twice with the same ticket. The listener waits for replies while the probe reads the event count, ticket and replies.
+- **Round controls** presses and releases J with the `InputContext` enabled, disabled and enabled again. The scores
+  come from `InputAction.Pressed` and the release count from `InputAction.Released`.
+- **Scroll and activate** clicks at one point before and after wheel input. The probe reads the canvas offset and
+  each button's `Activated` count.
+
+These sequences use the scenario format in `relay.json`. They stay outside `scenarios.json` and the Play score until
+separate Studio runs establish the answers. Keep the existing prompt hold and cancellation check in
+`studio-probes.luau` and the Shift lock check with Roblox's player scripts. Neither runs in Relay.
 
 ## How a step is read
 

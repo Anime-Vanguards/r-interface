@@ -354,10 +354,38 @@ function Probe.log(Side, ...)
 	return if #Lines > 0 then table.concat(Lines, "; ") else "nothing"
 end
 
+-- Relay's event and function callbacks can still be in flight when a step reads them.
+function Probe.ticket()
+	return string.format("events %d, ticket %s, claim %s, repeat %s",
+		Me:GetAttribute("Tickets") or 0,
+		tostring(Me:GetAttribute("Ticket")),
+		Me:GetAttribute("Claimed") or "pending",
+		Me:GetAttribute("Repeated") or "pending")
+end
+
+function Probe.scores()
+	local Gui = Me.PlayerGui
+	local Model, Humanoid, Root = Character()
+	local Life = if not (Model and Humanoid and Root and Model.Parent) then "absent"
+		elseif Model:GetAttribute("FirstLife") then "first" else "new"
+	return string.format("character %s, session %s, round %s, releases %d",
+		Life, Gui.PlayHud.Score.Text, Gui.PlayRound.Score.Text, Me:GetAttribute("Releases") or 0)
+end
+
+function Probe.list()
+	local List = Me.PlayerGui.PlayHud.List
+	return string.format("scroll %s, first %d, last %d",
+		N(List.CanvasPosition.Y), Me:GetAttribute("First") or 0, Me:GetAttribute("Last") or 0)
+end
+
 -- A scenario's action that is no input: on the client ("client:" names) or asked of the place's server script
 function Probe.act(Name)
 	local StarterGui = game:GetService("StarterGui")
-	if Name == "client:hide-player-list" then
+	if Name == "client:request-ticket" then
+		game:GetService("ReplicatedStorage").PlaySetup:FireServer("ticket", 17)
+	elseif Name == "client:pause-round" or Name == "client:resume-round" then
+		Me.PlayerGui.PlayHud.RoundControls.Enabled = Name == "client:resume-round"
+	elseif Name == "client:hide-player-list" then
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
 	elseif Name == "client:hide-all" then
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false)

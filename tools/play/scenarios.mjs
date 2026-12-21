@@ -8,7 +8,11 @@ import { slug } from '../parity-page/render.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const HERE = join(ROOT, 'tools', 'play');
-export const PLACES = { playground: 'tools/play/places/playground.rbxlx', 'roblox-scripts': 'tools/play/places/roblox-scripts.rbxlx' };
+export const PLACES = {
+	playground: 'tools/play/places/playground.rbxlx',
+	'roblox-scripts': 'tools/play/places/roblox-scripts.rbxlx',
+	relay: 'tools/play/places/relay.rbxlx',
+};
 // What a scenario may need beyond r-interface play itself: a feature play doesn't have yet, or something public CI lacks
 export const NEEDS = {
 	sound: 'not built: r-interface play plays no sound yet',
