@@ -3,10 +3,10 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -24,10 +24,10 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -47,10 +47,10 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -87,10 +87,10 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -196,10 +196,10 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "4a93f5106477bf70c7fbad9f5bb8bec29f8c52a7",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -258,10 +258,10 @@
 			}
 		},
 		"play-studio": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -360,10 +360,10 @@
 			}
 		},
 		"studio-ui-draw": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -650,10 +650,10 @@
 			}
 		},
 		"studio-ui-image": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -780,10 +780,10 @@
 			}
 		},
 		"studio-ui-layout": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -838,10 +838,10 @@
 			}
 		},
 		"studio-ui-richtext": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -976,10 +976,10 @@
 			}
 		},
 		"studio-ui-style": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -1042,10 +1042,10 @@
 			}
 		},
 		"studio-ui-text": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -1312,10 +1312,10 @@
 			}
 		},
 		"studio-ui-world": {
-			"commit": "ff38417273a35bd8ccab69038f9ebe993637802e",
+			"commit": "f884b9b35905aaf77bce1c1e27c898a49a086bc5",
 			"pins": {
-				"r-engine": "7a325da7a272f8a4ea1f667d4f42e71a6e85ce5d",
-				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
+				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
+				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
@@ -1328,9 +1328,9 @@
 			},
 			"cases": {
 				"billboard-offset-axes (pixels)": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 4663008,
+						"match": 4665600,
 						"total": 4665600,
 						"unit": "pixels"
 					}
