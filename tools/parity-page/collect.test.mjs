@@ -212,8 +212,9 @@ test('events go to r-interface play in its session\'s shapes and to a client thr
 	assert.deepEqual(rInterfaceEvent({ f: 1, mouse: 'down', button: 2, x: 3, y: 4 }), { type: 'down', button: 2, x: 3, y: 4 });
 	assert.deepEqual(rInterfaceEvent({ f: 1, wheel: -1, x: 3, y: 4 }), { type: 'wheel', x: 3, y: 4, notches: -1 });
 	assert.deepEqual(rInterfaceEvent({ f: 1, touch: 1, state: 'change', x: 3, y: 4 }), { type: 'move', x: 3, y: 4, finger: 1 });
+	assert.deepEqual(rInterfaceEvent({ f: 1, pad: 'connect' }), { type: 'gamepad', connected: true });
 	assert.deepEqual(rInterfaceEvent({ f: 1, button: 'ButtonX', down: true }), { type: 'key', key: 'ButtonX', down: true });
-	assert.equal(rInterfaceEvent({ f: 1, pad: 'connect' }), null);
+	assert.deepEqual(rInterfaceEvent({ f: 1, stick: 1, x: 0, y: 1 }), { type: 'stick', stick: 1, x: 0, y: 1 });
 	assert.equal(rInterfaceEvent({ f: 1, act: 'respawn' }), null);
 	const job = clientJob(loadScenarios().scenarios.find((s) => s.name === 'gui button'), { clockOn: '-- clock on', clockOff: '-- clock off' });
 	assert.match(job, /\{f = 6, mouse = "down", button = 1, x = 140, y = 130\}/);
