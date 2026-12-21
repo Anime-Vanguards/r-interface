@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "49333ff9af89bee01293387d4651ec48ec3b8a98",
+			"commit": "5094999c7a7b6d5e4d40edfdf83abcd9e14a0e31",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -26,7 +26,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "49333ff9af89bee01293387d4651ec48ec3b8a98",
+			"commit": "5094999c7a7b6d5e4d40edfdf83abcd9e14a0e31",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -66,7 +66,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "49333ff9af89bee01293387d4651ec48ec3b8a98",
+			"commit": "5094999c7a7b6d5e4d40edfdf83abcd9e14a0e31",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
@@ -74,7 +74,7 @@
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-21",
 			"sources": {
-				"native/src/engine/input/docs/modes.luau": "d5b2531fd23a1ee5900c1d327b4a90ecc90ac9b3866f9a9a78fb49e06a8da3c5",
+				"native/src/engine/input/docs/modes.luau": "f3f79b7465e2dff268cc0dba1255c15f84d122c0bbec9e9caa4a3c3d82dafc8c",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "9e200b1f163ff1c9fbe88073b10f7b963e4f2791bea1688b494b421a2f431d2f",
 				"native/src/engine/input": "ea011f9f9b05284c55922de28ff1b223aa3b1ef29bfa94f6c876db34a18bc1a2",
@@ -148,10 +148,19 @@
 				"ComputerMovementMode.Default: The movement mode has not been explicitly set and behaves identically to KeyboardMouse": {
 					"result": "pass"
 				},
+				"ComputerMovementMode.ClickToMove: The player moves their character by clicking a destination in the game world; the character automatically navigates there and jumps over surmountable obstacles": {
+					"result": "pass"
+				},
 				"DevComputerMovementMode.KeyboardMouse: The player's character will be controlled using the keyboard and mouse": {
 					"result": "pass"
 				},
+				"DevComputerMovementMode.ClickToMove: Players can only move through the experience by clicking a target location. The player's character will automatically jump when reaching a surmountable obstacle/gap while moving to the click destination": {
+					"result": "pass"
+				},
 				"DevComputerMovementMode.ClickToMove: Players can only move through the experience by clicking a target location": {
+					"result": "pass"
+				},
+				"DevComputerMovementMode.UserChoice: Allows players to choose their desired control scheme from the in-experience menu": {
 					"result": "pass"
 				},
 				"DevComputerMovementMode.Scriptable: Disables all default controls and allows you to script your own control scheme": {
@@ -162,23 +171,11 @@
 				},
 				"Humanoid.CameraOffset: The offset is applied in object-space, relative to the orientation of the Humanoid's HumanoidRootPart. For example, an offset Vector3 value of (0, 10, 0) offsets the player's camera to 10 studs above the player's humanoid": {
 					"result": "pass"
-				},
-				"ComputerMovementMode.ClickToMove: The player moves their character by clicking a destination in the game world; the character automatically navigates there and jumps over surmountable obstacles": {
-					"result": "fail",
-					"note": "with Roblox's click-to-move controller a click on the floor walks the character nowhere. A Studio 0.751 play test did the same with a click sent through CreateVirtualInput, but there the click's Mouse.Hit was some 9,700 studs from the floor point it was sent at (recording parity/click_to_move_log/2026-12-18-092814-d636f2), so the controller had no click on the floor to act on and neither result is taken"
-				},
-				"DevComputerMovementMode.ClickToMove: Players can only move through the experience by clicking a target location. The player's character will automatically jump when reaching a surmountable obstacle/gap while moving to the click destination": {
-					"result": "fail",
-					"note": "with Roblox's click-to-move controller a click on the floor walks the character nowhere. A Studio 0.751 play test did the same with a click sent through CreateVirtualInput, but there the click's Mouse.Hit was some 9,700 studs from the floor point it was sent at (recording parity/click_to_move_log/2026-12-18-092814-d636f2), so the controller had no click on the floor to act on and neither result is taken"
-				},
-				"DevComputerMovementMode.UserChoice: Allows players to choose their desired control scheme from the in-experience menu": {
-					"result": "fail",
-					"note": "with Roblox's click-to-move controller a click on the floor walks the character nowhere. A Studio 0.751 play test did the same with a click sent through CreateVirtualInput, but there the click's Mouse.Hit was some 9,700 studs from the floor point it was sent at (recording parity/click_to_move_log/2026-12-18-092814-d636f2), so the controller had no click on the floor to act on and neither result is taken"
 				}
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "49333ff9af89bee01293387d4651ec48ec3b8a98",
+			"commit": "5094999c7a7b6d5e4d40edfdf83abcd9e14a0e31",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
