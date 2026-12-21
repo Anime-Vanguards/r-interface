@@ -3,7 +3,6 @@
 -- scripts from this machine's Studio install, as `r-interface play` runs them.
 local Player = Players.LocalPlayer :: any
 local Any = Enum :: any
-local Settings = UserSettings():GetService("UserGameSettings") :: any
 local FLOOR = Vector3.new(0, 900, 0)
 
 -- Roblox's own camera and control scripts, which r-engine reads from the user's Studio install as it runs. A machine without one (CI)
@@ -34,32 +33,10 @@ local function Drag(X, Y, ByX, ByY, Held)
 	Frames(2)
 end
 
--- What a player's properties take from StarterPlayer as they join (a client can't set the developer's modes on the player itself)
-local STARTER = { DevComputerCameraMode = "DevComputerCameraMovementMode", DevTouchCameraMode = "DevTouchCameraMovementMode" }
-local StarterPlayer = game:GetService("StarterPlayer") :: any
-
--- Sets each property in `Set` ("Settings.<name>": the player's own setting) and returns a function that puts them back
-local function With(Set)
-	local Was = {}
-	for Name, Value in Set do
-		local Own = string.match(Name, "^Settings%.(.+)$")
-		local Target, Property = if Own then Settings else StarterPlayer, Own or STARTER[Name] or Name
-		table.insert(Was, { Target, Property, Target[Property] })
-		Target[Property] = Value
-	end
-	Join()
-	return function()
-		for _, Row in Was do
-			Row[1][Row[2]] = Row[3]
-		end
-		Join()
-	end
-end
-
 local function Play(Set, Body)
 	local Camera = workspace.CurrentCamera
 	local Before = { Player.Character, Camera.CameraType, Camera.CameraSubject, Camera.CFrame }
-	local PutBack = With(Set)
+	local PutBack = WithModes(Set)
 	local Model = New("Model", { Name = "Walker" })
 	local function Limb(Name, Size, Offset)
 		return New("Part", { Name = Name, Size = Size, Position = FLOOR + Offset, CanCollide = Name == "Torso" or Name == "Head" }, Model)
@@ -109,7 +86,7 @@ end
 -- The character walks to the camera's right for `Seconds` (1 unless given), as a script moves it (so no finger turns the camera)
 local function WalkRight(Scene, Seconds)
 	local Way = Flat(Scene.Camera.CFrame.RightVector).Unit
-	local PutBack = With({ DevTouchMovementMode = Any.DevTouchMovementMode.Scriptable })
+	local PutBack = WithModes({ DevTouchMovementMode = Any.DevTouchMovementMode.Scriptable })
 	for _ = 1, 60 * (Seconds or 1) do
 		Scene.Humanoid:Move(Way)
 		Frames()
@@ -165,7 +142,7 @@ Case("DevTouchCameraMovementMode.UserChoice", "The camera will move based on the
 	Play({ DevTouchCameraMode = Dev.UserChoice, ["Settings.TouchCameraMovementMode"] = Any.TouchCameraMovementMode.Classic }, function(Scene)
 		CAMERAS.Classic(Scene)
 		-- (the player changes the setting while they play)
-		Settings.TouchCameraMovementMode = Any.TouchCameraMovementMode.Follow
+		ChooseMode(Any.TouchCameraMovementMode.Follow)
 		Frames(60)
 		CAMERAS.Follow(Scene)
 	end)
@@ -270,7 +247,7 @@ Case("DevTouchMovementMode.UserChoice", "Allows players to choose their desired 
 	Play({ DevTouchMovementMode = DevMove.UserChoice, ["Settings.TouchMovementMode"] = Any.TouchMovementMode.DynamicThumbstick }, function(Scene)
 		MOVES.DynamicThumbstick(Scene)
 		-- (the player chooses the other scheme while they play)
-		Settings.TouchMovementMode = Any.TouchMovementMode.ClickToMove
+		ChooseMode(Any.TouchMovementMode.ClickToMove)
 		Frames(60)
 		MOVES.ClickToMove(Scene)
 	end)

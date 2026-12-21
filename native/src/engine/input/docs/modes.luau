@@ -5,7 +5,6 @@
 local UIS = UserInputService :: any
 local Player = Players.LocalPlayer :: any
 local Any = Enum :: any
-local Settings = UserSettings():GetService("UserGameSettings") :: any
 local FLOOR = Vector3.new(0, 900, 0)
 
 -- Roblox's own camera and control scripts, which r-engine reads from the user's Studio install as it runs. A machine without one (CI)
@@ -20,33 +19,11 @@ local function Case(Page, Quote, Body, Options)
 end
 Frames(2)
 
--- What a player's properties take from StarterPlayer as they join (a client can't set the developer's modes on the player itself)
-local STARTER = { DevComputerCameraMode = "DevComputerCameraMovementMode", DevTouchCameraMode = "DevTouchCameraMovementMode" }
-local StarterPlayer = game:GetService("StarterPlayer") :: any
-
--- Sets each property in `Set` ("Settings.<name>": the player's own setting) and returns a function that puts them back
-local function With(Set)
-	local Was = {}
-	for Name, Value in Set do
-		local Own = string.match(Name, "^Settings%.(.+)$")
-		local Target, Property = if Own then Settings else StarterPlayer, Own or STARTER[Name] or Name
-		table.insert(Was, { Target, Property, Target[Property] })
-		Target[Property] = Value
-	end
-	Join()
-	return function()
-		for _, Row in Was do
-			Row[1][Row[2]] = Row[3]
-		end
-		Join()
-	end
-end
-
 -- The local player as a character that stands on a wide floor, its camera on it; puts everything back after
 local function Play(Set, Body)
 	local Camera = workspace.CurrentCamera
 	local Before = { Player.Character, Camera.CameraType, Camera.CameraSubject, Camera.CFrame }
-	local PutBack = With(Set)
+	local PutBack = WithModes(Set)
 	local Model = New("Model", { Name = "Walker" })
 	local function Limb(Name, Size, Offset)
 		return New("Part", { Name = Name, Size = Size, Position = FLOOR + Offset, CanCollide = Name == "Torso" or Name == "Head" }, Model)
@@ -397,7 +374,7 @@ Case("DevComputerCameraMovementMode.UserChoice", "The camera will move based on 
 	Play({ DevComputerCameraMode = Dev.UserChoice, ["Settings.ComputerCameraMovementMode"] = Any.ComputerCameraMovementMode.Classic }, function(Scene)
 		COMPUTER.Classic(Scene)
 		-- (the player changes the setting while they play)
-		Settings.ComputerCameraMovementMode = Any.ComputerCameraMovementMode.Follow
+		ChooseMode(Any.ComputerCameraMovementMode.Follow)
 		Frames(60)
 		COMPUTER.Follow(Scene)
 	end)
@@ -511,7 +488,7 @@ Case("DevComputerMovementMode.UserChoice", "Allows players to choose their desir
 		-- (the camera back to where it looked from: turned, the click behind the wall would be on the wall)
 		RightDrag(-100)
 		-- (the player chooses the other scheme while they play)
-		Settings.ComputerMovementMode = Any.ComputerMovementMode.ClickToMove
+		ChooseMode(Any.ComputerMovementMode.ClickToMove)
 		Frames(60)
 		MOVES.ClickToMove(Scene)
 	end)

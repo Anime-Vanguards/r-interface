@@ -38,6 +38,39 @@ local function Is(Value, What)
 	end
 end
 
+-- The player's choice in the settings menu changes UserGameSettings while the controls are running.
+-- The developer's modes come from StarterPlayer when the player joins.
+local function ChooseMode(Value)
+	SetUserMode(UserSettings():GetService("UserGameSettings"), Value)
+end
+
+local function WithModes(Set)
+	local Settings = UserSettings():GetService("UserGameSettings") :: any
+	local Starter = game:GetService("StarterPlayer") :: any
+	local Names = { DevComputerCameraMode = "DevComputerCameraMovementMode", DevTouchCameraMode = "DevTouchCameraMovementMode" }
+	local function Apply(Target, Property, Value)
+		if Target == Settings then
+			ChooseMode(Value)
+		else
+			Starter[Property] = Value
+		end
+	end
+	local Was = {}
+	for Name, Value in Set do
+		local Own = string.match(Name, "^Settings%.(.+)$")
+		local Target, Property = if Own then Settings else Starter, Own or Names[Name] or Name
+		table.insert(Was, { Target, Property, Target[Property] })
+		Apply(Target, Property, Value)
+	end
+	Join()
+	return function()
+		for _, Row in Was do
+			Apply(Row[1], Row[2], Row[3])
+		end
+		Join()
+	end
+end
+
 local function Frames(Count)
 	for _ = 1, Count or 1 do
 		StepDisplay(1 / 60)

@@ -365,6 +365,25 @@ fn screen_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>) -> Lua
             Ok(())
         })?,
     )?;
+    // A player's menu choice fires the usual property signals without going through a game script's setter.
+    let e = engine.clone();
+    env.raw_set(
+        "SetUserMode",
+        lua.create_function(move |_, (settings, value): (LuaValue, LuaValue)| {
+            let id = r_engine::lua::instance_id(&settings).ok_or_else(|| LuaError::runtime("UserGameSettings expected"))?;
+            if Some(e.state.borrow().dom.at(id).class) != e.reflection.class_id("UserGameSettings") {
+                return Err(LuaError::runtime("UserGameSettings expected"));
+            }
+            let item = super::enum_arg(&value).ok_or_else(|| LuaError::runtime("mode expected"))?;
+            let mode = e.reflection.enum_item_type_name(item);
+            if !matches!(mode, "ComputerMovementMode" | "TouchMovementMode" | "ComputerCameraMovementMode" | "TouchCameraMovementMode") {
+                return Err(LuaError::runtime("camera or movement mode expected"));
+            }
+            let name = e.reflection.name_id(mode).ok_or_else(|| LuaError::runtime("unknown mode"))?;
+            r_engine::lua::instance::set_property(&e, id, name, r_engine::Value::EnumItem(item));
+            Ok(())
+        })?,
+    )?;
     let e = engine.clone();
     env.raw_set(
         "PlayerScripts",
