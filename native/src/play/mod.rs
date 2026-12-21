@@ -1,11 +1,10 @@
 //! `r-interface play`: a place played live, as a Roblox client plays it (docs/play.md).
 //!
-//! The emulated engine runs the place as a loopback server and client in this process, from the place's own scripts (the
-//! engine CLI's `--mode play --run-context loopback`, its client's scripts started as a loopback run starts them). Each
-//! frame:
+//! The emulated engine runs a loopback server and one or more clients in this process (`--mode play --run-context
+//! loopback`). The first client owns the screen. Each frame:
 //!
-//! 1. the window's input (or a session's) goes to the client through r-interface's input layer, then the engine steps a frame
-//!    (a client's Heartbeat and one render step), lays the client's PlayerGui out and exports it ([`engine::session`]);
+//! 1. the window's input (or a session's) goes to the first client through r-interface's input layer, then the engine
+//!    steps the server and clients, lays the first client's PlayerGui out and exports it ([`engine::session`]);
 //! 2. the engine's recorder, streaming, hands over what the frame changed in the world (the emulator's
 //!    `Recorder::take`), and r-object's live scene takes it ([`r_object::scene::live::Live`]): the world is
 //!    drawn as `r-object video` draws a recording of the same run at that moment, from `Workspace.CurrentCamera`;
@@ -35,6 +34,8 @@ pub mod keys;
 pub mod left_out;
 #[cfg(test)]
 mod materials_tests;
+#[cfg(test)]
+mod roster_tests;
 
 /// Whether a play's asset downloads are off (r-object's, and the GUI's images): `--offline`, or a replay that must draw from the
 /// store its reference kept and nothing else (`R_INTERFACE_REPLAY_STORE_ONLY=1`, which profile replay sets when it starts from a
@@ -579,12 +580,23 @@ fn remembers(options: &Options) -> bool {
     remembers_with(options, std::env::var("R_INTERFACE_PLAY_REMEMBER").ok().as_deref())
 }
 
-/// Runs `f` on side `index` of a play's loopback pair: 0 the client (`engine`), 1 its server, on the server's own thread when it has one
-/// (the emulator's loopback start_threaded). None when the engine has no such side.
-pub(crate) fn on_side<R: Send + 'static>(engine: &Rc<Engine>, index: usize, f: impl FnOnce(&Rc<Engine>) -> R + Send + 'static) -> Option<R> {
-    match index {
-        0 => Some(f(engine)),
-        _ => engine.with_server(move |_, server| f(server)),
+/// The order in a replay log stays client, server, then any additional clients in roster order.
+fn sides(engine: &Rc<Engine>) -> impl Iterator<Item = Side> {
+    [Side::Client(engine.clone()), Side::Server(engine.clone())].into_iter().chain(engine.other_clients().into_iter().map(|(_, client)| Side::Client(client)))
+}
+
+enum Side {
+    Client(Rc<Engine>),
+    Server(Rc<Engine>),
+}
+
+impl Side {
+    /// The server may run on its own thread.
+    fn with<R: Send + 'static>(self, f: impl FnOnce(&Rc<Engine>) -> R + Send + 'static) -> Option<R> {
+        match self {
+            Side::Client(client) => Some(f(&client)),
+            Side::Server(first) => first.with_server(move |_, server| f(server)),
+        }
     }
 }
 
@@ -2029,9 +2041,8 @@ impl Play {
         log_mem("boot_pack");
         let mut args = engine::cli::parse_command(&engine::cli::with_rojo_project(&options.engine).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
         args.play = true;
-        args.clock_tape = clock_tape::start(options.clocks.as_ref());
+        clock_tape::start(&mut args, options.clocks.as_ref());
         args.live_fetches = options.fetches.is_some();
-        let (width, height) = args.engine.viewport.context("a viewport")?;
         let scale = args.engine.scale.unwrap_or(1.0);
         let repo = args.repo.as_ref().map(PathBuf::from).unwrap_or_else(engine::default_repo);
         configure_r_object_state_dir(&repo);
@@ -2065,6 +2076,7 @@ impl Play {
         let teleports = teleport::Teleports::new(options);
         let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
         let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
+        let (width, height) = host.target;
         log_mem("host_start");
         crate::luau_profile::install(&host.lua);
         let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
@@ -2258,10 +2270,9 @@ impl Play {
         let t_parse = Instant::now();
         let mut args = engine::cli::parse_command(&engine::cli::with_rojo_project(&options.engine).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
         args.play = true;
-        args.clock_tape = clock_tape::start(options.clocks.as_ref());
+        clock_tape::start(&mut args, options.clocks.as_ref());
         args.live_fetches = options.fetches.is_some();
         let parse_args_ms = ms(t_parse);
-        let (width, height) = args.engine.viewport.context("a viewport")?;
         let scale = args.engine.scale.unwrap_or(1.0);
         let repo = args.repo.as_ref().map(PathBuf::from).unwrap_or_else(engine::default_repo);
         // Set r-object's state dir BEFORE Gpu::new() so gpu.json and pipeline cache lookup hit the right dir.
@@ -2346,6 +2357,7 @@ impl Play {
         let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
         let t_host = Instant::now();
         let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
+        let (width, height) = host.target;
         let host_start_ms = ms(t_host);
         crate::luau_profile::install(&host.lua);
         let t_mount = Instant::now();
@@ -2839,7 +2851,10 @@ impl Play {
     /// of it, and stands in the frames between (the emulator's loopback::step_sides). At frames of a 60th of a second or
     /// longer every frame steps it, as before; a faster window stops paying for a server frame in each of its own.
     pub fn keep_server_rate(&mut self) {
-        self.server_time = Some(0.0);
+        // The engine steps a roster's server on every client frame. Log that cadence for replay.
+        if self.host.engine.other_clients().is_empty() {
+            self.server_time = Some(0.0);
+        }
     }
 
     /// The server's step for the next frame as a logged frame says it ([`LoggedFrame::server`]): a flag's replay.
@@ -2903,7 +2918,10 @@ impl Play {
     /// brings it ([`Options::teleported`]); the output of this place not reported yet comes before the new place's
     fn follow(&mut self, teleport: &teleport::Teleport) -> Result<()> {
         let game = self.host.engine.profile().game.clone();
-        let options = self.options.teleported(teleport, game.place_id(), game.game_id());
+        let mut options = self.options.teleported(teleport, game.place_id(), game.game_id());
+        if !self.host.engine.other_clients().is_empty() {
+            options.keep_first_player(self.host.engine.profile().identity.user_id()).map_err(anyhow::Error::msg)?;
+        }
         eprintln!("r-interface play: teleporting to {} (place {})", teleport.place, teleport.place_id);
         self.note_ended_evals(Some("the run teleported to another place before the eval ended"));
         self._profile = None;

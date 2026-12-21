@@ -18,8 +18,8 @@
 use super::Play;
 use crate::engine::fetches::{self, Arrival, Mode};
 
-/// The client's, then the loopback server's
-pub type Sides<T> = [Vec<T>; 2];
+/// In [`super::sides`] order. An omitted field means no files on any side.
+pub type Sides<T> = Vec<Vec<T>>;
 
 /// How a place fetches once it is open ([`super::Options::fetches`])
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +68,7 @@ pub fn replay_plan<'a>(live: bool, frames: impl Iterator<Item = &'a Frame>) -> O
     live.then(|| {
         let mut files = Sides::default();
         for frame in frames {
+            files.resize_with(files.len().max(frame.asked.len()), Vec::new);
             for (side, asked) in files.iter_mut().zip(&frame.asked) {
                 side.extend(asked.iter().cloned());
             }
@@ -83,12 +84,12 @@ impl Play {
         // (a live window's model bundles, downloaded and converted beside its frames: a script's first look at one held a frame
         // while it was; R_INTERFACE_PLAY_BUNDLES_AHEAD=0 leaves them to that look)
         let ahead = *plan == Plan::Live && std::env::var("R_INTERFACE_PLAY_BUNDLES_AHEAD").as_deref() != Ok("0");
-        for index in 0..2 {
+        for (index, side) in super::sides(&self.host.engine).enumerate() {
             let mode = match plan {
                 Plan::Live => Mode::Live,
-                Plan::Replay(files) => Mode::Replay(files[index].clone()),
+                Plan::Replay(files) => Mode::Replay(files.get(index).cloned().unwrap_or_default()),
             };
-            super::on_side(&self.host.engine, index, move |engine| {
+            side.with(move |engine| {
                 fetches::begin(engine, mode);
                 if ahead {
                     crate::engine::project::model_assets::prepare_ahead(engine);
@@ -110,20 +111,19 @@ impl Play {
             return frame;
         }
         let given = matches!(self.options.fetches, Some(Plan::Replay(_))).then(|| self.given_fetches.clone().unwrap_or_default());
-        for index in 0..2 {
+        for (index, side) in super::sides(&self.host.engine).enumerate() {
             match &given {
                 None => {
-                    if let Some(arrived) = super::on_side(&self.host.engine, index, |engine| fetches::take(engine).into_iter().map(|arrival| File { file: arrival.file, error: arrival.error }).collect()) {
-                        frame.arrived[index] = arrived;
-                    }
+                    let arrived = side.with(|engine| fetches::take(engine).into_iter().map(|arrival| File { file: arrival.file, error: arrival.error }).collect());
+                    frame.arrived.push(arrived.unwrap_or_default());
                 }
                 Some(given) => {
-                    let arrivals: Vec<Arrival> = given.arrived[index].iter().map(|file| Arrival { file: file.file.clone(), error: file.error.clone() }).collect();
-                    let Some(given_here) = super::on_side(&self.host.engine, index, move |engine| fetches::give(engine, &arrivals)) else { continue };
-                    if let Err(problem) = given_here {
+                    let files = given.arrived.get(index).cloned().unwrap_or_default();
+                    let arrivals: Vec<Arrival> = files.iter().map(|file| Arrival { file: file.file.clone(), error: file.error.clone() }).collect();
+                    if let Some(Err(problem)) = side.with(move |engine| fetches::give(engine, &arrivals)) {
                         self.fetch_difference.get_or_insert(problem);
                     }
-                    frame.arrived[index] = given.arrived[index].clone();
+                    frame.arrived.push(files);
                 }
             }
         }
@@ -135,11 +135,9 @@ impl Play {
         if self.options.fetches.is_none() {
             return;
         }
-        let mut asked = Sides::default();
-        for (index, side) in asked.iter_mut().enumerate() {
-            if let Some(files) = super::on_side(&self.host.engine, index, |engine| fetches::asked(engine)) {
-                *side = files;
-            }
+        let mut asked: Sides<_> = super::sides(&self.host.engine).map(|side| side.with(|engine| fetches::asked(engine)).unwrap_or_default()).collect();
+        if none(&asked) {
+            asked.clear();
         }
         if let Some(given) = self.given_fetches.take()
             && given.asked != asked
@@ -164,7 +162,7 @@ mod tests {
     #[test]
     fn a_frame_keeps_what_it_asked_for_and_what_arrived() {
         let frame = Frame {
-            arrived: [vec![File { file: "animations/1.rbxm".into(), error: None }, File { file: "images/2".into(), error: Some("no such asset".into()) }], Vec::new()],
+            arrived: vec![vec![File { file: "animations/1.rbxm".into(), error: None }, File { file: "images/2".into(), error: Some("no such asset".into()) }], Vec::new()],
             asked: Sides::default(),
         };
         let text = serde_json::to_string(&frame).unwrap();
@@ -175,9 +173,9 @@ mod tests {
 
     #[test]
     fn a_replay_knows_every_file_its_run_lacked() {
-        let asked = |client: &[&str], server: &[&str]| Frame { asked: [client, server].map(|files| files.iter().map(|file| file.to_string()).collect()), ..Frame::default() };
-        let frames = [asked(&["a"], &[]), Frame::default(), asked(&["b"], &["c"])];
-        assert_eq!(replay_plan(true, frames.iter()), Some(Plan::Replay([vec!["a".into(), "b".into()], vec!["c".into()]])));
+        let asked = |files: &[&[&str]]| Frame { asked: files.iter().map(|side| side.iter().map(|file| file.to_string()).collect()).collect(), ..Frame::default() };
+        let frames = [asked(&[&["a"], &[], &["d"]]), Frame::default(), asked(&[&["b"], &["c"], &[]])];
+        assert_eq!(replay_plan(true, frames.iter()), Some(Plan::Replay(vec![vec!["a".into(), "b".into()], vec!["c".into()], vec!["d".into()]])));
         // (a run that fetched at the call, or one from before this: its replay does too)
         assert_eq!(replay_plan(false, frames.iter()), None);
     }

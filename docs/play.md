@@ -86,6 +86,16 @@ The options r-interface's other commands take, with the same names: `--project`,
 `--snapshot`, `--player`, `--device desktop|touch|gamepad|phone`, `--client-profile`, `--viewport WxH` (the GUI's size,
 default 1600x900), `--scale S` (device pixels per GUI pixel, default 1), `--physics on|off`, `--offline`, `--verbose`.
 
+To play with several players, pass a [client profile roster](render.md#several-players-in-one-run), for example
+`--client-profile '[{},{}]'` for two clients or `--client-profile players.json` for a file containing the array.
+Each entry runs its own client scripts, GUI and device on one loopback server. A later entry can set `joinAt` in
+seconds of server time. Each fixed step or display frame advances the server once, then every joined client in
+roster order. The window's separate 60 Hz server clock applies only to a single client.
+
+The first entry owns the window and its viewport, local input, client evals, screenshots and recordings. Other
+clients run their scripts and exchange events with the server. Play has no screen switch or separate input channel
+for them. Use `r-interface render --render-client` for a different player's view of a single moment.
+
 `--roblox-cookie` lets this run use your Roblox cookie or account broker for private assets, as
 `ROBLOX_ASSET_DELIVERY_USE_COOKIE=1` does ([assets.md](assets.md#roblox-cookie-roblosecurity)); without either, none is used. An Open Cloud API key
 needs no option: the GUI's private images and the world's private meshes and textures are read with it ([assets.md](assets.md#open-cloud-api-key)).
@@ -132,8 +142,9 @@ place it names, as a Roblox client goes:
 - **A session** sees the frame that followed a teleport: its reply's `teleport` says where it went (`placeId`, `place`,
   `privateServerId`), and the output goes on from the new place. Time starts again at 0 there.
 
-`r-interface play` plays one client: a teleport of several players carries every one of them in `joinData.Members`, and only the
-playing player arrives. Nothing else of the old run carries over: the new place's data stores start as a new run's do
+Play follows only the first player. The previous session closes for everyone, and the first player keeps their
+identity in the destination. A request that includes several players keeps its list in `joinData.Members`, but Play
+doesn't start a group at the destination or keep the old server running. The new place's data stores start as a new run's do
 (empty, or the client profile's `data`), so a game that saves a player in one place and loads it in the next sees a new
 player there.
 
@@ -363,7 +374,8 @@ Kill switches: `R_INTERFACE_PROFILE=0` (no profiles, and the places a run left k
 ## Programs: `--session`
 
 One JSON command a line on stdin; each reply is one line on stdout starting `@@R-INTERFACE ` (other lines are not replies). The
-first reply is `ready`; a headless session's lists what it has in `features` (`flag`, `replay`, `sound`), for programs
+first reply is `ready`. A headless session lists `flag`, `replay` and `sound` in `features`, plus `players` when it
+started more than one client, for programs
 that need one ([tools/play](../tools/play/README.md)). The commands and input events are r-interface's live session's
 ([live-preview.md](live-preview.md)), plus play's own:
 

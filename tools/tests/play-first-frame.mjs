@@ -20,7 +20,9 @@ const probes = readFileSync(path.join(ROOT, "tools/play/probes.luau"), "utf8");
 const scratch = mkdtempSync(path.join(os.tmpdir(), "r-interface-play-first-frame-"));
 const game = session(path.resolve(ENGINE), [PLACES.playground, "--headless", "--session", "--fps", "60", "--viewport", "1280x720", "--offline", "--out", scratch], process.env);
 try {
-	assert.equal((await game.ready).type, "ready");
+	const ready = await game.ready;
+	assert.equal(ready.type, "ready");
+	assert.ok(!ready.features.includes("players"), "the default session has just one client");
 	const probe = (call) => evalClient(game, `${probes}\nreturn ${call}`);
 	const first = await firstFrame(game, probe);
 	assert.ok(!first.error, first.error);

@@ -44,6 +44,7 @@ export function checkScenarios(file, probes = probeNames()) {
 		if (s.place !== undefined && !PLACES[s.place]) problems.push(`${where}: no place ${s.place}`);
 		if (s.device !== undefined && !DEVICES.includes(s.device)) problems.push(`${where}: no device ${s.device}`);
 		if (s.needs !== undefined && !NEEDS[s.needs]) problems.push(`${where}: needs ${s.needs}, which is none of ${Object.keys(NEEDS).join(', ')}`);
+		if ((s.clients !== undefined || s.needs === 'players') && (!Number.isInteger(s.clients) || s.clients < (s.needs === 'players' ? 2 : 1) || s.clients > 64)) problems.push(`${where}: bad client count`);
 		if (s.viewport !== undefined && !(Array.isArray(s.viewport) && s.viewport.length === 2 && s.viewport.every((n) => Number.isInteger(n) && n > 0))) problems.push(`${where}: bad viewport`);
 		if (!Number.isInteger(s.frames) || s.frames < 1) problems.push(`${where}: bad frames`);
 		for (const e of s.events ?? []) {

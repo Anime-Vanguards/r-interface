@@ -90,9 +90,9 @@ built".
   plays them with `--roblox-content`'s player scripts on a PC with Studio installed and commits only each case's result and step
   counts, and the page counts them from that while it is current. Not run here, a case is listed apart from the misses and does not
   match in its share. `--roblox-content <Studio's content folder>` plays them where Studio is installed. The playground's own controls exercise the same engine calls in every run.
-- **Features r-interface play doesn't have yet** fail at their first step: several players (a scenario that `needs`
-  `players`), and sound (`sound`) with an r-interface from before it had it. r-interface play says it has one by listing it in its
-  `ready` reply's `features`; the scenario then plays like any other.
+- **Several players** use `"needs": "players"` and `"clients": 2` (up to 64). The runner passes that many client
+  profiles to Play. Events and probes go to the first client. The session's `ready` reply lists `players` when it
+  started several clients. A missing feature (`players` or `sound`) fails the scenario at its first step.
 - **The Frame group** is no parity case: it compares r-interface play with r-object, not with Roblox, so the page lists it
   unscored. It compares the world r-interface play draws with `r-object video`'s frame of the same run's recording, drawn with
   the session's network (`--offline` unless `--online`) so both sides draw the same assets. It needs

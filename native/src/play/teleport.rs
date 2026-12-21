@@ -220,6 +220,34 @@ fn number(value: f64) -> Value {
 }
 
 impl Options {
+    /// A teleport follows only the window's player. Keep its roster overrides, including the user id assigned
+    /// with all the other entries present, but let the new arrival layer supply the join data.
+    pub(super) fn keep_first_player(&mut self, user_id: f64) -> Result<(), String> {
+        let mut words = self.engine.iter_mut();
+        while let Some(word) = words.next() {
+            let (prefix, spec) = if word == "--client-profile" {
+                ("", words.next().ok_or("--client-profile needs a value")?)
+            } else if word.starts_with("--client-profile=") {
+                ("--client-profile=", word)
+            } else {
+                continue;
+            };
+            let mut layers = Vec::new();
+            for part in engine::client_profile::split_spec(&spec[prefix.len()..]) {
+                let (value, _) = engine::client_profile::read_layer(part)?;
+                if let Value::Array(entries) = value {
+                    let mut first = entries.into_iter().next().filter(Value::is_object).ok_or("missing first player profile")?;
+                    engine::client_profile::merge_patch(&mut first, &json!({"identity": {"userId": number(user_id)}, "joinData": null}));
+                    layers.push(json!([first]).to_string());
+                } else {
+                    layers.push(part.to_string());
+                }
+            }
+            *spec = format!("{prefix}{}", layers.join(";"));
+        }
+        Ok(())
+    }
+
     /// The options of the run a teleport opens: these, but the target's place (`--place`), its snapshots (`--snapshot
     /// <place>=<file>`; the start place's plain `--snapshot`s stay behind) and a client profile layer of what the player
     /// arrives with: `game.placeId` and `game.privateServerId` the target's, `joinData` the source place and game, the players

@@ -253,8 +253,8 @@ pub fn window_command(play: &mut Play, command: &Value, out: &Path, stats: &Stat
     }
 }
 
-/// What a headless session's `ready` says it has, for programs that need one (tools/play runs a scenario that `needs` one
-/// only where it is listed): `flag` and `replay` (flag.rs), and `sound`: Sounds play on the engine's clock as a 0.747
+/// Features of every headless session (`ready` adds `players` for a live roster). Tools/play runs a scenario that `needs` one
+/// only where it is listed: `flag` and `replay` (flag.rs), and `sound`: Sounds play on the engine's clock as a 0.747
 /// client's do (the engine's world/sound.rs: IsPlaying, TimePosition, loops, Ended) and a recording's sound log carries them
 /// to `r-object video`'s sound track. Nothing is heard while the session plays.
 pub const FEATURES: [&str; 3] = ["flag", "replay", "sound"];
@@ -331,6 +331,9 @@ pub fn serve_with_reader(play: &mut Play, options: &Options, first: Option<Value
     let stats = Stats::default();
     let step = 1.0 / options.fps;
     let mut ready = json!({"type": "ready", "viewport": play.viewport(), "scale": play.scale(), "time": play.time(), "features": FEATURES});
+    if !play.host.engine.other_clients().is_empty() {
+        ready["features"].as_array_mut().unwrap().push(json!("players"));
+    }
     if let Some(Value::Object(first)) = first {
         for (key, value) in first {
             if key != "type" {

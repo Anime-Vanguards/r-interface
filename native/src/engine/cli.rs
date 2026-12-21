@@ -117,6 +117,8 @@ pub struct Args {
     /// How the engines' clock tapes start (the emulator's `ClockTapeStart`: a play window keeps its clocks, a profile's replay
     /// gives them back, play/clock_tape.rs); not an option of the command line
     pub clock_tape: super::ClockTapeStart,
+    /// Opening clock reads for a replay's other clients, in roster order after the first.
+    pub other_clocks: Vec<Vec<f64>>,
     /// The engines will download assets beside their frames once the place is open (the emulator's `fetches`: a play window, and
     /// a replay of one, play/fetch_log.rs); not an option of the command line
     pub live_fetches: bool,
@@ -878,33 +880,22 @@ pub fn prepare(args: &Args) -> Result<Prepared, String> {
             options.local_player = names_player;
         }
     }
-    if let Some(inset) = args.topbar_inset {
-        options.profile.device.topbar_inset = Some(inset);
-    }
-    // (a playing client shows Roblox's top bar: GuiService's inset is its height unless an option or the client profile
-    // says otherwise; chrome.rs draws the bar)
-    if options.profile.device.topbar_inset.is_none() && !options.edit_mode() && !options.server() {
-        options.profile.device.topbar_inset = Some(TOPBAR_HEIGHT);
-    }
-    // (`r-interface play` is a player's session: Roblox's default player scripts, the PlayerModule's camera and controls and a
-    // character's Animate, come with it as with r-engine's own play session, read from the Studio install, unless the client
-    // profile's `playerScripts` says not; a host's loopback otherwise gets them only when asked, so stories keep theirs)
-    if args.play && options.profile.player_scripts.is_none() {
-        options.profile.player_scripts = Some(true);
-    }
-    // A session of several clients (a --client-profile roster, roster.rs): the same inset rules on every other client, and the
-    // story's target sized for the first client's own viewport (its roster entry may give one), less the margin
-    let mut target = (width, height);
-    if !options.roster.is_empty() {
-        let play = !options.edit_mode() && !options.server();
-        for profile in &mut options.roster {
-            if let Some(inset) = args.topbar_inset {
-                profile.device.topbar_inset = Some(inset);
-            }
-            if profile.device.topbar_inset.is_none() && play {
-                profile.device.topbar_inset = Some(TOPBAR_HEIGHT);
-            }
+    // Every playing client gets the top bar. Live Play also starts the default player scripts unless that client opts out.
+    let play = !options.edit_mode() && !options.server();
+    for profile in std::iter::once(&mut options.profile).chain(&mut options.roster) {
+        if let Some(inset) = args.topbar_inset {
+            profile.device.topbar_inset = Some(inset);
         }
+        if profile.device.topbar_inset.is_none() && play {
+            profile.device.topbar_inset = Some(TOPBAR_HEIGHT);
+        }
+        if args.play && profile.player_scripts.is_none() {
+            profile.player_scripts = Some(true);
+        }
+    }
+    // A roster entry can give the first client its own viewport.
+    let mut target = (width, height);
+    if args.play || !options.roster.is_empty() {
         let (viewport_width, viewport_height) = options.profile.device.viewport();
         target = ((viewport_width - 2.0 * args.margin).max(0.0), (viewport_height - 2.0 * args.margin).max(0.0));
     }
@@ -1029,7 +1020,8 @@ pub struct Host {
     session: Option<super::session::Session>,
     project: Option<story::Project>,
     pub engine: Rc<Engine>,
-    target: (f64, f64),
+    /// The first client's viewport without the story margin.
+    pub(crate) target: (f64, f64),
     background: [f64; 3],
     transparent: bool,
     pub lua: std::mem::ManuallyDrop<Lua>,
@@ -1082,16 +1074,18 @@ impl Host {
         if args.play {
             super::lua::modules::jit_scripts(&engine);
         }
-        let project = mount_story_project_with(&lua, &engine, args, &spec, started, server, setup)?;
-        Ok(Host {
+        // Own the VM before linking so a failed join or client start tears down all sides too.
+        let mut host = Host {
             session: None,
-            project: Some(project),
+            project: None,
             engine,
             target: prepared.target,
             background: args.background.unwrap_or([0.18, 0.18, 0.18]),
             transparent: args.transparent,
             lua: std::mem::ManuallyDrop::new(lua),
-        })
+        };
+        host.project = Some(mount_story_project_with(&host.lua, &host.engine, args, &spec, started, server, setup)?);
+        Ok(host)
     }
 
     /// Mounts the story of `args` (--story / --time / --controls; the engine options must be the
@@ -1547,7 +1541,7 @@ fn interpret(lua: &Lua, engine: &Engine) {
 }
 
 /// A session of several clients renders the moment its run reaches, in a VM of its own: not a live session or sequence
-const ROSTER_ONE_MOMENT: &str = "a --client-profile roster of several clients renders one moment (r-interface engine, r-interface render), not a live session or a sequence";
+const ROSTER_ONE_MOMENT: &str = "a --client-profile roster of several clients renders one moment (r-interface engine, r-interface render), not a story session or a sequence. Use r-interface play for live clients";
 
 /// A loopback run's server, started before its client, and the run's options as prepared: a roster's other clients start from
 /// them (roster.rs)
@@ -1686,6 +1680,9 @@ fn check_clients(args: &Args, options: Option<&Options>) -> Result<(), String> {
             &prepared.options
         }
     };
+    if args.play && args.render_client.is_some_and(|id| id != options.profile.identity.user_id()) {
+        return Err("r-interface play shows the first client. Use --render-client with r-interface render".into());
+    }
     super::roster::check_selectors(args.render_client, actions.as_deref(), options)
 }
 
@@ -1742,8 +1739,13 @@ fn mount_story_project_with(
     }
     let harness = args.server_harness.as_deref().map(std::path::Path::new);
     if !options.roster.is_empty() {
-        project.roster = Some(super::roster::Session::begin(lua, engine, &options, latency, harness, draw_scale(args), args.render_client)?);
-        return Ok(project);
+        // Link every client before begin_session starts the server and admits the players. Only a render needs
+        // the one-shot action timeline and its selected screen. Play keeps the first client's live session.
+        super::roster::start_others(engine, &options, latency, args)?;
+        if !args.play {
+            project.roster = Some(super::roster::Session::begin(lua, engine, &options, harness, args.render_client)?);
+            return Ok(project);
+        }
     }
     let frame = engine.state.borrow().sched.frame_duration;
     let frame = if frame > 0.0 { frame } else { 1.0 / 60.0 };

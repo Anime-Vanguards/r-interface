@@ -5,7 +5,7 @@
 //! and a warm cache, make a replay's own work differ, so without it the replay's clocks differ in their last bits (and
 //! a GUI slid by them); given back, they are the run's.
 //!
-//! Each logged frame keeps both sides' amounts (`[client, server]`) in order, as the differences of their f64 bit
+//! Each logged frame keeps the sides' amounts (`[client, server, ...other clients]`) in order, as the differences of their f64 bit
 //! patterns, the first from 0: exact, and mostly zeros. The place's opening (its mount and fast boot) keeps its own
 //! ([`super::profile::Segment::open_clocks`]).
 //!
@@ -18,15 +18,15 @@ use crate::engine::{ClockTapeStart, Engine, scheduler::ClockTape};
 
 use super::Play;
 
-/// A frame's clock work, the client's then the server's, bit-delta encoded ([`encode`])
-pub type Sides = [Vec<i64>; 2];
+/// A frame's clock work in [`super::sides`] order, bit-delta encoded ([`encode`])
+pub type Sides = Vec<Vec<i64>>;
 
 /// Whether a window keeps its clocks (`R_INTERFACE_PLAY_CLOCKS=0`: no)
 pub fn enabled() -> bool {
     std::env::var("R_INTERFACE_PLAY_CLOCKS").as_deref() != Ok("0")
 }
 
-/// No reads on either side (a logged frame leaves its clocks out then)
+/// No reads on any side (a logged frame leaves its clocks out then)
 pub fn is_empty(sides: &Sides) -> bool {
     sides.iter().all(Vec::is_empty)
 }
@@ -59,36 +59,34 @@ pub fn decode(deltas: &[i64]) -> Vec<f64> {
 
 /// How a place's engines start their tapes: keeping their reads, or (`given`, a replay) giving back the run's reads of its
 /// opening
-pub fn start(given: Option<&Sides>) -> ClockTapeStart {
-    match given {
-        Some([client, server]) => ClockTapeStart::Replay { client: decode(client), server: decode(server) },
+pub fn start(args: &mut crate::engine::cli::Args, given: Option<&Sides>) {
+    args.clock_tape = match given {
+        Some(sides) => {
+            args.other_clocks = sides.iter().skip(2).map(|side| decode(side)).collect();
+            ClockTapeStart::Replay { client: sides.first().map_or_else(Vec::new, |v| decode(v)), server: sides.get(1).map_or_else(Vec::new, |v| decode(v)) }
+        }
         None if enabled() => ClockTapeStart::Record,
         None => ClockTapeStart::Off,
-    }
+    };
 }
 
-/// Takes opening clock reads directly from a client `Engine` and its loopback peer server.
+/// Takes opening clock reads from the server and all clients.
 pub(super) fn take_from_engine(engine: &Rc<Engine>) -> Sides {
-    let mut sides = Sides::default();
-    for (index, side) in sides.iter_mut().enumerate() {
-        let taken = super::on_side(engine, index, |engine| match &mut engine.state.borrow_mut().sched.clock_tape {
-            ClockTape::Record(values) => Some(encode(&std::mem::take(values))),
-            _ => None,
-        });
-        if let Some(Some(values)) = taken {
-            *side = values;
-        }
-    }
-    sides
+    super::sides(engine).map(|side| {
+        side.with(|engine| match &mut engine.state.borrow_mut().sched.clock_tape {
+            ClockTape::Record(values) => encode(&std::mem::take(values)),
+            _ => Vec::new(),
+        }).unwrap_or_default()
+    }).collect()
 }
 
 impl Play {
-    /// The reads since the last take, both sides', kept (a run); in a replay, whether the reads given matched the reads made
+    /// The reads since the last take on every side (a run); in a replay, whether the reads given matched the reads made
     /// ([`Play::clock_difference`])
     pub(super) fn take_clocks(&mut self) -> Sides {
         let mut sides = Sides::default();
-        for (index, kept) in sides.iter_mut().enumerate() {
-            let taken = super::on_side(&self.host.engine, index, |engine| {
+        for (index, side) in super::sides(&self.host.engine).enumerate() {
+            let taken = side.with(|engine| {
                 let mut state = engine.state.borrow_mut();
                 let short = std::mem::take(&mut state.sched.clock_tape_short);
                 match &mut state.sched.clock_tape {
@@ -101,12 +99,14 @@ impl Play {
                     ClockTape::Off => (None, 0, 0),
                 }
             });
-            let Some((recorded, left, short)) = taken else { continue };
-            if let Some(recorded) = recorded {
-                *kept = recorded;
-            }
+            let (recorded, left, short) = taken.unwrap_or_default();
+            sides.push(recorded.unwrap_or_default());
             if (left > 0 || short > 0) && self.clock_difference.is_none() {
-                let side = if index == 0 { "the client" } else { "the server" };
+                let side = match index {
+                    0 => "the client".to_string(),
+                    1 => "the server".to_string(),
+                    _ => format!("client {index}"),
+                };
                 self.clock_difference = Some(if short > 0 {
                     format!("{side} read its clocks {short} more times than the run did")
                 } else {
@@ -117,11 +117,11 @@ impl Play {
         sides
     }
 
-    /// A replayed frame's reads, given to both sides before it steps (its evals and input included)
+    /// A replayed frame's reads, given to all sides before it steps (its evals and input included)
     pub fn give_clocks(&mut self, sides: &Sides) {
-        for (index, side) in sides.iter().enumerate() {
-            let values = decode(side);
-            super::on_side(&self.host.engine, index, move |engine| engine.state.borrow_mut().sched.clock_tape = ClockTape::Replay(values.into()));
+        for (index, side) in super::sides(&self.host.engine).enumerate() {
+            let values = sides.get(index).map_or_else(Vec::new, |v| decode(v));
+            side.with(move |engine| engine.state.borrow_mut().sched.clock_tape = ClockTape::Replay(values.into()));
         }
     }
 
@@ -148,7 +148,10 @@ mod tests {
 
     #[test]
     fn a_replay_starts_from_the_runs_opening() {
-        let sides: Sides = [encode(&[1.0, 2.0]), encode(&[3.0])];
-        assert_eq!(start(Some(&sides)), ClockTapeStart::Replay { client: vec![1.0, 2.0], server: vec![3.0] });
+        let sides = vec![encode(&[1.0, 2.0]), encode(&[3.0]), encode(&[4.0])];
+        let mut args = crate::engine::cli::Args::default();
+        start(&mut args, Some(&sides));
+        assert_eq!(args.clock_tape, ClockTapeStart::Replay { client: vec![1.0, 2.0], server: vec![3.0] });
+        assert_eq!(args.other_clocks, [vec![4.0]]);
     }
 }

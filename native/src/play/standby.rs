@@ -1832,7 +1832,7 @@ end)
             let mut parked = park(&mut opts).expect("standby open");
             super::super::window::for_window(&mut parked.options);
             let play = parked.wake_headless().expect("standby wake");
-            let live = (0..2).filter_map(|index| crate::play::on_side(&play.host.engine, index, |engine| crate::engine::fetches::live(engine))).collect::<Vec<_>>();
+            let live = crate::play::sides(&play.host.engine).filter_map(|side| side.with(|engine| crate::engine::fetches::live(engine))).collect::<Vec<_>>();
             (live, play._ahead.is_some())
         };
         let live = [woken(None), woken(Some("0"))];

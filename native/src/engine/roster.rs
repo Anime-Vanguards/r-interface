@@ -90,16 +90,29 @@ fn server_now(engine: &Engine) -> f64 {
     engine.peer_server().map_or(0.0, |(_, server)| server.state.borrow().sched.now)
 }
 
-impl Session {
-    /// The session of a story's client `engine` (its VM `lua`) once it is linked to its server: the roster's other clients
-    /// (`options.roster`, the run's options as prepared) started with r-interface's GUI layer and linked, the server's part of
-    /// `harness` started and the players joined, then each client's part (the emulator's `begin_session`). `draw_scale`: the
-    /// story's (`--glyph-scale`), each client's too. `render_client`: the client captured (checked: [`check_selectors`]).
-    pub fn begin(lua: &Lua, engine: &Rc<Engine>, options: &Options, latency: u32, harness: Option<&std::path::Path>, draw_scale: Option<f64>, render_client: Option<f64>) -> Result<Session, String> {
-        super::loopback::start_others(&super::new_engine, options, engine, latency, &|_, _| {})?;
-        for (_, other) in engine.other_clients() {
-            other.gui().draw_scale.set(draw_scale);
+/// Start the other clients with the same GUI layer as the first. The loopback link owns their VMs and steps them.
+pub fn start_others(engine: &Rc<Engine>, options: &Options, latency: u32, args: &super::cli::Args) -> Result<(), String> {
+    let clocks = std::cell::RefCell::new(args.other_clocks.iter());
+    super::loopback::start_others(&super::new_engine, options, engine, latency, &|other, _| {
+        other.gui().draw_scale.set(super::cli::draw_scale(args));
+        if args.play {
+            super::lua::modules::jit_scripts(other);
+            #[cfg(feature = "native")]
+            if !args.offline {
+                super::script_assets::load(other, args.live_fetches);
+            }
+            // The engine gives every client the first client's opening tape by default.
+            if let Some(values) = clocks.borrow_mut().next() {
+                other.state.borrow_mut().sched.clock_tape = scheduler::ClockTape::Replay(values.clone().into());
+            }
         }
+    })
+}
+
+impl Session {
+    /// Start the linked clients and server (the emulator's `begin_session`). `render_client`: the client captured
+    /// (checked: [`check_selectors`]).
+    pub fn begin(lua: &Lua, engine: &Rc<Engine>, options: &Options, harness: Option<&std::path::Path>, render_client: Option<f64>) -> Result<Session, String> {
         let frame = engine.state.borrow().sched.frame_duration;
         let frame = if frame > 0.0 { frame } else { 1.0 / 60.0 };
         let calls = super::record::run::begin_session(lua, engine, harness, frame, 600)?;

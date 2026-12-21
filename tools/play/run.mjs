@@ -122,6 +122,7 @@ export async function play(s, opts, probes) {
 	const viewport = (s.viewport ?? [1920, 1080]).join('x');
 	const out = mkdtempSync(join(opts.keep ?? tmpdir(), 'play-'));
 	const argv = [PLACES[s.place ?? 'playground'], '--headless', '--session', '--fps', '60', '--viewport', viewport, '--out', out];
+	if (s.clients > 1) argv.push('--client-profile', JSON.stringify(Array.from({ length: s.clients }, () => ({}))));
 	if (s.device === 'touch') argv.push('--device', 'touch');
 	if (playsOffline(s, opts)) argv.push('--offline');
 	const env = { ...process.env };
