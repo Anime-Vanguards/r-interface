@@ -406,17 +406,56 @@ Case("SurfaceGui.ToolPunchThroughDistance", "Sets the distance in which left cli
 		local Surface = New("SurfaceGui", { Face = Enum.NormalId.Front, Adornee = Wall }, PlayerGui)
 		local Pressed = Log(New("TextButton", { Size = UDim2.fromScale(1, 1) }, Surface).Activated, {})
 		Eq(Surface.ToolPunchThroughDistance, 0, "the default")
-		-- (the character is about 10 studs from the wall's middle)
-		for _, Each in { { 5, 1, 0, "farther than 5: the Tool" }, { 20, 0, 1, "within 20: the button" }, { 0, 0, 1, "0: the button" } } do
-			Surface.ToolPunchThroughDistance = Each[1]
+		local function Check(Limit, Tools, Buttons, Where)
+			Surface.ToolPunchThroughDistance = Limit
 			Frames(2)
 			table.clear(Used)
 			table.clear(Pressed)
 			Click(400, 300)
 			Frames()
-			Eq(#Used, Each[2], Each[4] .. ", the Tool's Activated")
-			Eq(#Pressed, Each[3], Each[4] .. ", the button's Activated")
+			local What = Where .. " at " .. Limit
+			Eq(#Used, Tools, What .. ", the Tool's Activated")
+			Eq(#Pressed, Buttons, What .. ", the button's Activated")
 		end
+		Check(5, 1, 0, "outside the limit")
+		Check(20, 0, 1, "within the limit")
+		Check(1000, 0, 1, "within the limit")
+		Check(0, 0, 1, "default")
+
+		-- Studio 0.752.400 --headless, user_mouse_input, three plays alike:
+		-- parity-loopback/surface_tool_distance_controls/2026-12-21-075820-8e3edc. The last Tool and first button
+		-- limits from ten bisections of [0.5, 40] were each clicked again in Studio.
+		local Root = Character.PrimaryPart.Position
+		local function Boundary(Where, LastTool, FirstButton)
+			Check(LastTool, 1, 0, Where)
+			Check(FirstButton, 0, 1, Where)
+		end
+		local Centre = Root + Vector3.new(0, 4, -10)
+		local Eye = Root + Vector3.new(4, 6, 4)
+		Wall.CFrame = CFrame.lookAt(Centre, Eye)
+		Camera.CFrame = CFrame.lookAt(Eye, Centre)
+		Boundary("wall facing the camera", 10.33642578125, 10.375)
+
+		-- On the wide wall the clicked point can be near the character while the centre is far away, and vice versa.
+		Wall.Size = Vector3.new(30, 8, 1)
+		local function Aim(CentreX, HitX, EyeZ, Face)
+			local Middle = Root + Vector3.new(CentreX, 4, -6.5)
+			Wall.CFrame = if Face == Enum.NormalId.Back then CFrame.new(Middle) else CFrame.lookAt(Middle, Middle + Vector3.zAxis)
+			Surface.Face = Face
+			Camera.CFrame = CFrame.lookAt(Root + Vector3.new(HitX, 4, EyeZ), Root + Vector3.new(HitX, 4, -6))
+		end
+		local NearLow, NearHigh = 7.79052734375, 7.8291015625
+		Aim(14, 3, 8, Enum.NormalId.Front)
+		Check(11, 0, 1, "near point, far centre")
+		Boundary("near point", NearLow, NearHigh)
+		Aim(3, 14, 3, Enum.NormalId.Front)
+		Check(11, 1, 0, "far point, near centre")
+		Boundary("far point", 15.73681640625, 15.775390625)
+		Aim(14, 3, 21, Enum.NormalId.Front)
+		Boundary("near point, camera farther away", NearLow, NearHigh)
+		Aim(14, 3, 8, Enum.NormalId.Back)
+		Boundary("near point on the back face", NearLow, NearHigh)
+		Surface:Destroy()
 	end)
 end, { studio = "with the character about 11 studs away, 5 left the click to the Tool, and 20, 1000 and 0 (the default) gave it to the button, recordings " .. ToolClicks })
 

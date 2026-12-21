@@ -19,9 +19,11 @@
 //! or an Active Frame there, it leaves the click to the ClickDetector; so does a SurfaceGui inside the part, which gets no input
 //! ("interactive UI elements ... will only receive user input if they are parented to the PlayerGui",
 //! create.roblox.com/docs/reference/engine/classes/SurfaceGuiBase#Active). With a Tool held and the character 10.8 studs from the
-//! point, ToolPunchThroughDistance 5 left the click to the Tool, and 20, 1000 and 0 (its default) gave it to the button ("If a
+//! wall's centre, ToolPunchThroughDistance 5 left the click to the Tool, and 20, 1000 and 0 (its default) gave it to the button ("If a
 //! character is within this distance of the SurfaceGui, the Tool will not activate on click", SurfaceGui#ToolPunchThroughDistance).
-//! r-interface measures that distance from where the character stands to the point the ray meets; the recording only brackets it.
+//! The distance is from the character's root to the point the ray meets. On a wide wall the click switched near 7.81 and 15.75
+//! studs with the wall's centre 15.95 and 8.20 studs away respectively. Moving the camera back left the switch unchanged
+//! (Studio 0.752.400 --headless, user_mouse_input, parity-loopback/surface_tool_distance_controls/2026-12-21-075820-8e3edc).
 //!
 //! Not covered: BillboardGuis outside the players' GUI (in the Workspace), and a world part between the camera and a BillboardGui
 //! that is not AlwaysOnTop.
