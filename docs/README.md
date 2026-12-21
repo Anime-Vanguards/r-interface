@@ -4,6 +4,7 @@ Reference guides for running `r-interface`, understanding its Studio parity rule
 
 | Guide | Covers |
 |---|---|
+| [contributing.md](contributing.md) | UI and Play replays, Studio evidence and batch benchmarks |
 | [setup.md](setup.md) | Release binaries, verification, build requirements, `r-interface doctor`, state directories, and output roots |
 | [render.md](render.md) | CLI commands: `render`, `sequence`, `--git-ref`/`diff`, `--plugin`, `--all-layers`, `sweep`, `record`, `profile`, and `inspect` |
 | [storybook.md](storybook.md) | Desktop storybook (`r-interface native`), headless captures, benchmarks, and memory leak inspection |

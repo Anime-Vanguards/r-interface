@@ -10,6 +10,9 @@ Source:
 
 ## How it was tested
 
+<!-- For parity, link the case and give the expected and actual results. For speed or memory, give the workload,
+     machine, repeated before/after numbers and output checks. See https://github.com/Anime-Vanguards/r-interface/blob/main/docs/contributing.md -->
+
 <!-- The commands you ran and what they printed. For rendering or layout changes, attach before and after images next to Studio's, with the Studio version. -->
 
 ## Checklist

@@ -115,6 +115,7 @@ Current limitations:
 
 ## Contributing, security, and license
 
+- [Reproduce a parity gap or benchmark a change](docs/contributing.md)
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) (coding agents: [AGENTS.md](AGENTS.md))
 - **Security:** [SECURITY.md](SECURITY.md) (private vulnerability reporting & credential handling)
 - **Support & conduct:** [SUPPORT.md](SUPPORT.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
