@@ -4320,6 +4320,37 @@ assert(Checked == 90, "cases checked: " .. Checked)
     run(&lua, &engine, &source);
 }
 
+#[test]
+fn touch_tap_in_world_matches_studio_over_gui_and_across_the_top_bar() {
+    let (lua, engine) = start_on("play", |device| {
+        device.kind = Some(r_engine::client_profile::DeviceKind::Touch);
+        device.viewport = Some((1920.0, 1080.0));
+        device.topbar_inset = Some(58.0);
+    });
+    run(&lua, &engine, include_str!("../../../../data/studio/touch-tap-in-world.luau"));
+}
+
+#[test]
+fn touch_tap_in_world_round_trips_both_axes_with_a_display_cutout() {
+    let (lua, engine) = start_on("play", |device| {
+        device.kind = Some(r_engine::client_profile::DeviceKind::Touch);
+        device.safe_insets = Some([59.0, 0.0, 59.0, 21.0]);
+        device.topbar_inset = Some(58.0);
+    });
+    run(&lua, &engine, r#"
+local UIS = game:GetService("UserInputService")
+local Tap, World
+UIS.TouchTap:Connect(function(Positions) Tap = Positions[1] end)
+UIS.TouchTapInWorld:Connect(function(Position) World = Position end)
+Dispatch({ type = "down", x = 200, y = 150, finger = 1 })
+StepDisplay(1 / 60)
+Dispatch({ type = "up", x = 200, y = 150, finger = 1 })
+StepDisplay(1 / 60)
+Flush()
+assert(Tap == Vector2.new(141, 92) and World == Vector2.new(200, 150))
+"#);
+}
+
 // Touch gestures (gestures.rs) against a 0.747 client: data/studio/touch-gestures/ holds the cases (cases.luau, bounds.luau,
 // same-frame.luau) and the lines a sim client on the frame clock logged for them with GESTURES on (client.json; two
 // sessions equal on every line, U14B). The runner is the sim kit's: touches go out one plan step a frame, every
@@ -4362,7 +4393,7 @@ UIS.TouchStarted:Connect(function(io, p) L("start", v2(io.Position), gp(p)) end)
 UIS.TouchMoved:Connect(function(io, p) L("move", v2(io.Position), v2(io.Delta), gp(p)) end)
 UIS.TouchEnded:Connect(function(io, p) L("end", v2(io.Position), gp(p)) end)
 UIS.TouchTap:Connect(function(pos, p) L("Tap", list(pos), gp(p)) end)
--- (TouchTapInWorld is not logged: these clients never fired it, and r-interface does, as Roblox's reference says: docs/touch_gestures.luau)
+-- TouchTapInWorld has its own Studio recording in data/studio/touch-tap-in-world.luau.
 UIS.TouchLongPress:Connect(function(pos, state, p) L("LongPress", list(pos), state.Name, gp(p)) end)
 UIS.TouchPan:Connect(function(pos, translation, velocity, state, p)
 	L("Pan", list(pos), v2(translation), v2(velocity), state.Name, gp(p))

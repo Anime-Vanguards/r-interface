@@ -1,8 +1,8 @@
 //! Touch gestures: UserInputService's TouchTap, TouchLongPress, TouchPan, TouchPinch, TouchRotate, TouchSwipe and TouchDrag,
 //! as a client recognizes them in its input step and fires them in its PreRender step (U14B: measured in Studio 0.747 sim
 //! clients on the frame clock with their gestures on, two sessions equal on every line; data/studio/touch-gestures/, the
-//! tests input::tests::touch_gestures_*). TouchTapInWorld never fired there; Roblox's reference
-//! says it fires for a tap "in the 3D world rather than on a GuiObject element", so it does here, after TouchTap.
+//! tests input::tests::touch_gestures_*). In Studio 0.751 TouchTapInWorld follows TouchTap even over a GuiObject,
+//! with the same processed flag and a viewport position (data/studio/touch-tap-in-world.luau).
 //!
 //! Each touch event goes to every recognizer as it is handled (touch.rs: a finger's down and lift as they come, its moves at
 //! the frame's input step), and what they recognize waits in a queue that fires just before RenderStepped. A frame's moves
@@ -283,27 +283,29 @@ impl Gestures {
                 Kind::Swipe(velocity) => (n.TouchSwipe, vec![direction(cx, velocity), Value::Number(1.0)]),
                 Kind::Drag(velocity) => (n.TouchDrag, vec![direction(cx, velocity), Value::Number(1.0)]),
             };
+            let at = viewport_point(cx, &event);
             if let Kind::Swipe(velocity) = event.kind
+                && let Some(at) = at
                 && let Value::EnumItem(way) = direction(cx, velocity)
             {
-                turn_page(cx, &event, &cx.engine.reflection.enum_item_info(way).name);
+                turn_page(cx, at, &cx.engine.reflection.enum_item_info(way).name);
             }
-            let target = self.target(cx, &event);
+            let tap = matches!(event.kind, Kind::Tap);
+            let target = at.and_then(|at| self.target(cx, at, tap));
             if let Some(target) = target.filter(|_| !matches!(event.kind, Kind::Drag(_))) {
                 cx.fire(target, signal, args.clone());
                 crate::engine::scheduler::flush_deferred(cx.lua, cx.engine)?;
             }
             let mut args = args;
-            args.push(Value::Bool(target.is_some()));
+            let processed = target.is_some();
+            args.push(Value::Bool(processed));
             cx.fire_uis(signal, args);
-            // (a tap no GuiObject took: a ClickDetector's MouseClick, "on TouchEnabled platforms, when the player taps")
-            if matches!(event.kind, Kind::Tap) && target.is_none()
-                && let Some((x, y)) = point(&event)
-            {
-                r_engine::world::interact::tap(cx.engine, (x as f32, (y + cx.inset()) as f32));
-                if cx.hit_list(x, y + cx.inset()).is_empty() {
-                    cx.fire_uis(n.TouchTapInWorld, vec![vector2((x as f32, y as f32)), Value::Bool(false)]);
+            if tap && let Some((x, y)) = at {
+                let position = (x as f32, y as f32);
+                if !processed {
+                    r_engine::world::interact::tap(cx.engine, position);
                 }
+                cx.fire_uis(n.TouchTapInWorld, vec![vector2(position), Value::Bool(processed)]);
             }
             crate::engine::scheduler::flush_deferred(cx.lua, cx.engine)?;
         }
@@ -312,10 +314,8 @@ impl Gestures {
 
     /// The topmost Active GuiObject at the gesture's point (the mean of its positions): any for a tap, else one in a
     /// ScreenGui where a script connected a GuiObject's gesture signal
-    fn target(&self, cx: &Cx, event: &Event) -> Option<InstanceId> {
-        let (x, y) = point(event)?;
-        let tap = matches!(event.kind, Kind::Tap);
-        cx.hit_list(x + cx.left(), y + cx.inset()).into_iter().filter(|&id| cx.is_true(id, cx.i.n.Active)).find(|&id| tap || self.listens(cx, cx.root_of(id)))
+    fn target(&self, cx: &Cx, (x, y): (f64, f64), tap: bool) -> Option<InstanceId> {
+        cx.hit_list(x, y).into_iter().filter(|&id| cx.is_true(id, cx.i.n.Active)).find(|&id| tap || self.listens(cx, cx.root_of(id)))
     }
 
     /// Whether a script connected a GuiObject's gesture signal in ScreenGui `root` (sticky: the client goes on after a
@@ -555,8 +555,10 @@ fn direction(cx: &Cx, (x, y): (f32, f32)) -> Value {
         "Up"
     };
     cx.item("SwipeDirection", name)
-}/// The mean of a gesture's positions
-fn point(event: &Event) -> Option<(f64, f64)> {
+}
+
+/// Gesture positions have the GUI inset taken off. Hit testing and TouchTapInWorld use their mean in viewport coordinates.
+fn viewport_point(cx: &Cx, event: &Event) -> Option<(f64, f64)> {
     let count = event.positions.len();
     if count == 0 {
         return None;
@@ -566,13 +568,12 @@ fn point(event: &Event) -> Option<(f64, f64)> {
         x += px;
         y += py;
     }
-    Some(((x / count as f32) as f64, (y / count as f32) as f64))
+    Some(((x / count as f32) as f64 + cx.left(), (y / count as f32) as f64 + cx.inset()))
 }
 
 /// A swipe turns the pages of the innermost UIPageLayout with TouchInputEnabled under it, along its FillDirection, as documented:
 /// the pages follow the finger, so a swipe to the left (up) brings the next
-fn turn_page(cx: &Cx, event: &Event, way: &str) {
-    let Some((x, y)) = point(event) else { return };
+fn turn_page(cx: &Cx, (x, y): (f64, f64), way: &str) {
     let (vertical, step) = match way {
         "Left" => (false, 1),
         "Right" => (false, -1),
@@ -580,7 +581,7 @@ fn turn_page(cx: &Cx, event: &Event, way: &str) {
         "Down" => (true, -1),
         _ => return,
     };
-    for id in cx.hit_list(x + cx.left(), y + cx.inset()) {
+    for id in cx.hit_list(x, y) {
         let Some(layout) = crate::engine::layout::page_layout(cx.engine, id) else { continue };
         if vertical == (cx.enum_name(layout, cx.i.n.FillDirection) == "Vertical") && crate::engine::layout::turn_page_by(cx.engine, id, step, true).is_some() {
             return;

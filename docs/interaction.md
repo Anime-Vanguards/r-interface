@@ -98,7 +98,7 @@ With `--device touch`, pointer button 1 is a finger, as on a 0.747 touch client.
   - With two fingers moving in a frame, the pinch, pan and rotation see the frame's last move only, with every finger where it is then.
   - `TouchDrag` fires once in a pan, at the first event whose velocity passes 212 px/s (45000 squared); `TouchSwipe` at the pan's end if its velocity passes it then. Their direction is the velocity's larger axis (a tie is vertical), `numberOfTouches` 1.
   - GuiObjects: a gesture lands at a point, the mean of its positions (a swipe's: where the pan began). The topmost `Active` GuiObject there gets its own `TouchTap`, `TouchLongPress`, `TouchPan`, `TouchPinch`, `TouchRotate` or `TouchSwipe` first, with the same values, and `gameProcessedEvent` of UserInputService's is true; it is not passed on to the objects below, even when it has no handler. A tap finds it in any `ScreenGui`; the other gestures only in a `ScreenGui` where a script has connected a GuiObject's gesture signal (from then on, also after a disconnect); elsewhere they read false and reach no GuiObject. A pan's point moves with it.
-  - `TouchTapInWorld` fires after `TouchTap` for a tap with no GuiObject under it, as Roblox's reference says; the client these gestures were measured in never fired it.
+  - `TouchTapInWorld` fires after `TouchTap`, including over GUI objects. Its `processedByUI` is the same as `TouchTap`'s processed flag. Its position includes the GUI inset. With a 58 px top bar, a tap at y = 20 reports −38 to `TouchTap` and 20 to `TouchTapInWorld` (Studio 0.751, [recorded cases](../data/studio/touch-tap-in-world.luau)).
 
 ### Touch buttons
 
