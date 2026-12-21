@@ -1157,7 +1157,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richscaled-runs": {
-			"digest": "ac4d9c0163e8f353aa1ce29aaabf150802850751ad7e0db902f386507eea3949",
+			"digest": "92ee98ead7a0eb945c05f6e4ee58e70c6dff7c6f2b1d76d8217c5b91aa403b21",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richscaled-runs2": {
@@ -1169,7 +1169,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richspace": {
-			"digest": "b734a4880a7fde884b6d3322f4df2c835f861ecf717fada0db0d250862325a38",
+			"digest": "ec3ee8a4e1390b11843c36c4821fa62da9d70ea366e63e2277f554458ee867d3",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richtrunc": {
@@ -1249,7 +1249,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-tabs": {
-			"digest": "a477f83ded5ae37b2385d9c50f440674cf411bf4612ded85b576211a06a18d15",
+			"digest": "eb8581b0d4dce6d87b86f4e8bcecc56da4efc2f9fe27a95fda1fa1724d6db0be",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-tags": {
