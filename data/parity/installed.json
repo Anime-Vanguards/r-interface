@@ -3,13 +3,13 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-gui_effects_api": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"native/src/engine/input/docs/gui_effects_api.luau": "ea09e193b199fd54769bc18adca37da9f14974525dcac485e93819375c01b43e",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
@@ -17,7 +17,7 @@
 				"native/src/engine/text": "3ca8f90365b67c08671b75c54aac34d839bc2d8979214597ba22c9e4d86e98e7",
 				"native/src/glyphs.rs": "5f116dfce45205a002c5c3d4d75c8954fdcd7936f6e278d22c741a05d938dcb6",
 				"native/src/glyphs": "fa2ffe4d827981ef8dd653987d51c6a87fc8ec8775814f4767ba7c271eacbe2f",
-				"native/src/render": "74f7fe3754ad5c03e248cd82f0520ddac94c18e358b95f758c7fe14c25f3fca3"
+				"native/src/render": "903eed6b86eb6858b56b21dfea9f74c5824a642791ddecd5e3f2d81e5aaf65dd"
 			},
 			"cases": {
 				"TextLabel.TextColor3: It is possible to render emoji... and other symbols which aren't affected by the TextColor3 property": {
@@ -26,13 +26,13 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"native/src/engine/input/docs/gui_text_api.luau": "af753a77abba9f44d3fc922223a643d996751d95bb2c2606570d0b7fbab5f351",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
@@ -66,20 +66,20 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
-				"native/src/engine/input/docs/modes.luau": "e94b0b7acca4916c88504f8ecbccf979f3b6f49f9a9acf096ed59c33a80a1260",
+				"native/src/engine/input/docs/modes.luau": "c0fe6d1cb14e81783da75fb92309fc74056278e767523d37e60b8e4e3bf8beef",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "ced672a723bd0d32b0fe3902bd9291c61ffe4db80059972f928b0a3068efaac9",
-				"native/src/engine/input": "7cc055daa5c3d732d383ba9e61e48a4b70ae89f7ee4da1f46d9f05990eda4a80",
+				"native/src/engine/input": "adcd7092e49251b88932f5ffc52dbe6c54a4a4185bc8793d49b0f95a51539eb7",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
-				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
+				"native/src/play": "e8eacb3ec0fa7ede1f6d73331d4b25e3af22c4cc8f0ae20f5864154c1c8a1c55"
 			},
 			"cases": {
 				"CameraType.Custom: Default mode used by Roblox core scripts": {
@@ -104,6 +104,9 @@
 					"result": "pass"
 				},
 				"CameraMode.LockFirstPerson: Exclusively first person camera. In first person mode, the player's camera is zoomed all the way in": {
+					"result": "pass"
+				},
+				"GuiButton.Modal: Unless there is a visible GUI present with the GuiButton.Modal property set to true, the mouse will be locked and the user's camera will turn as the mouse moves [Studio answers otherwise: a visible Modal button frees the mouse in first person and the camera stays, but MouseBehavior still reads LockCenter, recording docs_input_play_11, made with our own automation tool]": {
 					"result": "pass"
 				},
 				"ComputerCameraMovementMode.Default: The default camera movement mode is classic": {
@@ -160,10 +163,6 @@
 				"Humanoid.CameraOffset: The offset is applied in object-space, relative to the orientation of the Humanoid's HumanoidRootPart. For example, an offset Vector3 value of (0, 10, 0) offsets the player's camera to 10 studs above the player's humanoid": {
 					"result": "pass"
 				},
-				"GuiButton.Modal: Unless there is a visible GUI present with the GuiButton.Modal property set to true, the mouse will be locked and the user's camera will turn as the mouse moves": {
-					"result": "fail",
-					"note": "a visible Modal button leaves the mouse locked in first person"
-				},
 				"ComputerMovementMode.ClickToMove: The player moves their character by clicking a destination in the game world; the character automatically navigates there and jumps over surmountable obstacles": {
 					"result": "fail",
 					"note": "with Roblox's click-to-move controller a click on the floor walks the character nowhere. A Studio 0.751 play test did the same with a click sent through CreateVirtualInput, but there the click's Mouse.Hit was some 9,700 studs from the floor point it was sent at (recording parity/click_to_move_log/2026-12-18-092814-d636f2), so the controller had no click on the floor to act on and neither result is taken"
@@ -179,20 +178,20 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
-				"native/src/engine/input/docs/modes_touch.luau": "8f5fbd0a3b72fe65f5360785d7438cbe28bea5773aa8c9903afa006d1e111691",
+				"native/src/engine/input/docs/modes_touch.luau": "631bee9ad54d37e4fa0b283dafefe96610f3775343c64b699841eae229acd634",
 				"native/src/engine/input/docs/prelude.luau": "11a1aa4ba25e898b175ed9b082e0282ce3f81402876acfe78ce85ab6f876a4da",
 				"native/src/engine/input/docs_tests.rs": "ced672a723bd0d32b0fe3902bd9291c61ffe4db80059972f928b0a3068efaac9",
-				"native/src/engine/input": "7cc055daa5c3d732d383ba9e61e48a4b70ae89f7ee4da1f46d9f05990eda4a80",
+				"native/src/engine/input": "adcd7092e49251b88932f5ffc52dbe6c54a4a4185bc8793d49b0f95a51539eb7",
 				"native/src/engine/session.rs": "b27dedea9e3f118beddd7192e21c5c58cbe316c91ed718bdd07be3f835569159",
-				"native/src/play": "4baacc8e319a8bb92c04037e786221ab528170fdcaa39ed174c495e99cd7b85c"
+				"native/src/play": "e8eacb3ec0fa7ede1f6d73331d4b25e3af22c4cc8f0ae20f5864154c1c8a1c55"
 			},
 			"cases": {
 				"TouchCameraMovementMode.Orbital: The camera locks at a certain angle. Once it's set, players can rotate the camera, but it will always maintain a consistent angle to the ground": {
@@ -219,23 +218,20 @@
 				"TouchMovementMode.Thumbstick: Change the movement controller to the classic thumbstick": {
 					"result": "pass"
 				},
+				"TouchMovementMode.ClickToMove: Change the movement controller to click to move": {
+					"result": "pass"
+				},
 				"DevTouchMovementMode.DynamicThumbstick: The player's character is controlled with a virtual thumbstick that appears when they touch the lower portion of the screen. Jumping is controlled with a separate button": {
+					"result": "pass"
+				},
+				"DevTouchMovementMode.ClickToMove: The player's character will attempt to move to a location in the world when the player taps a location": {
+					"result": "pass"
+				},
+				"DevTouchMovementMode.UserChoice: Allows players to choose their desired control scheme from the in-experience menu": {
 					"result": "pass"
 				},
 				"DevTouchMovementMode.Scriptable: The player's character will not respond to default controls; any character movement must be defined in custom scripts": {
 					"result": "pass"
-				},
-				"TouchMovementMode.ClickToMove: Change the movement controller to click to move": {
-					"result": "fail",
-					"note": "with Roblox's click-to-move controller a tap on the floor walks the character nowhere"
-				},
-				"DevTouchMovementMode.ClickToMove: The player's character will attempt to move to a location in the world when the player taps a location": {
-					"result": "fail",
-					"note": "with Roblox's click-to-move controller a tap on the floor walks the character nowhere"
-				},
-				"DevTouchMovementMode.UserChoice: Allows players to choose their desired control scheme from the in-experience menu": {
-					"result": "fail",
-					"note": "with Roblox's click-to-move controller a tap on the floor walks the character nowhere"
 				},
 				"Humanoid.AutoJumpEnabled: AutoJumpEnabled sets whether or not the Humanoid will attempt to automatically jump over an obstacle it is walking towards. Currently, this property only works when ... The Player in question is using touch controls": {
 					"result": "fail",
@@ -244,13 +240,13 @@
 			}
 		},
 		"play-studio": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"tools/play/scenarios.json": "d2f645da1212bd8653ba0b0a90cfee2f72829bc97ad35391d0eaeac854ef7c23",
 				"tools/play/scenarios.mjs": "2a1a942f137ed4cbc6dfaba306a533d3bff35f3067358420340b35760ab67d0e",
@@ -263,7 +259,7 @@
 				"tools/play/places": "d82838a91e9defbe611e7e015f025e1e8849b159def233d2b133295da04acc7d",
 				"data/studio/play": "784f3cdc469a7451a5ccec22a4026471316c2aa59b9d5363641f9a3664acea8d",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
+				"native/src": "4c0ed84e54a87ecb4fcb5b5d6ad7bebf4ba796c1ba515bf068d84e8722d9a2d1"
 			},
 			"cases": {
 				"Character/Humanoid:Move walks relative to the camera when asked": {
@@ -343,19 +339,19 @@
 			}
 		},
 		"studio-ui-draw": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"data/studio/recordings/ui-draw": "6b1157db599db5e072d19b52abb13d25b19fbf332782d3c42a6bd8b510372a5e",
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
+				"native/src": "4c0ed84e54a87ecb4fcb5b5d6ad7bebf4ba796c1ba515bf068d84e8722d9a2d1"
 			},
 			"cases": {
 				"background-transparency": {
@@ -633,19 +629,19 @@
 			}
 		},
 		"studio-ui-image": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"data/studio/recordings/ui-image": "d14ab5704fad0bad5906327f61c6aeb92c54e1729230416c048470bb84f5c25a",
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
+				"native/src": "4c0ed84e54a87ecb4fcb5b5d6ad7bebf4ba796c1ba515bf068d84e8722d9a2d1"
 			},
 			"cases": {
 				"image-alpha (pixels)": {
@@ -763,19 +759,19 @@
 			}
 		},
 		"studio-ui-layout": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"data/studio/recordings/ui-layout": "3ea9eaee6b047e78cb50e16bed44e789df27989802450bddd33a20d784f2698e",
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
+				"native/src": "4c0ed84e54a87ecb4fcb5b5d6ad7bebf4ba796c1ba515bf068d84e8722d9a2d1"
 			},
 			"cases": {
 				"automatic-size": {
@@ -821,19 +817,19 @@
 			}
 		},
 		"studio-ui-richtext": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"data/studio/recordings/ui-richtext": "c40cd736d893a8343ce1347829e4745753870ca0edfcd3ec2cd8f29bc50f29f9",
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
+				"native/src": "4c0ed84e54a87ecb4fcb5b5d6ad7bebf4ba796c1ba515bf068d84e8722d9a2d1"
 			},
 			"cases": {
 				"richtext-layout": {
@@ -959,19 +955,19 @@
 			}
 		},
 		"studio-ui-style": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"data/studio/recordings/ui-style": "a0201620dfa8cf2c9d8153e3f77924b23a59c1f77f72ab081da541caabf8b4d1",
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
+				"native/src": "4c0ed84e54a87ecb4fcb5b5d6ad7bebf4ba796c1ba515bf068d84e8722d9a2d1"
 			},
 			"cases": {
 				"style-override": {
@@ -1025,19 +1021,19 @@
 			}
 		},
 		"studio-ui-text": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"data/studio/recordings/ui-text": "c86a671beb5b47db6387a2781500e9d30851b8c21d4f2e0b33013b4f27e264db",
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
+				"native/src": "4c0ed84e54a87ecb4fcb5b5d6ad7bebf4ba796c1ba515bf068d84e8722d9a2d1"
 			},
 			"cases": {
 				"font-enum-families": {
@@ -1295,19 +1291,19 @@
 			}
 		},
 		"studio-ui-world": {
-			"commit": "45b44502c1e5e0f70aa98e1cb314710ccd0f7993",
+			"commit": "c50e234014c6b68da1e2bea497464930b7aa0c69",
 			"pins": {
 				"r-engine": "bf349c712aa304984cf35962e1b2d55e0957d2bb",
 				"r-object": "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-20",
+			"date": "2026-12-21",
 			"sources": {
 				"data/studio/recordings/ui-world": "b6bdce1521d6a52b74f6f712f4b7bda297d30f6cf6c5e4f06cf1c3fe42703773",
 				"tools/studio-recordings/run.mjs": "be0e9d4b0394f96edc73f4e146f116518aa0fc5da2e792646e5c97a028c3b17b",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "37da54b5462834e437d3ba166f4027a7da450caa89dc375094b68afac5915a37"
+				"native/src": "4c0ed84e54a87ecb4fcb5b5d6ad7bebf4ba796c1ba515bf068d84e8722d9a2d1"
 			},
 			"cases": {
 				"billboard-offset-axes (pixels)": {
