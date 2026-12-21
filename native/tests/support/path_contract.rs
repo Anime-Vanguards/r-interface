@@ -371,12 +371,12 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         0x18387e94c65f31b1,
     ),
     // (options alone: `--max-output-bytes` among them, a byte count; `--record-side client:<userId>` a user id;
-    // `--receive-buffer` and `--host-clock` switches)
+    // `--receive-buffer`, `--host-clock` and `--mouse` switches)
     (
         Crate::Engine,
         "src/record/run.rs",
         "pub fn parse(",
-        0x65e1dba73f79e7f1,
+        0xb629ce5910994580,
     ),
     (
         Crate::Engine,
@@ -697,6 +697,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--maximized",
     "--metric",
     "--mode",
+    "--mouse",
     "--native",
     // (r-interface-launch: an options.txt line that turns the app's update swaps off)
     "--no-auto-update",
