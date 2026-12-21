@@ -17,9 +17,9 @@ CLI reference for `node cli/r-interface.mjs` (or `npm run r-interface -- <comman
 | `r-interface profile view <dir> [<dir2>]` | Interactive terminal viewer for a profile or diff ([Profiles](#profiles---profile)) |
 | `r-interface profile render <dir> --view <name\|all> --out <path>` | Export profile viewer screens to PNG, SVG, or text |
 | `r-interface native` | Launch the interactive desktop storybook ([storybook.md](storybook.md)) |
-| `r-interface doctor [--fix]` / `r-interface clean` / `r-interface selftest` | Check environment, prune output dir, run offline selftests |
+| `r-interface doctor [--fix] [--gpu]` / `r-interface clean` / `r-interface selftest` | Check environment, prune output dir, run offline selftests |
 
-In this table `r-interface` is the Node CLI, `node cli/r-interface.mjs` (`npm run r-interface -- <command>`). Its `sweep`, `diff`, `play` and `profile` hand their arguments to the `r-interface` binary's own, so release binaries support them identically without Node; `compare`, `stories`, `native`, `doctor`, `clean` and `selftest` are the Node CLI's alone.
+In this table `r-interface` is the Node CLI, `node cli/r-interface.mjs` (`npm run r-interface -- <command>`). Its `sweep`, `diff`, `play` and `profile` hand their arguments to the `r-interface` binary's own, so release binaries support them identically without Node. The binary also has its own [`doctor`](setup.md). `compare`, `stories`, `native`, `clean` and `selftest` are the Node CLI's alone.
 
 **Global flags & environment:** `--state-dir <dir>` (`R_INTERFACE_STATE_DIR`), `R_INTERFACE_OUT_DIR`, `--json` (JSON-only stdout), `--isolated`, and `--no-service` ([live-preview.md](live-preview.md#how-a-render-runs)).
 

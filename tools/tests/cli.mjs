@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { recordSummary, renderOutDir, snapshotDir } from "../../cli/r-interface.mjs";
+import { nativeDoctor, recordSummary, renderOutDir, snapshotDir } from "../../cli/r-interface.mjs";
 import { luauString } from "../../cli/studio.mjs";
 import { fileName } from "../../cli/paths.mjs";
 
@@ -869,6 +869,34 @@ console.log(JSON.stringify({ summary, contacted }));
 	console.log("CLI through a linked folder: PASS (r-interface and inspect run when started by a symlinked path, and take --state-dir)");
 }
 
+// Doctor uses the native problem flags even when the words look like a warning (or don't).
+{
+	const strings = { studio: "missing", viewports: "worker" };
+	const reply = checks => ({ status: 0, stdout: JSON.stringify(checks) });
+	const calls = [];
+	const clean = nativeDoctor([], false, args => {
+		calls.push(args);
+		return reply({ ...strings, problems: [] });
+	});
+	assert.deepEqual(calls, [["doctor", "--json"]]);
+	assert.deepEqual(clean, { studioInstall: strings.studio, viewports: strings.viewports, problems: [] });
+	const failed = nativeDoctor([], true, args => {
+		assert.deepEqual(args, ["doctor", "--json", "--gpu"]);
+		return reply({ ...strings, gpu: "no adapter", problems: ["studio", "viewports", "gpu"] });
+	});
+	assert.deepEqual(failed.problems, ["studioInstall", "viewports", "gpu"]);
+	assert.equal(failed.gpu, "no adapter");
+	const software = nativeDoctor([], true, () => reply({ ...strings, gpu: "software fallback", problems: [] }));
+	assert.deepEqual(software.problems, []);
+	assert.equal(software.gpu, "software fallback");
+	const old = nativeDoctor([], true, args => args.includes("--gpu") ? { status: 2 } : reply(strings));
+	assert.equal(old.studioInstall, strings.studio);
+	assert.equal(old.viewports, strings.viewports);
+	assert.deepEqual(old.problems, ["gpu"]);
+	assert.match(old.gpu, /not checked/);
+	console.log("CLI doctor: PASS (native problems, optional adapter and older engines)");
+}
+
 // R_INTERFACE_BIN naming a missing file (or a directory) is an error naming the path and what to do,
 // never a fallback into a cold build.
 {
@@ -906,6 +934,8 @@ assert.throws(() => findEngine(), err => err.message.includes(${JSON.stringify(d
 		const docRes = spawnSync(process.execPath, ["cli/r-interface.mjs", "doctor"], { cwd: root, encoding: "utf8", windowsHide: true, env });
 		assert.equal(docRes.status, 0, docRes.stderr);
 		const doc = JSON.parse(docRes.stdout);
+		assert.ok(doc.problems.includes("engine"));
+		assert.equal("gpu" in doc, false);
 		assert.ok(doc.engine.includes(missingPath) && doc.engine.includes("missing"), doc.engine);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });

@@ -16,7 +16,7 @@
 //   r-interface compare --story <file> [--studio <name>]       render in Studio + offline, diff layout & pixels; the story is
 //                                                       asked for where the project mounts it; exits 2 when Studio's
 //                                                       side fails (no report), 64 for a story outside the project
-//   r-interface doctor [--fix]                                  check the toolchain (--fix: remove build leftovers)
+//   r-interface doctor [--fix] [--gpu]                          check the toolchain and optionally the graphics adapter (--fix: remove build leftovers)
 //   r-interface clean [--older-than <days>] [--dry-run]         shrink the output root: copied images to hard links,
 //                                                       retired files out; --older-than: stale frames/ and
 //                                                       traces too (cli/clean.mjs)
@@ -721,8 +721,33 @@ export function storyEntries(args) {
 	}).sort((a, b) => a.key.localeCompare(b.key));
 }
 
+// Keep the checkout's field names. Older engines have the strings alone, so never guess from their wording.
+export function nativeDoctor(content, gpu, run) {
+	let checks = {};
+	if (run) {
+		const args = ["doctor", "--json"];
+		let result = run(gpu ? [...args, "--gpu"] : args);
+		// An older engine rejecting --gpu can still report Studio and ViewportFrames.
+		if (gpu && result.status === 2) result = run(args);
+		try {
+			if (result.status === 0) checks = JSON.parse(result.stdout) ?? {};
+		} catch { /* an engine from before the doctor command */ }
+	}
+	const marked = new Set(Array.isArray(checks.problems) ? checks.problems : []);
+	const problems = [];
+	if (marked.has("studio") || (!checks.studio && !content.length)) problems.push("studioInstall");
+	if (marked.has("viewports")) problems.push("viewports");
+	if (gpu && (!checks.gpu || marked.has("gpu"))) problems.push("gpu");
+	return {
+		studioInstall: checks.studio || content[0] || "missing (fonts/textures need a local Roblox Studio install)",
+		viewports: checks.viewports ?? "unknown until the native engine is built",
+		...(gpu ? { gpu: checks.gpu ?? "not checked: build a native engine with doctor --gpu support" } : {}),
+		problems,
+	};
+}
+
 // `fix`: remove the state dir's build leftovers (cli/cleanup.mjs)
-async function doctor({ fix = false } = {}) {
+async function doctor({ fix = false, gpu = false } = {}) {
 	const { nativeAppStatus, describeNativeApp } = await import("../tools/native-app/config.mjs");
 	const { servicePorts, status: serviceStatus } = await import("./client.mjs");
 	const { LOCK_FILE, studioLockHolder } = await import("./lock.mjs");
@@ -750,16 +775,12 @@ async function doctor({ fix = false } = {}) {
 	try {
 		engine = findEngine();
 	} catch { /* reported in the engine field below */ }
-	let viewports = "unknown until the native engine is built";
-	let studio = null;
-	if (engine) {
-		const native = spawnSync(engine, ["doctor", "--json"], { cwd: ROOT, encoding: "utf8", windowsHide: true });
-		try {
-			const checks = JSON.parse(native.stdout);
-			viewports = checks.viewports ?? viewports;
-			studio = checks.studio ?? null;
-		} catch { /* an engine from before the doctor command */ }
-	}
+	const { problems, ...native } = nativeDoctor(content, gpu, engine && (args =>
+		spawnSync(engine, args, { cwd: ROOT, encoding: "utf8", windowsHide: true })));
+	if (missing.length) problems.push("packages");
+	if (!engine) problems.push("engine");
+	if (fixed?.failed.length) problems.push("leftovers");
+	if (rust.status !== 0) problems.push("rust");
 	return {
 		root: ROOT,
 		packages: missing.length ? `missing ${missing.join(", ")}: run npm install in ${ROOT}` : "installed",
@@ -783,14 +804,14 @@ async function doctor({ fix = false } = {}) {
 		studioLock: holder ? `held by pid ${holder.pid} (${holder.owner}) since ${new Date(holder.since).toISOString()}: ${holder.file}` : `free (${LOCK_FILE})`,
 		rust: rust.status === 0 ? rust.stdout.trim() : "missing: the engine is native (install Rust: https://rustup.rs)",
 		freetype: "2.14.2, compiled into the engine (native/build.rs; the release Studio's glyphs match it)",
-		studioInstall: studio || content[0] || "missing (fonts/textures need a local Roblox Studio install)",
+		...native,
 		assetCookie: { broker: "an account broker is used instead (its token is never printed)", cookie: "available (never printed)" }[access]
 			|| (credentials === undefined ? "unknown until the native engine is built (it reads the cookie)"
 				: credentials.cookieSetting ? "not configured" : "off (ROBLOX_ASSET_DELIVERY_USE_COOKIE=1 allows a cookie or an account broker; an Open Cloud API key needs neither)"),
 		assetApiKey: credentials === undefined ? "unknown until the native engine is built (it reads the key)"
 			: credentials.apiKey ? `an Open Cloud API key (never printed), asked for private assets before ${access ? `the ${access}` : "nothing else"}`
 			: "not configured",
-		viewports,
+		problems,
 		cache: CACHE_DIR,
 		defaultProject: fs.existsSync(DEFAULT_PROJECT) ? DEFAULT_PROJECT : "not found",
 	};
@@ -888,7 +909,7 @@ async function main() {
 			for (const file of listStories(args)) console.log(file);
 		}
 	} else if (command === "doctor") {
-		console.log(JSON.stringify(await doctor({ fix: Boolean(args.fix) }), null, 2));
+		console.log(JSON.stringify(await doctor({ fix: Boolean(args.fix), gpu: args.gpu === true }), null, 2));
 	} else if (command === "clean") {
 		const { clean } = await import("./clean.mjs");
 		const { megabytes } = await import("./cleanup.mjs");

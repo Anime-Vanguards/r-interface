@@ -171,7 +171,7 @@ pub(crate) fn image_point_sampler() -> wgpu::SamplerDescriptor<'static> {
 impl HeadlessGpu {
     /// The GPU, else the system's software adapter; that one at once with `R_INTERFACE_SOFTWARE_GPU=1`, to draw here as a
     /// machine without a GPU (a CI runner) does.
-    pub async fn new() -> Result<Self> {
+    pub(crate) async fn request_adapter() -> Result<wgpu::Adapter> {
         let software = std::env::var("R_INTERFACE_SOFTWARE_GPU").is_ok_and(|value| value == "1");
         let options = wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -195,6 +195,11 @@ impl HeadlessGpu {
                 }
             }
         };
+        Ok(adapter)
+    }
+
+    pub async fn new() -> Result<Self> {
+        let adapter = Self::request_adapter().await?;
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {

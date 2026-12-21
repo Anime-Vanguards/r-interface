@@ -1,4 +1,4 @@
-//! `r-interface doctor [--json]`: what this install uses and what it is missing, each with how to fix it:
+//! `r-interface doctor [--json] [--gpu]`: what this install uses and what it is missing, each with how to fix it:
 //! the build, the state directory, the Roblox Studio install fonts and textures come from, the account
 //! private assets are downloaded with (never its secret), and r-object, which draws ViewportFrames.
 use std::path::{Path, PathBuf};
@@ -9,8 +9,10 @@ use serde_json::{Value, json};
 use crate::download::Account;
 use crate::studio::{Found, Source};
 
+type Check = (&'static str, String, bool);
+
 /// The checks, as `(name, value, problem)`: a problem says what is missing and how to get it
-pub(crate) fn checks() -> Vec<(&'static str, String, bool)> {
+pub(crate) fn checks() -> Vec<Check> {
     let repo = crate::paths::default_repo();
     let build = if crate::paths::is_standalone() { "release build".to_owned() } else { format!("checkout build of {}", repo.display()) };
     let mut checks = vec![("r-interface", format!("{} ({build})", env!("CARGO_PKG_VERSION")), false)];
@@ -49,7 +51,7 @@ pub(crate) fn checks() -> Vec<(&'static str, String, bool)> {
 /// (R_INTERFACE_ROBLOX_CONTENT, when set) and `install` (the Studio install r-interface finds without it: on Windows, or under
 /// WSL on the Windows side). A `content` that is not a folder, or lacks the `fonts` or `textures` folder r-interface reads (the
 /// font lookup takes any folder it names, so text is then not drawn), is a problem as much as no Studio at all.
-fn studio_check(content: Option<&Path>, install: Option<Found>) -> (&'static str, String, bool) {
+fn studio_check(content: Option<&Path>, install: Option<Found>) -> Check {
     const FIX: &str = "set R_INTERFACE_ROBLOX_CONTENT to a Roblox Studio content folder, the one that holds fonts/ and textures/";
     let install = install.map(|found| format!("{} ({})", found.install().display(), found.source.describe()));
     let Some(content) = content else {
@@ -98,19 +100,45 @@ fn worker_version(worker: &Path) -> Result<String, String> {
     }
 }
 
+fn gpu_check(adapter: anyhow::Result<wgpu::AdapterInfo>) -> Check {
+    match adapter {
+        Ok(info) => {
+            let kind = if info.device_type == wgpu::DeviceType::Cpu { "software fallback".to_owned() } else { format!("{:?}", info.device_type) };
+            ("gpu", format!("{} ({:?}, {kind})", info.name, info.backend), false)
+        }
+        Err(error) => ("gpu", format!("{error}: check the graphics driver or install a software adapter"), true),
+    }
+}
+
+fn json_report(checks: &[Check]) -> Value {
+    let mut report = json!({});
+    let mut problems = Vec::new();
+    for (name, value, problem) in checks {
+        report[*name] = json!(value);
+        if *problem {
+            problems.push(*name);
+        }
+    }
+    report["problems"] = json!(problems);
+    report
+}
+
 pub fn cli(args: &[String]) -> i32 {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("usage: r-interface doctor [--json]\n\nWhat this install uses and what it is missing: the build, the state directory, the Roblox\nStudio install, the account for private assets and r-object, which draws ViewportFrames.");
+        println!("usage: r-interface doctor [--json] [--gpu]\n\nWhat this install uses and what it is missing: the build, the state directory, the Roblox\nStudio install, the account for private assets and r-object, which draws ViewportFrames.\n--gpu also checks which graphics adapter the renderer would use.\n--json lists the checks marked ! in the problems array.");
         return 0;
     }
-    if let Some(unknown) = args.iter().find(|arg| *arg != "--json") {
-        eprintln!("r-interface doctor: unknown argument {unknown} (usage: r-interface doctor [--json])");
+    if let Some(unknown) = args.iter().find(|arg| *arg != "--json" && *arg != "--gpu") {
+        eprintln!("r-interface doctor: unknown argument {unknown} (usage: r-interface doctor [--json] [--gpu])");
         return 2;
     }
-    let checks = checks();
+    let mut checks = checks();
+    if args.iter().any(|arg| arg == "--gpu") {
+        let adapter = pollster::block_on(crate::render::gpu::HeadlessGpu::request_adapter());
+        checks.push(gpu_check(adapter.map(|adapter| adapter.get_info())));
+    }
     if args.iter().any(|arg| arg == "--json") {
-        let object: serde_json::Map<String, Value> = checks.iter().map(|(name, value, _)| (name.to_string(), json!(value))).collect();
-        println!("{}", Value::Object(object));
+        println!("{}", json_report(&checks));
     } else {
         for (name, value, problem) in &checks {
             println!("{}{name:<10} {value}", if *problem { "! " } else { "  " });
@@ -122,6 +150,39 @@ pub fn cli(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_lists_only_marked_checks_and_keeps_their_strings() {
+        let mut checks = vec![("state", "missing".to_owned(), false)];
+        assert_eq!(json_report(&checks), json!({"state": "missing", "problems": []}));
+        checks.push(studio_check(None, None));
+        checks.push(("viewports", "old worker".to_owned(), true));
+        let report = json_report(&checks);
+        assert_eq!(report["studio"], checks[1].1);
+        assert_eq!(report["viewports"], "old worker");
+        assert_eq!(report["problems"], json!(["studio", "viewports"]));
+    }
+
+    #[test]
+    fn software_is_an_available_adapter_but_no_adapter_is_a_problem() {
+        let available = |device_type| gpu_check(Ok(wgpu::AdapterInfo {
+            name: "test".into(),
+            vendor: 0,
+            device: 0,
+            device_type,
+            driver: String::new(),
+            driver_info: String::new(),
+            backend: wgpu::Backend::Vulkan,
+        }));
+        let hardware = available(wgpu::DeviceType::IntegratedGpu);
+        assert!(!hardware.2 && !hardware.1.contains("software"));
+        let software = available(wgpu::DeviceType::Cpu);
+        assert!(software.1.contains("software fallback"));
+        assert_eq!(json_report(&[software])["problems"], json!([]));
+        let missing = gpu_check(Err(anyhow::anyhow!("no adapter")));
+        assert!(missing.1.contains("no adapter"));
+        assert_eq!(json_report(&[missing])["problems"], json!(["gpu"]));
+    }
 
     /// A R_INTERFACE_ROBLOX_CONTENT that is not a folder, or lacks fonts/ or textures/, is a problem, as no Studio at all is;
     /// a whole content folder is not. Each folder says where it was found.

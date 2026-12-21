@@ -95,6 +95,12 @@ Set `R_INTERFACE_NATIVE_BUILD=off` where that first-use build must not run (a ma
 
 Run `node cli/r-interface.mjs doctor` to check all prerequisites (it says which Studio folder it uses and where it found it: `R_INTERFACE_ROBLOX_CONTENT`, the Windows install, or the Windows install found from WSL; it warns when no Studio is found, or when `R_INTERFACE_ROBLOX_CONTENT` names a folder that doesn't exist or lacks `fonts/` or `textures/`), missing npm packages, native build status, render service health, Studio locks, and stale state files (`doctor --fix` cleans up stale artifacts).
 
+The binary's `r-interface doctor --json` keeps each check's text and adds `problems`, the names marked `!` in the text report. For example, `["studio", "viewports"]` flags both checks. A clean report has `"problems": []`. Finding a problem still exits successfully.
+
+The checkout command always prints JSON. It uses its own field names (`studioInstall` for `studio`) and also flags missing packages, engine or Rust and failed cleanup. With an older binary, it keeps any available check text and only flags problems it can identify.
+
+Add `--gpu` to either command to check which adapter the offline renderer selects. The `gpu` field names the adapter and backend. A software fallback counts as available, including with `R_INTERFACE_SOFTWARE_GPU=1`. If no adapter is available or the checkout cannot run the requested check, `problems` includes `gpu`. This checks selection only, without creating a device or drawing a frame. Without `--gpu`, doctor skips graphics initialization and omits the field.
+
 
 ## State and output directories (source checkouts)
 
