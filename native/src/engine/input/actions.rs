@@ -401,7 +401,7 @@ pub fn find_node(engine: &Engine, path: &str) -> Result<InstanceId, String> {
                 .collect();
             named.sort();
             let hint = if named.is_empty() {
-                String::from("; `node cli/inspect.mjs tree <render dir>` lists the node paths")
+                String::from("; list GUI paths in the render output by reading nodes[].path in scene.json")
             } else {
                 format!("; nodes named \"{last}\": {}{}", named.iter().take(4).cloned().collect::<Vec<_>>().join(", "), if named.len() > 4 { ", ..." } else { "" })
             };

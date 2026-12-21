@@ -378,7 +378,15 @@ that need one ([tools/play](../tools/play/README.md)). The commands and input ev
 | `{"cmd":"flag","note":"..."}` | A flag's bundle of this moment, as F8 saves it, into `"dir"` or `--flags`; replied with its `bundle.json` and `dir` |
 | `{"cmd":"console","open":true,"side":"server","search":"text"}` | In a window: opens or closes the Developer Console, shows the `client`'s or the `server`'s lines, filters them by text; replied with the rows it shows |
 | `{"cmd":"overlay","panes":["summary","render"],"hover":"spike"}` | In a window: opens exactly the stats panes named (`summary`, `render`, `network`, `physics`), `"micro":true` the MicroProfiler; `hover` hovers the graph at `[x, y]` (the window's points), at its largest spike (`"spike"`) or with the pointer again (`null`). For programs and recordings |
-| `{"cmd":"scene"}`, `{"cmd":"quit"}` | As in a live session |
+| `{"cmd":"quit"}` | End the session |
+
+To list GUI paths in a window with `--session` or in `--headless`, send this client command once the GUI has loaded.
+In headless mode, use `step` to advance to that point first. The first entry in `values` lists the player's GUI objects,
+including hidden ones.
+
+```json
+{"cmd":"eval","side":"client","source":"local paths = {} for _, obj in game.Players.LocalPlayer.PlayerGui:GetDescendants() do if obj:IsA('GuiObject') then table.insert(paths, obj:GetFullName()) end end return paths"}
+```
 
 Input events are at the window's points from its top-left corner, where a mouse on a Roblox client is. A GUI object is drawn
 and clicked at its `AbsolutePosition` plus `GuiService:GetGuiInset()` in every ScreenGui, as on a client:

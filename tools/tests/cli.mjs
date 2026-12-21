@@ -771,6 +771,10 @@ end
 	const summary = JSON.parse(missing.stdout);
 	assert.equal(summary.status, "error");
 	assert.match(summary.failure, /--actions\[1\] \(click at t=0\.3\): no GUI node matches "Panel\.Missing"/);
+	assert.match(summary.failure, /nodes\[\]\.path.*scene\.json/);
+	const scene = JSON.parse(fs.readFileSync(path.join(dir, "missing", "scene.json"), "utf8"));
+	assert.ok(scene.nodes.some(node => node.path?.endsWith(".Panel.Toggle")));
+	assert.doesNotMatch(summary.failure, /--tree|cli\/inspect\.mjs|"cmd":"scene"/);
 	assert.equal(text("missing"), "On", "the rest of the timeline ran");
 
 	// The service client with --isolated / R_INTERFACE_NO_SERVICE: nothing started or contacted; render() runs in a

@@ -18,7 +18,6 @@
 //!   a `step`'s `"draw":true` draws each frame as a window's frame is drawn (a failed draw counted, as the window's)
 //!   {"cmd":"flag","note":"..."?,"dir":"<dir>"?}   a flag's bundle of this moment (flag.rs), into `dir` or `<flags>/<moment>`
 //!   {"cmd":"overlay","panes":[...]?,"micro":bool?,"hover":[x,y]|"spike"|null?}   the window's stats overlay (overlay.rs)
-//!   {"cmd":"scene"}   the full GUI scene, as a story session's
 //!   {"cmd":"quit"}
 //!
 //! `--headless` plays with no window: nothing steps but the session's commands, so the same commands give the same frames.

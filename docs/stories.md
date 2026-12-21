@@ -88,7 +88,9 @@ Pass a JSON array (inline or file path) of input events scheduled at `t` seconds
 | `key` | `key` (`Enum.KeyCode` name), `down` (default `true`), `shift`, `ctrl`, `alt` |
 | `text`, `paste` | `text` string inserted into the focused `TextBox` |
 
-**Targeting points:** Specify either logical viewport coordinates (`x`, `y`) or a `node` path (matching `inspect tree` or any name-aligned suffix) with optional `anchor` (`{x, y}`, default center) and `offset` (`{x, y}` in px). Node targets resolve dynamically from live layout at the moment the action fires. `click`, `drag`, and `wheel` move the pointer to the target point first.
+**Targeting points:** Specify either logical viewport coordinates (`x`, `y`) or a `node` path (a full path or any name-aligned suffix) with optional `anchor` (`{x, y}`, default center) and `offset` (`{x, y}` in px). Node targets resolve dynamically from live layout at the moment the action fires. `click`, `drag`, and `wheel` move the pointer to the target point first.
+
+To list paths, read `nodes[].path` in `scene.json` in the render output directory (`--dir` with the release binary, `--out` with the Node CLI). For a GUI that changes over time, render the same client at the action's `--time` with just the preceding actions. In a running place, [query the player's GUI](play.md#programs---session).
 
 **Thumbsticks:** a `stick` action moves `Thumbstick1` or `Thumbstick2` of a connected gamepad. A push of `0.6` or more on either axis moves the selection once along the stick's angle, as in a Roblox client ([interaction.md](interaction.md#gamepad-selection)); let it go (`0, 0`) before the next push. A gamepad's `stick` and `key` actions take effect at the next frame's input step, after that frame's keyboard keys and mouse movement, as a client takes them; two changes of a stick in one frame count as the last.
 
