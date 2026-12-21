@@ -393,9 +393,11 @@ and clicked at its `AbsolutePosition` plus `GuiService:GetGuiInset()` in every S
 `AbsolutePosition` counts from below the top bar, and a ScreenGui that ignores the inset sits at (0, -inset) (the Play
 scenario "GUI/inset button", [tools/play](../tools/play/README.md)).
 
-Each headless frame's reply carries the frame's moment (`time`) and, when the run wrote any, its new output lines as a
-live session's `output` (`{"lines": [...], "skipped": 0}`; a window prints them instead). With the same commands a
-headless run draws the same frames.
+Headless `ready`, `step` and `frame` replies carry the run's `time` and any output since the last reply that carried it.
+The first `ready` includes output from opening the place and, with `--replay`, from playing back the run. As in a
+[live session](live-preview.md), `output.lines` holds the newest 5,000 lines in order and `output.skipped` counts
+earlier lines the reader missed. With no new lines the reply omits `output`. A window prints the lines instead.
+With the same commands a headless run draws the same frames.
 
 ### Evals that yield
 

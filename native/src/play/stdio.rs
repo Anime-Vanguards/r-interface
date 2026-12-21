@@ -57,12 +57,11 @@ pub fn reply(value: &Value) {
     let _ = out.flush();
 }
 
-/// A reply's `output`, as a live session's: `{"lines": [...], "skipped": 0}`, the run's output lines since the last reply
-/// that carried them (play keeps every line, so none is skipped); left out when nothing is new.
+/// Output since the last reply that carried it, including any frames replayed before `ready`.
 fn with_output(reply: &mut Value, play: &mut Play) {
-    let lines = play.output();
-    if !lines.is_empty() {
-        reply["output"] = json!({"lines": lines, "skipped": 0});
+    let (lines, skipped) = play.reply_output();
+    if !lines.is_empty() || skipped != 0 {
+        reply["output"] = json!({"lines": lines, "skipped": skipped});
     }
 }
 

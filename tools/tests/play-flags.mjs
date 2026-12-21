@@ -5,7 +5,7 @@
 // Needs a GPU (the world is drawn by r-object): the merge train's selftest runs it, public CI (no GPU) does not.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +46,50 @@ function session(argv) {
 			clearTimeout(timer);
 		},
 	};
+}
+
+// A replay has no output reader until ready, even across several trims of the engine's list.
+async function checkOutput(scratch) {
+	const tree = { $className: "DataModel", ServerScriptService: { $className: "ServerScriptService", Start: { $path: "Start.server.luau" } } };
+	writeFileSync(path.join(scratch, "default.project.json"), JSON.stringify({ name: "Output", tree }));
+	writeFileSync(path.join(scratch, "Start.server.luau"), 'for i = 1, 5001 do print("line " .. i) end');
+	const flag = path.join(scratch, "output-flag");
+	const run = session([scratch, "--headless", "--offline", "--viewport", "64x64", "--out", path.join(scratch, "output")]);
+	const print = async (first, last) => {
+		const reply = await run.send({ cmd: "eval", source: `for i = ${first}, ${last} do print("line " .. i) end` });
+		assert.equal(reply.status, "ok");
+		assert.equal(reply.output, undefined);
+	};
+	const check = ({ output }, first, last, skipped) => {
+		assert.equal(output?.skipped, skipped);
+		assert.equal(output.lines.length, last - first + 1);
+		for (const [i, line] of output.lines.entries()) assert.equal(line.message, `line ${first + i}`);
+	};
+	try {
+		check(await run.ready, 2, 5001, 1);
+		await print(5002, 10001);
+		check(await run.send({ cmd: "step" }), 5002, 10001, 0);
+		await print(10002, 15002);
+		check(await run.send({ cmd: "frame" }), 10003, 15002, 1);
+		await print(15003, 25005);
+		await print(25006, 25008);
+		check(await run.send({ cmd: "step", frames: 2 }), 20009, 25008, 5006);
+		assert.equal((await run.send({ cmd: "flag", dir: flag })).type, "flag");
+		await print(25009, 25009);
+		check(await run.send({ cmd: "step" }), 25009, 25009, 0);
+		assert.equal((await run.send({ cmd: "frame" })).output, undefined);
+	} finally {
+		await run.close();
+	}
+	const replay = session(["--replay", flag, "--session", "--out", path.join(scratch, "output-replay")]);
+	try {
+		const ready = await replay.ready;
+		assert.equal(ready.type, "ready");
+		check(ready, 20009, 25008, 20008);
+		assert.equal((await replay.send({ cmd: "step" })).output, undefined);
+	} finally {
+		await replay.close();
+	}
 }
 
 if (!ENGINE || !existsSync(ENGINE)) {
@@ -89,6 +133,7 @@ try {
 	assert.equal(replayed.frame, 100);
 	assert.ok(replayed.same, `the replay differs from the bundle's screenshot: ${replayed.differing} pixels, up to ${replayed.max_delta ?? replayed.maxDelta}`);
 	console.log(`play-flags: a bundle of frame 100 saved and replayed to the same frame (${replayed.time.toFixed(3)} s)`);
+	await checkOutput(scratch);
 } finally {
 	rmSync(scratch, { recursive: true, force: true });
 }

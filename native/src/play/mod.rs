@@ -473,8 +473,8 @@ pub struct Play {
     history: flag::History,
     /// The options the run was opened with (a flag's bundle keeps them)
     options: Options,
-    /// The output of the run so far that was not reported yet (print, warn, error)
-    reported: usize,
+    /// Lines read by the window or profile replay, once it starts reading. Session replies use the engine's cursor.
+    reported: Option<usize>,
     /// A recording asked for (`record start`): its first frame's moment
     recording: Option<f64>,
     /// `R_INTERFACE_LUAU_PROFILE`: the client's Luau stacks sampled, written when the run ends
@@ -487,6 +487,8 @@ pub struct Play {
     teleports: std::sync::Arc<teleport::Teleports>,
     /// Output of the places the run left by a teleport, not reported yet
     carried: Vec<Value>,
+    /// Unsent lines displaced before a teleport, pending the next headless reply
+    carried_skipped: u64,
     /// World frames drawn so far (used to trigger background pipeline-cache saves on frames 1 and 10)
     drawn_world_frames: u64,
     /// Background thread saving the Vulkan pipeline cache without stalling render frames
@@ -1924,13 +1926,14 @@ impl ParkedPlayRest {
             yielded: evals::Evals::default(),
             history: flag::History::default(),
             options: self.options,
-            reported: 0,
+            reported: None,
             recording: None,
             _profile: self.profile,
             halted: self.halted,
             overruns: self.overruns,
             teleports: self.teleports,
             carried: Vec::new(),
+            carried_skipped: 0,
             drawn_world_frames: 0,
             pipeline_save: None,
             warmup_kept: None,
@@ -2599,13 +2602,14 @@ impl Play {
             yielded: evals::Evals::default(),
             history: flag::History::default(),
             options: options.clone(),
-            reported: 0,
+            reported: None,
             recording: None,
             _profile: profile,
             halted,
             overruns,
             teleports,
             carried: Vec::new(),
+            carried_skipped: 0,
             drawn_world_frames: 0,
             pipeline_save: None,
             warmup_kept,
@@ -2901,13 +2905,15 @@ impl Play {
         let game = self.host.engine.profile().game.clone();
         let options = self.options.teleported(teleport, game.place_id(), game.game_id());
         eprintln!("r-interface play: teleporting to {} (place {})", teleport.place, teleport.place_id);
-        let mut carried = std::mem::take(&mut self.carried);
-        carried.extend(self.output());
         self.note_ended_evals(Some("the run teleported to another place before the eval ended"));
         self._profile = None;
         let mut next = Play::open(&options, self.gpu.clone()).with_context(|| format!("the teleport to {} (place {})", teleport.place, teleport.place_id))?;
         next.draw_assets = self.draw_assets;
-        next.carried = carried;
+        if self.options.headless && self.reported.is_none() {
+            (next.carried, next.carried_skipped) = self.reply_output();
+        } else {
+            next.carried = self.output();
+        }
         next.yielded = std::mem::take(&mut self.yielded);
         next.segment = self.segment + 1;
         next.earlier = std::mem::take(&mut self.earlier);
@@ -3479,14 +3485,20 @@ impl Play {
         Ok(json!({"out": out.to_string_lossy(), "from": from, "to": self.time(), "summary": summary}))
     }
 
+    fn reply_output(&mut self) -> (Vec<Value>, u64) {
+        let mut lines = std::mem::take(&mut self.carried);
+        let skipped = std::mem::take(&mut self.carried_skipped) + self.host.take_play_output(&mut lines);
+        (lines, skipped)
+    }
+
     /// The output lines (print, warn, error) since the last call, each as `r-engine run` writes it (`kind`, `message`, `time`,
     /// `trace`, `side`), as a live session's `output` carries them.
     pub fn output(&mut self) -> Vec<Value> {
         let state = self.host.engine.state.borrow();
         let entries = &state.output.entries;
         let mut lines = std::mem::take(&mut self.carried);
-        lines.extend(entries.iter().skip(self.reported).map(engine::output::Entry::json));
-        self.reported = entries.len();
+        lines.extend(entries.iter().skip(self.reported.unwrap_or_default()).map(engine::output::Entry::json));
+        self.reported = Some(entries.len());
         lines
     }
 

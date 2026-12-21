@@ -225,7 +225,7 @@ pub struct Session {
     style_links: Vec<String>,
     /// How many of the engine's output lines (its list as it stands) the client has had, in the ready reply's
     /// `diagnostics.output` and the replies' `output` ([`Session::with_output`])
-    output_sent: usize,
+    pub(super) output_sent: usize,
     /// Lines taken out of the engine's list (`keep_output`) before the client had them
     output_missed: u64,
     /// A session hosted in process (the storybook: cli.rs Host): the engine's output list keeps the newest
@@ -911,24 +911,32 @@ impl Session {
     /// lines out of the engine's list once it holds twice as many as a reply can carry.
     fn with_output(&mut self, mut reply: Json, command: &Json) -> Json {
         self.trim_output();
-        let state = self.engine.state.borrow();
-        let entries = &state.output.entries;
         if command.get("output") != Some(&Json::Bool(true)) {
             return reply;
         }
-        let new = entries.len() - self.output_sent.min(entries.len());
-        let skipped = self.output_missed + new.saturating_sub(OUTPUT_LINES) as u64;
-        let from = entries.len() - new.min(OUTPUT_LINES);
-        self.output_sent = entries.len();
-        self.output_missed = 0;
-        if from == entries.len() && skipped == 0 {
+        let mut lines = Vec::new();
+        let skipped = self.take_output(&mut lines);
+        if lines.is_empty() && skipped == 0 {
             return reply;
         }
-        let lines: Vec<Json> = entries[from..].iter().map(super::output::Entry::json).collect();
         if let Json::Object(map) = &mut reply {
             map.insert("output".into(), json!({ "lines": lines, "skipped": skipped }));
         }
         reply
+    }
+
+    /// Append the unsent lines to any carried across a teleport. Keep the newest reply's worth and count
+    /// both the lines displaced here and the unsent ones already removed by `trim_output`.
+    pub(super) fn take_output(&mut self, lines: &mut Vec<Json>) -> u64 {
+        let state = self.engine.state.borrow();
+        let entries = &state.output.entries;
+        let new = entries.len().saturating_sub(self.output_sent);
+        let excess = (lines.len() + new).saturating_sub(OUTPUT_LINES);
+        lines.drain(..excess.min(lines.len()));
+        let from = entries.len() - new.min(OUTPUT_LINES);
+        lines.extend(entries[from..].iter().map(super::output::Entry::json));
+        self.output_sent = entries.len();
+        std::mem::take(&mut self.output_missed) + excess as u64
     }
 
     /// The output kept to [`OUTPUT_LINES`] lines and up to as many again (a session that keeps it: `keep_output`).

@@ -662,7 +662,7 @@ impl Recorder {
         recorder.catch_up(play);
         {
             let state = play.host.engine.state.borrow();
-            for entry in state.output.entries.iter().take(play.reported) {
+            for entry in state.output.entries.iter().take(play.reported.unwrap_or_default()) {
                 let mut line = entry.json();
                 line["seg"] = json!(play.segment);
                 let _ = recorder.send.send(Message::Line(Stream::Output, line.to_string()));

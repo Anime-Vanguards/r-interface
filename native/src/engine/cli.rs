@@ -1109,8 +1109,17 @@ impl Host {
         session.keep_output = true;
         session.run_time = exec_start.elapsed().as_secs_f64();
         let ready = session.ready(&self.lua).map_err(|e| e.to_string())?;
+        // Play sends its own ready after boot or replay. Its reader never sees the mount diagnostics.
+        if args.play {
+            session.output_sent = 0;
+        }
         self.session = Some(session);
         Ok(ready)
+    }
+
+    /// Take the mounted session's output at a Play reply boundary, which can span many engine frames.
+    pub(crate) fn take_play_output(&mut self, lines: &mut Vec<Json>) -> u64 {
+        self.session.as_mut().expect("Play has a mounted place").take_output(lines)
     }
 
     /// The project's storybooks and the one that holds each of `stories` ([`story::storybook_index`]), before a story is
