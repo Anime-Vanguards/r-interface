@@ -9,6 +9,11 @@ node tools/engine/golden.mjs --fast             # Engine golden digests (also ru
 node tools/regress/renderer.mjs                 # Renderer frame-hash regression suite (local scenes)
 ```
 
+In `native/`, run `cargo test --profile iter --locked -p r-interface-test-text --lib` for changes to
+OpenType parsing, ligatures, Unicode composition or UTF-8 decoding. It runs those source files' tests
+without the desktop app, Studio fonts or the emulator. The regular library suite still runs them with
+the rest of the text engine, including layout, font selection and measurement.
+
 > Only update goldens (`--write`) or baselines after `r-interface compare` proves the change matches Roblox Studio. Pure refactors must produce 0 differences.
 
 ## Test requirements matrix

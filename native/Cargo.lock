@@ -3233,6 +3233,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "r-interface-test-text"
+version = "0.1.0"
+dependencies = [
+ "rustybuzz",
+ "sha2",
+]
+
+[[package]]
 name = "r-object"
 version = "0.32.0"
 source = "git+https://github.com/Anime-Vanguards/r-object?rev=76ff338ec00f6e4bf09acdbc41b671b7e91f7266#76ff338ec00f6e4bf09acdbc41b671b7e91f7266"

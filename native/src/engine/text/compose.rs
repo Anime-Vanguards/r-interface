@@ -202,7 +202,7 @@ pub fn compose(first: u32, second: u32) -> Option<u32> {
     if (0x1100..=0x1112).contains(&first) && (0x1161..=0x1175).contains(&second) {
         return Some(0xAC00 + ((first - 0x1100) * 21 + (second - 0x1161)) * 28);
     }
-    if (0xAC00..=0xD7A3).contains(&first) && (first - 0xAC00) % 28 == 0 && (0x11A8..=0x11C2).contains(&second) {
+    if (0xAC00..=0xD7A3).contains(&first) && (first - 0xAC00).is_multiple_of(28) && (0x11A8..=0x11C2).contains(&second) {
         return Some(first + second - 0x11A7);
     }
     PAIRS.binary_search_by_key(&(first, second), |entry| (entry.0, entry.1)).ok().map(|index| PAIRS[index].2)

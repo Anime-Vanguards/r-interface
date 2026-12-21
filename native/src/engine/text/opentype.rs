@@ -243,9 +243,7 @@ fn read_feature_lookups(data: &[u8], table_offset: usize, features: &[&[u8; 4]],
         let offset = at(script_list, u16_at(data, record + 4)?);
         if &tag == script_tag {
             chosen = Some(offset);
-        } else if &tag == b"DFLT" {
-            fallback = Some(offset);
-        } else if &tag == b"latn" && fallback.is_none() {
+        } else if &tag == b"DFLT" || (&tag == b"latn" && fallback.is_none()) {
             fallback = Some(offset);
         }
     }
@@ -391,11 +389,9 @@ fn build_compact_cmap(ranges: Vec<CmapRange>, glyph_ids: Vec<u32>) -> CompactCma
         if range.start > range.end {
             continue;
         }
-        if let Some(prev_end) = last_end {
-            if range.start <= prev_end {
-                sorted_disjoint = false;
-                break;
-            }
+        if let Some(prev_end) = last_end && range.start <= prev_end {
+            sorted_disjoint = false;
+            break;
         }
         last_end = Some(range.end);
         // Populate ASCII fast table for any portion in 0..128
@@ -867,13 +863,13 @@ impl Font {
                 match sub {
                     Parsed::Single(single) => {
                         for info in glyphs.iter_mut() {
-                            if let Some(&coverage_index) = single.coverage.get(&info.glyph) {
-                                if !self.skipped(info.glyph, lookup.flag) {
-                                    info.glyph = match single.delta {
-                                        Some(delta) => (info.glyph as i64 + delta as i64).rem_euclid(65536) as u32,
-                                        None => single.substitutes.get(coverage_index as usize).copied().unwrap_or(info.glyph),
-                                    };
-                                }
+                            if let Some(&coverage_index) = single.coverage.get(&info.glyph)
+                                && !self.skipped(info.glyph, lookup.flag)
+                            {
+                                info.glyph = match single.delta {
+                                    Some(delta) => (info.glyph as i64 + delta as i64).rem_euclid(65536) as u32,
+                                    None => single.substitutes.get(coverage_index as usize).copied().unwrap_or(info.glyph),
+                                };
                             }
                         }
                     }
@@ -1009,11 +1005,9 @@ impl Font {
                     break;
                 }
                 let key = glyphs[index].glyph as u64 * 65536 + glyphs[next].glyph as u64;
-                if let Some(&value) = pairs.get(&key) {
-                    if value != 0 {
-                        glyphs[index].kern[0] += value as i64;
-                        glyphs[next].kern[1] += value as i64;
-                    }
+                if let Some(&value) = pairs.get(&key) && value != 0 {
+                    glyphs[index].kern[0] += value as i64;
+                    glyphs[next].kern[1] += value as i64;
                 }
                 index = next;
             }
@@ -1208,45 +1202,44 @@ fn apply_ligatures_linear(
 
     while index < len {
         let first = glyphs[index].glyph;
-        if let Some(&coverage_index) = ligatures.coverage.get(&first) {
-            if !skipped(first) {
-                if let Some(set) = ligatures.sets.get(coverage_index as usize) {
-                    for ligature in set {
-                        let mut matches = true;
-                        positions.clear();
-                        positions.push(index);
-                        let mut cursor = index;
-                        for &component in &ligature.components {
-                            cursor = if removed_any { next[cursor] } else { cursor + 1 };
-                            while cursor < len && skipped(glyphs[cursor].glyph) {
-                                cursor = if removed_any { next[cursor] } else { cursor + 1 };
-                            }
-                            if cursor >= len || glyphs[cursor].glyph != component {
-                                matches = false;
-                                break;
-                            }
-                            positions.push(cursor);
+        if let Some(&coverage_index) = ligatures.coverage.get(&first)
+            && !skipped(first)
+            && let Some(set) = ligatures.sets.get(coverage_index as usize)
+        {
+            for ligature in set {
+                let mut matches = true;
+                positions.clear();
+                positions.push(index);
+                let mut cursor = index;
+                for &component in &ligature.components {
+                    cursor = if removed_any { next[cursor] } else { cursor + 1 };
+                    while cursor < len && skipped(glyphs[cursor].glyph) {
+                        cursor = if removed_any { next[cursor] } else { cursor + 1 };
+                    }
+                    if cursor >= len || glyphs[cursor].glyph != component {
+                        matches = false;
+                        break;
+                    }
+                    positions.push(cursor);
+                }
+                if matches {
+                    glyphs[index].glyph = ligature.glyph;
+                    if positions.len() > 1 {
+                        if !removed_any {
+                            next = (1..=len).collect();
+                            prev = (0..len).map(|i| i.saturating_sub(1)).collect();
+                            removed_any = true;
                         }
-                        if matches {
-                            glyphs[index].glyph = ligature.glyph;
-                            if positions.len() > 1 {
-                                if !removed_any {
-                                    next = (1..=len).collect();
-                                    prev = (0..len).map(|i| i.saturating_sub(1)).collect();
-                                    removed_any = true;
-                                }
-                                for &rem in &positions[1..] {
-                                    let p = prev[rem];
-                                    let n = next[rem];
-                                    next[p] = n;
-                                    if n < len {
-                                        prev[n] = p;
-                                    }
-                                }
+                        for &rem in &positions[1..] {
+                            let p = prev[rem];
+                            let n = next[rem];
+                            next[p] = n;
+                            if n < len {
+                                prev[n] = p;
                             }
-                            break;
                         }
                     }
+                    break;
                 }
             }
         }
@@ -1365,33 +1358,32 @@ mod tests {
         let mut positions: Vec<usize> = Vec::new();
         while index < glyphs.len() {
             let first = glyphs[index].glyph;
-            if let Some(&coverage_index) = ligatures.coverage.get(&first) {
-                if !skipped(first) {
-                    if let Some(set) = ligatures.sets.get(coverage_index as usize) {
-                        for ligature in set {
-                            let mut matches = true;
-                            positions.clear();
-                            positions.push(index);
-                            let mut cursor = index;
-                            for &component in &ligature.components {
-                                cursor += 1;
-                                while cursor < glyphs.len() && skipped(glyphs[cursor].glyph) {
-                                    cursor += 1;
-                                }
-                                if cursor >= glyphs.len() || glyphs[cursor].glyph != component {
-                                    matches = false;
-                                    break;
-                                }
-                                positions.push(cursor);
-                            }
-                            if matches {
-                                glyphs[index].glyph = ligature.glyph;
-                                for &remove in positions[1..].iter().rev() {
-                                    glyphs.remove(remove);
-                                }
-                                break;
-                            }
+            if let Some(&coverage_index) = ligatures.coverage.get(&first)
+                && !skipped(first)
+                && let Some(set) = ligatures.sets.get(coverage_index as usize)
+            {
+                for ligature in set {
+                    let mut matches = true;
+                    positions.clear();
+                    positions.push(index);
+                    let mut cursor = index;
+                    for &component in &ligature.components {
+                        cursor += 1;
+                        while cursor < glyphs.len() && skipped(glyphs[cursor].glyph) {
+                            cursor += 1;
                         }
+                        if cursor >= glyphs.len() || glyphs[cursor].glyph != component {
+                            matches = false;
+                            break;
+                        }
+                        positions.push(cursor);
+                    }
+                    if matches {
+                        glyphs[index].glyph = ligature.glyph;
+                        for &remove in positions[1..].iter().rev() {
+                            glyphs.remove(remove);
+                        }
+                        break;
                     }
                 }
             }

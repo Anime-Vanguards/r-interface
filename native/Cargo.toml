@@ -10,6 +10,12 @@ repository = "https://github.com/Anime-Vanguards/r-interface"
 
 [workspace]
 resolver = "3"
+members = ["tests/text"]
+default-members = ["."]
+
+[workspace.dependencies]
+rustybuzz = "0.20.1"
+sha2 = "0.10.9"
 
 [lib]
 name = "r_interface"
@@ -92,12 +98,12 @@ rbx_dom_weak = "4.2.0"
 # model file through it), so cargo checks the repository out once; `node tools/emulator.mjs pin` moves it with the engine.
 r-object-archive = { git = "https://github.com/Anime-Vanguards/r-object", rev = "0b280bfd561f7babf4ce2f105b6e1e7bfb2023b6" }
 rustc-hash = "2.1.3"
-rustybuzz = "0.20.1"
+rustybuzz.workspace = true
 chrono = "0.4.45"
 # Rust engine text (native/src/engine/text): Studio content lookup like Lune's roblox.studioContentPath,
 # and SHA-256 keys (src/engine/text/digest.rs)
 roblox_install = "1.2.0"
-sha2 = "0.10.9"
+sha2.workspace = true
 # The exact versions the emulator pins (its Cargo.toml says why): mlua and mlua-sys bind the C API of the Luau release it
 # vendors, which the [patch] below supplies.
 mlua = { version = "=0.12.2", features = ["luau", "serialize", "async"] }
@@ -178,6 +184,9 @@ debug-assertions = false
 overflow-checks = false
 
 [profile.iter.package.r-interface]
+opt-level = 1
+
+[profile.iter.package.r-interface-test-text]
 opt-level = 1
 
 [profile.iter.package."*"]

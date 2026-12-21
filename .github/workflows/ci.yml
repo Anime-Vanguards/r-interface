@@ -66,6 +66,9 @@ jobs:
       # geometry is checked here by render::image_records::tests::hardware_sampled_quads_submit_the_measured_geometry
       # (in --lib, not skipped): keep that one running when editing this list.
       #
+      - name: Test font parsing and Unicode in isolation
+        working-directory: native
+        run: cargo test --release --locked -p r-interface-test-text --lib
       # This one cargo command also builds the library and r-interface (cargo builds a package's
       # binaries for its integration tests), so the library and its test binary compile side by side
       # instead of one after the other.
