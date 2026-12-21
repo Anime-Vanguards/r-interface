@@ -296,7 +296,52 @@ pub fn play_frame(play: &mut Play, frame: &LoggedFrame) -> Result<()> {
     Ok(())
 }
 
-/// `r-interface play --replay <bundle>`: opens the bundle's place as the run did (its options, from its working folder), plays
+/// Only a project choice replaces part of the recorded engine arguments. Play also puts its own defaults in
+/// the caller's arguments, so appending them all would change the run's viewport, scale and other settings.
+fn options_for_replay(bundle: &Value, options: &Options, out: PathBuf) -> Result<(Options, Option<PathBuf>)> {
+    use super::{given, without};
+
+    let mut replay = options_from(bundle, out)?;
+    replay.session = options.session;
+    let args = crate::engine::launch::split_equals(&options.engine);
+    let mut projects = args.iter().enumerate().filter(|(_, key)| matches!(key.as_str(), "--rojo" | "--project"));
+    let Some((index, key)) = projects.next() else {
+        return Ok((replay, bundle["options"]["cwd"].as_str().map(PathBuf::from)));
+    };
+    if projects.next().is_some() {
+        bail!("--replay takes one project: use --rojo or --project once");
+    }
+    let value = args.get(index + 1).filter(|value| !value.trim().is_empty() && !value.starts_with("--")).with_context(|| format!("{key} needs a path"))?;
+    for name in ["--place", "--roots", "--mount", "--instance", "--snapshot", "--rojo-at"] {
+        if given(&options.engine, name) {
+            bail!("--replay takes {name} from the bundle; give only the replacement project");
+        }
+    }
+    let target = std::path::absolute(value)?;
+    let folder = if key == "--rojo" || crate::rojo::is_project_file(value) {
+        if !target.is_file() {
+            bail!("{key}: expected a Rojo project file at {}", target.display());
+        }
+        target.parent().unwrap().to_path_buf()
+    } else {
+        if !target.is_dir() {
+            bail!("--project: expected a directory or a .project.json file at {}", target.display());
+        }
+        // Explicit roots or mounts suppress the directory's own place selection.
+        for name in ["--roots", "--mount", "--instance"] {
+            if given(&replay.engine, name) {
+                bail!("cannot replay a bundle with {name} against a project directory");
+            }
+        }
+        replay.engine = without(&replay.engine, &["--rojo-at"]);
+        target.clone()
+    };
+    replay.engine = without(&replay.engine, &["--rojo", "--project"]);
+    replay.engine.extend([key.to_string(), target.to_string_lossy().into_owned()]);
+    Ok((replay, Some(folder)))
+}
+
+/// `r-interface play --replay <bundle>`: opens the bundle's place or the selected copy with the recorded options, plays
 /// its input log to its moment, and writes the frame there (`replay.png`, and `replay-diff.png` where it differs from
 /// the bundle's screenshot) into `--out` (default `<bundle>/replay`). With `--session` the session goes on from there.
 pub fn replay(options: &Options) -> Result<()> {
@@ -305,16 +350,15 @@ pub fn replay(options: &Options) -> Result<()> {
     let out = if options.out == Path::new("play") { bundle_dir.join("replay") } else { options.out.clone() };
     let out = std::path::absolute(&out)?;
     let bundle_dir = std::path::absolute(&bundle_dir)?;
+    let (mut replay_options, cwd) = options_for_replay(&bundle, options, out.clone())?;
     std::fs::create_dir_all(&out)?;
     // (the run's engine settings, as a profile replay sets them: a bundle saved before it kept them plays with none)
     let changed = super::profile::apply_env(&bundle["env"]);
     if !changed.is_empty() {
         eprintln!("r-interface play: the run's engine settings: {}", changed.join(" "));
     }
-    let mut replay_options = options_from(&bundle, out.clone())?;
-    replay_options.session = options.session;
-    if let Some(cwd) = bundle["options"]["cwd"].as_str() {
-        std::env::set_current_dir(cwd).with_context(|| format!("the run's folder {cwd}"))?;
+    if let Some(cwd) = cwd {
+        std::env::set_current_dir(&cwd).with_context(|| format!("the run's folder {}", cwd.display()))?;
     }
     let log = read_log(&bundle_dir)?;
     let moment = bundle["moment"]["frame"].as_u64().context("bundle.json has no moment")? as usize;
@@ -381,6 +425,77 @@ pub fn replay(options: &Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn caller(args: &[&str]) -> Options {
+        let words = ["--replay", "bundle"].into_iter().chain(args.iter().copied()).map(String::from).collect::<Vec<_>>();
+        Options::parse(&words).unwrap()
+    }
+
+    #[test]
+    fn replay_mounts_the_selected_copy_even_if_the_runs_folder_is_gone() {
+        let dir = std::env::temp_dir().join(format!("r-interface-replay-{}", std::process::id()));
+        for name in ["Old", "New"] {
+            let folder = dir.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("marker.luau"), "return true").unwrap();
+            let project = json!({"name": name, "tree": {"$className": "DataModel", "ReplicatedStorage": {(name): {"$path": "marker.luau"}}}});
+            std::fs::write(folder.join("default.project.json"), project.to_string()).unwrap();
+        }
+        let old = dir.join("Old/default.project.json");
+        let new = dir.join("New/default.project.json");
+        let saved = json!({
+            "cwd": dir.join("Old"), "fps": 30, "quality": 7,
+            "engine": ["--project", dir.join("Old"), format!("--rojo={}", old.display()), "--viewport", "320x200", "--offline"]
+        });
+        let mut bundle = json!({"options": saved});
+        let mount = |options: &Options| crate::rojo::resolve_arguments(&options.engine).unwrap().project.unwrap().2[0].path.clone();
+        let (original, cwd) = options_for_replay(&bundle, &caller(&[]), "out".into()).unwrap();
+        assert_eq!(json!(original.engine), saved["engine"]);
+        assert_eq!(cwd, Some(dir.join("Old")));
+        assert_eq!(mount(&original), "ReplicatedStorage/Old");
+        assert!(!original.session);
+
+        for cwd in [dir.join("Old"), dir.join("Gone")] {
+            bundle["options"]["cwd"] = json!(cwd);
+            for args in [caller(&["--rojo", &new.to_string_lossy(), "--session"]), caller(&[&format!("--project={}", new.display()), "--session"])] {
+                let (replay, folder) = options_for_replay(&bundle, &args, "out".into()).unwrap();
+                assert_eq!(folder, Some(dir.join("New")));
+                assert_eq!(mount(&replay), "ReplicatedStorage/New");
+                assert_eq!(&replay.engine[..3], ["--viewport", "320x200", "--offline"]);
+                assert_eq!(replay.engine.len(), 5);
+                assert!(replay.session && replay.headless);
+                assert_eq!((replay.fps, replay.quality), (30.0, Some(7)));
+                assert_eq!(bundle["options"]["engine"], saved["engine"]);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_uses_a_project_directory_from_the_caller_and_keeps_the_place() {
+        let bundle = json!({"options": {"cwd": "gone", "engine": ["--project=old", "--rojo", "old.project.json", "--rojo-at", "Workspace/X", "--place", "main"]}});
+        let args = caller(&["--project", ".", "--out", "play"]);
+        let (replay, cwd) = options_for_replay(&bundle, &args, args.out.clone()).unwrap();
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(cwd.as_ref(), Some(&here));
+        assert_eq!(replay.out, here.join("play"));
+        assert_eq!(json!(replay.engine), json!(["--place", "main", "--project", here]));
+    }
+
+    #[test]
+    fn replay_refuses_an_invalid_or_ambiguous_choice_instead_of_opening_the_old_copy() {
+        let bundle = json!({"options": {"engine": ["--project", "."]}});
+        for args in [
+            caller(&["--rojo", "."]),
+            caller(&["--project", "missing.project.json"]),
+            caller(&["--project", "missing-directory"]),
+            caller(&["--rojo="]),
+            caller(&["--rojo", "a.project.json", "--project", "."]),
+            caller(&["--project", ".", "--project", "."]),
+        ] {
+            assert!(options_for_replay(&bundle, &args, "out".into()).is_err());
+        }
+    }
 
     /// A bundle keeps the run's engine settings (a loopback pair's R_ENGINE_LOOPBACK_CLIENT_LATENCY and R_ENGINE_LOOPBACK_THREADS among
     /// them), and its replay sets them as the run had them, removing one the run did not have

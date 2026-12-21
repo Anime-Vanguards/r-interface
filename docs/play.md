@@ -238,6 +238,8 @@ F8 saves the moment as a bundle in `--flags` (`<out>/flags`), a folder named by 
 ```sh
 r-interface play --replay <bundle>                   # replay.png, replay.json, replay-diff.png when it differs
 r-interface play --replay <bundle> --session         # then a session from that frame on
+r-interface play --replay <bundle> --rojo copy/default.project.json
+r-interface play --replay <bundle> --project copy
 ```
 
 `--replay` opens the bundle's place with its options, from the folder the run started in, plays the input log
@@ -247,6 +249,13 @@ headless to the moment and writes the frame into `--out` (default `<bundle>/repl
 took in the window, so a replay is the run's frames, not a fixed rate's, and the server steps on the frames it stepped
 on in the window (`inputs.jsonl` logs each frame's server step; a bundle without them steps the server every frame).
 With `--session` the session's commands go on from the moment.
+
+To try a different copy, give one project with `--rojo <file>`, `--project <file.project.json>` or
+`--project <dir>`. Replay runs from the selected file's folder or the selected directory, even if the original
+folder is gone. Relative project, bundle and `--out` paths start in the folder where you run the command.
+The bundle stays unchanged. Replay keeps its input, timing, place name and other options. A directory uses
+the usual project place selection, so a bundle with explicit roots, mounts or instances needs a Rojo file
+instead. Leave place and mount options off the replay command. An invalid selection stops the replay.
 
 ## Profiles
 

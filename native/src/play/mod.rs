@@ -272,7 +272,6 @@ impl Options {
             }
         }
         args.extend(engine);
-        let given = |args: &[String], name: &str| args.iter().any(|arg| arg == name || arg.starts_with(&format!("{name}=")));
         if let Some(name) = ["--mode", "--run-context", "--story", "--module", "--fixture", "--model", "--time", "--session", "--background", "--all-layers"].into_iter().find(|name| given(&args, name)) {
             bail!("r-interface play sets {name} itself");
         }
@@ -283,6 +282,10 @@ impl Options {
         }
         // a playing client of a loopback pair, every ScreenGui of its PlayerGui drawn over a transparent background
         args.extend(["--mode", "play", "--run-context", "loopback", "--all-layers", "1", "--background", "transparent", "--time", "0"].map(str::to_string));
+        if options.replay.is_some() && argv.iter().any(|arg| arg == "--out") {
+            // An explicit `--out play` is caller-relative too, even though `play` is the default for other runs.
+            options.out = std::path::absolute(options.out)?;
+        }
         options.engine = args;
         Ok(options)
     }
@@ -297,6 +300,25 @@ pub(crate) fn validate_arguments(argv: &[String]) -> Result<(), String> {
 /// Whether an engine option takes a value (so a word after it is the value, not the place).
 fn takes_value(option: &str) -> bool {
     !matches!(option, "--offline" | "--verbose" | "--no-snapshots" | "--headless" | "--session" | "--warm-assets" | "--play-profile" | "--no-standby" | "--roblox-cookie") && option.starts_with("--") && !option.contains('=')
+}
+
+/// Whether `words` give option `name` (`--name value` or `--name=value`)
+fn given(words: &[String], name: &str) -> bool {
+    words.iter().any(|word| word == name || word.starts_with(&format!("{name}=")))
+}
+
+/// `words` without option `names` and their values
+fn without(words: &[String], names: &[&str]) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        if names.contains(&word.as_str()) {
+            words.next();
+        } else if !names.iter().any(|name| word.starts_with(&format!("{name}="))) {
+            kept.push(word.clone());
+        }
+    }
+    kept
 }
 
 /// Where a frame's time went, in milliseconds (the speed report's and the stats overlay's split). The five parts (`r-engine`,

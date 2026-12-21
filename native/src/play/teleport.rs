@@ -27,7 +27,7 @@ use std::{
 use mlua::prelude::*;
 use serde_json::{Value, json};
 
-use super::Options;
+use super::{Options, given, without};
 use crate::engine::{self, Engine};
 
 /// The handler's Luau (the launcher's module first, then the teleport)
@@ -193,25 +193,6 @@ fn project_places(options: &Options) -> Vec<(String, f64)> {
         }
     }
     places
-}
-
-/// Whether `words` give option `name` (`--name value` or `--name=value`)
-fn given(words: &[String], name: &str) -> bool {
-    words.iter().any(|word| word == name || word.starts_with(&format!("{name}=")))
-}
-
-/// `words` without option `names` and their values
-fn without(words: &[String], names: &[&str]) -> Vec<String> {
-    let mut kept = Vec::new();
-    let mut words = words.iter();
-    while let Some(word) = words.next() {
-        if names.contains(&word.as_str()) {
-            words.next();
-        } else if !names.iter().any(|name| word.starts_with(&format!("{name}="))) {
-            kept.push(word.clone());
-        }
-    }
-    kept
 }
 
 /// A whole number as JSON's integer (an id), anything else as it is
