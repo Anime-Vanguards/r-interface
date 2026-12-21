@@ -2,7 +2,7 @@
 use super::super::coverage::{
     border_stroke_alpha, corner_coverage, corner_values, corner_values_at, quadrant_radius, square_stroke_quads, stroke_alpha_byte,
 };
-use super::super::geometry::{IDENTITY, Rect, Transform, apply, grid_inside, invert};
+use super::super::geometry::{IDENTITY, Rect, Transform, grid_inside, invert};
 use super::super::shader_eval::{Shader, Value};
 use super::*;
 
