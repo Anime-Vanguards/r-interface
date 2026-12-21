@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "893d7db198a558b23cb721dce2804c5328764217",
+			"commit": "416e8869cf614433bdf1a6dee62f30c8eb538602",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -24,7 +24,7 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "893d7db198a558b23cb721dce2804c5328764217",
+			"commit": "416e8869cf614433bdf1a6dee62f30c8eb538602",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -47,7 +47,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "893d7db198a558b23cb721dce2804c5328764217",
+			"commit": "416e8869cf614433bdf1a6dee62f30c8eb538602",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -87,7 +87,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "893d7db198a558b23cb721dce2804c5328764217",
+			"commit": "416e8869cf614433bdf1a6dee62f30c8eb538602",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -196,7 +196,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "893d7db198a558b23cb721dce2804c5328764217",
+			"commit": "416e8869cf614433bdf1a6dee62f30c8eb538602",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -258,7 +258,7 @@
 			}
 		},
 		"play-studio": {
-			"commit": "893d7db198a558b23cb721dce2804c5328764217",
+			"commit": "416e8869cf614433bdf1a6dee62f30c8eb538602",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -267,7 +267,7 @@
 			"date": "2026-12-21",
 			"sources": {
 				"tools/play/scenarios.json": "d2f645da1212bd8653ba0b0a90cfee2f72829bc97ad35391d0eaeac854ef7c23",
-				"tools/play/scenarios.mjs": "2a1a942f137ed4cbc6dfaba306a533d3bff35f3067358420340b35760ab67d0e",
+				"tools/play/scenarios.mjs": "3f1f368e2a87e321a6628df0b063b23b163bd5e7f6fb1343511e5ec64f527aeb",
 				"tools/play/run.mjs": "7f15966503b6c8f2831f981ecc5afe7daae9c2e35553c0eccb4a481ecd7062cc",
 				"tools/play/probes.luau": "74884b6c8ee90bae32f845184d836a5d81564c7a79f2bf5f373e5cff5538c0f5",
 				"tools/play/studio-probes.luau": "577f60aad88a24c7def3c05b3af5dbd49edca45edefd762628874e67829bb764",
