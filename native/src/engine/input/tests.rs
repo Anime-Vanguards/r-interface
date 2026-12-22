@@ -29,7 +29,7 @@ fn start(width: f64, height: f64) -> (Lua, Rc<Engine>) {
     options.profile.device.viewport = Some((width, height));
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
-    engine_lua::start(&lua, &engine).expect("start");
+    crate::engine::start_for_test(&lua, &engine).expect("start");
     engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
     (lua, engine)
 }
@@ -1897,7 +1897,7 @@ pub(super) fn start_on(mode: &str, set: impl FnOnce(&mut r_engine::client_profil
 pub(super) fn start_options(options: r_engine::Options) -> (Lua, Rc<Engine>) {
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
-    engine_lua::start(&lua, &engine).expect("start");
+    crate::engine::start_for_test(&lua, &engine).expect("start");
     engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
     (lua, engine)
 }
@@ -2107,7 +2107,7 @@ fn keys_before_the_mouse_is_placed_sit_at_the_origin() {
     options.mode = "play".into();
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
-    engine_lua::start(&lua, &engine).expect("start");
+    crate::engine::start_for_test(&lua, &engine).expect("start");
     engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
     run(
         &lua,
@@ -2151,7 +2151,7 @@ fn a_first_click_counts_its_delta_from_the_screens_corner() {
     options.mode = "play".into();
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
-    engine_lua::start(&lua, &engine).expect("start");
+    crate::engine::start_for_test(&lua, &engine).expect("start");
     engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
     run(
         &lua,
@@ -5583,7 +5583,7 @@ fn touch_buttons_shrink_on_short_screens_like_a_client() {
         options.mode = "play".into();
         let engine = crate::engine::new_engine(options).expect("engine");
         let lua = Lua::new();
-        engine_lua::start(&lua, &engine).expect("start");
+        crate::engine::start_for_test(&lua, &engine).expect("start");
         engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
         run(
             &lua,

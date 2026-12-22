@@ -156,6 +156,28 @@ pub fn new_engine(options: Options) -> Result<Rc<Engine>, String> {
     Ok(engine)
 }
 
+/// Ends a unit test's engine with its VM, from the VM's app data. An engine holds closures and Lua values that hold it back, so a
+/// test that only drops its handles would keep its DataModel until the process ends. Programs call [`Engine::teardown`] themselves.
+#[cfg(test)]
+struct EndsEngine(Rc<Engine>);
+
+#[cfg(test)]
+impl Drop for EndsEngine {
+    fn drop(&mut self) {
+        // (a failing test may still borrow the engine's state)
+        if !std::thread::panicking() {
+            self.0.teardown();
+        }
+    }
+}
+
+/// [`lua::start`] for a unit test: the engine ends with `vm`.
+#[cfg(test)]
+pub(crate) fn start_for_test(vm: &mlua::Lua, engine: &Rc<Engine>) -> mlua::Result<()> {
+    vm.set_app_data(EndsEngine(engine.clone()));
+    lua::start(vm, engine)
+}
+
 /// r-interface as an emulator host: `r-interface record` runs the emulator's recorder with r-interface's engines.
 pub fn host() -> launch::Host {
     launch::Host { name: "r-interface", repo: default_repo(), new_engine: Rc::new(new_engine) }

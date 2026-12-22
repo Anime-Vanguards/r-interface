@@ -52,7 +52,7 @@ use crate::engine::{
 fn start(options: Options) -> (Lua, Rc<Engine>) {
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
-    engine_lua::start(&lua, &engine).expect("start");
+    crate::engine::start_for_test(&lua, &engine).expect("start");
     engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
     (lua, engine)
 }

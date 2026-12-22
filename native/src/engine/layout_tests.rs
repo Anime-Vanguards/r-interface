@@ -26,7 +26,7 @@ fn start_in(pixel_scale: f64, viewport: Option<(f64, f64)>) -> (Lua, Rc<Engine>)
     }
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
-    engine_lua::start(&lua, &engine).expect("start");
+    crate::engine::start_for_test(&lua, &engine).expect("start");
     (lua, engine)
 }
 
@@ -261,7 +261,7 @@ fn run_play_job_in(job: &str, pixel_scale: f64, seconds: f64, viewport: (f64, f6
     options.profile.device.viewport = Some(viewport);
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
-    engine_lua::start(&lua, &engine).expect("start");
+    crate::engine::start_for_test(&lua, &engine).expect("start");
     let script = {
         let mut state = engine.state.borrow_mut();
         let class = engine.reflection.class_id("ModuleScript").unwrap();

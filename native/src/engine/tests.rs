@@ -15,7 +15,7 @@ use super::{
 fn start() -> (Lua, Rc<Engine>) {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
-    engine_lua::start(&lua, &engine).expect("start");
+    crate::engine::start_for_test(&lua, &engine).expect("start");
     // ModuleScript.Source is not scriptable: tests set sources through the engine
     let e = engine.clone();
     let set_source = lua
