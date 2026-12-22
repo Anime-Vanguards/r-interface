@@ -267,6 +267,31 @@ mod tests {
     }
 
     #[test]
+    fn a_following_ellipsis_waits_for_the_logical_end_of_the_line() {
+        use crate::engine::text::{FontPaths, TextEngine, TextLayout};
+        let absent = "no-fonts-for-direction-test".to_string();
+        let mut engine = TextEngine::new(FontPaths { root: absent.clone(), cache: absent.clone(), content_root: Some(absent), fonts: None });
+        let glyphs = paragraph("אaב!");
+        let dots = paragraph("…");
+        engine.ellipsis_cache.insert((0, 10.0_f64.to_bits()), (dots.clone(), 10.0).into());
+        let line = |glyphs: Vec<Glyph>, truncated| Line {
+            width: glyphs.last().unwrap().end, first: 1, last: glyphs.len(), glyphs, paragraph_end: true,
+            split: false, truncated, top: if truncated { 10.0 } else { 0.0 }, height: 10.0, default_size: 10.0,
+        };
+        let mut lines = vec![line(glyphs.clone(), false), line(dots, true)];
+        order(&mut lines[..1], &[0], &[glyphs], TextDirection::LeftToRight, &mut |_, code| Some(code));
+        assert_eq!(lines[0].glyphs.last().unwrap().code, 'ב' as u32);
+        let layout = TextLayout {
+            lines, fits: false, natural_width: 40.0, fit_width: 40.0, broken: true, width: 40.0, height: 20.0,
+            line_height: 10.0, size: 10.0, face: Some(0), runs: None, rich: false, dropped: 1,
+        };
+        let text = "אaב!\n\nx".as_bytes();
+        let cut = engine.reveal(&layout, text, 3.0).unwrap();
+        assert!(!cut[1].unwrap().ellipsis_drawn);
+        assert!(engine.reveal(&layout, text, 4.0).is_none());
+    }
+
+    #[test]
     fn dropping_or_truncating_the_second_paragraph_does_not_change_the_first() {
         let paragraphs = [paragraph("א!a"), paragraph("second")];
         let line = |glyphs: &[Glyph], truncated| Line {

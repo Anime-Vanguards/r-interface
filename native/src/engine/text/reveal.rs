@@ -143,7 +143,9 @@ impl TextEngine {
                 };
                 let grapheme = grapheme_at(&indices, offset + glyph.cluster);
                 first.get_or_insert(grapheme);
-                next = grapheme + 1;
+                // Visual order can end in the middle of the source. An ellipsis on a
+                // following empty line waits for the entire preceding line.
+                next = next.max(grapheme + 1);
                 if cut.is_none() && grapheme as f64 >= max {
                     cut = Some(index);
                 }
