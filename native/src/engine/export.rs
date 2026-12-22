@@ -37,7 +37,7 @@ use super::{
     path2d_layout,
     styled::{self, PartRef},
     styles,
-    text::{FaceId, Line, TextEngine, TextLayout, XAlign, is_space, line_pen_cut, ppem, reveal::LineReveal},
+    text::{FaceId, Glyph, Line, TextEngine, TextLayout, XAlign, is_space, line_pen_cut, ppem, reveal::{LineReveal, TextReveal}},
     value::{ContentValue, Value},
     world::WorldGui,
 };
@@ -1288,7 +1288,7 @@ fn text_lines(
                 entry.insert("space".into(), json!([font_index, number(round(face_ppem, 5)), run]));
             }
         }
-        let cut = reveal.as_ref().and_then(|lines| lines[index]);
+        let cut = reveal.as_ref().and_then(|reveal| reveal.lines[index]);
         // Measured (fixtures/shadow-probe-glow-pens.luau with quarter-pixel text, 1.5x): a glyph's
         // glow quad lies at the line's whole pixel `px` plus the glyph's exact 26.6 pen, not its quarter pixel
         // (render/text.rs field_glow). (A line MaxVisibleGraphemes cuts moves its ellipsis: its glows keep the quarter.)
@@ -1321,6 +1321,9 @@ fn text_lines(
         }
         if let Some(runs) = runs {
             entry.insert("runs".into(), runs);
+        }
+        if let (Some(cut), Some(limit)) = (cut, reveal.as_ref().and_then(|r| r.first_hidden)) {
+            reveal_reordered(line, size, cut, limit, &mut entry);
         }
         lines.push(Json::Object(entry));
     }
@@ -1444,22 +1447,25 @@ fn text_glow(ctx: &Ctx, id: InstanceId) -> bool {
     })
 }
 
+/// In exported entry order, excluding spaces and zero-size glyphs.
+fn drawn_glyphs(line: &Line, size: f64) -> impl Iterator<Item = &Glyph> + Clone {
+    line.glyphs.iter().filter(move |glyph| !is_space(glyph.code) && (glyph.size != 0.0 || size != 0.0))
+}
+
 /// `rises`: [entry index, px above the baseline] of the line's glyph entries that a font places above or below it (a mark on its
 /// letter), `k` times as high; None for a line of none.
 fn rises(line: &Line, size: f64, k: f64) -> Option<Json> {
     if line.glyphs.iter().all(|glyph| glyph.rise == 0.0) {
         return None;
     }
-    // (the entries are the glyphs that are drawn: no whitespace, none of 0 px)
-    let drawn = line.glyphs.iter().filter(|glyph| !is_space(glyph.code) && (glyph.size != 0.0 || size != 0.0));
+    let drawn = drawn_glyphs(line, size);
     Some(Json::Array(drawn.enumerate().filter(|(_, glyph)| glyph.rise != 0.0).map(|(index, glyph)| json!([index, number((glyph.rise * k).round())])).collect()))
 }
 
 /// `slants`: [entry index, exact pen] of the first `count` glyph entries of a line that are drawn `slanted` and stand at a whole
 /// pixel beside their exact pen.
 fn slants(line: &Line, size: f64, glyphs: &Json, pens: &[(f64, f64, f64, f64)], count: usize, slanted: impl Fn(&super::text::layout::Glyph) -> bool) -> Vec<Json> {
-    // (the entries are the glyphs that are drawn: no whitespace, none of 0 px)
-    let drawn = line.glyphs.iter().filter(|glyph| !is_space(glyph.code) && (glyph.size != 0.0 || size != 0.0));
+    let drawn = drawn_glyphs(line, size);
     let entries = glyphs.as_array().map(Vec::as_slice).unwrap_or(&[]);
     drawn
         .zip(entries.iter().zip(pens))
@@ -1474,7 +1480,7 @@ fn slants(line: &Line, size: f64, glyphs: &Json, pens: &[(f64, f64, f64, f64)], 
 /// text-probe-placeholder.luau, Roblox 0.747 client): an empty TextBox's placeholder is cut like Text, its layout
 /// (alignment, truncation, TextScaled size, TextBounds) kept whole: N 4 draws "Sear", centred where the whole line
 /// starts, and a truncated placeholder at N 5 "Searc…".
-fn text_reveal(ctx: &Ctx, text: &TextEngine, id: InstanceId, result: &TextLayout) -> Option<Vec<Option<LineReveal>>> {
+fn text_reveal(ctx: &Ctx, text: &TextEngine, id: InstanceId, result: &TextLayout) -> Option<TextReveal> {
     let max = ctx.get_opt(id, ctx.n.max_visible_graphemes).and_then(Value::as_number)?;
     if max < 0.0 {
         return None;
@@ -1490,7 +1496,48 @@ fn text_reveal(ctx: &Ctx, text: &TextEngine, id: InstanceId, result: &TextLayout
             _ => b"",
         };
     }
-    text.reveal(result, source, max)
+    text.reveal_for_export(result, source, max)
+}
+
+/// The scene draws the first `shown` entries. Keep the final pen and baseline of every glyph,
+/// including hidden ones, and put the visible entries first in their original drawing order.
+/// This is after the line cache and pen adjustments so a change of limit cannot move text.
+fn reveal_reordered(line: &Line, size: f64, cut: LineReveal, limit: u32, entry: &mut Map<String, Json>) {
+    if line.truncated {
+        return;
+    }
+    let Some(glyphs) = entry.get_mut("glyphs").and_then(Json::as_array_mut) else { return };
+    if glyphs.is_empty() {
+        entry.insert("shown".into(), Json::from(0));
+        return;
+    }
+    if !line.glyphs[cut.visible..].iter().any(|glyph| glyph.cluster < limit && !is_space(glyph.code)) {
+        return;
+    }
+    let drawn = drawn_glyphs(line, size);
+    let count = drawn.clone().filter(|glyph| glyph.cluster < limit).count();
+    let (mut front, mut back) = (0, count);
+    let mut indices = Vec::with_capacity(glyphs.len());
+    let mut ordered = vec![Json::Null; glyphs.len()];
+    for (glyph, item) in drawn.zip(glyphs.iter_mut()) {
+        let next = if glyph.cluster < limit { &mut front } else { &mut back };
+        indices.push(*next);
+        ordered[*next] = item.take();
+        *next += 1;
+    }
+    *glyphs = ordered;
+    // The partial line has no glow pens. Strokes, synthetic italics and raised marks use
+    // sparse lists keyed by entry index, so they follow the same permutation.
+    for field in ["copies", "slants", "rises"] {
+        if let Some(rows) = entry.get_mut(field).and_then(Json::as_array_mut) {
+            for row in rows.iter_mut() {
+                let old = row[0].as_u64().unwrap() as usize;
+                row[0] = Json::from(indices[old]);
+            }
+            rows.sort_unstable_by_key(|row| row[0].as_u64());
+        }
+    }
+    entry.insert("shown".into(), Json::from(count));
 }
 
 /// A line MaxVisibleGraphemes cuts: `shown` = its leading glyph entries drawn, `ellipsis` = its trailing
@@ -3396,6 +3443,41 @@ pub(crate) fn viewport_json(engine: &Engine) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reordered_plain_reveal_keeps_pens_and_glyph_annotations() {
+        let glyph = |code: char, cluster| Glyph {
+            glyph: code as u32, face: 0, x: 0.0, x_offset: 0.0, advance: 10.0, cluster, code: code as u32,
+            size: 10.0, run: 0, pen: 0.0, end: 10.0, offset: 0.0, rise: 0.0,
+        };
+        let mut line = Line {
+            glyphs: vec![glyph(' ', 4), glyph('!', 3), glyph('א', 1), glyph('a', 5)],
+            width: 40.0, first: 1, last: 4, paragraph_end: true, split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0,
+        };
+        let cut = LineReveal { visible: 0, cut: 0.0, ellipsis: 0, ellipsis_drawn: false };
+        let mut row = json!({
+            "glyphs": [[0, 1, 10, 10], [0, 2, 20, 10], [0, 3, 30, 10]],
+            "copies": [[0, 9, 11], [1, 19, 21]], "slants": [[1, 20.25]], "rises": [[0, 1]], "shown": 0
+        });
+        reveal_reordered(&line, 10.0, cut, 3, row.as_object_mut().unwrap());
+        assert_eq!(row["shown"], 1);
+        assert_eq!(row["glyphs"], json!([[0, 2, 20, 10], [0, 1, 10, 10], [0, 3, 30, 10]]));
+        assert_eq!(row["copies"], json!([[0, 19, 21], [1, 9, 11]]));
+        assert_eq!(row["slants"], json!([[0, 20.25]]));
+        assert_eq!(row["rises"], json!([[1, 1]]));
+        // A space has no entry. The following Hebrew letters stay visible at their full-line pens.
+        line.glyphs = vec![glyph(' ', 5), glyph('ב', 3), glyph('א', 1), glyph('c', 6)];
+        let before = row["glyphs"].clone();
+        reveal_reordered(&line, 10.0, cut, 5, row.as_object_mut().unwrap());
+        assert_eq!(row["shown"], 2);
+        assert_eq!(row["glyphs"], before);
+        for glyph in &mut line.glyphs {
+            glyph.size = 0.0;
+        }
+        let mut empty = json!({"shown": 2, "glyphs": []});
+        reveal_reordered(&line, 0.0, cut, 5, empty.as_object_mut().unwrap());
+        assert_eq!(empty["shown"], 0);
+    }
 
     /// The density file of a built-in texture by device scale, as a Roblox 0.747 client samples it
     /// (robux_small.png with @2x and @3x files, XButtonLight.png with @2x only): 1x below 1.5, @2x from 1.5,

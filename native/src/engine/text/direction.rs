@@ -52,7 +52,7 @@ fn mixed_plain(glyphs: &[Glyph]) -> bool {
 }
 
 /// The level of each glyph of a paragraph, and the paragraph's own
-fn levels(glyphs: &[Glyph], direction: TextDirection) -> (Vec<Level>, Level) {
+fn levels(glyphs: &[Glyph], direction: TextDirection, complete: bool) -> (Vec<Level>, Level) {
     let mut text = String::with_capacity(glyphs.len());
     let mut starts = Vec::with_capacity(glyphs.len());
     for glyph in glyphs {
@@ -67,7 +67,7 @@ fn levels(glyphs: &[Glyph], direction: TextDirection) -> (Vec<Level>, Level) {
     // Studio 0.751, ui-text/text-direction: the runs of "Hello עולם 123" keep their spaces and internal
     // order in both directions. The three spans (65, 66, 40 device px) trade places as units. Resolve
     // neutrals with the text's own direction, then put every run at the outermost level of its parity.
-    let mixed = mixed_plain(glyphs);
+    let mixed = complete && mixed_plain(glyphs);
     let info = BidiInfo::new(&text, if mixed { None } else { base });
     let own = base.or_else(|| info.paragraphs.first().map(|paragraph| paragraph.level)).unwrap_or(Level::ltr());
     let mut levels: Vec<_> = starts.into_iter().map(|start| info.levels[start]).collect();
@@ -83,17 +83,19 @@ fn levels(glyphs: &[Glyph], direction: TextDirection) -> (Vec<Level>, Level) {
 /// Puts the glyphs of each line in the order they are drawn in. `owners` names each line's paragraph; `glyph_of` gives a face's glyph
 /// for a code point (a mirrored bracket's).
 pub(super) fn order(lines: &mut [Line], owners: &[usize], paragraphs: &[Vec<Glyph>], direction: TextDirection, glyph_of: &mut dyn FnMut(FaceId, u32) -> Option<u32>) {
-    let mut resolved: Option<(usize, Vec<Level>, Level)> = None;
+    let mut resolved: Option<(usize, bool, Vec<Level>, Level)> = None;
     for (line, &owner) in lines.iter_mut().zip(owners) {
         let Some(paragraph) = paragraphs.get(owner) else { continue };
         if line.glyphs.is_empty() || !turns(paragraph, direction) {
             continue;
         }
-        if resolved.as_ref().is_none_or(|(held, ..)| *held != owner) {
-            let (found, own) = levels(paragraph, direction);
-            resolved = Some((owner, found, own));
+        // Keep the original ellipsis order local to the line that was truncated. A dropped or
+        // shortened line below this one must not move any earlier letters.
+        if resolved.as_ref().is_none_or(|(held, truncated, ..)| *held != owner || *truncated != line.truncated) {
+            let (found, own) = levels(paragraph, direction, !line.truncated);
+            resolved = Some((owner, line.truncated, found, own));
         }
-        let Some((_, levels, own)) = &resolved else { continue };
+        let Some((_, _, levels, own)) = &resolved else { continue };
         order_line(line, paragraph, levels, *own, glyph_of);
     }
 }
@@ -184,9 +186,7 @@ mod tests {
     /// A paragraph of 10 px glyphs (marks 0 px wide).
     fn paragraph(text: &str) -> Vec<Glyph> {
         let mut pen = 0.0;
-        text
-            .chars()
-            .enumerate()
+        text.char_indices()
             .map(|(at, c)| {
                 let advance = if bidi_class(c) == BidiClass::NSM { 0.0 } else { 10.0 };
                 let glyph = Glyph { glyph: c as u32, face: 0, x: pen, x_offset: 0.0, advance, cluster: at as u32 + 1, code: c as u32, size: 10.0, run: 0, pen, end: pen + advance, offset: 0.0, rise: 0.0 };
@@ -242,6 +242,47 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_neutral_does_not_hide_the_logical_prefix() {
+        use crate::engine::text::{FontPaths, TextEngine, TextLayout};
+        let absent = "no-fonts-for-direction-test".to_string();
+        let engine = TextEngine::new(FontPaths { root: absent.clone(), cache: absent.clone(), content_root: Some(absent), fonts: None });
+        for (text, max, first_hidden) in [("א a", 1.0, 3), ("א!a", 1.0, 3), ("שלום world!", 4.0, 9)] {
+            let glyphs = paragraph(text);
+            let width = glyphs.last().unwrap().end;
+            let mut lines = vec![Line {
+                glyphs: glyphs.clone(), width, first: 1, last: glyphs.len(), paragraph_end: true,
+                split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0,
+            }];
+            order(&mut lines, &[0], &[glyphs], TextDirection::LeftToRight, &mut |_, code| Some(code));
+            let layout = TextLayout {
+                lines, fits: true, natural_width: width, fit_width: width, broken: false, width, height: 10.0,
+                line_height: 10.0, size: 10.0, face: None, runs: None, rich: false, dropped: 0,
+            };
+            let cut = engine.reveal_for_export(&layout, text.as_bytes(), max).unwrap();
+            assert_eq!(cut.lines[0].unwrap().visible, 0);
+            assert_eq!(cut.first_hidden, Some(first_hidden));
+            assert_eq!(engine.reveal_for_export(&layout, text.as_bytes(), 0.0).unwrap().first_hidden, Some(1));
+            assert!(engine.reveal(&layout, text.as_bytes(), 100.0).is_none());
+        }
+    }
+
+    #[test]
+    fn dropping_or_truncating_the_second_paragraph_does_not_change_the_first() {
+        let paragraphs = [paragraph("א!a"), paragraph("second")];
+        let line = |glyphs: &[Glyph], truncated| Line {
+            glyphs: glyphs.to_vec(), width: 30.0, first: 1, last: glyphs.len(), paragraph_end: true,
+            split: false, truncated, top: 0.0, height: 10.0, default_size: 10.0,
+        };
+        let mut lines = [line(&paragraphs[0], false), line(&paragraphs[1][..3], true)];
+        for rows in [1, 2] {
+            lines[0] = line(&paragraphs[0], false);
+            order(&mut lines[..rows], &[0, 1], &paragraphs, TextDirection::LeftToRight, &mut |_, code| Some(code));
+            let codes: String = lines[0].glyphs.iter().map(|glyph| char::from_u32(glyph.code).unwrap()).collect();
+            assert_eq!(codes, "!אa");
+        }
+    }
+
+    #[test]
     fn wrapped_mixed_runs_change_order_on_their_own_line() {
         let first = "One two שלום עולם three ";
         let paragraph = paragraph(&format!("{first}four five"));
@@ -264,6 +305,33 @@ mod tests {
         // One space follows "two" and the other hangs at the wrap.
         assert_eq!(text(&lines[0]), " threeםלוע םולשOne two  ");
         assert_eq!(text(&lines[1]), "four five");
+    }
+
+    #[test]
+    fn only_mixed_plain_paragraphs_flatten_levels() {
+        use TextDirection::{LeftToRight, RightToLeft};
+        let raw = paragraph("א a");
+        assert!(mixed_plain(&raw));
+        assert_eq!(levels(&raw, LeftToRight, false).0, [Level::rtl(), Level::ltr(), Level::ltr()]);
+        assert_eq!(drawn("א a", LeftToRight), " אa");
+        for runs in [[1, 1, 1], [1, 1, 2], [0, 0, 1]] {
+            let mut styled = raw.clone();
+            for (glyph, run) in styled.iter_mut().zip(runs) {
+                glyph.run = run;
+            }
+            assert!(!mixed_plain(&styled));
+            assert_eq!(levels(&styled, LeftToRight, true).0, [Level::rtl(), Level::ltr(), Level::ltr()]);
+        }
+        for control in [
+            '\t', '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+            '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+        ] {
+            assert!(!mixed_plain(&paragraph(&format!("א a{control}"))), "{control:?}");
+        }
+        assert!(!mixed_plain(&paragraph("א 123")));
+        assert!(!mixed_plain(&paragraph("א ١٢٣")));
+        assert_eq!(drawn("123-456 7.5%", RightToLeft), "7.5% 123-456");
+        assert_eq!(drawn("א\u{5B8} a", LeftToRight), " א\u{5B8}a");
     }
 
     /// Numbers in right-to-left text read left to right (W2, I1, I2), brackets are mirrored (L4), marks stay on their letter (L3)

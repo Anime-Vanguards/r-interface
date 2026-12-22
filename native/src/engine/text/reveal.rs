@@ -23,6 +23,13 @@ pub struct LineReveal {
     pub ellipsis_drawn: bool,
 }
 
+/// The visual cuts and, for plain text, the first hidden byte in source order. A line
+/// reordered for display can still have visible letters after its first hidden glyph.
+pub(in crate::engine) struct TextReveal {
+    pub lines: Vec<Option<LineReveal>>,
+    pub first_hidden: Option<u32>,
+}
+
 /// The rule of the emulator's utf8.graphemes (r-engine src/lua/prelude.luau): a code point
 /// joins the previous cluster when it extends it (combining marks, variation selectors, skin tones, tags,
 /// ZWJ), follows a ZWJ, is the LF of a CRLF, or completes a regional indicator pair.
@@ -97,6 +104,10 @@ impl TextEngine {
     /// nothing is hidden (`max` < 0, or every laid-out grapheme is visible). `source` is the text laid out
     /// (DisplayText; a rich layout indexes its runs' text, i.e. ContentText, instead).
     pub fn reveal(&self, layout: &TextLayout, source: &[u8], max: f64) -> Option<Vec<Option<LineReveal>>> {
+        self.reveal_for_export(layout, source, max).map(|result| result.lines)
+    }
+
+    pub(in crate::engine) fn reveal_for_export(&self, layout: &TextLayout, source: &[u8], max: f64) -> Option<TextReveal> {
         if !(max >= 0.0) {
             return None;
         }
@@ -151,7 +162,16 @@ impl TextEngine {
                 }
             }
         }
-        hidden.then_some(out)
+        if !hidden {
+            return None;
+        }
+        let first_hidden = if layout.runs.is_none() {
+            let at = indices.partition_point(|&(_, grapheme)| (grapheme as f64) < max);
+            indices.get(at).map(|&(byte, _)| byte)
+        } else {
+            None
+        };
+        Some(TextReveal { lines: out, first_hidden })
     }
 }
 
