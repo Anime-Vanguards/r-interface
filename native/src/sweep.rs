@@ -214,35 +214,109 @@ fn story_args(entry: &Entry, dir: &Path, args: &Args, with_png: bool) -> Args {
     story
 }
 
-/// The line of a (possibly nested, traceback-laden) Luau error that states what went wrong
+/// Keep the diagnostic's lines in the record. Only the progress display and tables need one line.
 pub fn primary_message(text: &str) -> String {
-    let lines: Vec<&str> = text.split('\n').map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
-    let traceback = |line: &str| {
-        // [string "..."]:12 or [string "..."]:12 function name
-        let Some(rest) = line.strip_prefix("[string \"") else { return false };
-        rest.match_indices("\"]:").any(|(at, _)| {
-            let after = &rest[at + 3..];
-            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            digits > 0 && (after.len() == digits || after[digits..].starts_with(" function "))
-        })
-    };
-    let meaningful: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|line| !line.to_lowercase().starts_with("error while running") && !traceback(line) && !line.starts_with("Stack Begin") && !line.starts_with("Stack End"))
-        .collect();
-    let sited = |line: &str| {
-        line.match_indices(':').any(|(at, _)| {
-            let after = &line[at + 1..];
-            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            digits > 0 && after[digits..].starts_with(": ")
-        })
-    };
-    meaningful.iter().find(|line| sited(line)).or(meaningful.first()).or(lines.first()).map_or_else(String::new, |line| line.to_string())
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty()).peekable();
+    let fallback = lines.peek().copied().unwrap_or_default();
+    let mut diagnostic = Vec::new();
+    let mut in_stack = false;
+    for line in lines {
+        if matches!(line, "Stack Begin" | "[Stack Begin]" | "stack traceback:") {
+            in_stack = true;
+            continue;
+        }
+        if matches!(line, "Stack End" | "[Stack End]") {
+            in_stack = false;
+            continue;
+        }
+        if (line.starts_with("Script '") && line.contains("', Line ")) || is_trace_frame(line, in_stack) {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower == "error while running" || (lower.starts_with("error while running ") && lower.ends_with(':')) {
+            continue;
+        }
+        diagnostic.push(line);
+    }
+    if diagnostic.is_empty() { fallback.to_string() } else { diagnostic.join("\n") }
+}
+
+fn is_trace_frame(line: &str, in_stack: bool) -> bool {
+    // Outside a traceback even "Panel.Count:12" can be the missing diagnostic.
+    let location = line.split_once(" function ").map_or(line, |(location, _)| location);
+    let Some((chunk, number)) = location.rsplit_once(':') else { return false };
+    let quoted = chunk.starts_with("[string \"") && chunk.ends_with("\"]");
+    let plain = (location != line || in_stack) && !chunk.is_empty() && !chunk.contains(':');
+    (quoted || plain) && !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())
+}
+
+fn display_control(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+/// Keep both the heading and the explanation when a diagnostic is too long to display.
+fn compact_message(text: &str, limit: usize) -> String {
+    let text = text.replace("\r\n", "\n").replace(|c| c != '\n' && display_control(c), " ");
+    let lines: Vec<_> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    let joined = lines.join(" · ");
+    if joined.encode_utf16().count() <= limit {
+        return joined;
+    }
+    // Leave room for continuations even when the heading alone would fill the display.
+    let budget = (limit + 3) / lines.len().clamp(1, 3) - 3;
+    let parts: Vec<_> = lines.iter().map(|line| shorten(line, budget)).collect();
+    shorten(&parts.join(" · "), limit)
+}
+
+fn shorten(line: &str, limit: usize) -> String {
+    if js::slice_start(line, limit).len() == line.len() {
+        return line.to_string();
+    }
+    let head = limit / 2;
+    format!("{} … {}", js::slice_start(line, head), js::slice_end(line, limit - head - 3))
+}
+
+/// Ignore the launcher footer and stack frames, retaining the engine's explanation.
+fn crash_message(stderr: &str, code: Option<i32>) -> String {
+    let mut fallback = None;
+    let mut lines = Vec::new();
+    for line in stderr.lines().map(str::trim) {
+        if line.is_empty()
+            || line.starts_with("at ")
+            || line.starts_with("r-interface: ")
+            || line.starts_with("Script '")
+            || matches!(line, "[Stack Begin]" | "[Stack End]")
+        {
+            continue;
+        }
+        if line.starts_with("Error: runtime failed") {
+            fallback.get_or_insert(line);
+        } else {
+            lines.push(line);
+        }
+    }
+    if lines.is_empty() {
+        return fallback
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("exit code {}", code.map_or("null".to_string(), |code| code.to_string())));
+    }
+    primary_message(&lines.join("\n"))
 }
 
 /// `[string "A.B"]:12: message` / `A.B:12: message` as (`A.B:12`, `message`)
 pub fn split_site(message: &str) -> (Option<String>, String) {
+    // A nested diagnostic can name a different site on each line. Count the first, group without any.
+    let mut site = None;
+    let mut lines = Vec::new();
+    for line in message.lines() {
+        let (location, text) = split_line_site(line);
+        site = site.or(location);
+        lines.push(text);
+    }
+    (site, lines.join("\n"))
+}
+
+fn split_line_site(message: &str) -> (Option<String>, String) {
     let site_and_rest = |name: &str, after: &str| {
         let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
         (digits > 0 && after[digits..].starts_with(": ")).then(|| (format!("{name}:{}", &after[..digits]), after[digits + 2..].to_string()))
@@ -271,6 +345,11 @@ pub fn split_site(message: &str) -> (Option<String>, String) {
 
 /// A message with what differs between stories (instance paths, numbers) replaced, so equal causes group
 pub fn cause_key(message: &str) -> String {
+    // Match quoted paths within one line only. An unfinished quote must not swallow a later diagnostic.
+    message.lines().map(normalize_line).collect::<Vec<_>>().join("\n")
+}
+
+fn normalize_line(message: &str) -> String {
     // (valid member of \w+) "[^"]*"  ->  $1 "…"
     let mut text = String::new();
     let mut rest = message;
@@ -342,7 +421,7 @@ pub fn cause_key(message: &str) -> String {
         numbered.push(chars[index]);
         index += 1;
     }
-    js::slice_start(&numbered, 240).to_string()
+    numbered
 }
 
 /// Runs one story into `<out>/stories/<slug>` and returns its record. `worker`: the render worker of the thread that
@@ -443,14 +522,7 @@ fn sweep_one(
         let clean = record.get("status").as_str() == Some("ok") && record.get("scriptErrors") == &Json::Number(0.0) && record.get("renderErrors").items().is_empty();
         record.set("clean", clean);
     } else {
-        // The run failed: the engine says why ("r-interface render: ..."), then the error it failed with
-        let lines: Vec<&str> = stderr
-            .split('\n')
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("at ") && !line.starts_with("r-interface: ") && *line != "[Stack Begin]" && *line != "[Stack End]" && !line.starts_with("Script '"))
-            .collect();
-        let failure = lines.iter().find(|line| !line.starts_with("Error: runtime failed")).or(lines.first()).map_or_else(|| format!("exit code {}", code.map_or("null".to_string(), |code| code.to_string())), |line| line.to_string());
-        record.set("failure", failure);
+        record.set("failure", crash_message(&stderr, code));
         record.set("detail", js::slice_end(&stderr, 2000));
     }
     record.set("seconds", started.elapsed().as_millis() as f64 / 1000.0);
@@ -469,11 +541,11 @@ fn message_text(message: &Json) -> String {
 fn first_problem(record: &Json) -> String {
     let failure = record.get("failure");
     if failure.truthy() {
-        return failure.text();
+        return compact_message(&failure.text(), 140);
     }
     for list in ["errors", "renderErrors"] {
         if let Some(first) = record.get(list).items().first().filter(|first| first.truthy()) {
-            return first.text();
+            return compact_message(&first.text(), 140);
         }
     }
     String::new()
@@ -558,7 +630,12 @@ pub fn aggregate(records: &mut [Json], hierarchies: &HashMap<String, HashSet<Str
         } else if status == "error" && failure.truthy() {
             // (a story that mounted but could not be drawn: crate::summary::drawing_failure)
             let drawing = crate::summary::drawing_failure(record.get("renderErrors").items()).map(|text| primary_message(&text));
-            let kind = if drawing.as_deref() == failure.as_str() { "render" } else { "mount" };
+            // Older reports saved only the first sited line (or the first line if none had a site).
+            let is_drawing = drawing.as_deref().is_some_and(|message| {
+                let legacy = message.lines().find(|line| split_line_site(line).0.is_some()).or_else(|| message.lines().next());
+                failure.as_str() == Some(message) || failure.as_str() == legacy
+            });
+            let kind = if is_drawing { "render" } else { "mount" };
             found.push((failure.text(), kind.into()));
         }
         for message in record.get("errors").items() {
@@ -610,7 +687,12 @@ pub fn aggregate(records: &mut [Json], hierarchies: &HashMap<String, HashSet<Str
         .map(|mut cause| {
             cause.sites.sort_by(|a, b| b.1.cmp(&a.1));
             let sites: Vec<String> = cause.sites.iter().take(4).map(|(site, count)| format!("{site} ({count})")).collect();
-            Json::object().with("cause", cause.cause).with("stories", cause.stories.len()).with("sites", sites).with("examples", cause.examples)
+            // Shorten the label only after counting. Even the middle of a long diagnostic can distinguish two causes.
+            Json::object()
+                .with("cause", compact_message(&cause.cause, 240))
+                .with("stories", cause.stories.len())
+                .with("sites", sites)
+                .with("examples", cause.examples)
         })
         .collect();
     let mut unemulated: Vec<(Json, f64, f64)> = Vec::new();
@@ -628,7 +710,12 @@ pub fn aggregate(records: &mut [Json], hierarchies: &HashMap<String, HashSet<Str
         }
     }
     unemulated.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal)));
-    let warnings = count_by(records, |record| record.get("warningMessages").items().iter().map(|message| Json::from(cause_key(&split_site(&message.text()).1))).collect());
+    let warnings = count_by(records, |record| {
+        record.get("warningMessages").items().iter().map(|message| Json::from(cause_key(&split_site(&message.text()).1))).collect()
+    })
+    .into_iter()
+    .map(|(key, count)| (Json::from(compact_message(&key.text(), 240)), count))
+    .collect();
     let images = count_by(records, |record| record.get("missingImages").items().to_vec());
     let placeholders = count_by(records, |record| record.get("placeholderRoots").items().to_vec());
     let fonts = count_by(records, |record| record.get("missingFonts").items().to_vec());
@@ -673,7 +760,7 @@ pub fn aggregate(records: &mut [Json], hierarchies: &HashMap<String, HashSet<Str
 /// A table cell's text, cut to 200 characters before escaping (a cut cannot leave half an escape), with backslashes
 /// escaped before pipes (text ending in a backslash cannot unescape the cell's own `|`)
 pub fn markdown_cell(value: &str) -> String {
-    let one_line = value.replace("\r\n", " ").replace('\n', " ");
+    let one_line = value.replace("\r\n", " ").replace(display_control, " ");
     js::slice_start(&one_line, 200).replace('\\', "\\\\").replace('|', "\\|")
 }
 
@@ -898,7 +985,7 @@ pub fn sweep(context: &Context, args: &Args) -> Result<Json, Failure> {
                         if progress {
                             let mut done = done.lock().unwrap();
                             *done += 1;
-                            let problem = if record.get("clean").truthy() { String::new() } else { format!(" {}", js::slice_start(&first_problem(&record), 140)) };
+                            let problem = if record.get("clean").truthy() { String::new() } else { format!(" {}", first_problem(&record)) };
                             let errors = record.get("scriptErrors").as_f64().unwrap_or(0.0);
                             eprintln!(
                                 "[{}/{}] {}{} {}s {}{problem}",
@@ -1068,6 +1155,108 @@ pub fn cli(argv: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crash_details_exclude_the_runtime_footer() {
+        let stderr = "r-interface render: failed\nbad | input\nat run\nError: runtime failed\n";
+        assert_eq!(crash_message(stderr, Some(1)), "r-interface render: failed\nbad | input");
+        assert_eq!(crash_message("Error: runtime failed", None), "Error: runtime failed");
+        assert_eq!(crash_message("", Some(3)), "exit code 3");
+    }
+
+    #[test]
+    fn diagnostic_lines_survive_without_the_traceback() {
+        let message = "error while running root():\r\n\nA:7: invalid field\r\n  wanted text | got nil\r\n\
+                       Stack Begin\nScript 'Panel', Line 9\nStack End\n\
+                       [string \"Module\"]:5 function update\nModule:6 function draw";
+        assert_eq!(primary_message(message), "A:7: invalid field\nwanted text | got nil");
+        assert_eq!(primary_message("error while running"), "error while running");
+        assert_eq!(primary_message("Bad.Key:9: field:42\ntry again"), "Bad.Key:9: field:42\ntry again");
+        assert_eq!(primary_message("bad input\nexpected: 42\nreceived: 17"), "bad input\nexpected: 42\nreceived: 17");
+        let nested = "bad input\nPanel.Count:12\nStack Begin\nPanel.Init:3\nStack End\nPanel.Limit:6";
+        assert_eq!(primary_message(nested), "bad input\nPanel.Count:12\nPanel.Limit:6");
+    }
+
+    #[test]
+    fn sweep_groups_by_the_diagnostic_across_sites_and_report_round_trips() {
+        let record = |story: &str, message: &str| {
+            let problem = primary_message(message);
+            Json::object()
+                .with("story", story)
+                .with("status", "error")
+                .with("failure", problem.as_str())
+                .with("errors", vec![Json::from(problem.as_str())])
+                .with("warningMessages", vec![Json::from(problem)])
+                .with("seconds", 1.0)
+        };
+        let mut records = vec![
+            record("a", "A:7: bad input\nFirst:3: missing | name 2"),
+            record("b", "B:9: bad input\nSecond:4: missing | name 8"),
+            record("c", "A:7: bad input\nFirst:3: wrong type"),
+        ];
+        let totals = aggregate(&mut records, &HashMap::new());
+        let causes = totals.get("causes").items();
+        assert_eq!(causes.len(), 2);
+        assert_eq!(causes[0].get("stories").as_f64(), Some(2.0));
+        assert_eq!(causes[0].get("sites").stringify(0), r#"["A:7 (1)","B:9 (1)"]"#);
+        assert_eq!(causes[0].get("cause").text(), "mount: bad input · missing | name N");
+        assert_eq!(totals.get("warnings").items().len(), 2);
+        let report = Json::object().with("records", records).with("totals", totals.clone());
+        let saved = Json::parse(&report.stringify(1)).unwrap();
+        let mut restored = saved.get("records").items().to_vec();
+        assert_eq!(restored[0].get("failure").text(), "A:7: bad input\nFirst:3: missing | name 2");
+        assert_eq!(aggregate(&mut restored, &HashMap::new()), totals);
+        assert!(markdown(&saved).contains(r"A:7: bad input · First:3: missing \| name 2"));
+    }
+
+    #[test]
+    fn cause_details_survive_long_headings_and_unmatched_quotes() {
+        let heading = "bad input ".repeat(30);
+        let mut records = ["text", "color"].map(|field| {
+            let problem = format!("{heading}\nmissing {field}\n{heading}");
+            Json::object()
+                .with("story", field)
+                .with("status", "ok")
+                .with("errors", vec![Json::from(problem.as_str())])
+                .with("warningMessages", vec![Json::from(problem)])
+                .with("seconds", 1.0)
+        });
+        let totals = aggregate(&mut records, &HashMap::new());
+        for (list, label) in [("causes", "cause"), ("warnings", "message")] {
+            let groups = totals.get(list).items();
+            assert_eq!(groups.len(), 2);
+            assert_ne!(groups[0].get(label), groups[1].get(label));
+            assert!(groups[0].get(label).text().encode_utf16().count() <= 240);
+        }
+        let quoted = "X is not a valid member of Folder \"A\nmissing \"name\"";
+        assert!(cause_key(quoted).ends_with("missing \"name\""));
+    }
+
+    #[test]
+    fn compact_problems_keep_the_detail_on_one_safe_line() {
+        let message = format!("{}\nmissing\rfield\u{1b}[0m\u{2028}end", "界".repeat(300));
+        let record = Json::object().with("errors", vec![Json::from(message)]);
+        let problem = first_problem(&record);
+        assert!(problem.contains("missing") && problem.ends_with("end"));
+        assert!(!problem.contains(|c: char| c.is_control() || c == '\u{2028}'));
+        assert!(problem.encode_utf16().count() <= 140);
+    }
+
+    #[test]
+    fn drawing_errors_keep_their_kind_in_old_and_new_reports() {
+        let mut records = ["drawing failed: invalid size", "drawing failed: invalid size\nwidth too large"].map(|failure| {
+            Json::object()
+                .with("story", failure)
+                .with("status", "error")
+                .with("failure", failure)
+                .with("renderErrors", vec![Json::from("invalid size\nwidth too large")])
+                .with("seconds", 1.0)
+        });
+        let totals = aggregate(&mut records, &HashMap::new());
+        for cause in totals.get("causes").items() {
+            assert!(cause.get("cause").text().starts_with("render: "));
+        }
+    }
 
     #[test]
     fn messages_group_by_cause_and_site() {
