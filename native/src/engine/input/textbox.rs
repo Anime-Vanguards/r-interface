@@ -429,6 +429,7 @@ fn word_end(value: &[u8], cursor: f64) -> f64 {
     position
 }
 
+#[derive(Clone)]
 struct GlyphBox {
     cluster: f64,
     x: f64,
@@ -439,7 +440,28 @@ struct LineBox {
     top: f64,
     height: f64,
     left: f64,
+    /// Source order for navigation and wrapping.
     glyphs: Vec<GlyphBox>,
+    /// Drawing order when a plain line's byte positions run backwards.
+    visual: Option<Vec<GlyphBox>>,
+}
+
+impl LineBox {
+    fn new(top: f64, height: f64, left: f64, mut glyphs: Vec<GlyphBox>, rich: bool) -> Self {
+        let mut visual = None;
+        if glyphs.windows(2).any(|pair| pair[0].cluster > pair[1].cluster) {
+            // Rich text clusters are local to each run, not byte positions in the box's Text.
+            if !rich {
+                visual = Some(glyphs.clone());
+            }
+            glyphs.sort_by(|a, b| a.cluster.total_cmp(&b.cluster));
+        }
+        Self { top, height, left, glyphs, visual }
+    }
+
+    fn drawn(&self) -> &[GlyphBox] {
+        self.visual.as_deref().unwrap_or(&self.glyphs)
+    }
 }
 
 struct Geometry {
@@ -478,12 +500,8 @@ fn geometry_of(input: &Input, engine: &Engine, state: &State, layout: &Layout, i
         .iter()
         .map(|line| {
             let left = line_pen(alignment, content_x, content_w, line.width, result.rich, false, pixel_scale);
-            let mut glyphs: Vec<GlyphBox> = line.glyphs.iter().map(|g| GlyphBox { cluster: g.cluster as f64, x: g.x, advance: g.advance }).collect();
-            // (in the order the text is written in; a line with right-to-left text draws them in another: text/direction.rs)
-            if glyphs.windows(2).any(|pair| pair[0].cluster > pair[1].cluster) {
-                glyphs.sort_by(|a, b| a.cluster.total_cmp(&b.cluster));
-            }
-            LineBox { top: top + line.top, height: line.height, left, glyphs }
+            let glyphs = line.glyphs.iter().map(|g| GlyphBox { cluster: g.cluster as f64, x: g.x, advance: g.advance }).collect();
+            LineBox::new(top + line.top, line.height, left, glyphs, result.rich)
         })
         .collect();
     let value = match crate::engine::styled::get(state, id, input.n.Text) {
@@ -556,7 +574,10 @@ fn places(geometry: &Geometry) -> Vec<Places> {
                 carried = line.glyphs[kept + 1..].iter().map(|g| g.cluster).collect();
                 (line.left + space.x, space.cluster)
             }
-            None => (line.left + last.x + last.advance, next_boundary(value, last.cluster)),
+            None => {
+                let rightmost = line.drawn().last().unwrap_or(last);
+                (line.left + rightmost.x + rightmost.advance, next_boundary(value, last.cluster))
+            }
         };
         out.push(Places { glyphs, end, carried: this_carried, opens });
     }
@@ -609,13 +630,17 @@ fn cursor_at(cx: &Cx, id: InstanceId, x: f64, y: f64) -> (f64, bool) {
         }
     }
     let all = places(&geo);
-    let line = &all[line];
-    for &(left, position, advance) in &line.glyphs {
-        if px <= left + advance * (2.0 / 3.0) {
-            return (position, line.opens == Some(position));
+    cursor_on_line(&geo.lines[line], &all[line], px)
+}
+
+fn cursor_on_line(line: &LineBox, places: &Places, px: f64) -> (f64, bool) {
+    // Wrapped whitespace hangs after the visible glyphs in drawing order too (text/direction.rs).
+    for glyph in &line.drawn()[..places.glyphs.len()] {
+        if px <= line.left + glyph.x + glyph.advance * (2.0 / 3.0) {
+            return (glyph.cluster, places.opens == Some(glyph.cluster));
         }
     }
-    (line.end.1, false)
+    (places.end.1, false)
 }
 
 /// Records that the caret just put at `cursor` shows at the start of the line it opens (`TextState::opener`).
@@ -1041,6 +1066,36 @@ fn blink_visible(now: f64, start: f64) -> bool {
     (((now - start) / BLINK_PERIOD + 1e-9).floor()).rem_euclid(2.0) == 0.0
 }
 
+fn selection_rects(geo: &Geometry, from: f64, to: f64, opener: Option<f64>) -> Vec<Json> {
+    let mut rects = Vec::new();
+    let (start_x, start_line) = caret_place(geo, from, opener == Some(from));
+    let (end_x, end_line) = caret_place(geo, to, opener == Some(to));
+    for index in start_line..=end_line {
+        let Some(line) = geo.lines.get(index - 1) else { continue };
+        let mut push = |x0: f64, x1: f64| {
+            if x1 > x0 {
+                rects.push(json!([number(x0), number(line.top), number(x1 - x0), number(line.height)]));
+            }
+        };
+        if let Some(drawn) = &line.visual {
+            // A single byte range can cover several disjoint runs on screen.
+            let selected = |g: &GlyphBox| from <= g.cluster && g.cluster < to;
+            for run in drawn.chunk_by(|a, b| selected(a) == selected(b)) {
+                if selected(&run[0]) {
+                    let last = &run[run.len() - 1];
+                    push(line.left + run[0].x, line.left + last.x + last.advance);
+                }
+            }
+        } else {
+            let line_end = line.left + line.glyphs.iter().map(|g| g.x + g.advance).fold(0.0, f64::max);
+            let x0 = if index == start_line { start_x } else { line.left };
+            let x1 = if index == end_line { end_x } else { line_end };
+            push(x0, x1);
+        }
+    }
+    rects
+}
+
 /// Visuals for the scene exporter: caret and selection of the focused box (physical px),
 /// blinking on virtual time.
 pub(crate) fn visual(input: &Input, engine: &Engine, state: &State, layout: &Layout, id: InstanceId) -> Option<Map<String, Json>> {
@@ -1055,7 +1110,8 @@ pub(crate) fn visual(input: &Input, engine: &Engine, state: &State, layout: &Lay
     };
     let pixel_scale = layout.pixel_scale;
     let cursor = state.dom.raw_get(id, input.n.CursorPosition).and_then(Value::as_number).unwrap_or(value_len + 1.0);
-    let (x, line_index) = caret_place(&geo, cursor, on_opener(&input.text, id, cursor));
+    let opener = on_opener(&input.text, id, cursor);
+    let (x, line_index) = caret_place(&geo, cursor, opener);
     let line = geo.lines.get(line_index.wrapping_sub(1));
     let color = crate::engine::styled::get(state, id, if geo.placeholder { input.n.PlaceholderColor3 } else { input.n.TextColor3 }).and_then(Value::as_color3);
     let visible = blink_visible(state.sched.now, input.text.blink_start.get());
@@ -1079,18 +1135,7 @@ pub(crate) fn visual(input: &Input, engine: &Engine, state: &State, layout: &Lay
     let cursor_raw = state.dom.raw_get(id, input.n.CursorPosition).and_then(Value::as_number).unwrap_or(-1.0);
     if start != -1.0 && start != cursor_raw && !geo.placeholder {
         let (from, to) = (start.min(cursor_raw), start.max(cursor_raw));
-        let mut rects = Vec::new();
-        let (start_x, start_line) = caret_place(&geo, from, from == cursor_raw && on_opener(&input.text, id, from));
-        let (end_x, end_line) = caret_place(&geo, to, to == cursor_raw && on_opener(&input.text, id, to));
-        for index in start_line..=end_line {
-            let Some(current) = geo.lines.get(index - 1) else { continue };
-            let line_end = current.left + current.glyphs.iter().map(|g| g.x + g.advance).fold(0.0, f64::max);
-            let x0 = if index == start_line { start_x } else { current.left };
-            let x1 = if index == end_line { end_x } else { line_end };
-            if x1 > x0 {
-                rects.push(json!([number(x0), number(current.top), number(x1 - x0), number(current.height)]));
-            }
-        }
+        let rects = selection_rects(&geo, from, to, opener.then_some(cursor));
         result.insert(
             "selection".into(),
             json!({
@@ -1206,4 +1251,97 @@ pub(crate) fn install(behaviors: &mut Behaviors, text_box: ClassId, input: &Rc<I
         Ok(())
     });
     behaviors.add_setter(text_box, n.CursorPosition, setter);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // (1-based byte position, advance) in drawing order, independent of installed fonts.
+    fn line(top: f64, drawn: &[(u32, u32)]) -> LineBox {
+        let mut x = 0.0;
+        let glyphs = drawn
+            .iter()
+            .map(|&(cluster, advance)| {
+                let glyph = GlyphBox { cluster: cluster.into(), x, advance: advance.into() };
+                x += glyph.advance;
+                glyph
+            })
+            .collect();
+        LineBox::new(top, 16.0, 100.0, glyphs, false)
+    }
+
+    fn mixed() -> Geometry {
+        // Plain "א!a", LeftToRight, ClearTextOnFocus false. The line draws ! first.
+        Geometry { lines: vec![line(10.0, &[(3, 6), (1, 12), (4, 9)])], placeholder: false, value: "א!a".as_bytes().to_vec() }
+    }
+
+    #[test]
+    fn mixed_selection_follows_the_selected_bytes_in_drawing_order() {
+        let geo = mixed();
+        let rects = |from, to| Json::Array(selection_rects(&geo, from, to, None));
+        assert_eq!(rects(1.0, 3.0), json!([[106, 10, 12, 16]]));
+        assert_eq!(rects(3.0, 4.0), json!([[100, 10, 6, 16]]));
+        assert_eq!(rects(4.0, 5.0), json!([[118, 10, 9, 16]]));
+        assert_eq!(rects(1.0, 4.0), json!([[100, 10, 18, 16]]));
+        assert_eq!(rects(3.0, 5.0), json!([[100, 10, 6, 16], [118, 10, 9, 16]]));
+        assert_eq!(rects(1.0, 5.0), json!([[100, 10, 27, 16]]));
+    }
+
+    #[test]
+    fn mixed_clicks_walk_from_the_left_and_keys_keep_source_positions() {
+        let geo = mixed();
+        let all = places(&geo);
+        let click = |x| cursor_on_line(&geo.lines[0], &all[0], x);
+        assert_eq!(click(101.0), (3.0, false));
+        assert_eq!(click(104.0), (3.0, false));
+        assert_eq!(click(105.0), (1.0, false));
+        assert_eq!(click(115.0), (4.0, false));
+        assert_eq!(click(125.0), (5.0, false));
+        assert_eq!(caret_place(&geo, 1.0, false), (106.0, 1));
+        assert_eq!(caret_place(&geo, next_boundary(&geo.value, 1.0), false), (100.0, 1));
+        assert_eq!(previous_boundary(&geo.value, 3.0), 1.0);
+    }
+
+    #[test]
+    fn mixed_and_ordinary_lines_keep_their_own_selection_extents() {
+        let geo = Geometry {
+            lines: vec![line(0.0, &[(1, 9)]), line(16.0, &[(5, 6), (3, 12), (6, 9)]), line(32.0, &[(8, 6), (9, 9)])],
+            placeholder: false,
+            value: "x\nא!a\nyz".as_bytes().to_vec(),
+        };
+        let rects = |from, to| Json::Array(selection_rects(&geo, from, to, None));
+        assert_eq!(rects(1.0, 5.0), json!([[100, 0, 9, 16], [106, 16, 12, 16]]));
+        assert_eq!(rects(5.0, 9.0), json!([[100, 16, 6, 16], [118, 16, 9, 16], [100, 32, 6, 16]]));
+        assert_eq!(rects(1.0, 10.0), json!([[100, 0, 9, 16], [100, 16, 27, 16], [100, 32, 15, 16]]));
+        assert_eq!(rects(9.0, 10.0), json!([[106, 32, 9, 16]]));
+    }
+
+    #[test]
+    fn a_click_past_mixed_text_stops_before_wrap_whitespace() {
+        let geo = Geometry {
+            lines: vec![line(0.0, &[(3, 6), (1, 12), (4, 9), (5, 6), (6, 6)]), line(16.0, &[(7, 9)])],
+            placeholder: false,
+            value: "א!a  x".as_bytes().to_vec(),
+        };
+        let all = places(&geo);
+        assert_eq!(cursor_on_line(&geo.lines[0], &all[0], 135.0), (5.0, false));
+        assert_eq!(caret_place(&geo, 6.0, false), (100.0, 2));
+        assert_eq!(Json::Array(selection_rects(&geo, 1.0, 5.0, None)), json!([[100, 0, 27, 16]]));
+    }
+
+    #[test]
+    fn a_reversed_line_ends_at_the_right_edge_and_keeps_the_wrap_opener() {
+        let geo = Geometry {
+            lines: vec![line(0.0, &[(3, 9), (1, 12)]), line(16.0, &[(5, 6), (6, 9)])],
+            placeholder: false,
+            value: "אב x".as_bytes().to_vec(),
+        };
+        let all = places(&geo);
+        assert_eq!(cursor_on_line(&geo.lines[0], &all[0], 125.0), (5.0, false));
+        assert_eq!(cursor_on_line(&geo.lines[1], &all[1], 104.0), (5.0, true));
+        assert_eq!(caret_place(&geo, 5.0, false), (121.0, 1));
+        assert_eq!(caret_place(&geo, 5.0, true), (100.0, 2));
+        assert_eq!(Json::Array(selection_rects(&geo, 1.0, 5.0, Some(5.0))), json!([[100, 0, 21, 16]]));
+    }
 }
