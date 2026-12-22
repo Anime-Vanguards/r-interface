@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "789cbcae4ee6916327ef11d7e244f5c374d99a6e",
+			"commit": "b953962082fba2db9d78e03e204152c6cd3f60a6",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -24,7 +24,7 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "789cbcae4ee6916327ef11d7e244f5c374d99a6e",
+			"commit": "b953962082fba2db9d78e03e204152c6cd3f60a6",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -47,7 +47,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "789cbcae4ee6916327ef11d7e244f5c374d99a6e",
+			"commit": "b953962082fba2db9d78e03e204152c6cd3f60a6",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -87,7 +87,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "789cbcae4ee6916327ef11d7e244f5c374d99a6e",
+			"commit": "b953962082fba2db9d78e03e204152c6cd3f60a6",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -196,7 +196,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "789cbcae4ee6916327ef11d7e244f5c374d99a6e",
+			"commit": "b953962082fba2db9d78e03e204152c6cd3f60a6",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -258,7 +258,7 @@
 			}
 		},
 		"play-studio": {
-			"commit": "789cbcae4ee6916327ef11d7e244f5c374d99a6e",
+			"commit": "b953962082fba2db9d78e03e204152c6cd3f60a6",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "76ff338ec00f6e4bf09acdbc41b671b7e91f7266"
@@ -267,14 +267,14 @@
 			"date": "2026-12-22",
 			"sources": {
 				"tools/play/scenarios.json": "d2f645da1212bd8653ba0b0a90cfee2f72829bc97ad35391d0eaeac854ef7c23",
-				"tools/play/scenarios.mjs": "53c8a523c4816fea397f2a99f48c2ea372835180ec2ac45811480ba678fdf05a",
+				"tools/play/scenarios.mjs": "5d71ffd61cd1ae6dd7d3d71326973c0220376826e3a054fab1ad8c1dce86e041",
 				"tools/play/run.mjs": "9465bc37d3dda761c85f814f9c4c46b8931798601b9850c582a6567c174cf29d",
-				"tools/play/probes.luau": "74884b6c8ee90bae32f845184d836a5d81564c7a79f2bf5f373e5cff5538c0f5",
+				"tools/play/probes.luau": "8d4b0aa5920c09209284de7c91a1c1a8d8cc4cdaee9a1a547a99375f2e6074e6",
 				"tools/play/studio-probes.luau": "577f60aad88a24c7def3c05b3af5dbd49edca45edefd762628874e67829bb764",
 				"tools/play/probe-cases.json": "10579f7eb960f8b34e53b26d1122eefaad3aefa26c594b97c4813d3c2a5eefce",
 				"tools/play/probe-cases.mjs": "fcf72641747ae91ef421cfe8eb84b24788591a94e03f424f4adca92b614d49bf",
 				"tools/play/probe-setups.luau": "b6a482dcbb920b7b48d5819465163983af8a8dd088407cf438d4e2495c62a864",
-				"tools/play/places": "d82838a91e9defbe611e7e015f025e1e8849b159def233d2b133295da04acc7d",
+				"tools/play/places": "b710b69bb575a7f6df100e2c87ccb27ce36fa99b4790479ec2083ebc3338804b",
 				"data/studio/play": "839d9f7043790a6f77f2b8e5eea18044bc3883d708292883460ea1e1bab42c09",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
 				"native/src": "d2986b42b0c899b6c2255dd3331ffd251cb69eccc56ef86d6cbb4d65e74b3f47"
