@@ -1,8 +1,8 @@
--- Keys sent through UserInputService:CreateVirtualInput():SendKey: those no window reports, and a gamepad's with no gamepad connected,
--- which arrive as a keyboard's. Each case compares
+-- Keys sent through UserInputService:CreateVirtualInput():SendKey: function keys, keys no window reports, and gamepad buttons
+-- delivered as keyboard input with no gamepad connected. Each case compares
 -- what UserInputService and ContextActionService report with what an unmodified Studio 0.751.630.7511057 play test printed for the same key
 -- sent the same way (recording parity/virtual_input_keys/2026-12-17-170653-5f63cd: every KeyCode pressed and released in value order, two
--- repeats, identical). Its lines leave out Input.Position, which follows wherever the mouse was. Each description is its enum item's in
+-- repeats, identical). Its lines leave out Input.Position, which follows wherever the mouse was. The table quotes the enum items in
 -- Roblox's reference (create.roblox.com/docs/reference/engine/enums/KeyCode).
 local UIS = game:GetService("UserInputService")
 local CAS = game:GetService("ContextActionService")
@@ -80,7 +80,7 @@ local KEYS = {
 }
 
 -- What the recording's play test did for each key, printing the same lines
-local function Sent(Code)
+local function Sent(Virtual, Code)
 	local Log = {}
 	local function Show(Name)
 		return UIS[Name]:Connect(function(Input, Processed)
@@ -95,10 +95,8 @@ local function Sent(Code)
 		end, false, Code)
 	end)
 	local Ok, Message = pcall(function()
-		local Virtual = UIS:CreateVirtualInput()
-		local Down, Why = pcall(function()
-			Virtual:SendKey(true, Code, false)
-		end)
+		-- Call directly so an error carries no caller's file and line.
+		local Down, Why = pcall(Virtual.SendKey, Virtual, true, Code, false)
 		Frames(2)
 		if Down then
 			local Held = {}
@@ -129,13 +127,43 @@ local function Sent(Code)
 	if not Ok then
 		error(Message, 0)
 	end
-	return Seen
+	return Seen, Bound
 end
 
 for _, Row in KEYS do
 	local Code, Quote, Expected = Enum.KeyCode[Row[1]], Row[2], Row[3]
 	Case(`KeyCode.{Row[1]}`, Quote, function()
-		Eq(table.concat(Sent(Code), "; "), table.concat(Expected, "; "), "what UserInputService and ContextActionService report")
+		Eq(table.concat(Sent(UIS:CreateVirtualInput(), Code), "; "), table.concat(Expected, "; "), "what UserInputService and ContextActionService report")
 	end, if Row[4] then { known = Row[4] } else nil)
 end
 
+-- VirtualInput:SendKey (create.roblox.com/docs/reference/engine/classes/VirtualInput#SendKey).
+-- Both takes above, lines 524-540: the action binds even for F7 and F9, but neither the action nor an input event
+-- reaches the script. Check the neighbours on the same VirtualInput so a dead keyboard cannot pass.
+Case("VirtualInput:SendKey", "It also throws if the requested key is permanently bound to a Roblox core action", function()
+	local Virtual = UIS:CreateVirtualInput()
+	local function Check(Code, Expected)
+		local Seen, Bound = Sent(Virtual, Code)
+		Is(Bound, `BindAction for {Code.Name}`)
+		Eq(table.concat(Seen, "; "), Expected, Code.Name)
+		Eq(UIS:IsKeyDown(Code), false, `IsKeyDown after {Code.Name}`)
+		Eq(UIS:GetLastInputType(), Enum.UserInputType.Keyboard, `last input after {Code.Name}`)
+		Eq(#UIS:GetKeysPressed(), 0, `held keys after {Code.Name}`)
+	end
+	local function Delivered(Code)
+		local Name = Code.Name
+		Check(Code, table.concat({
+			`Action Begin {Name}`,
+			`Began Keyboard {Name} Begin delta=0, 0, 0 processed=false`,
+			`IsKeyDown true pressed={Name}`,
+			`Action End {Name}`,
+			`Ended Keyboard {Name} End delta=0, 0, 0 processed=false`,
+		}, "; "))
+	end
+	local Reserved = "down error VirtualInput::SendKey: key is permanently bound to a CoreGUI core action. VirtualInput cannot process this key."
+	Delivered(Enum.KeyCode.F6)
+	Check(Enum.KeyCode.F7, Reserved)
+	Delivered(Enum.KeyCode.F8)
+	Check(Enum.KeyCode.F9, Reserved)
+	Delivered(Enum.KeyCode.F10)
+end, { covers = { "KeyCode.F7", "KeyCode.F9" } })
