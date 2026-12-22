@@ -2495,7 +2495,9 @@ impl Play {
                     warm_live.set_aspect(aspect);
                     let warm_ok = match taken0 {
                         TakenSample::Typed(frame0) => {
-                            let (mut live_delta, mut warm_delta) = convert_typed_delta_pair(frame0);
+                            let mut live_delta = r_object::scene::typed_delta::TypedDeltaFrame::default();
+                            convert_typed_delta_into(frame0, &mut live_delta);
+                            let mut warm_delta = copy_for_warmup(&mut live_delta);
                             live.push_typed_reuse(&mut live_delta)?;
                             warm_live.push_typed_reuse(&mut warm_delta).is_ok()
                         }
@@ -3602,13 +3604,16 @@ fn take_recorder_sample(recorder: &engine::record::Recorder) -> Option<TakenSamp
 /// keeping vector allocations warm across steady-state frames.
 fn convert_typed_delta_into(frame: engine::record::LiveDeltaFrame, dst: &mut r_object::scene::typed_delta::TypedDeltaFrame) {
     use r_object::scene::typed_delta as td;
-    dst.frame = frame.frame;
-    dst.time = frame.time;
+    let engine::record::LiveDeltaFrame { frame, time, instances, file_roots, refs, actions, motion, motion_keys, camera, frames } = frame;
+    dst.frame = frame;
+    dst.time = time;
+    // This recorder has no terrain delta. Reused storage must not carry one over from another frame.
+    dst.terrain = None;
     dst.instances.clear();
-    if frame.instances.is_empty() && dst.instances.capacity() > 512 {
+    if instances.is_empty() && dst.instances.capacity() > 512 {
         dst.instances = Vec::new();
     } else {
-        dst.instances.extend(frame.instances.into_iter().map(|inst| td::TypedDeltaInstance {
+        dst.instances.extend(instances.into_iter().map(|inst| td::TypedDeltaInstance {
             record_id: inst.record_id,
             parent_record: inst.parent_record,
             parent_folder: inst.parent_folder,
@@ -3621,15 +3626,15 @@ fn convert_typed_delta_into(frame: engine::record::LiveDeltaFrame, dst: &mut r_o
         }));
     }
     dst.file_roots.clear();
-    dst.file_roots.extend(frame.file_roots);
+    dst.file_roots.extend(file_roots);
     dst.refs.clear();
-    dst.refs.extend(frame.refs.into_iter().map(|r| td::TypedDeltaRef {
+    dst.refs.extend(refs.into_iter().map(|r| td::TypedDeltaRef {
         source_record: r.source_record,
         property: r.property,
         target_record: r.target_record,
     }));
     dst.actions.clear();
-    dst.actions.extend(frame.actions.into_iter().map(|action| match action {
+    dst.actions.extend(actions.into_iter().map(|action| match action {
         engine::record::DeltaAction::Set { at, target, property, value } => td::TypedDeltaAction::Set {
             at,
             target: match target {
@@ -3658,18 +3663,18 @@ fn convert_typed_delta_into(frame: engine::record::LiveDeltaFrame, dst: &mut r_o
         engine::record::DeltaAction::Stage { at, class, shown } => td::TypedDeltaAction::Stage { at, class, shown },
     }));
     dst.motion.clear();
-    dst.motion.extend(frame.motion.into_iter().map(|m| td::TypedDeltaMotion {
+    dst.motion.extend(motion.into_iter().map(|m| td::TypedDeltaMotion {
         record_id: m.record_id,
         physics_from: m.physics_from,
         keys_start: m.keys_start,
         keys_len: m.keys_len,
     }));
     dst.motion_keys.clear();
-    dst.motion_keys.extend(frame.motion_keys.into_iter().map(|k| td::TypedDeltaMotionKey { at: k.at, cframe: k.cframe }));
+    dst.motion_keys.extend(motion_keys.into_iter().map(|k| td::TypedDeltaMotionKey { at: k.at, cframe: k.cframe }));
     dst.camera.clear();
-    dst.camera.extend(frame.camera.into_iter().map(|c| td::TypedDeltaCameraKey { at: c.at, cframe: c.cframe, fov: c.fov }));
+    dst.camera.extend(camera.into_iter().map(|c| td::TypedDeltaCameraKey { at: c.at, cframe: c.cframe, fov: c.fov }));
     dst.frames.clear();
-    dst.frames.extend(frame.frames);
+    dst.frames.extend(frames);
 }
 
 /// Duplicates an `InstanceBuilder` tree (preserving referents, properties, and child order) so
@@ -3691,11 +3696,9 @@ fn clone_instance_builder(builder: rbx_dom_weak::InstanceBuilder) -> (rbx_dom_we
     (rebuild(&dom, root), rebuild(&dom, root))
 }
 
-/// Produces two identical `TypedDeltaFrame`s from Frame 0 for fast-boot parallel GPU warmup.
-fn convert_typed_delta_pair(frame: engine::record::LiveDeltaFrame) -> (r_object::scene::typed_delta::TypedDeltaFrame, r_object::scene::typed_delta::TypedDeltaFrame) {
+/// Copy frame 0 before either live scene consumes its file roots and optional data.
+fn copy_for_warmup(first: &mut r_object::scene::typed_delta::TypedDeltaFrame) -> r_object::scene::typed_delta::TypedDeltaFrame {
     use r_object::scene::typed_delta as td;
-    let mut first = td::TypedDeltaFrame::default();
-    convert_typed_delta_into(frame, &mut first);
     let mut first_roots = Vec::with_capacity(first.file_roots.len());
     let mut second_roots = Vec::with_capacity(first.file_roots.len());
     for root in first.file_roots.drain(..) {
@@ -3704,7 +3707,7 @@ fn convert_typed_delta_pair(frame: engine::record::LiveDeltaFrame) -> (r_object:
         second_roots.push(b);
     }
     first.file_roots = first_roots;
-    let second = td::TypedDeltaFrame {
+    td::TypedDeltaFrame {
         frame: first.frame,
         time: first.time,
         instances: first
@@ -3729,8 +3732,8 @@ fn convert_typed_delta_pair(frame: engine::record::LiveDeltaFrame) -> (r_object:
         motion_keys: first.motion_keys.clone(),
         camera: first.camera.clone(),
         frames: first.frames.clone(),
-    };
-    (first, second)
+        terrain: first.terrain.clone(),
+    }
 }
 
 /// The engine's reply to a window's frame: its JSON, or a clean frame's fields ([`Play::step_typed`]).
@@ -4008,6 +4011,44 @@ mod clouds_tests;
 #[cfg(test)]
 mod tests {
     use super::Options;
+
+    #[test]
+    fn a_recorder_frame_replaces_the_previous_delta_in_reused_storage() {
+        use r_object::scene::{terrain::Voxels, typed_delta::TypedDeltaFrame};
+        let mut delta = TypedDeltaFrame {
+            terrain: Some(Voxels::default().encode()),
+            ..Default::default()
+        };
+        let frame = crate::engine::record::LiveDeltaFrame {
+            frame: 1,
+            time: 0.125,
+            frames: vec![0.125],
+            ..Default::default()
+        };
+        super::convert_typed_delta_into(frame, &mut delta);
+        assert_eq!(delta.frame, 1);
+        assert_eq!(delta.time, 0.125);
+        assert_eq!(delta.frames, [0.125]);
+        assert!(delta.terrain.is_none());
+        assert!(super::copy_for_warmup(&mut delta).terrain.is_none());
+    }
+
+    #[test]
+    fn warmup_and_play_can_each_consume_the_first_frames_payload() {
+        use r_object::scene::{live::Live, terrain::Voxels, typed_delta::TypedDeltaFrame};
+        let bytes = Voxels::default().encode();
+        let mut first = TypedDeltaFrame {
+            terrain: Some(bytes.clone()),
+            ..Default::default()
+        };
+        let mut warm = super::copy_for_warmup(&mut first);
+        assert_eq!(first.terrain.as_ref(), Some(&bytes));
+        Live::new().without_screen().push_typed_reuse(&mut first).unwrap();
+        assert!(first.terrain.is_none());
+        assert_eq!(warm.terrain.as_ref(), Some(&bytes));
+        Live::new().without_screen().push_typed_reuse(&mut warm).unwrap();
+        assert!(warm.terrain.is_none());
+    }
 
     /// A union or intersection that comes with neither mesh data nor an asset of it is said to be left out of the world, as a
     /// MeshPart whose mesh does not load is; what else r-object warns of is not.

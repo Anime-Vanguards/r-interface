@@ -82,13 +82,13 @@ r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", r
 # `r-interface play`'s world (src/play/): r-object's renderer and its live scene, drawing on the window's device
 # (both on wgpu 27), at a commit of its private repository that the public one holds; none of its default features (the
 # team's x264 and collision view)
-r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "76ff338ec00f6e4bf09acdbc41b671b7e91f7266", default-features = false, optional = true }
+r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "dbc0ea92096611e8fc75bb6105f0c4d79a6fbecd", default-features = false, optional = true }
 # The pace of the downloads from Roblox, one for the process and the same as r-object's
 # (RateLimit::shared): always at r-object's rev
-r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "76ff338ec00f6e4bf09acdbc41b671b7e91f7266", optional = true }
+r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "dbc0ea92096611e8fc75bb6105f0c4d79a6fbecd", optional = true }
 # DDS textures (Studio's built-in particle textures, a ParticleEmitter2D's default among them: assets.rs decode_bytes): r-object's
 # decoder, at r-object's rev, which r-object already builds (no new crate)
-r-object-image = { git = "https://github.com/Anime-Vanguards/r-object", rev = "76ff338ec00f6e4bf09acdbc41b671b7e91f7266", optional = true }
+r-object-image = { git = "https://github.com/Anime-Vanguards/r-object", rev = "dbc0ea92096611e8fc75bb6105f0c4d79a6fbecd", optional = true }
 # `r-interface play`'s gamepads (src/play/window.rs): buttons and sticks on Windows, macOS and Linux (MIT OR Apache-2.0)
 gilrs = { version = "0.11.0", optional = true }
 rbx_binary = "2.0.1"
