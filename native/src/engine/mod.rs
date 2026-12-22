@@ -81,6 +81,7 @@ impl Extension for Gui {
     fn teardown(&self) {
         drop(self.input.borrow_mut().take());
         drop(self.text.borrow_mut().take());
+        self.prompts.teardown();
         self.particles.teardown();
     }
 }

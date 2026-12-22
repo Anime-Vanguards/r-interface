@@ -2,9 +2,10 @@
 //! are and their holds (`world::interact::shown_prompts`); this draws each and passes a click or a tap on one to it
 //! (`world::interact::press_prompt`). From Roblox's documentation (the ProximityPrompt page and the guide
 //! create.roblox.com/docs/ui/proximity-prompts: ObjectText, ActionText, KeyboardKeyCode, GamepadKeyCode, HoldDuration, Style,
-//! ClickablePrompt, UIOffset) and from pictures of a Studio 0.751 play test's client taken with our own automation tool (2880 x
-//! 1620 at device scale 1.5, a part 8 studs ahead of the character, each state against the same view without the prompt, and
-//! every frame of the prompt coming, going, pressed and held, numbered by a frame counter of the recording's own;
+//! ClickablePrompt, UIOffset, AutoLocalize, RootLocalizationTable) and from pictures of a Studio 0.751 play test's client taken
+//! with our own automation tool (2880 x 1620 at device scale 1.5, a part 8 studs ahead of the character, each state against
+//! the same view without the prompt, and every frame of the prompt coming, going, pressed and held, numbered by a frame
+//! counter of the recording's own;
 //! docs/render.md "Roblox's prompt UI").
 //!
 //! What a client draws, in GUI pixels (the same at every distance: the prompt keeps its size on the screen):
@@ -36,9 +37,11 @@
 //! Controls/DesignSystem/<GamepadKeyCode>.png, or of a tap, Controls/TouchTapIcon.png, in place of the key's frame), the hover
 //! look, how several prompts on one part stack, and a prompt behind the camera (not drawn).
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
+use mlua::ObjectLike;
 use rbx_dom_weak::types as dom;
+use r_engine::lua::instance_value;
 use r_engine::world::{
     camera,
     interact::{self, PromptHold, PromptInput, ShownPrompt},
@@ -143,6 +146,8 @@ pub enum Pointer {
 /// The prompts' state in an engine (Gui::prompts)
 #[derive(Default)]
 pub struct Prompts {
+    /// Drawing and hit testing have the engine alone. The client's first frame supplies the VM for Translator:Translate.
+    vm: OnceCell<mlua::WeakLua>,
     tree: RefCell<Option<Tree>>,
     /// The prompts drawn, the shown ones and those still going
     drawn: RefCell<Vec<Drawn>>,
@@ -150,9 +155,27 @@ pub struct Prompts {
     held: RefCell<Vec<(Pointer, InstanceId)>>,
 }
 
+impl Prompts {
+    pub(super) fn set_vm(&self, lua: &mlua::Lua) {
+        self.vm.get_or_init(|| lua.weak());
+    }
+
+    pub(super) fn teardown(&self) {
+        self.drawn.borrow_mut().clear();
+    }
+}
+
+/// One translator while the prompt is on screen. GetTranslator follows the table's parents and sees edits to its entries.
+struct Translator {
+    table: InstanceId,
+    locale: String,
+    object: mlua::AnyUserData,
+}
+
 /// A prompt drawn, and how it moves
 struct Drawn {
     prompt: InstanceId,
+    translator: Option<Translator>,
     slot: usize,
     /// What r-engine last said of it (a prompt going keeps its place)
     last: ShownPrompt,
@@ -172,6 +195,7 @@ impl Drawn {
     fn new(shown: &ShownPrompt, slot: usize, now: f64) -> Drawn {
         Drawn {
             prompt: shown.prompt,
+            translator: None,
             slot,
             last: *shown,
             gone: false,
@@ -495,18 +519,49 @@ fn text_of(engine: &Engine, id: InstanceId, name: &str) -> String {
     }
 }
 
+impl Drawn {
+    /// The prompt's labels live outside the DataModel, where automatic GUI localization does not run. Use the prompt
+    /// itself as the context of both translations, before the layout measures the labels for the panel and its button.
+    fn texts(&mut self, engine: &Engine, prompts: &Prompts) -> (String, String) {
+        let object = text_of(engine, self.prompt, "ObjectText");
+        let action = text_of(engine, self.prompt, "ActionText");
+        let Some(Value::Instance(table)) = property(engine, self.prompt, "RootLocalizationTable") else {
+            self.translator = None;
+            return (object, action);
+        };
+        if matches!(property(engine, self.prompt, "AutoLocalize"), Some(Value::Bool(false))) {
+            return (object, action);
+        }
+        let Some(lua) = prompts.vm.get().and_then(mlua::WeakLua::try_upgrade) else { return (object, action) };
+        let Some(player) = engine.world().local_player else { return (object, action) };
+        let mut locale = text_of(engine, player, "LocaleId");
+        if locale.is_empty() {
+            locale = engine.options.profile.localization.roblox_locale_id().to_owned();
+        }
+        if self.translator.as_ref().is_none_or(|t| t.table != table || t.locale != locale) {
+            let Ok(mlua::Value::UserData(root)) = instance_value(&lua, engine, table) else { return (object, action) };
+            let Ok(translator) = root.call_method("GetTranslator", locale.as_str()) else { return (object, action) };
+            self.translator = Some(Translator { table, locale, object: translator });
+        }
+        let translator = &self.translator.as_ref().unwrap().object;
+        let Ok(context) = instance_value(&lua, engine, self.prompt) else { return (object, action) };
+        let translate = |text: String| translator.call_method::<String>("Translate", (context.clone(), text.as_str())).unwrap_or(text);
+        (translate(object), translate(action))
+    }
+}
+
 fn update(engine: &Engine, prompts: &Prompts, tree: &mut Tree, input: PromptInput, now: f64) {
     let w = Writer { engine };
     let Some(camera_id) = camera::current(engine) else { return };
     let (width, height) = camera::viewport_size(engine, camera_id);
-    let drawn = prompts.drawn.borrow();
+    let mut drawn = prompts.drawn.borrow_mut();
     let used = drawn.iter().map(|each| each.slot + 1).max().unwrap_or(0);
     while tree.slots.len() < used {
         let Some(slot) = make_slot(engine, tree.gui, tree.slots.len()) else { return };
         tree.slots.push(slot);
     }
     for (index, slot) in tree.slots.iter().enumerate() {
-        let Some(each) = drawn.iter().find(|each| each.slot == index) else {
+        let Some(each) = drawn.iter_mut().find(|each| each.slot == index) else {
             w.set(slot.holder, "Visible", Value::Bool(false));
             continue;
         };
@@ -530,7 +585,7 @@ fn update(engine: &Engine, prompts: &Prompts, tree: &mut Tree, input: PromptInpu
         let texts = shown * (1.0 - holding);
         let opaque = |transparency: f64, share: f64| Value::Number(1.0 - (1.0 - transparency) * share);
         w.set(slot.panel, "BackgroundTransparency", opaque(PANEL_TRANSPARENCY, texts));
-        let (object, action) = (text_of(engine, each.prompt, "ObjectText"), text_of(engine, each.prompt, "ActionText"));
+        let (object, action) = each.texts(engine, prompts);
         // (the texts slide in from the left as they come, out to the left as they go, right as a hold starts; a fraction of the
         // panel's width, for a position between pixels)
         let slide = -SLIDE * (1.0 - shown) + HOLD_SLIDE * holding;
@@ -800,6 +855,30 @@ end
         assert_eq!(rect(&offset, "ProximityPrompts.Prompt_0")[..2], [panel[0] + 40.0, panel[1] + 30.0]);
         let custom = played("custom", "Prompt.Style = Enum.ProximityPromptStyle.Custom", 1.0, "");
         assert!(node(&custom, "ProximityPrompts.Prompt_0").is_none_or(|node| node["visible"] == false));
+    }
+
+    #[test]
+    fn a_localized_prompt_measures_the_text_it_shows() {
+        let setup = r#"
+	local Labels = Instance.new("LocalizationTable")
+	local Locale = Player.LocaleId
+	Labels.SourceLocaleId = if Locale == "fr-fr" then "de-de" else "fr-fr"
+	Labels:SetEntries({
+		{ Source = "Open", Values = { [Locale] = "Unlock the gatehouse door" } },
+		{ Source = "Door", Values = { [Locale] = "Gate" } },
+	})
+	Labels.Parent = workspace
+	Prompt.RootLocalizationTable = Labels
+	Prompt.AutoLocalize = true
+"#;
+        let localized = played("localized", setup, 1.0, "");
+        let original = played("original", &format!("{setup}\n\tPrompt.AutoLocalize = false"), 1.0, "");
+        let text = |scene: &Json, name: &str| node(scene, &format!("ProximityPrompts.Prompt_0.{name}")).unwrap()["props"]["text"].clone();
+        assert_eq!(text(&localized, "ActionText"), "Unlock the gatehouse door");
+        assert_eq!(text(&localized, "ObjectText"), "Gate");
+        assert_eq!(text(&original, "ActionText"), "Open");
+        assert_eq!(text(&original, "ObjectText"), "Door");
+        assert!(rect(&localized, "ProximityPrompts.Prompt_0")[2] > rect(&original, "ProximityPrompts.Prompt_0")[2]);
     }
 
     /// "Whether the prompt can be activated by clicking/tapping on the prompt UI": a click on it triggers it and reaches no

@@ -1,8 +1,8 @@
 -- Proximity prompts, click detectors, tools and 3D drag detectors as Roblox's documentation states them
 -- (create.roblox.com/docs/reference/engine/classes/ProximityPrompt, /ProximityPromptService, /ClickDetector, /Tool,
--- /DragDetector, and the guides /ui/proximity-prompts, /ui/3D-drag-detectors, /players/tools): a case per documented
--- rule, the documentation's sentence as its quote. world_input.luau has the first cases of these classes; these are the
--- rest. Each case gives the local player a still character and points a scriptable camera at the object.
+-- /BackpackItem, /ContextActionService, /Object, /DragDetector, and the guides /ui/proximity-prompts, /ui/3D-drag-detectors,
+-- /players/tools): a case per documented rule, the documentation's sentence as its quote. world_input.luau has the first cases
+-- of these classes. The world scenes give the local player a still character and point a scriptable camera at the object.
 local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ContextActionService = game:GetService("ContextActionService")
@@ -515,6 +515,93 @@ Case("ClickDetector.MouseClick", "This event fires from either a Script or Local
 end)
 
 -- Tool
+-- Defaults below from Studio 0.751.630.7511057, parity/studio_defaults_character/2026-12-18-043846-750d7b.
+-- Studio 0.751.630.7511057, parity/context_action_tools/2026-12-17-203553-5fb00d. With two tools in the character
+-- the first supplies the icon. Removing it exposes the second, and the icon follows changes to the equipped tool.
+Case("ContextActionService:GetCurrentLocalToolIcon", "Return the BackpackItem.TextureId of a Tool currently equipped by the Player", function()
+	local Model, Restore = Character(Vector3.new(0, 3, 10))
+	local One = New("Tool", { RequiresHandle = false }, Model)
+	local DefaultId = One.TextureId
+	One.TextureId = "rbxassetid://3"
+	local Two = New("Tool", { RequiresHandle = false, TextureId = "rbxassetid://5" }, Model)
+	Frames()
+	local Both = ContextActionService:GetCurrentLocalToolIcon()
+	One.Parent = workspace
+	Frames()
+	local Second = ContextActionService:GetCurrentLocalToolIcon()
+	One.Parent = Model
+	Frames()
+	local Returned = ContextActionService:GetCurrentLocalToolIcon()
+	Two:Destroy()
+	Frames()
+	local First = ContextActionService:GetCurrentLocalToolIcon()
+	One.TextureId = "rbxassetid://77"
+	Frames()
+	local Changed = ContextActionService:GetCurrentLocalToolIcon()
+	One.TextureId = ""
+	Frames()
+	local Cleared = ContextActionService:GetCurrentLocalToolIcon()
+	Restore()
+	Eq(DefaultId, "", "default TextureId")
+	Eq(Both, "rbxassetid://3", "two tools in the character")
+	Eq(Second, "rbxassetid://5", "the first left the character")
+	Eq(Returned, "rbxassetid://5", "the first returned after the second")
+	Eq(First, "rbxassetid://3", "the second was destroyed")
+	Eq(Changed, "rbxassetid://77", "new TextureId while equipped")
+	Eq(Cleared, "", "TextureId cleared while equipped")
+end, { covers = { "BackpackItem.TextureId" } })
+
+-- Studio 0.751.0.7511587, eng-api-2/studio-untested/parity/studio_untested_client/2026-12-18-075147-2a5741.
+-- The client reads these kinds of content back. The recording did not check the backpack picture.
+Case("BackpackItem.TextureContent", "Only asset URIs are supported for this property", function()
+	local Image = game:GetService("AssetService"):CreateEditableImage({ Size = Vector2.new(4, 4) })
+	local Object, File = Instance.new("Tool"), Instance.new("Tool")
+	local Original = Object.TextureContent
+	Object.TextureContent = Content.fromObject(Image)
+	File.TextureContent = Content.fromUri("rbxasset://textures/face.png")
+	local ObjectType, FileType = Object.TextureContent.SourceType, File.TextureContent.SourceType
+	Object:Destroy()
+	File:Destroy()
+	Image:Destroy()
+	Eq(Original.SourceType, Enum.ContentSourceType.None, "default TextureContent")
+	Eq(Original.Uri, nil, "default URI")
+	Eq(ObjectType, Enum.ContentSourceType.Object, "an EditableImage")
+	Eq(FileType, Enum.ContentSourceType.Uri, "a file URI")
+end, { studio = "a Tool keeps an EditableImage as Object and a file URI as Uri, recording studio_untested_client" })
+
+-- Studio 0.751.0.7511587, parity-loopback/character_client_tools/2026-12-20-102439-55d2b2, the client's
+-- two sets of property writes. Check the change notifications relative to the other writes and Equipped.
+Case("Tool.ToolTip", "Fires immediately after a property of the object changes, with some limitations [Object.Changed for ToolTip in the Backpack and on equip]", function()
+	local Model, Restore = Character(Vector3.new(0, 3, 10))
+	local T = Tool()
+	local Original = T.ToolTip
+	T.Parent = Player:FindFirstChildOfClass("Backpack")
+	Frames()
+	local Seen = {}
+	T.Changed:Connect(function(Name)
+		if Name ~= "Parent" then
+			table.insert(Seen, Name)
+		end
+	end)
+	Log(T.Equipped, Seen, "Equipped")
+	T.Enabled = false
+	T.ToolTip = "tip"
+	T.Grip = CFrame.new(0, 1, 0)
+	Frames()
+	local Writes = table.concat(Seen, ",")
+	table.clear(Seen)
+	T.ToolTip = "again"
+	Model.Humanoid:EquipTool(T)
+	T.Enabled = true
+	Frames()
+	local Equip = table.concat(Seen, ",")
+	T:Destroy()
+	Restore()
+	Eq(Original, "", "default ToolTip")
+	Eq(Writes, "Enabled,ToolTip,Grip", "Changed in the backpack")
+	Eq(Equip, "ToolTip,Equipped,Enabled", "Changed around Equipped")
+end)
+
 Case("Tool", "Equipping a tool moves it from the Backpack and into a Player.Character model in the Workspace", function()
 	local Model, Restore = Character(Vector3.new(0, 3, 10))
 	local Backpack = Player:FindFirstChildOfClass("Backpack")

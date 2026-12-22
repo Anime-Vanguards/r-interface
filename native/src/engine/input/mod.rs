@@ -3380,6 +3380,7 @@ impl Input {
     /// caret blink, hidden hovered objects.
     fn step(self: &Rc<Self>, lua: &Lua, engine: &Rc<Engine>, delta: f64) -> LuaResult<()> {
         let cx = Cx { lua, engine, i: self };
+        engine.gui().prompts.set_vm(lua);
         if engine.options.edit_mode() || engine.options.server() {
             self.take_drawn(engine);
         }

@@ -1,5 +1,5 @@
 -- ClickDetectors and ProximityPrompts as Roblox's documentation states them (create.roblox.com/docs/reference/engine/classes/
--- ClickDetector, /ProximityPrompt and /ProximityPromptService, /enums/ProximityPromptExclusivity, and the guide
+-- ClickDetector, /ProximityPrompt and /ProximityPromptService, /enums/ProximityPromptExclusivity, /enums/ProximityPromptStyle and the guide
 -- create.roblox.com/docs/ui/proximity-prompts): a case per documented rule, the page's sentence as its quote. The single events
 -- are in world_input.luau; here are the rules between several of them.
 local Players = game:GetService("Players")
@@ -359,6 +359,61 @@ local function Screen(Part)
 	local At = Camera:WorldToViewportPoint(Part.Position)
 	return math.floor(At.X + 0.5), math.floor(At.Y + 0.5)
 end
+Case("ProximityPrompt.Style", "When set to Custom, no default UI will be provided", function()
+	for _, Style in { Enum.ProximityPromptStyle.Default, Enum.ProximityPromptStyle.Custom } do
+		Scene(Aside, function(World)
+			local Part = Block(World)
+			local P = Prompt(Part, { Style = Style, ClickablePrompt = true })
+			local Visible, Seen = Log(P.PromptShown, {}), Log(P.Triggered, {})
+			Frames(10)
+			Eq(#Visible, 1, Style.Name .. " prompt shown")
+			local X, Y = Screen(Part)
+			Click(X, Y)
+			Frames(5)
+			Eq(#Seen, if Style == Enum.ProximityPromptStyle.Default then 1 else 0, Style.Name .. " prompt clicked")
+		end)
+	end
+end, { covers = { "Enum.ProximityPromptStyle.Default", "Enum.ProximityPromptStyle.Custom" } })
+
+-- The default UI is outside the DataModel. HitAt sees the same button a click presses, with the two labels beside it.
+Case("ProximityPrompt.AutoLocalize", "Whether the prompt's ActionText and ObjectText will be localized according to the ProximityPrompt.RootLocalizationTable", function()
+	Scene(Aside, function(World)
+		local Locale = Player.LocaleId
+		local Source = if Locale == "fr-fr" then "de-de" else "fr-fr"
+		local Outer = New("LocalizationTable", { SourceLocaleId = Source }, World)
+		local Inner = New("LocalizationTable", { SourceLocaleId = Source }, Outer)
+		Outer:SetEntries({ { Source = "Door", Values = { [Locale] = "Gate" } } })
+		Inner:SetEntries({ { Source = "Open", Values = { [Locale] = "Unlock" } } })
+		local Part = Block(World)
+		local P = Prompt(Part, { ActionText = "Open", ObjectText = "Door", ClickablePrompt = true, RootLocalizationTable = Inner })
+		local X, Y = Screen(Part)
+		local function Check(Action, Object)
+			Frames(15)
+			Move(X, Y)
+			for _, Hit in HitAt(X, Y) do
+				if Hit:IsA("ImageButton") and Hit.Parent:FindFirstChild("ActionText") then
+					Eq(Hit.Parent.ActionText.Text, Action, "action on the panel")
+					Eq(Hit.Parent.ObjectText.Text, Object, "object on the panel")
+					return
+				end
+			end
+			error("no prompt button at the part")
+		end
+		P.AutoLocalize = false
+		Check("Open", "Door")
+		P.AutoLocalize = true
+		Check("Unlock", "Gate")
+		Inner:SetEntries({ { Source = "Open", Values = { [Locale] = "Enter" } } })
+		Check("Enter", "Gate")
+		P.RootLocalizationTable = Outer
+		Check("Open", "Gate")
+		P.AutoLocalize = false
+		Check("Open", "Door")
+		Eq(P.ActionText, "Open", "original action")
+		Eq(P.ObjectText, "Door", "original object")
+	end)
+end, { covers = { "ProximityPrompt.RootLocalizationTable" } })
+
 -- (a play test's client agrees: a click on the prompt triggered it with ClickablePrompt true and not with it false, the property
 -- set before the prompt showed; RUI-FAST's play probe "ClickablePrompt set while the prompt is hidden", data/studio/play/probes.json)
 Case("ProximityPrompt.ClickablePrompt", "When set to false, the prompt cannot be activated by click/tap except on mobile", function()
