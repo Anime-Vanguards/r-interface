@@ -710,6 +710,15 @@ impl FontRegistry {
         id
     }
 
+    #[cfg(test)]
+    pub(in crate::engine) fn register_test_face(&mut self, family: &str) -> FaceId {
+        let path = crate::assets::tests::test_font().expect("the label needs a TrueType font: set R_INTERFACE_TEST_FONT");
+        let font = self.load_file(&path).unwrap();
+        let face = self.add_face(path, font, 400.0, "normal".into(), family.into(), false);
+        self.face_cache.insert((family.into(), 400.0_f64.to_bits(), "normal".into()), Some(face));
+        face
+    }
+
     /// `Fonts.GetFace`: the face of a family a client picks ([`client_face`]), else Source Sans Pro Regular; None, with the
     /// family in [`Self::unavailable`], when neither can be read.
     pub fn get_face(&mut self, family: &str, weight: f64, style: &str) -> Option<FaceId> {

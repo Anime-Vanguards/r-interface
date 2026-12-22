@@ -239,15 +239,14 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
 
 /// Runs `source` with the test hooks (and `globals`); panics with the script's error.
 pub(super) fn run(options: Options, source: &str, globals: &[(&str, bool)]) {
-    run_with_fonts(options, source, globals, None);
+    run_with_text(options, source, globals, None);
 }
 
-/// [`run`], the text engine reading `fonts` (a test's own font set, engine::cli `own_fonts`) instead of the machine's
-fn run_with_fonts(options: Options, source: &str, globals: &[(&str, bool)], fonts: Option<&crate::engine::text::FontPaths>) {
+fn run_with_text(options: Options, source: &str, globals: &[(&str, bool)], text: Option<crate::engine::text::TextEngine>) {
     let (lua, engine) = start(options);
-    if let Some(fonts) = fonts {
+    if let Some(text) = text {
         use crate::engine::GuiEngine;
-        *engine.text().borrow_mut() = Some(crate::engine::text::TextEngine::new(fonts.clone()));
+        *engine.text().borrow_mut() = Some(text);
     }
     let script = {
         let mut state = engine.state.borrow_mut();
@@ -713,6 +712,84 @@ assert(Check(Root, "deselected").nodes[HL] == nil, "the highlight stayed")
 "##,
         &[],
     );
+}
+
+#[test]
+fn export_mixed_pens_after_a_combining_mark() {
+    use crate::engine::text::{FontPaths, Glyph, LayoutParams, TextEngine, layout::round_pen};
+
+    let absent = "no-fonts-for-export-test".to_string();
+    let mut text = TextEngine::new(FontPaths { root: absent.clone(), cache: absent.clone(), content_root: Some(absent), fonts: None });
+    let family = "rbxasset://fonts/families/SourceSansPro.json";
+    let face = text.fonts.register_test_face(family);
+    // Fix the advances at the shaping boundary. The label still truncates, reorders
+    // and exports through the normal paths, with the test font's own brackets and ellipsis.
+    for source in ["x\u{301}אב", "x\u{301}א(ב)ג"] {
+        let mut params = LayoutParams::new(source.as_bytes(), family, 400.0, "normal", 10.0, 1.0);
+        // Prime only the shape used below. The zero-width layout cannot match the label.
+        params.max_width = Some(0.0);
+        assert_eq!(text.layout_plain(&params).face, Some(face));
+        let shape = text.shape_cache.values_mut().flatten().find(|entry| &*entry.text == source.as_bytes()).unwrap();
+        let mut glyphs: Vec<_> = source.char_indices().map(|(at, c)| {
+            let advance = match c {
+                'x' => 10.375,
+                '\u{301}' => 0.0,
+                _ => 10.25,
+            };
+            Glyph {
+                glyph: c as u32, face, x: 0.0, x_offset: 0.0, advance, cluster: at as u32 + 1, code: c as u32,
+                size: 10.0, run: 0, pen: 0.0, end: 0.0, offset: 0.0, rise: 0.0,
+            }
+        }).collect();
+        round_pen(std::slice::from_mut(&mut glyphs));
+        shape.value = vec![glyphs].into();
+    }
+    let dots = text.ellipsis(face, 10.0);
+    let box_width = 21.0 + dots.1;
+    let dot = &dots.0[0];
+    let dot_x = 20.625 + dot.offset;
+    let moved_x = 10.375 + dot.x_offset;
+    let open = text.face(face).font.cmap.lookup('(' as u32).unwrap();
+    let close = text.face(face).font.cmap.lookup(')' as u32).unwrap();
+    let source = format!(r#"
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+local Label = Instance.new("TextLabel", Root)
+Label.Size = UDim2.fromOffset(160, 40)
+Label.FontFace = Font.new("{family}")
+Label.TextSize = 10
+local function Line(Name)
+	return Check(Root, Name).nodes[Id(Label)].text.lines[1]
+end
+
+Label.Text = "x\u{{301}}אב"
+local Full = Line("whole pixels")
+assert(Full.width == 31 and Full.glyphs[3][3] == 10 and Full.glyphs[4][3] == 20)
+Label.Rotation = 1
+local Exact = Line("exact pens").glyphs
+assert(Exact[2][3] == 10.375 and Exact[3][3] == 10 and Exact[4][3] == 20.25)
+Label.MaxVisibleGraphemes = 2
+local Part = Line("logical prefix")
+assert(Part.shown == 3 and Same(Part.glyphs[3], Exact[4]) and Same(Part.glyphs[4], Exact[3]))
+
+Label.MaxVisibleGraphemes = -1
+Label.Text = "x\u{{301}}א(ב)ג"
+local Brackets = Line("mirrored brackets").glyphs
+assert(Brackets[4][2] == {open} and Brackets[4][3] == 20.25)
+assert(Brackets[6][2] == {close} and Brackets[6][3] == 40.75)
+Label.MaxVisibleGraphemes = 3
+local Prefix = Line("revealed opening bracket")
+assert(Prefix.shown == 4 and Same(Prefix.glyphs[3], Brackets[6]) and Same(Prefix.glyphs[4], Brackets[7]))
+
+Label.MaxVisibleGraphemes = -1
+Label.TextTruncate = Enum.TextTruncate.AtEnd
+Label.Size = UDim2.fromOffset({box_width}, 40)
+local Cut = Line("truncated after the first Hebrew letter")
+assert(Cut.width == {box_width} and Cut.glyphs[4][2] == {dot_id} and Cut.glyphs[4][3] == {dot_x})
+Label.MaxVisibleGraphemes = 1
+local Moved = Line("ellipsis after the mark")
+assert(Moved.shown == 2 and Moved.ellipsis == {count} and Moved.glyphs[4][3] == {moved_x})
+"#, dot_id = dot.glyph, count = dots.0.len());
+    run_with_text(options(800.0, 600.0, 1.0), &source, &[], Some(text));
 }
 
 /// runtime/tests/export_cache.luau: after every change the retained export (the client's view of

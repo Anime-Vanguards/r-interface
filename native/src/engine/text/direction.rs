@@ -52,7 +52,13 @@ fn mixed_plain(glyphs: &[Glyph]) -> bool {
 }
 
 /// The level of each glyph of a paragraph, and the paragraph's own
-fn levels(glyphs: &[Glyph], direction: TextDirection, complete: bool) -> (Vec<Level>, Level) {
+struct Levels {
+    glyphs: Vec<Level>,
+    own: Level,
+    mixed: bool,
+}
+
+fn levels(glyphs: &[Glyph], direction: TextDirection, complete: bool) -> Levels {
     let mut text = String::with_capacity(glyphs.len());
     let mut starts = Vec::with_capacity(glyphs.len());
     for glyph in glyphs {
@@ -77,13 +83,13 @@ fn levels(glyphs: &[Glyph], direction: TextDirection, complete: bool) -> (Vec<Le
             *level = if level.is_rtl() { Level::rtl() } else { left };
         }
     }
-    (levels, own)
+    Levels { glyphs: levels, own, mixed }
 }
 
 /// Puts the glyphs of each line in the order they are drawn in. `owners` names each line's paragraph; `glyph_of` gives a face's glyph
 /// for a code point (a mirrored bracket's).
 pub(super) fn order(lines: &mut [Line], owners: &[usize], paragraphs: &[Vec<Glyph>], direction: TextDirection, glyph_of: &mut dyn FnMut(FaceId, u32) -> Option<u32>) {
-    let mut resolved: Option<(usize, bool, Vec<Level>, Level)> = None;
+    let mut resolved: Option<(usize, bool, Levels)> = None;
     for (line, &owner) in lines.iter_mut().zip(owners) {
         let Some(paragraph) = paragraphs.get(owner) else { continue };
         if line.glyphs.is_empty() || !turns(paragraph, direction) {
@@ -92,15 +98,15 @@ pub(super) fn order(lines: &mut [Line], owners: &[usize], paragraphs: &[Vec<Glyp
         // Keep the original ellipsis order local to the line that was truncated. A dropped or
         // shortened line below this one must not move any earlier letters.
         if resolved.as_ref().is_none_or(|(held, truncated, ..)| *held != owner || *truncated != line.truncated) {
-            let (found, own) = levels(paragraph, direction, !line.truncated);
-            resolved = Some((owner, line.truncated, found, own));
+            resolved = Some((owner, line.truncated, levels(paragraph, direction, !line.truncated)));
         }
-        let Some((_, _, levels, own)) = &resolved else { continue };
-        order_line(line, paragraph, levels, *own, glyph_of);
+        let Some((_, _, levels)) = &resolved else { continue };
+        order_line(line, paragraph, levels, glyph_of);
     }
 }
 
-fn order_line(line: &mut Line, paragraph: &[Glyph], levels: &[Level], own: Level, glyph_of: &mut dyn FnMut(FaceId, u32) -> Option<u32>) {
+fn order_line(line: &mut Line, paragraph: &[Glyph], levels: &Levels, glyph_of: &mut dyn FnMut(FaceId, u32) -> Option<u32>) {
+    let own = levels.own;
     // (the whitespace a wrapped line ends with hangs past its end: it draws nothing and is not in the line's width)
     let hanging = if line.paragraph_end || line.truncated { 0 } else { line.glyphs.iter().rev().take_while(|glyph| is_space(glyph.code)).count() };
     let count = line.glyphs.len() - hanging;
@@ -115,7 +121,7 @@ fn order_line(line: &mut Line, paragraph: &[Glyph], levels: &[Level], own: Level
             }
             let found = (place..paragraph.len()).find(|&at| paragraph[at].pen == glyph.pen && paragraph[at].code == glyph.code);
             place = found.map_or(place, |at| at + 1);
-            found.map_or(own, |at| levels[at])
+            found.map_or(own, |at| levels.glyphs[at])
         })
         .collect();
     // L1: tabs, and the whitespace before one or at the line's end, are at the paragraph's level
@@ -138,7 +144,16 @@ fn order_line(line: &mut Line, paragraph: &[Glyph], levels: &[Level], own: Level
     let piece_levels: Vec<Level> = pieces.iter().map(|piece| own_levels[piece.start]).collect();
     let mut drawn = Vec::with_capacity(line.glyphs.len());
     let (mut x, mut pen) = (0.0, 0.0);
+    let mut previous = None;
     for at in BidiInfo::reorder_visual(&piece_levels) {
+        let level = piece_levels[at];
+        // Studio 0.751, ui-text/text-direction: "abc" in "مرحبا 2025 abc" keeps its glyphs at
+        // 0, 14 and 29 px within the run in either order. Start each run at its whole-pixel x,
+        // keeping the exact advances within it and the original rounded advances for layout.
+        if levels.mixed && previous != Some(level) {
+            pen = x;
+        }
+        previous = Some(level);
         let piece = &glyphs[pieces[at].clone()];
         let (first, last) = (piece[0], piece[piece.len() - 1]);
         let ellipsis = first.is_ellipsis();
@@ -156,7 +171,7 @@ fn order_line(line: &mut Line, paragraph: &[Glyph], levels: &[Level], own: Level
             copy.pen += shift;
             copy.end += shift;
             // L4
-            if piece_levels[at].is_rtl()
+            if level.is_rtl()
                 && let Some(code) = mirrored(glyph.code)
                 && let Some(other) = glyph_of(glyph.face, code)
             {
@@ -238,6 +253,57 @@ mod tests {
             assert_eq!(drawn("שלום world!", direction), "!world םולש");
             assert_eq!(drawn("مرحبا 2025 abc", direction), "abc 2025 ابحرم");
             assert_eq!(drawn("(שלום) [x]", direction), "[x] (םולש)");
+        }
+    }
+
+    #[test]
+    fn mixed_runs_start_at_their_whole_pixel_and_keep_exact_steps_inside() {
+        use TextDirection::{LeftToRight, RightToLeft};
+        let mut glyphs = paragraph("abאב12");
+        for (glyph, advance) in glyphs.iter_mut().zip([10.25, 10.125, 10.25, 10.25, 10.25, 12.125]) {
+            glyph.advance = advance;
+        }
+        crate::engine::text::layout::round_pen(std::slice::from_mut(&mut glyphs));
+        // The middle run is 20.5 px wide. Its two logical boundaries round to 20 and 41.
+        for (direction, order_indices, middle) in [
+            (LeftToRight, [0, 1, 3, 2, 4, 5], 20.0),
+            (RightToLeft, [4, 5, 3, 2, 0, 1], 22.0),
+        ] {
+            let mut lines = [Line {
+                glyphs: glyphs.clone(), width: 63.0, first: 1, last: 6, paragraph_end: true,
+                split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0,
+            }];
+            order(&mut lines, &[0], std::slice::from_ref(&glyphs), direction, &mut |_, code| Some(code));
+            let line = &lines[0];
+            let mut x = 0.0;
+            for (glyph, index) in line.glyphs.iter().zip(order_indices) {
+                let original = glyphs[index];
+                assert_eq!((glyph.cluster, glyph.x, glyph.advance), (original.cluster, x, original.advance));
+                assert_eq!(glyph.end - glyph.pen, original.end - original.pen);
+                x += original.advance;
+            }
+            assert_eq!((x, line.width), (63.0, 63.0));
+            let pens: Vec<_> = line.glyphs.iter().map(|glyph| glyph.pen).collect();
+            assert_eq!(pens, [0.0, 10.25, middle, middle + 10.25, middle + 21.0, middle + 31.25]);
+        }
+    }
+
+    #[test]
+    fn a_change_of_level_alone_does_not_restart_the_pen() {
+        for (text, run, truncated) in [("א12", 0, false), ("אab", 1, false), ("אab", 0, true)] {
+            let mut glyphs = paragraph(text);
+            for glyph in &mut glyphs {
+                glyph.run = run;
+                glyph.advance = 10.25;
+            }
+            crate::engine::text::layout::round_pen(std::slice::from_mut(&mut glyphs));
+            let mut lines = [Line {
+                glyphs: glyphs.clone(), width: 31.0, first: 1, last: 3, paragraph_end: true,
+                split: false, truncated, top: 0.0, height: 10.0, default_size: 10.0,
+            }];
+            order(&mut lines, &[0], &[glyphs], TextDirection::Auto, &mut |_, code| Some(code));
+            let last = lines[0].glyphs[2];
+            assert_eq!((last.code, last.x, last.pen), ('א' as u32, 21.0, 20.5));
         }
     }
 
@@ -337,7 +403,7 @@ mod tests {
         use TextDirection::{LeftToRight, RightToLeft};
         let raw = paragraph("א a");
         assert!(mixed_plain(&raw));
-        assert_eq!(levels(&raw, LeftToRight, false).0, [Level::rtl(), Level::ltr(), Level::ltr()]);
+        assert_eq!(levels(&raw, LeftToRight, false).glyphs, [Level::rtl(), Level::ltr(), Level::ltr()]);
         assert_eq!(drawn("א a", LeftToRight), " אa");
         for runs in [[1, 1, 1], [1, 1, 2], [0, 0, 1]] {
             let mut styled = raw.clone();
@@ -345,7 +411,7 @@ mod tests {
                 glyph.run = run;
             }
             assert!(!mixed_plain(&styled));
-            assert_eq!(levels(&styled, LeftToRight, true).0, [Level::rtl(), Level::ltr(), Level::ltr()]);
+            assert_eq!(levels(&styled, LeftToRight, true).glyphs, [Level::rtl(), Level::ltr(), Level::ltr()]);
         }
         for control in [
             '\t', '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',

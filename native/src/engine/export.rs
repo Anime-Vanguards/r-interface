@@ -1187,7 +1187,9 @@ fn text_lines(
                     if glyph.run != segment_run {
                         (segment_x, segment_pen, segment_run) = (glyph.x, glyph.pen, glyph.run);
                         stretch_x = segment_x;
-                    } else if glyph.pen < last_pen {
+                    } else if glyph.is_ellipsis() && glyph.pen < last_pen {
+                        // Only the ellipsis continues at the previous end. A new direction
+                        // can start behind a zero-width mark when its pen rounds down.
                         (segment_x, segment_pen) = (last_end, glyph.pen);
                     }
                     last_pen = glyph.pen;
