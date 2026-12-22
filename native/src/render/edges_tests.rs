@@ -85,12 +85,12 @@ impl Stroke {
         if self.is_square() {
             // (the record holds the quads' corners, the CPU's own)
             let quads = square_stroke_quads(self.rect, outward, inward, self.joins == "Round", invert(to_local));
-            let held = quads.map(|quad| Value::Bool(vec![grid_inside(&quad, at[0].floor() as i64, at[1].floor() as i64)]));
+            let held = quads.map(|quad| Value::from(grid_inside(&quad, at[0].floor() as i64, at[1].floor() as i64)));
             args.push(prm.into());
             args.extend(held);
             return shader.float("squareStroke", &args);
         }
-        args.extend([radii.into(), prm.into()]);
+        args.extend([Value::from(radii), Value::from(prm)]);
         shader.float("strokeCoverage", &args)
     }
     /// The share of each pixel that the shape covers, counted on 16 x 16 points of it: whether a point is in the

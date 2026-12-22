@@ -2,27 +2,73 @@
 //! Rust twin: the source is parsed by the same front end that the renderer gives it to, and the function's parsed
 //! statements are carried out one by one. It knows what plain arithmetic functions need (no textures, records, loops)
 //! and stops the test at anything else.
-use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use wgpu::naga::{self, BinaryOperator as Op, Expression, Function, Handle, Literal, LocalVariable, MathFunction, ScalarKind, Statement, TypeInner, UnaryOperator};
 
-#[derive(Clone, Debug, PartialEq)]
+/// A scalar's or a vector's one to four components, held in place: a test runs millions of expressions
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Few<T> {
+    of: [T; 4],
+    count: usize,
+}
+
+impl<T: Copy + Default> Few<T> {
+    fn all(v: T, count: usize) -> Self {
+        std::iter::repeat_n(v, count).collect()
+    }
+    fn one(v: T) -> Self {
+        Self::all(v, 1)
+    }
+}
+
+impl<T: Copy + Default> FromIterator<T> for Few<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
+        let mut few = Self { of: [T::default(); 4], count: 0 };
+        for v in values {
+            few.of[few.count] = v;
+            few.count += 1;
+        }
+        few
+    }
+}
+
+impl<T> Deref for Few<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.of[..self.count]
+    }
+}
+
+impl<T> DerefMut for Few<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.of[..self.count]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value {
-    Float(Vec<f32>),
-    Int(Vec<i32>),
-    Bool(Vec<bool>),
+    Float(Few<f32>),
+    Int(Few<i32>),
+    Bool(Few<bool>),
     /// A local variable, or one component of it
     Place(Handle<LocalVariable>, Option<usize>),
 }
 
 impl From<f32> for Value {
     fn from(v: f32) -> Self {
-        Value::Float(vec![v])
+        Value::Float(Few::one(v))
+    }
+}
+
+impl From<bool> for Value {
+    fn from(v: bool) -> Self {
+        Value::Bool(Few::one(v))
     }
 }
 
 impl<const N: usize> From<[f32; N]> for Value {
     fn from(v: [f32; N]) -> Self {
-        Value::Float(v.to_vec())
+        Value::Float(v.into_iter().collect())
     }
 }
 
@@ -41,25 +87,24 @@ impl Value {
     }
     fn component(&self, i: usize) -> Value {
         match self {
-            Value::Float(v) => Value::Float(vec![v[i]]),
-            Value::Int(v) => Value::Int(vec![v[i]]),
-            Value::Bool(v) => Value::Bool(vec![v[i]]),
+            Value::Float(v) => Value::Float(Few::one(v[i])),
+            Value::Int(v) => Value::Int(Few::one(v[i])),
+            Value::Bool(v) => Value::Bool(Few::one(v[i])),
             Value::Place(h, None) => Value::Place(*h, Some(i)),
             other => panic!("no components: {other:?}"),
         }
     }
-    fn joined(parts: Vec<Value>) -> Value {
-        let mut parts = parts.into_iter();
-        let mut first = parts.next().expect("a value of at least one part");
-        for part in parts {
-            match (&mut first, part) {
-                (Value::Float(a), Value::Float(b)) => a.extend(b),
-                (Value::Int(a), Value::Int(b)) => a.extend(b),
-                (Value::Bool(a), Value::Bool(b)) => a.extend(b),
-                (a, b) => panic!("{a:?} with {b:?}"),
-            }
+    fn joined(parts: impl IntoIterator<Item = Value>) -> Value {
+        fn after<T: Copy + Default>(a: &Few<T>, b: &Few<T>) -> Few<T> {
+            a.iter().chain(b.iter()).copied().collect()
         }
-        first
+        let joined = parts.into_iter().reduce(|a, b| match (&a, &b) {
+            (Value::Float(a), Value::Float(b)) => Value::Float(after(a, b)),
+            (Value::Int(a), Value::Int(b)) => Value::Int(after(a, b)),
+            (Value::Bool(a), Value::Bool(b)) => Value::Bool(after(a, b)),
+            (a, b) => panic!("{a:?} with {b:?}"),
+        });
+        joined.expect("a value of at least one part")
     }
 }
 
@@ -90,13 +135,13 @@ impl Shader {
     }
 
     fn run(&self, function: &Function, args: Vec<Value>) -> Option<Value> {
-        let mut frame = Frame { shader: self, function, args, locals: HashMap::new(), known: HashMap::new() };
+        let mut frame = Frame { shader: self, function, args, locals: vec![None; function.local_variables.len()], known: vec![None; function.expressions.len()] };
         for (handle, local) in function.local_variables.iter() {
             let value = match local.init {
                 Some(init) => frame.value(init),
                 None => self.zero(local.ty),
             };
-            frame.locals.insert(handle, value);
+            frame.locals[handle.index()] = Some(value);
         }
         match frame.block(&function.body) {
             Flow::Return(value) => value,
@@ -111,9 +156,9 @@ impl Shader {
             ref other => panic!("a variable of {other:?}"),
         };
         match scalar.kind {
-            ScalarKind::Float => Value::Float(vec![0.0; size]),
-            ScalarKind::Sint => Value::Int(vec![0; size]),
-            ScalarKind::Bool => Value::Bool(vec![false; size]),
+            ScalarKind::Float => Value::Float(Few::all(0.0, size)),
+            ScalarKind::Sint => Value::Int(Few::all(0, size)),
+            ScalarKind::Bool => Value::Bool(Few::all(false, size)),
             other => panic!("a variable of {other:?}"),
         }
     }
@@ -128,9 +173,10 @@ struct Frame<'a> {
     shader: &'a Shader,
     function: &'a Function,
     args: Vec<Value>,
-    locals: HashMap<Handle<LocalVariable>, Value>,
-    /// The expressions the statements so far have worked out
-    known: HashMap<Handle<Expression>, Value>,
+    /// By their handles' places
+    locals: Vec<Option<Value>>,
+    /// The expressions the statements so far have worked out, by their handles' places
+    known: Vec<Option<Value>>,
 }
 
 impl Frame<'_> {
@@ -140,7 +186,7 @@ impl Frame<'_> {
                 Statement::Emit(range) => {
                     for handle in range.clone() {
                         let value = self.value(handle);
-                        self.known.insert(handle, value);
+                        self.known[handle.index()] = Some(value);
                     }
                 }
                 Statement::Block(inner) => {
@@ -159,9 +205,9 @@ impl Frame<'_> {
                     let value = self.value(*value);
                     match self.value(*pointer) {
                         Value::Place(local, None) => {
-                            self.locals.insert(local, value);
+                            self.locals[local.index()] = Some(value);
                         }
-                        Value::Place(local, Some(i)) => match (self.locals.get_mut(&local), value) {
+                        Value::Place(local, Some(i)) => match (self.locals[local.index()].as_mut(), value) {
                             (Some(Value::Float(to)), Value::Float(from)) => to[i] = from[0],
                             (to, from) => panic!("{from:?} into a part of {to:?}"),
                         },
@@ -172,7 +218,7 @@ impl Frame<'_> {
                     let args = arguments.iter().map(|a| self.value(*a)).collect();
                     let value = self.shader.run(&self.shader.0.functions[*function], args);
                     if let (Some(result), Some(value)) = (result, value) {
-                        self.known.insert(*result, value);
+                        self.known[result.index()] = Some(value);
                     }
                 }
                 other => panic!("a statement these functions do not need: {other:?}"),
@@ -182,20 +228,24 @@ impl Frame<'_> {
     }
 
     fn value(&self, handle: Handle<Expression>) -> Value {
-        if let Some(value) = self.known.get(&handle) {
-            return value.clone();
+        if let Some(value) = self.known[handle.index()] {
+            return value;
         }
         match &self.function.expressions[handle] {
             Expression::Constant(constant) => self.constant(self.shader.0.constants[*constant].init),
-            Expression::FunctionArgument(i) => self.args[*i as usize].clone(),
+            Expression::FunctionArgument(i) => self.args[*i as usize],
             Expression::LocalVariable(local) => Value::Place(*local, None),
             Expression::Load { pointer } => match self.value(*pointer) {
-                Value::Place(local, None) => self.locals[&local].clone(),
-                Value::Place(local, Some(i)) => self.locals[&local].component(i),
+                Value::Place(local, None) => self.local(local),
+                Value::Place(local, Some(i)) => self.local(local).component(i),
                 other => panic!("a load from {other:?}"),
             },
             other => self.plain(other, &|h| self.value(h)),
         }
+    }
+
+    fn local(&self, local: Handle<LocalVariable>) -> Value {
+        self.locals[local.index()].expect("a variable of this function")
     }
 
     /// A constant's value, from the expressions outside every function
@@ -210,19 +260,19 @@ impl Frame<'_> {
     fn plain(&self, expression: &Expression, value: &dyn Fn(Handle<Expression>) -> Value) -> Value {
         match expression {
             Expression::Literal(literal) => match *literal {
-                Literal::F32(v) => Value::Float(vec![v]),
-                Literal::AbstractFloat(v) | Literal::F64(v) => Value::Float(vec![v as f32]),
-                Literal::I32(v) => Value::Int(vec![v]),
-                Literal::AbstractInt(v) => Value::Int(vec![v as i32]),
-                Literal::Bool(v) => Value::Bool(vec![v]),
+                Literal::F32(v) => Value::Float(Few::one(v)),
+                Literal::AbstractFloat(v) | Literal::F64(v) => Value::Float(Few::one(v as f32)),
+                Literal::I32(v) => Value::Int(Few::one(v)),
+                Literal::AbstractInt(v) => Value::Int(Few::one(v as i32)),
+                Literal::Bool(v) => Value::Bool(Few::one(v)),
                 other => panic!("a literal these functions do not need: {other:?}"),
             },
             Expression::ZeroValue(ty) => self.shader.zero(*ty),
-            Expression::Compose { components, .. } => Value::joined(components.iter().map(|c| value(*c)).collect()),
-            Expression::Splat { size, value: v } => Value::joined(vec![value(*v); *size as usize]),
+            Expression::Compose { components, .. } => Value::joined(components.iter().map(|c| value(*c))),
+            Expression::Splat { size, value: v } => Value::joined(std::iter::repeat_n(value(*v), *size as usize)),
             Expression::Swizzle { size, vector, pattern } => {
                 let vector = value(*vector);
-                Value::joined(pattern[..*size as usize].iter().map(|c| vector.component(*c as usize)).collect())
+                Value::joined(pattern[..*size as usize].iter().map(|c| vector.component(*c as usize)))
             }
             Expression::AccessIndex { base, index } => value(*base).component(*index as usize),
             Expression::Access { base, index } => match value(*index) {
@@ -237,35 +287,35 @@ impl Frame<'_> {
                 }
             }
             Expression::Unary { op, expr } => match (op, value(*expr)) {
-                (UnaryOperator::Negate, Value::Float(v)) => Value::Float(v.into_iter().map(|v| -v).collect()),
-                (UnaryOperator::Negate, Value::Int(v)) => Value::Int(v.into_iter().map(|v| -v).collect()),
-                (UnaryOperator::LogicalNot, Value::Bool(v)) => Value::Bool(v.into_iter().map(|v| !v).collect()),
+                (UnaryOperator::Negate, Value::Float(v)) => Value::Float(v.iter().map(|v| -v).collect()),
+                (UnaryOperator::Negate, Value::Int(v)) => Value::Int(v.iter().map(|v| -v).collect()),
+                (UnaryOperator::LogicalNot, Value::Bool(v)) => Value::Bool(v.iter().map(|v| !v).collect()),
                 (op, v) => panic!("{op:?} of {v:?}"),
             },
             Expression::Binary { op, left, right } => binary(*op, value(*left), value(*right)),
             Expression::As { expr, kind, .. } => match (kind, value(*expr)) {
-                (ScalarKind::Sint, Value::Float(v)) => Value::Int(v.into_iter().map(|v| v as i32).collect()),
-                (ScalarKind::Float, Value::Int(v)) => Value::Float(v.into_iter().map(|v| v as f32).collect()),
+                (ScalarKind::Sint, Value::Float(v)) => Value::Int(v.iter().map(|v| *v as i32).collect()),
+                (ScalarKind::Float, Value::Int(v)) => Value::Float(v.iter().map(|v| *v as f32).collect()),
                 (ScalarKind::Float, v @ Value::Float(_)) | (ScalarKind::Sint, v @ Value::Int(_)) => v,
                 (kind, v) => panic!("{v:?} as {kind:?}"),
             },
             Expression::Math { fun, arg, arg1, arg2, .. } => {
-                let more = [arg1, arg2].into_iter().flatten().map(|h| value(*h)).collect::<Vec<_>>();
-                math(*fun, value(*arg), &more)
+                let more = [arg1, arg2].map(|h| h.map(value));
+                math(*fun, value(*arg), more)
             }
             other => panic!("an expression these functions do not need: {other:?}"),
         }
     }
 }
 
-fn math(fun: MathFunction, arg: Value, more: &[Value]) -> Value {
-    let arg = arg.floats().to_vec();
+fn math(fun: MathFunction, arg: Value, more: [Option<Value>; 2]) -> Value {
+    let arg = arg.floats();
     if fun == MathFunction::Length {
-        return Value::Float(vec![arg.iter().map(|v| v * v).sum::<f32>().sqrt()]);
+        return Value::from(arg.iter().map(|v| v * v).sum::<f32>().sqrt());
     }
     // (a lone float beside a vector counts for each of its components)
     let at = |k: usize, i: usize| {
-        let v = more[k].floats();
+        let v = more[k].as_ref().expect("an argument").floats();
         v[i % v.len()]
     };
     let each = arg.iter().enumerate().map(|(i, v)| match fun {
@@ -281,7 +331,7 @@ fn math(fun: MathFunction, arg: Value, more: &[Value]) -> Value {
 }
 
 fn binary(op: Op, left: Value, right: Value) -> Value {
-    fn pairs<T: Copy, U>(a: &[T], b: &[T], f: impl Fn(T, T) -> U) -> Vec<U> {
+    fn pairs<T: Copy, U: Copy + Default>(a: &[T], b: &[T], f: impl Fn(T, T) -> U) -> Few<U> {
         (0..a.len().max(b.len())).map(|i| f(a[i % a.len()], b[i % b.len()])).collect()
     }
     match (&left, &right) {
