@@ -97,9 +97,9 @@ local function WalkRight(Scene, Seconds)
 end
 
 local CAMERAS = {
-	Classic = function(Scene)
+	Classic = function(Scene, Seconds)
 		local Before, From = Scene.Camera.CFrame, Scene.Root.Position
-		WalkRight(Scene)
+		WalkRight(Scene, Seconds)
 		Is((Scene.Root.Position - From).Magnitude > 8, "the player walked")
 		Near(TurnedBy(Before, Scene.Camera.CFrame), 0, "degrees the camera turned while the player walked right", 0.5)
 		Near((Flat(Scene.Camera.CFrame.Position - Before.Position) - Flat(Scene.Root.Position - From)).Magnitude, 0, "how far it is from moving with the player", 0.5)
@@ -120,6 +120,20 @@ local CAMERAS = {
 	end,
 }
 local Dev = Any.DevTouchCameraMovementMode
+-- The touch enum calls both Default and Classic default modes. The camera guide describes Classic under UserChoice
+-- (create.roblox.com/docs/workspace/camera, and /reference/engine/enums/DevTouchCameraMovementMode).
+Case("TouchCameraMovementMode.Classic", "The camera remains at its zoom distance, tracking the player's character as it moves around the world. Players can also pitch the camera view up/down and orbit it around their character", function()
+	Play({ DevTouchCameraMode = Dev.UserChoice, ["Settings.TouchCameraMovementMode"] = Any.TouchCameraMovementMode.Classic }, function(Scene)
+		-- Walk as long as in Follow so that a delayed automatic turn would be visible.
+		local Zoom = (Scene.Camera.CFrame.Position - Scene.Camera.Focus.Position).Magnitude
+		CAMERAS.Classic(Scene, 3)
+		Near((Scene.Camera.CFrame.Position - Scene.Camera.Focus.Position).Magnitude, Zoom, "zoom after walking")
+		local Before = Scene.Camera.CFrame
+		Drag(400, 200, 150, -60)
+		Is(TurnedBy(Before, Scene.Camera.CFrame) > 10, "a drag orbits the camera")
+		Is(math.abs(Scene.Camera.CFrame.LookVector.Y - Before.LookVector.Y) > 0.02, "the vertical part of the drag changes the pitch")
+	end)
+end)
 for Name, Quote in {
 	Follow = "Camera moves with the subject and rotates to keep the subject in the center",
 	Orbital = "The camera locks at a certain angle. Once it's set, players can rotate the camera, but it will always maintain a consistent angle to the ground",

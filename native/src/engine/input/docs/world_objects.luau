@@ -715,6 +715,29 @@ end, Enum.KeyCode.ButtonR1)
 Default("DragDetector.VRSwitchKeyCode", "By default, the modifier is LeftControl on PC, ButtonR1 on gamepad, or ButtonL2 on VR", function()
 	return Drag().VRSwitchKeyCode
 end, Enum.KeyCode.ButtonL2)
+-- A fresh detector in two Studio play tests (parity/studio_defaults_character/2026-12-18-043846-750d7b).
+-- Check the two settings independently. This does not measure a drag outside the trackball.
+Case("DragDetector.TrackballRadialPullFactor", "This property is a 0 to 1 multiplier for adding that rotation as a contribution to the total. ... TrackballRollFactor: a 0 to 1 multiplier for adding that roll rotation to the total", function()
+	local D = Drag()
+	Eq(D.TrackballRadialPullFactor, 1, "initial radial pull")
+	Eq(D.TrackballRollFactor, 1, "initial roll")
+	D.DragStyle = Enum.DragDetectorDragStyle.RotateTrackball
+	local Pull = Log(D:GetPropertyChangedSignal("TrackballRadialPullFactor"), {})
+	local Roll = Log(D:GetPropertyChangedSignal("TrackballRollFactor"), {})
+	D.TrackballRadialPullFactor = 0
+	Frames()
+	Eq(D.TrackballRadialPullFactor, 0, "radial pull off")
+	Eq(D.TrackballRollFactor, 1, "roll unchanged")
+	Eq(#Pull, 1, "radial pull changes")
+	Eq(#Roll, 0, "roll changes")
+	D.TrackballRollFactor = 0.5
+	Frames()
+	Eq(D.TrackballRollFactor, 0.5, "half roll")
+	Eq(D.TrackballRadialPullFactor, 0, "radial pull still off")
+	Eq(#Pull, 1, "only roll changed this time")
+	Eq(#Roll, 1, "roll changes")
+	D:Destroy()
+end, { covers = { "DragDetector.TrackballRollFactor" } })
 Case("DragDetector", "DragDetector inherits ClickDetector", function()
 	Is(Drag():IsA("ClickDetector"), "a DragDetector is a ClickDetector")
 end)

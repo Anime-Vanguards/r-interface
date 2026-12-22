@@ -77,19 +77,33 @@ Case("UserInputType.MouseMovement", "Movement of the mouse. Fires changed events
 	Eq(Changed[2][4].X - Changed[1][4].X, 20, "how far the cursor moved across")
 	Eq(Changed[2][4].Y - Changed[1][4].Y, 20, "how far it moved down")
 end)
+-- The cancellation has no device, but its input must still have a state (Enum.UserInputState.None:
+-- "A state that should never be seen in an experience").
 Case("UserInputType.None", "When the Cancel state is sent, this object will be KeyCode.Unknown and UserInputType.None", function()
 	local Got = {}
 	ContextActionService:BindAction("First", function(_, State, Input)
-		table.insert(Got, { State, Input.UserInputType })
+		table.insert(Got, { State, Input.UserInputType, Input.UserInputState, Input.KeyCode })
 		return Enum.ContextActionResult.Sink
 	end, false, Enum.KeyCode.K)
 	Key("K", true)
 	ContextActionService:UnbindAction("First")
 	Frames()
-	Key("K", false)
-	Eq(Got[#Got][1], Enum.UserInputState.Cancel, "the state once the action is unbound with K held")
-	Eq(Got[#Got][2], Enum.UserInputType.None, "its input's UserInputType")
-end)
+	local Ended = Heard(UIS.InputEnded, function()
+		Key("K", false)
+	end)
+	Eq(#Got, 2, "press and cancellation")
+	Eq(Got[1][1], Enum.UserInputState.Begin, "press")
+	Eq(Got[2][1], Enum.UserInputState.Cancel, "the state once the action is unbound with K held")
+	Eq(Got[2][2], Enum.UserInputType.None, "its input's UserInputType")
+	Eq(Got[2][4], Enum.KeyCode.Unknown, "its input's KeyCode")
+	for _, Row in Got do
+		Is(Row[3] ~= Enum.UserInputState.None, "the action received an input with a state")
+		Eq(Row[3], Row[1], "the input state agrees with the action")
+	end
+	Eq(#Ended, 1, "the physical release still arrives")
+	Eq(Ended[1][3], Enum.KeyCode.K, "released key")
+	Eq(Ended[1][2], Enum.UserInputState.End, "release state")
+end, { covers = { "Enum.UserInputState.None" } })
 Case("UserInputState.Change", "Occurs each frame an InputObject has already begun interacting with the experience and part of its state is changing. For example, movement of the mouse position, a gamepad thumbstick movement, an analog gamepad trigger button change, or screen touch point change", function()
 	Move(300, 300)
 	local Mouse = Heard(UIS.InputChanged, function()

@@ -40,6 +40,12 @@ fn profile() -> ClientProfile {
     let json = r#"{
         "identity": { "name": "Ada", "displayName": "Ada L.", "userId": 41, "hasVerifiedBadge": true },
         "game": { "gameId": 1 },
+        "prompts": {
+            "accepts": [
+                "PromptPremiumPurchase",
+                "PromptSubscriptionPurchase:EXP-900000002"
+            ]
+        },
         "social": {
             "groups": [{ "id": 7, "rank": 9, "role": "Mod" }],
             "friends": [

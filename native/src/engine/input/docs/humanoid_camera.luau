@@ -723,15 +723,35 @@ Case("VRService:SetTouchpadMode", "This method sets the mode of the specified En
 	Eq(After, Want, "GetTouchpadMode after SetTouchpadMode")
 	Is(#Got >= 1 and Got[1][1] == Enum.VRTouchpad.Left and Got[1][2] == Want, "TouchpadModeChanged fires with the pad and its new mode")
 end, { covers = { "VRService:GetTouchpadMode", "VRService.TouchpadModeChanged" } })
+-- UserCFrameChanged fires when a device moves, UserCFrameEnabled when it is enabled or disabled.
+-- Using a disconnected hand as the navigation origin does neither.
 Case("VRService.NavigationRequested", "It fires with a CFrame coordinate and the specified Enum.UserCFrame indicating the device requesting the navigation", function()
+	Eq(VRService.VREnabled, false, "desktop without a headset")
+	local Hand = Enum.UserCFrame.RightHand
+	local Before = VRService:GetUserCFrame(Hand)
+	Eq(VRService:GetUserCFrameEnabled(Hand), false, "right hand before navigation")
 	local Got = Log(VRService.NavigationRequested, {})
+	local Motion, Availability = 0, 0
+	local Changed = VRService.UserCFrameChanged:Connect(function()
+		Motion += 1
+	end)
+	local Enabled = VRService.UserCFrameEnabled:Connect(function()
+		Availability += 1
+	end)
+	Is(Changed.Connected and Enabled.Connected, "both tracking events connected")
 	local Goal = CFrame.new(5, 0, -10)
-	VRService:RequestNavigation(Goal, Enum.UserCFrame.RightHand)
+	VRService:RequestNavigation(Goal, Hand)
 	Frames()
+	Changed:Disconnect()
+	Enabled:Disconnect()
 	Is(#Got >= 1, "NavigationRequested fires after RequestNavigation")
 	Eq(Got[1][1], Goal, "the CFrame")
-	Eq(Got[1][2], Enum.UserCFrame.RightHand, "the UserCFrame")
-end, { covers = { "VRService:RequestNavigation" } })
+	Eq(Got[1][2], Hand, "the UserCFrame")
+	Eq(VRService:GetUserCFrameEnabled(Hand), false, "right hand after navigation")
+	Eq(VRService:GetUserCFrame(Hand), Before, "the hand did not move to the destination")
+	Eq(Motion, 0, "UserCFrameChanged calls without motion")
+	Eq(Availability, 0, "UserCFrameEnabled calls without a device change")
+end, { covers = { "VRService:RequestNavigation", "VRService.UserCFrameChanged", "VRService.UserCFrameEnabled" } })
 
 -- Humanoid: moving. Rigs of `Standing()`, R6, on their own floor.
 local function Free(Page, Quote, Body, Covers, Known)

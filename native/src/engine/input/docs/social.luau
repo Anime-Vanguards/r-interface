@@ -6,6 +6,84 @@
 
 local TeleportService = game:GetService("TeleportService")
 
+-- The profile accepts Premium and one subscription. Get MarketplaceService before the player joins so the
+-- client's initial copy of the game includes the service that carries the prompts.
+-- The server must see the actual change after the prompt closes (create.roblox.com/docs/reference/engine/classes/Players).
+Served("Players.PlayerMembershipChanged", "The server will only attempt to check and update the membership after the Premium modal has been closed", {
+	Server = function()
+		local Market = game:GetService("MarketplaceService")
+		local Player = Joined()
+		local Order = {}
+		local Who, Membership
+		Market.PromptPremiumPurchaseFinished:Connect(function()
+			table.insert(Order, "closed")
+		end)
+		Players.PlayerMembershipChanged:Connect(function(Changed)
+			table.insert(Order, "changed")
+			Who, Membership = Changed, Changed.MembershipType
+		end)
+		Eq(Player.MembershipType, Enum.MembershipType.None, "before the prompt")
+		Market:PromptPremiumPurchase(Player)
+		task.wait()
+		Eq(Player.MembershipType, Enum.MembershipType.None, "while the prompt is open")
+		Eq(#Order, 0, "events while the prompt is open")
+		Until(function()
+			return Who
+		end, "membership change")
+		Eq(table.concat(Order, ", "), "closed, changed", "order on the server")
+		Eq(Who, Player, "whose membership changed")
+		Eq(Membership, Enum.MembershipType.Premium, "membership in the event handler")
+	end,
+})
+
+Served("Players.UserSubscriptionStatusChanged", "The server only attempts to check and update the status after the Subscription Purchase modal has been closed. ... Only server scripts receive this event", {
+	Server = function()
+		local Market = game:GetService("MarketplaceService")
+		local Player = Joined()
+		local Closed, Changed = {}, {}
+		Market.PromptSubscriptionPurchaseFinished:Connect(function(Who, Id, Accepted)
+			table.insert(Closed, { Who, Id, Accepted })
+		end)
+		Players.UserSubscriptionStatusChanged:Connect(function(Who, Id)
+			table.insert(Changed, { Who, Id, #Closed })
+		end)
+		Until(function()
+			return Told("listening")
+		end, "client listening")
+		for Index, Id in { "EXP-900000002", "EXP-900000003" } do
+			Market:PromptSubscriptionPurchase(Player, Id)
+			Until(function()
+				return Closed[Index]
+			end, "subscription prompt closing")
+			Eq(Closed[Index][1], Player, "prompt recipient")
+			Eq(Closed[Index][2], Id, "prompt subscription")
+			Eq(Closed[Index][3], Index == 1, "whether the player accepted")
+			if Index == 1 then
+				Until(function()
+					return Changed[1]
+				end, "status change")
+			end
+			task.wait()
+			Eq(#Changed, 1, "only the accepted subscription changed")
+		end
+		Eq(Changed[1][1], Player, "whose subscription changed")
+		Eq(Changed[1][2], "EXP-900000002", "which subscription changed")
+		Eq(Changed[1][3], 1, "closed prompts at the status change")
+		Tell("done", true)
+	end,
+	Client = function()
+		local Heard = 0
+		Players.UserSubscriptionStatusChanged:Connect(function()
+			Heard += 1
+		end)
+		Tell("listening", true)
+		Until(function()
+			return Told("done")
+		end, "both prompts closing")
+		Eq(Heard, 0, "status changes on the client")
+	end,
+})
+
 Served("Player:IsFriendsWithAsync", "whether a player is a friend of another user, given the UserId of that user", {
 	Server = function()
 		local Player = Joined()
