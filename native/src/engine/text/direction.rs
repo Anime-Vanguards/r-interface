@@ -1,6 +1,6 @@
 //! The order a line's glyphs are drawn in: the Unicode Bidirectional Algorithm (UAX #9), which Enum.TextDirection.Auto names
 //! ("Automatically determines text direction from the first strong directional character using the Unicode Bidirectional
-//! Algorithm"), with the paragraph's base direction forced by LeftToRight and RightToLeft ("regardless of the text content").
+//! Algorithm"). On plain text mixing left-to-right and right-to-left letters, TextDirection orders the resolved runs (see `levels`).
 //!
 //! Text is laid out in the order it is written: the lines break there, and their widths, TextBounds and alignment do not depend on
 //! its direction. [`order`] then puts each line's glyphs in the order they are drawn in, from left to right, with pens that follow
@@ -33,6 +33,24 @@ fn turns(glyphs: &[Glyph], direction: TextDirection) -> bool {
     direction == TextDirection::RightToLeft || glyphs.iter().any(|glyph| glyph.code >= 0x590 && matches!(class(glyph.code), R | AL | RLE | RLI | RLO))
 }
 
+/// Only ordinary mixed plain text was measured. Keep explicit embeddings, overrides and isolates intact.
+fn mixed_plain(glyphs: &[Glyph]) -> bool {
+    use BidiClass::{AL, B, FSI, L, LRE, LRI, LRO, PDF, PDI, R, RLE, RLI, RLO, S};
+    let (mut left, mut right) = (false, false);
+    for glyph in glyphs {
+        if glyph.run != 0 || matches!(glyph.code, 0x061C | 0x200E | 0x200F) {
+            return false;
+        }
+        match class(glyph.code) {
+            L => left = true,
+            R | AL => right = true,
+            B | S | LRE | RLE | LRO | RLO | PDF | LRI | RLI | FSI | PDI => return false,
+            _ => {}
+        }
+    }
+    left && right
+}
+
 /// The level of each glyph of a paragraph, and the paragraph's own
 fn levels(glyphs: &[Glyph], direction: TextDirection) -> (Vec<Level>, Level) {
     let mut text = String::with_capacity(glyphs.len());
@@ -46,9 +64,20 @@ fn levels(glyphs: &[Glyph], direction: TextDirection) -> (Vec<Level>, Level) {
         TextDirection::LeftToRight => Some(Level::ltr()),
         TextDirection::RightToLeft => Some(Level::rtl()),
     };
-    let info = BidiInfo::new(&text, base);
-    let own = info.paragraphs.first().map(|paragraph| paragraph.level).or(base).unwrap_or(Level::ltr());
-    (starts.into_iter().map(|start| info.levels[start]).collect(), own)
+    // Studio 0.751, ui-text/text-direction: the runs of "Hello עולם 123" keep their spaces and internal
+    // order in both directions. The three spans (65, 66, 40 device px) trade places as units. Resolve
+    // neutrals with the text's own direction, then put every run at the outermost level of its parity.
+    let mixed = mixed_plain(glyphs);
+    let info = BidiInfo::new(&text, if mixed { None } else { base });
+    let own = base.or_else(|| info.paragraphs.first().map(|paragraph| paragraph.level)).unwrap_or(Level::ltr());
+    let mut levels: Vec<_> = starts.into_iter().map(|start| info.levels[start]).collect();
+    if mixed {
+        let left = if own.is_rtl() { Level::new(2).unwrap() } else { Level::ltr() };
+        for level in &mut levels {
+            *level = if level.is_rtl() { Level::rtl() } else { left };
+        }
+    }
+    (levels, own)
 }
 
 /// Puts the glyphs of each line in the order they are drawn in. `owners` names each line's paragraph; `glyph_of` gives a face's glyph
@@ -152,10 +181,10 @@ fn order_line(line: &mut Line, paragraph: &[Glyph], levels: &[Level], own: Level
 mod tests {
     use super::*;
 
-    /// A paragraph of 10 px glyphs (marks 0 px wide), laid out on one line, as it is drawn; `brackets` have a mirrored glyph
-    fn drawn(text: &str, direction: TextDirection) -> String {
+    /// A paragraph of 10 px glyphs (marks 0 px wide).
+    fn paragraph(text: &str) -> Vec<Glyph> {
         let mut pen = 0.0;
-        let glyphs: Vec<Glyph> = text
+        text
             .chars()
             .enumerate()
             .map(|(at, c)| {
@@ -164,8 +193,13 @@ mod tests {
                 pen += advance;
                 glyph
             })
-            .collect();
-        let width = pen;
+            .collect()
+    }
+
+    /// The paragraph drawn on one line, with mirrored glyphs for brackets.
+    fn drawn(text: &str, direction: TextDirection) -> String {
+        let glyphs = paragraph(text);
+        let width = glyphs.last().map_or(0.0, |glyph| glyph.end);
         let mut line = [Line { glyphs: glyphs.clone(), width, first: 1, last: glyphs.len(), paragraph_end: true, split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0 }];
         order(&mut line, &[0], &[glyphs], direction, &mut |_, code| Some(code));
         let mut at = 0.0;
@@ -187,6 +221,49 @@ mod tests {
         assert_eq!(drawn("אב abc!", Auto), "!abc בא");
         assert_eq!(drawn("אבג!", LeftToRight), "גבא!");
         assert_eq!(drawn("abc!", RightToLeft), "!abc");
+    }
+
+    // Studio 0.751, ui-text/text-direction. The expected strings list glyphs from the left edge.
+    #[test]
+    fn mixed_runs_keep_their_spaces_numbers_and_brackets() {
+        use TextDirection::{Auto, LeftToRight, RightToLeft};
+        for direction in [Auto, LeftToRight] {
+            assert_eq!(drawn("Hello עולם 123", direction), "Hello  םלוע123");
+        }
+        assert_eq!(drawn("Hello עולם 123", RightToLeft), "123 םלועHello ");
+        assert_eq!(drawn("שלום world!", LeftToRight), " םולשworld!");
+        assert_eq!(drawn("مرحبا 2025 abc", LeftToRight), " ابحرم2025 abc");
+        assert_eq!(drawn("(שלום) [x]", LeftToRight), "] (םולש)x[");
+        for direction in [Auto, RightToLeft] {
+            assert_eq!(drawn("שלום world!", direction), "!world םולש");
+            assert_eq!(drawn("مرحبا 2025 abc", direction), "abc 2025 ابحرم");
+            assert_eq!(drawn("(שלום) [x]", direction), "[x] (םולש)");
+        }
+    }
+
+    #[test]
+    fn wrapped_mixed_runs_change_order_on_their_own_line() {
+        let first = "One two שלום עולם three ";
+        let paragraph = paragraph(&format!("{first}four five"));
+        let split = first.chars().count();
+        let line = |start: usize, end: usize| Line {
+            glyphs: paragraph[start..end].to_vec(),
+            width: 10.0 * (end - start - usize::from(end == split)) as f64,
+            first: start + 1,
+            last: end,
+            paragraph_end: end == paragraph.len(),
+            split: false,
+            truncated: false,
+            top: 0.0,
+            height: 10.0,
+            default_size: 10.0,
+        };
+        let mut lines = [line(0, split), line(split, paragraph.len())];
+        order(&mut lines, &[0, 0], &[paragraph], TextDirection::RightToLeft, &mut |_, code| Some(code));
+        let text = |line: &Line| line.glyphs.iter().filter_map(|glyph| char::from_u32(glyph.glyph)).collect::<String>();
+        // One space follows "two" and the other hangs at the wrap.
+        assert_eq!(text(&lines[0]), " threeםלוע םולשOne two  ");
+        assert_eq!(text(&lines[1]), "four five");
     }
 
     /// Numbers in right-to-left text read left to right (W2, I1, I2), brackets are mirrored (L4), marks stay on their letter (L3)
