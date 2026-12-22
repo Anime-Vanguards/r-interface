@@ -519,24 +519,43 @@ fn text_of(engine: &Engine, id: InstanceId, name: &str) -> String {
     }
 }
 
+/// Without a root we have a recording for one table directly in LocalizationService. Don't choose between
+/// competing tables.
+fn service_table(engine: &Engine) -> Option<InstanceId> {
+    let service = r_engine::services::find_service(engine, engine.world().game, "LocalizationService")?;
+    let class = engine.reflection.class_id("LocalizationTable")?;
+    let state = engine.state.borrow();
+    let dom = &state.dom;
+    let mut tables = dom.children_of(service).iter().copied().filter(|&id| dom.at(id).class == class);
+    let table = tables.next()?;
+    (tables.next().is_none() && dom.find_child_of_class(table, class).is_none()).then_some(table)
+}
+
 impl Drawn {
     /// The prompt's labels live outside the DataModel, where automatic GUI localization does not run. Use the prompt
     /// itself as the context of both translations, before the layout measures the labels for the panel and its button.
     fn texts(&mut self, engine: &Engine, prompts: &Prompts) -> (String, String) {
         let object = text_of(engine, self.prompt, "ObjectText");
         let action = text_of(engine, self.prompt, "ActionText");
-        let Some(Value::Instance(table)) = property(engine, self.prompt, "RootLocalizationTable") else {
+        if matches!(property(engine, self.prompt, "AutoLocalize"), Some(Value::Bool(false))) {
+            self.translator = None;
+            return (object, action);
+        }
+        let root = property(engine, self.prompt, "RootLocalizationTable").and_then(|value| value.as_instance());
+        let Some(table) = root.or_else(|| service_table(engine)) else {
             self.translator = None;
             return (object, action);
         };
-        if matches!(property(engine, self.prompt, "AutoLocalize"), Some(Value::Bool(false))) {
-            return (object, action);
-        }
         let Some(lua) = prompts.vm.get().and_then(mlua::WeakLua::try_upgrade) else { return (object, action) };
         let Some(player) = engine.world().local_player else { return (object, action) };
+        let service_locale = engine.options.profile.localization.roblox_locale_id();
         let mut locale = text_of(engine, player, "LocaleId");
         if locale.is_empty() {
-            locale = engine.options.profile.localization.roblox_locale_id().to_owned();
+            locale = service_locale.to_owned();
+        }
+        // The recording doesn't settle which locale wins when a player has a different one.
+        if root.is_none() && (locale.is_empty() || locale != service_locale) {
+            return (object, action);
         }
         if self.translator.as_ref().is_none_or(|t| t.table != table || t.locale != locale) {
             let Ok(mlua::Value::UserData(root)) = instance_value(&lua, engine, table) else { return (object, action) };
@@ -692,6 +711,61 @@ mod tests {
     }
 
     const FRAME: f64 = 1.0 / 60.0;
+
+    /// Studio 0.751.0.7511587, studio-automation sim-ui-1222/prompt-service/20261222T180057, both clients:
+    /// empty Player.LocaleId, one service table, no root, AutoLocalize on and off. The remaining checks guard
+    /// our existing root and player-locale behavior.
+    #[test]
+    fn prompt_labels_with_a_service_table() {
+        let setup = r#"
+	local Service = game:GetService("LocalizationService")
+	local Labels = Instance.new("LocalizationTable")
+	Labels.SourceLocaleId = "es-es"
+	Labels:SetEntries({
+		{ Source = "Open", Values = { [Service.RobloxLocaleId] = "OPEN-T" } },
+		{ Source = "Chest", Values = { [Service.RobloxLocaleId] = "CHEST-T" } },
+	})
+	Labels.Parent = Service
+	local Root = Instance.new("LocalizationTable")
+	Root:SetEntries({ { Source = "Open", Values = { ["fr-fr"] = "Root", ["de-de"] = "Player" } } })
+	local Prompt = Instance.new("ProximityPrompt")
+	Prompt.ObjectText, Prompt.ActionText = "Chest", "Open"
+	return Prompt, function(Auto, Explicit)
+		Prompt.AutoLocalize = Auto
+		Prompt.RootLocalizationTable = if Explicit then Root else nil
+	end
+"#;
+        for player_locale in ["", "fr-fr", "de-de"] {
+            let mut options = crate::engine::options();
+            options.mode = "play".into();
+            options.offline = true;
+            options.profile.localization.locale_id = Some(player_locale.into());
+            options.profile.localization.roblox_locale_id = Some("fr-fr".into());
+            let engine = crate::engine::new_engine(options).unwrap();
+            let lua = mlua::Lua::new();
+            crate::engine::start_for_test(&lua, &engine).unwrap();
+            assert_eq!(text_of(&engine, engine.world().local_player.unwrap(), "LocaleId"), player_locale);
+            let shared = engine.lua.borrow().shared_globals().unwrap();
+            let (prompt, configure): (mlua::Value, mlua::Function) = lua.load(setup).set_environment(shared).eval().unwrap();
+            let id = r_engine::lua::instance_id(&prompt).unwrap();
+            let mut drawn = Drawn::new(&ShownPrompt { prompt: id, ..shown(None) }, 0, 0.0);
+            let prompts = &engine.gui().prompts;
+            prompts.set_vm(&lua);
+            let mut check = |auto: bool, explicit: bool, object: &str, action: &str| {
+                configure.call::<()>((auto, explicit)).unwrap();
+                assert_eq!(drawn.texts(&engine, prompts), (object.to_owned(), action.to_owned()), "{player_locale:?}, auto {auto}, root {explicit}");
+            };
+            if player_locale == "de-de" {
+                check(true, false, "Chest", "Open");
+                check(true, true, "Chest", "Player");
+            } else {
+                check(true, false, "CHEST-T", "OPEN-T");
+                check(false, false, "Chest", "Open");
+                check(true, true, "Chest", "Root");
+                check(true, false, "CHEST-T", "OPEN-T");
+            }
+        }
+    }
 
     /// Coming and going as a client draws them, frame by frame: the panel's opacity (Quad Out over 0.2 s) and the key's (Linear
     /// over 0.06 s) the frame after r-engine shows or hides the prompt
