@@ -1701,6 +1701,53 @@ fn encode_value(out: &mut Vec<u64>, value: Option<&Value>) {
     }
 }
 
+/// A plain reveal partitions a line into shown and hidden glyphs. Both are atlas
+/// inputs. Restore pen order in the key alone, breaking ties by the whole record.
+fn order_reveal_key(lines: &[Value], words: &mut [u64], variants: usize) {
+    // Missing entries are packed in first-use order. Keep that order if this text
+    // could span pages. Count distinct inputs only for the bound, never for the key.
+    let limit = PAGE_GLYPHS / variants;
+    let mut distinct = rustc_hash::FxHashSet::default();
+    // Plain rows encode three numbers (tag and payload), an absent run and the phase.
+    let (rows, rest) = words.as_chunks_mut::<8>();
+    if !rest.is_empty() {
+        return;
+    }
+    let mut ordered = Vec::with_capacity(rows.len().min(PAGE_GLYPHS));
+    for line in lines {
+        let Some(glyphs) = line["glyphs"].as_array() else { return };
+        if line.get("ellipsis").is_some()
+            || line.get("shown").is_some_and(|n| n.as_u64().is_none_or(|n| n > glyphs.len() as u64))
+        {
+            return;
+        }
+        let start = ordered.len();
+        for glyph in glyphs {
+            let Some([font, id, x, size]) = glyph.as_array().map(Vec::as_slice) else { return };
+            let Some(pen) = x.as_f64() else { return };
+            if font.as_u64().is_none_or(|n| n > u32::MAX as u64)
+                || id.as_u64().is_none_or(|n| n > u32::MAX as u64)
+                || !size.is_number()
+            {
+                return;
+            }
+            let Some(row) = rows.get(ordered.len()) else { return };
+            if rows.len() > limit && distinct.insert(row) && distinct.len() > limit {
+                return;
+            }
+            ordered.push((pen, *row));
+        }
+        if line.get("shown").is_some() {
+            ordered[start..].sort_unstable_by(|(x, a), (y, b)| x.total_cmp(y).then_with(|| a.cmp(b)));
+        }
+    }
+    if rows.len() == ordered.len() {
+        for (row, (_, input)) in rows.iter_mut().zip(ordered) {
+            *row = input;
+        }
+    }
+}
+
 /// The glyph inputs of a text node, exactly: its glyphs (font, id, size, variant), weights, bold and
 /// stroke settings, the pen's quarter-pixel phase, and the scale. Other layout coordinates and colours
 /// cannot create a new glyph (the atlas consumes only these); the active font table is a generation
@@ -1728,9 +1775,14 @@ fn glyph_key(node: &Value, scale: f64) -> Option<Vec<u64>> {
         // Quarter-pixel text keys each glyph by its pen's phase (render/text.rs glyph_keys)
         key.push(crate::glyphs::text_quarter(text, glyph.get(2), rotated).map_or(4, u64::from));
     }
+    let end = key.len();
     // Separates the glyph list from what follows (no value encoding starts with this word)
     key.push(u64::MAX);
     encode_value(&mut key, text.get("weight"));
+    let glow = crate::glyphs::text_glow(node);
+    key.push(u64::from(glow));
+    key.push(u64::from(crate::glyphs::text_soft(text)));
+    key.push(u64::from(text["style"] == "italic"));
     let stroke = |key: &mut Vec<u64>, value: Option<&Value>| match value.filter(|value| !value.is_null()) {
         Some(value) => {
             key.push(1);
@@ -1746,11 +1798,31 @@ fn glyph_key(node: &Value, scale: f64) -> Option<Vec<u64>> {
         encode_value(&mut key, run["face"].get("weight"));
         stroke(&mut key, run.get("stroke"));
     }
+    let mut variants = if glow { 3 } else { 1 };
     for value in node["strokes"].as_array().into_iter().flatten() {
         if value["mode"] == "Contextual" {
+            variants += 1;
             key.push(u64::MAX - 2);
             stroke(&mut key, Some(value));
         }
+    }
+    // Legacy stroke copies have phases of their own, attached by glyph index.
+    // Keep their source order and record the index in the flattened glyph list.
+    if lines.iter().any(|line| line.get("copies").is_some()) {
+        let mut start = 0;
+        for line in lines {
+            for copy in line["copies"].as_array().into_iter().flatten() {
+                key.push(u64::MAX - 3);
+                key.push(start);
+                encode_value(&mut key, copy.get(0));
+                for side in 1..=2 {
+                    key.push(crate::glyphs::text_quarter(text, copy.get(side), false).map_or(4, u64::from));
+                }
+            }
+            start += line["glyphs"].as_array().map_or(0, Vec::len) as u64;
+        }
+    } else if lines.iter().any(|line| line.get("shown").is_some()) {
+        order_reveal_key(lines, &mut key[1..end], variants);
     }
     Some(key)
 }
@@ -2828,6 +2900,68 @@ pub(crate) mod tests {
             GlyphKey::new(2, 18.0, 42, -0.0, Some("miter+b128")).0,
             "2|18|42|0|miter+b128"
         );
+    }
+
+    #[test]
+    fn rtl_reveal_reuses_the_full_glyph_key() {
+        let glyphs: Vec<_> = (0..1024).map(|i| json!([i % 2, i % 23, i as f64 * 1.25, 18])).collect();
+        let mut node = json!({
+            "text":{"weight":400,"subpixel":4,"style":"normal","soft":false,"lines":[{"glyphs":glyphs}]},
+            "shadows":[{"mode":"Text","blur":0}],
+            "strokes":[{"mode":"Contextual","thickness":1,"joins":"Miter"}]
+        });
+        let full = glyph_key(&node, 1.5).unwrap();
+        // Each logical character revealed moves one more glyph from the right to the front.
+        for shown in 0..1024 {
+            let line = &mut node["text"]["lines"][0];
+            line["shown"] = json!(shown);
+            if shown != 0 {
+                line["glyphs"].as_array_mut().unwrap().rotate_right(1);
+            }
+            assert!(glyph_key(&node, 1.5).unwrap() == full, "shown = {shown}");
+        }
+        let first = node["text"]["lines"][0]["glyphs"][0].clone();
+        assert_eq!(first[2], 1.25);
+        for (path, value) in [
+            ("/text/lines/0/glyphs/0/0", json!(0)),
+            ("/text/lines/0/glyphs/0/1", json!(99)),
+            ("/text/lines/0/glyphs/0/2", json!(1.5)),
+            ("/text/lines/0/glyphs/0/3", json!(19)),
+            ("/text/weight", json!(700)),
+            ("/text/style", json!("italic")),
+            ("/text/soft", json!(true)),
+            ("/shadows/0/blur", json!(1)),
+            ("/strokes/0/thickness", json!(2)),
+            ("/strokes/0/joins", json!("Bevel")),
+        ] {
+            let mut changed = node.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(glyph_key(&changed, 1.5).unwrap() != full, "{path}");
+        }
+        node["text"]["lines"][0]["glyphs"].as_array_mut().unwrap().push(first);
+        assert!(glyph_key(&node, 1.5).unwrap() != full);
+    }
+
+    #[test]
+    fn reveal_keeps_input_order_for_page_splits_and_irregular_rows() {
+        let check = |glyphs: Value| {
+            let mut node = json!({"text":{"lines":[{"shown":1,"glyphs":glyphs}]}});
+            let key = glyph_key(&node, 1.0).unwrap();
+            node["text"]["lines"][0]["glyphs"].as_array_mut().unwrap().rotate_right(1);
+            assert!(glyph_key(&node, 1.0).unwrap() != key);
+        };
+        let many: Vec<_> = (0..=PAGE_GLYPHS).map(|i| json!([0, i, i, 18])).collect();
+        check(Value::Array(many));
+        check(json!([[0, 1, 0, 18], null, [0, 2, 1, 18]]));
+        check(json!([[0, 1, 0, 18], [0, 2, 1, "bad"]]));
+        check(json!([[0, 1, 0, 18, 0], [0, 2, 1, 18, 1]]));
+
+        let mut node = json!({"text":{"subpixel":4,"lines":[{
+            "shown":1,"glyphs":[[0,1,1,18],[0,2,0,18]],"copies":[[0,0.25,1.25]]
+        }]}});
+        let key = glyph_key(&node, 1.0).unwrap();
+        node["text"]["lines"][0]["copies"][0][1] = json!(0.5);
+        assert_ne!(glyph_key(&node, 1.0).unwrap(), key);
     }
 
     /// A TrueType font for the glyph tests (R_INTERFACE_TEST_FONT, else a system font); None skips them.
