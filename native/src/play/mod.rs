@@ -272,6 +272,7 @@ impl Options {
             }
         }
         args.extend(engine);
+        let given = |args: &[String], name: &str| args.iter().any(|arg| arg == name || arg.starts_with(&format!("{name}=")));
         if let Some(name) = ["--mode", "--run-context", "--story", "--module", "--fixture", "--model", "--time", "--session", "--background", "--all-layers"].into_iter().find(|name| given(&args, name)) {
             bail!("r-interface play sets {name} itself");
         }
@@ -282,10 +283,6 @@ impl Options {
         }
         // a playing client of a loopback pair, every ScreenGui of its PlayerGui drawn over a transparent background
         args.extend(["--mode", "play", "--run-context", "loopback", "--all-layers", "1", "--background", "transparent", "--time", "0"].map(str::to_string));
-        if options.replay.is_some() && argv.iter().any(|arg| arg == "--out") {
-            // An explicit `--out play` is caller-relative too, even though `play` is the default for other runs.
-            options.out = std::path::absolute(options.out)?;
-        }
         options.engine = args;
         Ok(options)
     }
@@ -3966,7 +3963,9 @@ pub fn cli(argv: &[String]) -> i32 {
         engine::lua::modules::share_compiled_modules();
     }
     let result = if options.replay.is_some() {
-        flag::replay(&options)
+        // An explicit `--out play` is caller-relative too, even though `play` is the default for other runs.
+        let out = argv.iter().any(|arg| arg == "--out").then_some(options.out.as_path());
+        flag::replay_to(&options, out)
     } else if options.cook_boot_pack.is_some() {
         cook_boot_pack(&options)
     } else if options.warm_assets {

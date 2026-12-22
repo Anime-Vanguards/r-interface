@@ -345,11 +345,17 @@ fn options_for_replay(bundle: &Value, options: &Options, out: PathBuf) -> Result
 /// its input log to its moment, and writes the frame there (`replay.png`, and `replay-diff.png` where it differs from
 /// the bundle's screenshot) into `--out` (default `<bundle>/replay`). With `--session` the session goes on from there.
 pub fn replay(options: &Options) -> Result<()> {
+    replay_to(options, (options.out != Path::new("play")).then_some(options.out.as_path()))
+}
+
+pub(super) fn replay_to(options: &Options, out: Option<&Path>) -> Result<()> {
     let bundle_dir = options.replay.clone().context("--replay needs a bundle")?;
     let bundle: Value = serde_json::from_slice(&std::fs::read(bundle_dir.join("bundle.json")).with_context(|| format!("{} is no flag bundle", bundle_dir.display()))?)?;
-    let out = if options.out == Path::new("play") { bundle_dir.join("replay") } else { options.out.clone() };
-    let out = std::path::absolute(&out)?;
     let bundle_dir = std::path::absolute(&bundle_dir)?;
+    let out = match out {
+        Some(dir) => std::path::absolute(dir)?,
+        None => bundle_dir.join("replay"),
+    };
     let (mut replay_options, cwd) = options_for_replay(&bundle, options, out.clone())?;
     std::fs::create_dir_all(&out)?;
     // (the run's engine settings, as a profile replay sets them: a bundle saved before it kept them plays with none)
@@ -474,11 +480,10 @@ mod tests {
     #[test]
     fn replay_uses_a_project_directory_from_the_caller_and_keeps_the_place() {
         let bundle = json!({"options": {"cwd": "gone", "engine": ["--project=old", "--rojo", "old.project.json", "--rojo-at", "Workspace/X", "--place", "main"]}});
-        let args = caller(&["--project", ".", "--out", "play"]);
-        let (replay, cwd) = options_for_replay(&bundle, &args, args.out.clone()).unwrap();
+        let args = caller(&["--project", "."]);
+        let (replay, cwd) = options_for_replay(&bundle, &args, "out".into()).unwrap();
         let here = std::env::current_dir().unwrap();
         assert_eq!(cwd.as_ref(), Some(&here));
-        assert_eq!(replay.out, here.join("play"));
         assert_eq!(json!(replay.engine), json!(["--place", "main", "--project", here]));
     }
 
