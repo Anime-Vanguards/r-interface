@@ -2745,6 +2745,10 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
     let alternate = code_name == "Return" && modifiers(cx, event).alt;
     let activation_key = (code_name == "Return" && !alternate) || code_name == "ButtonA";
     let selected = cx.i.selected.get();
+    // VirtualInput:SendKey on a desktop without a gamepad or selection (parity/virtual_input_keys/2026-12-17-170653-5f63cd):
+    // ButtonX reaches the action on press and release. After the action passes it, UserInputService reports it
+    // processed. Only that flag was measured, so leave legacy Mouse and InputAction delivery alone.
+    let virtual_button_x = code_name == "ButtonX" && !is_pad && selected.is_none() && keyboard_and_mouse_play(cx);
     // (a selected button's ButtonA activates it over a focused TextBox too; Return goes to the box: measured, U01)
     let can_activate = activation_key && selected.is_some_and(|s| cx.is(s, cx.i.c.GuiButton) && cx.alive(s)) && !typing;
     let is_down = event.get("down") != Some(&Json::Bool(false));
@@ -2832,7 +2836,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         if !used && !chrome && input_type == "Keyboard" {
             crate::engine::chrome::hotbar_key(cx.lua, cx.engine, &code_name);
         }
-        cx.fire_uis(n.InputBegan, vec![Value::Instance(object), Value::Bool(used || chrome)]);
+        cx.fire_uis(n.InputBegan, vec![Value::Instance(object), Value::Bool(used || chrome || virtual_button_x)]);
         if !used && !chrome {
             deliver_to_actions(cx, Some(code), true);
         }
@@ -2891,7 +2895,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         if !processed && input_type == "Keyboard" {
             cx.fire_legacy("KeyUp", vec![legacy_key(cx, code)])?;
         }
-        cx.fire_uis(n.InputEnded, vec![Value::Instance(object), Value::Bool(processed)]);
+        cx.fire_uis(n.InputEnded, vec![Value::Instance(object), Value::Bool(processed || virtual_button_x)]);
         // (a release reaches only what the key holds, so one a TextBox took releases nothing)
         deliver_to_actions(cx, Some(code), false);
         ui_button(cx, Holds::Key(code), None);

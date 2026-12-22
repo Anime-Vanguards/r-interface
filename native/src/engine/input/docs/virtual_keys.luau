@@ -60,7 +60,7 @@ local KEYS = {
 	{ "ButtonCenter", "TV remote `Center` button.", { "Action Begin ButtonCenter", "Began Keyboard ButtonCenter Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonCenter", "Action End ButtonCenter", "Ended Keyboard ButtonCenter End delta=0, 0, 0 processed=false" } },
 	{ "ButtonBack", "TV remote `Back` button.", { "Action Begin ButtonBack", "Began Keyboard ButtonBack Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonBack", "Action End ButtonBack", "Ended Keyboard ButtonBack End delta=0, 0, 0 processed=false" } },
 	{ "ButtonA", "Gamepad `A` button.", { "Action Begin ButtonA", "Began Keyboard ButtonA Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonA", "Action End ButtonA", "Ended Keyboard ButtonA End delta=0, 0, 0 processed=false" } },
-	{ "ButtonX", "Gamepad `X` button.", { "Action Begin ButtonX", "Began Keyboard ButtonX Begin delta=0, 0, 0 processed=true", "IsKeyDown true pressed=ButtonX", "Action End ButtonX", "Ended Keyboard ButtonX End delta=0, 0, 0 processed=true" }, "in Studio's play test ButtonX arrives processed (true); in r-interface nothing takes it, Roblox's player scripts included" },
+	{ "ButtonX", "Gamepad `X` button.", { "Action Begin ButtonX", "Began Keyboard ButtonX Begin delta=0, 0, 0 processed=true", "IsKeyDown true pressed=ButtonX", "Action End ButtonX", "Ended Keyboard ButtonX End delta=0, 0, 0 processed=true" } },
 	{ "ButtonY", "Gamepad `Y` button.", { "Action Begin ButtonY", "Began Keyboard ButtonY Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonY", "Action End ButtonY", "Ended Keyboard ButtonY End delta=0, 0, 0 processed=false" } },
 	{ "ButtonL1", "Gamepad `L1` button.", { "Action Begin ButtonL1", "Began Keyboard ButtonL1 Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonL1", "Action End ButtonL1", "Ended Keyboard ButtonL1 End delta=0, 0, 0 processed=false" } },
 	{ "ButtonL2", "Gamepad `L2` button.", { "Action Begin ButtonL2", "Began Keyboard ButtonL2 Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonL2", "Action End ButtonL2", "Ended Keyboard ButtonL2 End delta=0, 0, 0 processed=false" } },
@@ -134,6 +134,9 @@ for _, Row in KEYS do
 	local Code, Quote, Expected = Enum.KeyCode[Row[1]], Row[2], Row[3]
 	Case(`KeyCode.{Row[1]}`, Quote, function()
 		Eq(table.concat(Sent(UIS:CreateVirtualInput(), Code), "; "), table.concat(Expected, "; "), "what UserInputService and ContextActionService report")
+		-- The probe logged held keys during the press. Check both device lists after release too.
+		Eq(#UIS:GetKeysPressed(), 0, "held keys after release")
+		Eq(#UIS:GetConnectedGamepads(), 0, "no gamepad connected by SendKey")
 	end, if Row[4] then { known = Row[4] } else nil)
 end
 
