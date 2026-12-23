@@ -596,13 +596,15 @@ pub fn image_quads(
     if !(w > 0.0 && h > 0.0 && iw > 0.0 && ih > 0.0) {
         return Vec::new();
     }
-    // ImageRectSize: "If either dimension is set to 0, the entire image is displayed instead" (the docs' ImageLabel)
-    let part = a(&image["rectSize"], [0.0; 2]);
-    let whole = part.contains(&0.0);
-    let offset = if whole { [0.0; 2] } else { a(&image["rectOffset"], [0.0; 2]) };
-    let size = if whole { [0.0; 2] } else { part };
+    // ImageRectSize: "If either dimension is set to 0, the entire image is displayed instead" (the docs' ImageLabel). Roblox
+    // 0.751 does that for a size and offset of (0, 0) and in Slice only (ui-image/image-zero-rect); any other rect with a zero
+    // side is one without extent there.
+    let kind = image["scaleType"].as_str().unwrap_or("Stretch");
+    let (part, start) = (a(&image["rectSize"], [0.0; 2]), a(&image["rectOffset"], [0.0; 2]));
+    let whole = part == [0.0; 2] && start == [0.0; 2] || kind == "Slice" && part.contains(&0.0);
+    let (offset, size) = if whole { ([0.0; 2], [0.0; 2]) } else { (start, part) };
     let axis = |start: f64, length: f64, extent: f64| {
-        let span = if length == 0.0 { extent } else { length };
+        let span = if whole { extent } else { length };
         let lo = start.min(start + span).max(0.0).min(extent);
         let hi = lo.max(start.max(start + span).min(extent));
         if span >= 0.0 {
@@ -614,8 +616,16 @@ pub fn image_quads(
     let [u0, u1, rw] = axis(offset[0], size[0], iw);
     let [v0, v1, rh] = axis(offset[1], size[1], ih);
     let (x1, y1) = ((x + w) as f32 as f64, (y + h) as f32 as f64);
-    match image["scaleType"].as_str().unwrap_or("Stretch") {
-        "Fit" if rw > 0.0 && rh > 0.0 => {
+    match kind {
+        // A rect without height, what is left of it on the texture, fills the box with the texture's first texel, and one
+        // without width only shows nothing: its aspect ratio is 0 / 0 or x / 0, and 0 (the same recording)
+        "Fit" | "Crop" if rh == 0.0 => {
+            let mut quad = q([x, y, x1, y1], [0.0; 4], false);
+            quad.mask = Some([w, h]);
+            vec![quad]
+        }
+        "Fit" | "Crop" if rw == 0.0 => Vec::new(),
+        "Fit" => {
             let ratio = rw / rh;
             let (fw, fh) = if w / h > ratio {
                 (h * ratio, h)
@@ -631,7 +641,7 @@ pub fn image_quads(
             quad.mask = Some([fw, fh]);
             vec![quad]
         }
-        "Crop" if rw > 0.0 && rh > 0.0 => {
+        "Crop" => {
             let ratio = rw / rh;
             let mut uv = [u0, v0, u1, v1];
             if w / h > ratio {
@@ -647,7 +657,7 @@ pub fn image_quads(
             quad.mask = Some([w, h]);
             vec![quad]
         }
-        "Tile" if size == [0.0; 2] => {
+        "Tile" if whole => {
             let ts = a(&image["tileSize"], [1.0, 0.0, 1.0, 0.0]);
             let mut tile_w = ts[0] * w + ts[1] * pixel_scale * ui_scale;
             let mut tile_h = ts[2] * h + ts[3] * pixel_scale * ui_scale;
@@ -2198,19 +2208,27 @@ mod docs_tests {
         let quadrant = parts(json!({"scaleType":"Slice","rectOffset":[16,0],"rectSize":[16,16],"sliceCenter":[4,4,12,12]}), 32, [100., 60.]);
         assert_eq!(quadrant[8], ([144., 84., 150., 90.], [28., 12., 32., 16.]));
     }
-    /// ImageRectSize: "If either dimension is set to 0, the entire image is displayed instead."
+    /// ImageRectSize with a zero in it, as ui-image/image-zero-rect shows it: the entire image at offset (0, 0) and in Slice,
+    /// else the line or point the rect lies on, or in Fit and Crop the first texel or nothing
     #[test]
-    fn a_rect_size_with_a_zero_shows_the_entire_image() {
-        let whole = vec![([10., 20., 110., 100.], [0., 0., 64., 32.])];
-        for size in [[0., 0.], [16., 0.], [0., 8.]] {
-            assert_eq!(quads(json!({"rectOffset":[8,4],"rectSize":size})), whole, "{size:?}");
+    fn a_rect_with_a_zero_side_has_no_extent() {
+        let full = [10., 20., 110., 100.];
+        let whole = vec![(full, [0., 0., 64., 32.])];
+        for kind in ["Stretch", "Fit", "Crop", "Tile", "Slice"] {
+            let of = |offset: [f64; 2], size: [f64; 2]| quads(json!({"scaleType":kind,"tileSize":[1,0,1,0],"sliceCenter":[0,0,64,32],"rectOffset":offset,"rectSize":size}));
+            let plain = quads(json!({"scaleType":kind,"tileSize":[1,0,1,0],"sliceCenter":[0,0,64,32]}));
+            assert_eq!(of([0., 0.], [0., 0.]), plain, "{kind}");
+            let seen = [of([8., 4.], [0., 0.]), of([8., 4.], [16., 0.]), of([8., 4.], [0., 8.]), of([64., 32.], [0., 8.])];
+            let texel = |u0, v0, u1, v1| vec![(full, [u0, v0, u1, v1])];
+            let expected = match kind {
+                "Slice" => std::array::from_fn(|_| plain.clone()),
+                "Fit" | "Crop" => [texel(0., 0., 0., 0.), texel(0., 0., 0., 0.), vec![], texel(0., 0., 0., 0.)],
+                _ => [texel(8., 4., 8., 4.), texel(8., 4., 24., 4.), texel(8., 4., 8., 12.), texel(64., 32., 64., 32.)],
+            };
+            assert_eq!(seen, expected, "{kind}");
         }
-        assert_eq!(quads(json!({"rectOffset":[8,4],"rectSize":[16,8]})), vec![([10., 20., 110., 100.], [8., 4., 24., 12.])]);
-        // the entire image also where it is tiled
-        let tiled = json!({"scaleType":"Tile","tileSize":[0.5,0,0,40],"rectOffset":[8,4]});
-        let mut half = tiled.clone();
-        half["rectSize"] = json!([16, 0]);
-        assert_eq!(quads(half), quads(tiled));
+        assert_eq!(quads(json!({"rectSize":[0,0]})), whole);
+        assert_eq!(quads(json!({"rectOffset":[8,4],"rectSize":[16,8]})), vec![(full, [8., 4., 24., 12.])]);
     }
 
     /// TileSize: "a scale of 0.5 means the tile will be half the size of the ImageButton in the corresponding axis", "the

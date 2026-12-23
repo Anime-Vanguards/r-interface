@@ -39,6 +39,7 @@
 		"ui-image/image-rect",
 		"ui-image/image-rotation",
 		"ui-image/image-uiscale",
+		"ui-image/image-zero-rect",
 		"ui-image/imagebutton-default",
 		"ui-image/resample-mode",
 		"ui-image/scaletype-crop",

@@ -354,15 +354,22 @@ for _, Class in { "ImageLabel", "ImageButton" } do
 		local Pixel = Draw(Gui)
 		Drawn(Pixel(A, 25, 90), Red, "the top half's left, at the bottom")
 		Drawn(Pixel(A, 75, 90), Green, "the top half's right, at the bottom")
-		for _, Size in { Vector2.new(8, 0), Vector2.new(0, 8), Vector2.zero } do
-			A.ImageRectSize = Size
-			Pixel = Draw(Gui)
-			Drawn(Pixel(A, 25, 25), Red, tostring(Size) .. " top left")
-			Drawn(Pixel(A, 75, 25), Green, tostring(Size) .. " top right")
-			Drawn(Pixel(A, 25, 75), Blue, tostring(Size) .. " bottom left")
-			Drawn(Pixel(A, 75, 75), Yellow, tostring(Size) .. " bottom right")
-		end
-	end, { draw = true })
+		A.ImageRectSize = Vector2.zero
+		Pixel = Draw(Gui)
+		Drawn(Pixel(A, 25, 25), Red, "(0, 0) top left")
+		Drawn(Pixel(A, 75, 25), Green, "(0, 0) top right")
+		Drawn(Pixel(A, 25, 75), Blue, "(0, 0) bottom left")
+		Drawn(Pixel(A, 75, 75), Yellow, "(0, 0) bottom right")
+		-- (one zero side: the line of the image the rect lies on, as recorded)
+		A.ImageRectSize = Vector2.new(16, 0)
+		Pixel = Draw(Gui)
+		Drawn(Pixel(A, 25, 75), Red, "(16, 0) bottom left")
+		Drawn(Pixel(A, 75, 75), Green, "(16, 0) bottom right")
+		A.ImageRectSize = Vector2.new(0, 16)
+		Pixel = Draw(Gui)
+		Drawn(Pixel(A, 75, 25), Red, "(0, 16) top right")
+		Drawn(Pixel(A, 75, 75), Blue, "(0, 16) bottom right")
+	end, { draw = true, studio = "one zero side shows the line of the image the rect lies on, not the entire image, recording ui-image/image-zero-rect" })
 
 	-- 12 x 12 texels with 4 px corners (red), edges (green) and centre (blue)
 	local function Nine(Column, Row)
