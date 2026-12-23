@@ -224,8 +224,9 @@ Roblox's GUI is two `ScreenGui`s outside the game's DataModel, `TopBarApp` and `
 (`inspect tree` shows them). Game scripts cannot find them, as in a client. Its buttons (the menu button, the Unibar's
 items, the player list's rows and x button) take the mouse as a client's do: the game's GUI under them gets no hover,
 press or click, `UserInputService` reports a press there as processed, and the button lights up. The menu and Unibar
-buttons are round. The x button and Tab hide the player list, and Tab shows it again. What else a click there opens
-(Roblox's menu, the chat window, a player's menu) is not drawn.
+buttons are round. The x button and Tab hide the player list, and Tab shows it again. Escape, with no `TextBox` focused,
+opens and closes Roblox's menu for scripts: `GuiService.MenuIsOpen`, `MenuOpened` and `MenuClosed`. The menu itself is not
+drawn, nor what else a click there opens (the chat window, a player's menu).
 The icons are `r-interface`'s own, so pictures and recordings of a play window carry neither Roblox's logo nor its icons.
 `r-interface compare` covers the icons' boxes in both pictures. Names are text in Roblox's
 BuilderSans font, and the health bar and the flash are images, all read from your Roblox install at run time (as other

@@ -117,6 +117,7 @@ names!(
     CurrentPage, FillDirection,
     Face, ToolPunchThroughDistance,
     Parent,
+    MenuIsOpen, MenuOpened, MenuClosed,
 );
 
 macro_rules! classes {
@@ -2703,6 +2704,19 @@ fn modifiers(cx: &Cx, event: &Json) -> Modifiers {
     Modifiers { shift: flag("shift", "LeftShift", "RightShift"), ctrl: flag("ctrl", "LeftControl", "RightControl"), alt: flag("alt", "LeftAlt", "RightAlt") }
 }
 
+/// Escape opens Roblox's own menu and closes it again, as a client's core scripts bind it: GuiService.MenuIsOpen reads whether it is
+/// open, and MenuOpened or MenuClosed fires (docs, GuiService: "Fires when the user opens the Roblox CoreGui escape menu"). Only a run
+/// that shows Roblox's GUI has it; whether it did: the press is then gameProcessed. The menu itself isn't drawn, and the game's input
+/// goes on under it (a client's while it is open isn't measured: a VirtualInput refuses the key).
+fn escape_menu(cx: &Cx) -> bool {
+    let Some(service) = cx.service("GuiService").filter(|_| crate::engine::chrome::shown(cx.engine)) else { return false };
+    let n = &cx.i.n;
+    let open = cx.is_true(service, n.MenuIsOpen);
+    cx.set(service, n.MenuIsOpen, Value::Bool(!open));
+    cx.fire(service, if open { n.MenuClosed } else { n.MenuOpened }, Vec::new());
+    true
+}
+
 /// Measured: a key press reaches the objects under the cursor (InputBegan / InputEnded with the
 /// key's InputObject, Position = mouse position; one InputObject per KeyCode, reused). Before a pointer event
 /// placed the mouse, the Position is (0, 0, 0), not the top-bar inset above it (a 0.747 client: play/input/keyboard).
@@ -2750,7 +2764,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         }
         // (Tab shows and hides Roblox's player list, as a client's core scripts bind it: its press is processed; whether the
         // game's bindings still get it is not measured, they do)
-        let chrome = code_name == "Tab" && !typing && crate::engine::chrome::tab_pressed(cx.engine);
+        let chrome = !typing && (code_name == "Tab" && crate::engine::chrome::tab_pressed(cx.engine) || code_name == "Escape" && escape_menu(cx));
         cx.i.keys_down.borrow_mut().push((code, object));
         // Measured (a connected gamepad's button in a client): Position (0, 0, 1) and Delta (0, 0, 1) going
         // down, (0, 0, 0) and (0, 0, -1) coming up; a keyboard key's Position is the mouse's. A trigger moves first
