@@ -707,7 +707,7 @@ fn export_mixed_pens_after_a_combining_mark() {
                 _ => 10.25,
             };
             Glyph {
-                glyph: c as u32, face, x: 0.0, x_offset: 0.0, advance, cluster: at as u32 + 1, code: c as u32,
+                glyph: c as u32, face, x: 0.0, x_offset: 0.0, advance, cluster: at as u32 + 1, joined: at as u32 + 1, code: c as u32,
                 size: 10.0, run: 0, pen: 0.0, end: 0.0, offset: 0.0, rise: 0.0,
             }
         }).collect();

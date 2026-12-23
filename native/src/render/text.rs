@@ -70,6 +70,9 @@ struct Placement {
     /// The legacy TextStroke copies left and right of a tied pen that round another way than the glyph
     /// (the line's `copies`, export.rs `tie_step`): the glyph at their x and quarter-pixel phase
     copies: Option<Box<[Placement; 2]>>,
+    /// A ligature MaxVisibleGraphemes shows some letters of (the line's `part`): how many, how many it joins, and how far its
+    /// exact pen is right of its whole pixel (`cut_ligature`)
+    part: Option<[f64; 3]>,
     baseline: f64,
 }
 struct Line {
@@ -308,6 +311,7 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
                 past: arr(&line["slants"]).iter().find(|slant| slant[0].as_u64() == Some(index as u64)).map_or(0.0, |slant| num(&slant[1], 0.0) - snap(num(&glyph[2], 0.0))),
                 exact: if rotated { None } else { line["pens"].get(index).and_then(Value::as_f64).map(|pen| ox + pen) },
                 copies: None,
+                part: line["part"].as_array().filter(|part| part[0].as_u64() == Some(index as u64)).map(|part| [num(&part[1], 1.0), num(&part[2], 1.0), num(&part[3], 0.0)]),
                 // (the line's baseline is added below; a mark stands above it: export.rs `rises`)
                 baseline: -arr(&line["rises"]).iter().find(|rise| rise[0].as_u64() == Some(index as u64)).map_or(0.0, |rise| num(&rise[1], 0.0)),
             };
@@ -742,6 +746,10 @@ fn glyph_quad(
     let Some(bitmap) = bitmap else {
         return Ok(());
     };
+    let bitmap = match p.part {
+        Some(part) => cut_ligature(bitmap, part, p.x + offset[0]),
+        None => bitmap,
+    };
     if bitmap.layers.is_empty() {
         out.push(placed_quad(p, bitmap, offset, color, alpha, gradient, rect, dpi));
         return Ok(());
@@ -767,6 +775,27 @@ fn glyph_quad(
         out.push(placed_quad(p, layer.bitmap, offset, layer_color, layer_alpha, gradient, rect, dpi));
     }
     Ok(())
+}
+/// A ligature with `visible` of the letters it joins shown, its pen at `pen`: the quad, 1 px wider than the glyph on each side, is
+/// cut at that share of its width. The cut is the whole device pixel nearest to its place from the exact pen (`past` right of
+/// `pen`), up from halfway, and the texture ends at the exact share, so the part is stretched a little. Measured (Studio 0.751,
+/// 1.5x): 180 of 180 cuts of recording ui-text/text-visible-ligature-cuts (SourceSans' "ff" and Roboto's "ffi" at TextSize 14 to
+/// 33; from the rounded pen 168), their columns to 0.3/255.
+fn cut_ligature(bitmap: GlyphBitmap, [visible, joined, past]: [f64; 3], pen: f64) -> GlyphBitmap {
+    let (w, h) = (bitmap.w as usize, bitmap.h as usize);
+    let share = (w as f64 + 2.0) * visible / joined;
+    let start = pen + f64::from(bitmap.left) - 1.0;
+    let width = ((start + share + past + 0.5).floor() - start).max(1.0) as usize;
+    let texel = |x: i64, y: usize| if x < 1 || x > w as i64 { 0.0 } else { f64::from(bitmap.coverage[y * w + x as usize - 1]) };
+    let mut coverage = Vec::with_capacity(width * h);
+    for y in 0..h {
+        for x in 0..width {
+            let u = (x as f64 + 0.5) * share / width as f64 - 0.5;
+            let a = snap((u - u.floor()) * 256.0) / 256.0;
+            coverage.push(snap(texel(u.floor() as i64, y) * (1.0 - a) + texel(u.floor() as i64 + 1, y) * a) as u8);
+        }
+    }
+    GlyphBitmap { coverage: coverage.into(), w: width as u32, left: bitmap.left - 1, ..bitmap }
 }
 /// A glyph bitmap's quad at the placement's pen
 fn placed_quad(
@@ -2601,6 +2630,10 @@ pub fn text_shadow(
             Err(_) => glyph_bitmap(p, 0.0, None, assets)?,
         };
         let Some(bitmap) = bitmap else { continue };
+        let bitmap = match p.part {
+            Some(part) => cut_ligature(bitmap, part, p.x),
+            None => bitmap,
+        };
         if bitmap.layers.is_empty() {
             glyphs.push(placed_quad(p, bitmap, [0.0; 2], rgb, 255.0, &Value::Null, [0.0; 4], scale));
         } else {
@@ -2805,6 +2838,7 @@ mod tests {
             past: 0.0,
             exact: None,
             copies: None,
+            part: None,
             baseline,
         };
         let bitmap = |w: u32, h: u32, left: i32, top: i32| super::GlyphBitmap { coverage: vec![255; (w * h) as usize].into(), w, h, left, top, slanted: false, layers: Vec::new() };
@@ -2819,6 +2853,27 @@ mod tests {
         // unscaled: whole px, pivoting on the bottom edge
         let q = quad(&placement(100.0, 50.0, 1.0), bitmap(10, 18, 1, 10));
         assert_eq!((q.bounds, q.pivot), ([98.0, 39.0, 110.0, 59.0], 0.0));
+    }
+
+    /// The part of a ligature MaxVisibleGraphemes shows (recording ui-text/text-visible-ligature-cuts, Studio 0.751 at 1.5x): the
+    /// padded quad cut at the visible letters' share, on a whole pixel, the texture up to the exact share.
+    #[test]
+    fn a_ligature_shown_in_part_is_cut_at_its_letters_share() {
+        let bitmap = |w: u32| super::GlyphBitmap { coverage: (0..w).map(|x| if x % 2 == 0 { 255 } else { 0 }).collect(), w, h: 1, left: 0, top: 0, slanted: false, layers: Vec::new() };
+        // Roboto's "ffi", 25 px wide: whole texels, cut 8 and 17 px in
+        let part = super::cut_ligature(bitmap(25), [1.0, 3.0, 0.0], 836.0);
+        assert_eq!((part.left, part.w), (-1, 9));
+        assert_eq!(part.coverage[..], [0, 255, 0, 255, 0, 255, 0, 255, 0]);
+        assert_eq!(super::cut_ligature(bitmap(25), [2.0, 3.0, 0.0], 836.0).w, 18);
+        // SourceSans' "ff", 21 px wide, whose half ends halfway between two pixels: up at its line's start (label Sans29), down
+        // where the exact pen after an "a" is left of the pixel the glyph stands on (SansAfter29)
+        assert_eq!(super::cut_ligature(bitmap(21), [1.0, 2.0, 0.0], 1675.0).w, 12);
+        assert_eq!(super::cut_ligature(bitmap(21), [1.0, 2.0, -0.358], 1695.0).w, 11);
+        // Roboto Bold's "ffi" after an "a" (RobotoBold18 and 20): 478.67 - 0.19 lands on 478, 698.33 + 0.18 on 699
+        assert_eq!(super::cut_ligature(bitmap(21), [1.0, 3.0, -0.19], 472.0).w, 7);
+        assert_eq!(super::cut_ligature(bitmap(23), [1.0, 3.0, 0.1825], 691.0).w, 9);
+        // 11.5 px of texture over 12 px: the first column is sampled 0.02 px left of its texel, the last 0.02 px right
+        assert_eq!(super::cut_ligature(bitmap(21), [1.0, 2.0, 0.0], 515.0).coverage[1], 239);
     }
 
     /// A rotated synthetic italic glyph is its upright padded bitmap drawn under the skew and the rotation (resampled
@@ -2843,6 +2898,7 @@ mod tests {
             past: 0.0,
             exact: None,
             copies: None,
+            part: None,
             baseline: 50.0,
         };
         let bitmap = || super::GlyphBitmap { coverage: vec![255; 10 * 18].into(), w: 10, h: 18, left: 1, top: 10, slanted: false, layers: Vec::new() };

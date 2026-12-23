@@ -1534,6 +1534,9 @@ fn reveal_reordered(line: &Line, size: f64, cut: LineReveal, limit: u32, entry: 
             rows.sort_unstable_by_key(|row| row[0].as_u64());
         }
     }
+    if let Some(part) = entry.get_mut("part") {
+        part[0] = Json::from(indices[part[0].as_u64().unwrap() as usize]);
+    }
     entry.insert("shown".into(), Json::from(count));
 }
 
@@ -1546,6 +1549,17 @@ fn reveal_line(line: &Line, cut: LineReveal, glyphs: Json, runs: Option<Json>, r
     let shown = entries(0..cut.visible);
     let tail = entries(count - cut.ellipsis..count);
     let mut glyphs = glyphs;
+    // A ligature some of whose letters are visible: its entry, how many are, how many it joins, and how far its exact pen is right
+    // of its whole pixel. A rich run's pen starts on a whole pixel (recording ui-text/text-visible-ligature-cuts, RichItalic 20/20)
+    if let Some((index, visible, joined)) = cut.part {
+        let glyph = &line.glyphs[index];
+        let start = line.glyphs.iter().find(|other| other.run == glyph.run).unwrap_or(glyph);
+        // (the whole pixel is the one the glyph is drawn at, the exact pen rounded, which the advances may miss by one:
+        // "<b>abff</b><i>cff</i>" of ui-text/text-visible-ligature-ends)
+        let exact = glyph.pen - start.pen;
+        let past = exact - (exact * PEN_STEPS + 0.5).floor() / PEN_STEPS;
+        entry.insert("part".into(), json!([entries(0..index), visible, joined, number(round(past, 3))]));
+    }
     if cut.ellipsis_drawn && tail > 0 {
         if let Some(list) = glyphs.as_array_mut() {
             let start = line.glyphs[count - cut.ellipsis].x;
@@ -3473,14 +3487,14 @@ mod tests {
     #[test]
     fn reordered_plain_reveal_keeps_pens_and_glyph_annotations() {
         let glyph = |code: char, cluster| Glyph {
-            glyph: code as u32, face: 0, x: 0.0, x_offset: 0.0, advance: 10.0, cluster, code: code as u32,
+            glyph: code as u32, face: 0, x: 0.0, x_offset: 0.0, advance: 10.0, cluster, joined: cluster, code: code as u32,
             size: 10.0, run: 0, pen: 0.0, end: 10.0, offset: 0.0, rise: 0.0,
         };
         let mut line = Line {
             glyphs: vec![glyph(' ', 4), glyph('!', 3), glyph('א', 1), glyph('a', 5)],
             width: 40.0, first: 1, last: 4, paragraph_end: true, split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0,
         };
-        let cut = LineReveal { visible: 0, cut: 0.0, ellipsis: 0, ellipsis_drawn: false };
+        let cut = LineReveal { visible: 0, cut: 0.0, ellipsis: 0, ellipsis_drawn: false, part: None };
         let mut row = json!({
             "glyphs": [[0, 1, 10, 10], [0, 2, 20, 10], [0, 3, 30, 10]],
             "copies": [[0, 9, 11], [1, 19, 21]], "slants": [[1, 20.25]], "rises": [[0, 1]], "shown": 0

@@ -28,6 +28,9 @@ pub struct Glyph {
     pub advance: f64,
     /// 1-based byte position of the glyph's first code point in its (run) text.
     pub cluster: u32,
+    /// 1-based byte position of the last code point the glyph stands for: a ligature's or a composed letter's last
+    /// one, `cluster` for the rest.
+    pub joined: u32,
     pub code: u32,
     pub size: f64,
     pub run: u32,
@@ -523,7 +526,14 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
         let run_codepoints = &codepoints[start..end];
         let shaped = font.shape(run_codepoints, if run_face == face { extra } else { None }, run_script);
         out.reserve(shaped.len());
-        for info in shaped {
+        let joins = shaped.len() < run_codepoints.len();
+        for (at, info) in shaped.iter().enumerate() {
+            let joined = if joins {
+                let next = shaped[at + 1..].iter().map(|after| after.cluster).find(|&cluster| cluster > info.cluster).unwrap_or(u32::MAX);
+                run_codepoints[..run_codepoints.partition_point(|entry| entry.1 < next)].last().map_or(info.cluster, |entry| entry.1)
+            } else {
+                info.cluster
+            };
             let nominal = font.advance(info.glyph) as f64;
             let code = match run_codepoints.binary_search_by_key(&info.cluster, |entry| entry.1) {
                 Ok(position) => run_codepoints[position].0,
@@ -548,6 +558,7 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                     x_offset: 0.0,
                     advance: 4.0 * (glyph_advance(font.advance(space) as f64, 0.0, x_scale, hb_scale, units_per_em) + 0.5).floor(),
                     cluster: info.cluster,
+                    joined,
                     code,
                     size,
                     run: 0,
@@ -568,6 +579,7 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                     x_offset: 0.0,
                     advance: 0.0,
                     cluster: info.cluster,
+                    joined,
                     code,
                     size,
                     run: 0,
@@ -593,6 +605,7 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                 x_offset: idiv(idiv(info.x_offset as f64 * hb_scale, units_per_em) + kern_second + 32.0, 64.0),
                 advance: glyph_advance(nominal, info.advance as f64 - nominal, x_scale, hb_scale, units_per_em) + (kern_first + kern_second) / 64.0,
                 cluster: info.cluster,
+                joined,
                 code,
                 size,
                 run: 0,
@@ -1932,6 +1945,7 @@ mod truncation_tests {
                     x_offset: 0.0,
                     advance: width,
                     cluster: index as u32 + 1,
+                    joined: index as u32 + 1,
                     code: character as u32,
                     size: 20.0,
                     run: if heavy { 2 } else { 1 },
@@ -1947,7 +1961,7 @@ mod truncation_tests {
     }
 
     fn ellipsis(width: f64, face: FaceId) -> Arc<(Vec<Glyph>, f64)> {
-        let glyph = Glyph { glyph: 9, face, x: 0.0, x_offset: 0.0, advance: width, cluster: 1, code: 0x2026, size: 0.0, run: 0, pen: -width - 1.0, end: -1.0, offset: 0.0, rise: 0.0 };
+        let glyph = Glyph { glyph: 9, face, x: 0.0, x_offset: 0.0, advance: width, cluster: 1, joined: 1, code: 0x2026, size: 0.0, run: 0, pen: -width - 1.0, end: -1.0, offset: 0.0, rise: 0.0 };
         Arc::new((vec![glyph], width))
     }
 
