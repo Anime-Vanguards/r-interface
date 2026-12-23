@@ -508,8 +508,14 @@ fn sweep_one(
         record.set("missingImages", summary.get("missingImages").clone());
         record.set("missingFonts", summary.get("missingFonts").clone());
         record.set("nodes", summary.get("nodes").clone());
-        let timings = diagnostics.get("timings");
-        record.set("timings", if timings.truthy() { timings.clone() } else { Json::Null });
+        let mut timings = diagnostics.get("timings").clone();
+        for (name, value) in summary.get("phases").entries() {
+            if !matches!(timings, Json::Object(_)) {
+                timings = Json::object();
+            }
+            timings.set(name, value.clone());
+        }
+        record.set("timings", timings);
         // Studio-only instances the story touched (created from the place hierarchy, default properties)
         let studio_only = diagnostics.get("studioOnly");
         let count = match studio_only.get("count") {

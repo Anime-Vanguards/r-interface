@@ -310,6 +310,12 @@ node cli/r-interface.mjs sweep [--place all] [--jobs 4] [--timeout 90] [--out ou
 - `--summarize`: regenerate `summary.md` and totals from `report.json` without rendering.
 - **Forwarded render flags:** `--viewport` (default `1200x900`), `--time` (`1`), `--scale` (`1.5`), `--mode`, `--player`, `--background` (`sky` too), `--project`, `--roots`, `--place-id`, `--rotation-clipping`, `--device`, `--topbar-inset`, `--rojo`, `--rojo-at`, `--git-ref`, `--plugin`, `--mount`, `--offline`, `--no-png`.
 
+Each story's `timings` in `report.json` includes the `phases` from its `summary.json`, in seconds.
+Add `runtime`, `glyphs`, `images`, `rendererStartup` and `png` for the render time, excluding process and sweep overhead.
+The engine timings from `scene.json` (including `total` and `export`) break down `runtime` and overlap it.
+The renderer starts while the story runs. Only the first picture per worker reports `rendererStartup`, the remaining wait for the graphics device and drawing pipelines. It can round to zero.
+`png` covers drawing, reading back pixels and writing the picture after startup. With `--no-png`, both picture phases are absent.
+
 **Exit codes:** `node cli/r-interface.mjs sweep` and the binary's `r-interface sweep` exit with the same code, which agrees with the report. A story is clean when it rendered with status `ok`, no script errors and no render errors (`clean` in each record of `report.json`; the totals count them). A story that ran but could not be drawn has status `error` and is grouped under a `render:` cause.
 
 | Code | Meaning |

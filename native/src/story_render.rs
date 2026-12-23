@@ -257,7 +257,7 @@ impl StoryRenderer {
     /// Runs `args` (the first run through `first`, e.g. a preloaded VM; runs again after cloud fonts
     /// arrived in a VM of its own) and writes the output directory `out`. `fonts_changed` is called
     /// when new fonts were downloaded (preloaded VMs are then stale). Returns the result the CLI's
-    /// summary is made from: `{phases: {runtime, glyphs, images, png}, renderErrors, status, nodes}`.
+    /// summary is made from: `{phases: {runtime, glyphs, images, rendererStartup, png}, renderErrors, status, nodes}`.
     pub fn render(
         &mut self,
         args: &Args,
@@ -448,8 +448,16 @@ impl StoryRenderer {
     /// render.png of a written directory (`encode`), else its pixels (on the GPU: `texture`); its time and any error in
     /// `result`
     fn png_into(&mut self, result: &mut Value, scene: &Value, out: &Path, encode: bool, texture: bool) -> Option<Pixels> {
+        let written = self.written.take().filter(|(directory, _)| directory == out).map(|(_, saved)| saved);
+        // Startup overlaps the story. Only the first draw's remaining wait adds to wall time.
+        let first = self.draw.is_none();
+        let started = Instant::now();
+        let draw = self.draw();
+        if first {
+            result["phases"]["rendererStartup"] = seconds(started);
+        }
         let clock = Instant::now();
-        let pixels = match self.draw_png(scene, out, encode, texture) {
+        let pixels = match draw.and_then(|draw| Self::draw_png(draw, written, scene, out, encode, texture, started)) {
             Ok((steps, pixels)) => {
                 result["pngSteps"] = steps;
                 pixels
@@ -475,16 +483,20 @@ impl StoryRenderer {
     /// Draws the written directory's scene with its manifest (as `r-interface --headless --scene`)
     /// into render.png (`encode`), else returns the pixels render.png would hold: left on the GPU with `texture`, a copy
     /// of the frame target queued after the draw (no wait for it).
-    fn draw_png(&mut self, scene_value: &Value, out: &Path, encode: bool, texture: bool) -> Result<(Value, Option<Pixels>)> {
+    fn draw_png(
+        draw: &mut Draw,
+        written: Option<crate::assets::SavedManifest>,
+        scene_value: &Value,
+        out: &Path,
+        encode: bool,
+        texture: bool,
+        mut clock: Instant,
+    ) -> Result<(Value, Option<Pixels>)> {
         let mut steps = Map::new();
-        let mut clock = Instant::now();
         let mut step = |name: &str| {
             steps.insert(name.into(), json!((clock.elapsed().as_secs_f64() * 10000.0).round() / 10.0));
             clock = Instant::now();
         };
-        // (what write_outputs wrote into this directory, when it was the last thing written)
-        let written = self.written.take().filter(|(directory, _)| directory == out).map(|(_, saved)| saved);
-        let draw = self.draw()?;
         step("device");
         let mut scene = SceneStore::default();
         scene.apply(scene_value).map_err(|error| anyhow!(error))?;
@@ -1143,8 +1155,10 @@ pub fn cli(argv: &[String]) -> i32 {
             print(&text);
         }
         if let Some(gpu) = gpu {
+            let startup = Instant::now();
             let gpu = gpu.join().map_err(|_| anyhow!("GPU start panicked"))??;
             renderer.draw = Some(Draw { gpu, preparer: DrawPreparer::new(), assets: AssetStore::new(renderer.repo.clone(), true) });
+            result["phases"]["rendererStartup"] = seconds(startup);
             renderer.png_into(&mut result, &scene, &out, true, false);
         }
         Ok(result)

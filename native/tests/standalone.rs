@@ -756,6 +756,30 @@ fn installed_sweep_and_diff_run_without_node() {
     assert_eq!(records[0]["place"], "main");
     assert!(out.join("summary.md").is_file() && out.join(records[1]["out"].as_str().unwrap()).join("summary.json").is_file());
 
+    assert!(records.iter().all(|record| record["timings"].get("rendererStartup").is_none()));
+
+    let pictures = install.dir.join("sweep-png");
+    let output = install
+        .command()
+        .env_remove("R_INTERFACE_SWEEP_ISOLATED")
+        .args(["sweep", "--offline", "--jobs", "1", "--out"])
+        .arg(&pictures)
+        .output_locked()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(pictures.join("report.json")).unwrap()).unwrap();
+    let records = report["records"].as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    for (index, record) in records.iter().enumerate() {
+        let dir = pictures.join(record["out"].as_str().unwrap());
+        assert!(dir.join("render.png").is_file());
+        let summary: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("summary.json")).unwrap()).unwrap();
+        let timings = &record["timings"];
+        assert!(timings["png"].is_number());
+        assert_eq!(timings["rendererStartup"].is_number(), index == 0);
+        assert_eq!(timings["rendererStartup"], summary["phases"]["rendererStartup"]);
+    }
+
     let git = |args: &[&str]| {
         Command::new("git")
             .arg("-C")
