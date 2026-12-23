@@ -841,6 +841,69 @@ fn mount_flipbook(dir: &std::path::Path, file: &str, controls: Option<&serde_jso
     (lua, engine, session)
 }
 
+/// The handlers of a story's events run as they do in the place Studio would show it in: deferred for a project of source
+/// folders (Studio's templates save Deferred), as r-interface.json or a Rojo project's Workspace says, and as a place file
+/// says, one that saves nothing being the enum's Default
+#[test]
+fn a_storys_handlers_run_as_its_places_signal_behavior_says() {
+    let mode = |name: &str, settings: Option<&str>, rojo: Option<&str>, place: Option<&str>| {
+        let dir = crate::test_dirs::unique(&format!("r-interface-signals-{name}"));
+        let root = dir.join("src");
+        std::fs::create_dir_all(root.join("Workspace")).unwrap();
+        if let Some(settings) = settings {
+            std::fs::write(dir.join("r-interface.json"), settings).unwrap();
+        }
+        let mut spec = super::story::ProjectSpec { roots: vec![root.to_string_lossy().into_owned()], ..Default::default() };
+        if let Some(value) = rojo {
+            let file = dir.join("default.project.json");
+            let tree = format!(r#"{{"name":"v","tree":{{"$className":"DataModel","Workspace":{{"$properties":{{"SignalBehavior":"{value}"}}}}}}}}"#);
+            std::fs::write(&file, tree).unwrap();
+            spec.mounts = crate::rojo::tree_with(&file, None, &mut Vec::new(), &mut |path| Ok(path)).unwrap().mounts;
+        }
+        if let Some(properties) = place {
+            let file = dir.join("place.rbxlx");
+            let text = format!(
+                r#"<roblox version="4"><Item class="Workspace" referent="W"><Properties><string name="Name">Workspace</string>{properties}</Properties></Item></roblox>"#
+            );
+            std::fs::write(&file, text).unwrap();
+            spec.snapshots.push(file.to_string_lossy().into_owned());
+        }
+        let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
+        let lua = Lua::new();
+        super::story::mount_project(&lua, &engine, &spec, std::time::Instant::now()).unwrap();
+        run(
+            &lua,
+            &engine,
+            r#"
+            local Folder = Instance.new("Folder")
+            local Named, Child = false, false
+            Folder:GetPropertyChangedSignal("Name"):Connect(function() Named = true end)
+            Folder.ChildAdded:Connect(function() Child = true end)
+            Folder.Name = "Next"
+            Instance.new("Folder").Parent = Folder
+            _G.Mode = if Named and Child then "Immediate" elseif Named then "AncestryDeferred" else "Deferred"
+            "#,
+        );
+        let mode = match global(&engine, "Mode") {
+            LuaValue::String(mode) => mode.to_str().unwrap().to_string(),
+            other => panic!("{name}: {other:?}"),
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        mode
+    };
+    let saved = |value: u32| format!(r#"<token name="SignalBehavior2">{value}</token>"#);
+    let set = |value: &str| format!(r#"{{"signalBehavior":{{"src":"{value}"}}}}"#);
+    assert_eq!(mode("roots", None, None, None), "Deferred");
+    assert_eq!(mode("rojo", None, Some("Immediate"), None), "Immediate");
+    assert_eq!(mode("set-rojo", Some(&set("Deferred")), Some("Immediate"), None), "Deferred");
+    assert_eq!(mode("place-default", None, None, Some("")), "Immediate");
+    assert_eq!(mode("place-deferred", None, None, Some(&saved(2))), "Deferred");
+    assert_eq!(mode("place-ancestry", None, None, Some(&saved(3))), "AncestryDeferred");
+    assert_eq!(mode("set-roots", Some(&set("Immediate")), None, None), "Immediate");
+    assert_eq!(mode("set-place", Some(&set("Deferred")), None, Some(&saved(1))), "Deferred");
+    assert_eq!(mode("set-unknown", Some(&set("Sometimes")), None, None), "Deferred");
+}
+
 /// A Flipbook story whose storybook names React: its function is rendered as a component through createRoot with
 /// Flipbook's props, typed and raw controls (with `--controls`) reach it, the storybook lists them, and a live change
 /// renders it again

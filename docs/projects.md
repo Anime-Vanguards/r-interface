@@ -43,6 +43,7 @@ Per-root settings take the form `{ "<key>": { "<root folder name>": value } }`:
 | `placeIds` | Sets `game.PlaceId` for stories in that root (`--place-id` overrides). |
 | `streamingTargetRadius` | Enables workspace streaming with the given radius. |
 | `use2022Materials` | `true` draws the place with the 2022 materials, `false` with the ones before them, whatever the place saves. Without it the place's saved `MaterialService.Use2022Materials` decides (a place file opened with `--snapshot`, or a Rojo project's `$properties`), and a place that saves none gets the pre-2022 materials, the property's default, as in Studio. Scripts can't read the property. |
+| `signalBehavior` | `"Deferred"`, `"Immediate"` or `"AncestryDeferred"`: the place's `Workspace.SignalBehavior`, whatever the place saves. Without it the saved value decides (a place file opened with `--snapshot`, or a Rojo project's `$properties`). An edit render of a place file that saves none runs as `Default`, which is `Immediate`. An edit render of a project without a place file runs `Deferred`, which Studio's place templates save. Scripts can't read the property. |
 | `clientGui` | Dotted path to a `ModuleScript` whose `Mount()` builds the client's `PlayerGui`, invoked once when an edit-mode story first accesses `PlayerGui`. |
 
 Project-wide setting:

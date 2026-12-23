@@ -27,6 +27,7 @@ pub mod roster;
 #[cfg(feature = "native")]
 pub mod script_assets;
 pub mod session;
+pub mod signals;
 pub mod sky;
 pub mod story;
 pub mod text;

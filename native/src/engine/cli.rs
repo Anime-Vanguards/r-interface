@@ -1619,11 +1619,16 @@ fn loopback_server_with_prefetch(
         }
         LoopbackServer::Here(server)
     };
-    // (before the client joins, which brings it the place's materials with the rest of the place)
+    // (before the client joins, which brings it the place's materials and signals with the rest of the place)
     let setting = super::materials::setting(&prepared.roots);
+    let signals = super::signals::setting(&prepared.roots);
+    let settle = move |engine: &Rc<Engine>| {
+        super::materials::settle(engine, setting);
+        super::signals::settle(engine, signals.as_deref(), false);
+    };
     match &server {
-        LoopbackServer::Here(server) => super::materials::settle(&server.engine, setting),
-        LoopbackServer::Thread(server) => server.call(move |_, engine| super::materials::settle(engine, setting)),
+        LoopbackServer::Here(server) => settle(&server.engine),
+        LoopbackServer::Thread(server) => server.call(move |_, engine| settle(engine)),
     }
     Ok(Some(Loopback { server, options: prepared.options.clone() }))
 }
