@@ -1,0 +1,4858 @@
+{
+	"schema": 1,
+	"area": "ui-text",
+	"scene": "opentype-features-supported",
+	"question": "Which OpenType features does each font support? What OpenTypeFeaturesError reads, 5 frames after OpenTypeFeatures is set, for every registered feature tag (ss01 to ss20 and cv01 to cv20 of the numbered ones) in seven fonts, for feature values above 1, and for more forms of the feature string: lone and doubled commas, spaces, tabs and newlines around an entry, signs and odd numbers as values. (opentype-features-forms: in SourceSans zero, liga and ss03 are taken; kern, ss20, cv99 and ss01=2 read 'Unsupported feature: ' and the whole entry.)",
+	"expected_before": "OpenTypeFeatures docs: 'the standard OpenType feature-string syntax', of which 'a supported subset' is applied. Expected from opentype-features-forms: a tag is supported where the font has glyph substitutions (GSUB) for it, so kern and mark never are; SourceSansPro 2.045 has aalt, c2sc, case, ccmp, dnom, frac, liga, locl, numr, onum, ordn, pnum, salt, sinf, smcp, ss01 to ss05, ss18, ss19, subs, sups and zero.",
+	"can_not_show": "What a feature does to the glyphs.",
+	"viewport": [
+		1600,
+		900
+	],
+	"fonts": true,
+	"wants_pixels": false,
+	"scene_sha256": "9e2b5ded943af356bf18fe4f00bc49cb6c951768e09f852d088113c245ecf269",
+	"run_id": "PUBLISHED",
+	"fixture": "local H = (function()\n-- studio-harness recorder: the measuring half of every scene script. The same text runs in Studio (through MCP\n-- execute_luau) and in r-interface or r-object, so both sides measure with the same code. It reads documented\n-- properties only and returns them as JSON in numbered pieces, each with the run's ID and a CRC-32\n-- (PLAN-NEXT 1.2 step 5).\nlocal H = {}\nH.runId = \"PUBLISHED\"\nlocal rows = {}\nH.rows = rows\n\nlocal function fmt(n)\n\tif n ~= n then\n\t\treturn '\"nan\"'\n\telseif n == math.huge then\n\t\treturn '\"inf\"'\n\telseif n == -math.huge then\n\t\treturn '\"-inf\"'\n\telseif n == math.floor(n) and math.abs(n) < 1e15 then\n\t\treturn string.format(\"%d\", n)\n\tend\n\treturn string.format(\"%.9g\", n)\nend\n\nlocal escapes = { ['\"'] = '\\\\\"', [\"\\\\\"] = \"\\\\\\\\\", [\"\\n\"] = \"\\\\n\", [\"\\r\"] = \"\\\\r\", [\"\\t\"] = \"\\\\t\" }\n-- ASCII only, so pieces can be cut at any byte: other code points as \\u escapes (surrogate pairs above U+FFFF)\nlocal function encString(s)\n\tlocal out = {}\n\tlocal ok = pcall(function()\n\t\tfor _, cp in utf8.codes(s) do\n\t\t\tif cp >= 0x10000 then\n\t\t\t\tlocal v = cp - 0x10000\n\t\t\t\ttable.insert(out, string.format(\"\\\\u%04x\\\\u%04x\", 0xD800 + bit32.rshift(v, 10), 0xDC00 + bit32.band(v, 0x3FF)))\n\t\t\telseif cp >= 0x7F or cp < 0x20 or cp == 0x22 or cp == 0x5C then\n\t\t\t\tlocal ch = utf8.char(cp)\n\t\t\t\ttable.insert(out, escapes[ch] or string.format(\"\\\\u%04x\", cp))\n\t\t\telse\n\t\t\t\ttable.insert(out, utf8.char(cp))\n\t\t\tend\n\t\tend\n\tend)\n\tif not ok then\n\t\treturn '\"<invalid utf-8>\"'\n\tend\n\treturn '\"' .. table.concat(out) .. '\"'\nend\n\nlocal encode\nfunction encode(v)\n\tlocal t = typeof(v)\n\tif t == \"nil\" then\n\t\treturn \"null\"\n\telseif t == \"number\" then\n\t\treturn fmt(v)\n\telseif t == \"boolean\" then\n\t\treturn v and \"true\" or \"false\"\n\telseif t == \"string\" then\n\t\treturn encString(v)\n\telseif t == \"Vector2\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \"]\"\n\telseif t == \"Vector3\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \",\" .. fmt(v.Z) .. \"]\"\n\telseif t == \"UDim2\" then\n\t\treturn \"[\" .. fmt(v.X.Scale) .. \",\" .. fmt(v.X.Offset) .. \",\" .. fmt(v.Y.Scale) .. \",\" .. fmt(v.Y.Offset) .. \"]\"\n\telseif t == \"UDim\" then\n\t\treturn \"[\" .. fmt(v.Scale) .. \",\" .. fmt(v.Offset) .. \"]\"\n\telseif t == \"Color3\" then\n\t\treturn \"[\" .. fmt(v.R) .. \",\" .. fmt(v.G) .. \",\" .. fmt(v.B) .. \"]\"\n\telseif t == \"EnumItem\" then\n\t\treturn encString(tostring(v))\n\telseif t == \"table\" then\n\t\tif #v > 0 or next(v) == nil then\n\t\t\tlocal parts = {}\n\t\t\tfor i = 1, #v do\n\t\t\t\tparts[i] = encode(v[i])\n\t\t\tend\n\t\t\treturn \"[\" .. table.concat(parts, \",\") .. \"]\"\n\t\tend\n\t\tlocal keys = {}\n\t\tfor k in pairs(v) do\n\t\t\ttable.insert(keys, tostring(k))\n\t\tend\n\t\ttable.sort(keys)\n\t\tlocal parts = {}\n\t\tfor _, k in ipairs(keys) do\n\t\t\ttable.insert(parts, encString(k) .. \":\" .. encode(v[k]))\n\t\tend\n\t\treturn \"{\" .. table.concat(parts, \",\") .. \"}\"\n\tend\n\treturn encString(t .. \":\" .. tostring(v))\nend\nH.encode = encode\n\nlocal crcTable = {}\nfor i = 0, 255 do\n\tlocal c = i\n\tfor _ = 1, 8 do\n\t\tif bit32.band(c, 1) == 1 then\n\t\t\tc = bit32.bxor(0xEDB88320, bit32.rshift(c, 1))\n\t\telse\n\t\t\tc = bit32.rshift(c, 1)\n\t\tend\n\tend\n\tcrcTable[i] = c\nend\nlocal function crc32(s)\n\tlocal c = 0xFFFFFFFF\n\tfor i = 1, #s do\n\t\tc = bit32.bxor(crcTable[bit32.band(bit32.bxor(c, string.byte(s, i)), 0xFF)], bit32.rshift(c, 8))\n\tend\n\treturn string.format(\"%08x\", bit32.bxor(c, 0xFFFFFFFF))\nend\nH.crc32 = crc32\n\n-- A scene's own measurement: record(\"Label.TextBounds\", label.TextBounds)\nfunction H.record(key, value)\n\ttable.insert(rows, { key, value })\nend\n\n-- Waits `n` frames, so layout and text settle.\nfunction H.settle(n)\n\tfor _ = 1, n or 6 do\n\t\ttask.wait()\n\tend\nend\n\n-- Every GuiBase2d under `target`, by its path from `target`; positions are relative to `target`'s.\nfunction H.gui(target)\n\tlocal origin = target.AbsolutePosition\n\tlocal seen = {}\n\tlocal function pathOf(inst)\n\t\tlocal names = {}\n\t\tlocal cur = inst\n\t\twhile cur and cur ~= target do\n\t\t\ttable.insert(names, 1, cur.Name)\n\t\t\tcur = cur.Parent\n\t\tend\n\t\tlocal p = table.concat(names, \".\")\n\t\tif seen[p] and seen[p] ~= inst then\n\t\t\tlocal i = 2\n\t\t\twhile seen[p .. \"#\" .. i] do\n\t\t\t\ti += 1\n\t\t\tend\n\t\t\tp = p .. \"#\" .. i\n\t\tend\n\t\tseen[p] = inst\n\t\treturn p\n\tend\n\tfor _, inst in ipairs(target:GetDescendants()) do\n\t\tlocal p = pathOf(inst)\n\t\tif inst:IsA(\"GuiBase2d\") then\n\t\t\tH.record(p .. \".AbsolutePosition\", inst.AbsolutePosition - origin)\n\t\t\tH.record(p .. \".AbsoluteSize\", inst.AbsoluteSize)\n\t\t\tH.record(p .. \".AbsoluteRotation\", inst.AbsoluteRotation)\n\t\tend\n\t\tif inst:IsA(\"TextLabel\") or inst:IsA(\"TextButton\") or inst:IsA(\"TextBox\") then\n\t\t\tH.record(p .. \".TextBounds\", inst.TextBounds)\n\t\t\tH.record(p .. \".TextFits\", inst.TextFits)\n\t\tend\n\t\tif inst:IsA(\"ScrollingFrame\") then\n\t\t\tH.record(p .. \".AbsoluteCanvasSize\", inst.AbsoluteCanvasSize)\n\t\t\tH.record(p .. \".AbsoluteWindowSize\", inst.AbsoluteWindowSize)\n\t\t\tH.record(p .. \".CanvasPosition\", inst.CanvasPosition)\n\t\tend\n\t\tif inst:IsA(\"UIGridStyleLayout\") then\n\t\t\tH.record(p .. \".AbsoluteContentSize\", inst.AbsoluteContentSize)\n\t\tend\n\t\tif inst:IsA(\"UIGridLayout\") then\n\t\t\tH.record(p .. \".AbsoluteCellSize\", inst.AbsoluteCellSize)\n\t\t\tH.record(p .. \".AbsoluteCellCount\", inst.AbsoluteCellCount)\n\t\tend\n\tend\nend\n\n-- 3D scenes: Lighting back to one baseline (no children, fixed values), then the scene's own values on top.\n-- Lighting.Technology isn't scriptable; the place file sets it (Future).\nfunction H.lighting(props)\n\tlocal Lighting = game:GetService(\"Lighting\")\n\tfor _, child in ipairs(Lighting:GetChildren()) do\n\t\tchild:Destroy()\n\tend\n\tlocal base = {\n\t\tAmbient = Color3.fromRGB(70, 70, 70),\n\t\tBrightness = 2,\n\t\tClockTime = 14,\n\t\tGeographicLatitude = 0,\n\t\tEnvironmentDiffuseScale = 1,\n\t\tEnvironmentSpecularScale = 1,\n\t\tExposureCompensation = 0,\n\t\tFogColor = Color3.fromRGB(192, 192, 192),\n\t\tFogEnd = 100000,\n\t\tFogStart = 0,\n\t\tGlobalShadows = true,\n\t\tOutdoorAmbient = Color3.fromRGB(128, 128, 128),\n\t\tShadowSoftness = 0.2,\n\t\tColorShift_Bottom = Color3.new(0, 0, 0),\n\t\tColorShift_Top = Color3.new(0, 0, 0),\n\t}\n\t-- newer properties: set one by one, so a Studio without one still runs the scene (recorded as \"unsupported\")\n\tlocal newer = {\n\t\tLightingStyle = Enum.LightingStyle.Realistic,\n\t\tPrioritizeLightingQuality = true,\n\t\tAmbientOcclusionIntensity = 1,\n\t}\n\tfor k, v in pairs(props or {}) do\n\t\tif newer[k] ~= nil then\n\t\t\tnewer[k] = v\n\t\telse\n\t\t\tbase[k] = v\n\t\tend\n\tend\n\tfor k, v in pairs(base) do\n\t\tLighting[k] = v\n\tend\n\tfor k in pairs(base) do\n\t\tH.record(\"Lighting.\" .. k, Lighting[k])\n\tend\n\tfor k, v in pairs(newer) do\n\t\tlocal ok = pcall(function()\n\t\t\tLighting[k] = v\n\t\tend)\n\t\tH.record(\"Lighting.\" .. k, if ok then Lighting[k] else \"unsupported\")\n\tend\n\treturn Lighting\nend\n\n-- The result as numbered lines: \"@@H <run> 0/<n> <crc of body> <length>\" then \"@@H <run> <i>/<n> <crc> <piece>\".\nfunction H.finish(extra)\n\tlocal body = encode({ run = H.runId, rows = rows, extra = extra })\n\tlocal size = 1800\n\tlocal n = math.max(1, math.ceil(#body / size))\n\tlocal lines = { string.format(\"@@H %s 0/%d %s %d\", H.runId, n, crc32(body), #body) }\n\tfor i = 1, n do\n\t\tlocal piece = string.sub(body, (i - 1) * size + 1, i * size)\n\t\ttable.insert(lines, string.format(\"@@H %s %d/%d %s %s\", H.runId, i, n, crc32(piece), piece))\n\tend\n\tfor _, line in ipairs(lines) do\n\t\tprint(line)\n\tend\n\tshared.studioHarness = shared.studioHarness or {}\n\tshared.studioHarness[H.runId] = lines\n\treturn table.concat(lines, \"\\n\")\nend\n\n-- Studio side: a fixed-size target to build into, as r-interface's StoryTarget is (a Frame in a ScreenGui).\nfunction H.mountStudio(width, height)\n\tlocal StarterGui = game:GetService(\"StarterGui\")\n\tlocal old = StarterGui:FindFirstChild(\"StudioHarness\")\n\tif old then\n\t\told:Destroy()\n\tend\n\tlocal gui = Instance.new(\"ScreenGui\")\n\tgui.Name = \"StudioHarness\"\n\tgui.IgnoreGuiInset = true\n\tgui.ResetOnSpawn = false\n\tlocal target = Instance.new(\"Frame\")\n\ttarget.Name = \"StoryTarget\"\n\ttarget.BackgroundTransparency = 1\n\ttarget.BorderSizePixel = 0\n\ttarget.Position = UDim2.fromOffset(0, 0)\n\ttarget.Size = UDim2.fromOffset(width, height)\n\ttarget.Parent = gui\n\tgui.Parent = StarterGui\n\tH.mounted = gui\n\treturn target\nend\n\nfunction H.unmount()\n\tif H.mounted then\n\t\tH.mounted:Destroy()\n\t\tH.mounted = nil\n\tend\nend\n\nreturn H\n\nend)()\nlocal build = (function()\nreturn function(Target, record)\n\tlocal fonts = { \"SourceSansPro\", \"Montserrat\", \"Roboto\", \"BuilderSans\", \"FredokaOne\", \"Inconsolata\", \"Merriweather\" }\n\tlocal tags = string.split(\n\t\t\"aalt abvf abvm abvs afrc akhn apkn blwf blwm blws calt case ccmp cfar chws cjct clig cpct cpsp cswh curs c2pc c2sc dist dlig dnom dtls expt falt fin2 fin3 fina flac frac fwid half haln halt hist hkna hlig hngl hojo hwid init isol ital jalt jp78 jp83 jp90 jp04 kern lfbd liga ljmo lnum locl ltra ltrm mark med2 medi mgrk mkmk mset nalt nlck nukt numr onum opbd ordn ornm palt pcap pkna pnum pref pres pstf psts pwid qwid rand rclt rkrf rlig rphf rtbd rtla rtlm ruby rvrn salt sinf size smcp smpl ssty stch subs sups swsh titl tjmo tnam tnum trad twid unic valt vapk vatu vchw vert vhal vjmo vkna vkrn vpal vrt2 vrtr zero\",\n\t\t\" \"\n\t)\n\tfor number = 1, 20 do\n\t\ttable.insert(tags, string.format(\"ss%02d\", number))\n\t\ttable.insert(tags, string.format(\"cv%02d\", number))\n\tend\n\tlocal labels = {}\n\tlocal function ask(name, font, features)\n\t\tlocal label = Instance.new(\"TextLabel\")\n\t\tlabel.Name = \"Probe\" .. #labels\n\t\tlabel.Size = UDim2.fromOffset(200, 30)\n\t\tlabel.TextSize = 20\n\t\tlabel.Text = \"0123 office 1/2\"\n\t\tlabel.FontFace = Font.new(\"rbxasset://fonts/families/\" .. font .. \".json\")\n\t\tlabel.Parent = Target\n\t\ttable.insert(labels, { name = name, label = label, features = features })\n\tend\n\tfor _, font in ipairs(fonts) do\n\t\tfor _, tag in ipairs(tags) do\n\t\t\task(font .. \" \" .. tag, font, tag)\n\t\tend\n\tend\n\tlocal forms = {\n\t\t\"ss01\", \"ss01=0\", \"ss01=1\", \"ss01=2\", \"ss03=2\", \"zero=2\", \"zero=255\", \"liga=2\", \"salt=2\", \"salt=3\", \"aalt=1\", \"aalt=2\", \"aalt=9\", \"ss01 2\", \"\\\"ss01\\\" 2\",\n\t\t\",\", \",,\", \" ,\", \"zero,,\", \",,zero\", \"zero, ,ss03\", \"\\tzero\", \"zero\\t\", \"zero\\n\", \"zero\\n,ss03\", \"zero\\t=\\t1\", \"  \",\n\t\t\" abcd \", \"abcd , zero\", \"zero, abcd =1\", \"+abcd\", \"'abcd'\", \"\\\"abcd\\\" 1\", \"abcd on\", \"abcd off\",\n\t\t\"+ zero\", \"++zero\", \"zero=+1\", \"zero=-2\", \"zero=01\", \"zero=1.5\", \"zero=0x1\", \"zero=99999999999\", \"zero=on\", \"zero=off\", \"zero ON\", \"zero ss03=1\", \"zero;ss03\",\n\t\t\"zer\", \"zero1\", \"ze o\", \"z\\u{E9}ro\", \"[1:3]\", \"zero[1:3\", \"zero[a]\", \"zero[1;3]\", \"abcd[1:3]\", \"zero[0:]\", \"-zero=1\", \"-zero 1\",\n\t}\n\tfor index, text in ipairs(forms) do\n\t\task(\"form \" .. index .. \".\" .. text, \"SourceSansPro\", text)\n\tend\n\ttask.wait()\n\tfor _, entry in ipairs(labels) do\n\t\tentry.label.OpenTypeFeatures = entry.features\n\tend\n\tfor _ = 1, 5 do\n\t\ttask.wait()\n\tend\n\tfor _, entry in ipairs(labels) do\n\t\trecord(entry.name, entry.label.OpenTypeFeaturesError)\n\t\tentry.label:Destroy()\n\tend\nend\n\nend)()\nreturn function(Target)\n\tlocal Gui = Target:FindFirstAncestorOfClass(\"ScreenGui\")\n\tif Gui then\n\t\tGui.ZIndexBehavior = Instance.new(\"ScreenGui\").ZIndexBehavior\n\tend\n\ttask.spawn(function()\n\t\ttask.wait()\n\t\tlocal ok, err = pcall(build, Target, H.record)\n\t\tif not ok then\n\t\t\tH.record(\"error\", tostring(err))\n\t\tend\n\t\tH.settle(30)\n\t\tH.gui(Target)\n\t\tH.finish()\n\tend)\nend\n",
+	"recorded": {
+		"folder": "ui-text/opentype-features-supported/2026-12-21-071116-13300b-auto",
+		"source": "studio-automation ui-text/opentype-features-supported/2026-12-21-071116-13300b-auto",
+		"studio": "Roblox 0.751.0.7511587 client",
+		"started_utc": "2026-12-21T07:16:24.590Z",
+		"repeats": 3
+	},
+	"rows": [
+		[
+			"SourceSansPro aalt",
+			"Unsupported feature: aalt"
+		],
+		[
+			"SourceSansPro abvf",
+			"Unsupported feature: abvf"
+		],
+		[
+			"SourceSansPro abvm",
+			"Unsupported feature: abvm"
+		],
+		[
+			"SourceSansPro abvs",
+			"Unsupported feature: abvs"
+		],
+		[
+			"SourceSansPro afrc",
+			"Unsupported feature: afrc"
+		],
+		[
+			"SourceSansPro akhn",
+			"Unsupported feature: akhn"
+		],
+		[
+			"SourceSansPro apkn",
+			"Unsupported feature: apkn"
+		],
+		[
+			"SourceSansPro blwf",
+			"Unsupported feature: blwf"
+		],
+		[
+			"SourceSansPro blwm",
+			"Unsupported feature: blwm"
+		],
+		[
+			"SourceSansPro blws",
+			"Unsupported feature: blws"
+		],
+		[
+			"SourceSansPro calt",
+			""
+		],
+		[
+			"SourceSansPro case",
+			"Unsupported feature: case"
+		],
+		[
+			"SourceSansPro ccmp",
+			"Unsupported feature: ccmp"
+		],
+		[
+			"SourceSansPro cfar",
+			"Unsupported feature: cfar"
+		],
+		[
+			"SourceSansPro chws",
+			"Unsupported feature: chws"
+		],
+		[
+			"SourceSansPro cjct",
+			"Unsupported feature: cjct"
+		],
+		[
+			"SourceSansPro clig",
+			"Unsupported feature: clig"
+		],
+		[
+			"SourceSansPro cpct",
+			"Unsupported feature: cpct"
+		],
+		[
+			"SourceSansPro cpsp",
+			"Unsupported feature: cpsp"
+		],
+		[
+			"SourceSansPro cswh",
+			"Unsupported feature: cswh"
+		],
+		[
+			"SourceSansPro curs",
+			"Unsupported feature: curs"
+		],
+		[
+			"SourceSansPro c2pc",
+			"Unsupported feature: c2pc"
+		],
+		[
+			"SourceSansPro c2sc",
+			"Unsupported feature: c2sc"
+		],
+		[
+			"SourceSansPro dist",
+			"Unsupported feature: dist"
+		],
+		[
+			"SourceSansPro dlig",
+			"Unsupported feature: dlig"
+		],
+		[
+			"SourceSansPro dnom",
+			"Unsupported feature: dnom"
+		],
+		[
+			"SourceSansPro dtls",
+			"Unsupported feature: dtls"
+		],
+		[
+			"SourceSansPro expt",
+			"Unsupported feature: expt"
+		],
+		[
+			"SourceSansPro falt",
+			"Unsupported feature: falt"
+		],
+		[
+			"SourceSansPro fin2",
+			"Unsupported feature: fin2"
+		],
+		[
+			"SourceSansPro fin3",
+			"Unsupported feature: fin3"
+		],
+		[
+			"SourceSansPro fina",
+			"Unsupported feature: fina"
+		],
+		[
+			"SourceSansPro flac",
+			"Unsupported feature: flac"
+		],
+		[
+			"SourceSansPro frac",
+			"Unsupported feature: frac"
+		],
+		[
+			"SourceSansPro fwid",
+			"Unsupported feature: fwid"
+		],
+		[
+			"SourceSansPro half",
+			"Unsupported feature: half"
+		],
+		[
+			"SourceSansPro haln",
+			"Unsupported feature: haln"
+		],
+		[
+			"SourceSansPro halt",
+			"Unsupported feature: halt"
+		],
+		[
+			"SourceSansPro hist",
+			"Unsupported feature: hist"
+		],
+		[
+			"SourceSansPro hkna",
+			"Unsupported feature: hkna"
+		],
+		[
+			"SourceSansPro hlig",
+			"Unsupported feature: hlig"
+		],
+		[
+			"SourceSansPro hngl",
+			"Unsupported feature: hngl"
+		],
+		[
+			"SourceSansPro hojo",
+			"Unsupported feature: hojo"
+		],
+		[
+			"SourceSansPro hwid",
+			"Unsupported feature: hwid"
+		],
+		[
+			"SourceSansPro init",
+			"Unsupported feature: init"
+		],
+		[
+			"SourceSansPro isol",
+			"Unsupported feature: isol"
+		],
+		[
+			"SourceSansPro ital",
+			"Unsupported feature: ital"
+		],
+		[
+			"SourceSansPro jalt",
+			"Unsupported feature: jalt"
+		],
+		[
+			"SourceSansPro jp78",
+			"Unsupported feature: jp78"
+		],
+		[
+			"SourceSansPro jp83",
+			"Unsupported feature: jp83"
+		],
+		[
+			"SourceSansPro jp90",
+			"Unsupported feature: jp90"
+		],
+		[
+			"SourceSansPro jp04",
+			"Unsupported feature: jp04"
+		],
+		[
+			"SourceSansPro kern",
+			"Unsupported feature: kern"
+		],
+		[
+			"SourceSansPro lfbd",
+			"Unsupported feature: lfbd"
+		],
+		[
+			"SourceSansPro liga",
+			""
+		],
+		[
+			"SourceSansPro ljmo",
+			"Unsupported feature: ljmo"
+		],
+		[
+			"SourceSansPro lnum",
+			"Unsupported feature: lnum"
+		],
+		[
+			"SourceSansPro locl",
+			"Unsupported feature: locl"
+		],
+		[
+			"SourceSansPro ltra",
+			"Unsupported feature: ltra"
+		],
+		[
+			"SourceSansPro ltrm",
+			"Unsupported feature: ltrm"
+		],
+		[
+			"SourceSansPro mark",
+			"Unsupported feature: mark"
+		],
+		[
+			"SourceSansPro med2",
+			"Unsupported feature: med2"
+		],
+		[
+			"SourceSansPro medi",
+			"Unsupported feature: medi"
+		],
+		[
+			"SourceSansPro mgrk",
+			"Unsupported feature: mgrk"
+		],
+		[
+			"SourceSansPro mkmk",
+			"Unsupported feature: mkmk"
+		],
+		[
+			"SourceSansPro mset",
+			"Unsupported feature: mset"
+		],
+		[
+			"SourceSansPro nalt",
+			"Unsupported feature: nalt"
+		],
+		[
+			"SourceSansPro nlck",
+			"Unsupported feature: nlck"
+		],
+		[
+			"SourceSansPro nukt",
+			"Unsupported feature: nukt"
+		],
+		[
+			"SourceSansPro numr",
+			"Unsupported feature: numr"
+		],
+		[
+			"SourceSansPro onum",
+			"Unsupported feature: onum"
+		],
+		[
+			"SourceSansPro opbd",
+			"Unsupported feature: opbd"
+		],
+		[
+			"SourceSansPro ordn",
+			"Unsupported feature: ordn"
+		],
+		[
+			"SourceSansPro ornm",
+			"Unsupported feature: ornm"
+		],
+		[
+			"SourceSansPro palt",
+			"Unsupported feature: palt"
+		],
+		[
+			"SourceSansPro pcap",
+			"Unsupported feature: pcap"
+		],
+		[
+			"SourceSansPro pkna",
+			"Unsupported feature: pkna"
+		],
+		[
+			"SourceSansPro pnum",
+			"Unsupported feature: pnum"
+		],
+		[
+			"SourceSansPro pref",
+			"Unsupported feature: pref"
+		],
+		[
+			"SourceSansPro pres",
+			"Unsupported feature: pres"
+		],
+		[
+			"SourceSansPro pstf",
+			"Unsupported feature: pstf"
+		],
+		[
+			"SourceSansPro psts",
+			"Unsupported feature: psts"
+		],
+		[
+			"SourceSansPro pwid",
+			"Unsupported feature: pwid"
+		],
+		[
+			"SourceSansPro qwid",
+			"Unsupported feature: qwid"
+		],
+		[
+			"SourceSansPro rand",
+			"Unsupported feature: rand"
+		],
+		[
+			"SourceSansPro rclt",
+			"Unsupported feature: rclt"
+		],
+		[
+			"SourceSansPro rkrf",
+			"Unsupported feature: rkrf"
+		],
+		[
+			"SourceSansPro rlig",
+			"Unsupported feature: rlig"
+		],
+		[
+			"SourceSansPro rphf",
+			"Unsupported feature: rphf"
+		],
+		[
+			"SourceSansPro rtbd",
+			"Unsupported feature: rtbd"
+		],
+		[
+			"SourceSansPro rtla",
+			"Unsupported feature: rtla"
+		],
+		[
+			"SourceSansPro rtlm",
+			"Unsupported feature: rtlm"
+		],
+		[
+			"SourceSansPro ruby",
+			"Unsupported feature: ruby"
+		],
+		[
+			"SourceSansPro rvrn",
+			"Unsupported feature: rvrn"
+		],
+		[
+			"SourceSansPro salt",
+			"Unsupported feature: salt"
+		],
+		[
+			"SourceSansPro sinf",
+			"Unsupported feature: sinf"
+		],
+		[
+			"SourceSansPro size",
+			"Unsupported feature: size"
+		],
+		[
+			"SourceSansPro smcp",
+			"Unsupported feature: smcp"
+		],
+		[
+			"SourceSansPro smpl",
+			"Unsupported feature: smpl"
+		],
+		[
+			"SourceSansPro ssty",
+			"Unsupported feature: ssty"
+		],
+		[
+			"SourceSansPro stch",
+			"Unsupported feature: stch"
+		],
+		[
+			"SourceSansPro subs",
+			"Unsupported feature: subs"
+		],
+		[
+			"SourceSansPro sups",
+			"Unsupported feature: sups"
+		],
+		[
+			"SourceSansPro swsh",
+			"Unsupported feature: swsh"
+		],
+		[
+			"SourceSansPro titl",
+			"Unsupported feature: titl"
+		],
+		[
+			"SourceSansPro tjmo",
+			"Unsupported feature: tjmo"
+		],
+		[
+			"SourceSansPro tnam",
+			"Unsupported feature: tnam"
+		],
+		[
+			"SourceSansPro tnum",
+			"Unsupported feature: tnum"
+		],
+		[
+			"SourceSansPro trad",
+			"Unsupported feature: trad"
+		],
+		[
+			"SourceSansPro twid",
+			"Unsupported feature: twid"
+		],
+		[
+			"SourceSansPro unic",
+			"Unsupported feature: unic"
+		],
+		[
+			"SourceSansPro valt",
+			"Unsupported feature: valt"
+		],
+		[
+			"SourceSansPro vapk",
+			"Unsupported feature: vapk"
+		],
+		[
+			"SourceSansPro vatu",
+			"Unsupported feature: vatu"
+		],
+		[
+			"SourceSansPro vchw",
+			"Unsupported feature: vchw"
+		],
+		[
+			"SourceSansPro vert",
+			"Unsupported feature: vert"
+		],
+		[
+			"SourceSansPro vhal",
+			"Unsupported feature: vhal"
+		],
+		[
+			"SourceSansPro vjmo",
+			"Unsupported feature: vjmo"
+		],
+		[
+			"SourceSansPro vkna",
+			"Unsupported feature: vkna"
+		],
+		[
+			"SourceSansPro vkrn",
+			"Unsupported feature: vkrn"
+		],
+		[
+			"SourceSansPro vpal",
+			"Unsupported feature: vpal"
+		],
+		[
+			"SourceSansPro vrt2",
+			"Unsupported feature: vrt2"
+		],
+		[
+			"SourceSansPro vrtr",
+			"Unsupported feature: vrtr"
+		],
+		[
+			"SourceSansPro zero",
+			""
+		],
+		[
+			"SourceSansPro ss01",
+			"Unsupported feature: ss01"
+		],
+		[
+			"SourceSansPro cv01",
+			"Unsupported feature: cv01"
+		],
+		[
+			"SourceSansPro ss02",
+			"Unsupported feature: ss02"
+		],
+		[
+			"SourceSansPro cv02",
+			"Unsupported feature: cv02"
+		],
+		[
+			"SourceSansPro ss03",
+			""
+		],
+		[
+			"SourceSansPro cv03",
+			"Unsupported feature: cv03"
+		],
+		[
+			"SourceSansPro ss04",
+			"Unsupported feature: ss04"
+		],
+		[
+			"SourceSansPro cv04",
+			"Unsupported feature: cv04"
+		],
+		[
+			"SourceSansPro ss05",
+			"Unsupported feature: ss05"
+		],
+		[
+			"SourceSansPro cv05",
+			"Unsupported feature: cv05"
+		],
+		[
+			"SourceSansPro ss06",
+			"Unsupported feature: ss06"
+		],
+		[
+			"SourceSansPro cv06",
+			"Unsupported feature: cv06"
+		],
+		[
+			"SourceSansPro ss07",
+			"Unsupported feature: ss07"
+		],
+		[
+			"SourceSansPro cv07",
+			"Unsupported feature: cv07"
+		],
+		[
+			"SourceSansPro ss08",
+			"Unsupported feature: ss08"
+		],
+		[
+			"SourceSansPro cv08",
+			"Unsupported feature: cv08"
+		],
+		[
+			"SourceSansPro ss09",
+			"Unsupported feature: ss09"
+		],
+		[
+			"SourceSansPro cv09",
+			"Unsupported feature: cv09"
+		],
+		[
+			"SourceSansPro ss10",
+			"Unsupported feature: ss10"
+		],
+		[
+			"SourceSansPro cv10",
+			"Unsupported feature: cv10"
+		],
+		[
+			"SourceSansPro ss11",
+			"Unsupported feature: ss11"
+		],
+		[
+			"SourceSansPro cv11",
+			"Unsupported feature: cv11"
+		],
+		[
+			"SourceSansPro ss12",
+			"Unsupported feature: ss12"
+		],
+		[
+			"SourceSansPro cv12",
+			"Unsupported feature: cv12"
+		],
+		[
+			"SourceSansPro ss13",
+			"Unsupported feature: ss13"
+		],
+		[
+			"SourceSansPro cv13",
+			"Unsupported feature: cv13"
+		],
+		[
+			"SourceSansPro ss14",
+			"Unsupported feature: ss14"
+		],
+		[
+			"SourceSansPro cv14",
+			"Unsupported feature: cv14"
+		],
+		[
+			"SourceSansPro ss15",
+			"Unsupported feature: ss15"
+		],
+		[
+			"SourceSansPro cv15",
+			"Unsupported feature: cv15"
+		],
+		[
+			"SourceSansPro ss16",
+			"Unsupported feature: ss16"
+		],
+		[
+			"SourceSansPro cv16",
+			"Unsupported feature: cv16"
+		],
+		[
+			"SourceSansPro ss17",
+			"Unsupported feature: ss17"
+		],
+		[
+			"SourceSansPro cv17",
+			"Unsupported feature: cv17"
+		],
+		[
+			"SourceSansPro ss18",
+			"Unsupported feature: ss18"
+		],
+		[
+			"SourceSansPro cv18",
+			"Unsupported feature: cv18"
+		],
+		[
+			"SourceSansPro ss19",
+			"Unsupported feature: ss19"
+		],
+		[
+			"SourceSansPro cv19",
+			"Unsupported feature: cv19"
+		],
+		[
+			"SourceSansPro ss20",
+			"Unsupported feature: ss20"
+		],
+		[
+			"SourceSansPro cv20",
+			"Unsupported feature: cv20"
+		],
+		[
+			"Montserrat aalt",
+			"Unsupported feature: aalt"
+		],
+		[
+			"Montserrat abvf",
+			"Unsupported feature: abvf"
+		],
+		[
+			"Montserrat abvm",
+			"Unsupported feature: abvm"
+		],
+		[
+			"Montserrat abvs",
+			"Unsupported feature: abvs"
+		],
+		[
+			"Montserrat afrc",
+			"Unsupported feature: afrc"
+		],
+		[
+			"Montserrat akhn",
+			"Unsupported feature: akhn"
+		],
+		[
+			"Montserrat apkn",
+			"Unsupported feature: apkn"
+		],
+		[
+			"Montserrat blwf",
+			"Unsupported feature: blwf"
+		],
+		[
+			"Montserrat blwm",
+			"Unsupported feature: blwm"
+		],
+		[
+			"Montserrat blws",
+			"Unsupported feature: blws"
+		],
+		[
+			"Montserrat calt",
+			""
+		],
+		[
+			"Montserrat case",
+			"Unsupported feature: case"
+		],
+		[
+			"Montserrat ccmp",
+			"Unsupported feature: ccmp"
+		],
+		[
+			"Montserrat cfar",
+			"Unsupported feature: cfar"
+		],
+		[
+			"Montserrat chws",
+			"Unsupported feature: chws"
+		],
+		[
+			"Montserrat cjct",
+			"Unsupported feature: cjct"
+		],
+		[
+			"Montserrat clig",
+			"Unsupported feature: clig"
+		],
+		[
+			"Montserrat cpct",
+			"Unsupported feature: cpct"
+		],
+		[
+			"Montserrat cpsp",
+			"Unsupported feature: cpsp"
+		],
+		[
+			"Montserrat cswh",
+			"Unsupported feature: cswh"
+		],
+		[
+			"Montserrat curs",
+			"Unsupported feature: curs"
+		],
+		[
+			"Montserrat c2pc",
+			"Unsupported feature: c2pc"
+		],
+		[
+			"Montserrat c2sc",
+			"Unsupported feature: c2sc"
+		],
+		[
+			"Montserrat dist",
+			"Unsupported feature: dist"
+		],
+		[
+			"Montserrat dlig",
+			"Unsupported feature: dlig"
+		],
+		[
+			"Montserrat dnom",
+			"Unsupported feature: dnom"
+		],
+		[
+			"Montserrat dtls",
+			"Unsupported feature: dtls"
+		],
+		[
+			"Montserrat expt",
+			"Unsupported feature: expt"
+		],
+		[
+			"Montserrat falt",
+			"Unsupported feature: falt"
+		],
+		[
+			"Montserrat fin2",
+			"Unsupported feature: fin2"
+		],
+		[
+			"Montserrat fin3",
+			"Unsupported feature: fin3"
+		],
+		[
+			"Montserrat fina",
+			"Unsupported feature: fina"
+		],
+		[
+			"Montserrat flac",
+			"Unsupported feature: flac"
+		],
+		[
+			"Montserrat frac",
+			"Unsupported feature: frac"
+		],
+		[
+			"Montserrat fwid",
+			"Unsupported feature: fwid"
+		],
+		[
+			"Montserrat half",
+			"Unsupported feature: half"
+		],
+		[
+			"Montserrat haln",
+			"Unsupported feature: haln"
+		],
+		[
+			"Montserrat halt",
+			"Unsupported feature: halt"
+		],
+		[
+			"Montserrat hist",
+			"Unsupported feature: hist"
+		],
+		[
+			"Montserrat hkna",
+			"Unsupported feature: hkna"
+		],
+		[
+			"Montserrat hlig",
+			"Unsupported feature: hlig"
+		],
+		[
+			"Montserrat hngl",
+			"Unsupported feature: hngl"
+		],
+		[
+			"Montserrat hojo",
+			"Unsupported feature: hojo"
+		],
+		[
+			"Montserrat hwid",
+			"Unsupported feature: hwid"
+		],
+		[
+			"Montserrat init",
+			"Unsupported feature: init"
+		],
+		[
+			"Montserrat isol",
+			"Unsupported feature: isol"
+		],
+		[
+			"Montserrat ital",
+			"Unsupported feature: ital"
+		],
+		[
+			"Montserrat jalt",
+			"Unsupported feature: jalt"
+		],
+		[
+			"Montserrat jp78",
+			"Unsupported feature: jp78"
+		],
+		[
+			"Montserrat jp83",
+			"Unsupported feature: jp83"
+		],
+		[
+			"Montserrat jp90",
+			"Unsupported feature: jp90"
+		],
+		[
+			"Montserrat jp04",
+			"Unsupported feature: jp04"
+		],
+		[
+			"Montserrat kern",
+			"Unsupported feature: kern"
+		],
+		[
+			"Montserrat lfbd",
+			"Unsupported feature: lfbd"
+		],
+		[
+			"Montserrat liga",
+			""
+		],
+		[
+			"Montserrat ljmo",
+			"Unsupported feature: ljmo"
+		],
+		[
+			"Montserrat lnum",
+			"Unsupported feature: lnum"
+		],
+		[
+			"Montserrat locl",
+			"Unsupported feature: locl"
+		],
+		[
+			"Montserrat ltra",
+			"Unsupported feature: ltra"
+		],
+		[
+			"Montserrat ltrm",
+			"Unsupported feature: ltrm"
+		],
+		[
+			"Montserrat mark",
+			"Unsupported feature: mark"
+		],
+		[
+			"Montserrat med2",
+			"Unsupported feature: med2"
+		],
+		[
+			"Montserrat medi",
+			"Unsupported feature: medi"
+		],
+		[
+			"Montserrat mgrk",
+			"Unsupported feature: mgrk"
+		],
+		[
+			"Montserrat mkmk",
+			"Unsupported feature: mkmk"
+		],
+		[
+			"Montserrat mset",
+			"Unsupported feature: mset"
+		],
+		[
+			"Montserrat nalt",
+			"Unsupported feature: nalt"
+		],
+		[
+			"Montserrat nlck",
+			"Unsupported feature: nlck"
+		],
+		[
+			"Montserrat nukt",
+			"Unsupported feature: nukt"
+		],
+		[
+			"Montserrat numr",
+			"Unsupported feature: numr"
+		],
+		[
+			"Montserrat onum",
+			"Unsupported feature: onum"
+		],
+		[
+			"Montserrat opbd",
+			"Unsupported feature: opbd"
+		],
+		[
+			"Montserrat ordn",
+			"Unsupported feature: ordn"
+		],
+		[
+			"Montserrat ornm",
+			"Unsupported feature: ornm"
+		],
+		[
+			"Montserrat palt",
+			"Unsupported feature: palt"
+		],
+		[
+			"Montserrat pcap",
+			"Unsupported feature: pcap"
+		],
+		[
+			"Montserrat pkna",
+			"Unsupported feature: pkna"
+		],
+		[
+			"Montserrat pnum",
+			"Unsupported feature: pnum"
+		],
+		[
+			"Montserrat pref",
+			"Unsupported feature: pref"
+		],
+		[
+			"Montserrat pres",
+			"Unsupported feature: pres"
+		],
+		[
+			"Montserrat pstf",
+			"Unsupported feature: pstf"
+		],
+		[
+			"Montserrat psts",
+			"Unsupported feature: psts"
+		],
+		[
+			"Montserrat pwid",
+			"Unsupported feature: pwid"
+		],
+		[
+			"Montserrat qwid",
+			"Unsupported feature: qwid"
+		],
+		[
+			"Montserrat rand",
+			"Unsupported feature: rand"
+		],
+		[
+			"Montserrat rclt",
+			"Unsupported feature: rclt"
+		],
+		[
+			"Montserrat rkrf",
+			"Unsupported feature: rkrf"
+		],
+		[
+			"Montserrat rlig",
+			"Unsupported feature: rlig"
+		],
+		[
+			"Montserrat rphf",
+			"Unsupported feature: rphf"
+		],
+		[
+			"Montserrat rtbd",
+			"Unsupported feature: rtbd"
+		],
+		[
+			"Montserrat rtla",
+			"Unsupported feature: rtla"
+		],
+		[
+			"Montserrat rtlm",
+			"Unsupported feature: rtlm"
+		],
+		[
+			"Montserrat ruby",
+			"Unsupported feature: ruby"
+		],
+		[
+			"Montserrat rvrn",
+			"Unsupported feature: rvrn"
+		],
+		[
+			"Montserrat salt",
+			"Unsupported feature: salt"
+		],
+		[
+			"Montserrat sinf",
+			"Unsupported feature: sinf"
+		],
+		[
+			"Montserrat size",
+			"Unsupported feature: size"
+		],
+		[
+			"Montserrat smcp",
+			"Unsupported feature: smcp"
+		],
+		[
+			"Montserrat smpl",
+			"Unsupported feature: smpl"
+		],
+		[
+			"Montserrat ssty",
+			"Unsupported feature: ssty"
+		],
+		[
+			"Montserrat stch",
+			"Unsupported feature: stch"
+		],
+		[
+			"Montserrat subs",
+			"Unsupported feature: subs"
+		],
+		[
+			"Montserrat sups",
+			"Unsupported feature: sups"
+		],
+		[
+			"Montserrat swsh",
+			"Unsupported feature: swsh"
+		],
+		[
+			"Montserrat titl",
+			"Unsupported feature: titl"
+		],
+		[
+			"Montserrat tjmo",
+			"Unsupported feature: tjmo"
+		],
+		[
+			"Montserrat tnam",
+			"Unsupported feature: tnam"
+		],
+		[
+			"Montserrat tnum",
+			"Unsupported feature: tnum"
+		],
+		[
+			"Montserrat trad",
+			"Unsupported feature: trad"
+		],
+		[
+			"Montserrat twid",
+			"Unsupported feature: twid"
+		],
+		[
+			"Montserrat unic",
+			"Unsupported feature: unic"
+		],
+		[
+			"Montserrat valt",
+			"Unsupported feature: valt"
+		],
+		[
+			"Montserrat vapk",
+			"Unsupported feature: vapk"
+		],
+		[
+			"Montserrat vatu",
+			"Unsupported feature: vatu"
+		],
+		[
+			"Montserrat vchw",
+			"Unsupported feature: vchw"
+		],
+		[
+			"Montserrat vert",
+			"Unsupported feature: vert"
+		],
+		[
+			"Montserrat vhal",
+			"Unsupported feature: vhal"
+		],
+		[
+			"Montserrat vjmo",
+			"Unsupported feature: vjmo"
+		],
+		[
+			"Montserrat vkna",
+			"Unsupported feature: vkna"
+		],
+		[
+			"Montserrat vkrn",
+			"Unsupported feature: vkrn"
+		],
+		[
+			"Montserrat vpal",
+			"Unsupported feature: vpal"
+		],
+		[
+			"Montserrat vrt2",
+			"Unsupported feature: vrt2"
+		],
+		[
+			"Montserrat vrtr",
+			"Unsupported feature: vrtr"
+		],
+		[
+			"Montserrat zero",
+			""
+		],
+		[
+			"Montserrat ss01",
+			"Unsupported feature: ss01"
+		],
+		[
+			"Montserrat cv01",
+			"Unsupported feature: cv01"
+		],
+		[
+			"Montserrat ss02",
+			"Unsupported feature: ss02"
+		],
+		[
+			"Montserrat cv02",
+			"Unsupported feature: cv02"
+		],
+		[
+			"Montserrat ss03",
+			""
+		],
+		[
+			"Montserrat cv03",
+			"Unsupported feature: cv03"
+		],
+		[
+			"Montserrat ss04",
+			"Unsupported feature: ss04"
+		],
+		[
+			"Montserrat cv04",
+			"Unsupported feature: cv04"
+		],
+		[
+			"Montserrat ss05",
+			"Unsupported feature: ss05"
+		],
+		[
+			"Montserrat cv05",
+			"Unsupported feature: cv05"
+		],
+		[
+			"Montserrat ss06",
+			"Unsupported feature: ss06"
+		],
+		[
+			"Montserrat cv06",
+			"Unsupported feature: cv06"
+		],
+		[
+			"Montserrat ss07",
+			"Unsupported feature: ss07"
+		],
+		[
+			"Montserrat cv07",
+			"Unsupported feature: cv07"
+		],
+		[
+			"Montserrat ss08",
+			"Unsupported feature: ss08"
+		],
+		[
+			"Montserrat cv08",
+			"Unsupported feature: cv08"
+		],
+		[
+			"Montserrat ss09",
+			"Unsupported feature: ss09"
+		],
+		[
+			"Montserrat cv09",
+			"Unsupported feature: cv09"
+		],
+		[
+			"Montserrat ss10",
+			"Unsupported feature: ss10"
+		],
+		[
+			"Montserrat cv10",
+			"Unsupported feature: cv10"
+		],
+		[
+			"Montserrat ss11",
+			"Unsupported feature: ss11"
+		],
+		[
+			"Montserrat cv11",
+			"Unsupported feature: cv11"
+		],
+		[
+			"Montserrat ss12",
+			"Unsupported feature: ss12"
+		],
+		[
+			"Montserrat cv12",
+			"Unsupported feature: cv12"
+		],
+		[
+			"Montserrat ss13",
+			"Unsupported feature: ss13"
+		],
+		[
+			"Montserrat cv13",
+			"Unsupported feature: cv13"
+		],
+		[
+			"Montserrat ss14",
+			"Unsupported feature: ss14"
+		],
+		[
+			"Montserrat cv14",
+			"Unsupported feature: cv14"
+		],
+		[
+			"Montserrat ss15",
+			"Unsupported feature: ss15"
+		],
+		[
+			"Montserrat cv15",
+			"Unsupported feature: cv15"
+		],
+		[
+			"Montserrat ss16",
+			"Unsupported feature: ss16"
+		],
+		[
+			"Montserrat cv16",
+			"Unsupported feature: cv16"
+		],
+		[
+			"Montserrat ss17",
+			"Unsupported feature: ss17"
+		],
+		[
+			"Montserrat cv17",
+			"Unsupported feature: cv17"
+		],
+		[
+			"Montserrat ss18",
+			"Unsupported feature: ss18"
+		],
+		[
+			"Montserrat cv18",
+			"Unsupported feature: cv18"
+		],
+		[
+			"Montserrat ss19",
+			"Unsupported feature: ss19"
+		],
+		[
+			"Montserrat cv19",
+			"Unsupported feature: cv19"
+		],
+		[
+			"Montserrat ss20",
+			"Unsupported feature: ss20"
+		],
+		[
+			"Montserrat cv20",
+			"Unsupported feature: cv20"
+		],
+		[
+			"Roboto aalt",
+			"Unsupported feature: aalt"
+		],
+		[
+			"Roboto abvf",
+			"Unsupported feature: abvf"
+		],
+		[
+			"Roboto abvm",
+			"Unsupported feature: abvm"
+		],
+		[
+			"Roboto abvs",
+			"Unsupported feature: abvs"
+		],
+		[
+			"Roboto afrc",
+			"Unsupported feature: afrc"
+		],
+		[
+			"Roboto akhn",
+			"Unsupported feature: akhn"
+		],
+		[
+			"Roboto apkn",
+			"Unsupported feature: apkn"
+		],
+		[
+			"Roboto blwf",
+			"Unsupported feature: blwf"
+		],
+		[
+			"Roboto blwm",
+			"Unsupported feature: blwm"
+		],
+		[
+			"Roboto blws",
+			"Unsupported feature: blws"
+		],
+		[
+			"Roboto calt",
+			""
+		],
+		[
+			"Roboto case",
+			"Unsupported feature: case"
+		],
+		[
+			"Roboto ccmp",
+			"Unsupported feature: ccmp"
+		],
+		[
+			"Roboto cfar",
+			"Unsupported feature: cfar"
+		],
+		[
+			"Roboto chws",
+			"Unsupported feature: chws"
+		],
+		[
+			"Roboto cjct",
+			"Unsupported feature: cjct"
+		],
+		[
+			"Roboto clig",
+			"Unsupported feature: clig"
+		],
+		[
+			"Roboto cpct",
+			"Unsupported feature: cpct"
+		],
+		[
+			"Roboto cpsp",
+			"Unsupported feature: cpsp"
+		],
+		[
+			"Roboto cswh",
+			"Unsupported feature: cswh"
+		],
+		[
+			"Roboto curs",
+			"Unsupported feature: curs"
+		],
+		[
+			"Roboto c2pc",
+			"Unsupported feature: c2pc"
+		],
+		[
+			"Roboto c2sc",
+			"Unsupported feature: c2sc"
+		],
+		[
+			"Roboto dist",
+			"Unsupported feature: dist"
+		],
+		[
+			"Roboto dlig",
+			"Unsupported feature: dlig"
+		],
+		[
+			"Roboto dnom",
+			"Unsupported feature: dnom"
+		],
+		[
+			"Roboto dtls",
+			"Unsupported feature: dtls"
+		],
+		[
+			"Roboto expt",
+			"Unsupported feature: expt"
+		],
+		[
+			"Roboto falt",
+			"Unsupported feature: falt"
+		],
+		[
+			"Roboto fin2",
+			"Unsupported feature: fin2"
+		],
+		[
+			"Roboto fin3",
+			"Unsupported feature: fin3"
+		],
+		[
+			"Roboto fina",
+			"Unsupported feature: fina"
+		],
+		[
+			"Roboto flac",
+			"Unsupported feature: flac"
+		],
+		[
+			"Roboto frac",
+			"Unsupported feature: frac"
+		],
+		[
+			"Roboto fwid",
+			"Unsupported feature: fwid"
+		],
+		[
+			"Roboto half",
+			"Unsupported feature: half"
+		],
+		[
+			"Roboto haln",
+			"Unsupported feature: haln"
+		],
+		[
+			"Roboto halt",
+			"Unsupported feature: halt"
+		],
+		[
+			"Roboto hist",
+			"Unsupported feature: hist"
+		],
+		[
+			"Roboto hkna",
+			"Unsupported feature: hkna"
+		],
+		[
+			"Roboto hlig",
+			"Unsupported feature: hlig"
+		],
+		[
+			"Roboto hngl",
+			"Unsupported feature: hngl"
+		],
+		[
+			"Roboto hojo",
+			"Unsupported feature: hojo"
+		],
+		[
+			"Roboto hwid",
+			"Unsupported feature: hwid"
+		],
+		[
+			"Roboto init",
+			"Unsupported feature: init"
+		],
+		[
+			"Roboto isol",
+			"Unsupported feature: isol"
+		],
+		[
+			"Roboto ital",
+			"Unsupported feature: ital"
+		],
+		[
+			"Roboto jalt",
+			"Unsupported feature: jalt"
+		],
+		[
+			"Roboto jp78",
+			"Unsupported feature: jp78"
+		],
+		[
+			"Roboto jp83",
+			"Unsupported feature: jp83"
+		],
+		[
+			"Roboto jp90",
+			"Unsupported feature: jp90"
+		],
+		[
+			"Roboto jp04",
+			"Unsupported feature: jp04"
+		],
+		[
+			"Roboto kern",
+			"Unsupported feature: kern"
+		],
+		[
+			"Roboto lfbd",
+			"Unsupported feature: lfbd"
+		],
+		[
+			"Roboto liga",
+			""
+		],
+		[
+			"Roboto ljmo",
+			"Unsupported feature: ljmo"
+		],
+		[
+			"Roboto lnum",
+			"Unsupported feature: lnum"
+		],
+		[
+			"Roboto locl",
+			"Unsupported feature: locl"
+		],
+		[
+			"Roboto ltra",
+			"Unsupported feature: ltra"
+		],
+		[
+			"Roboto ltrm",
+			"Unsupported feature: ltrm"
+		],
+		[
+			"Roboto mark",
+			"Unsupported feature: mark"
+		],
+		[
+			"Roboto med2",
+			"Unsupported feature: med2"
+		],
+		[
+			"Roboto medi",
+			"Unsupported feature: medi"
+		],
+		[
+			"Roboto mgrk",
+			"Unsupported feature: mgrk"
+		],
+		[
+			"Roboto mkmk",
+			"Unsupported feature: mkmk"
+		],
+		[
+			"Roboto mset",
+			"Unsupported feature: mset"
+		],
+		[
+			"Roboto nalt",
+			"Unsupported feature: nalt"
+		],
+		[
+			"Roboto nlck",
+			"Unsupported feature: nlck"
+		],
+		[
+			"Roboto nukt",
+			"Unsupported feature: nukt"
+		],
+		[
+			"Roboto numr",
+			"Unsupported feature: numr"
+		],
+		[
+			"Roboto onum",
+			"Unsupported feature: onum"
+		],
+		[
+			"Roboto opbd",
+			"Unsupported feature: opbd"
+		],
+		[
+			"Roboto ordn",
+			"Unsupported feature: ordn"
+		],
+		[
+			"Roboto ornm",
+			"Unsupported feature: ornm"
+		],
+		[
+			"Roboto palt",
+			"Unsupported feature: palt"
+		],
+		[
+			"Roboto pcap",
+			"Unsupported feature: pcap"
+		],
+		[
+			"Roboto pkna",
+			"Unsupported feature: pkna"
+		],
+		[
+			"Roboto pnum",
+			"Unsupported feature: pnum"
+		],
+		[
+			"Roboto pref",
+			"Unsupported feature: pref"
+		],
+		[
+			"Roboto pres",
+			"Unsupported feature: pres"
+		],
+		[
+			"Roboto pstf",
+			"Unsupported feature: pstf"
+		],
+		[
+			"Roboto psts",
+			"Unsupported feature: psts"
+		],
+		[
+			"Roboto pwid",
+			"Unsupported feature: pwid"
+		],
+		[
+			"Roboto qwid",
+			"Unsupported feature: qwid"
+		],
+		[
+			"Roboto rand",
+			"Unsupported feature: rand"
+		],
+		[
+			"Roboto rclt",
+			"Unsupported feature: rclt"
+		],
+		[
+			"Roboto rkrf",
+			"Unsupported feature: rkrf"
+		],
+		[
+			"Roboto rlig",
+			"Unsupported feature: rlig"
+		],
+		[
+			"Roboto rphf",
+			"Unsupported feature: rphf"
+		],
+		[
+			"Roboto rtbd",
+			"Unsupported feature: rtbd"
+		],
+		[
+			"Roboto rtla",
+			"Unsupported feature: rtla"
+		],
+		[
+			"Roboto rtlm",
+			"Unsupported feature: rtlm"
+		],
+		[
+			"Roboto ruby",
+			"Unsupported feature: ruby"
+		],
+		[
+			"Roboto rvrn",
+			"Unsupported feature: rvrn"
+		],
+		[
+			"Roboto salt",
+			"Unsupported feature: salt"
+		],
+		[
+			"Roboto sinf",
+			"Unsupported feature: sinf"
+		],
+		[
+			"Roboto size",
+			"Unsupported feature: size"
+		],
+		[
+			"Roboto smcp",
+			"Unsupported feature: smcp"
+		],
+		[
+			"Roboto smpl",
+			"Unsupported feature: smpl"
+		],
+		[
+			"Roboto ssty",
+			"Unsupported feature: ssty"
+		],
+		[
+			"Roboto stch",
+			"Unsupported feature: stch"
+		],
+		[
+			"Roboto subs",
+			"Unsupported feature: subs"
+		],
+		[
+			"Roboto sups",
+			"Unsupported feature: sups"
+		],
+		[
+			"Roboto swsh",
+			"Unsupported feature: swsh"
+		],
+		[
+			"Roboto titl",
+			"Unsupported feature: titl"
+		],
+		[
+			"Roboto tjmo",
+			"Unsupported feature: tjmo"
+		],
+		[
+			"Roboto tnam",
+			"Unsupported feature: tnam"
+		],
+		[
+			"Roboto tnum",
+			"Unsupported feature: tnum"
+		],
+		[
+			"Roboto trad",
+			"Unsupported feature: trad"
+		],
+		[
+			"Roboto twid",
+			"Unsupported feature: twid"
+		],
+		[
+			"Roboto unic",
+			"Unsupported feature: unic"
+		],
+		[
+			"Roboto valt",
+			"Unsupported feature: valt"
+		],
+		[
+			"Roboto vapk",
+			"Unsupported feature: vapk"
+		],
+		[
+			"Roboto vatu",
+			"Unsupported feature: vatu"
+		],
+		[
+			"Roboto vchw",
+			"Unsupported feature: vchw"
+		],
+		[
+			"Roboto vert",
+			"Unsupported feature: vert"
+		],
+		[
+			"Roboto vhal",
+			"Unsupported feature: vhal"
+		],
+		[
+			"Roboto vjmo",
+			"Unsupported feature: vjmo"
+		],
+		[
+			"Roboto vkna",
+			"Unsupported feature: vkna"
+		],
+		[
+			"Roboto vkrn",
+			"Unsupported feature: vkrn"
+		],
+		[
+			"Roboto vpal",
+			"Unsupported feature: vpal"
+		],
+		[
+			"Roboto vrt2",
+			"Unsupported feature: vrt2"
+		],
+		[
+			"Roboto vrtr",
+			"Unsupported feature: vrtr"
+		],
+		[
+			"Roboto zero",
+			""
+		],
+		[
+			"Roboto ss01",
+			"Unsupported feature: ss01"
+		],
+		[
+			"Roboto cv01",
+			"Unsupported feature: cv01"
+		],
+		[
+			"Roboto ss02",
+			"Unsupported feature: ss02"
+		],
+		[
+			"Roboto cv02",
+			"Unsupported feature: cv02"
+		],
+		[
+			"Roboto ss03",
+			""
+		],
+		[
+			"Roboto cv03",
+			"Unsupported feature: cv03"
+		],
+		[
+			"Roboto ss04",
+			"Unsupported feature: ss04"
+		],
+		[
+			"Roboto cv04",
+			"Unsupported feature: cv04"
+		],
+		[
+			"Roboto ss05",
+			"Unsupported feature: ss05"
+		],
+		[
+			"Roboto cv05",
+			"Unsupported feature: cv05"
+		],
+		[
+			"Roboto ss06",
+			"Unsupported feature: ss06"
+		],
+		[
+			"Roboto cv06",
+			"Unsupported feature: cv06"
+		],
+		[
+			"Roboto ss07",
+			"Unsupported feature: ss07"
+		],
+		[
+			"Roboto cv07",
+			"Unsupported feature: cv07"
+		],
+		[
+			"Roboto ss08",
+			"Unsupported feature: ss08"
+		],
+		[
+			"Roboto cv08",
+			"Unsupported feature: cv08"
+		],
+		[
+			"Roboto ss09",
+			"Unsupported feature: ss09"
+		],
+		[
+			"Roboto cv09",
+			"Unsupported feature: cv09"
+		],
+		[
+			"Roboto ss10",
+			"Unsupported feature: ss10"
+		],
+		[
+			"Roboto cv10",
+			"Unsupported feature: cv10"
+		],
+		[
+			"Roboto ss11",
+			"Unsupported feature: ss11"
+		],
+		[
+			"Roboto cv11",
+			"Unsupported feature: cv11"
+		],
+		[
+			"Roboto ss12",
+			"Unsupported feature: ss12"
+		],
+		[
+			"Roboto cv12",
+			"Unsupported feature: cv12"
+		],
+		[
+			"Roboto ss13",
+			"Unsupported feature: ss13"
+		],
+		[
+			"Roboto cv13",
+			"Unsupported feature: cv13"
+		],
+		[
+			"Roboto ss14",
+			"Unsupported feature: ss14"
+		],
+		[
+			"Roboto cv14",
+			"Unsupported feature: cv14"
+		],
+		[
+			"Roboto ss15",
+			"Unsupported feature: ss15"
+		],
+		[
+			"Roboto cv15",
+			"Unsupported feature: cv15"
+		],
+		[
+			"Roboto ss16",
+			"Unsupported feature: ss16"
+		],
+		[
+			"Roboto cv16",
+			"Unsupported feature: cv16"
+		],
+		[
+			"Roboto ss17",
+			"Unsupported feature: ss17"
+		],
+		[
+			"Roboto cv17",
+			"Unsupported feature: cv17"
+		],
+		[
+			"Roboto ss18",
+			"Unsupported feature: ss18"
+		],
+		[
+			"Roboto cv18",
+			"Unsupported feature: cv18"
+		],
+		[
+			"Roboto ss19",
+			"Unsupported feature: ss19"
+		],
+		[
+			"Roboto cv19",
+			"Unsupported feature: cv19"
+		],
+		[
+			"Roboto ss20",
+			"Unsupported feature: ss20"
+		],
+		[
+			"Roboto cv20",
+			"Unsupported feature: cv20"
+		],
+		[
+			"BuilderSans aalt",
+			"Unsupported feature: aalt"
+		],
+		[
+			"BuilderSans abvf",
+			"Unsupported feature: abvf"
+		],
+		[
+			"BuilderSans abvm",
+			"Unsupported feature: abvm"
+		],
+		[
+			"BuilderSans abvs",
+			"Unsupported feature: abvs"
+		],
+		[
+			"BuilderSans afrc",
+			"Unsupported feature: afrc"
+		],
+		[
+			"BuilderSans akhn",
+			"Unsupported feature: akhn"
+		],
+		[
+			"BuilderSans apkn",
+			"Unsupported feature: apkn"
+		],
+		[
+			"BuilderSans blwf",
+			"Unsupported feature: blwf"
+		],
+		[
+			"BuilderSans blwm",
+			"Unsupported feature: blwm"
+		],
+		[
+			"BuilderSans blws",
+			"Unsupported feature: blws"
+		],
+		[
+			"BuilderSans calt",
+			""
+		],
+		[
+			"BuilderSans case",
+			"Unsupported feature: case"
+		],
+		[
+			"BuilderSans ccmp",
+			"Unsupported feature: ccmp"
+		],
+		[
+			"BuilderSans cfar",
+			"Unsupported feature: cfar"
+		],
+		[
+			"BuilderSans chws",
+			"Unsupported feature: chws"
+		],
+		[
+			"BuilderSans cjct",
+			"Unsupported feature: cjct"
+		],
+		[
+			"BuilderSans clig",
+			"Unsupported feature: clig"
+		],
+		[
+			"BuilderSans cpct",
+			"Unsupported feature: cpct"
+		],
+		[
+			"BuilderSans cpsp",
+			"Unsupported feature: cpsp"
+		],
+		[
+			"BuilderSans cswh",
+			"Unsupported feature: cswh"
+		],
+		[
+			"BuilderSans curs",
+			"Unsupported feature: curs"
+		],
+		[
+			"BuilderSans c2pc",
+			"Unsupported feature: c2pc"
+		],
+		[
+			"BuilderSans c2sc",
+			"Unsupported feature: c2sc"
+		],
+		[
+			"BuilderSans dist",
+			"Unsupported feature: dist"
+		],
+		[
+			"BuilderSans dlig",
+			"Unsupported feature: dlig"
+		],
+		[
+			"BuilderSans dnom",
+			"Unsupported feature: dnom"
+		],
+		[
+			"BuilderSans dtls",
+			"Unsupported feature: dtls"
+		],
+		[
+			"BuilderSans expt",
+			"Unsupported feature: expt"
+		],
+		[
+			"BuilderSans falt",
+			"Unsupported feature: falt"
+		],
+		[
+			"BuilderSans fin2",
+			"Unsupported feature: fin2"
+		],
+		[
+			"BuilderSans fin3",
+			"Unsupported feature: fin3"
+		],
+		[
+			"BuilderSans fina",
+			"Unsupported feature: fina"
+		],
+		[
+			"BuilderSans flac",
+			"Unsupported feature: flac"
+		],
+		[
+			"BuilderSans frac",
+			"Unsupported feature: frac"
+		],
+		[
+			"BuilderSans fwid",
+			"Unsupported feature: fwid"
+		],
+		[
+			"BuilderSans half",
+			"Unsupported feature: half"
+		],
+		[
+			"BuilderSans haln",
+			"Unsupported feature: haln"
+		],
+		[
+			"BuilderSans halt",
+			"Unsupported feature: halt"
+		],
+		[
+			"BuilderSans hist",
+			"Unsupported feature: hist"
+		],
+		[
+			"BuilderSans hkna",
+			"Unsupported feature: hkna"
+		],
+		[
+			"BuilderSans hlig",
+			"Unsupported feature: hlig"
+		],
+		[
+			"BuilderSans hngl",
+			"Unsupported feature: hngl"
+		],
+		[
+			"BuilderSans hojo",
+			"Unsupported feature: hojo"
+		],
+		[
+			"BuilderSans hwid",
+			"Unsupported feature: hwid"
+		],
+		[
+			"BuilderSans init",
+			"Unsupported feature: init"
+		],
+		[
+			"BuilderSans isol",
+			"Unsupported feature: isol"
+		],
+		[
+			"BuilderSans ital",
+			"Unsupported feature: ital"
+		],
+		[
+			"BuilderSans jalt",
+			"Unsupported feature: jalt"
+		],
+		[
+			"BuilderSans jp78",
+			"Unsupported feature: jp78"
+		],
+		[
+			"BuilderSans jp83",
+			"Unsupported feature: jp83"
+		],
+		[
+			"BuilderSans jp90",
+			"Unsupported feature: jp90"
+		],
+		[
+			"BuilderSans jp04",
+			"Unsupported feature: jp04"
+		],
+		[
+			"BuilderSans kern",
+			"Unsupported feature: kern"
+		],
+		[
+			"BuilderSans lfbd",
+			"Unsupported feature: lfbd"
+		],
+		[
+			"BuilderSans liga",
+			""
+		],
+		[
+			"BuilderSans ljmo",
+			"Unsupported feature: ljmo"
+		],
+		[
+			"BuilderSans lnum",
+			"Unsupported feature: lnum"
+		],
+		[
+			"BuilderSans locl",
+			"Unsupported feature: locl"
+		],
+		[
+			"BuilderSans ltra",
+			"Unsupported feature: ltra"
+		],
+		[
+			"BuilderSans ltrm",
+			"Unsupported feature: ltrm"
+		],
+		[
+			"BuilderSans mark",
+			"Unsupported feature: mark"
+		],
+		[
+			"BuilderSans med2",
+			"Unsupported feature: med2"
+		],
+		[
+			"BuilderSans medi",
+			"Unsupported feature: medi"
+		],
+		[
+			"BuilderSans mgrk",
+			"Unsupported feature: mgrk"
+		],
+		[
+			"BuilderSans mkmk",
+			"Unsupported feature: mkmk"
+		],
+		[
+			"BuilderSans mset",
+			"Unsupported feature: mset"
+		],
+		[
+			"BuilderSans nalt",
+			"Unsupported feature: nalt"
+		],
+		[
+			"BuilderSans nlck",
+			"Unsupported feature: nlck"
+		],
+		[
+			"BuilderSans nukt",
+			"Unsupported feature: nukt"
+		],
+		[
+			"BuilderSans numr",
+			"Unsupported feature: numr"
+		],
+		[
+			"BuilderSans onum",
+			"Unsupported feature: onum"
+		],
+		[
+			"BuilderSans opbd",
+			"Unsupported feature: opbd"
+		],
+		[
+			"BuilderSans ordn",
+			"Unsupported feature: ordn"
+		],
+		[
+			"BuilderSans ornm",
+			"Unsupported feature: ornm"
+		],
+		[
+			"BuilderSans palt",
+			"Unsupported feature: palt"
+		],
+		[
+			"BuilderSans pcap",
+			"Unsupported feature: pcap"
+		],
+		[
+			"BuilderSans pkna",
+			"Unsupported feature: pkna"
+		],
+		[
+			"BuilderSans pnum",
+			"Unsupported feature: pnum"
+		],
+		[
+			"BuilderSans pref",
+			"Unsupported feature: pref"
+		],
+		[
+			"BuilderSans pres",
+			"Unsupported feature: pres"
+		],
+		[
+			"BuilderSans pstf",
+			"Unsupported feature: pstf"
+		],
+		[
+			"BuilderSans psts",
+			"Unsupported feature: psts"
+		],
+		[
+			"BuilderSans pwid",
+			"Unsupported feature: pwid"
+		],
+		[
+			"BuilderSans qwid",
+			"Unsupported feature: qwid"
+		],
+		[
+			"BuilderSans rand",
+			"Unsupported feature: rand"
+		],
+		[
+			"BuilderSans rclt",
+			"Unsupported feature: rclt"
+		],
+		[
+			"BuilderSans rkrf",
+			"Unsupported feature: rkrf"
+		],
+		[
+			"BuilderSans rlig",
+			"Unsupported feature: rlig"
+		],
+		[
+			"BuilderSans rphf",
+			"Unsupported feature: rphf"
+		],
+		[
+			"BuilderSans rtbd",
+			"Unsupported feature: rtbd"
+		],
+		[
+			"BuilderSans rtla",
+			"Unsupported feature: rtla"
+		],
+		[
+			"BuilderSans rtlm",
+			"Unsupported feature: rtlm"
+		],
+		[
+			"BuilderSans ruby",
+			"Unsupported feature: ruby"
+		],
+		[
+			"BuilderSans rvrn",
+			"Unsupported feature: rvrn"
+		],
+		[
+			"BuilderSans salt",
+			"Unsupported feature: salt"
+		],
+		[
+			"BuilderSans sinf",
+			"Unsupported feature: sinf"
+		],
+		[
+			"BuilderSans size",
+			"Unsupported feature: size"
+		],
+		[
+			"BuilderSans smcp",
+			"Unsupported feature: smcp"
+		],
+		[
+			"BuilderSans smpl",
+			"Unsupported feature: smpl"
+		],
+		[
+			"BuilderSans ssty",
+			"Unsupported feature: ssty"
+		],
+		[
+			"BuilderSans stch",
+			"Unsupported feature: stch"
+		],
+		[
+			"BuilderSans subs",
+			"Unsupported feature: subs"
+		],
+		[
+			"BuilderSans sups",
+			"Unsupported feature: sups"
+		],
+		[
+			"BuilderSans swsh",
+			"Unsupported feature: swsh"
+		],
+		[
+			"BuilderSans titl",
+			"Unsupported feature: titl"
+		],
+		[
+			"BuilderSans tjmo",
+			"Unsupported feature: tjmo"
+		],
+		[
+			"BuilderSans tnam",
+			"Unsupported feature: tnam"
+		],
+		[
+			"BuilderSans tnum",
+			"Unsupported feature: tnum"
+		],
+		[
+			"BuilderSans trad",
+			"Unsupported feature: trad"
+		],
+		[
+			"BuilderSans twid",
+			"Unsupported feature: twid"
+		],
+		[
+			"BuilderSans unic",
+			"Unsupported feature: unic"
+		],
+		[
+			"BuilderSans valt",
+			"Unsupported feature: valt"
+		],
+		[
+			"BuilderSans vapk",
+			"Unsupported feature: vapk"
+		],
+		[
+			"BuilderSans vatu",
+			"Unsupported feature: vatu"
+		],
+		[
+			"BuilderSans vchw",
+			"Unsupported feature: vchw"
+		],
+		[
+			"BuilderSans vert",
+			"Unsupported feature: vert"
+		],
+		[
+			"BuilderSans vhal",
+			"Unsupported feature: vhal"
+		],
+		[
+			"BuilderSans vjmo",
+			"Unsupported feature: vjmo"
+		],
+		[
+			"BuilderSans vkna",
+			"Unsupported feature: vkna"
+		],
+		[
+			"BuilderSans vkrn",
+			"Unsupported feature: vkrn"
+		],
+		[
+			"BuilderSans vpal",
+			"Unsupported feature: vpal"
+		],
+		[
+			"BuilderSans vrt2",
+			"Unsupported feature: vrt2"
+		],
+		[
+			"BuilderSans vrtr",
+			"Unsupported feature: vrtr"
+		],
+		[
+			"BuilderSans zero",
+			""
+		],
+		[
+			"BuilderSans ss01",
+			"Unsupported feature: ss01"
+		],
+		[
+			"BuilderSans cv01",
+			"Unsupported feature: cv01"
+		],
+		[
+			"BuilderSans ss02",
+			"Unsupported feature: ss02"
+		],
+		[
+			"BuilderSans cv02",
+			"Unsupported feature: cv02"
+		],
+		[
+			"BuilderSans ss03",
+			""
+		],
+		[
+			"BuilderSans cv03",
+			"Unsupported feature: cv03"
+		],
+		[
+			"BuilderSans ss04",
+			"Unsupported feature: ss04"
+		],
+		[
+			"BuilderSans cv04",
+			"Unsupported feature: cv04"
+		],
+		[
+			"BuilderSans ss05",
+			"Unsupported feature: ss05"
+		],
+		[
+			"BuilderSans cv05",
+			"Unsupported feature: cv05"
+		],
+		[
+			"BuilderSans ss06",
+			"Unsupported feature: ss06"
+		],
+		[
+			"BuilderSans cv06",
+			"Unsupported feature: cv06"
+		],
+		[
+			"BuilderSans ss07",
+			"Unsupported feature: ss07"
+		],
+		[
+			"BuilderSans cv07",
+			"Unsupported feature: cv07"
+		],
+		[
+			"BuilderSans ss08",
+			"Unsupported feature: ss08"
+		],
+		[
+			"BuilderSans cv08",
+			"Unsupported feature: cv08"
+		],
+		[
+			"BuilderSans ss09",
+			"Unsupported feature: ss09"
+		],
+		[
+			"BuilderSans cv09",
+			"Unsupported feature: cv09"
+		],
+		[
+			"BuilderSans ss10",
+			"Unsupported feature: ss10"
+		],
+		[
+			"BuilderSans cv10",
+			"Unsupported feature: cv10"
+		],
+		[
+			"BuilderSans ss11",
+			"Unsupported feature: ss11"
+		],
+		[
+			"BuilderSans cv11",
+			"Unsupported feature: cv11"
+		],
+		[
+			"BuilderSans ss12",
+			"Unsupported feature: ss12"
+		],
+		[
+			"BuilderSans cv12",
+			"Unsupported feature: cv12"
+		],
+		[
+			"BuilderSans ss13",
+			"Unsupported feature: ss13"
+		],
+		[
+			"BuilderSans cv13",
+			"Unsupported feature: cv13"
+		],
+		[
+			"BuilderSans ss14",
+			"Unsupported feature: ss14"
+		],
+		[
+			"BuilderSans cv14",
+			"Unsupported feature: cv14"
+		],
+		[
+			"BuilderSans ss15",
+			"Unsupported feature: ss15"
+		],
+		[
+			"BuilderSans cv15",
+			"Unsupported feature: cv15"
+		],
+		[
+			"BuilderSans ss16",
+			"Unsupported feature: ss16"
+		],
+		[
+			"BuilderSans cv16",
+			"Unsupported feature: cv16"
+		],
+		[
+			"BuilderSans ss17",
+			"Unsupported feature: ss17"
+		],
+		[
+			"BuilderSans cv17",
+			"Unsupported feature: cv17"
+		],
+		[
+			"BuilderSans ss18",
+			"Unsupported feature: ss18"
+		],
+		[
+			"BuilderSans cv18",
+			"Unsupported feature: cv18"
+		],
+		[
+			"BuilderSans ss19",
+			"Unsupported feature: ss19"
+		],
+		[
+			"BuilderSans cv19",
+			"Unsupported feature: cv19"
+		],
+		[
+			"BuilderSans ss20",
+			"Unsupported feature: ss20"
+		],
+		[
+			"BuilderSans cv20",
+			"Unsupported feature: cv20"
+		],
+		[
+			"FredokaOne aalt",
+			"Unsupported feature: aalt"
+		],
+		[
+			"FredokaOne abvf",
+			"Unsupported feature: abvf"
+		],
+		[
+			"FredokaOne abvm",
+			"Unsupported feature: abvm"
+		],
+		[
+			"FredokaOne abvs",
+			"Unsupported feature: abvs"
+		],
+		[
+			"FredokaOne afrc",
+			"Unsupported feature: afrc"
+		],
+		[
+			"FredokaOne akhn",
+			"Unsupported feature: akhn"
+		],
+		[
+			"FredokaOne apkn",
+			"Unsupported feature: apkn"
+		],
+		[
+			"FredokaOne blwf",
+			"Unsupported feature: blwf"
+		],
+		[
+			"FredokaOne blwm",
+			"Unsupported feature: blwm"
+		],
+		[
+			"FredokaOne blws",
+			"Unsupported feature: blws"
+		],
+		[
+			"FredokaOne calt",
+			""
+		],
+		[
+			"FredokaOne case",
+			"Unsupported feature: case"
+		],
+		[
+			"FredokaOne ccmp",
+			"Unsupported feature: ccmp"
+		],
+		[
+			"FredokaOne cfar",
+			"Unsupported feature: cfar"
+		],
+		[
+			"FredokaOne chws",
+			"Unsupported feature: chws"
+		],
+		[
+			"FredokaOne cjct",
+			"Unsupported feature: cjct"
+		],
+		[
+			"FredokaOne clig",
+			"Unsupported feature: clig"
+		],
+		[
+			"FredokaOne cpct",
+			"Unsupported feature: cpct"
+		],
+		[
+			"FredokaOne cpsp",
+			"Unsupported feature: cpsp"
+		],
+		[
+			"FredokaOne cswh",
+			"Unsupported feature: cswh"
+		],
+		[
+			"FredokaOne curs",
+			"Unsupported feature: curs"
+		],
+		[
+			"FredokaOne c2pc",
+			"Unsupported feature: c2pc"
+		],
+		[
+			"FredokaOne c2sc",
+			"Unsupported feature: c2sc"
+		],
+		[
+			"FredokaOne dist",
+			"Unsupported feature: dist"
+		],
+		[
+			"FredokaOne dlig",
+			"Unsupported feature: dlig"
+		],
+		[
+			"FredokaOne dnom",
+			"Unsupported feature: dnom"
+		],
+		[
+			"FredokaOne dtls",
+			"Unsupported feature: dtls"
+		],
+		[
+			"FredokaOne expt",
+			"Unsupported feature: expt"
+		],
+		[
+			"FredokaOne falt",
+			"Unsupported feature: falt"
+		],
+		[
+			"FredokaOne fin2",
+			"Unsupported feature: fin2"
+		],
+		[
+			"FredokaOne fin3",
+			"Unsupported feature: fin3"
+		],
+		[
+			"FredokaOne fina",
+			"Unsupported feature: fina"
+		],
+		[
+			"FredokaOne flac",
+			"Unsupported feature: flac"
+		],
+		[
+			"FredokaOne frac",
+			"Unsupported feature: frac"
+		],
+		[
+			"FredokaOne fwid",
+			"Unsupported feature: fwid"
+		],
+		[
+			"FredokaOne half",
+			"Unsupported feature: half"
+		],
+		[
+			"FredokaOne haln",
+			"Unsupported feature: haln"
+		],
+		[
+			"FredokaOne halt",
+			"Unsupported feature: halt"
+		],
+		[
+			"FredokaOne hist",
+			"Unsupported feature: hist"
+		],
+		[
+			"FredokaOne hkna",
+			"Unsupported feature: hkna"
+		],
+		[
+			"FredokaOne hlig",
+			"Unsupported feature: hlig"
+		],
+		[
+			"FredokaOne hngl",
+			"Unsupported feature: hngl"
+		],
+		[
+			"FredokaOne hojo",
+			"Unsupported feature: hojo"
+		],
+		[
+			"FredokaOne hwid",
+			"Unsupported feature: hwid"
+		],
+		[
+			"FredokaOne init",
+			"Unsupported feature: init"
+		],
+		[
+			"FredokaOne isol",
+			"Unsupported feature: isol"
+		],
+		[
+			"FredokaOne ital",
+			"Unsupported feature: ital"
+		],
+		[
+			"FredokaOne jalt",
+			"Unsupported feature: jalt"
+		],
+		[
+			"FredokaOne jp78",
+			"Unsupported feature: jp78"
+		],
+		[
+			"FredokaOne jp83",
+			"Unsupported feature: jp83"
+		],
+		[
+			"FredokaOne jp90",
+			"Unsupported feature: jp90"
+		],
+		[
+			"FredokaOne jp04",
+			"Unsupported feature: jp04"
+		],
+		[
+			"FredokaOne kern",
+			"Unsupported feature: kern"
+		],
+		[
+			"FredokaOne lfbd",
+			"Unsupported feature: lfbd"
+		],
+		[
+			"FredokaOne liga",
+			""
+		],
+		[
+			"FredokaOne ljmo",
+			"Unsupported feature: ljmo"
+		],
+		[
+			"FredokaOne lnum",
+			"Unsupported feature: lnum"
+		],
+		[
+			"FredokaOne locl",
+			"Unsupported feature: locl"
+		],
+		[
+			"FredokaOne ltra",
+			"Unsupported feature: ltra"
+		],
+		[
+			"FredokaOne ltrm",
+			"Unsupported feature: ltrm"
+		],
+		[
+			"FredokaOne mark",
+			"Unsupported feature: mark"
+		],
+		[
+			"FredokaOne med2",
+			"Unsupported feature: med2"
+		],
+		[
+			"FredokaOne medi",
+			"Unsupported feature: medi"
+		],
+		[
+			"FredokaOne mgrk",
+			"Unsupported feature: mgrk"
+		],
+		[
+			"FredokaOne mkmk",
+			"Unsupported feature: mkmk"
+		],
+		[
+			"FredokaOne mset",
+			"Unsupported feature: mset"
+		],
+		[
+			"FredokaOne nalt",
+			"Unsupported feature: nalt"
+		],
+		[
+			"FredokaOne nlck",
+			"Unsupported feature: nlck"
+		],
+		[
+			"FredokaOne nukt",
+			"Unsupported feature: nukt"
+		],
+		[
+			"FredokaOne numr",
+			"Unsupported feature: numr"
+		],
+		[
+			"FredokaOne onum",
+			"Unsupported feature: onum"
+		],
+		[
+			"FredokaOne opbd",
+			"Unsupported feature: opbd"
+		],
+		[
+			"FredokaOne ordn",
+			"Unsupported feature: ordn"
+		],
+		[
+			"FredokaOne ornm",
+			"Unsupported feature: ornm"
+		],
+		[
+			"FredokaOne palt",
+			"Unsupported feature: palt"
+		],
+		[
+			"FredokaOne pcap",
+			"Unsupported feature: pcap"
+		],
+		[
+			"FredokaOne pkna",
+			"Unsupported feature: pkna"
+		],
+		[
+			"FredokaOne pnum",
+			"Unsupported feature: pnum"
+		],
+		[
+			"FredokaOne pref",
+			"Unsupported feature: pref"
+		],
+		[
+			"FredokaOne pres",
+			"Unsupported feature: pres"
+		],
+		[
+			"FredokaOne pstf",
+			"Unsupported feature: pstf"
+		],
+		[
+			"FredokaOne psts",
+			"Unsupported feature: psts"
+		],
+		[
+			"FredokaOne pwid",
+			"Unsupported feature: pwid"
+		],
+		[
+			"FredokaOne qwid",
+			"Unsupported feature: qwid"
+		],
+		[
+			"FredokaOne rand",
+			"Unsupported feature: rand"
+		],
+		[
+			"FredokaOne rclt",
+			"Unsupported feature: rclt"
+		],
+		[
+			"FredokaOne rkrf",
+			"Unsupported feature: rkrf"
+		],
+		[
+			"FredokaOne rlig",
+			"Unsupported feature: rlig"
+		],
+		[
+			"FredokaOne rphf",
+			"Unsupported feature: rphf"
+		],
+		[
+			"FredokaOne rtbd",
+			"Unsupported feature: rtbd"
+		],
+		[
+			"FredokaOne rtla",
+			"Unsupported feature: rtla"
+		],
+		[
+			"FredokaOne rtlm",
+			"Unsupported feature: rtlm"
+		],
+		[
+			"FredokaOne ruby",
+			"Unsupported feature: ruby"
+		],
+		[
+			"FredokaOne rvrn",
+			"Unsupported feature: rvrn"
+		],
+		[
+			"FredokaOne salt",
+			"Unsupported feature: salt"
+		],
+		[
+			"FredokaOne sinf",
+			"Unsupported feature: sinf"
+		],
+		[
+			"FredokaOne size",
+			"Unsupported feature: size"
+		],
+		[
+			"FredokaOne smcp",
+			"Unsupported feature: smcp"
+		],
+		[
+			"FredokaOne smpl",
+			"Unsupported feature: smpl"
+		],
+		[
+			"FredokaOne ssty",
+			"Unsupported feature: ssty"
+		],
+		[
+			"FredokaOne stch",
+			"Unsupported feature: stch"
+		],
+		[
+			"FredokaOne subs",
+			"Unsupported feature: subs"
+		],
+		[
+			"FredokaOne sups",
+			"Unsupported feature: sups"
+		],
+		[
+			"FredokaOne swsh",
+			"Unsupported feature: swsh"
+		],
+		[
+			"FredokaOne titl",
+			"Unsupported feature: titl"
+		],
+		[
+			"FredokaOne tjmo",
+			"Unsupported feature: tjmo"
+		],
+		[
+			"FredokaOne tnam",
+			"Unsupported feature: tnam"
+		],
+		[
+			"FredokaOne tnum",
+			"Unsupported feature: tnum"
+		],
+		[
+			"FredokaOne trad",
+			"Unsupported feature: trad"
+		],
+		[
+			"FredokaOne twid",
+			"Unsupported feature: twid"
+		],
+		[
+			"FredokaOne unic",
+			"Unsupported feature: unic"
+		],
+		[
+			"FredokaOne valt",
+			"Unsupported feature: valt"
+		],
+		[
+			"FredokaOne vapk",
+			"Unsupported feature: vapk"
+		],
+		[
+			"FredokaOne vatu",
+			"Unsupported feature: vatu"
+		],
+		[
+			"FredokaOne vchw",
+			"Unsupported feature: vchw"
+		],
+		[
+			"FredokaOne vert",
+			"Unsupported feature: vert"
+		],
+		[
+			"FredokaOne vhal",
+			"Unsupported feature: vhal"
+		],
+		[
+			"FredokaOne vjmo",
+			"Unsupported feature: vjmo"
+		],
+		[
+			"FredokaOne vkna",
+			"Unsupported feature: vkna"
+		],
+		[
+			"FredokaOne vkrn",
+			"Unsupported feature: vkrn"
+		],
+		[
+			"FredokaOne vpal",
+			"Unsupported feature: vpal"
+		],
+		[
+			"FredokaOne vrt2",
+			"Unsupported feature: vrt2"
+		],
+		[
+			"FredokaOne vrtr",
+			"Unsupported feature: vrtr"
+		],
+		[
+			"FredokaOne zero",
+			""
+		],
+		[
+			"FredokaOne ss01",
+			"Unsupported feature: ss01"
+		],
+		[
+			"FredokaOne cv01",
+			"Unsupported feature: cv01"
+		],
+		[
+			"FredokaOne ss02",
+			"Unsupported feature: ss02"
+		],
+		[
+			"FredokaOne cv02",
+			"Unsupported feature: cv02"
+		],
+		[
+			"FredokaOne ss03",
+			""
+		],
+		[
+			"FredokaOne cv03",
+			"Unsupported feature: cv03"
+		],
+		[
+			"FredokaOne ss04",
+			"Unsupported feature: ss04"
+		],
+		[
+			"FredokaOne cv04",
+			"Unsupported feature: cv04"
+		],
+		[
+			"FredokaOne ss05",
+			"Unsupported feature: ss05"
+		],
+		[
+			"FredokaOne cv05",
+			"Unsupported feature: cv05"
+		],
+		[
+			"FredokaOne ss06",
+			"Unsupported feature: ss06"
+		],
+		[
+			"FredokaOne cv06",
+			"Unsupported feature: cv06"
+		],
+		[
+			"FredokaOne ss07",
+			"Unsupported feature: ss07"
+		],
+		[
+			"FredokaOne cv07",
+			"Unsupported feature: cv07"
+		],
+		[
+			"FredokaOne ss08",
+			"Unsupported feature: ss08"
+		],
+		[
+			"FredokaOne cv08",
+			"Unsupported feature: cv08"
+		],
+		[
+			"FredokaOne ss09",
+			"Unsupported feature: ss09"
+		],
+		[
+			"FredokaOne cv09",
+			"Unsupported feature: cv09"
+		],
+		[
+			"FredokaOne ss10",
+			"Unsupported feature: ss10"
+		],
+		[
+			"FredokaOne cv10",
+			"Unsupported feature: cv10"
+		],
+		[
+			"FredokaOne ss11",
+			"Unsupported feature: ss11"
+		],
+		[
+			"FredokaOne cv11",
+			"Unsupported feature: cv11"
+		],
+		[
+			"FredokaOne ss12",
+			"Unsupported feature: ss12"
+		],
+		[
+			"FredokaOne cv12",
+			"Unsupported feature: cv12"
+		],
+		[
+			"FredokaOne ss13",
+			"Unsupported feature: ss13"
+		],
+		[
+			"FredokaOne cv13",
+			"Unsupported feature: cv13"
+		],
+		[
+			"FredokaOne ss14",
+			"Unsupported feature: ss14"
+		],
+		[
+			"FredokaOne cv14",
+			"Unsupported feature: cv14"
+		],
+		[
+			"FredokaOne ss15",
+			"Unsupported feature: ss15"
+		],
+		[
+			"FredokaOne cv15",
+			"Unsupported feature: cv15"
+		],
+		[
+			"FredokaOne ss16",
+			"Unsupported feature: ss16"
+		],
+		[
+			"FredokaOne cv16",
+			"Unsupported feature: cv16"
+		],
+		[
+			"FredokaOne ss17",
+			"Unsupported feature: ss17"
+		],
+		[
+			"FredokaOne cv17",
+			"Unsupported feature: cv17"
+		],
+		[
+			"FredokaOne ss18",
+			"Unsupported feature: ss18"
+		],
+		[
+			"FredokaOne cv18",
+			"Unsupported feature: cv18"
+		],
+		[
+			"FredokaOne ss19",
+			"Unsupported feature: ss19"
+		],
+		[
+			"FredokaOne cv19",
+			"Unsupported feature: cv19"
+		],
+		[
+			"FredokaOne ss20",
+			"Unsupported feature: ss20"
+		],
+		[
+			"FredokaOne cv20",
+			"Unsupported feature: cv20"
+		],
+		[
+			"Inconsolata aalt",
+			"Unsupported feature: aalt"
+		],
+		[
+			"Inconsolata abvf",
+			"Unsupported feature: abvf"
+		],
+		[
+			"Inconsolata abvm",
+			"Unsupported feature: abvm"
+		],
+		[
+			"Inconsolata abvs",
+			"Unsupported feature: abvs"
+		],
+		[
+			"Inconsolata afrc",
+			"Unsupported feature: afrc"
+		],
+		[
+			"Inconsolata akhn",
+			"Unsupported feature: akhn"
+		],
+		[
+			"Inconsolata apkn",
+			"Unsupported feature: apkn"
+		],
+		[
+			"Inconsolata blwf",
+			"Unsupported feature: blwf"
+		],
+		[
+			"Inconsolata blwm",
+			"Unsupported feature: blwm"
+		],
+		[
+			"Inconsolata blws",
+			"Unsupported feature: blws"
+		],
+		[
+			"Inconsolata calt",
+			""
+		],
+		[
+			"Inconsolata case",
+			"Unsupported feature: case"
+		],
+		[
+			"Inconsolata ccmp",
+			"Unsupported feature: ccmp"
+		],
+		[
+			"Inconsolata cfar",
+			"Unsupported feature: cfar"
+		],
+		[
+			"Inconsolata chws",
+			"Unsupported feature: chws"
+		],
+		[
+			"Inconsolata cjct",
+			"Unsupported feature: cjct"
+		],
+		[
+			"Inconsolata clig",
+			"Unsupported feature: clig"
+		],
+		[
+			"Inconsolata cpct",
+			"Unsupported feature: cpct"
+		],
+		[
+			"Inconsolata cpsp",
+			"Unsupported feature: cpsp"
+		],
+		[
+			"Inconsolata cswh",
+			"Unsupported feature: cswh"
+		],
+		[
+			"Inconsolata curs",
+			"Unsupported feature: curs"
+		],
+		[
+			"Inconsolata c2pc",
+			"Unsupported feature: c2pc"
+		],
+		[
+			"Inconsolata c2sc",
+			"Unsupported feature: c2sc"
+		],
+		[
+			"Inconsolata dist",
+			"Unsupported feature: dist"
+		],
+		[
+			"Inconsolata dlig",
+			"Unsupported feature: dlig"
+		],
+		[
+			"Inconsolata dnom",
+			"Unsupported feature: dnom"
+		],
+		[
+			"Inconsolata dtls",
+			"Unsupported feature: dtls"
+		],
+		[
+			"Inconsolata expt",
+			"Unsupported feature: expt"
+		],
+		[
+			"Inconsolata falt",
+			"Unsupported feature: falt"
+		],
+		[
+			"Inconsolata fin2",
+			"Unsupported feature: fin2"
+		],
+		[
+			"Inconsolata fin3",
+			"Unsupported feature: fin3"
+		],
+		[
+			"Inconsolata fina",
+			"Unsupported feature: fina"
+		],
+		[
+			"Inconsolata flac",
+			"Unsupported feature: flac"
+		],
+		[
+			"Inconsolata frac",
+			"Unsupported feature: frac"
+		],
+		[
+			"Inconsolata fwid",
+			"Unsupported feature: fwid"
+		],
+		[
+			"Inconsolata half",
+			"Unsupported feature: half"
+		],
+		[
+			"Inconsolata haln",
+			"Unsupported feature: haln"
+		],
+		[
+			"Inconsolata halt",
+			"Unsupported feature: halt"
+		],
+		[
+			"Inconsolata hist",
+			"Unsupported feature: hist"
+		],
+		[
+			"Inconsolata hkna",
+			"Unsupported feature: hkna"
+		],
+		[
+			"Inconsolata hlig",
+			"Unsupported feature: hlig"
+		],
+		[
+			"Inconsolata hngl",
+			"Unsupported feature: hngl"
+		],
+		[
+			"Inconsolata hojo",
+			"Unsupported feature: hojo"
+		],
+		[
+			"Inconsolata hwid",
+			"Unsupported feature: hwid"
+		],
+		[
+			"Inconsolata init",
+			"Unsupported feature: init"
+		],
+		[
+			"Inconsolata isol",
+			"Unsupported feature: isol"
+		],
+		[
+			"Inconsolata ital",
+			"Unsupported feature: ital"
+		],
+		[
+			"Inconsolata jalt",
+			"Unsupported feature: jalt"
+		],
+		[
+			"Inconsolata jp78",
+			"Unsupported feature: jp78"
+		],
+		[
+			"Inconsolata jp83",
+			"Unsupported feature: jp83"
+		],
+		[
+			"Inconsolata jp90",
+			"Unsupported feature: jp90"
+		],
+		[
+			"Inconsolata jp04",
+			"Unsupported feature: jp04"
+		],
+		[
+			"Inconsolata kern",
+			"Unsupported feature: kern"
+		],
+		[
+			"Inconsolata lfbd",
+			"Unsupported feature: lfbd"
+		],
+		[
+			"Inconsolata liga",
+			""
+		],
+		[
+			"Inconsolata ljmo",
+			"Unsupported feature: ljmo"
+		],
+		[
+			"Inconsolata lnum",
+			"Unsupported feature: lnum"
+		],
+		[
+			"Inconsolata locl",
+			"Unsupported feature: locl"
+		],
+		[
+			"Inconsolata ltra",
+			"Unsupported feature: ltra"
+		],
+		[
+			"Inconsolata ltrm",
+			"Unsupported feature: ltrm"
+		],
+		[
+			"Inconsolata mark",
+			"Unsupported feature: mark"
+		],
+		[
+			"Inconsolata med2",
+			"Unsupported feature: med2"
+		],
+		[
+			"Inconsolata medi",
+			"Unsupported feature: medi"
+		],
+		[
+			"Inconsolata mgrk",
+			"Unsupported feature: mgrk"
+		],
+		[
+			"Inconsolata mkmk",
+			"Unsupported feature: mkmk"
+		],
+		[
+			"Inconsolata mset",
+			"Unsupported feature: mset"
+		],
+		[
+			"Inconsolata nalt",
+			"Unsupported feature: nalt"
+		],
+		[
+			"Inconsolata nlck",
+			"Unsupported feature: nlck"
+		],
+		[
+			"Inconsolata nukt",
+			"Unsupported feature: nukt"
+		],
+		[
+			"Inconsolata numr",
+			"Unsupported feature: numr"
+		],
+		[
+			"Inconsolata onum",
+			"Unsupported feature: onum"
+		],
+		[
+			"Inconsolata opbd",
+			"Unsupported feature: opbd"
+		],
+		[
+			"Inconsolata ordn",
+			"Unsupported feature: ordn"
+		],
+		[
+			"Inconsolata ornm",
+			"Unsupported feature: ornm"
+		],
+		[
+			"Inconsolata palt",
+			"Unsupported feature: palt"
+		],
+		[
+			"Inconsolata pcap",
+			"Unsupported feature: pcap"
+		],
+		[
+			"Inconsolata pkna",
+			"Unsupported feature: pkna"
+		],
+		[
+			"Inconsolata pnum",
+			"Unsupported feature: pnum"
+		],
+		[
+			"Inconsolata pref",
+			"Unsupported feature: pref"
+		],
+		[
+			"Inconsolata pres",
+			"Unsupported feature: pres"
+		],
+		[
+			"Inconsolata pstf",
+			"Unsupported feature: pstf"
+		],
+		[
+			"Inconsolata psts",
+			"Unsupported feature: psts"
+		],
+		[
+			"Inconsolata pwid",
+			"Unsupported feature: pwid"
+		],
+		[
+			"Inconsolata qwid",
+			"Unsupported feature: qwid"
+		],
+		[
+			"Inconsolata rand",
+			"Unsupported feature: rand"
+		],
+		[
+			"Inconsolata rclt",
+			"Unsupported feature: rclt"
+		],
+		[
+			"Inconsolata rkrf",
+			"Unsupported feature: rkrf"
+		],
+		[
+			"Inconsolata rlig",
+			"Unsupported feature: rlig"
+		],
+		[
+			"Inconsolata rphf",
+			"Unsupported feature: rphf"
+		],
+		[
+			"Inconsolata rtbd",
+			"Unsupported feature: rtbd"
+		],
+		[
+			"Inconsolata rtla",
+			"Unsupported feature: rtla"
+		],
+		[
+			"Inconsolata rtlm",
+			"Unsupported feature: rtlm"
+		],
+		[
+			"Inconsolata ruby",
+			"Unsupported feature: ruby"
+		],
+		[
+			"Inconsolata rvrn",
+			"Unsupported feature: rvrn"
+		],
+		[
+			"Inconsolata salt",
+			"Unsupported feature: salt"
+		],
+		[
+			"Inconsolata sinf",
+			"Unsupported feature: sinf"
+		],
+		[
+			"Inconsolata size",
+			"Unsupported feature: size"
+		],
+		[
+			"Inconsolata smcp",
+			"Unsupported feature: smcp"
+		],
+		[
+			"Inconsolata smpl",
+			"Unsupported feature: smpl"
+		],
+		[
+			"Inconsolata ssty",
+			"Unsupported feature: ssty"
+		],
+		[
+			"Inconsolata stch",
+			"Unsupported feature: stch"
+		],
+		[
+			"Inconsolata subs",
+			"Unsupported feature: subs"
+		],
+		[
+			"Inconsolata sups",
+			"Unsupported feature: sups"
+		],
+		[
+			"Inconsolata swsh",
+			"Unsupported feature: swsh"
+		],
+		[
+			"Inconsolata titl",
+			"Unsupported feature: titl"
+		],
+		[
+			"Inconsolata tjmo",
+			"Unsupported feature: tjmo"
+		],
+		[
+			"Inconsolata tnam",
+			"Unsupported feature: tnam"
+		],
+		[
+			"Inconsolata tnum",
+			"Unsupported feature: tnum"
+		],
+		[
+			"Inconsolata trad",
+			"Unsupported feature: trad"
+		],
+		[
+			"Inconsolata twid",
+			"Unsupported feature: twid"
+		],
+		[
+			"Inconsolata unic",
+			"Unsupported feature: unic"
+		],
+		[
+			"Inconsolata valt",
+			"Unsupported feature: valt"
+		],
+		[
+			"Inconsolata vapk",
+			"Unsupported feature: vapk"
+		],
+		[
+			"Inconsolata vatu",
+			"Unsupported feature: vatu"
+		],
+		[
+			"Inconsolata vchw",
+			"Unsupported feature: vchw"
+		],
+		[
+			"Inconsolata vert",
+			"Unsupported feature: vert"
+		],
+		[
+			"Inconsolata vhal",
+			"Unsupported feature: vhal"
+		],
+		[
+			"Inconsolata vjmo",
+			"Unsupported feature: vjmo"
+		],
+		[
+			"Inconsolata vkna",
+			"Unsupported feature: vkna"
+		],
+		[
+			"Inconsolata vkrn",
+			"Unsupported feature: vkrn"
+		],
+		[
+			"Inconsolata vpal",
+			"Unsupported feature: vpal"
+		],
+		[
+			"Inconsolata vrt2",
+			"Unsupported feature: vrt2"
+		],
+		[
+			"Inconsolata vrtr",
+			"Unsupported feature: vrtr"
+		],
+		[
+			"Inconsolata zero",
+			""
+		],
+		[
+			"Inconsolata ss01",
+			"Unsupported feature: ss01"
+		],
+		[
+			"Inconsolata cv01",
+			"Unsupported feature: cv01"
+		],
+		[
+			"Inconsolata ss02",
+			"Unsupported feature: ss02"
+		],
+		[
+			"Inconsolata cv02",
+			"Unsupported feature: cv02"
+		],
+		[
+			"Inconsolata ss03",
+			""
+		],
+		[
+			"Inconsolata cv03",
+			"Unsupported feature: cv03"
+		],
+		[
+			"Inconsolata ss04",
+			"Unsupported feature: ss04"
+		],
+		[
+			"Inconsolata cv04",
+			"Unsupported feature: cv04"
+		],
+		[
+			"Inconsolata ss05",
+			"Unsupported feature: ss05"
+		],
+		[
+			"Inconsolata cv05",
+			"Unsupported feature: cv05"
+		],
+		[
+			"Inconsolata ss06",
+			"Unsupported feature: ss06"
+		],
+		[
+			"Inconsolata cv06",
+			"Unsupported feature: cv06"
+		],
+		[
+			"Inconsolata ss07",
+			"Unsupported feature: ss07"
+		],
+		[
+			"Inconsolata cv07",
+			"Unsupported feature: cv07"
+		],
+		[
+			"Inconsolata ss08",
+			"Unsupported feature: ss08"
+		],
+		[
+			"Inconsolata cv08",
+			"Unsupported feature: cv08"
+		],
+		[
+			"Inconsolata ss09",
+			"Unsupported feature: ss09"
+		],
+		[
+			"Inconsolata cv09",
+			"Unsupported feature: cv09"
+		],
+		[
+			"Inconsolata ss10",
+			"Unsupported feature: ss10"
+		],
+		[
+			"Inconsolata cv10",
+			"Unsupported feature: cv10"
+		],
+		[
+			"Inconsolata ss11",
+			"Unsupported feature: ss11"
+		],
+		[
+			"Inconsolata cv11",
+			"Unsupported feature: cv11"
+		],
+		[
+			"Inconsolata ss12",
+			"Unsupported feature: ss12"
+		],
+		[
+			"Inconsolata cv12",
+			"Unsupported feature: cv12"
+		],
+		[
+			"Inconsolata ss13",
+			"Unsupported feature: ss13"
+		],
+		[
+			"Inconsolata cv13",
+			"Unsupported feature: cv13"
+		],
+		[
+			"Inconsolata ss14",
+			"Unsupported feature: ss14"
+		],
+		[
+			"Inconsolata cv14",
+			"Unsupported feature: cv14"
+		],
+		[
+			"Inconsolata ss15",
+			"Unsupported feature: ss15"
+		],
+		[
+			"Inconsolata cv15",
+			"Unsupported feature: cv15"
+		],
+		[
+			"Inconsolata ss16",
+			"Unsupported feature: ss16"
+		],
+		[
+			"Inconsolata cv16",
+			"Unsupported feature: cv16"
+		],
+		[
+			"Inconsolata ss17",
+			"Unsupported feature: ss17"
+		],
+		[
+			"Inconsolata cv17",
+			"Unsupported feature: cv17"
+		],
+		[
+			"Inconsolata ss18",
+			"Unsupported feature: ss18"
+		],
+		[
+			"Inconsolata cv18",
+			"Unsupported feature: cv18"
+		],
+		[
+			"Inconsolata ss19",
+			"Unsupported feature: ss19"
+		],
+		[
+			"Inconsolata cv19",
+			"Unsupported feature: cv19"
+		],
+		[
+			"Inconsolata ss20",
+			"Unsupported feature: ss20"
+		],
+		[
+			"Inconsolata cv20",
+			"Unsupported feature: cv20"
+		],
+		[
+			"Merriweather aalt",
+			"Unsupported feature: aalt"
+		],
+		[
+			"Merriweather abvf",
+			"Unsupported feature: abvf"
+		],
+		[
+			"Merriweather abvm",
+			"Unsupported feature: abvm"
+		],
+		[
+			"Merriweather abvs",
+			"Unsupported feature: abvs"
+		],
+		[
+			"Merriweather afrc",
+			"Unsupported feature: afrc"
+		],
+		[
+			"Merriweather akhn",
+			"Unsupported feature: akhn"
+		],
+		[
+			"Merriweather apkn",
+			"Unsupported feature: apkn"
+		],
+		[
+			"Merriweather blwf",
+			"Unsupported feature: blwf"
+		],
+		[
+			"Merriweather blwm",
+			"Unsupported feature: blwm"
+		],
+		[
+			"Merriweather blws",
+			"Unsupported feature: blws"
+		],
+		[
+			"Merriweather calt",
+			""
+		],
+		[
+			"Merriweather case",
+			"Unsupported feature: case"
+		],
+		[
+			"Merriweather ccmp",
+			"Unsupported feature: ccmp"
+		],
+		[
+			"Merriweather cfar",
+			"Unsupported feature: cfar"
+		],
+		[
+			"Merriweather chws",
+			"Unsupported feature: chws"
+		],
+		[
+			"Merriweather cjct",
+			"Unsupported feature: cjct"
+		],
+		[
+			"Merriweather clig",
+			"Unsupported feature: clig"
+		],
+		[
+			"Merriweather cpct",
+			"Unsupported feature: cpct"
+		],
+		[
+			"Merriweather cpsp",
+			"Unsupported feature: cpsp"
+		],
+		[
+			"Merriweather cswh",
+			"Unsupported feature: cswh"
+		],
+		[
+			"Merriweather curs",
+			"Unsupported feature: curs"
+		],
+		[
+			"Merriweather c2pc",
+			"Unsupported feature: c2pc"
+		],
+		[
+			"Merriweather c2sc",
+			"Unsupported feature: c2sc"
+		],
+		[
+			"Merriweather dist",
+			"Unsupported feature: dist"
+		],
+		[
+			"Merriweather dlig",
+			"Unsupported feature: dlig"
+		],
+		[
+			"Merriweather dnom",
+			"Unsupported feature: dnom"
+		],
+		[
+			"Merriweather dtls",
+			"Unsupported feature: dtls"
+		],
+		[
+			"Merriweather expt",
+			"Unsupported feature: expt"
+		],
+		[
+			"Merriweather falt",
+			"Unsupported feature: falt"
+		],
+		[
+			"Merriweather fin2",
+			"Unsupported feature: fin2"
+		],
+		[
+			"Merriweather fin3",
+			"Unsupported feature: fin3"
+		],
+		[
+			"Merriweather fina",
+			"Unsupported feature: fina"
+		],
+		[
+			"Merriweather flac",
+			"Unsupported feature: flac"
+		],
+		[
+			"Merriweather frac",
+			"Unsupported feature: frac"
+		],
+		[
+			"Merriweather fwid",
+			"Unsupported feature: fwid"
+		],
+		[
+			"Merriweather half",
+			"Unsupported feature: half"
+		],
+		[
+			"Merriweather haln",
+			"Unsupported feature: haln"
+		],
+		[
+			"Merriweather halt",
+			"Unsupported feature: halt"
+		],
+		[
+			"Merriweather hist",
+			"Unsupported feature: hist"
+		],
+		[
+			"Merriweather hkna",
+			"Unsupported feature: hkna"
+		],
+		[
+			"Merriweather hlig",
+			"Unsupported feature: hlig"
+		],
+		[
+			"Merriweather hngl",
+			"Unsupported feature: hngl"
+		],
+		[
+			"Merriweather hojo",
+			"Unsupported feature: hojo"
+		],
+		[
+			"Merriweather hwid",
+			"Unsupported feature: hwid"
+		],
+		[
+			"Merriweather init",
+			"Unsupported feature: init"
+		],
+		[
+			"Merriweather isol",
+			"Unsupported feature: isol"
+		],
+		[
+			"Merriweather ital",
+			"Unsupported feature: ital"
+		],
+		[
+			"Merriweather jalt",
+			"Unsupported feature: jalt"
+		],
+		[
+			"Merriweather jp78",
+			"Unsupported feature: jp78"
+		],
+		[
+			"Merriweather jp83",
+			"Unsupported feature: jp83"
+		],
+		[
+			"Merriweather jp90",
+			"Unsupported feature: jp90"
+		],
+		[
+			"Merriweather jp04",
+			"Unsupported feature: jp04"
+		],
+		[
+			"Merriweather kern",
+			"Unsupported feature: kern"
+		],
+		[
+			"Merriweather lfbd",
+			"Unsupported feature: lfbd"
+		],
+		[
+			"Merriweather liga",
+			""
+		],
+		[
+			"Merriweather ljmo",
+			"Unsupported feature: ljmo"
+		],
+		[
+			"Merriweather lnum",
+			"Unsupported feature: lnum"
+		],
+		[
+			"Merriweather locl",
+			"Unsupported feature: locl"
+		],
+		[
+			"Merriweather ltra",
+			"Unsupported feature: ltra"
+		],
+		[
+			"Merriweather ltrm",
+			"Unsupported feature: ltrm"
+		],
+		[
+			"Merriweather mark",
+			"Unsupported feature: mark"
+		],
+		[
+			"Merriweather med2",
+			"Unsupported feature: med2"
+		],
+		[
+			"Merriweather medi",
+			"Unsupported feature: medi"
+		],
+		[
+			"Merriweather mgrk",
+			"Unsupported feature: mgrk"
+		],
+		[
+			"Merriweather mkmk",
+			"Unsupported feature: mkmk"
+		],
+		[
+			"Merriweather mset",
+			"Unsupported feature: mset"
+		],
+		[
+			"Merriweather nalt",
+			"Unsupported feature: nalt"
+		],
+		[
+			"Merriweather nlck",
+			"Unsupported feature: nlck"
+		],
+		[
+			"Merriweather nukt",
+			"Unsupported feature: nukt"
+		],
+		[
+			"Merriweather numr",
+			"Unsupported feature: numr"
+		],
+		[
+			"Merriweather onum",
+			"Unsupported feature: onum"
+		],
+		[
+			"Merriweather opbd",
+			"Unsupported feature: opbd"
+		],
+		[
+			"Merriweather ordn",
+			"Unsupported feature: ordn"
+		],
+		[
+			"Merriweather ornm",
+			"Unsupported feature: ornm"
+		],
+		[
+			"Merriweather palt",
+			"Unsupported feature: palt"
+		],
+		[
+			"Merriweather pcap",
+			"Unsupported feature: pcap"
+		],
+		[
+			"Merriweather pkna",
+			"Unsupported feature: pkna"
+		],
+		[
+			"Merriweather pnum",
+			"Unsupported feature: pnum"
+		],
+		[
+			"Merriweather pref",
+			"Unsupported feature: pref"
+		],
+		[
+			"Merriweather pres",
+			"Unsupported feature: pres"
+		],
+		[
+			"Merriweather pstf",
+			"Unsupported feature: pstf"
+		],
+		[
+			"Merriweather psts",
+			"Unsupported feature: psts"
+		],
+		[
+			"Merriweather pwid",
+			"Unsupported feature: pwid"
+		],
+		[
+			"Merriweather qwid",
+			"Unsupported feature: qwid"
+		],
+		[
+			"Merriweather rand",
+			"Unsupported feature: rand"
+		],
+		[
+			"Merriweather rclt",
+			"Unsupported feature: rclt"
+		],
+		[
+			"Merriweather rkrf",
+			"Unsupported feature: rkrf"
+		],
+		[
+			"Merriweather rlig",
+			"Unsupported feature: rlig"
+		],
+		[
+			"Merriweather rphf",
+			"Unsupported feature: rphf"
+		],
+		[
+			"Merriweather rtbd",
+			"Unsupported feature: rtbd"
+		],
+		[
+			"Merriweather rtla",
+			"Unsupported feature: rtla"
+		],
+		[
+			"Merriweather rtlm",
+			"Unsupported feature: rtlm"
+		],
+		[
+			"Merriweather ruby",
+			"Unsupported feature: ruby"
+		],
+		[
+			"Merriweather rvrn",
+			"Unsupported feature: rvrn"
+		],
+		[
+			"Merriweather salt",
+			"Unsupported feature: salt"
+		],
+		[
+			"Merriweather sinf",
+			"Unsupported feature: sinf"
+		],
+		[
+			"Merriweather size",
+			"Unsupported feature: size"
+		],
+		[
+			"Merriweather smcp",
+			"Unsupported feature: smcp"
+		],
+		[
+			"Merriweather smpl",
+			"Unsupported feature: smpl"
+		],
+		[
+			"Merriweather ssty",
+			"Unsupported feature: ssty"
+		],
+		[
+			"Merriweather stch",
+			"Unsupported feature: stch"
+		],
+		[
+			"Merriweather subs",
+			"Unsupported feature: subs"
+		],
+		[
+			"Merriweather sups",
+			"Unsupported feature: sups"
+		],
+		[
+			"Merriweather swsh",
+			"Unsupported feature: swsh"
+		],
+		[
+			"Merriweather titl",
+			"Unsupported feature: titl"
+		],
+		[
+			"Merriweather tjmo",
+			"Unsupported feature: tjmo"
+		],
+		[
+			"Merriweather tnam",
+			"Unsupported feature: tnam"
+		],
+		[
+			"Merriweather tnum",
+			"Unsupported feature: tnum"
+		],
+		[
+			"Merriweather trad",
+			"Unsupported feature: trad"
+		],
+		[
+			"Merriweather twid",
+			"Unsupported feature: twid"
+		],
+		[
+			"Merriweather unic",
+			"Unsupported feature: unic"
+		],
+		[
+			"Merriweather valt",
+			"Unsupported feature: valt"
+		],
+		[
+			"Merriweather vapk",
+			"Unsupported feature: vapk"
+		],
+		[
+			"Merriweather vatu",
+			"Unsupported feature: vatu"
+		],
+		[
+			"Merriweather vchw",
+			"Unsupported feature: vchw"
+		],
+		[
+			"Merriweather vert",
+			"Unsupported feature: vert"
+		],
+		[
+			"Merriweather vhal",
+			"Unsupported feature: vhal"
+		],
+		[
+			"Merriweather vjmo",
+			"Unsupported feature: vjmo"
+		],
+		[
+			"Merriweather vkna",
+			"Unsupported feature: vkna"
+		],
+		[
+			"Merriweather vkrn",
+			"Unsupported feature: vkrn"
+		],
+		[
+			"Merriweather vpal",
+			"Unsupported feature: vpal"
+		],
+		[
+			"Merriweather vrt2",
+			"Unsupported feature: vrt2"
+		],
+		[
+			"Merriweather vrtr",
+			"Unsupported feature: vrtr"
+		],
+		[
+			"Merriweather zero",
+			""
+		],
+		[
+			"Merriweather ss01",
+			"Unsupported feature: ss01"
+		],
+		[
+			"Merriweather cv01",
+			"Unsupported feature: cv01"
+		],
+		[
+			"Merriweather ss02",
+			"Unsupported feature: ss02"
+		],
+		[
+			"Merriweather cv02",
+			"Unsupported feature: cv02"
+		],
+		[
+			"Merriweather ss03",
+			""
+		],
+		[
+			"Merriweather cv03",
+			"Unsupported feature: cv03"
+		],
+		[
+			"Merriweather ss04",
+			"Unsupported feature: ss04"
+		],
+		[
+			"Merriweather cv04",
+			"Unsupported feature: cv04"
+		],
+		[
+			"Merriweather ss05",
+			"Unsupported feature: ss05"
+		],
+		[
+			"Merriweather cv05",
+			"Unsupported feature: cv05"
+		],
+		[
+			"Merriweather ss06",
+			"Unsupported feature: ss06"
+		],
+		[
+			"Merriweather cv06",
+			"Unsupported feature: cv06"
+		],
+		[
+			"Merriweather ss07",
+			"Unsupported feature: ss07"
+		],
+		[
+			"Merriweather cv07",
+			"Unsupported feature: cv07"
+		],
+		[
+			"Merriweather ss08",
+			"Unsupported feature: ss08"
+		],
+		[
+			"Merriweather cv08",
+			"Unsupported feature: cv08"
+		],
+		[
+			"Merriweather ss09",
+			"Unsupported feature: ss09"
+		],
+		[
+			"Merriweather cv09",
+			"Unsupported feature: cv09"
+		],
+		[
+			"Merriweather ss10",
+			"Unsupported feature: ss10"
+		],
+		[
+			"Merriweather cv10",
+			"Unsupported feature: cv10"
+		],
+		[
+			"Merriweather ss11",
+			"Unsupported feature: ss11"
+		],
+		[
+			"Merriweather cv11",
+			"Unsupported feature: cv11"
+		],
+		[
+			"Merriweather ss12",
+			"Unsupported feature: ss12"
+		],
+		[
+			"Merriweather cv12",
+			"Unsupported feature: cv12"
+		],
+		[
+			"Merriweather ss13",
+			"Unsupported feature: ss13"
+		],
+		[
+			"Merriweather cv13",
+			"Unsupported feature: cv13"
+		],
+		[
+			"Merriweather ss14",
+			"Unsupported feature: ss14"
+		],
+		[
+			"Merriweather cv14",
+			"Unsupported feature: cv14"
+		],
+		[
+			"Merriweather ss15",
+			"Unsupported feature: ss15"
+		],
+		[
+			"Merriweather cv15",
+			"Unsupported feature: cv15"
+		],
+		[
+			"Merriweather ss16",
+			"Unsupported feature: ss16"
+		],
+		[
+			"Merriweather cv16",
+			"Unsupported feature: cv16"
+		],
+		[
+			"Merriweather ss17",
+			"Unsupported feature: ss17"
+		],
+		[
+			"Merriweather cv17",
+			"Unsupported feature: cv17"
+		],
+		[
+			"Merriweather ss18",
+			"Unsupported feature: ss18"
+		],
+		[
+			"Merriweather cv18",
+			"Unsupported feature: cv18"
+		],
+		[
+			"Merriweather ss19",
+			"Unsupported feature: ss19"
+		],
+		[
+			"Merriweather cv19",
+			"Unsupported feature: cv19"
+		],
+		[
+			"Merriweather ss20",
+			"Unsupported feature: ss20"
+		],
+		[
+			"Merriweather cv20",
+			"Unsupported feature: cv20"
+		],
+		[
+			"form 1.ss01",
+			"Unsupported feature: ss01"
+		],
+		[
+			"form 2.ss01=0",
+			"Unsupported feature: ss01=0"
+		],
+		[
+			"form 3.ss01=1",
+			"Unsupported feature: ss01=1"
+		],
+		[
+			"form 4.ss01=2",
+			"Unsupported feature: ss01=2"
+		],
+		[
+			"form 5.ss03=2",
+			""
+		],
+		[
+			"form 6.zero=2",
+			""
+		],
+		[
+			"form 7.zero=255",
+			""
+		],
+		[
+			"form 8.liga=2",
+			""
+		],
+		[
+			"form 9.salt=2",
+			"Unsupported feature: salt=2"
+		],
+		[
+			"form 10.salt=3",
+			"Unsupported feature: salt=3"
+		],
+		[
+			"form 11.aalt=1",
+			"Unsupported feature: aalt=1"
+		],
+		[
+			"form 12.aalt=2",
+			"Unsupported feature: aalt=2"
+		],
+		[
+			"form 13.aalt=9",
+			"Unsupported feature: aalt=9"
+		],
+		[
+			"form 14.ss01 2",
+			"Unsupported feature: ss01 2"
+		],
+		[
+			"form 15.\"ss01\" 2",
+			"Unsupported feature: \"ss01\" 2"
+		],
+		[
+			"form 16.,",
+			""
+		],
+		[
+			"form 17.,,",
+			""
+		],
+		[
+			"form 18. ,",
+			"Failed to parse features."
+		],
+		[
+			"form 19.zero,,",
+			""
+		],
+		[
+			"form 20.,,zero",
+			""
+		],
+		[
+			"form 21.zero, ,ss03",
+			"Failed to parse features."
+		],
+		[
+			"form 22.\tzero",
+			""
+		],
+		[
+			"form 23.zero\t",
+			""
+		],
+		[
+			"form 24.zero\n",
+			""
+		],
+		[
+			"form 25.zero\n,ss03",
+			""
+		],
+		[
+			"form 26.zero\t=\t1",
+			""
+		],
+		[
+			"form 27.  ",
+			"Failed to parse features."
+		],
+		[
+			"form 28. abcd ",
+			"Unsupported feature: abcd"
+		],
+		[
+			"form 29.abcd , zero",
+			"Unsupported feature: abcd"
+		],
+		[
+			"form 30.zero, abcd =1",
+			"Unsupported feature: abcd =1"
+		],
+		[
+			"form 31.+abcd",
+			"Unsupported feature: +abcd"
+		],
+		[
+			"form 32.'abcd'",
+			"Unsupported feature: 'abcd'"
+		],
+		[
+			"form 33.\"abcd\" 1",
+			"Unsupported feature: \"abcd\" 1"
+		],
+		[
+			"form 34.abcd on",
+			"Unsupported feature: abcd on"
+		],
+		[
+			"form 35.abcd off",
+			"Unsupported feature: abcd off"
+		],
+		[
+			"form 36.+ zero",
+			""
+		],
+		[
+			"form 37.++zero",
+			"Failed to parse features."
+		],
+		[
+			"form 38.zero=+1",
+			""
+		],
+		[
+			"form 39.zero=-2",
+			""
+		],
+		[
+			"form 40.zero=01",
+			""
+		],
+		[
+			"form 41.zero=1.5",
+			"Failed to parse features."
+		],
+		[
+			"form 42.zero=0x1",
+			"Failed to parse features."
+		],
+		[
+			"form 43.zero=99999999999",
+			"Failed to parse features."
+		],
+		[
+			"form 44.zero=on",
+			""
+		],
+		[
+			"form 45.zero=off",
+			""
+		],
+		[
+			"form 46.zero ON",
+			""
+		],
+		[
+			"form 47.zero ss03=1",
+			"Failed to parse features."
+		],
+		[
+			"form 48.zero;ss03",
+			"Failed to parse features."
+		],
+		[
+			"form 49.zer",
+			"Unsupported feature: zer"
+		],
+		[
+			"form 50.zero1",
+			"Failed to parse features."
+		],
+		[
+			"form 51.ze o",
+			"Unsupported feature: ze o"
+		],
+		[
+			"form 52.zéro",
+			"Failed to parse features."
+		],
+		[
+			"form 53.[1:3]",
+			"Partial feature enabling not supported."
+		],
+		[
+			"form 54.zero[1:3",
+			"Partial feature enabling not supported."
+		],
+		[
+			"form 55.zero[a]",
+			"Partial feature enabling not supported."
+		],
+		[
+			"form 56.zero[1;3]",
+			"Partial feature enabling not supported."
+		],
+		[
+			"form 57.abcd[1:3]",
+			"Partial feature enabling not supported."
+		],
+		[
+			"form 58.zero[0:]",
+			"Partial feature enabling not supported."
+		],
+		[
+			"form 59.-zero=1",
+			""
+		],
+		[
+			"form 60.-zero 1",
+			""
+		]
+	]
+}
