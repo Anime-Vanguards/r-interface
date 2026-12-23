@@ -94,8 +94,19 @@ pub struct TextLayout {
     /// Parsed rich runs (valid rich text only); glyph `run` indexes them 1-based.
     pub runs: Option<Arc<Vec<super::richtext::Run>>>,
     pub rich: bool,
+    /// Plain text whose own direction is right to left (text/direction.rs `right_to_left`)
+    pub right_to_left: bool,
     /// Wrapped lines left out because they did not fit the box height (a diagnostic: nothing draws them).
     pub dropped: usize,
+}
+
+impl TextLayout {
+    /// How much further left a centred line of right-to-left text starts than one of left-to-right text (`line_pen`): its half is
+    /// rounded up, so an odd line is one px further left. Measured (Studio 0.751, 1.5x, ui-text/text-direction-runs: 5 odd lines
+    /// and 10 even ones, in RightToLeft and in Auto; rich text starts where it does in LeftToRight).
+    pub fn centre_step(&self, alignment: XAlign, line_width: f64) -> f64 {
+        if self.right_to_left && alignment == XAlign::Center { line_width - 2.0 * idiv(line_width, 2.0) } else { 0.0 }
+    }
 }
 
 /// Enum.TextTruncate (the engine's: its layout passes it on)
@@ -1089,6 +1100,17 @@ fn truncate_unwrapped(line: &Line, box_width: f64, ellipsis: &[Glyph], ellipsis_
     concat(&glyphs[..keep], Some(ellipsis), true)
 }
 
+/// A truncated line of plain text with the spaces its last run keeps (text/direction.rs `run_end_spaces`), when they fit. They are
+/// drawn, and TextBounds leave them out (114 for that text's 118 GUI px, 1.5x).
+fn with_run_end_spaces(line: Line, paragraphs: &[Vec<Glyph>], owner: usize, direction: TextDirection, box_width: f64) -> Line {
+    let spaces = super::direction::run_end_spaces(&line, paragraphs, owner, direction);
+    if spaces.is_empty() || line.width + spaces.iter().map(|glyph| glyph.advance).sum::<f64>() > box_width + 1e-6 {
+        return line;
+    }
+    let kept = line.glyphs.iter().take_while(|glyph| !glyph.is_ellipsis()).count();
+    concat_parts(&line.glyphs[..kept], spaces, &line.glyphs[kept..])
+}
+
 /// How many glyphs AtEnd keeps of an unwrapped line wider than `box_width`; `ellipsis_width(count)` is the
 /// width of the ellipsis after `count` kept glyphs (one width for plain text).
 fn at_end_keep(glyphs: &[Glyph], box_width: f64, ellipsis_width: &mut dyn FnMut(usize) -> f64) -> usize {
@@ -1824,7 +1846,14 @@ impl TextEngine {
                         let mut lookup = RichEllipses::new(self, face, size, ellipsis);
                         truncate_rich_drawn(&lines[index], box_width, truncate, params.pixel_scale, &mut lookup)
                     } else {
-                        truncate_unwrapped(&lines[index], box_width, &ellipsis.0, ellipsis.1, truncate)
+                        let cut = truncate_unwrapped(&lines[index], box_width, &ellipsis.0, ellipsis.1, truncate);
+                        let width = cut.width;
+                        let cut = with_run_end_spaces(cut, paragraphs, owners[index], params.direction, box_width);
+                        if cut.width > width {
+                            drawn_bounds.resize(lines.len(), None);
+                            drawn_bounds[index] = Some(width);
+                        }
+                        cut
                     };
                     lines[index] = keep(replacement, &lines[index]);
                 }
@@ -1857,6 +1886,15 @@ impl TextEngine {
                 // the lines of its paragraph above it (a paragraph's lines are consecutive)
                 let start = owners[..index].iter().rposition(|&owner| owner != owners[index]).map_or(0, |at| at + 1);
                 truncate_wrapped(&lines[index], source, max_width, &ellipsis.0, ellipsis.1, truncate, index == 0, &lines[start..index])
+                    .map(|cut| {
+                        let width = cut.width;
+                        let cut = with_run_end_spaces(cut, paragraphs, owners[index], params.direction, max_width);
+                        if cut.width > width {
+                            drawn_bounds.resize(lines.len(), None);
+                            drawn_bounds[index] = Some(width);
+                        }
+                        cut
+                    })
             };
             match replacement {
                 // Measured (fixtures/layout-truncate.luau SplitWord_w_16, "G" / "ui" in 24 px): of a
@@ -1918,6 +1956,7 @@ impl TextEngine {
             face,
             runs: runs.cloned(),
             rich: runs.is_some(),
+            right_to_left: !rich && super::direction::right_to_left(paragraphs, params.direction),
             dropped: wrapped_lines - result_lines,
         });
         self.measure_insert(hash, &key, result.clone());

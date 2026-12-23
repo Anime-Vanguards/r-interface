@@ -969,20 +969,43 @@ local function MarkSide(Gui, Letters, Direction)
 	return if End.Left > Word.Right then "right" elseif End.Right < Word.Left then "left" else "among them"
 end
 
+-- Which end of a text its Latin letter is drawn at, beside Hebrew ones: a "p" reaches below the line, where the Hebrew letters here don't
+local function LatinSide(Gui, Letters, Direction)
+	local A = Text(Gui, "TextLabel", { Text = Letters, TextColor3 = White, TextDirection = Direction })
+	local Pixel = Draw(Gui)
+	local All = Ink(Pixel, A, Like(White, 40))
+	Is(All.Count > 0, "the letters are drawn")
+	local First, Last = Along(Pixel, A, All.Left, All.Right, Row(All.Bottom), Like(White, 40))
+	A:Destroy()
+	local Middle = (All.Left + All.Right) / 2
+	return if Last < Middle then "left" elseif First > Middle then "right" else "both"
+end
+
+local LatinFirst, HebrewFirst = "p \u{5D0}\u{5D1}\u{5D2}", "\u{5D0}\u{5D1}\u{5D2} p"
+
 Case("Enum.TextDirection.LeftToRight", "Forces the paragraph base direction to left-to-right regardless of the text content", function(Gui)
 	Eq(MarkSide(Gui, "abc", Enum.TextDirection.LeftToRight), "right", "the mark after Latin letters")
 	Eq(MarkSide(Gui, "\u{5D0}\u{5D1}\u{5D2}", Enum.TextDirection.LeftToRight), "right", "the mark after Hebrew letters")
+	Eq(LatinSide(Gui, LatinFirst, Enum.TextDirection.LeftToRight), "left", "a Latin letter before Hebrew ones")
+	Eq(LatinSide(Gui, HebrewFirst, Enum.TextDirection.LeftToRight), "right", "a Latin letter after Hebrew ones")
 end, { draw = true, font = true, covers = { "TextLabel.TextDirection" } })
 
 Case("Enum.TextDirection.RightToLeft", "Forces the paragraph base direction to right-to-left regardless of the text content", function(Gui)
-	Eq(MarkSide(Gui, "abc", Enum.TextDirection.RightToLeft), "left", "the mark after Latin letters")
-	Eq(MarkSide(Gui, "\u{5D0}\u{5D1}\u{5D2}", Enum.TextDirection.RightToLeft), "left", "the mark after Hebrew letters")
+	Eq(LatinSide(Gui, LatinFirst, Enum.TextDirection.RightToLeft), "right", "a Latin letter before Hebrew ones")
+	Eq(LatinSide(Gui, HebrewFirst, Enum.TextDirection.RightToLeft), "left", "a Latin letter after Hebrew ones")
 end, { draw = true, font = true, covers = { "TextLabel.TextDirection" } })
+
+-- (the reference orders the whole paragraph; Studio orders each stretch between tags alone)
+Case("Enum.TextDirection.RightToLeft", "Forces the paragraph base direction to right-to-left regardless of the text content", function(Gui)
+	Eq(MarkSide(Gui, "abc", Enum.TextDirection.RightToLeft), "right", "the mark after Latin letters")
+	Eq(MarkSide(Gui, "\u{5D0}\u{5D1}\u{5D2}", Enum.TextDirection.RightToLeft), "right", "the mark after Hebrew letters")
+end, { draw = true, font = true, covers = { "TextLabel.TextDirection", "TextLabel.RichText" }, studio = "the stretches between a rich text's tags follow each other from left to right in every TextDirection, recording ui-text/text-direction-runs" })
 
 Case("Enum.TextDirection.Auto", "Automatically determines text direction from the first strong directional character using the Unicode Bidirectional Algorithm", function(Gui)
 	Eq(MarkSide(Gui, "abc", Enum.TextDirection.Auto), "right", "the mark after Latin letters")
-	Eq(MarkSide(Gui, "\u{5D0}\u{5D1}\u{5D2}", Enum.TextDirection.Auto), "left", "the mark after Hebrew letters")
 	Eq(MarkSide(Gui, "1 abc", Enum.TextDirection.Auto), "right", "digits are not strong: Latin letters decide")
+	Eq(LatinSide(Gui, LatinFirst, Enum.TextDirection.Auto), "left", "a Latin letter first: left to right")
+	Eq(LatinSide(Gui, HebrewFirst, Enum.TextDirection.Auto), "left", "a Hebrew letter first: right to left")
 end, { draw = true, font = true, covers = { "TextLabel.TextDirection" } })
 
 -- How far right the top of a drawn "I" is of its foot, in px

@@ -595,7 +595,7 @@ mod last_run_tests {
     }
 
     fn layout(lines: Vec<Line>) -> TextLayout {
-        TextLayout { lines, fits: true, fit_width: 0.0, broken: false, width: 0.0, height: 16.0, line_height: 16.0, size: 16.0, face: None, runs: None, rich: false, dropped: 0 }
+        TextLayout { lines, fits: true, fit_width: 0.0, broken: false, width: 0.0, height: 16.0, line_height: 16.0, size: 16.0, face: None, runs: None, rich: false, right_to_left: false, dropped: 0 }
     }
 
     #[test]

@@ -1140,6 +1140,7 @@ fn text_lines(
                 // text's: `TextEngine::ellipsis`) goes on from the exact pen after the text it follows
                 let (mut segment_x, mut segment_pen, mut segment_run, mut last_pen) = (0.0, 0.0, u32::MAX, f64::INFINITY);
                 let mut last_end = 0.0;
+                let mut after_ellipsis = false;
                 // Where the run's stretch starts, which a tied pen rounds from (`tie_step`; a truncation's ellipsis too)
                 let mut stretch_x = 0.0;
                 for (glyph_index, glyph) in line.glyphs.iter().enumerate() {
@@ -1172,12 +1173,14 @@ fn text_lines(
                     if glyph.run != segment_run {
                         (segment_x, segment_pen, segment_run) = (glyph.x, glyph.pen, glyph.run);
                         stretch_x = segment_x;
-                    } else if glyph.is_ellipsis() && glyph.pen < last_pen {
-                        // Only the ellipsis continues at the previous end. A new direction
-                        // can start behind a zero-width mark when its pen rounds down.
+                    } else if glyph.is_ellipsis() && glyph.pen < last_pen || after_ellipsis && !glyph.is_ellipsis() {
+                        // Only the ellipsis, and in a line drawn in another order than it is written the text after it,
+                        // continues at the previous end. A new direction can start behind a zero-width mark when its pen
+                        // rounds down.
                         (segment_x, segment_pen) = (last_end, glyph.pen);
                     }
                     last_pen = glyph.pen;
+                    after_ellipsis = glyph.is_ellipsis();
                     last_end = segment_x + glyph.end - segment_pen;
                     starts.push(segment_x + glyph.pen - segment_pen);
                     if is_space(glyph.code) {
@@ -1220,8 +1223,9 @@ fn text_lines(
         // px: the whole device pixel Studio starts the pen at; ux: the unsnapped pen (only when not whole). A
         // truncated rich line aligns its kept text and its ellipsis apart (line_pen_cut)
         let cut: f64 = line.glyphs.iter().filter(|glyph| glyph.is_ellipsis()).map(|glyph| glyph.advance).sum();
-        let pen = line_pen_cut(alignment, content_x, content_w, line_width, cut, rich, false, pixel_scale);
-        let exact_pen = round(line_pen_cut(alignment, content_x, content_w, line_width, cut, rich, true, pixel_scale), 3);
+        let step = result.centre_step(alignment, line_width);
+        let pen = line_pen_cut(alignment, content_x, content_w, line_width, cut, rich, false, pixel_scale) - step;
+        let exact_pen = round(line_pen_cut(alignment, content_x, content_w, line_width, cut, rich, true, pixel_scale) - step, 3);
         // `copies`: [entry index, pen of the left copies' bitmap, pen of the right copies'] of the glyphs whose
         // legacy TextStroke copies round another way than the glyph (`tie_step`)
         let mut copies: Vec<Json> = Vec::new();

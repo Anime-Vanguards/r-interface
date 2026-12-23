@@ -494,7 +494,7 @@ fn geometry_of(input: &Input, engine: &Engine, state: &State, layout: &Layout, i
         .lines
         .iter()
         .map(|line| {
-            let left = line_pen(alignment, content_x, content_w, line.width, result.rich, false, pixel_scale);
+            let left = line_pen(alignment, content_x, content_w, line.width, result.rich, false, pixel_scale) - result.centre_step(alignment, line.width);
             let glyphs = line.glyphs.iter().map(|g| GlyphBox { cluster: g.cluster as f64, x: g.x, advance: g.advance }).collect();
             LineBox::new(top + line.top, line.height, left, glyphs, result.rich)
         })

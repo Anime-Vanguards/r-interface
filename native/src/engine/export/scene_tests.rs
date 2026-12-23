@@ -717,8 +717,10 @@ fn export_mixed_pens_after_a_combining_mark() {
     let dots = text.ellipsis(face, 10.0);
     let box_width = 21.0 + dots.1;
     let dot = &dots.0[0];
-    let dot_x = 20.625 + dot.offset;
-    let moved_x = 10.375 + dot.x_offset;
+    // (the Hebrew starts at its whole pixel, 10, and is 10.25 px wide)
+    let dot_x = 20.25 + dot.offset;
+    // (it takes the place of the hidden Hebrew, on that pixel)
+    let moved_x = 10.0 + dot.x_offset;
     let open = text.face(face).font.cmap.lookup('(' as u32).unwrap();
     let close = text.face(face).font.cmap.lookup(')' as u32).unwrap();
     let source = format!(r#"
@@ -754,10 +756,10 @@ Label.MaxVisibleGraphemes = -1
 Label.TextTruncate = Enum.TextTruncate.AtEnd
 Label.Size = UDim2.fromOffset({box_width}, 40)
 local Cut = Line("truncated after the first Hebrew letter")
-assert(Cut.width == {box_width} and Cut.glyphs[4][2] == {dot_id} and Cut.glyphs[4][3] == {dot_x})
+assert(Cut.width == {box_width} and Cut.glyphs[4][2] == {dot_id} and Cut.glyphs[4][3] == {dot_x}, `{{Cut.width}} {{Cut.glyphs[4][2]}} {{Cut.glyphs[4][3]}}`)
 Label.MaxVisibleGraphemes = 1
 local Moved = Line("ellipsis after the mark")
-assert(Moved.shown == 2 and Moved.ellipsis == {count} and Moved.glyphs[4][3] == {moved_x})
+assert(Moved.shown == 2 and Moved.ellipsis == {count} and Moved.glyphs[4][3] == {moved_x}, `{{Moved.shown}} {{Moved.ellipsis}} {{Moved.glyphs[4][3]}}`)
 "#, dot_id = dot.glyph, count = dots.0.len());
     run_with_text(options(800.0, 600.0, 1.0), &source, &[], Some(text));
 }
