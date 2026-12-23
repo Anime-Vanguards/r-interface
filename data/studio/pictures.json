@@ -49,6 +49,8 @@
 		"ui-image/scaletype-tile",
 		"ui-image/slice-edge-cases",
 		"ui-layout/scrolling-draw",
+		"ui-richtext/decorations-large",
+		"ui-richtext/mark-odd-sizes",
 		"ui-richtext/richtext-layout",
 		"ui-richtext/richtext-textbox-button",
 		"ui-richtext/tags-breaks-escapes",

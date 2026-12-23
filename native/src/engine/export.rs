@@ -825,8 +825,15 @@ fn color_json(color: &Option<[f64; 3]>) -> Option<Json> {
 /// is not, in the run's colour and stroke and outside its decorations; and, when no glyph is kept before
 /// it, the same in the label's colour (fixtures/text-probe-richtrunc.luau: 0 px over tolerance with the
 /// label's glyph synthesized, 37 or more per label with the run's own face at any quarter pixel).
-fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::text::Run], lines: &[Line], ellipsis: bool, size: f64) -> Json {
+fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::text::Run], lines: &[Line], ellipsis: bool, info: &super::text::TextMeasure) -> Json {
+    let size = info.effective_size;
     let (family, weight, style) = font_parts(ctx, id);
+    let scaled = matches!(ctx.get(id, K::TextScaled as NameId), Some(Value::Bool(true)));
+    // A run's size in device px before it is floored to the size its glyphs are drawn at (richtext.rs `run_pixels`)
+    let unfloored = |run_size: Option<f64>| match run_size {
+        Some(run_size) => f32r(run_size * info.pixel_scale),
+        None => info.layout.size * info.quad_scale.unwrap_or(1.0),
+    };
     let mut result = Vec::new();
     for run in runs {
         let run_style = &run.style;
@@ -858,6 +865,13 @@ fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::
             let mut map = Map::new();
             map.insert("color".into(), numbers(&mark.color));
             map.insert("transparency".into(), number(mark.transparency));
+            // A mark is as tall as the size before the floor, rounded half up: 14 px at TextSize 9, whose letters are 13 px ones.
+            // Measured (Studio 0.751, 1.5x, recording ui-richtext/mark-odd-sizes: 29 marks, TextSize 9 to 99 and <font size>).
+            // The size TextScaled picks is a whole one.
+            let tall = unfloored(run_style.size) + 1e-6;
+            if !scaled && tall.fract() >= 0.5 {
+                map.insert("height".into(), number(tall.ceil()));
+            }
             entry.insert("mark".into(), Json::Object(map));
         }
         let run_family = run_style.family.clone().unwrap_or_else(|| family.clone());
@@ -1648,7 +1662,16 @@ fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record
     if let Some(runs) = &result.runs {
         export.insert("rich".into(), Json::Bool(true));
         let ellipsis = result.lines.iter().any(|line| line.glyphs.last().is_some_and(|glyph| glyph.is_ellipsis()));
-        export.insert("runs".into(), export_runs(ctx, text, id, runs, &result.lines, ellipsis, info.effective_size));
+        let mut runs = export_runs(ctx, text, id, runs, &result.lines, ellipsis, info);
+        // (a <font size> run's glyphs carry their exact ppem in scaled text: no stretch)
+        if info.world_scale.is_some() {
+            for run in runs.as_array_mut().into_iter().flatten() {
+                if let Some(run) = run.as_object_mut() {
+                    run.remove("quadScale");
+                }
+            }
+        }
+        export.insert("runs".into(), runs);
     }
     Some(export)
 }

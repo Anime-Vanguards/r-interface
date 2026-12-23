@@ -43,7 +43,10 @@ impl std::error::Error for TextError {}
 struct Placement {
     font: u32,
     glyph: u32,
+    /// The size its bitmap is rasterized at (`glyphs::raster_ppem`)
     ppem: f64,
+    /// The size it is laid out at: what its line's decorations measure from
+    line_ppem: f64,
     run: Option<usize>,
     bold: u32,
     /// Synthetic italic: italic requested on a face without an italic file (its quads skew, Quad::skew).
@@ -282,6 +285,7 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
                 font: fi as u32,
                 glyph: num(&glyph[1], 0.0) as u32,
                 ppem: raster_ppem,
+                line_ppem: ppem,
                 run,
                 bold: if requested >= 600.0 && face < 600.0 && raster_size > 0.0 {
                     (2.0 * raster_size) as u32
@@ -928,17 +932,21 @@ fn decorations(text: &Value, fonts: &Value, lines: &[Line], scale: f64) -> Vec<D
                 .find(|p| p.run == Some(ri))
                 .unwrap_or(&line.main);
             let font = &fonts[p.font as usize];
-            let size = font_size(font, p.ppem);
-            let (face, face_ppem) = line_face(text, Some(ri), font, p.ppem);
+            // Text larger than the client rasterizes (100 px) keeps its own size here: a mark behind TextScaled text 180 px high is
+            // 180 px high (Studio 0.751, r-object's world-text/fuzz-11)
+            let size = font_size(font, p.line_ppem);
+            let (face, face_ppem) = line_face(text, Some(ri), font, p.line_ppem);
             let top = line.baseline - ascent(face, face_ppem);
             let t = (size / scale / 20.0 - 1e-9).ceil() * scale;
             let l = line.ox + rx0;
             let r = line.ox + rx1;
             let end = line.ox + line.ends.get(index).map_or(rx1, |end| num(end, rx1));
-            let k = size * p.scale / 56.0;
+            let k = font_size(font, p.ppem) * p.scale / 56.0;
             let mut push = |kind, rect, exact| out.push(DecorationRect { kind, rect, exact, run: ri, k });
             if run["mark"].is_object() && alpha(&run["mark"]) > 0.0 {
-                push(Decoration::Mark, [l, top, r, top + size], [l, top, r, top + size]);
+                // (`height`: of a size whose letters are drawn a part of a px smaller, export.rs `export_runs`)
+                let bottom = top + n(&run["mark"], "height", size);
+                push(Decoration::Mark, [l, top, r, bottom], [l, top, r, bottom]);
             }
             if run["underline"].as_bool() == Some(true) {
                 push(Decoration::Underline, [l, top + size - t.floor().max(1.0), r, top + size], [l, top + size - t, end, top + size]);
@@ -2784,6 +2792,7 @@ mod tests {
             font: 0,
             glyph: 0,
             ppem: 22.0,
+            line_ppem: 22.0,
             run: None,
             bold: 0,
             italic: true,
@@ -2821,6 +2830,7 @@ mod tests {
             font: 0,
             glyph: 0,
             ppem: 22.0,
+            line_ppem: 22.0,
             run: None,
             bold: 0,
             italic: true,
