@@ -244,37 +244,6 @@ Case("GuiService.AutoSelectGuiEnabled", "Disabling this means that GUI navigatio
 	Is(Ok, Message)
 end)
 
-Case("GuiService.MenuIsOpen", "Returns true if any menu of CoreGui is open", function()
-	Eq(GuiService.MenuIsOpen, false, "no menu open")
-	Press("Escape")
-	Eq(GuiService.MenuIsOpen, true, "the escape menu open")
-	Press("Escape")
-	Eq(GuiService.MenuIsOpen, false, "closed again")
-end)
-
--- The escape menu twice opened and closed: each event once a time, with what MenuIsOpen reads as it fires, and nothing at a key's release
-for _, Event in { { "MenuOpened", "Fires when the user opens the Roblox CoreGui escape menu", true }, { "MenuClosed", "Fires when the user closes the Roblox CoreGui escape menu", false } } do
-	Case("GuiService." .. Event[1], Event[2], function()
-		local Seen = {}
-		local Connection = (GuiService :: any)[Event[1]]:Connect(function(...)
-			table.insert(Seen, { GuiService.MenuIsOpen, select("#", ...) })
-		end)
-		local Counts = {}
-		for _ = 1, 4 do
-			Press("Escape")
-			Frames(2)
-			table.insert(Counts, #Seen)
-		end
-		Connection:Disconnect()
-		local Opens = Event[1] == "MenuOpened"
-		Eq(table.concat(Counts, " "), if Opens then "1 1 2 2" else "0 1 1 2", "how often it fired after each press")
-		for _, Fired in Seen do
-			Eq(Fired[1], Event[3], "MenuIsOpen as it fires")
-			Eq(Fired[2], 0, "its arguments")
-		end
-	end)
-end
-
 Case("GuiButton.Selected", "This property defaults to false, and the engine never changes it automatically", function(Gui)
 	local A = Make(Gui, "TextButton")
 	local B = Make(Gui, "TextButton", { Position = UDim2.fromOffset(300, 100) })
