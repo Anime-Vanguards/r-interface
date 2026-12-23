@@ -1,6 +1,6 @@
 // tools/studio/launch.mjs closes only a Studio it started itself. A stand-in plays Studio: a small program under a name nobody else's process has,
 // that shows nothing and ends by itself when its flag file goes. Whom a close would end is asked with killOwn's `record`, which touches nothing;
-// one real end, of a stand-in, comes last and only after that answer was right.
+// the real ends, of stand-ins, come last and only after that answer was right.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -22,12 +22,21 @@ const exe = path.join(directory, `r-interface-stand-in-${process.pid}-${Date.now
 fs.writeFileSync(flag, "");
 fs.writeFileSync(place, "");
 // (its own temp folder: the launcher's list there is this test's)
-const env = { ...process.env, TEMP: directory, TMP: directory, STAND_IN_FLAG: flag, STAND_IN_EXE: exe };
+// (and no Studio MCP bridge: nothing listens on port 9)
+const env = {
+	...process.env,
+	TEMP: directory,
+	TMP: directory,
+	R_INTERFACE_STUDIO_MCP_PORT: "9",
+	STAND_IN_FLAG: flag,
+	STAND_IN_EXE: exe,
+};
 const list = path.join(directory, "r-interface", "studios.json");
-const launcher = (...args) => {
-	const { status, stdout, stderr } = spawnSync(process.execPath, [LAUNCH, ...args], { encoding: "utf8", windowsHide: true, env, timeout: 120000 });
+const launcherAs = (standIn, ...args) => {
+	const { status, stdout, stderr } = spawnSync(process.execPath, [LAUNCH, ...args], { encoding: "utf8", windowsHide: true, env: { ...env, ...standIn }, timeout: 120000 });
 	return { status, output: `${stdout}${stderr}` };
 };
+const launcher = (...args) => launcherAs({}, ...args);
 const start = (...args) => {
 	const { status, output } = launcher("--place", place, "--exe", exe, "--user-desktop", "--guard-seconds", "0.1", ...args);
 	assert.equal(status, 0, output);
@@ -47,12 +56,21 @@ const until = async (met, what) => {
 };
 const pids = [];
 try {
-	const source = `using System; using System.IO; using System.Threading;
+	// STAND_IN_HANDS_OVER=n: starts itself again with n - 1 and ends; at 0 it only ends. STAND_IN_WINDOW: shows one
+	const source = `using System; using System.Diagnostics; using System.IO; using System.Threading; using System.Windows.Forms;
 public static class StandIn { public static void Main() {
-	string flag = Environment.GetEnvironmentVariable("STAND_IN_FLAG"); DateTime end = DateTime.UtcNow.AddMinutes(3);
-	while (File.Exists(flag) && DateTime.UtcNow < end) Thread.Sleep(50);
+	string flag = Environment.GetEnvironmentVariable("STAND_IN_FLAG"), over = Environment.GetEnvironmentVariable("STAND_IN_HANDS_OVER"); DateTime end = DateTime.UtcNow.AddMinutes(3);
+	if (over == "0") return;
+	if (!String.IsNullOrEmpty(over)) {
+		ProcessStartInfo next = new ProcessStartInfo(Environment.GetEnvironmentVariable("STAND_IN_EXE")); next.UseShellExecute = false;
+		next.EnvironmentVariables["STAND_IN_HANDS_OVER"] = over == "1" ? "" : (int.Parse(over) - 1).ToString();
+		Process.Start(next); Thread.Sleep(300); return;
+	}
+	Form form = null;
+	if (Environment.GetEnvironmentVariable("STAND_IN_WINDOW") == "1") { form = new Form(); form.Show(); }
+	while (File.Exists(flag) && DateTime.UtcNow < end) { if (form != null) Application.DoEvents(); Thread.Sleep(50); }
 } }`;
-	const built = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "Add-Type -TypeDefinition $env:STAND_IN_SOURCE -OutputAssembly $env:STAND_IN_EXE -OutputType WindowsApplication"], { encoding: "utf8", windowsHide: true, env: { ...env, STAND_IN_SOURCE: source } });
+	const built = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "Add-Type -TypeDefinition $env:STAND_IN_SOURCE -ReferencedAssemblies System.Windows.Forms, System.Drawing -OutputAssembly $env:STAND_IN_EXE -OutputType WindowsApplication"], { encoding: "utf8", windowsHide: true, env: { ...env, STAND_IN_SOURCE: source } });
 	assert(fs.existsSync(exe), built.stderr || built.stdout);
 
 	// A launch writes down the number, the start time and the program, as Windows has them
@@ -106,14 +124,42 @@ public static class StandIn { public static void Main() {
 	assert.deepEqual(stillRunning(changed({ created: undefined })), [studios[1]]);
 	assert.deepEqual(stillRunning([]), []);
 
-	// The commands, on the stand-ins: a stranger's number is refused, the launcher's own is closed, the others live on
+	// One that hands over to another process and ends: the one that runs in the end is said and written down
+	const handed = [];
+	for (const [what, standIn, args] of [
+		["on the user's desktop", { STAND_IN_HANDS_OVER: "1" }, ["--user-desktop", "--guard-seconds", "4"]],
+		["twice", { STAND_IN_HANDS_OVER: "2" }, ["--user-desktop", "--guard-seconds", "4"]],
+		["on the launcher's own desktop, where the start waits for a window", { STAND_IN_HANDS_OVER: "1", STAND_IN_WINDOW: "1" }, []],
+	]) {
+		const { status, output } = launcherAs(standIn, "--place", place, "--exe", exe, "--new", ...args);
+		assert.equal(status, 0, `${what}: ${output}`);
+		const [, from, to] = /\(pid (\d+)\) handed over to Studio .* \(pid (\d+)\)/.exec(output) ?? assert.fail(`${what}: ${output}`);
+		pids.push(Number(to));
+		const last = written().at(-1);
+		assert.equal(last.pid, Number(to), what);
+		assert(!alive(Number(from)) && alive(last.pid), what);
+		assert.deepEqual(stillRunning([last]), [last], what);
+		handed.push(last);
+	}
+	// One that ends and leaves nothing: the start failed, and nothing is written down
+	const before = written();
+	for (const args of [["--user-desktop", "--guard-seconds", "1"], []]) {
+		const dead = launcherAs({ STAND_IN_HANDS_OVER: "0" }, "--place", place, "--exe", exe, "--new", ...args);
+		assert.equal(dead.status, 1, dead.output);
+		assert.match(dead.output, /ended right after it started[^]*Studio did not start/);
+		assert.deepEqual(written(), before);
+	}
+
+	// The commands, on the stand-ins: a stranger's number is refused, the launcher's own are closed, the others live on
 	const refused = launcher("--close", String(stranger.pid));
 	assert.equal(refused.status, 1, refused.output);
 	assert.match(refused.output, /left alone/);
-	const closed = launcher("--close", String(first.pid));
-	assert.equal(closed.status, 0, closed.output);
-	assert.match(closed.output, new RegExp(`stopped Studio ${first.pid}`));
-	await until(() => !alive(first.pid), "the closed one to be gone");
+	for (const { pid } of [first, ...handed]) {
+		const closed = launcher("--close", String(pid));
+		assert.equal(closed.status, 0, closed.output);
+		assert.match(closed.output, new RegExp(`stopped Studio ${pid}`));
+		await until(() => !alive(pid), "the closed one to be gone");
+	}
 	assert(alive(second.pid) && alive(stranger.pid), "the others live on");
 	assert.deepEqual(written(), [second]);
 	assert.match(launcher("--list").output, new RegExp(`^pid ${second.pid} .*\\s*$`));

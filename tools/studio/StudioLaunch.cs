@@ -23,7 +23,9 @@
 //   WM_MOUSEMOVE (no real input, the cursor does not move) puts it in the viewport's bottom-right corner.
 // - If a window of the process becomes the foreground anyway, the previous foreground window gets it back.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
@@ -79,6 +81,7 @@ public static class StudioLaunch
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
 
 	const int SW_SHOWMINNOACTIVE = 7, SW_SHOWNOACTIVATE = 4;
+	const int SETTLED_MS = 5000, GONE_MS = 3000;
 	const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
 	const uint EVENT_OBJECT_SHOW = 0x8002, EVENT_OBJECT_LOCATIONCHANGE = 0x800B, EVENT_SYSTEM_FOREGROUND = 0x0003;
 	static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
@@ -93,9 +96,97 @@ public static class StudioLaunch
 	[DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
 	[DllImport("user32.dll")] static extern bool EnumDesktopWindows(IntPtr desktop, EnumProc callback, IntPtr lParam);
 
+	// Which process is the Studio that was started. One that isn't the version the installer registered hands over: it starts the registered
+	// one and ends. So the launched process gets a job object before it runs its first instruction, and Windows counts everything it starts as
+	// part of that job, however short one in between lives. The job limits nothing and ends nothing; the processes outlive it.
+	public class Launched
+	{
+		internal IntPtr Handle;
+		internal long Ticks;
+		public int Pid;
+		public string Exe;
+		public DateTime Created { get { return DateTime.FromFileTimeUtc(Ticks); } }
+		public bool Runs { get { return WaitForSingleObject(Handle, 0) != 0; } }
+	}
+	static Launched launched;
+	static IntPtr job = IntPtr.Zero;
+	[StructLayout(LayoutKind.Sequential)]
+	struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	{
+		public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+		public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass;
+		public ulong ReadOperations, WriteOperations, OtherOperations, ReadBytes, WriteBytes, OtherBytes;
+		public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+	}
+	[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObjectW(IntPtr security, string name);
+	[DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int kind, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, int size);
+	[DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+	[DllImport("kernel32.dll")] static extern bool QueryInformationJobObject(IntPtr job, int kind, IntPtr info, int size, IntPtr returned);
+	[DllImport("kernel32.dll")] static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+	[DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr thread);
 	[DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
-	// When the process that Start returned was created (UTC)
-	public static DateTime StartedAt;
+	[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref int size);
+	[DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+	[DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
+
+	static Launched Held(IntPtr handle, int pid)
+	{
+		long created, exited, kernel, user;
+		if (!GetProcessTimes(handle, out created, out exited, out kernel, out user)) return null;
+		int size = 1024;
+		StringBuilder name = new StringBuilder(size);
+		return new Launched { Handle = handle, Pid = pid, Ticks = created, Exe = QueryFullProcessImageNameW(handle, 0, name, ref size) ? name.ToString() : null };
+	}
+
+	// The numbers of the job's processes
+	static int[] InJob()
+	{
+		const int MOST = 1000;
+		int size = 8 + MOST * IntPtr.Size; // JOBOBJECT_BASIC_PROCESS_ID_LIST
+		IntPtr list = Marshal.AllocHGlobal(size);
+		try
+		{
+			if (job == IntPtr.Zero || !QueryInformationJobObject(job, 3, list, size, IntPtr.Zero)) return new int[0];
+			int[] pids = new int[Marshal.ReadInt32(list, 4)];
+			for (int i = 0; i < pids.Length; i++) pids[i] = (int)Marshal.ReadIntPtr(list, 8 + i * IntPtr.Size);
+			return pids;
+		}
+		finally { Marshal.FreeHGlobal(list); }
+	}
+
+	// The Studio of this launch: the launched process while it runs, else the newest one of the same program in its job; null when none runs. It is
+	// held open from then on, so its number stays its own while this script runs.
+	static readonly Dictionary<int, Launched> held = new Dictionary<int, Launched>();
+	public static Launched Studio()
+	{
+		if (launched == null) return null;
+		if (launched.Runs) return launched;
+		string program = Path.GetFileName(launched.Exe ?? "");
+		Launched newest = null;
+		foreach (int pid in InJob())
+		{
+			Launched p;
+			if (!held.TryGetValue(pid, out p))
+			{
+				IntPtr handle = OpenProcess(0x00101000, false, pid); // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+				bool ours;
+				if (handle == IntPtr.Zero) continue;
+				// (the number can have passed on between the list and this)
+				if (!IsProcessInJob(handle, job, out ours) || !ours || (p = Held(handle, pid)) == null) { CloseHandle(handle); continue; }
+				held[pid] = p;
+			}
+			if (p.Runs && String.Equals(Path.GetFileName(p.Exe ?? ""), program, StringComparison.OrdinalIgnoreCase) && (newest == null || p.Ticks > newest.Ticks)) newest = p;
+		}
+		return newest;
+	}
+	// The same, once it has settled: with a program that hands over, the next one takes a moment to be there
+	public static Launched StudioAfter(int ms)
+	{
+		Stopwatch waited = Stopwatch.StartNew();
+		Launched studio = Studio();
+		while (studio == null && waited.ElapsedMilliseconds < ms) { System.Threading.Thread.Sleep(100); studio = Studio(); }
+		return studio;
+	}
 
 	// Starts `exe args` inactive, on `desktop` when given (created if needed); returns the process id
 	public static int Start(string exe, string args, string desktop)
@@ -116,31 +207,48 @@ public static class StudioLaunch
 		}
 		PROCESS_INFORMATION pi;
 		StringBuilder cmd = new StringBuilder("\"" + exe + "\" " + args);
-		bool created = CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref si, out pi);
+		bool created = CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, 4, IntPtr.Zero, null, ref si, out pi); // CREATE_SUSPENDED
 		int error = Marshal.GetLastWin32Error();
+		if (created)
+		{
+			job = CreateJobObjectW(IntPtr.Zero, null);
+			JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+			limits.LimitFlags = 0x800; // JOB_OBJECT_LIMIT_BREAKAWAY_OK: a child that asks to be outside the job may, as without one
+			if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(limits)) || !AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = IntPtr.Zero; }
+			launched = Held(pi.hProcess, pi.dwProcessId);
+			ResumeThread(pi.hThread);
+			CloseHandle(pi.hThread);
+		}
 		if (handle != IntPtr.Zero)
 		{
 			// A desktop nobody holds is destroyed: keep it open until Studio has a window on it (Studios whose
 			// launcher let go at once died before writing a log)
-			Stopwatch waited = Stopwatch.StartNew();
-			bool hasWindow = false;
-			while (created && !hasWindow && waited.ElapsedMilliseconds < 60000)
+			Stopwatch waited = Stopwatch.StartNew(), shown = new Stopwatch(), none = new Stopwatch();
+			int last = 0;
+			while (created && waited.ElapsedMilliseconds < 60000)
 			{
-				EnumDesktopWindows(handle, (h, _) =>
+				// Done once one and the same Studio has had a window for SETTLED_MS, or once none runs any more
+				Launched studio = Studio();
+				if (studio == null) { none.Start(); if (none.ElapsedMilliseconds >= GONE_MS) break; }
+				else
 				{
-					if (PidOf(h) == (uint)pi.dwProcessId) hasWindow = true;
-					return !hasWindow;
-				}, IntPtr.Zero);
-				if (!hasWindow) System.Threading.Thread.Sleep(100);
+					none.Reset();
+					bool hasWindow = false;
+					EnumDesktopWindows(handle, (h, _) =>
+					{
+						if (PidOf(h) == (uint)studio.Pid) hasWindow = true;
+						return !hasWindow;
+					}, IntPtr.Zero);
+					if (!hasWindow || studio.Pid != last) shown.Reset();
+					if (hasWindow) shown.Start();
+					last = studio.Pid;
+					if (shown.ElapsedMilliseconds >= SETTLED_MS) break;
+				}
+				System.Threading.Thread.Sleep(100);
 			}
 			CloseDesktop(handle);
 		}
 		if (!created) throw new Exception("CreateProcess failed: " + error);
-		long at, exited, kernel, user;
-		if (!GetProcessTimes(pi.hProcess, out at, out exited, out kernel, out user)) throw new Exception("GetProcessTimes failed: " + Marshal.GetLastWin32Error());
-		StartedAt = DateTime.FromFileTimeUtc(at);
-		CloseHandle(pi.hThread);
-		CloseHandle(pi.hProcess);
 		return pi.dwProcessId;
 	}
 

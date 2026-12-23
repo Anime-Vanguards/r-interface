@@ -35,13 +35,26 @@ if ($Scale1) {
 	$env:QT_SCALE_FACTOR = "1"
 }
 $id = [StudioLaunch]::Start($Exe, $Arguments, $Desktop)
-"pid=$id"
-"created=" + [StudioLaunch]::StartedAt.ToString("o") # (with the number and the program: which process it is, for --close)
+$studio = [StudioLaunch]::StudioAfter(3000)
+if (-not $Desktop) {
+	# (each Studio of this launch in turn, when one hands over to the next)
+	$clock = [System.Diagnostics.Stopwatch]::StartNew()
+	while ($studio -and $clock.ElapsedMilliseconds -lt $GuardMs) {
+		[StudioLaunch]::Guard($studio.Pid, $before, $GuardMs - $clock.ElapsedMilliseconds)
+		Start-Sleep -Milliseconds 100 # (one that is ending still counts as running for a moment)
+		$studio = [StudioLaunch]::StudioAfter(3000)
+	}
+}
+if (-not $studio) { [Console]::Error.WriteLine("Studio (process $id) ended right after it started, and no Studio that it started was seen"); exit 1 }
+# Which process it is, for --close: its number, start time and program. started=: the process that was launched, another one when it handed over
+"pid=$($studio.Pid)"
+"created=" + $studio.Created.ToString("o")
+"exe=" + $(try { [System.Diagnostics.Process]::GetProcessById($studio.Pid).MainModule.FileName } catch { $studio.Exe }) # (read as kill-own.ps1 reads it)
+"started=$id"
 if ($Desktop) {
 	"desktop=$Desktop"
 	exit 0
 }
-[StudioLaunch]::Guard($id, $before, $GuardMs)
-$main = [StudioLaunch]::MainWindow($id)
+$main = [StudioLaunch]::MainWindow($studio.Pid)
 if ($main -ne [IntPtr]::Zero) { "parked=" + [StudioLaunch]::ParkCursor($main) }
 "foreground=" + [StudioLaunch]::Describe([StudioLaunch]::GetForegroundWindow())

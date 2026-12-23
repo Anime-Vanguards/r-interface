@@ -79,7 +79,7 @@ const scale = String(args.scale || "") === "1" ? 1 : "monitor";
 const desktop = args["user-desktop"] ? "" : STUDIO_DESKTOP;
 const placeName = path.basename(place);
 
-const same = args.new ? [] : launchedStudios().filter(studio => studio.exe === exe && studio.place === place && studio.scale === scale && studio.desktop === desktop);
+const same = args.new ? [] : launchedStudios().filter(studio => studio.exe.toLowerCase() === exe.toLowerCase() && studio.place === place && studio.scale === scale && studio.desktop === desktop);
 const [running] = stillRunning(same);
 if (running) {
 	console.log(`reusing Studio ${running.version}: pid ${running.pid} (started ${running.startedAt}); --studio ${placeName}`);
@@ -93,15 +93,17 @@ if (scale === 1) parameters.push("-Scale1");
 if (desktop) parameters.push("-Desktop", desktop);
 const result = powershell(parameters, { timeout: guardMs + 60000 });
 const output = `${result.stdout || ""}${result.stderr || ""}`;
-const pid = /pid=(\d+)/.exec(output);
-const created = /created=(\S+)/.exec(output)?.[1];
+const pid = /^pid=(\d+)/m.exec(output);
 if (!pid) {
 	console.error(output.trim());
 	console.error("Studio did not start");
 	process.exit(1);
 }
-const version = fileVersion(exe);
-writeLaunchedStudios([...launchedStudios().filter(studio => studio.pid !== Number(pid[1])), { pid: Number(pid[1]), created, exe, version, place, scale, desktop, startedAt: new Date().toISOString() }]);
+// The Studio that runs now: the launched one, or the one it handed over to (one that isn't the registered version starts that and ends)
+const created = /^created=(\S+)/m.exec(output)[1], ran = /^exe=(.+?)\r?$/m.exec(output)[1], started = /^started=(\d+)/m.exec(output)[1];
+const version = fileVersion(ran);
+if (started !== pid[1]) console.error(`Studio ${fileVersion(exe)} (pid ${started}) handed over to Studio ${version} (pid ${pid[1]}) and ended: what runs is ${version}`);
+writeLaunchedStudios([...launchedStudios().filter(studio => studio.pid !== Number(pid[1])), { pid: Number(pid[1]), created, exe: ran, version, place, scale, desktop, startedAt: new Date().toISOString() }]);
 if (desktop) {
 	// Ready when the Studio MCP bridge lists it (skipped when there is no bridge)
 	let ready = false;
