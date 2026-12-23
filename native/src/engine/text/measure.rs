@@ -160,7 +160,11 @@ impl TextEngine {
         // Measured (sim client 0.747, U09's rich TextScaled probes, 1.5x and 3x): a UITextSizeConstraint clamps every
         // <font size> run as it clamps the label's own size, TextScaled or not ("Ab<font size=\"40\">cd</font>" under
         // MaxTextSize 30: one 30 px line; 20: everything 20)
-        let run_bounds = min_effective.zip(max_effective).map(|(low, high)| (lmax((low * dpi + 1e-9).floor(), 1.0), lmax((lmax(high, low) * dpi + 1e-9).floor(), 1.0)));
+        // The bounds count before the face's size factor: Enum.Font.Legacy under MaxTextSize 50 draws 75 (Roblox 0.751,
+        // ui-text/text-scaled-legacy-max)
+        let factor = size_multiplier(Some(object.family));
+        let drawn_bound = move |effective: f64| lmax((effective * factor * dpi + 1e-9).floor(), 1.0);
+        let run_bounds = min_effective.zip(max_effective).map(|(low, high)| (drawn_bound(low), drawn_bound(lmax(high, low))));
         let parsed_rich = if rich { Some(self.cached_parse(object.text)) } else { None };
         let parsed_ref = parsed_rich.as_deref();
         let measure = |engine: &mut TextEngine, size: f64, capped: bool, pixel_size: Option<f64>, effective_size: Option<f64>, scaled_from: Option<(f64, f64)>, unwrapped: bool| {
@@ -198,12 +202,10 @@ impl TextEngine {
             // whole (UIScale'd) TextSizes; smaller text fits whenever larger text does, so the largest
             // fitting size is found by bisection.
             let low_effective = min_effective.unwrap_or_else(|| lmax((f32r(scale) + 1e-9).floor(), 1.0));
-            let mut high_effective = max_effective.unwrap_or_else(|| lmax((f32r(100.0 * scale) + 1e-9).floor(), 1.0));
-            high_effective = lmax(high_effective, low_effective);
             if rich {
-                let low_pixels = lmax((low_effective * dpi + 1e-9).floor(), 1.0);
+                let low_pixels = if min_effective.is_some() { drawn_bound(low_effective) } else { lmax((low_effective * dpi + 1e-9).floor(), 1.0) };
                 let high_pixels = match max_effective {
-                    Some(max_effective) => lmax((max_effective * dpi + 1e-9).floor(), 1.0),
+                    Some(max_effective) => drawn_bound(max_effective),
                     None => lmax((100.0 * scale * dpi).floor(), 1.0),
                 };
                 // Every size Studio tries is a whole unscaled pixel size N drawn through UIScale (and the
@@ -269,7 +271,7 @@ impl TextEngine {
                 // wide enough only for less) the text takes the least size, never 2 (2 .. 2.875 px tall
                 // boxes: 1, where 2 fits; the pick does not depend on the TextSize; SourceSansPro, LegacyArial and FredokaOne, height and width
                 // sweeps, under UIScale 0.25 and 0.5 the same in absolute px).
-                let multiplier = size_multiplier(Some(object.family));
+                let multiplier = factor;
                 let fits = |engine: &mut TextEngine, line: f64| {
                     let full = measure(engine, text_size, false, None, Some(line / multiplier), None, false);
                     fit_box.fits(&full)
@@ -278,7 +280,10 @@ impl TextEngine {
                 // and SourceSansPro under UIScale 2 too; a UITextSizeConstraint's MinTextSize where there is one)
                 let low = if min_effective.is_some() { (low_effective * multiplier + 1e-9).floor() } else { low_effective };
                 let least = if min_effective.is_some() { low } else { 1.0 };
-                let high = lmax((high_effective * multiplier + 1e-9).floor(), low);
+                // No more than 100 px on screen, whatever the UIScale and the face's factor; a UITextSizeConstraint can only
+                // lower that (its MinTextSize alone raises it). Roblox 0.751, ui-text/text-scaled-legacy-max: SourceSans and Legacy
+                // at UIScale 0.5, 1 and 1.5 all stop at 100, Legacy under MaxTextSize 66 at 99, under MinTextSize 70 at 105.
+                let high = lmax(max_effective.map_or(100.0, |max| lmin((max * multiplier + 1e-9).floor(), 100.0)), low);
                 let picked = largest_fitting(low, high, |candidate| fits(self, candidate));
                 let picked = if picked < 3.0 { least } else { picked };
                 effective_size = Some(picked / multiplier);
