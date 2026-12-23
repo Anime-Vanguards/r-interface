@@ -331,5 +331,19 @@
 			"FredokaOne16.TextFits",
 			true
 		]
-	]
+	],
+	"pixels": {
+		"file": "text-dotted-glyphs.studio.png",
+		"scale": 1.5,
+		"folder": "pictures",
+		"take": 1,
+		"takes_agreeing": "2 of 3",
+		"outliers": [
+			{
+				"take": 3,
+				"pixels": 349,
+				"largest": 1
+			}
+		]
+	}
 }

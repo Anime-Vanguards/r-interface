@@ -63,6 +63,7 @@
 		"ui-text/text-alignment-pixels",
 		"ui-text/text-color-stroke-legacy",
 		"ui-text/text-direction",
+		"ui-text/text-dotted-glyphs",
 		"ui-text/text-lineheight",
 		"ui-text/text-maxvisiblegraphemes",
 		"ui-text/text-rotated",
