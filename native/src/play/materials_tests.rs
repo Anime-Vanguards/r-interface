@@ -137,3 +137,51 @@ fn a_played_places_frames_draw_the_materials_it_saves_or_its_project_sets() {
         assert_eq!(frame_is_2022(&mut places.play(&words)), on, "{name}, an r-interface.json without the setting");
     }
 }
+
+/// The world of a played place as r-object's live scene takes it from the recorder
+fn world(host: &Host) -> r_object::scene::Scene {
+    let recorder = crate::engine::record::Recorder::install(&host.engine, 60.0);
+    recorder.stream_with(crate::engine::record::StreamOptions { skip_screen_gui: true });
+    recorder.sample(&host.engine, 0);
+    let mut delta = r_object::scene::typed_delta::TypedDeltaFrame::default();
+    super::convert_typed_delta_into(recorder.take_typed().expect("a typed take"), &mut delta);
+    let mut live = r_object::scene::live::Live::new().without_screen();
+    live.push_typed(delta).unwrap();
+    live.scene().unwrap()
+}
+
+/// The world draws the materials its ViewportFrames do: the generation the place saves, r-interface.json's over it, and the
+/// pre-2022 ones where neither says. It drew the 2022 ones whatever the place said.
+#[test]
+fn a_played_places_world_draws_the_materials_its_frames_do() {
+    let places = Places::new("r-interface-play-world-materials");
+    for (name, service, on) in cases() {
+        for binary in [false, true] {
+            let place = places.place(name, &service, binary);
+            let mut host = places.play(&opened(&place));
+            assert_eq!((world(&host).materials.use_2022, frame_is_2022(&mut host)), (on, on), "{}", place.display());
+        }
+        let place = places.place(name, &service, true);
+        for set in [false, true] {
+            let words = places.in_project(&format!("{name}-{set}"), &format!(r#"{{"use2022Materials":{{"src":{set}}}}}"#), &place);
+            let mut host = places.play(&words);
+            assert_eq!((world(&host).materials.use_2022, frame_is_2022(&mut host)), (set, set), "{name}, r-interface.json use2022Materials {set}");
+        }
+    }
+}
+
+/// A place's MaterialVariants and the material it saves one for (`GrassName`) reach the world and the ViewportFrames alike
+#[test]
+fn a_played_places_material_overrides_reach_its_world_and_frames() {
+    let places = Places::new("r-interface-play-material-overrides");
+    let variant = r#"<Item class="MaterialVariant" referent="Variant"><Properties><string name="Name">Meadow</string><token name="BaseMaterial">1280</token><float name="StudsPerTile">3</float></Properties></Item>"#;
+    let service = service(Some(false), r#"<string name="GrassName">Meadow</string><string name="BrickName">Brick</string>"#, variant);
+    for binary in [false, true] {
+        let mut host = places.play(&opened(&places.place("varied", &service, binary)));
+        let materials = world(&host).materials;
+        assert_eq!(materials.overrides, [(1280, "Meadow".to_string())], "binary {binary}");
+        assert_eq!(materials.variants.iter().map(|variant| (variant.name.as_str(), variant.studs_per_tile)).collect::<Vec<_>>(), [("Meadow", 3.0)]);
+        let properties = frame_service(&mut host)["properties"].clone();
+        assert_eq!(properties, json!({"Use2022MaterialsXml": {"Bool": false}, "GrassName": {"String": "Meadow"}}), "binary {binary}");
+    }
+}
