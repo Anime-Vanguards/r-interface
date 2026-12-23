@@ -10,7 +10,7 @@
 // --repo and --commit default to CI's GITHUB_REPOSITORY and GITHUB_SHA. The tests whose cases need Studio's fonts
 // (text measurement) skip on a CI runner and record nothing, so text is not a category here.
 //
-// Every case ends in one of four states, and one that isn't measured gives a reason from states.mjs's list (FORMAT.md): the free texts
+// Every case ends in one of the page's states, and one that isn't measured gives a reason from states.mjs's list (FORMAT.md): the free texts
 // the tools write are turned into those reasons here, and a text no rule knows stops the collect.
 //
 // Play: a scenario is a case and its steps are its results, each compared with Roblox's own recording

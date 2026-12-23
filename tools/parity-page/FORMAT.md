@@ -9,17 +9,22 @@ A change to a shared file is made in all three: raise the version in `shared.jso
 test prints it) and copy the shared files over. The test also compares this repository with the other two where they are checked
 out beside it.
 
-## The four states
+## The states
 
 | State | Meaning | In the total |
 | --- | --- | --- |
 | Matches | The same as Roblox | yes |
+| Close | Not exact, but hard to tell from Roblox by eye | yes, and not as a match |
 | Differs | Not the same as Roblox | yes |
 | Not measured | No accepted Roblox recording to compare with yet, or no test case | yes, and not as a match |
 | Doesn't apply | Something this tool can't show by its nature, such as networking for a renderer | no |
 
-A total is always what matches, plus what differs, plus what isn't measured. The share is what matches, of that total. So calling
-a case "Not measured" never raises a share, and every page shows how many of its cases aren't measured.
+A total is always what matches, plus what is close, plus what differs, plus what isn't measured. The share is what matches, of
+that total. So calling a case "Close" or "Not measured" never raises a share, and every page shows how many of its cases aren't
+measured.
+
+A close case is one of its group's `failing` cases with `"close": true`. The collector that sets it does so by one rule for all of a
+category's cases, and the category's "How it's measured" states the rule. Only a site with close cases shows the state.
 
 "Doesn't apply" does take a case out of the total, so each of its reasons belongs to one tool, and that tool's collector checks
 which cases may give it.
@@ -36,7 +41,7 @@ has never seen the tools here, and it says what is missing.
 A test or a comment in the source names a reason in brackets: `not measured (no-recording)`, or
 `not measured (not-recordable): <explanation>`.
 
-A page's own sentences (names, "How it's measured") use the words of the four states and no others, and describe how things are
+A page's own sentences (names, "How it's measured") use the words of these states and no others, and describe how things are
 now. The build refuses the words older pages used, such as "unscored" or "queued".
 
 ## parity.json (schema 2)

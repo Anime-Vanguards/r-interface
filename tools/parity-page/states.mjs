@@ -1,12 +1,16 @@
-// The four states a case on a parity page is in, and every reason a case may give for the last two. This is the one list:
+// The states a case on a parity page is in, and every reason a case may give for the last two. This is the one list:
 // the collectors name a reason by its key, the pages show its sentence, and a key that is not here stops the build. The
 // file is the same in r-engine, r-object and r-interface (shared.json).
+//
+// A close case differs, though too little to tell by eye. It counts in the total and not as a match, so it never raises a share
+// either. A collector says which cases are close by a rule its page states, and a site with none doesn't show the state.
 //
 // A case that isn't measured counts in the total and not as a match, so calling a case "Not measured" never raises a share.
 // A case that doesn't apply is outside the total, so each of those reasons names the one tool that may give it.
 
 export const STATES = {
 	matches: 'Matches',
+	close: 'Close',
 	differs: 'Differs',
 	notMeasured: 'Not measured',
 	notApplicable: "Doesn't apply",
@@ -15,6 +19,7 @@ export const STATES = {
 // What each state means, in one line for the reader of a page
 export const MEANINGS = {
 	matches: 'The same as Roblox',
+	close: 'Not exact, but hard to tell from Roblox by eye',
 	differs: 'Not the same as Roblox',
 	notMeasured: 'No accepted Roblox recording to compare with yet, or no test case',
 	notApplicable: "Something this tool can't show by its nature; outside the total",

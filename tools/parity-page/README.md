@@ -4,7 +4,7 @@ A static site, published to GitHub Pages from main: which of this repository's c
 lists the categories, a category's page its groups, a group's page its cases, and a case with results has a page of them. r-engine,
 r-object and r-interface each publish their own site; the tabs at the top of every page link to the other two.
 
-Every case is in one of four states: Matches, Differs, Not measured or Doesn't apply. [FORMAT.md](FORMAT.md) says what each means,
+Every case is in one of five states: Matches, Close, Differs, Not measured or Doesn't apply. [FORMAT.md](FORMAT.md) says what each means,
 how they are counted, which reasons a case may give and what the data files hold. It is the same in all three repositories. This file
 says how r-interface collects its cases.
 

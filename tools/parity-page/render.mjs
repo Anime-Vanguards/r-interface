@@ -1,7 +1,7 @@
 // Renders one engine's parity site from its parity.json and, when its cases have them, their results (schema 2,
 // FORMAT.md here). build.mjs writes the pages; each level is a page of its own: the engine's categories, a category's
 // groups, a group's cases and a case's results. Every page reads without scripts. Every string that comes from data
-// goes through esc(). A case is in one of the four states of states.mjs.
+// goes through esc(). A case is in one of the states of states.mjs.
 import { COUNTING, MEANINGS, NOT_APPLICABLE, NOT_MEASURED, OLD_STATES, STATES, hidesState, reasonText } from './states.mjs';
 
 export const SCHEMA = 2;
@@ -104,6 +104,7 @@ function caseProblems(c, state, engine, at) {
 	}
 	if (c.reason !== undefined) problems.push(`${at} has a reason, which only a case under ${STATES.notMeasured} or ${STATES.notApplicable} gives`);
 	if (typeof c.note === 'string' && hidesState(c.note)) problems.push(`${at} is under ${STATES[state]}, but its note says it isn't measured: "${c.note.slice(0, 60)}"`);
+	if (c.close !== undefined && (state !== 'differs' || c.close !== true)) problems.push(`${at} has a bad close, which only a case that differs may have, as true`);
 	// (a case made of several results or frames may give their counts, and then it is drawn as a small bar)
 	if (state === 'differs' && (c.total !== undefined || c.match !== undefined) && !(isCount(c.total) && isCount(c.match) && c.match < c.total)) problems.push(`${at} has bad counts ${c.match} / ${c.total}`);
 	if (c.unit !== undefined && (typeof c.unit !== 'string' || !/^[a-z ]+$/.test(c.unit))) problems.push(`${at} has a bad unit`);
@@ -186,13 +187,15 @@ export function resultFrames(results) {
 	return [...out];
 }
 
-// A category's or a group's cases by state: `match`, `differ` and `notMeasured` add up to `total`, and `notApplicable` is
-// outside it
+// A category's or a group's cases by state: `match`, `close`, `differ` and `notMeasured` add up to `total`, and `notApplicable` is
+// outside it. A close case is one of the data's failing cases, and `differ` counts the others.
 export function totals(item) {
-	const t = { match: 0, differ: 0, notMeasured: 0, total: 0, notApplicable: 0 };
+	const t = { match: 0, close: 0, differ: 0, notMeasured: 0, total: 0, notApplicable: 0 };
 	for (const g of item.groups ?? [item]) {
 		t.match += g.match;
-		t.differ += g.failing.length;
+		const close = g.failing.filter((c) => c.close).length;
+		t.close += close;
+		t.differ += g.failing.length - close;
 		t.notMeasured += g.notMeasured?.length ?? 0;
 		t.total += g.total;
 		t.notApplicable += g.notApplicable?.length ?? 0;
@@ -225,7 +228,7 @@ const shortSha = (sha) => String(sha).slice(0, 7);
 
 // The color of a state in a bar, on a results page and in the README picture; what isn't measured stays the track's grey.
 // page.css repeats them, with a softer green in the dark.
-export const STATE_COLORS = { matches: '#0aac23', differs: '#c42b2b' };
+export const STATE_COLORS = { matches: '#0aac23', close: '#f5c400', differs: '#c42b2b' };
 
 // A name's folder in the site's URLs: lower case, runs of anything but letters, digits and _ as one -.
 export function slug(name) {
@@ -248,36 +251,38 @@ export function slugs(names) {
 // A name may break after _ and /, so a long one wraps at its parts, never a letter per line.
 const name = (text) => esc(text).replace(/([_/])/g, '$1<wbr>');
 
-// A bar: what matches in green, what differs in red and what isn't measured in grey, each at its share of the total (and never
-// thinner than a sliver)
-function bar({ match, differ, notMeasured = 0 }) {
-	const parts = [['matches', match], ['differs', differ], ['not-measured', notMeasured]].filter(([, n]) => n > 0);
+// A bar: what matches in green, what is close in yellow, what differs in red and what isn't measured in grey, each at its share of
+// the total (and never thinner than a sliver)
+function bar({ match, close = 0, differ = 0, notMeasured = 0 }) {
+	const parts = [['matches', match], ['close', close], ['differs', differ], ['not-measured', notMeasured]].filter(([, n]) => n > 0);
 	return `<span class="bar" aria-hidden="true">${parts.map(([state, n]) => `<span class="${state}" style="flex-grow:${n}"></span>`).join('')}</span>`;
 }
 
 // The states a row counts, in their columns, each with its word: a list's head shows the words on a wide screen, the rows on a
-// phone (page.css)
-const COUNTED = [['matches', 'match'], ['differs', 'differ'], ['notMeasured', 'notMeasured']];
+// phone (page.css). The one for close cases is there only on a site that has some.
+const COUNTED = [['matches', 'match'], ['close', 'close'], ['differs', 'differ'], ['notMeasured', 'notMeasured']];
+const hasClose = (data) => data.categories.some((cat) => totals(cat).close > 0);
+const counted = (data) => COUNTED.filter(([state]) => state !== 'close' || hasClose(data));
 const cls = (state) => (state === 'notMeasured' ? 'not-measured' : state);
-const HEAD = `<div class="row heads" aria-hidden="true">${COUNTED.map(([state]) => `<span class="n ${cls(state)}" title="${esc(MEANINGS[state])}">${esc(STATES[state])}</span>`).join('')}</div>`;
+const heads = (states) => `<div class="row heads" aria-hidden="true">${states.map(([state]) => `<span class="n ${cls(state)}" title="${esc(MEANINGS[state])}">${esc(STATES[state])}</span>`).join('')}</div>`;
 
 // A row of cases (a category or a group): its name, its bar, the share that matches and how many cases are in each state. With a
 // page below it, it is a link to that page. One with nothing in its total says how many cases don't apply.
-function row({ label, href, counts, tag = 'span' }) {
+function row({ label, href, counts, tag = 'span' }, states) {
 	const head = `<${tag} class="name">${label}</${tag}>`;
 	const figures = counts.total === 0
 		? `<span class="none">${esc(STATES.notApplicable)} ${count(counts.notApplicable)}</span>`
-		: `${bar(counts)}<span class="share">${percent(counts.match, counts.total)}</span><span class="counts">${COUNTED.map(([state, key]) => `<span class="n ${cls(state)}"><span class="state">${esc(STATES[state])}</span> ${count(counts[key])}</span>`).join('')}</span>`;
+		: `${bar(counts)}<span class="share">${percent(counts.match, counts.total)}</span><span class="counts">${states.map(([state, key]) => `<span class="n ${cls(state)}"><span class="state">${esc(STATES[state])}</span> ${count(counts[key])}</span>`).join('')}</span>`;
 	return href ? `<a class="row" href="${esc(href)}">${head}${figures}</a>` : `<div class="row">${head}${figures}</div>`;
 }
 
 // A case's row: its name, and its bar, share and N / M when it is made of several results. A case that matches as a whole has a
-// full green bar, one that differs as a whole a red square.
-function caseRow({ label, match, total, href, passing, tag = 'span' }) {
+// full green bar, one that differs as a whole a red square. What a close case misses is yellow.
+function caseRow({ label, match, total, href, passing, close, tag = 'span' }) {
 	const head = `<${tag} class="name">${label}</${tag}>`;
-	const figures = Number.isInteger(total) ? `${bar({ match, differ: total - match })}<span class="share">${percent(match, total)}</span><span class="count">${count(match)} / ${count(total)}</span>`
+	const figures = Number.isInteger(total) ? `${bar({ match, [close ? 'close' : 'differ']: total - match })}<span class="share">${percent(match, total)}</span><span class="count">${count(match)} / ${count(total)}</span>`
 		: passing ? `${bar({ match: 1, differ: 0 })}<span class="share">100%</span><span class="count"></span>`
-		: `<span class="square" role="img" aria-label="${esc(STATES.differs)}"></span>`;
+		: `<span class="square${close ? ' close' : ''}" role="img" aria-label="${esc(close ? STATES.close : STATES.differs)}"></span>`;
 	return href ? `<a class="row" href="${esc(href)}">${head}${figures}</a>` : `<div class="row">${head}${figures}</div>`;
 }
 
@@ -293,7 +298,7 @@ function countWidth(items) {
 // A list's rows, with the ones that match in full moved below the rest, each part in its own order, so what still differs leads
 // and what matches is still there, in green
 const met = (i) => i.counts.total > 0 && i.counts.match === i.counts.total;
-const rows = (items) => `${HEAD}<ul class="rows">${[...items.filter((i) => !met(i)), ...items.filter(met)].map((i) => `<li>${row(i)}</li>`).join('')}</ul>`;
+const rows = (items, states) => `${heads(states)}<ul class="rows">${[...items.filter((i) => !met(i)), ...items.filter(met)].map((i) => `<li>${row(i, states)}</li>`).join('')}</ul>`;
 
 function source(data, item) {
 	if (!item.path) return '';
@@ -344,15 +349,15 @@ function causeHref(data, cause, depth) {
 	return cause.site === data.engine ? `${root}${cause.href}` : `${root}../${ENGINES.find((e) => e.key === cause.site).repo}/${cause.href}`;
 }
 
-// A case's results: a square per result in order, green where it matches and red where it differs (each square's
-// title is the line, and a red one links to its row), then Roblox's line beside the engine's for each that differs,
+// A case's results: a square per result in order, green where it matches and red where it differs, or yellow in a close case
+// (each square's title is the line, and one that differs links to its row), then Roblox's line beside the engine's for each that differs,
 // and under it the failing cases elsewhere that cause it, when they are known.
 function resultsBody(data, item, r, depth) {
 	const differ = new Map(r.differ);
 	const squares = r.lines.map((line, i) => differ.has(i)
 		? `<a href="#r${i + 1}" title="${esc(line)}" tabindex="-1"></a>`
 		: `<i title="${esc(line)}"></i>`).join('');
-	const grid = `<div class="results" aria-hidden="true">${squares}</div>`;
+	const grid = `<div class="results${item.close ? ' close' : ''}" aria-hidden="true">${squares}</div>`;
 	const rows = r.differ.map(([i, line, causes]) => {
 		const [left, right] = marked(r.lines[i], line);
 		const links = (causes ?? []).map((c) => `<a href="${esc(causeHref(data, c, depth))}">${esc(c.label)}</a>`).join(', ');
@@ -403,19 +408,21 @@ function apartBody(list, state) {
 	}).join('')}</section>`;
 }
 
-// A group's cases by state: the ones that differ, worst share first; the ones not measured, by reason; the matching ones in their
+// A group's cases by state: the ones that differ, worst share first; the close ones, likewise; the ones not measured, by reason; the matching ones in their
 // own order, each with a full green bar, and one green row for those the tests do not name; and last the ones outside the total.
-// The first and the third share one N / M width, so their bars line up.
+// The ones with a result share one N / M width, so their bars line up.
 function casesBody(g, kids) {
 	const share = (k) => (Number.isInteger(k.total) ? k.match / k.total : 0);
-	const failing = [...kids.differs].sort((a, b) => share(a) - share(b));
+	const worstFirst = [...kids.differs].sort((a, b) => share(a) - share(b));
+	const failing = worstFirst.filter((c) => !c.close), close = worstFirst.filter((c) => c.close);
 	const passing = [...kids.matches];
 	const unnamed = g.match - passing.length;
 	if (unnamed > 0) passing.push({ label: `${count(unnamed)}${passing.length ? ' more' : ''}, not listed by name`, match: unnamed, total: unnamed });
-	const width = countWidth([...failing, ...passing]);
+	const width = countWidth([...failing, ...close, ...passing]);
 	const cases = (list) => `<ul class="cases"${width}>${list.map((c) => listed(c, caseRow(c))).join('')}</ul>`;
 	return [
 		failing.length ? `<section>${heading('differs', failing.length)}${cases(failing)}</section>` : '',
+		close.length ? `<section>${heading('close', close.length)}${cases(close)}</section>` : '',
 		apartBody(kids.notMeasured, 'notMeasured'),
 		passing.length ? `<section>${heading('matches', g.match)}${cases(passing)}</section>` : '',
 		apartBody(kids.notApplicable, 'notApplicable'),
@@ -426,12 +433,13 @@ function casesBody(g, kids) {
 // '<category>/<group>/<case>/' for each case that has results.
 export function renderSite(data, results = null) {
 	const engine = ENGINES.find((e) => e.key === data.engine);
+	const states = counted(data);
 	const pages = [];
 	const page = (dir, crumbs, body) => pages.push({ dir, html: shell(data, engine, crumbs, body) });
 
 	const catKids = data.categories.map((cat) => ({ cat, label: esc(cat.name), href: `${cat.id}/`, counts: totals(cat) }));
 	const notice = data.notice ? `<p class="more" data-prose>${esc(data.notice)}</p>` : '';
-	page('', [], catKids.length ? `${rows(catKids)}${notice}` : '<p>No categories yet.</p>');
+	page('', [], catKids.length ? `${rows(catKids, states)}${notice}` : '<p>No categories yet.</p>');
 
 	for (const { cat, counts } of catKids) {
 		const groupSlugs = slugs(cat.groups.map((g) => g.name));
@@ -441,7 +449,7 @@ export function renderSite(data, results = null) {
 		const how = [...(cat.roblox ? [`Compared with ${cat.roblox}.`] : []), ...(cat.how ?? []), COUNTING];
 		const howDir = slugs([...cat.groups.map((g) => g.name), 'How']).at(-1);
 		const rule = `<span data-prose>${esc(cat.match)}</span> <a href="${howDir}/">How it's measured</a>`;
-		page(`${cat.id}/`, [catCrumb], `<p class="rule">${rule}</p>${rows(groupKids)}${reasonsBody(cat, 'notMeasured')}${reasonsBody(cat, 'notApplicable')}${pcLine(cat)}`);
+		page(`${cat.id}/`, [catCrumb], `<p class="rule">${rule}</p>${rows(groupKids, states)}${reasonsBody(cat, 'notMeasured')}${reasonsBody(cat, 'notApplicable')}${pcLine(cat)}`);
 		page(`${cat.id}/${howDir}/`, [catCrumb, { label: "How it's measured" }], `<div class="how" data-prose>${how.map((p) => `<p>${esc(p)}</p>`).join('')}</div>`);
 
 		for (const [i, { g, counts: groupCounts }] of groupKids.entries()) {
@@ -466,7 +474,7 @@ export function renderSite(data, results = null) {
 			page(groupDir, [catCrumb, groupCrumb], `${casesBody(g, kids)}${pcLine(g)}`);
 
 			for (const kid of [...kids.differs, ...kids.matches].filter((k) => k.r)) {
-				page(`${groupDir}${kid.href}`, [catCrumb, groupCrumb, { label: kid.name, match: kid.match, total: kid.total }], resultsBody(data, kid, kid.r, 3));
+				page(`${groupDir}${kid.href}`, [catCrumb, groupCrumb, { label: kid.name, match: kid.match, total: kid.total, close: kid.close }], resultsBody(data, kid, kid.r, 3));
 			}
 		}
 	}
@@ -489,8 +497,8 @@ function shell(data, engine, crumbs, body) {
 	const current = crumbs.at(-1);
 	const label = current ? name(current.label) : '';
 	const ownRow = !current ? ''
-		: current.counts ? `<div class="own">${row({ label, counts: current.counts, tag: 'h1' })}</div>\n`
-		: current.total !== undefined ? `<div class="own case"${countWidth([current])}>${caseRow({ label, match: current.match, total: current.total, tag: 'h1' })}</div>\n`
+		: current.counts ? `<div class="own">${row({ label, counts: current.counts, tag: 'h1' }, counted(data))}</div>\n`
+		: current.total !== undefined ? `<div class="own case"${countWidth([current])}>${caseRow({ label, match: current.match, total: current.total, close: current.close, tag: 'h1' })}</div>\n`
 		: `<div class="own"><h1 class="name">${label}</h1></div>\n`;
 	const site = depth ? `<a class="site" href="${up(depth)}">Parity with Roblox</a>` : '<h1 class="site">Parity with Roblox</h1>';
 	const title = [...trail].reverse().map((c) => c.label).join(' · ');
@@ -508,7 +516,7 @@ function shell(data, engine, crumbs, body) {
 </head>
 <body>
 <header>${site}<nav class="tabs" aria-label="Engines">${tabs}</nav></header>
-<main>
+<main${hasClose(data) ? ' class="with-close"' : ''}>
 <nav class="crumbs" aria-label="Breadcrumb"><ol>${crumbItems}</ol></nav>
 ${ownRow}${body}
 </main>
@@ -533,13 +541,16 @@ export function renderSummarySvg(data, theme = 'light') {
 	const cats = data.categories.map((cat) => ({ name: cat.name, ...totals(cat) }));
 	const height = top + (Math.max(cats.length, 1) - 1) * step + barTop + barHeight + 2;
 	const when = `${data.version ? `v${data.version}, ` : ''}${date(data.measured)}`;
-	const fill = { matches: STATE_COLORS.matches, differs: STATE_COLORS.differs, notMeasured: c.track };
+	const fill = { ...STATE_COLORS, notMeasured: c.track };
+	const states = counted(data);
 	// (each state's column: its head, with the color it has in the bars, and its counts, right-aligned at the same edge)
-	const edges = { matches: 500, differs: 590, notMeasured: width }, share = 410;
-	const heads = COUNTED.map(([state]) => `<text x="${edges[state]}" y="46" text-anchor="end"><tspan fill="${fill[state]}">■</tspan> ${esc(STATES[state])}</text>`).join('');
+	const [edges, share] = hasClose(data)
+		? [{ matches: 440, close: 515, differs: 600, notMeasured: width }, 355]
+		: [{ matches: 500, differs: 590, notMeasured: width }, 410];
+	const head = states.map(([state]) => `<text x="${edges[state]}" y="46" text-anchor="end"><tspan fill="${fill[state]}">■</tspan> ${esc(STATES[state])}</text>`).join('');
 	// (a part too small to see is drawn 4 wide, and the widest one gives up the difference)
 	const segments = (t, y) => {
-		const parts = COUNTED.filter(([, key]) => t[key] > 0);
+		const parts = states.filter(([, key]) => t[key] > 0);
 		const room = width - gap * (parts.length - 1);
 		const wide = parts.map(([, key]) => Math.max(4, (t[key] / t.total) * room));
 		if (parts.length) wide[wide.indexOf(Math.max(...wide))] -= wide.reduce((a, b) => a + b, 0) - room;
@@ -551,12 +562,12 @@ export function renderSummarySvg(data, theme = 'light') {
 		}).join('');
 	};
 	const label = cats.length
-		? cats.map((t) => `${t.name} ${percent(t.match, t.total)} (${COUNTED.map(([state, key]) => `${STATES[state]} ${count(t[key])}`).join(', ')})`).join('; ')
+		? cats.map((t) => `${t.name} ${percent(t.match, t.total)} (${states.map(([state, key]) => `${STATES[state]} ${count(t[key])}`).join(', ')})`).join('; ')
 		: 'no categories yet';
-	const body = cats.length ? `${heads}\n${cats.map((t, i) => {
+	const body = cats.length ? `${head}\n${cats.map((t, i) => {
 		const y = top + i * step;
 		return `<text x="0" y="${y + 16}">${esc(t.name)}</text><text x="${share}" y="${y + 16}" text-anchor="end" class="f b">${percent(t.match, t.total)}</text>`
-			+ COUNTED.map(([state, key]) => `<text x="${edges[state]}" y="${y + 16}" text-anchor="end" class="f">${count(t[key])}</text>`).join('')
+			+ states.map(([state, key]) => `<text x="${edges[state]}" y="${y + 16}" text-anchor="end" class="f">${count(t[key])}</text>`).join('')
 			+ segments(t, y);
 	}).join('\n')}` : `<text x="0" y="${top + 16}" class="m">No categories yet.</text>`;
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="title">

@@ -1,5 +1,5 @@
-/* A neutral for text, surfaces and what isn't measured, blue for links, green for what matches and red for what differs
-   (render.mjs STATE_COLORS); dark mode takes a softer green, which also stands further from the red for colorblind
+/* A neutral for text, surfaces and what isn't measured, blue for links, green for what matches, yellow for what is close and red
+   for what differs (render.mjs STATE_COLORS); dark mode takes a softer green, which also stands further from the red for colorblind
    readers. Three type sizes: 20, 16, 14. */
 :root {
 	color-scheme: light dark;
@@ -11,6 +11,7 @@
 	--link: #1f6fcc;
 	--mark: rgba(196, 43, 43, 0.2);
 	--matches: #0aac23;
+	--close: #f5c400;
 	--differs: #c42b2b;
 	font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	font-size: 16px;
@@ -58,7 +59,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
    their words. The words are in every row too, for a screen reader here and for everyone on a phone. */
 .row {
 	display: grid;
-	grid-template-columns: minmax(10ch, 17rem) minmax(4rem, 1fr) 3.5rem 5.5rem 5.5rem 8rem;
+	grid-template-columns: minmax(10ch, 17rem) minmax(4rem, 1fr) 3.5rem var(--states, 5.5rem 5.5rem 8rem);
 	align-items: center;
 	gap: 0 12px;
 	padding: 10px 12px;
@@ -87,6 +88,13 @@ a.row:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .heads .matches::before, .own .matches::before { background: var(--matches); }
 .heads .differs::before, .own .differs::before { background: var(--differs); }
 
+/* (a site with close cases has a column for them between those two, and all four are narrower) */
+.with-close { --states: 5rem 4.5rem 5rem 6.5rem; }
+.heads .close { grid-column: 5; }
+.with-close .heads .differs { grid-column: 6; }
+.with-close .heads .not-measured { grid-column: 7; }
+.heads .close::before, .own .close::before { background: var(--close); }
+
 /* The page's own row, at every width: the name and the share, the bar below them, then the counts with their words. */
 .own { margin: 16px 0 8px; }
 .own .row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding-left: 0; padding-right: 0; }
@@ -99,10 +107,11 @@ a.row:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .own .none { grid-column: 1 / -1; }
 .rule { margin: 0; }
 
-/* A bar's parts: what matches, what differs and, in the track's grey, what isn't measured. */
+/* A bar's parts: what matches, what is close, what differs and, in the track's grey, what isn't measured. */
 .bar { display: flex; gap: 2px; height: 10px; border-radius: 4px; overflow: hidden; }
 .bar > span { flex: 1 1 0; min-width: 4px; background: var(--track); }
 .bar > .matches { background: var(--matches); }
+.bar > .close { background: var(--close); }
 .bar > .differs { background: var(--differs); }
 
 /* A group's cases by state, in two columns; a case that differs as a whole has a red square in place of its counts. */
@@ -115,6 +124,7 @@ h2 span, h3 span { font-weight: 400; font-variant-numeric: tabular-nums; margin-
 .cases .row { grid-template-columns: minmax(12ch, 1fr) 4.5rem 5ch var(--count, 0ch); padding: 4px 8px; }
 .cases .bar { height: 6px; }
 .cases .square { width: 12px; height: 12px; border-radius: 2px; background: var(--differs); grid-column: 2 / -1; justify-self: end; }
+.cases .square.close { background: var(--close); }
 .cases .row:has(> .square) { grid-template-columns: minmax(12ch, 1fr) 12px; }
 .note { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .cases .note { padding: 0 8px 6px; }
@@ -133,6 +143,7 @@ h2 span, h3 span { font-weight: 400; font-variant-numeric: tabular-nums; margin-
 .results { display: flex; flex-wrap: wrap; gap: 2px; margin: 24px 0 16px; }
 .results > * { display: block; width: 12px; height: 12px; border-radius: 2px; background: var(--matches); }
 .results > a { background: var(--differs); }
+.results.close > a { background: var(--close); }
 .results > *:hover, .results > .picked { outline: 2px solid var(--ink); outline-offset: 1px; }
 .readout { display: block; font-size: 14px; padding: 8px 12px; margin-bottom: 16px; background: var(--panel); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .readout:empty { display: none; }
@@ -157,6 +168,11 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .frames figcaption { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
 .frames img { display: block; max-width: 100%; height: auto; background: var(--panel); }
 
+/* (where a list's rows only just fit with a column for close cases) */
+@media (min-width: 641px) and (max-width: 720px) {
+	.with-close .rows .row, .with-close .row.heads { column-gap: 8px; }
+}
+
 @media (max-width: 640px) {
 	header, main, footer { padding-left: 16px; padding-right: 16px; }
 	header { padding-top: 16px; }
@@ -170,6 +186,7 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 	.rows .state { position: static; clip-path: none; width: auto; height: auto; }
 	.rows .n::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--track); }
 	.rows .matches::before { background: var(--matches); }
+	.rows .close::before { background: var(--close); }
 	.rows .differs::before { background: var(--differs); }
 	.own .counts { gap: 0 14px; font-size: 14px; }
 	.cases .row { grid-template-columns: minmax(12ch, 1fr) 3rem 5ch var(--count, 0ch); gap: 0 8px; }

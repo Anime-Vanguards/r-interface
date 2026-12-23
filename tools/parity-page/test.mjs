@@ -97,7 +97,7 @@ test('a total is what matches, what differs and what isn\'t measured, each case 
 	check((g) => { g[2].total = 5; g[2].notMeasured = [{ name: 'zz', reason: 'no-test' }]; }, /case zz is under both Matches and Not measured/);
 	check((g) => { g[2].notMeasured = {}; }, /notMeasured is not a list of cases/);
 	const t = totals(rich().categories[0]);
-	assert.deepEqual(t, { match: 15, differ: 3, notMeasured: 1, total: 19, notApplicable: 0 });
+	assert.deepEqual(t, { match: 15, close: 0, differ: 3, notMeasured: 1, total: 19, notApplicable: 0 });
 	assert.equal(t.match + t.differ + t.notMeasured, t.total);
 });
 
@@ -123,9 +123,9 @@ test('a state or a reason that is not in states.mjs is refused, in the data and 
 	assert.deepEqual(notMeasured({ name: 'x', path: 'p', line: 3, ok: false }, 'no-test', 'why'), { name: 'x', reason: 'no-test', note: 'why', path: 'p', line: 3 });
 });
 
-test('a page\'s own sentences use the four states\' words alone', () => {
+test('a page\'s own sentences use the states\' words alone', () => {
 	const check = (change, error) => { const data = sample(); change(data.categories[0], data); assert.match(validate(data).join('\n'), error); };
-	check((cat) => { cat.name = 'Unmeasured'; }, /name says "Unmeasured": the states are Matches, Differs, Not measured, Doesn't apply/);
+	check((cat) => { cat.name = 'Unmeasured'; }, /name says "Unmeasured": the states are Matches, Close, Differs, Not measured, Doesn't apply/);
 	check((cat) => { cat.match = 'Two are not scored.'; }, /match says "not scored"/);
 	check((cat) => { cat.how = ['Fine.', 'A recording is queued.']; }, /how says "queued"/);
 	check((cat) => { cat.groups[0].title = 'Pending'; }, /title says "Pending"/);
@@ -139,7 +139,7 @@ test('a page\'s own sentences use the four states\' words alone', () => {
 	}
 	assert.equal(new Set(sentences).size, sentences.length);
 	for (const { engine } of Object.values(NOT_APPLICABLE)) assert.ok(ENGINES.some((e) => e.key === engine));
-	assert.deepEqual(Object.values(STATES), ['Matches', 'Differs', 'Not measured', "Doesn't apply"]);
+	assert.deepEqual(Object.values(STATES), ['Matches', 'Close', 'Differs', 'Not measured', "Doesn't apply"]);
 });
 
 test('the sentence about our own automation tool counts what it recorded', () => {
@@ -300,13 +300,47 @@ test('a case that isn\'t measured counts in the total and not as a match, under 
 	assert.equal(caseAnchors(g).get(g.notMeasured[0]), 'moving-x');
 });
 
+test('a close case has a yellow part, a column and a list of its own, and never raises the share', () => {
+	const data = rich();
+	const before = pageAt(renderSite(data), '');
+	assert.doesNotMatch(before, /close/i);
+	const g = data.categories[0].groups[2];
+	const near = g.failing.find((c) => c.name === 'clips_2');
+	near.close = true;
+	assert.deepEqual(validate(data), []);
+	assert.deepEqual(totals(data.categories[0]), { match: 15, close: 1, differ: 2, notMeasured: 1, total: 19, notApplicable: 0 });
+	const pages = renderSite(data, results());
+	const html = pageAt(pages, '');
+	assert.match(html, /<main class="with-close">/);
+	assert.match(html, /<span class="n matches" [^>]+>Matches<\/span><span class="n close" title="Not exact, but hard to tell from Roblox by eye">Close<\/span><span class="n differs"/);
+	assert.match(html, /<span class="matches" style="flex-grow:15"><\/span><span class="close" style="flex-grow:1"><\/span><span class="differs" style="flex-grow:2"><\/span>/);
+	const share = (page) => /<span class="share">([^<]+)</.exec(page)[1];
+	assert.equal(share(html), share(before));
+	// (after the ones that differ and before the ones that match, what it misses yellow, on its own page too)
+	const group = pageAt(pages, 'script-api/client-and-server/');
+	assert.match(group, /<h2>Differs <span>1<\/span><\/h2>.*<h2>Close <span>1<\/span><\/h2><ul class="cases"[^>]*><li id="clips_2">.*?<span class="close" style="flex-grow:2"><\/span>.*<h2>Matches/s);
+	const own = pageAt(pages, 'script-api/client-and-server/clips_2/');
+	assert.match(own, /<span class="matches" style="flex-grow:2"><\/span><span class="close" style="flex-grow:2"><\/span>/);
+	assert.match(own, /<div class="results close"/);
+	const svg = renderSummarySvg(data);
+	assert.match(svg, /■<\/tspan> Close<\/text>/);
+	assert.ok(svg.includes(`fill="${STATE_COLORS.close}"`));
+	assert.doesNotMatch(renderSummarySvg(rich()), /Close/);
+	// (only a case that differs is close, and only as true)
+	near.close = 1;
+	assert.match(validate(data).join('\n'), /clips_2 has a bad close/);
+	delete near.close;
+	g.passing[0].close = true;
+	assert.match(validate(data).join('\n'), /has a bad close, which only a case that differs may have/);
+});
+
 test('a case that doesn\'t apply is outside the total and listed last, with its reason', () => {
 	const data = { ...rich(), engine: 'r-object' };
 	const g = data.categories[0].groups[2];
 	g.notApplicable = [{ name: 'replicates', reason: 'networking' }];
 	data.categories[0].groups.push({ name: 'None of ours', total: 0, match: 0, failing: [], notApplicable: [{ name: 'a', reason: 'physics' }, { name: 'b', reason: 'physics' }] });
 	assert.deepEqual(validate(data), []);
-	assert.deepEqual(totals(data.categories[0]), { match: 15, differ: 3, notMeasured: 1, total: 19, notApplicable: 3 });
+	assert.deepEqual(totals(data.categories[0]), { match: 15, close: 0, differ: 3, notMeasured: 1, total: 19, notApplicable: 3 });
 	const pages = renderSite(data);
 	assert.match(pageAt(pages, ''), /<span class="share">78\.9%<\/span>/);
 	const cat = pageAt(pages, 'script-api/');
