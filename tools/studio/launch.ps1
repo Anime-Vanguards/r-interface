@@ -36,6 +36,7 @@ if ($Scale1) {
 }
 $id = [StudioLaunch]::Start($Exe, $Arguments, $Desktop)
 "pid=$id"
+"created=" + [StudioLaunch]::StartedAt.ToString("o") # (with the number and the program: which process it is, for --close)
 if ($Desktop) {
 	"desktop=$Desktop"
 	exit 0

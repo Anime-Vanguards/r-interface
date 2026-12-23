@@ -41,7 +41,7 @@ Use the launcher to run Studio on a hidden Windows desktop so splash screens, wi
 ```powershell
 node tools/studio/launch.mjs --place <file.rbxl>      # Prints PID; pass --studio <file name> to select
 node tools/studio/launch.mjs --list                   # Show running launcher-managed Studios
-node tools/studio/launch.mjs --close <pid>            # Shut down when done
+node tools/studio/launch.mjs --close <pid>            # Shut down when done (only a Studio the launcher started)
 ```
 
 The launcher reuses an existing launcher Studio with matching build, place, and scale unless `--new` is passed. Options: `--version` (default `0.747.0.7471481`), `--exe`, `--scale 1` (default: primary monitor scale).

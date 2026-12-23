@@ -6,7 +6,7 @@
 //   node tools/studio/launch.mjs --place <file.rbxl|.rbxlx> [--version 0.747.0.7471481 | --exe <RobloxStudioBeta.exe>]
 //       [--scale 1] [--new] [--user-desktop] [--guard-seconds 45]
 //   node tools/studio/launch.mjs --list             the Studios started here that still run
-//   node tools/studio/launch.mjs --close <pid>      stop that Studio (no save prompt)
+//   node tools/studio/launch.mjs --close <pid>      stop that Studio (no save prompt); only one started here, any other is left alone
 //
 // A Studio of the same build, place and scale that this launcher started and that still runs is reused (its pid is
 // printed and nothing starts): keep one per task and close it when the task ends. --new starts another.
@@ -23,6 +23,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { launchedStudios, writeLaunchedStudios, listStudios, STUDIO_DESKTOP } from "../../cli/studio.mjs";
+import { closeLaunched, stillRunning } from "./launched.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = {};
@@ -55,27 +56,17 @@ function findStudio(version) {
 	throw new Error(`no Studio ${version} installed; found:\n  ${found.join("\n  ") || "none"}\npass --exe <RobloxStudioBeta.exe> or another --version`);
 }
 
-function isStudio(pid) {
-	const result = powershell(["-Command", `(Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue).ProcessName`]);
-	return String(result.stdout || "").trim() === "RobloxStudioBeta";
-}
-
 if (args.list) {
-	const studios = launchedStudios();
+	const studios = stillRunning(launchedStudios());
 	console.log(studios.length ? studios.map(studio => `pid ${studio.pid}  ${studio.version}  scale ${studio.scale}  ${studio.desktop ? `desktop ${studio.desktop}` : "user desktop"}  ${studio.place}`).join("\n") : "no Studio started by the launcher is running");
 	process.exit(0);
 }
 if (args.close) {
-	const pid = Number(args.close);
-	if (!isStudio(pid)) {
-		console.error(`process ${pid} is not a Roblox Studio`);
-		process.exit(1);
-	}
-	// Stop-Process ends it without the save prompt a closed window would show
-	powershell(["-Command", `Stop-Process -Id ${pid} -Force`]);
-	writeLaunchedStudios(launchedStudios().filter(studio => studio.pid !== pid));
-	console.log(`stopped Studio ${pid}`);
-	process.exit(0);
+	// Ended without the save prompt a closed window would show
+	const { ok, message, studios } = closeLaunched(Number(args.close), launchedStudios());
+	if (ok) writeLaunchedStudios(studios);
+	console[ok ? "log" : "error"](message);
+	process.exit(ok ? 0 : 1);
 }
 if (!args.place) {
 	console.error("usage: launch.mjs --place <file> [--version V | --exe <path>] [--scale 1] [--new] [--user-desktop] [--guard-seconds S] | --list | --close <pid>");
@@ -88,8 +79,9 @@ const scale = String(args.scale || "") === "1" ? 1 : "monitor";
 const desktop = args["user-desktop"] ? "" : STUDIO_DESKTOP;
 const placeName = path.basename(place);
 
-const running = launchedStudios().find(studio => studio.exe === exe && studio.place === place && studio.scale === scale && studio.desktop === desktop);
-if (running && !args.new) {
+const same = args.new ? [] : launchedStudios().filter(studio => studio.exe === exe && studio.place === place && studio.scale === scale && studio.desktop === desktop);
+const [running] = stillRunning(same);
+if (running) {
 	console.log(`reusing Studio ${running.version}: pid ${running.pid} (started ${running.startedAt}); --studio ${placeName}`);
 	console.log(`close it with: node tools/studio/launch.mjs --close ${running.pid}`);
 	process.exit(0);
@@ -102,13 +94,14 @@ if (desktop) parameters.push("-Desktop", desktop);
 const result = powershell(parameters, { timeout: guardMs + 60000 });
 const output = `${result.stdout || ""}${result.stderr || ""}`;
 const pid = /pid=(\d+)/.exec(output);
+const created = /created=(\S+)/.exec(output)?.[1];
 if (!pid) {
 	console.error(output.trim());
 	console.error("Studio did not start");
 	process.exit(1);
 }
 const version = fileVersion(exe);
-writeLaunchedStudios([...launchedStudios(), { pid: Number(pid[1]), exe, version, place, scale, desktop, startedAt: new Date().toISOString() }]);
+writeLaunchedStudios([...launchedStudios().filter(studio => studio.pid !== Number(pid[1])), { pid: Number(pid[1]), created, exe, version, place, scale, desktop, startedAt: new Date().toISOString() }]);
 if (desktop) {
 	// Ready when the Studio MCP bridge lists it (skipped when there is no bridge)
 	let ready = false;
@@ -123,11 +116,11 @@ if (desktop) {
 	// The window Studio opens there can be small (1302x947 at scale 1, a 794x607 viewport): give it the desktop's size
 	if (ready) {
 		const resize = path.join(HERE, "..", "wincap", "resize.ps1");
-		const size = /size=(\d+)x(\d+)/.exec(powershell(["-File", resize, "-Title", placeName]).stdout || "");
+		const size = /size=(\d+)x(\d+)/.exec(powershell(["-File", resize, "-Title", placeName, "-ProcessId", pid[1]]).stdout || "");
 		if (size) {
 			const [w, h] = [Number(size[1]), Number(size[2])];
 			const target = [3800, 2100];
-			if (w < target[0] || h < target[1]) powershell(["-File", resize, "-Title", placeName, "-DeltaWidth", String(Math.max(0, target[0] - w)), "-DeltaHeight", String(Math.max(0, target[1] - h))]);
+			if (w < target[0] || h < target[1]) powershell(["-File", resize, "-Title", placeName, "-ProcessId", pid[1], "-DeltaWidth", String(Math.max(0, target[0] - w)), "-DeltaHeight", String(Math.max(0, target[1] - h))]);
 		}
 	}
 	console.log(`Studio ${version} started on desktop ${desktop}: pid ${pid[1]}${ready ? ", ready" : ""}; nothing of it is on a monitor`);

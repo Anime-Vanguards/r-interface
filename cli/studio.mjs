@@ -217,8 +217,9 @@ export function captureViewport(studioName, width, height, outFile, scales) {
 	return matched ? Number(matched[1]) : undefined;
 }
 
-// Studios started by tools/studio/launch.mjs: [{ pid, exe, version, place, scale, desktop, startedAt }], one file per
-// machine; entries whose process has ended are dropped when read
+// Studios started by tools/studio/launch.mjs: [{ pid, created, exe, version, place, scale, desktop, startedAt }], one file
+// per machine; entries whose number no process has any more are dropped when read. A number can belong to another process by
+// now: whatever touches one of these checks its start time (created) and program too (tools/studio/launched.mjs)
 export const STUDIO_DESKTOP = "r-interface-studio";
 const LAUNCHED_FILE = path.join(os.tmpdir(), "r-interface", "studios.json");
 const alive = pid => {

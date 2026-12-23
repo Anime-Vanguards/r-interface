@@ -42,7 +42,7 @@ public static class WinCapture
 
 	// Grows the Studio window whose title contains titleMatch by dw x dh physical pixels without activating it,
 	// on the user's desktop or on Studio's own: "size=WxH", or null when there is none
-	public static string Grow(string titleMatch, int dw, int dh)
+	public static string Grow(string titleMatch, int dw, int dh, int processId)
 	{
 		Func<string> grow = () =>
 		{
@@ -53,7 +53,9 @@ public static class WinCapture
 				var title = new StringBuilder(512);
 				GetWindowText(hWnd, title, 512);
 				string text = title.ToString();
-				if (IsWindowVisible(hWnd) && text.IndexOf(titleMatch, StringComparison.OrdinalIgnoreCase) >= 0 && text.EndsWith("Roblox Studio")) found = hWnd;
+				uint pid;
+				GetWindowThreadProcessId(hWnd, out pid);
+				if ((processId == 0 || pid == processId) && IsWindowVisible(hWnd) && text.IndexOf(titleMatch, StringComparison.OrdinalIgnoreCase) >= 0 && text.EndsWith("Roblox Studio")) found = hWnd;
 				return found == IntPtr.Zero;
 			}, IntPtr.Zero);
 			if (found == IntPtr.Zero) return null;

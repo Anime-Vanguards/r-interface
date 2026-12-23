@@ -93,6 +93,10 @@ public static class StudioLaunch
 	[DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
 	[DllImport("user32.dll")] static extern bool EnumDesktopWindows(IntPtr desktop, EnumProc callback, IntPtr lParam);
 
+	[DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
+	// When the process that Start returned was created (UTC)
+	public static DateTime StartedAt;
+
 	// Starts `exe args` inactive, on `desktop` when given (created if needed); returns the process id
 	public static int Start(string exe, string args, string desktop)
 	{
@@ -132,6 +136,9 @@ public static class StudioLaunch
 			CloseDesktop(handle);
 		}
 		if (!created) throw new Exception("CreateProcess failed: " + error);
+		long at, exited, kernel, user;
+		if (!GetProcessTimes(pi.hProcess, out at, out exited, out kernel, out user)) throw new Exception("GetProcessTimes failed: " + Marshal.GetLastWin32Error());
+		StartedAt = DateTime.FromFileTimeUtc(at);
 		CloseHandle(pi.hThread);
 		CloseHandle(pi.hProcess);
 		return pi.dwProcessId;
