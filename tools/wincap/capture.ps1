@@ -2,6 +2,7 @@
 #   powershell -File capture.ps1 -Title "MyPlace" -Width 2202 -Height 1727 -Out C:\path\shot.png
 # With -Scales "1.5,1,1.25" the size is the viewport's logical size: the first scale whose physical size
 # matches a Studio viewport is used and printed ("scale=1.25"), so the monitor's display scale is detected.
+# Several Studios with that title are an error (exit code 2, one-studio.ps1).
 param(
 	[Parameter(Mandatory = $true)][string]$Title,
 	[Parameter(Mandatory = $true)][int]$Width,
@@ -13,6 +14,8 @@ param(
 $ErrorActionPreference = "Stop"
 $source = Get-Content -Raw (Join-Path $PSScriptRoot "WinCapture.cs")
 Add-Type -TypeDefinition $source -ReferencedAssemblies System.Drawing -Language CSharp
+. (Join-Path $PSScriptRoot "one-studio.ps1")
+Assert-OneStudio $Title
 
 $hwnd = 0
 if ($Scales -ne "") {

@@ -50,6 +50,7 @@ The launcher reuses an existing launcher Studio with matching build, place, and 
 - Because Windows does not composite hidden desktops, `r-interface compare` captures hidden Studios via `CaptureService:CaptureScreenshot` read back losslessly through an `EditableImage` (mounting under `StarterGui` since `CaptureScreenshot` omits `CoreGui`). Verified on Studio 0.747.0.7471481 (24/24 captures at 1.5x and 10/10 at 1x identical to on-screen captures; 0.2–0.3 s/frame). Override with `R_INTERFACE_STUDIO_CAPTURE=engine|window`.
 - Hidden Studios cannot capture play sessions (play clients reject screenshot readback) and render uncapped (~3.5 GB RAM, ~0.65 CPU core idle).
 - Pass `--user-desktop` to launch on your normal desktop for PrintWindow / play-mode captures (minimized, parked off-screen with a 4 px visible strip so Windows keeps compositing; Studio's splash still appears for ~10 s while booting). `r-interface` never foregrounds Studio (`--focus` and `R_INTERFACE_FOCUS` are ignored).
+- Captures that go by the window title stop with a message when several Studios have the name: close all but one, or name more of the title.
 
 ## Studio MCP bridge
 

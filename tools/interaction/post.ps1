@@ -17,6 +17,10 @@ if ($ActionsFile -ne "") {
 }
 $source = Get-Content -Raw (Join-Path $PSScriptRoot "WinInput.cs")
 Add-Type -TypeDefinition $source -Language CSharp
+$wincap = Join-Path $PSScriptRoot "..\wincap"
+Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $wincap "WinCapture.cs")) -ReferencedAssemblies System.Drawing -Language CSharp
+. (Join-Path $wincap "one-studio.ps1")
+Assert-OneStudio $Title
 
 $hwnd = [WinInput]::FindViewport($Title, $Width, $Height)
 if ($hwnd -eq 0) {

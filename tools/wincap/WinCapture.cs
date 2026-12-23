@@ -40,6 +40,29 @@ public static class WinCapture
 		return result;
 	}
 
+	// The processes with a visible Studio window whose title contains titleMatch, on the user's desktop and on Studio's own
+	public static int[] Owners(string titleMatch)
+	{
+		var owners = new HashSet<int>();
+		Func<string> look = () =>
+		{
+			EnumWindows((hWnd, _) =>
+			{
+				var title = new StringBuilder(512);
+				GetWindowText(hWnd, title, 512);
+				string text = title.ToString();
+				uint pid;
+				GetWindowThreadProcessId(hWnd, out pid);
+				if (IsWindowVisible(hWnd) && text.IndexOf(titleMatch, StringComparison.OrdinalIgnoreCase) >= 0 && text.EndsWith("Roblox Studio")) owners.Add((int)pid);
+				return true;
+			}, IntPtr.Zero);
+			return null;
+		};
+		look();
+		OnDesktop(STUDIO_DESKTOP, look);
+		return owners.OrderBy(pid => pid).ToArray();
+	}
+
 	// Grows the Studio window whose title contains titleMatch by dw x dh physical pixels without activating it,
 	// on the user's desktop or on Studio's own: "size=WxH", or null when there is none
 	public static string Grow(string titleMatch, int dw, int dh, int processId)

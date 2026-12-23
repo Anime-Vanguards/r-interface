@@ -16,6 +16,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { withoutCookie } from "./assets.mjs";
+import { stillRunning } from "../tools/studio/launched.mjs";
 import { PNG } from "pngjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -144,20 +145,22 @@ export async function ensureWholeViewport({ studio = DEFAULT_STUDIO, minimum = n
 		const result = await runLuau("local V = workspace.CurrentCamera.ViewportSize return tostring(V.X) .. ',' .. tostring(V.Y)", { studio });
 		return { size: String(result.text).split(",").map(Number), name: result.studio.name };
 	};
+	const resize = (title, width, height) => {
+		const result = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(ROOT, "tools", "wincap", "resize.ps1"), "-Title", title, "-DeltaWidth", width, "-DeltaHeight", height], { encoding: "utf8", env: withoutCookie(), windowsHide: true });
+		if (result.status === 2) throw new Error(String(result.stderr).trim()); // (several Studios with that title)
+	};
 	const fractional = value => Math.abs(value - Math.round(value)) > 0.01;
 	let { size, name } = await read();
 	if (minimum && (size[0] < minimum[0] || size[1] < minimum[1])) {
 		const title = name.replace(/\s*\(placeId:.*$/, "").replace(/\s*-\s*Roblox Studio$/, "");
-		const script = path.join(ROOT, "tools", "wincap", "resize.ps1");
 		const grow = axis => String(Math.max(0, Math.ceil((minimum[axis] - size[axis]) * 2) + 2));
-		spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Title", title, "-DeltaWidth", size[0] < minimum[0] ? grow(0) : "0", "-DeltaHeight", size[1] < minimum[1] ? grow(1) : "0"], { encoding: "utf8", env: withoutCookie(), windowsHide: true });
+		resize(title, size[0] < minimum[0] ? grow(0) : "0", size[1] < minimum[1] ? grow(1) : "0");
 		await new Promise(resolve => setTimeout(resolve, 900));
 		({ size, name } = await read());
 	}
 	for (let attempt = 0; attempt < 4 && (fractional(size[0]) || fractional(size[1])); attempt++) {
 		const title = name.replace(/\s*\(placeId:.*$/, "").replace(/\s*-\s*Roblox Studio$/, "");
-		const script = path.join(ROOT, "tools", "wincap", "resize.ps1");
-		spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Title", title, "-DeltaWidth", fractional(size[0]) ? "1" : "0", "-DeltaHeight", fractional(size[1]) ? "1" : "0"], { encoding: "utf8", env: withoutCookie() });
+		resize(title, fractional(size[0]) ? "1" : "0", fractional(size[1]) ? "1" : "0");
 		await new Promise(resolve => setTimeout(resolve, 600));
 		({ size, name } = await read());
 	}
@@ -182,14 +185,25 @@ export function focusStudio() {
 
 export function restoreFocus() {}
 
+// Which Studio guardStudioFocus watches, of those with the given name in their title: the only one, since the user named it. Of several, the one
+// the launcher started that provably still runs; if that leaves none or several, none: a capture that comes to the front is less bad
+// than moving the window somebody works in. Returns { pid } or { pid: null, why }.
+export function studioToGuard(pids, launched = () => stillRunning(launchedStudios())) {
+	if (!pids.length) return { pid: null, why: "no Studio process found to guard" };
+	if (pids.length === 1) return { pid: pids[0] };
+	const own = launched().filter(studio => pids.includes(studio.pid));
+	if (own.length === 1) return { pid: own[0].pid };
+	return { pid: null, why: `NOT GUARDED: several Studios have that name in their title (processes ${pids.join(", ")}) and ${own.length ? "more than one of them was" : "none of them was"} started by tools/studio/launch.mjs` };
+}
+
 // Watches the foreground while something that may raise Studio runs (a play session): a Studio window that takes
 // the foreground is put back behind and the previous window gets it again (tools/studio/StudioLaunch.cs).
 // Returns a stop function that ends the watch and resolves to its log.
 export function guardStudioFocus(studioName, ms = 120000) {
 	const title = studioName.replace(/\s*\(placeId:.*$/, "").replace(/\s*-\s*Roblox Studio$/, "");
-	const lookup = spawnSync("powershell", ["-NoProfile", "-Command", `(Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle.IndexOf('${title.replace(/'/g, "''")}', [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object -First 1).Id`], { encoding: "utf8", env: withoutCookie() });
-	const pid = Number(String(lookup.stdout || "").trim());
-	if (!pid) return async () => "no Studio process found to guard";
+	const lookup = spawnSync("powershell", ["-NoProfile", "-Command", `Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle.IndexOf('${title.replace(/'/g, "''")}', [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object Id`], { encoding: "utf8", env: withoutCookie(), windowsHide: true });
+	const { pid, why } = studioToGuard((String(lookup.stdout || "").match(/\d+/g) || []).map(Number));
+	if (!pid) return async () => why;
 	const child = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(ROOT, "tools", "studio", "launch.ps1"), "-GuardPid", String(pid), "-GuardMs", String(ms)], { env: withoutCookie(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 	let log = "";
 	child.stdout.on("data", chunk => {

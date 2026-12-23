@@ -204,6 +204,7 @@ return "mounted"`, studio.id);
 			const guard = await stopGuard();
 			if (/FOREGROUND TAKEN|ON SCREEN/.test(guard)) console.error(`play-capture: Studio raised a window during the play session (parked, foreground handed back):
 ${guard.trim()}`);
+			if (/NOT GUARDED/.test(guard)) console.error(`play-capture: ${guard}`);
 		}
 	});
 }
