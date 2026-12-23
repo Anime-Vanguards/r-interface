@@ -77,6 +77,10 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
 
 ## Not yet
 
+- **Saved terrain** is not drawn: a place file keeps its voxels in `SmoothGrid`, a format Roblox does not document. The
+  cells scripts fill, the server's and the client's, are drawn with their edits.
+- **A change to `Workspace.GlobalWind`** also moves the particles already in the air, to where they would be had the new
+  wind blown all along.
 - **Sound** is not heard: the window has no audio output (Sounds still play, [above](#what-runs)).
 - **Roblox's menu:** the top bar's menu button highlights under the pointer and on a click, but no menu opens.
 
