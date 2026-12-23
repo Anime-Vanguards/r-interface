@@ -54,7 +54,7 @@ Case("TeleportService:PromptExperienceDetailsAsync", "Prompts the specified Play
 	end)
 	Frames(120)
 	Is(not Done, "still waiting on the prompt two seconds later")
-end, { known = "No prompt is shown and the result comes at once. Roblox waits for the player" })
+end)
 
 -- A client that did not arrive by a teleport, as a playing Roblox Studio 0.747 client answered (r-engine's recording
 -- tools/parity/expected/teleport_arriving.txt): GetArrivingTeleportGui gives one value, nil, at once, and its own SetTeleportGui, which
