@@ -203,7 +203,6 @@ Case("UserInputService.TouchPinch", "This event fires when a user performs a pin
 	Is(Smallest < 0.6, "the scale of fingers moving together 300 to 100 px drops below 0.6 (got " .. Smallest .. ")")
 end)
 Case("UserInputService.TouchRotate", "rotation: The number of degree the gesture has rotated since the start of the gesture", function()
-	-- (the old 0.747 client recording has radians here. It is not an allowed source, so the reference's "degree" holds)
 	local Turns = Log(UserInputService.TouchRotate, {})
 	local Centre_ = Vector2.new(400, 300)
 	Finger("down", 500, 300, 0)
@@ -227,8 +226,9 @@ Case("UserInputService.TouchRotate", "rotation: The number of degree the gesture
 			Most = E[2]
 		end
 	end
-	Near(math.abs(Most), 90, "degrees turned for a quarter turn", 2)
-end)
+	-- (Studio passes radians)
+	Near(math.abs(Most), math.pi / 2, "radians turned for a quarter turn", 0.035)
+end, { studio = "a quarter turn passes 1.571, radians, recording play_probe_099" })
 Case("UserInputService.TouchSwipe", "This event fires on a TouchEnabled device when a user places their finger(s) down on the screen, pans across the screen, and lifts their finger(s) off with a certain speed of movement", function()
 	local Swipes = Log(UserInputService.TouchSwipe, {})
 	Drag(600, 300, -300, 0, 6)

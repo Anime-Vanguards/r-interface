@@ -22,8 +22,8 @@
 //!   where the second finger came down; scale is spread over that; each event's spread step over it is a sample.
 //! - TouchRotate: the angle of the first finger from the second (atan2), begun 5 degrees from where the second came
 //!   down; rotation is that difference, not wrapped; its samples are the wrapped steps, never cleared between gestures.
-//!   Handlers get both in degrees, as Roblox's reference says ("The number of degree the gesture has rotated since the start
-//!   of the gesture"); the 0.747 sim client passed radians, which is no source to hold against it.
+//!   Handlers get both in radians: a quarter turn reads 1.571 in Studio 0.751 (recording play_probe_099), where
+//!   Roblox's reference has "The number of degree the gesture has rotated since the start of the gesture".
 //! - Velocities: a recognizer's last 9 samples (a sample less than 16 ms after the one before takes its place), their sum
 //!   over the time from the first to the last (in float ms).
 //! - TouchDrag fires once a pan's velocity passes 45000 px²/s², TouchSwipe once at its end if it passes it then; their
@@ -278,7 +278,7 @@ impl Gestures {
                     (n.TouchPinch, vec![list, Value::Number(scale as f64), Value::Number(velocity as f64), state])
                 }
                 Kind::Rotate { rotation, velocity } => {
-                    (n.TouchRotate, vec![list, Value::Number(f64::from(rotation).to_degrees()), Value::Number(f64::from(velocity).to_degrees()), state])
+                    (n.TouchRotate, vec![list, Value::Number(f64::from(rotation)), Value::Number(f64::from(velocity)), state])
                 }
                 Kind::Swipe(velocity) => (n.TouchSwipe, vec![direction(cx, velocity), Value::Number(1.0)]),
                 Kind::Drag(velocity) => (n.TouchDrag, vec![direction(cx, velocity), Value::Number(1.0)]),
