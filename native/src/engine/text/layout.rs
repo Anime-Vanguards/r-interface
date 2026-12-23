@@ -1866,10 +1866,14 @@ impl TextEngine {
         let mut fits = lines.len() <= fit;
         if let Some(bounds_box) = bounds_box {
             for (index, line) in lines.iter().enumerate() {
-                // Measured (Studio 0.751: "two words      " in ui-text/text-whitespace, "trailing spaces here   " in 54 boxes of
-                // ui-text/text-wrap-scaled-lineheight): the spaces a wrapped text ends with hang over its box
-                let hanging = if max_width.is_some() && index + 1 == lines.len() { trailing_space(line).min(line.width) } else { 0.0 };
-                if line.width - hanging > bounds_box + 1e-6 {
+                // As wide as TextBounds has it: a last line too wide by no more than its last run of spaces fits. Measured (Studio
+                // 0.751: two labels of ui-text/fonts-sizes, 466 and 472 px wide in 465; the spaces a wrapped text ends with,
+                // "two words      " in ui-text/text-whitespace and 54 boxes of ui-text/text-wrap-scaled-lineheight). Unwrapped text
+                // that TextTruncate cuts counts them: "a  b   c    d" at 32 is 101 px, 80 without its last spaces, and in a box
+                // 100 wide TextFits is true uncut and false cut ("end   " in 50 too; ui-text/text-resize-unwrapped)
+                let hangs = line.paragraph_end && index + 1 == lines.len() && (max_width.is_some() || !wants_truncate);
+                let width = if hangs { bounds_width(line, trim_box) } else { line.width };
+                if width > bounds_box + 1e-6 {
                     fits = false;
                 }
             }
@@ -1918,6 +1922,13 @@ impl TextEngine {
                         cut
                     };
                     lines[index] = keep(replacement, &lines[index]);
+                    // Measured (Studio 0.751, ui-text/text-resize-unwrapped: "one\ntwo is longer\nthree" at 32, AtEnd): the lines
+                    // after a truncated one are gone, TextBounds 89, 64 in a box 100 wide and 139, 96 in one of 200. Not
+                    // measured: rich text
+                    if !rich {
+                        lines.truncate(index + 1);
+                        break;
+                    }
                 }
             }
         } else if let (true, Some(face_id), Some(max_width)) = (wants_truncate, face, max_width) && lines.len() > fit {
