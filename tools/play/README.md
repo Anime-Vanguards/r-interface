@@ -1,6 +1,6 @@
 # Play scenarios
 
-The parity page's Play category (`tools/parity-page/`) shows what is left before `r-interface play` plays a place as a Roblox
+The parity page's "Play sessions" category (`tools/parity-page/`) shows what is left before `r-interface play` plays a place as a Roblox
 client does, end to end. Each case is a scenario: a test place played headless with inputs at set frames, and a list
 of steps, each read on the client at a set frame. The same scenario played on a real Roblox client is the truth. A
 scenario matches when every step reads as it did on the client; its results page shows a square per step.
@@ -42,7 +42,7 @@ everything left for play without counting anything twice.
   these no longer count as Roblox's answer: a capture counts only once it names an allowed source in a `source` field
   (`studio-public-api <file>`, a Studio recording through documented APIs, or `studio-automation <file>`, one
   maintainers made with our own automation tool, which the page names as such). Until Studio records a scenario again, it
-  is a miss marked "not measured" on the page, however well r-interface play agrees with the old capture.
+  isn't measured, however well r-interface play agrees with the old capture.
 - `causes.json`: `{ "<group>/<name>": { "<step label>": [{ "engine", "category", "group", "case" }] } }`. The
   collector checks each against the site it names, and a case that site doesn't have stops the collect. A step's row
   shows only the causes that still fail.
@@ -60,7 +60,7 @@ character has stood for a second and returns one line. It sends its own keys and
 runs: its place, what the server does first (`probe-setups.luau`), how far a number may be off (`tol`, as a step's), and why nothing
 records it yet (`left`). `data/studio/play/probes.json` holds Studio's lines, each from takes that agree within that tolerance.
 `run.mjs` plays every recorded probe (`--probes`: every one that can run), and a probe matches when r-interface play's line reads as
-Studio's. One without a line from Studio is a miss.
+Studio's. One without a line from Studio isn't measured.
 
 A scenario and a probe run at a 1920x1080 viewport unless the scenario names another: the view the Studio recordings are taken at.
 
@@ -113,15 +113,14 @@ built".
 ## Scenarios that need Studio, r-object or a feature r-interface play lacks
 
 - **Roblox's player scripts** (the PlayerModule, the character's Animate) come only from a Studio install, and their
-  source is never committed or downloaded here. Public CI has no Studio, so the scenarios that need them show
-  "not run here" there unless the maintainers' run has played them: `tools/parity-page/check-installed.mjs` (group `play-studio`)
+  source is never committed or downloaded here. Public CI has no Studio, so the scenarios that need them
+  aren't measured there unless our own PC has played them: `tools/parity-page/check-installed.mjs` (group `play-studio`)
   plays them with `--roblox-content`'s player scripts on a PC with Studio installed and commits only each case's result and step
-  counts, and the page counts them from that while it is current. Not run here, a case is listed apart from the misses and does not
-  match in its share. `--roblox-content <Studio's content folder>` plays them where Studio is installed. The playground's own controls exercise the same engine calls in every run.
+  counts, and the page counts them from that while it is current. `--roblox-content <Studio's content folder>` plays them where Studio is installed. The playground's own controls exercise the same engine calls in every run.
 - **Several players** use `"needs": "players"` and `"clients": 2` (up to 64). The runner passes that many client
   profiles to Play. Events and probes go to the first client. The session's `ready` reply lists `players` when it
   started several clients. A missing feature (`players` or `sound`) fails the scenario at its first step.
-- **The Frame group** is no parity case: it compares r-interface play with r-object, not with Roblox, so the page lists it
-  unscored. It compares the world r-interface play draws with `r-object video`'s frame of the same run's recording, drawn with
+- **The Frame group** compares r-interface play with r-object, not with Roblox, so it doesn't apply to the parity page, which
+  leaves it out of the total. It compares the world r-interface play draws with `r-object video`'s frame of the same run's recording, drawn with
   the session's network (`--offline` unless `--online`) so both sides draw the same assets. It needs
   r-object (`--r-object <r-object>`), which public CI doesn't build here, so it shows "needs r-object" there.

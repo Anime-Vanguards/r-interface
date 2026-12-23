@@ -11,10 +11,11 @@ holds one file per scene:
 - `<scene>.json`: the question the scene asks, the r-interface fixture it runs as, and, once recorded, the recording it
   comes from (`recorded.folder`, `recorded.studio`) with Studio's values (`rows`, `[key, value]` in Studio's order).
   A recording maintainers made with our own automation tool also has `recorded.source`, `studio-automation <folder>`;
-  the page counts those apart and never calls them an ordinary Studio. A scene not recorded yet says why (`why`) and has no values.
+  the page says how many there are and never calls them an ordinary Studio's. A scene not recorded yet says why (`why`) and has no
+  values; `SCENE_REASONS` in `tools/parity-page/collect.mjs` turns that text into the page's reason, and a new text needs a line there.
 - `<scene>.studio.png`: for a pixel scene, Studio's capture at the recording's scale (`pixels.scale`), cropped to
-  the scene's viewport. Studio's pictures stay in the private repository: where one is missing, its picture is "not run
-  here", listed apart from the misses and not matching in the share, and the parity page counts it from the maintainers' run while that is current.
+  the scene's viewport. Studio's pictures stay in the private repository: where one is missing, the parity page
+  counts its picture as our own PC found it while that record is current, else as not measured.
 
 A recording is made of several takes of the scene. Where they disagree:
 
@@ -40,14 +41,14 @@ file's SHA-256. The revision is the last one that had all four families as a fil
 r-interface reads. The fonts and their license texts stay in the runner's temporary folder: none is in this repository or a
 release. They are not Studio's files: the open Source Sans Pro measures some strings differently from the copy Studio
 installs (glyph-positions matches 369 of 381 values with it and all 381 with Studio's), so a run with them scores no scene
-with text. Each is "not run here", and the parity page counts it from the maintainers' run on a PC with Studio installed
+with text. The parity page counts those as our own PC, which has Studio installed, found them
 (`tools/parity-page/check-installed.mjs`, groups `studio-<area>`). The open fonts still let anyone run those scenes close to
 Studio. Builder Sans has no such source.
 
 Every run keeps r-interface's state, downloads included, in a folder of its own, so a face or asset counts only where that run
 has it, never because a cache on the machine kept it from before. A run is offline unless `--online`: then r-interface fetches
 what a scene names itself, such as the faces Studio's family files list only by asset id (Builder Sans Light, Source Sans Pro
-Bold Italic). Offline, such a face is missing, and the scene is not run here. The maintainers' run is online.
+Bold Italic). Offline, such a face is missing, and the scene isn't compared. The run on our own PC is online.
 
 ## Run
 
@@ -66,10 +67,11 @@ The output is what `tools/parity-page/collect.mjs` reads. How it scores:
   client and draws the world alone. Every other picture is `r-interface render`'s.
 - A picture with text is scored only when Studio drew its text as r-interface does, on whole or at quarter pixels
   (`recorded.text_drawing`, read from a picture at the start of each recording session, and from r-interface's own picture of the
-  same label; `text-drawing.mjs`). Drawn the other way, it is listed as not scored, to be recorded again. The same Studio version,
+  same label; `text-drawing.mjs`). Drawn the other way, the picture isn't measured until it is recorded again. The same Studio version,
   0.751.630.7511057, drew quarter pixels on 2026-12-16 and whole ones on 2026-12-17; player clients and phones were not checked.
-- A scene without a current recording is a miss, noted "not recorded in Studio yet". Nothing counts as a match without
+- A scene without a current recording isn't measured: it counts in the total and not as a match. Nothing counts as a match without
   Studio's recorded value.
-- A case this machine or copy can't check is recorded as not run here (`notRun`, with the reason), apart from the misses and not matching in the page's shares: text needs Studio's own fonts (installed with Studio, or its content folder named by `R_INTERFACE_ROBLOX_CONTENT`;
+- A case this machine or copy can't check is recorded with what it lacks (`notRun`), and the page counts it as not measured unless our own PC
+  checked it: text needs Studio's own fonts (installed with Studio, or its content folder named by `R_INTERFACE_ROBLOX_CONTENT`;
   `fonts.mjs`'s folder says it holds the open ones), and a scene that uses a family the machine lacks is not run either. A
   picture needs `--pixels`, a renderer and Studio's capture.

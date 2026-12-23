@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds one engine's parity site from its parity.json and, when its cases have them, their results (README.md here):
+// Builds one engine's parity site from its parity.json and, when its cases have them, their results (FORMAT.md here):
 //
 //   node tools/parity-page/build.mjs --data <parity.json> --out <dir> [--results <results.json or results.json.gz>]
 //     [--frames <dir>]
@@ -67,7 +67,7 @@ export async function build({ data: dataPath, out, results: resultsPath, frames:
 	writeFileSync(join(out, '.nojekyll'), '');
 	for (const cat of data.categories) {
 		const t = totals(cat);
-		console.log(`${data.engine} ${cat.id}: ${t.match} / ${t.total}`);
+		console.log(`${data.engine} ${cat.id}: ${t.match} / ${t.total}, ${t.differ} differ, ${t.notMeasured} not measured${t.notApplicable ? `, ${t.notApplicable} outside the total` : ''}`);
 	}
 	if (results) console.log(`${data.engine}: ${resultPages} results pages, ${(resultBytes / 1e6).toFixed(1)} MB${frames.length ? `, ${frames.length} frames` : ''}`);
 }

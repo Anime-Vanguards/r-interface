@@ -11,7 +11,8 @@ import { comparePixels, compareRows, crc32, decodePng, loadPublished, drawsWorld
 import { textDrawing } from './text-drawing.mjs';
 import { faceOf, LIST, OPEN_MARKER, prepareFonts } from './fonts.mjs';
 import { sceneCase, studioCases } from '../parity-page/check-installed.mjs';
-import { olderCaptures, OLDER_CAPTURES, studioCategory } from '../parity-page/collect.mjs';
+import { olderCaptures, OLDER_CAPTURES, sceneReason, studioCategory } from '../parity-page/collect.mjs';
+import { OUT_OF_DATE } from '../parity-page/installed.mjs';
 import { validate, validateResults } from '../parity-page/render.mjs';
 
 test('every published scene is well formed and carries the fixture it is compared with', () => {
@@ -24,7 +25,7 @@ test('every published scene is well formed and carries the fixture it is compare
 		assert.ok(data.fixture.includes(`"${data.run_id}"`), `${at}: the fixture prints with its run id`);
 		assert.ok(Array.isArray(data.viewport) && data.viewport.length === 2, `${at}: a viewport`);
 		if (!data.recorded) {
-			assert.ok(typeof data.why === 'string' && data.why, `${at}: says why it has no recording`);
+			assert.ok(sceneReason(data.why)?.reason, `${at}: says why it has no recording, in words the parity page knows`);
 			assert.equal(data.rows, undefined, `${at}: no values without a recording`);
 			continue;
 		}
@@ -126,7 +127,7 @@ test('pixels match within 2/255 per channel, and a missing pixel is a miss', () 
 	assert.deepEqual(comparePixels(studio, { width: 1, height: 1, data: Buffer.from([10, 10, 10, 255]) }), { total: 2, match: 1, worst: 255 });
 });
 
-test('the page counts unrecorded and unchecked scenes as misses, and a scene\'s values as its results', () => {
+test('the page counts a scene with no recording as not measured, in the total, and a scene\'s values as its results', () => {
 	const fixture = 'print("PUB")';
 	const base = { schema: 1, question: 'q', viewport: [10, 10], run_id: 'PUB', fixture };
 	const published = [
@@ -141,7 +142,7 @@ test('the page counts unrecorded and unchecked scenes as misses, and a scene\'s 
 			'ui-layout/one': { values: { total: 2, match: 1, differ: [[1, 3]], extra: [] } },
 			'ui-layout/two': { values: { total: 1, match: 1, differ: [], extra: [] } },
 			'ui-draw/paint': { note: 'not recorded in Studio yet' },
-			'ui-text/words': { values: { note: 'not checked: no fonts' }, pixels: { note: 'not checked: no fonts' } },
+			'ui-text/words': { values: { notRun: NOT_RUN.noFonts }, pixels: { note: 'r-interface failed: it stopped' } },
 		};
 		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, scenes }));
 		const { category, results } = studioCategory(records, { published });
@@ -149,19 +150,22 @@ test('the page counts unrecorded and unchecked scenes as misses, and a scene\'s 
 		assert.deepEqual(Object.keys(byName), ['Layout', 'Drawing', 'Text', 'Older text captures']);
 		assert.equal(byName['Older text captures'].match, 0);
 		assert.equal(byName['Older text captures'].total, OLDER_CAPTURES.length);
-		assert.ok(byName['Older text captures'].failing.every((f) => /^not measured/.test(f.note) && existsSync(join(ROOT, f.path))));
+		assert.ok(byName['Older text captures'].notMeasured.every((f) => f.reason === 'old-source' && existsSync(join(ROOT, f.path))));
 		assert.deepEqual([byName.Layout.total, byName.Layout.match], [2, 1]);
 		assert.deepEqual(byName.Layout.failing, [{ name: 'one', match: 1, total: 2, unit: 'values', path: 'data/studio/recordings/ui-layout/one.json' }]);
 		assert.deepEqual(byName.Layout.passing, [{ name: 'two', path: 'data/studio/recordings/ui-layout/two.json' }]);
-		// (an unrecorded pixel scene is two misses: its values and its picture)
-		assert.deepEqual([byName.Drawing.total, byName.Drawing.match, byName.Drawing.failing.map((f) => f.name)], [2, 0, ['paint', 'paint (pixels)']]);
-		assert.deepEqual([byName.Text.total, byName.Text.match], [2, 0]);
+		// (a scene with a picture and no recording is two cases: its values and its picture)
+		assert.deepEqual([byName.Drawing.total, byName.Drawing.match, byName.Drawing.notMeasured.map((f) => [f.name, f.reason])], [2, 0, [['paint', 'no-recording'], ['paint (pixels)', 'no-recording']]]);
+		assert.deepEqual([byName.Text.total, byName.Text.match, byName.Text.failing.length, byName.Text.notMeasured.map((f) => f.reason)], [2, 0, 1, ['needs-roblox']]);
 		assert.deepEqual(results.Layout.one, { lines: ['A: 1', 'B: 2'], differ: [[1, 'B: 3']] });
-		const data = { schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] };
+		const data = { schema: 2, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] };
 		assert.deepEqual(validate(data), []);
-		assert.deepEqual(validateResults(data, { schema: 1, engine: 'r-interface', commit: 'abc', categories: { studio: results } }), []);
+		assert.deepEqual(validateResults(data, { schema: 2, engine: 'r-interface', commit: 'abc', categories: { studio: results } }), []);
 		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, scenes: { 'ui-layout/one': scenes['ui-layout/one'] } }));
 		assert.throws(() => studioCategory(records, { published }), /has no scene ui-layout\/two/);
+		// (a recorded scene the run says nothing of was never compared)
+		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, scenes: { ...scenes, 'ui-layout/two': {} } }));
+		assert.throws(() => studioCategory(records, { published }), /has nothing for ui-layout\/two/);
 	} finally {
 		rmSync(records, { recursive: true, force: true });
 	}
@@ -235,16 +239,16 @@ test('a picture whose text was drawn the other way is refused, and one that does
 	assert.match(textRefusal(text(undefined), 'whole').note, /^not checked/);
 	assert.equal(textRefusal(text('whole'), null).notRun, NOT_RUN.drawing);
 	assert.equal(textRefusal({ fonts: false, recorded: {} }, 'whole'), null);
-	// (refused: listed apart, in no count; its values still count)
+	// (refused: not measured, in the total; its values still count)
 	const records = mkdtempSync(join(tmpdir(), 'r-interface-studio-refused-'));
 	try {
 		const data = { schema: 1, question: 'q', viewport: [10, 10], run_id: 'PUB', fixture: 'print("PUB")', wants_pixels: true, recorded: { studio: 'Roblox Studio 0.751.1', folder: 'ui-text/words/2026-12-16-x', text_drawing: 'quarter' }, rows: [['T', 3]], pixels: { file: 'words.studio.png', scale: 1 } };
 		const published = [{ area: 'ui-text', scene: 'words', file: 'data/studio/recordings/ui-text/words.json', data }];
-		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, scenes: { 'ui-text/words': { values: { total: 1, match: 1, differ: [], extra: [] }, pixels: { refused: 'drawn the other way' } } } }));
+		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ schema: 1, scenes: { 'ui-text/words': { values: { total: 1, match: 1, differ: [], extra: [] }, pixels: { refused: textRefusal(text('quarter'), 'whole').refused } } } }));
 		const { category } = studioCategory(records, { published });
 		const group = category.groups.find((g) => g.name === 'Text');
-		assert.deepEqual([group.total, group.match, group.unscored], [1, 1, [{ name: 'words (pixels)', reason: 'drawn the other way' }]]);
-		assert.deepEqual(validate({ schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] }), []);
+		assert.deepEqual([group.total, group.match, group.notMeasured.map((c) => [c.name, c.reason])], [2, 1, [['words (pixels)', 'recording-unclear']]]);
+		assert.deepEqual(validate({ schema: 2, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] }), []);
 	} finally {
 		rmSync(records, { recursive: true, force: true });
 	}
@@ -306,7 +310,7 @@ test("the maintainers' run keeps only a case's result and its counts, for the ca
 	assert.deepEqual(studioCases('ui-text', run, published.map((p) => ({ ...p, file: p.scene })), (file) => file !== 'words'), {});
 });
 
-test("the page counts a case not run here from the maintainers' run while it is current, else as not run here", () => {
+test('the page counts a case the public run cannot check as our own PC found it while that is current, else as not measured', () => {
 	const base = { schema: 1, question: 'q', viewport: [10, 10], run_id: 'PUB', fixture: 'print("PUB")', recorded: { studio: 'Roblox Studio 0.751.1', folder: 'ui-text/x/2026-12-16-x' }, rows: [['T', 3], ['U', 4]] };
 	const published = ['a', 'b', 'c', 'd'].map((scene) => ({ area: 'ui-text', scene, file: `data/studio/recordings/ui-text/${scene}.json`, data: { ...base, fonts: true, pixels: { file: `${scene}.studio.png`, scale: 1 } } }));
 	const records = mkdtempSync(join(tmpdir(), 'r-interface-studio-maintainers-'));
@@ -317,28 +321,23 @@ test("the page counts a case not run here from the maintainers' run while it is 
 		const cases = {
 			a: { result: 'pass', numbers: { match: 2, total: 2, unit: 'values' } },
 			'a (pixels)': { result: 'fail', numbers: { match: 7, total: 9, unit: 'pixels' } },
-			b: { result: 'not run', note: 'this machine has no Michroma font' },
-			'b (pixels)': { result: 'unscored', note: 'drawn the other way' },
-			c: { result: 'fail', note: 'r-interface failed: x' },
+			b: { result: 'not run', note: NOT_RUN.family(['Michroma']) },
+			'b (pixels)': { result: 'unscored', note: textRefusal({ fonts: true, recorded: { text_drawing: 'quarter' } }, 'whole').refused },
+			c: { result: 'fail', note: 'r-interface failed' },
+			'c (pixels)': { result: 'fail', note: textRefusal({ fonts: true, recorded: {} }, 'whole').note },
 		};
 		const installed = { groups: { 'studio-ui-text': { ...run, pins: {}, sources: {}, cases } }, stale: [] };
 		const { category } = studioCategory(records, { published, installed });
 		const text = category.groups.find((g) => g.name === 'Text');
-		assert.deepEqual([text.total, text.match], [3, 1]);
+		assert.deepEqual([text.total, text.match], [8, 1]);
 		assert.deepEqual(text.passing, [{ name: 'a', path: published[0].file, installed: run }]);
-		assert.deepEqual(text.failing, [{ name: 'a (pixels)', match: 7, total: 9, unit: 'pixels', path: published[0].file, installed: run }, { name: 'c', note: "in the maintainers' run: r-interface failed: x", path: published[2].file, installed: run }]);
-		assert.deepEqual(text.unscored, [{ name: 'b (pixels)', reason: 'drawn the other way' }]);
-		assert.deepEqual(text.notRun.map((u) => [u.name, u.reason]), [
-			['b', `${NOT_RUN.openFonts}; the maintainers' run could not run it either: this machine has no Michroma font`],
-			['c (pixels)', `${NOT_RUN.capture}; the maintainers' run did not record it`],
-			['d', `${NOT_RUN.openFonts}; the maintainers' run did not record it`],
-			['d (pixels)', `${NOT_RUN.capture}; the maintainers' run did not record it`],
-		]);
-		assert.deepEqual(validate({ schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] }), []);
-		// (a stale record counts nothing, and says why)
+		assert.deepEqual(text.failing, [{ name: 'a (pixels)', match: 7, total: 9, unit: 'pixels', path: published[0].file, installed: run }, { name: 'c', note: 'r-interface failed', path: published[2].file, installed: run }]);
+		assert.deepEqual(text.notMeasured.map((u) => [u.name, u.reason]), [['b', 'needs-font'], ['b (pixels)', 'recording-unclear'], ['c (pixels)', 'recording-incomplete'], ['d', 'needs-roblox'], ['d (pixels)', 'needs-roblox']]);
+		assert.deepEqual(validate({ schema: 2, engine: 'r-interface', repo: 'o/r', commit: 'abc', version: '1', measured: '2026-12-16T00:00:00Z', categories: [category] }), []);
+		// (nothing counts from a record that is out of date, and each case says so)
 		const stale = studioCategory(records, { published, installed: { groups: {}, stale: [{ group: 'studio-ui-text', cases: Object.keys(cases), why: 'native/src changed' }] } }).category.groups.find((g) => g.name === 'Text');
-		assert.deepEqual([stale.total, stale.notRun.length], [0, 8]);
-		assert.equal(stale.notRun[0].reason, `${NOT_RUN.openFonts}; the maintainers' run is out of date (native/src changed)`);
+		assert.deepEqual([stale.total, stale.match, stale.notMeasured.length], [8, 0, 8]);
+		assert.deepEqual([stale.notMeasured[0].reason, stale.notMeasured[0].note], ['needs-roblox', OUT_OF_DATE]);
 	} finally {
 		rmSync(records, { recursive: true, force: true });
 	}
@@ -349,6 +348,6 @@ test('an older text capture leaves its group once a published scene asks its que
 	const left = olderCaptures(published);
 	assert.equal(left.length, OLDER_CAPTURES.length - 2);
 	assert.ok(!left.some((f) => f.name === 'Dotted glyphs' || f.name === 'Truncation ellipsis'));
-	assert.ok(left.every((f) => /^not measured/.test(f.note) && /\(as scene ui-text\//.test(f.note) && existsSync(join(ROOT, f.path))));
+	assert.ok(left.every((f) => f.reason === 'old-source' && existsSync(join(ROOT, f.path))));
 	assert.deepEqual(olderCaptures(OLDER_CAPTURES.map(([, , scene]) => ({ area: scene.split('/')[0], scene: scene.split('/')[1] }))), []);
 });

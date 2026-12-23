@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { GROUPS, SOURCES, STUDIO_AREAS, enginePin, exportedText, toRun } from './check-installed.mjs';
 import { loadPublished } from '../studio-recordings/run.mjs';
 import { coverageCategories, recordedCategories } from './collect.mjs';
-import { INSTALLED_FILE, NEEDS, installedGroup, loadInstalled, sourceDigest, withInstalled } from './installed.mjs';
+import { INSTALLED_FILE, NEEDS, OUT_OF_DATE, installedGroup, loadInstalled, sourceDigest, withInstalled } from './installed.mjs';
 import { renderSite, validate } from './render.mjs';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -51,12 +51,12 @@ test('a case CI could not run for lack of an install counts as the PC found it, 
 		const got = withInstalled(record, 'docs-modes', load(root));
 		assert.deepEqual([got.match, got.total], [2, 3]);
 		assert.deepEqual(got.passing.map((c) => [c.name, c.installed]), [['zero', undefined], ['one', RUN]]);
-		assert.deepEqual(got.failing.map((c) => [c.name, c.note, c.installed]), [['two', "in the maintainers' run: the camera moves", RUN]]);
-		assert.equal(got.notRun, undefined);
-		// (with no record of the group, they are not run here: in neither the matches nor the misses, each with its reason)
+		assert.deepEqual(got.failing.map((c) => [c.name, c.note, c.installed]), [['two', 'the camera moves', RUN]]);
+		assert.equal(got.notMeasured, undefined);
+		// (with no record of the group, they aren't measured: still in the total, and no match)
 		for (const none of [withInstalled(record, 'docs-other', load(root)), withInstalled(record, 'docs-modes', null)]) {
-			assert.deepEqual([none.match, none.total, none.failing], [1, 1, []]);
-			assert.deepEqual(none.notRun, ['one', 'two'].map((name) => ({ name, reason: `${NOTE}; no maintainers' run has recorded it`, path: 'modes.luau', line: 1 })));
+			assert.deepEqual([none.match, none.total, none.failing], [1, 3, []]);
+			assert.deepEqual(none.notMeasured, ['one', 'two'].map((name) => ({ name, reason: 'needs-roblox', path: 'modes.luau', line: 1 })));
 		}
 	});
 });
@@ -75,14 +75,14 @@ test('a stale record does not count, and says why', () => {
 		const stale = (installed) => installed.stale.map((s) => [s.group, s.cases, s.why]);
 		const repinned = load(root, { 'r-engine': 'c'.repeat(40) });
 		assert.deepEqual(stale(repinned), [['docs-modes', ['one'], 'the r-engine pin changed'], ['docs-text', ['font'], 'the r-engine pin changed']]);
-		const notRun = (installed) => withInstalled(record, 'docs-modes', installed).notRun?.map((c) => c.reason);
-		assert.deepEqual(notRun(repinned), [`${NOTE}; the maintainers' run is out of date (the r-engine pin changed)`]);
+		const away = (installed) => withInstalled(record, 'docs-modes', installed).notMeasured?.map((c) => [c.reason, c.note]);
+		assert.deepEqual(away(repinned), [['needs-roblox', OUT_OF_DATE]]);
 		// (the same text with other line ends is the same case)
 		put(root, 'modes.luau', 'Case(1)\r\nCase(2)\r\n');
 		assert.deepEqual(stale(load(root)), []);
 		put(root, 'modes.luau', 'Case(1)\nCase(3)\n');
 		assert.deepEqual(stale(load(root)), [['docs-modes', ['one'], 'modes.luau changed']]);
-		assert.deepEqual(notRun(load(root)), [`${NOTE}; the maintainers' run is out of date (modes.luau changed)`]);
+		assert.deepEqual(away(load(root)), [['needs-roblox', OUT_OF_DATE]]);
 		rmSync(join(root, 'modes.luau'));
 		assert.equal(load(root).stale.length, 1);
 	});
@@ -167,8 +167,8 @@ test('the command runs the groups with no current record, every one, or the one 
 test('a case the record does not have does not count', () => {
 	checkout([ran('one')], [], (root) => {
 		const got = withInstalled({ total: 2, match: 0, passing: [], failing: [missed('one'), missed('new')] }, 'docs-modes', load(root));
-		assert.deepEqual([got.match, got.total, got.failing], [1, 1, []]);
-		assert.deepEqual(got.notRun, [{ name: 'new', reason: `${NOTE}; the maintainers' run did not record it`, path: 'modes.luau', line: 1 }]);
+		assert.deepEqual([got.match, got.total, got.failing], [1, 2, []]);
+		assert.deepEqual(got.notMeasured, [{ name: 'new', reason: 'needs-roblox', path: 'modes.luau', line: 1 }]);
 	});
 });
 
@@ -206,7 +206,7 @@ test("r-interface's groups name sources and tests that exist, and every case fil
 	assert.ok(!existsSync(join(REPO, INSTALLED_FILE)) || loadInstalled({ root: REPO, pins: enginePin(), sources: SOURCES }));
 });
 
-test('the page counts them in its bars, gives their number apart, marks each and names the runs', () => {
+test('the page counts them in its bars, says how many our own PC checked and when, and marks each', () => {
 	checkout([ran('one')], [], (root) => {
 		const records = join(root, 'records');
 		const dir = join(root, 'docs');
@@ -220,16 +220,16 @@ test('the page counts them in its bars, gives their number apart, marks each and
 			...coverageCategories(records, { dir, installed }),
 		];
 		assert.deepEqual(categories.map((c) => c.groups.map((g) => [g.match, g.passing.filter((p) => p.installed).length])), [[[2, 1], [1, 1]], [[3, 2]]]);
-		const data = { schema: 1, engine: 'r-interface', repo: 'o/r-interface', commit: 'd'.repeat(40), measured: '2026-12-18T00:00:00Z', categories };
+		const data = { schema: 2, engine: 'r-interface', repo: 'o/r-interface', commit: 'd'.repeat(40), measured: '2026-12-18T00:00:00Z', categories };
 		assert.deepEqual(validate(data), []);
 		const broken = structuredClone(data);
 		broken.categories[0].groups[0].passing[1].installed = true;
 		assert.ok(validate(broken).length > 0);
 		const pages = Object.fromEntries(renderSite(data).map((p) => [p.dir, p.html]));
-		for (const [at, n] of [['', 2], ['c/', 2], ['c/modes/', 1], ['api-x/camera/', 2]]) assert.match(pages[at], new RegExp(`${n} checked in the maintainers' run`), at);
-		assert.equal(pages['c/modes/'].match(/class="installed"/g).length, 1);
-		assert.equal(pages['c/modes/'].match(/bbbbbbb, 2026-12-1\d/g).length, 1);
-		// (two groups' runs, each named)
-		assert.deepEqual(pages['api-x/camera/'].match(/bbbbbbb, 2026-12-1\d/g), ['bbbbbbb, 2026-12-18', 'bbbbbbb, 2026-12-19']);
+		for (const [at, n] of [['c/', 2], ['c/modes/', 1], ['api-x/camera/', 2]]) assert.match(pages[at], new RegExp(`${n} checked on our own PC with Roblox Studio`), at);
+		assert.equal(pages['c/modes/'].match(/<span class="where">our PC<\/span>/g).length, 1);
+		// (two groups' runs, each date)
+		assert.match(pages['c/modes/'], /18 December 2026/);
+		assert.match(pages['api-x/camera/'], /18 December 2026.*19 December 2026/);
 	});
 });

@@ -9,7 +9,7 @@ The examples use `native/target/release/r-interface`. Append `.exe` to the execu
 In [r-interface deployments](https://github.com/Anime-Vanguards/r-interface/deployments), open the latest successful
 `github-pages` deployment. On the [parity page](../tools/parity-page/README.md), follow a group down to a case.
 Save its link, the result's revision and your local `git rev-parse HEAD`.
-For a mismatch, reproduce the first difference. For an unmeasured case, identify the missing evidence.
+For a case that differs, reproduce the first difference. For one that isn't measured, the page says what is missing.
 If the test skips locally, check its prerequisites.
 Before starting a large change, [agree on the approach in an issue](../CONTRIBUTING.md#before-you-open-a-pr).
 

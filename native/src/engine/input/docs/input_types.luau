@@ -475,7 +475,7 @@ State("Swimming", "The Humanoid is currently swimming in Terrain water", functio
 	if not Ok then
 		error(Message, 0)
 	end
-end, "r-engine keeps the water (ReadVoxels reads Water) but its humanoid does not swim in it: it stays Running")
+end, "The character doesn't swim: in water its state stays Running")
 State("Seated", "The Humanoid is currently sitting in a Seat or VehicleSeat. Check the Humanoid.Sit property", function(Humanoid)
 	local Got = Log(Humanoid.Seated, {})
 	Humanoid.Sit = true

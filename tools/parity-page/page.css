@@ -1,5 +1,5 @@
-/* A neutral for text, surfaces and bar tracks, blue for links, and four status steps for the bars and result squares
-   (render.mjs standing()); dark mode takes a softer green, which also stands further from the red for colorblind
+/* A neutral for text, surfaces and what isn't measured, blue for links, green for what matches and red for what differs
+   (render.mjs STATE_COLORS); dark mode takes a softer green, which also stands further from the red for colorblind
    readers. Three type sizes: 20, 16, 14. */
 :root {
 	color-scheme: light dark;
@@ -10,7 +10,8 @@
 	--muted: #5f5f5b;
 	--link: #1f6fcc;
 	--mark: rgba(196, 43, 43, 0.2);
-	--good: #0aac23;
+	--matches: #0aac23;
+	--differs: #c42b2b;
 	font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	font-size: 16px;
 	line-height: 1.5;
@@ -27,7 +28,7 @@
 		--muted: #a3a3a0;
 		--link: #6aabf1;
 		--mark: rgba(220, 60, 61, 0.4);
-		--good: #3daa52;
+		--matches: #3daa52;
 	}
 }
 
@@ -53,82 +54,85 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .crumbs a { text-decoration: none; }
 .crumbs a:hover { text-decoration: underline; }
 
-/* A row is the name, the bar, the share and N / M; the bars line up down a list. */
+/* A row is the name, the bar, the share and a column per state; the columns line up down a list and with its head, which has
+   their words. The words are in every row too, for a screen reader here and for everyone on a phone. */
 .row {
 	display: grid;
-	grid-template-columns: minmax(10ch, 16rem) minmax(4rem, 1fr) 5ch var(--count, 12ch);
+	grid-template-columns: minmax(10ch, 17rem) minmax(4rem, 1fr) 3.5rem 5.5rem 5.5rem 8rem;
 	align-items: center;
-	gap: 16px;
+	gap: 0 12px;
 	padding: 10px 12px;
 	border-radius: 6px;
 	color: var(--ink);
 }
 .row .name { margin: 0; font-size: inherit; overflow-wrap: break-word; min-width: 0; }
+.row .name:only-child { grid-column: 1 / -1; }
 .row .share { font-weight: 700; text-align: right; }
-.row .count { text-align: right; white-space: nowrap; }
-.row .share, .row .count { font-variant-numeric: tabular-nums; }
-.row .note { grid-column: 2 / -1; }
-/* The cases not run here: in neither a match nor a miss, so in a muted ink, their count on a line of its own. */
-.row .away { color: var(--muted); }
-.row .count .away { display: block; }
-.row > .name:only-child { grid-column: 1 / -1; }
-/* A case that differs as a whole, without counts: a red square, as on a results page. */
-.row .differs { display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: #c42b2b; }
-.row .differs { grid-column: -2; justify-self: end; }
-.row:has(> .differs) > .name { grid-column: 1 / -2; }
-a.row { text-decoration: none; }
+.row .share, .row .n, .row .count { font-variant-numeric: tabular-nums; }
+.row .n, .row .count { text-align: right; white-space: nowrap; }
+.row .none { grid-column: 2 / -1; }
+.counts { display: contents; }
+.state { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+a.row { position: relative; text-decoration: none; }
 a.row .name { color: var(--link); }
 a.row:hover { background: var(--panel); }
 a.row:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
+.rows, .heads { margin: 0 -12px; }
+.row.heads { margin-top: 24px; padding-top: 4px; padding-bottom: 4px; font-size: 14px; }
+.heads .matches { grid-column: 4; }
+.heads .differs { grid-column: 5; }
+.heads .not-measured { grid-column: 6; }
+.heads .n::before, .own .n::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--track); }
+.heads .matches::before, .own .matches::before { background: var(--matches); }
+.heads .differs::before, .own .differs::before { background: var(--differs); }
+
+/* The page's own row, at every width: the name and the share, the bar below them, then the counts with their words. */
 .own { margin: 16px 0 8px; }
-.own .row { padding-left: 0; padding-right: 0; }
-.own .name { font-size: 20px; font-weight: 700; line-height: 1.3; }
-.rule { font-size: 14px; margin: 0 0 24px; }
-.rows { margin: 16px -12px 0; }
+.own .row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding-left: 0; padding-right: 0; }
+.own .name { font-size: 20px; font-weight: 700; line-height: 1.3; margin: 0; }
+.own .share { font-size: 20px; }
+.own .bar { grid-column: 1 / -1; grid-row: 2; }
+.own .counts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 20px; }
+.own .state { position: static; clip-path: none; width: auto; height: auto; }
+.own .count { grid-column: 1 / -1; text-align: left; }
+.own .none { grid-column: 1 / -1; }
+.rule { margin: 0; }
 
-.bar { display: block; height: 10px; background: var(--track); border-radius: 4px; overflow: hidden; }
-.bar > span { display: block; height: 100%; min-width: 4px; border-radius: 0 4px 4px 0; }
-/* A bar's standing (render.mjs STANDING_COLORS): the same four steps in light and dark. */
-.bar.good > span { background: var(--good); }
-.bar.warning > span { background: #fbc531; }
-.bar.serious > span { background: #f07a2a; }
-.bar.critical > span { background: #c42b2b; }
+/* A bar's parts: what matches, what differs and, in the track's grey, what isn't measured. */
+.bar { display: flex; gap: 2px; height: 10px; border-radius: 4px; overflow: hidden; }
+.bar > span { flex: 1 1 0; min-width: 4px; background: var(--track); }
+.bar > .matches { background: var(--matches); }
+.bar > .differs { background: var(--differs); }
 
-/* A group's cases in two columns: the ones that differ, then the matching ones with green bars. */
+/* A group's cases by state, in two columns; a case that differs as a whole has a red square in place of its counts. */
+section { margin-top: 32px; }
+h2 { font-size: 16px; font-weight: 700; margin: 0 0 8px; }
+h3 { font-size: 14px; font-weight: 700; margin: 16px 0 4px; }
+h2 span, h3 span { font-weight: 400; font-variant-numeric: tabular-nums; margin-left: 6px; }
 .cases { font-size: 14px; columns: 2 20rem; column-gap: 32px; margin: 0 -8px; }
 .cases li { break-inside: avoid; }
-.cases .row { grid-template-columns: minmax(12ch, 1fr) 4.5rem 5ch var(--count, 9ch); gap: 12px; padding: 4px 8px; }
+.cases .row { grid-template-columns: minmax(12ch, 1fr) 4.5rem 5ch var(--count, 0ch); padding: 4px 8px; }
 .cases .bar { height: 6px; }
-.more { font-size: 14px; padding: 4px 0; }
-/* A case the public run can't check, scored in the maintainers' run. */
-.installed { font-size: 12px; background: var(--track); border-radius: 3px; padding: 0 5px; white-space: nowrap; }
-.cases.matching { margin-top: 16px; }
-.names { font-size: 14px; columns: 14rem; column-gap: 32px; padding: 4px 0 8px 1.25em; }
-.names li { break-inside: avoid; padding: 2px 0; overflow-wrap: break-word; }
-.names a, .cases a { text-decoration: none; }
+.cases .square { width: 12px; height: 12px; border-radius: 2px; background: var(--differs); grid-column: 2 / -1; justify-self: end; }
+.cases .row:has(> .square) { grid-template-columns: minmax(12ch, 1fr) 12px; }
+.note { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.cases .note { padding: 0 8px 6px; }
+.cases + .note { margin-top: 14px; }
+.cases a { text-decoration: none; }
+.where { color: var(--muted); white-space: nowrap; }
+.reasons { font-size: 14px; display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; }
+.reasons li { display: contents; }
+.reasons li > span:first-child { text-align: right; font-variant-numeric: tabular-nums; }
+.more { font-size: 14px; margin-top: 24px; }
+.how p { max-width: 70ch; margin-bottom: 12px; }
 /* (a link to a case lands on its row: a cause on another case's results page) */
-.cases li:target > .row, .names li:target { background: var(--track); }
-
-/* A coverage matrix: each group's row, then its cells (name, level word, exact / scenes). A level is a word beside a
-   square in its standing's color: covered green, thin amber, none red, parked the track. */
-.coverage { margin-top: 24px; }
-.matrix { margin: 0 -12px; }
-.matrix section { margin-top: 24px; }
-.matrix h2.name { font-weight: 700; }
-.cells { font-size: 14px; }
-.cells .row, .row.cells-head { grid-template-columns: minmax(12ch, 1fr) 8rem var(--count, 9ch); gap: 12px; padding: 4px 12px; }
-.row.cells-head { font-size: 14px; font-weight: 700; }
-.row.cells-head .count { justify-self: end; }
-.level::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; background: var(--track); }
-.level.covered::before { background: var(--good); }
-.level.thin::before { background: #fbc531; }
-.level.none::before { background: #c42b2b; }
+.cases li:target { background: var(--track); border-radius: 6px; }
 
 /* A case's results: one square per result, in order. */
 .results { display: flex; flex-wrap: wrap; gap: 2px; margin: 24px 0 16px; }
-.results > * { display: block; width: 12px; height: 12px; border-radius: 2px; background: var(--good); }
-.results > a { background: #c42b2b; }
+.results > * { display: block; width: 12px; height: 12px; border-radius: 2px; background: var(--matches); }
+.results > a { background: var(--differs); }
 .results > *:hover, .results > .picked { outline: 2px solid var(--ink); outline-offset: 1px; }
 .readout { display: block; font-size: 14px; padding: 8px 12px; margin-bottom: 16px; background: var(--panel); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .readout:empty { display: none; }
@@ -157,12 +161,18 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 	header, main, footer { padding-left: 16px; padding-right: 16px; }
 	header { padding-top: 16px; }
 	main { padding-top: 24px; }
-	.row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 12px; }
-	.row .bar { grid-column: 1 / -1; grid-row: 2; }
-	.row .note { grid-column: 2 / -1; }
-	.cases .row { grid-template-columns: minmax(12ch, 1fr) 3rem 5ch var(--count, 9ch); gap: 8px; }
-	.cases .row .bar { grid-column: auto; grid-row: auto; }
-	.cells .row, .row.cells-head { grid-template-columns: minmax(0, 1fr) auto var(--count, 9ch); }
+	/* (a list's rows take the form of the page's own row) */
+	.heads { display: none; }
+	.rows { margin-top: 16px; }
+	.rows .row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+	.rows .bar { grid-column: 1 / -1; grid-row: 2; }
+	.rows .counts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 14px; }
+	.rows .state { position: static; clip-path: none; width: auto; height: auto; }
+	.rows .n::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--track); }
+	.rows .matches::before { background: var(--matches); }
+	.rows .differs::before { background: var(--differs); }
+	.own .counts { gap: 0 14px; font-size: 14px; }
+	.cases .row { grid-template-columns: minmax(12ch, 1fr) 3rem 5ch var(--count, 0ch); gap: 0 8px; }
 	.pairs, .pairs tbody, .pairs tr, .pairs td { display: block; width: auto; margin: 0; }
 	.pairs thead { display: none; }
 	.pairs tr { margin-bottom: 8px; }

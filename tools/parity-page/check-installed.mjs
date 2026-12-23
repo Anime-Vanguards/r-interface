@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs r-interface's parity cases that need a Roblox Studio install, on a PC that has one, and writes what they found to
-// data/parity/installed.json (installed.mjs), which the parity page counts them from. This is the maintainers' run: the public run
+// data/parity/installed.json (installed.mjs), which the parity page counts them from. The page calls this "our own PC": the public run
 // can't check these cases. Two kinds of group:
 // - docs-<file>: documented cases that need Studio's player scripts or fonts, from their Rust test's records.
 // - studio-<area>: the Studio recordings of that area (tools/studio-recordings/) that the public copy can't score, each scene's values
@@ -25,7 +25,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { INSTALLED_FILE, SCHEMA, installedGroup, installedProblems, loadInstalled, readInstalled, sourceDigests } from './installed.mjs';
 import { loadPublished, robloxFonts, runScenes } from '../studio-recordings/run.mjs';
-import { NOT_MEASURED, PROBE_QUEUED, playCategory } from './collect.mjs';
+import { playCategory } from './collect.mjs';
+import { reasonText } from './states.mjs';
 import { hasPlay, play, playProbe } from '../play/run.mjs';
 import { loadProbeCapture, loadProbes, probeId } from '../play/probe-cases.mjs';
 import { id as scenarioId, loadScenarios } from '../play/scenarios.mjs';
@@ -88,9 +89,9 @@ export function playStudioIds(scenarios = loadScenarios(), probes = loadProbes()
 	return [...scenarios.scenarios.filter((s) => s.needs === 'studio').map(scenarioId), ...probes.filter((p) => p.place === 'roblox-scripts').map(probeId)];
 }
 
-// Those cases as the maintainers' run found them, from its Play category (collect.mjs playCategory): { result, note?, numbers? },
-// the steps that match of how many, nothing else (no line read in a session). A case the page counts the same whatever the run
-// (not measured, its probe not answered yet) has none.
+// Those cases as this run found them, from its Play category (collect.mjs playCategory): { result, note?, numbers? },
+// the steps that match of how many, nothing else (no line read in a session). A case with no accepted recording has none: it isn't
+// measured whatever this run finds.
 export function playCases(category, ids) {
 	const want = new Set(ids);
 	const cases = {};
@@ -98,10 +99,10 @@ export function playCases(category, ids) {
 		const key = (c) => `${g.name}/${c.name}`;
 		for (const c of g.passing ?? []) if (want.has(key(c))) cases[key(c)] = { result: 'pass' };
 		for (const c of g.failing) {
-			if (!want.has(key(c)) || c.note === NOT_MEASURED || c.note === PROBE_QUEUED) continue;
+			if (!want.has(key(c))) continue;
 			cases[key(c)] = Number.isInteger(c.total) ? { result: 'fail', numbers: { match: c.match, total: c.total, unit: c.unit } } : { result: 'fail', note: c.note };
 		}
-		for (const c of g.notRun ?? []) if (want.has(key(c))) cases[key(c)] = { result: 'not run', note: c.reason };
+		for (const c of g.notMeasured ?? []) if (want.has(key(c)) && c.reason === 'needs-roblox') cases[key(c)] = { result: 'not run', note: reasonText('notMeasured', c.reason) };
 	}
 	return cases;
 }
@@ -129,8 +130,8 @@ export async function playStudio(engine, content, ids = playStudioIds()) {
 	}
 }
 
-// A scene's case as the maintainers' run found it: { result: 'pass' | 'fail' | 'not run' | 'unscored', note?, numbers? }, from
-// run.mjs's record of its values or its picture. `numbers` are the counts behind it (values or pixels that match, of how many),
+// A scene's case as this run found it: { result: 'pass' | 'fail' | 'not run' | 'unscored', note?, numbers? }, from run.mjs's record of
+// its values or its picture; collect.mjs turns a note that says the scene could not be compared into one of the page's reasons. `numbers` are the counts behind it (values or pixels that match, of how many),
 // nothing else: no value, pixel or font measure.
 export function sceneCase(outcome, unit) {
 	if (outcome.notRun) return { result: 'not run', note: outcome.notRun };

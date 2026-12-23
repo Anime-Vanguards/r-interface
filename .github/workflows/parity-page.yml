@@ -24,29 +24,39 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      built: ${{ steps.build.outputs.built }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: tools/parity-page
       - name: Build the parity page
+        id: build
         env:
           SITE: https://${{ github.repository_owner }}.github.io
           REPO: ${{ github.event.repository.name }}
         # (results.json.gz: the cases' results, published only by an engine whose cases have them)
         run: |
           curl -fsSL --retry 3 "$SITE/$REPO/parity.json" -o "$RUNNER_TEMP/parity.json"
+          # (data in another format than this code reads: CI publishes the page with new data after its tests)
+          published=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).schema' "$RUNNER_TEMP/parity.json")
+          reads=$(node --input-type=module -e 'import { SCHEMA } from "./tools/parity-page/render.mjs"; console.log(SCHEMA)')
+          if [ "$published" != "$reads" ]; then echo "::notice::The published data has format $published and this code reads $reads. CI publishes the page after its tests."; exit 0; fi
           results=()
           if curl -fsSL --retry 3 "$SITE/$REPO/results.json.gz" -o "$RUNNER_TEMP/results.json.gz"; then results=(--results "$RUNNER_TEMP/results.json.gz"); fi
           node tools/parity-page/build.mjs --data "$RUNNER_TEMP/parity.json" --out "$RUNNER_TEMP/parity-page" "${results[@]}"
+          echo built=true >> "$GITHUB_OUTPUT"
       # (named by attempt, as deploy-pages refuses a run with two artifacts of one name: a rerun)
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - if: ${{ steps.build.outputs.built == 'true' }}
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ${{ runner.temp }}/parity-page
           name: github-pages-${{ github.run_attempt }}
 
   pages:
     needs: build
+    if: ${{ needs.build.outputs.built == 'true' }}
     name: Publish the parity page
     runs-on: ubuntu-latest
     timeout-minutes: 10

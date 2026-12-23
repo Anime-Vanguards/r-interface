@@ -10,10 +10,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine, clientJob } from '../play/scenarios.mjs';
 import { playsOffline, recordedDeltas, videoArgs } from '../play/run.mjs';
-import { ALLOWED_SOURCE, CATEGORIES, causeLink, coverageCategories, docsMarker, markedGroups, memberKey, NOT_MEASURED, PLAY_AWAY, playCategory, PROBE_QUEUED, PROBES_FILE, recordedCategories, studioProbes, withMarkedGroups } from './collect.mjs';
+import { ALLOWED_SOURCE, CATEGORIES, causeLink, coverageCategories, docsMarker, markedGroups, memberKey, playCategory, PROBES_FILE, recordedCategories, sceneReason, studioProbes, withMarkedGroups } from './collect.mjs';
 import { PLAY_GROUP, playCases, playStudioIds } from './check-installed.mjs';
 import { enumCases, membersFileOf, parseReference, scopeFiles } from './members.mjs';
+import { OUT_OF_DATE } from './installed.mjs';
 import { renderSite, validate, validateResults } from './render.mjs';
+import { NOT_MEASURED } from './states.mjs';
+import { NOT_RUN, loadPublished } from '../studio-recordings/run.mjs';
 
 // What r-engine's site publishes, cut down: a probe group and a physics group
 const rEngine = () => ({
@@ -32,6 +35,14 @@ test('a cause is a link to its case\'s row on its group\'s page, on its own site
 		{ site: 'r-engine', href: 'physics/a-b-2/#client-walk-2', label: 'r-engine › Physics › a-b › client walk', failing: true });
 	assert.equal(causeLink({ engine: 'r-engine', category: 'scripts', group: 'Client', case: 'lists' }, sites()).failing, false);
 	assert.deepEqual(causeLink({ engine: 'r-engine', category: 'physics', group: 'a b' }, sites()), { site: 'r-engine', href: 'physics/a-b/', label: 'r-engine › Physics › a b', failing: false });
+});
+
+test("a cause is found in each state its case may be in, and shows its group's title", () => {
+	const all = sites();
+	all['r-engine'].categories[1].groups[1] = { name: 'a-b', title: 'Walking', total: 3, match: 1, failing: [{ name: 'run' }], passing: [{ name: 'walk' }], notMeasured: [{ name: 'swim', reason: 'no-recording' }] };
+	const link = (name) => causeLink({ engine: 'r-engine', category: 'physics', group: 'a-b', case: name }, all);
+	assert.deepEqual(link('swim'), { site: 'r-engine', href: 'physics/a-b-2/#swim', label: 'r-engine › Physics › Walking › swim', failing: true });
+	assert.deepEqual([link('run').failing, link('walk').failing], [true, false]);
 });
 
 test('a cause its site doesn\'t have is a dead link', () => {
@@ -81,13 +92,13 @@ test('Play: a scenario is a case, its steps its results, compared within each st
 	try {
 		const { category, results } = playCategory(records, sites(), { scenarios, causes, root });
 		assert.equal(category.id, 'play');
-		assert.equal(category.roblox, 'Roblox 0.747 client');
-		assert.deepEqual(category.groups.map((g) => [g.name, g.match, g.total]), [['Boot', 1, 2], ['Input', 0, 0]]);
+		assert.equal(category.roblox, 'Roblox 0.747');
+		assert.deepEqual(category.groups.map((g) => [g.name, g.match, g.total]), [['Boot', 1, 2], ['Input', 0, 1]]);
 		assert.deepEqual(category.groups[0].passing, [{ name: 'joins', path: 'tools/play/scenarios.json', line: 8 }]);
 		assert.deepEqual(category.groups[0].failing, [{ name: 'walks', match: 1, total: 2, unit: 'steps', path: 'tools/play/scenarios.json', line: 27 }]);
-		// (a scenario that needs Studio's player scripts is not run here: neither a match nor a miss)
+		// (a scenario that needs Studio's player scripts isn't measured here: in the total, and not as a match)
 		assert.deepEqual(category.groups[1].failing, []);
-		assert.deepEqual(category.groups[1].notRun, [{ name: 'studio', reason: `${PLAY_AWAY}; no maintainers' run has recorded it`, path: 'tools/play/scenarios.json', line: 51 }]);
+		assert.deepEqual(category.groups[1].notMeasured, [{ name: 'studio', reason: 'needs-roblox', path: 'tools/play/scenarios.json', line: 51 }]);
 		// (the step that differs names its failing cause, not the one that now matches; the step that matches names none)
 		assert.deepEqual(results.Boot.walks, {
 			lines: ['walks: Running', 'moves: root at 0.00 3.00 -1.00'],
@@ -95,8 +106,8 @@ test('Play: a scenario is a case, its steps its results, compared within each st
 		});
 		assert.deepEqual(results.Boot.joins.differ, []);
 		// (the page takes it: the data and the results validate, and the step's row links to r-engine's page)
-		const data = { schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'c', measured: '2026-12-04T00:00:00Z', categories: [category] };
-		const all = { schema: 1, engine: 'r-interface', commit: 'c', categories: { play: results } };
+		const data = { schema: 2, engine: 'r-interface', repo: 'o/r', commit: 'c', measured: '2026-12-04T00:00:00Z', categories: [category] };
+		const all = { schema: 2, engine: 'r-interface', commit: 'c', categories: { play: results } };
 		assert.deepEqual(validate(data), []);
 		assert.deepEqual(validateResults(data, all), []);
 		const page = renderSite(data, all).find((p) => p.dir === 'play/boot/walks/').html;
@@ -106,7 +117,7 @@ test('Play: a scenario is a case, its steps its results, compared within each st
 	}
 });
 
-test("Play: a case that needs Roblox's player scripts counts as the maintainers' run found it while its record is current", () => {
+test("Play: a case that needs Roblox's player scripts counts as our own PC found it while its record is current", () => {
 	const played = { 'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] }, 'Boot/walks': { lines: ['walks: Running', 'moves: root at 0.00 3.00 -1.00'] }, 'Input/studio': { note: 'needs Studio' } };
 	const k = kit({ played });
 	const run = { studio: '0.751.0.1', date: '2026-12-19', commit: 'c'.repeat(40) };
@@ -116,26 +127,28 @@ test("Play: a case that needs Roblox's player scripts counts as the maintainers'
 		const recorded = (entry) => ({ groups: { [PLAY_GROUP]: { ...run, cases: { 'Input/studio': entry } } }, stale: [] });
 		const passed = input(recorded({ result: 'pass' }));
 		const group = passed.groups.find((g) => g.name === 'Input');
-		assert.deepEqual([group.match, group.total, group.passing, group.notRun], [1, 1, [{ name: 'studio', ...where, installed: run }], undefined]);
-		assert.match(passed.how.join(' '), /1 cases run Roblox's player scripts/);
-		assert.deepEqual(validate({ schema: 1, engine: 'r-interface', repo: 'o/r', commit: 'c', measured: '2026-12-19T00:00:00Z', categories: [passed] }), []);
+		assert.deepEqual([group.match, group.total, group.passing, group.notMeasured], [1, 1, [{ name: 'studio', ...where, installed: run }], undefined]);
+		assert.match(passed.how.join(' '), /The cases that run Roblox's own player scripts need files from a Roblox Studio install/);
+		assert.deepEqual(validate({ schema: 2, engine: 'r-interface', repo: 'o/r', commit: 'c', measured: '2026-12-19T00:00:00Z', categories: [passed] }), []);
 		const failed = input(recorded({ result: 'fail', numbers: { match: 1, total: 3, unit: 'steps' } })).groups.find((g) => g.name === 'Input');
 		assert.deepEqual([failed.match, failed.total, failed.failing], [0, 1, [{ name: 'studio', match: 1, total: 3, unit: 'steps', ...where, installed: run }]]);
-		// (out of date, it does not count, and says why)
+		// (one that failed with a text shows the text as it is)
+		assert.equal(input(recorded({ result: 'fail', note: 'it stands still' })).groups.find((g) => g.name === 'Input').failing[0].note, 'it stands still');
+		// (out of date, it isn't measured, and says why)
 		const stale = input({ groups: {}, stale: [{ group: PLAY_GROUP, cases: ['Input/studio'], why: 'tools/play/run.mjs changed' }] }).groups.find((g) => g.name === 'Input');
-		assert.deepEqual([stale.total, stale.notRun], [0, [{ name: 'studio', reason: `${PLAY_AWAY}; the maintainers' run is out of date (tools/play/run.mjs changed)`, ...where }]]);
+		assert.deepEqual([stale.match, stale.total, stale.notMeasured], [0, 1, [{ name: 'studio', reason: 'needs-roblox', note: OUT_OF_DATE, ...where }]]);
 	} finally {
 		rmSync(k.root, { recursive: true, force: true });
 	}
 });
 
-test("Play: the maintainers' run keeps each such case's result and step counts, and none the page counts the same whatever runs", () => {
+test("Play: the run on our own PC keeps each such case's result and step counts, and none for a case with no accepted recording", () => {
 	const category = { groups: [
-		{ name: 'Camera', passing: [{ name: 'a' }, { name: 'other' }], failing: [{ name: 'b', match: 2, total: 5, unit: 'steps' }, { name: 'c', note: NOT_MEASURED }, { name: 'd', note: 'not played in this run' }], notRun: [{ name: 'e', reason: 'x' }] },
-		{ name: 'Boot', passing: [], failing: [{ name: 'q', note: PROBE_QUEUED }] },
+		{ name: 'Camera', passing: [{ name: 'a' }, { name: 'other' }], failing: [{ name: 'b', match: 2, total: 5, unit: 'steps' }, { name: 'd', note: 'not played in this run' }], notMeasured: [{ name: 'c', reason: 'old-source' }, { name: 'e', reason: 'needs-roblox' }] },
+		{ name: 'Boot', passing: [], failing: [], notMeasured: [{ name: 'q', reason: 'no-recording' }] },
 	] };
 	const ids = ['Camera/a', 'Camera/b', 'Camera/c', 'Camera/e', 'Boot/q'];
-	assert.deepEqual(playCases(category, ids), { 'Camera/a': { result: 'pass' }, 'Camera/b': { result: 'fail', numbers: { match: 2, total: 5, unit: 'steps' } }, 'Camera/e': { result: 'not run', note: 'x' } });
+	assert.deepEqual(playCases(category, ids), { 'Camera/a': { result: 'pass' }, 'Camera/b': { result: 'fail', numbers: { match: 2, total: 5, unit: 'steps' } }, 'Camera/e': { result: 'not run', note: NOT_MEASURED['needs-roblox'] } });
 	// (the scenarios and probes it plays are the ones that need Roblox's player scripts)
 	const scenarios = { scenarios: [{ group: 'Camera', name: 'a', needs: 'studio' }, { group: 'Camera', name: 'z' }, { group: 'Boot', name: 'r', needs: 'r-object' }] };
 	assert.deepEqual(playStudioIds(scenarios, [{ group: 'Boot', name: 'p', place: 'roblox-scripts' }, { group: 'Boot', name: 'o', place: 'playground' }]), ['Camera/a', 'Boot/p']);
@@ -286,7 +299,7 @@ test('Play: a capture from an allowed source must name the build that recorded i
 		writeFileSync(joins, JSON.stringify({ studio: 'Roblox 0.751.630.7511057 client', source, lines }));
 		const { category } = playCategory(k.records, sites(), { ...k, causes: {} });
 		// (the kit's other captures name 0.747)
-		assert.equal(category.roblox, 'Roblox 0.747 and 0.751 client');
+		assert.equal(category.roblox, 'Roblox 0.747 and 0.751');
 	} finally {
 		rmSync(k.root, { recursive: true, force: true });
 	}
@@ -304,9 +317,9 @@ test('Play: a capture that names no allowed source is not measured, however well
 		k.capture(k.scenarios.scenarios[2], ['x: a touch device'], null);
 		const { category, results } = playCategory(k.records, sites(), { ...k, causes: {} });
 		assert.deepEqual(category.groups.map((g) => [g.name, g.match, g.total]), [['Boot', 1, 2], ['Input', 0, 1]]);
-		assert.deepEqual(category.groups[0].failing, [{ name: 'joins', note: NOT_MEASURED, path: 'tools/play/scenarios.json', line: 8 }]);
+		assert.deepEqual([category.groups[0].failing, category.groups[0].notMeasured], [[], [{ name: 'joins', reason: 'old-source', path: 'tools/play/scenarios.json', line: 8 }]]);
 		// (the source decides before r-interface play's own note does)
-		assert.equal(category.groups[1].failing[0].note, NOT_MEASURED);
+		assert.equal(category.groups[1].notMeasured[0].reason, 'old-source');
 		assert.equal(results.Boot.joins, undefined);
 		assert.deepEqual(results.Boot.walks.differ, []);
 	} finally {
@@ -314,7 +327,7 @@ test('Play: a capture that names no allowed source is not measured, however well
 	}
 });
 
-test('Play: a scenario compared with r-object rather than Roblox is listed unscored, in no count', () => {
+test('Play: a scenario compared with r-object rather than Roblox doesn\'t apply, outside the total', () => {
 	const k = kit({ played: { 'Boot/joins': { lines: [] }, 'Boot/walks': { lines: [] }, 'Input/studio': { note: 'x' }, 'Frame/live': { lines: ['a: same frame'] } } });
 	try {
 		const scenarios = structuredClone(k.scenarios);
@@ -322,7 +335,8 @@ test('Play: a scenario compared with r-object rather than Roblox is listed unsco
 		scenarios.scenarios.push({ group: 'Frame', name: 'live', needs: 'r-object', frames: 1, events: [], steps: [{ f: 0, label: 'a' }] });
 		writeFileSync(join(k.root, 'tools', 'play', 'scenarios.json'), JSON.stringify(scenarios, null, '\t'));
 		const frame = playCategory(k.records, sites(), { ...k, scenarios, causes: {} }).category.groups.find((g) => g.name === 'Frame');
-		assert.deepEqual(frame, { name: 'Frame', total: 0, match: 0, failing: [], passing: [], unscored: [{ name: 'live', reason: "compares r-interface's frame with r-object's, not with Roblox" }] });
+		assert.deepEqual([frame.total, frame.match, frame.failing, frame.passing], [0, 0, [], []]);
+		assert.deepEqual(frame.notApplicable.map((c) => [c.name, c.reason]), [['live', 'other-tool']]);
 	} finally {
 		rmSync(k.root, { recursive: true, force: true });
 	}
@@ -339,10 +353,10 @@ test('a recorded group whose capture names no allowed source is one case, not me
 		writeFileSync(join(records, 'old.json'), JSON.stringify({ total: 7201, match: 7201, failing: [] }));
 		writeFileSync(join(records, 'new.json'), JSON.stringify({ total: 2, match: 1, failing: [{ name: 'b' }] }));
 		const passing = [{ name: 'GuiService.SelectedObject: x', page: 'GuiService.SelectedObject', path: 'p', line: 3 }];
-		writeFileSync(join(records, 'docs-x.json'), JSON.stringify({ total: 2, match: 1, failing: [{ name: 'y', page: 'GuiService:Select', note: 'not run: no font on this runner' }], passing }));
+		writeFileSync(join(records, 'docs-x.json'), JSON.stringify({ total: 2, match: 1, failing: [{ name: 'y', page: 'GuiService:Select', note: 'it selects nothing' }], passing }));
 		const [cat] = recordedCategories(records, { root, categories: [{ id: 'c', name: 'C', match: 'm', groups: [['old', 'Old', 'data/old.json'], ['new', 'New', 'data/new.json'], ['docs-x', 'Docs']] }] });
-		assert.equal(cat.roblox, 'Roblox 0.750 client');
-		assert.deepEqual(cat.groups[0], { name: 'Old', total: 1, match: 0, failing: [{ name: '7,201 results over 3 scenes (data/old.json)', note: NOT_MEASURED, path: 'data/old.json' }], passing: [] });
+		assert.equal(cat.roblox, 'Roblox 0.750');
+		assert.deepEqual(cat.groups[0], { name: 'Old', total: 1, match: 0, failing: [], passing: [], notMeasured: [{ name: '7,201 results over 3 scenes', reason: 'old-source', path: 'data/old.json' }] });
 		assert.deepEqual([cat.groups[1].match, cat.groups[1].total], [1, 2]);
 		assert.deepEqual(cat.groups[2].passing, passing);
 		// (our own automation tool's capture counts too, and the page says what recorded it)
@@ -350,8 +364,8 @@ test('a recorded group whose capture names no allowed source is one case, not me
 		writeFileSync(join(root, 'data', 'new.json'), JSON.stringify({ studio: 'Roblox 0.751.0.1 client', source: 'studio-automation automation/new' }));
 		const [tool] = recordedCategories(records, { root, categories: [{ id: 'c', name: 'C', match: 'm', groups: [['new', 'New', 'data/new.json']] }] });
 		assert.deepEqual([tool.groups[0].match, tool.groups[0].total], [1, 2]);
-		assert.match(tool.how[0], /^1 of the captures here was recorded by maintainers with our own automation tool, which injects code/);
-		assert.equal(cat.groups[2].failing[0].note, 'not run: no font on this runner');
+		assert.match(tool.how[0], /^1 of the 1 groups of recorded results here uses a recording made with our own automation tool\. It injects code/);
+		assert.equal(cat.groups[2].failing[0].note, 'it selects nothing');
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -367,7 +381,7 @@ function docsCheckout(first) {
 	writeFileSync(join(root, 'records', 'docs-lamps.json'), JSON.stringify({ total: 2, match: 1, failing: [{ name: 'b', page: 'Lamp.Range', path: 'p', line: 4 }], passing: [{ name: 'a', page: 'Lamp.Face', path: 'p', line: 3 }] }));
 	return root;
 }
-const LAMP_CATEGORIES = [{ id: 'gui-docs', name: 'GUI as documented', match: 'm', groups: [['docs-layout', 'Layout']] }, { id: 'play-docs', name: 'Play as documented', match: 'm', groups: [] }];
+const LAMP_CATEGORIES = [{ id: 'gui-docs', name: 'Documented behaviour: GUI', match: 'm', groups: [['docs-layout', 'Layout']] }, { id: 'play-docs', name: 'Documented behaviour: play', match: 'm', groups: [] }];
 const LAMP_GROUP = ['docs-lamps', 'Lamps'];
 const LAMP_MARK = '-- parity-page: category=play-docs group="Lamps"';
 // The recorded categories as parity.json writes them, of a checkout docsCheckout made, the docs records beside a layout one
@@ -435,7 +449,7 @@ test("a docs file's marker is read from the comments at its top, and one that is
 	assert.ok(Array.isArray(markedGroups()));
 });
 
-test('API coverage: a member matches only when a documented case that names it passes, and counts in one group only', () => {
+test('documented members: a member matches only when a documented case that names it does, and counts in one group only', () => {
 	const root = mkdtempSync(join(tmpdir(), 'r-interface-collect-coverage-'));
 	try {
 		const records = join(root, 'records');
@@ -443,24 +457,27 @@ test('API coverage: a member matches only when a documented case that names it p
 		mkdirSync(records);
 		mkdirSync(dir);
 		writeFileSync(join(records, 'docs-a.json'), JSON.stringify({
-			total: 3,
+			total: 4,
 			match: 1,
 			passing: [{ name: 's1', page: 'GuiService.SelectedObject', path: 'a.luau', line: 4 }],
-			failing: [{ name: 's2', page: 'GuiService:Select', path: 'a.luau', line: 9, note: 'it selects nothing' }, { name: 's3', page: 'GuiService.SelectedObject', path: 'a.luau', line: 12, note: 'x' }],
+			failing: [{ name: 's2', page: 'GuiService:Select', path: 'a.luau', line: 9, note: 'it selects nothing' }, { name: 's3', page: 'GuiService.SelectedObject', path: 'a.luau', line: 12, note: 'x' }, { name: 's4', page: 'GuiService.TouchControlsEnabled', path: 'a.luau', line: 15, note: 'needs the scripts', needs: 'studio-install', not_run: true }],
 		}));
 		const scope = { category: { id: 'api-x', name: 'X API', match: 'm' }, groups: [{ name: 'GuiService', classes: ['GuiService'] }] };
 		writeFileSync(join(dir, 'scope-x.json'), JSON.stringify(scope));
-		writeFileSync(join(dir, 'members-x.json'), JSON.stringify({ source: 'creator-docs@abc', groups: [{ name: 'GuiService', members: ['GuiService.SelectedObject', 'GuiService:Select', 'GuiService.MenuIsOpen'] }] }));
+		writeFileSync(join(dir, 'members-x.json'), JSON.stringify({ source: 'creator-docs@abc', groups: [{ name: 'GuiService', members: ['GuiService.SelectedObject', 'GuiService:Select', 'GuiService.MenuIsOpen', 'GuiService.TouchControlsEnabled'] }] }));
 		// (an enum value check is a lookup, not a behaviour: it covers nothing)
 		writeFileSync(join(records, 'docs-enums.json'), JSON.stringify({ total: 1, match: 1, passing: [{ name: 'e', page: 'GuiService.MenuIsOpen', path: 'e.luau', line: 1 }], failing: [] }));
 		const [cat] = coverageCategories(records, { dir });
-		assert.equal(cat.roblox, "Roblox's documentation (creator-docs), creator-docs@abc");
+		assert.equal(cat.roblox, "Roblox's API reference");
 		const [g] = cat.groups;
-		assert.deepEqual([g.match, g.total], [1, 3]);
+		assert.deepEqual([g.match, g.total], [1, 4]);
 		assert.deepEqual(g.passing, [{ name: 'GuiService.SelectedObject', path: 'a.luau', line: 4 }]);
 		assert.deepEqual(g.failing, [
-			{ name: 'GuiService:Select', note: 'its documented case fails: it selects nothing', path: 'a.luau', line: 9 },
-			{ name: 'GuiService.MenuIsOpen', note: 'no case', path: 'data/docs/members-x.json' },
+			{ name: 'GuiService:Select', note: 'it selects nothing', path: 'a.luau', line: 9 },
+		]);
+		assert.deepEqual(g.notMeasured, [
+			{ name: 'GuiService.MenuIsOpen', reason: 'no-test', path: 'data/docs/members-x.json' },
+			{ name: 'GuiService.TouchControlsEnabled', reason: 'needs-roblox', path: 'a.luau', line: 15 },
 		]);
 		// (a member in two scopes, or a members file behind its scope, stops the collect)
 		writeFileSync(join(dir, 'scope-y.json'), JSON.stringify({ ...scope, category: { id: 'api-y', name: 'Y', match: 'm' } }));
@@ -471,6 +488,18 @@ test('API coverage: a member matches only when a documented case that names it p
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test("every text the scene tools write when there is nothing to compare is one of the page's reasons, and an unknown one stops the collect", () => {
+	const texts = [...Object.values(NOT_RUN).map((t) => (typeof t === 'function' ? t(['Michroma']) : t)), ...loadPublished().filter((p) => !p.data.recorded).map((p) => p.data.why)];
+	for (const text of texts) assert.ok(Object.hasOwn(NOT_MEASURED, sceneReason(text).reason), text);
+	assert.deepEqual(sceneReason(NOT_RUN.family(['Michroma'])), { reason: 'needs-font' });
+	assert.equal(sceneReason('not recorded in Studio yet').reason, 'no-recording');
+	assert.equal(sceneReason("Studio drew this picture's text on quarter pixels in that session, and r-interface draws whole pixels: it has to be recorded again").reason, 'recording-unclear');
+	// (a scene r-interface fails to run or draw differs)
+	assert.equal(sceneReason('r-interface failed: it stopped'), null);
+	assert.equal(sceneReason('not drawn'), null);
+	assert.throws(() => sceneReason('waits for a rule'), /"waits for a rule" is no reason the page knows/);
 });
 
 test('every scope file has the members file members.mjs writes for it: the same groups, from a pinned creator-docs commit', () => {
@@ -521,13 +550,13 @@ test('members.mjs --enum-cases writes a case per usable enum item with its docum
 	}
 });
 
-test('Play: each queued Studio probe is a case of its group, not measured', () => {
+test('Play: each Studio probe with no answer is a case of its group, not measured', () => {
 	const k = kit({ played: { 'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] }, 'Boot/walks': { lines: [] }, 'Input/studio': { note: 'x' } } });
 	try {
 		writeFileSync(join(k.root, PROBES_FILE), ['local Probes = {}', 'Probe("Boot", "loads", "https://x", "none", function()', '\treturn "y"', 'end)', 'return Probes'].join('\n'));
 		const boot = playCategory(k.records, sites(), { ...k, causes: {} }).category.groups.find((g) => g.name === 'Boot');
 		assert.deepEqual([boot.match, boot.total], [1, 3]);
-		assert.deepEqual(boot.failing.at(-1), { name: 'loads', note: PROBE_QUEUED, path: PROBES_FILE, line: 2 });
+		assert.deepEqual(boot.notMeasured, [{ name: 'loads', reason: 'no-recording', path: PROBES_FILE, line: 2 }]);
 		writeFileSync(join(k.root, PROBES_FILE), 'Probe("Nowhere", "x", "u", "none", function() end)\n');
 		assert.throws(() => playCategory(k.records, sites(), { ...k, causes: {} }), /names the group Nowhere/);
 		writeFileSync(join(k.root, PROBES_FILE), 'Probe("Boot", "joins", "u", "none", function() end)\n');
@@ -549,7 +578,7 @@ test('Play: a probe Studio answered is compared as a step is, within its toleran
 			writeFileSync(join(k.records, 'play.json'), JSON.stringify({ ...record, probes: ran }));
 			const { category, results } = playCategory(k.records, sites(), { ...k, causes: {} });
 			const group = category.groups.find((g) => g.name === 'Boot');
-			return { passes: group.passing.some((c) => c.name === 'loads'), failing: group.failing.find((c) => c.name === 'loads'), away: group.notRun, result: results.Boot?.loads, how: category.how ?? [], roblox: category.roblox };
+			return { passes: group.passing.some((c) => c.name === 'loads'), failing: group.failing.find((c) => c.name === 'loads'), away: group.notMeasured, result: results.Boot?.loads, how: category.how ?? [], roblox: category.roblox };
 		} finally {
 			rmSync(k.root, { recursive: true, force: true });
 		}
@@ -559,21 +588,21 @@ test('Play: a probe Studio answered is compared as a step is, within its toleran
 	assert.equal(boot('rose 7.21', { tol: 0 }).passes, false);
 	assert.equal(boot('fell 7.20').passes, false);
 	assert.deepEqual(boot('', { ran: { [key]: { error: 'no line' } } }).result.differ, [[0, 'error no line']]);
-	assert.equal(boot('', { ran: { [key]: { note: 'not built: r-interface play runs one client' } } }).failing.note, 'not built: r-interface play runs one client');
-	assert.deepEqual(boot('', { ran: { [key]: { note: 'needs Studio' } } }).away, [{ name: 'loads', reason: `${PLAY_AWAY}; no maintainers' run has recorded it`, path: PROBES_FILE, line: 1 }]);
+	assert.equal(boot('', { ran: { [key]: { note: 'not built: r-interface play runs one client' } } }).failing.note, 'r-interface play runs one client');
+	assert.deepEqual(boot('', { ran: { [key]: { note: 'needs Studio' } } }).away, [{ name: 'loads', reason: 'needs-roblox', path: PROBES_FILE, line: 1 }]);
 	assert.throws(() => boot('', { ran: {} }), /has no probe Boot\/loads/);
 	assert.throws(() => boot('rose 7.20', { source: 'a simulator' }), /names no allowed source/);
 	// (a probe our own automation tool recorded names its own source and build, is scored, and the category says how many were)
 	const automated = boot('rose 7.31', { own: { source: 'studio-automation automation/client/play_probe_001/20261218T112356Z', studio: 'Roblox Studio 0.751.0.7511587' } });
 	assert.equal(automated.passes, true);
-	assert.match(automated.how.join(' '), /^1 of the measured cases here was recorded by maintainers with /);
+	assert.match(automated.how.join(' '), /1 of the 4 recorded cases here uses a recording made with our own automation tool\. It injects code /);
 	assert.match(automated.roblox, /0\.751/);
 	// (a probe's own source that is no allowed one is not measured, whatever the file names)
-	assert.equal(boot('rose 7.31', { own: { source: 'a simulator' } }).failing.note, NOT_MEASURED);
+	assert.equal(boot('rose 7.31', { own: { source: 'a simulator' } }).away.map((c) => c.reason).join(), 'old-source');
 	assert.throws(() => boot('rose 7.31', { own: { studio: 'somewhere' } }), /names no Roblox Studio build/);
 });
 
-test('the queued Studio probes name Play groups, each name once, each with a docs source', () => {
+test('the Studio probes name Play groups, each name once, each with a docs source', () => {
 	const text = readFileSync(join(ROOT, PROBES_FILE), 'utf8');
 	const probes = studioProbes(text);
 	const groups = new Set(loadScenarios().groups);

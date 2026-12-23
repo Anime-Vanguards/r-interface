@@ -23,6 +23,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { notMeasured } from './states.mjs';
 
 export const SCHEMA = 1;
 export const NEEDS = 'studio-install';
@@ -117,34 +118,31 @@ export function loadInstalled({ root, pins, sources, publicText }) {
 	return { groups, stale };
 }
 
-// A CI record ({ total, match, failing, passing }) with each case it could not run for lack of an install counted as the PC's run (the
-// maintainers' run) found it: a pass moves to `passing` and a fail stays, with that run's note, each with the run it is from as its
-// `installed`. A case that run has no current result for is not run here: it moves to `notRun` with its reason (CI's note and why the
-// record does not answer it), out of `total`, a match nor a miss. Every other case stays as CI has it.
+// What a case that only a PC with an install can check says while that PC's result is older than the code it tests
+export const OUT_OF_DATE = 'Our own PC checked it before the code it tests last changed.';
+
+// A CI record ({ total, match, failing, passing }) with each case it could not run for lack of an install counted as our own PC's run
+// found it: a pass moves to `passing` and a fail stays, with that run's note, each with the run it is from as its `installed`. A case
+// that run has no current result for isn't measured: it moves to `notMeasured`, still in `total`. Every other case stays as CI has it.
 export function withInstalled(record, id, installed) {
 	const group = installed?.groups[id];
-	const stale = installed?.stale?.find((s) => s.group === id);
 	const run = group ? { studio: group.studio, date: group.date, commit: group.commit } : null;
-	const unanswered = stale ? `the maintainers' run is out of date (${stale.why})` : group ? "the maintainers' run did not record it" : "no maintainers' run has recorded it";
-	let touched = false;
-	const passing = [], failing = [], notRun = [];
+	const passing = [], failing = [], away = [];
 	for (const c of record.failing) {
 		if (c.needs !== NEEDS || c.not_run !== true) { failing.push(c); continue; }
-		touched = true;
 		const entry = group && Object.hasOwn(group.cases, c.name) ? group.cases[c.name] : null;
 		const { note, not_run, ...rest } = c;
 		if (entry?.result === 'pass') passing.push({ ...rest, installed: run });
-		else if (entry?.result === 'fail') failing.push({ ...rest, note: `in the maintainers' run: ${entry.note ?? 'differs'}`, installed: run });
-		else notRun.push({ name: c.name, reason: `${note ?? 'needs a Roblox install'}; ${entry ? `the maintainers' run could not run it either: ${entry.note}` : unanswered}`, ...(c.path !== undefined ? { path: c.path } : {}), ...(c.line !== undefined ? { line: c.line } : {}) });
+		else if (entry?.result === 'fail') failing.push({ ...rest, ...(entry.note && entry.note !== 'differs' ? { note: entry.note } : {}), installed: run });
+		else away.push(notMeasured(c, 'needs-roblox', installed?.stale?.some((s) => s.group === id) ? OUT_OF_DATE : undefined));
 	}
-	if (!touched) return record;
+	if (!passing.length && !away.length && !failing.some((c) => c.installed)) return record;
 	return {
 		...record,
-		total: record.total - notRun.length,
 		match: record.match + passing.length,
 		failing,
 		passing: [...(record.passing ?? []), ...passing],
-		...(notRun.length ? { notRun: [...(record.notRun ?? []), ...notRun] } : {}),
+		...(away.length ? { notMeasured: [...(record.notMeasured ?? []), ...away] } : {}),
 	};
 }
 

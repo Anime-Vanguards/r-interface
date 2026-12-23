@@ -849,7 +849,7 @@ Free("Humanoid.Swimming", "This event fires when the speed at which a Humanoid i
 	if not Ok then
 		error(Message, 0)
 	end
-end, { "Humanoid.WalkSpeed" }, "r-engine's humanoid does not swim: in Terrain water its state stays Running")
+end, { "Humanoid.WalkSpeed" }, "The character doesn't swim: in water its state stays Running")
 Free("Humanoid.HipHeight", "For R6 rigs, HipHeight instead describes a relative offset. The overall height of the humanoid can be described in the following formula ... Height = LeftLeg.Size.Y + (0.5 * RootPart.Size.Y) + HipHeight", function(Humanoid, Root, Model, At)
 	for _, Hip in { 0, 1.5 } do
 		Humanoid.HipHeight = Hip
