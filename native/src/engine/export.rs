@@ -1183,7 +1183,7 @@ fn text_lines(
                     if is_space(glyph.code) {
                         continue;
                     }
-                    let glyph_size = if glyph.size != 0.0 { glyph.size } else { size };
+                    let glyph_size = drawn_size(glyph, size);
                     let glyph_size = match lone {
                         Some(drawn) if ellipsis && glyph_size == size => drawn.floor().max(1.0),
                         _ => glyph_size,
@@ -1365,7 +1365,7 @@ fn world_text_lines(ctx: &Ctx, text: &TextEngine, registry: &mut Registry, id: I
             if is_space(glyph.code) {
                 continue;
             }
-            let size = if glyph.size != 0.0 { glyph.size } else { result.size };
+            let size = drawn_size(glyph, result.size);
             let font_index = registry.font_index(text, glyph.face);
             let face_ppem = ppem(&text.face(glyph.face).font, size) * k;
             let x = left - px + (glyph.x + glyph.x_offset) * k;
@@ -1408,7 +1408,7 @@ fn tallest_space(line: &Line, size: f64) -> Option<(f64, FaceId, u32)> {
         if glyph.is_ellipsis() {
             continue;
         }
-        let glyph_size = if glyph.size != 0.0 { glyph.size } else { size };
+        let glyph_size = drawn_size(glyph, size);
         if !is_space(glyph.code) {
             drawn = drawn.max(glyph_size);
         } else if tallest.map_or(true, |(tall, ..)| glyph_size > tall) {
@@ -1439,9 +1439,14 @@ fn text_glow(ctx: &Ctx, id: InstanceId) -> bool {
     })
 }
 
+/// The size a glyph is drawn at in a text of `size`: a rich run's own, 0 included (`<font size="0">` draws nothing).
+fn drawn_size(glyph: &Glyph, size: f64) -> f64 {
+    if glyph.size != 0.0 || glyph.run != 0 { glyph.size } else { size }
+}
+
 /// In exported entry order, excluding spaces and zero-size glyphs.
 fn drawn_glyphs(line: &Line, size: f64) -> impl Iterator<Item = &Glyph> + Clone {
-    line.glyphs.iter().filter(move |glyph| !is_space(glyph.code) && (glyph.size != 0.0 || size != 0.0))
+    line.glyphs.iter().filter(move |glyph| !is_space(glyph.code) && drawn_size(glyph, size) != 0.0)
 }
 
 /// `rises`: [entry index, px above the baseline] of the line's glyph entries that a font places above or below it (a mark on its

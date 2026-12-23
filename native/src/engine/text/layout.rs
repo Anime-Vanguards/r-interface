@@ -1722,8 +1722,10 @@ impl TextEngine {
             for glyph in &lines[index].glyphs {
                 height = lmax(height, glyph.size);
             }
-            if !lines[index].glyphs.is_empty() {
+            if height > 0.0 {
                 height = lmax(height, min_line);
+            } else if !lines[index].glyphs.is_empty() && min_line > 0.0 {
+                height = 1.0;
             }
             if lines[index].glyphs.is_empty() {
                 height = lines[index].default_size;

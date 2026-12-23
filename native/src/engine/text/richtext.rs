@@ -510,13 +510,14 @@ pub(crate) fn scaled_run(size: f64, n: f64, reference: f64) -> f64 {
 /// The pixel size of a `<font size>` run: floor(size x UIScale x DPI), all float32; under rich TextScaled its share of the
 /// size tried (`scaled_run`), drawn as the label's own size is (layout.rs `rich_scaled_pixels`, without the face's size
 /// multiplier, as a run's size always is); clamped to a UITextSizeConstraint's range (`LayoutParams::run_bounds`).
+/// A size of 0 or less, or one its UIScale floors to 0, is 0 px, as a label's is: its glyphs draw nothing. Measured (Studio
+/// 0.751, 1.5x, recording ui-text/text-control-characters): "negative" at sizes 0, -1, -5 and -100 is 2 x 1 px, at size 1 4 x 2.
 fn run_pixels(run_size: f64, params: &LayoutParams, scale: f64) -> f64 {
     let dpi = params.pixel_scale;
     let px = match params.scaled_from {
-        Some((n, reference)) => f32r(f32r(f32r(scaled_run(run_size, n, reference) / dpi) * scale) * dpi).floor(),
-        None => f32r(f32r(run_size * scale) * dpi).floor(),
+        Some((n, reference)) => lmax(f32r(f32r(f32r(scaled_run(run_size, n, reference) / dpi) * scale) * dpi).floor(), 1.0),
+        None => lmax(f32r(f32r(run_size * scale) * dpi).floor(), 0.0),
     };
-    let px = lmax(px, 1.0);
     match params.run_bounds {
         Some((low, high)) => px.clamp(low, high),
         None => px,
@@ -758,6 +759,16 @@ mod tests {
         assert_eq!(line.iter().map(|glyph| glyph.pen * 64.0).collect::<Vec<_>>(), [0.0, 795.0, 1590.0]);
         assert_eq!(line[2].end * 64.0, 1906.0);
         assert_eq!(line.iter().map(|glyph| glyph.advance).collect::<Vec<_>>(), [12.0, 13.0, 5.0]);
+    }
+
+    /// Source: studio-automation ui-text/text-control-characters (Studio 0.751, 1.5x: "negative" is 2 x 1 px at -100, -1 and 0)
+    #[test]
+    fn a_run_of_size_0_or_less_has_no_pixels() {
+        let params = LayoutParams::new(b"", "", 400.0, "normal", 24.0, 1.5);
+        assert_eq!([-100.0, -1.0, 0.0, 1.0, 2.0, 24.0].map(|size| run_pixels(size, &params, 1.0)), [0.0, 0.0, 0.0, 1.0, 3.0, 36.0]);
+        // under TextScaled a run keeps 1 px
+        let scaled = LayoutParams { scaled_from: Some((30.0, 24.0)), ..params };
+        assert_eq!([0.0, 24.0].map(|size| run_pixels(size, &scaled, 1.0)), [1.0, 30.0]);
     }
 
     #[test]
