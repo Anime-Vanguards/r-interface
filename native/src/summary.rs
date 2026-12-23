@@ -21,16 +21,24 @@ use std::{
 use crate::{engine::text::opentype::Font, js::Json};
 
 /// The fonts whose glyphs a label falls back to, by the start of their file names
-const FALLBACK_FILES: [&str; 8] = [
-    "sourcesanspro-regular",
-    "arimo-regular",
+const FALLBACK_FILES: [&str; 13] = [
+    "sourcesanspro-",
+    "arimo-",
     "robloxemoji",
     "twemojimozilla",
     "notosansthaiui-regular",
     "notonaskharabicui-regular",
     "notosansdevanagariui-regular",
+    "notosansbengaliui-regular",
+    "notosansgeorgian-regular",
+    "notosanskhmerui-regular",
+    "notosansmyanmarui-regular",
+    "notosanssinhalaui-regular",
     "123924484074402",
 ];
+
+/// The families it falls back to first: some of their weights are cloud fonts, whose files are named by asset id
+const FALLBACK_FAMILIES: [&str; 2] = ["families/SourceSansPro.json", "families/Arimo.json"];
 
 /// The scene's per-node notes (by node index), unambiguous paths (by node index) and the summary's diagnostics
 pub struct Diagnostics {
@@ -228,11 +236,12 @@ fn node_missing_glyphs(node: &Json, fonts: &[Json], cache: &mut FontCache) -> Ve
     let fallback_files: Vec<String> = fonts
         .iter()
         .filter(|entry| entry.get("file").truthy())
-        .map(|entry| entry.get("file").text())
-        .filter(|file| {
-            let name = file.rsplit(['/', '\\']).next().unwrap_or(file).to_lowercase();
-            FALLBACK_FILES.iter().any(|fallback| name.contains(fallback))
+        .filter(|entry| {
+            let (file, family) = (entry.get("file").text(), entry.get("family").text());
+            let name = file.rsplit(['/', '\\']).next().unwrap_or(&file).to_lowercase();
+            FALLBACK_FILES.iter().any(|fallback| name.contains(fallback)) || FALLBACK_FAMILIES.iter().any(|fallback| family.ends_with(fallback))
         })
+        .map(|entry| entry.get("file").text())
         .collect();
     let primary_file = primary.get("file");
     let mut missing = Vec::new();

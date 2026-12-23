@@ -28,6 +28,8 @@ pub struct Face {
     pub style: String,
     pub family: String,
     pub substituted: bool,
+    /// The weight and style the text asked for, which its fallbacks are picked by
+    pub asked: (f64, String),
 }
 
 /// Where fonts come from: the cache directory (`assets/` cloud fonts), Studio's content folder or a frozen set
@@ -104,16 +106,24 @@ const FAMILY_REDIRECTS: [(&str, &str); 2] = [
     ("rbxasset://fonts/families/Arial.json", "rbxasset://fonts/families/Arimo.json"),
 ];
 
-/// Measured (layout-probe-fallback 320/320): SourceSans Pro Regular first whatever the requested
-/// weight or style, then Arimo before the emoji fonts (see fonts.luau).
-const FALLBACK_FILES: [&str; 7] = [
-    "rbxasset://fonts/SourceSansPro-Regular.ttf",
-    "rbxasset://fonts/Arimo-Regular.ttf",
+/// The families a character its text's own face lacks is looked for in first, each in the weight and style the text asks for, as
+/// a label in that family would have it ([`client_face`]). Measured (Studio 0.751, 1.5x, recording ui-text/text-fallback-weights,
+/// 24 faces): the Greek of FredokaOne is as wide as Source Sans Pro's own at 400, 500, 600, 700 and in italics, its Cyrillic at 900
+/// is wider than at 700 (the family has a Black), and Hebrew has Arimo's widths at 400, 500, 600 and 700, 700's at 900 too.
+const FALLBACK_FAMILIES: [&str; 2] = ["rbxasset://fonts/families/SourceSansPro.json", "rbxasset://fonts/families/Arimo.json"];
+
+/// The files after them, the same for every weight and style: the emoji fonts, then one for each script (the same recording).
+const FALLBACK_FILES: [&str; 10] = [
     "rbxasset://fonts/RobloxEmoji.ttf",
     "rbxasset://fonts/TwemojiMozilla.ttf",
     "rbxasset://fonts/NotoSansThaiUI-Regular.ttf",
     "rbxasset://fonts/NotoNaskhArabicUI-Regular.ttf",
     "rbxasset://fonts/NotoSansDevanagariUI-Regular.ttf",
+    "rbxasset://fonts/NotoSansBengaliUI-Regular.ttf",
+    "rbxasset://fonts/NotoSansGeorgian-Regular.ttf",
+    "rbxasset://fonts/NotoSansKhmerUI-Regular.ttf",
+    "rbxasset://fonts/NotoSansMyanmarUI-Regular.ttf",
+    "rbxasset://fonts/NotoSansSinhalaUI-Regular.ttf",
 ];
 
 const CLOUD_FALLBACK_FILES: [&str; 1] = ["rbxassetid://123924484074402"];
@@ -511,6 +521,8 @@ pub struct FontRegistry {
     parsed_cache: HashMap<String, Option<Arc<Font>>>,
     face_cache: HashMap<(String, u64, String), Option<FaceId>>,
     faces: Vec<Arc<Face>>,
+    /// Each face's fallbacks by their place in [`FALLBACK_FAMILIES`]: None until text needed that one, Some(None) when it is not here
+    family_fallbacks: Vec<[Option<Option<FaceId>>; FALLBACK_FAMILIES.len()]>,
     fallbacks: Option<Vec<FaceId>>,
     cloud_fallbacks: Option<Vec<FaceId>>,
     /// `Fonts.Diagnostics`: key -> message.
@@ -548,6 +560,7 @@ impl FontRegistry {
             parsed_cache: HashMap::new(),
             face_cache: HashMap::new(),
             faces: Vec::new(),
+            family_fallbacks: Vec::new(),
             fallbacks: None,
             cloud_fallbacks: None,
             diagnostics: BTreeMap::new(),
@@ -662,9 +675,12 @@ impl FontRegistry {
         font
     }
 
-    fn add_face(&mut self, path: String, font: Arc<Font>, weight: f64, style: String, family: String, substituted: bool) -> FaceId {
+    /// `drawn`: the weight and style the font has; `asked`: those the text wants.
+    fn add_face(&mut self, path: String, font: Arc<Font>, drawn: (f64, &str), asked: (f64, &str), family: &str, substituted: bool) -> FaceId {
         let id = self.faces.len() as FaceId;
-        self.faces.push(Arc::new(Face { id, path: path.into(), font, weight, style, family, substituted }));
+        let (weight, style) = (drawn.0, drawn.1.to_string());
+        self.faces.push(Arc::new(Face { id, path: path.into(), font, weight, style, family: family.to_string(), substituted, asked: (asked.0, asked.1.to_string()) }));
+        self.family_fallbacks.push([None; FALLBACK_FAMILIES.len()]);
         id
     }
 
@@ -672,7 +688,7 @@ impl FontRegistry {
     pub(in crate::engine) fn register_test_face(&mut self, family: &str) -> FaceId {
         let path = crate::assets::tests::test_font().expect("the label needs a TrueType font: set R_INTERFACE_TEST_FONT");
         let font = self.load_file(&path).unwrap();
-        let face = self.add_face(path, font, 400.0, "normal".into(), family.into(), false);
+        let face = self.add_face(path, font, (400.0, "normal"), (400.0, "normal"), family, false);
         self.face_cache.insert((family.into(), 400.0_f64.to_bits(), "normal".into()), Some(face));
         face
     }
@@ -702,14 +718,14 @@ impl FontRegistry {
                         format!("{family} {} is not cached offline; measured with {}", first.name, candidate.name),
                     );
                 }
-                result = Some(self.add_face(path, font, candidate.weight, candidate.style.clone(), family.to_string(), substituted));
+                result = Some(self.add_face(path, font, (candidate.weight, &candidate.style), (weight, style), family, substituted));
                 break;
             }
         }
         if result.is_none() {
             if let Some(path) = self.resolve_uri("rbxasset://fonts/SourceSansPro-Regular.ttf") {
                 if let Some(font) = self.load_file(&path) {
-                    result = Some(self.add_face(path, font, 400.0, "normal".into(), family.to_string(), true));
+                    result = Some(self.add_face(path, font, (400.0, "normal"), (weight, style), family, true));
                 }
             }
         }
@@ -730,26 +746,47 @@ impl FontRegistry {
         let mut result = Vec::new();
         for uri in files {
             let Some(path) = self.resolve_uri(uri) else {
-                if !self.missing_fallbacks.iter().any(|missing| missing == uri) {
-                    self.missing_fallbacks.push(uri.to_string());
-                }
+                self.fallback_missing(uri);
                 continue;
             };
             let Some(font) = self.load_file(&path) else {
                 continue;
             };
-            result.push(self.add_face(path, font, 400.0, "normal".into(), uri.to_string(), false));
+            result.push(self.add_face(path, font, (400.0, "normal"), (400.0, "normal"), uri, false));
         }
         result
     }
 
-    /// `Fonts.Fallbacks`.
-    pub fn fallbacks(&mut self) -> &[FaceId] {
-        if self.fallbacks.is_none() {
-            let faces = self.fallback_faces(&FALLBACK_FILES);
-            self.fallbacks = Some(faces);
+    fn fallback_missing(&mut self, uri: &str) {
+        if !self.missing_fallbacks.iter().any(|missing| missing == uri) {
+            self.missing_fallbacks.push(uri.to_string());
         }
-        self.fallbacks.as_deref().unwrap()
+    }
+
+    /// The first of `face`'s fallbacks whose font `has` what `face` lacks, the cloud one left out ([`Self::cloud_fallback`]). A
+    /// family's face is looked up only when the ones before it lack the character: some are cloud fonts, which no other text needs.
+    pub fn fallback(&mut self, face: FaceId, has: impl Fn(&Font) -> bool) -> Option<FaceId> {
+        for (place, family) in FALLBACK_FAMILIES.iter().enumerate() {
+            let known = self.family_fallbacks[face as usize][place];
+            let found = known.unwrap_or_else(|| self.family_fallback(face, family));
+            self.family_fallbacks[face as usize][place] = Some(found);
+            if let Some(id) = found.filter(|&id| has(&self.face(id).font)) {
+                return Some(id);
+            }
+        }
+        if self.fallbacks.is_none() {
+            self.fallbacks = Some(self.fallback_faces(&FALLBACK_FILES));
+        }
+        self.fallbacks.iter().flatten().copied().find(|&id| has(&self.face(id).font))
+    }
+
+    fn family_fallback(&mut self, face: FaceId, family: &str) -> Option<FaceId> {
+        if self.resolve_uri(family).is_none() {
+            self.fallback_missing(family);
+            return None;
+        }
+        let (weight, style) = self.face(face).asked.clone();
+        self.get_face(family, weight, &style)
     }
 
     /// Says each fallback font this machine lacks in [`Self::diagnostics`]: a character the text's face and the fallbacks that
@@ -763,18 +800,12 @@ impl FontRegistry {
         }
     }
 
-    /// The fallback faces once [`Self::fallbacks`] has loaded them (empty before).
-    pub fn loaded_fallbacks(&self) -> &[FaceId] {
-        self.fallbacks.as_deref().unwrap_or(&[])
-    }
-
     /// `Fonts.CloudFallbacks`: only resolved when no local fallback has a glyph.
-    pub fn cloud_fallbacks(&mut self) -> &[FaceId] {
+    pub fn cloud_fallback(&mut self, has: impl Fn(&Font) -> bool) -> Option<FaceId> {
         if self.cloud_fallbacks.is_none() {
-            let faces = self.fallback_faces(&CLOUD_FALLBACK_FILES);
-            self.cloud_fallbacks = Some(faces);
+            self.cloud_fallbacks = Some(self.fallback_faces(&CLOUD_FALLBACK_FILES));
         }
-        self.cloud_fallbacks.as_deref().unwrap()
+        self.cloud_fallbacks.iter().flatten().copied().find(|&id| has(&self.face(id).font))
     }
 }
 
@@ -800,12 +831,13 @@ mod tests {
         std::fs::create_dir_all(&empty).unwrap();
         let root = empty.to_string_lossy().into_owned();
         let mut fonts = FontRegistry::new(FontPaths { cache: root.clone(), content_root: Some(root.clone()), fonts: Some(root.clone()) });
-        assert!(fonts.fallbacks().is_empty());
-        assert!(fonts.cloud_fallbacks().is_empty());
+        let label = fonts.register_test_face("own");
+        assert_eq!(fonts.fallback(label, |_| true), None);
+        assert_eq!(fonts.cloud_fallback(|_| true), None);
         assert!(fonts.diagnostics.is_empty(), "nothing said before text needed a fallback: {:?}", fonts.diagnostics);
         fonts.note_missing_fallbacks();
         assert!(fonts.diagnostics.get(CLOUD_FALLBACK_FILES[0]).is_some_and(|message| message.contains("is not available offline")), "{:?}", fonts.diagnostics);
-        for uri in FALLBACK_FILES {
+        for uri in FALLBACK_FAMILIES.into_iter().chain(FALLBACK_FILES) {
             assert!(fonts.diagnostics.contains_key(uri), "{uri}: {:?}", fonts.diagnostics);
         }
         let _ = std::fs::remove_dir_all(&empty);

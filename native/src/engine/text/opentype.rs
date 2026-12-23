@@ -586,8 +586,40 @@ fn parse_cmap(data: &[u8], offset: usize) -> Read<CompactCmap> {
     Ok(build_compact_cmap(ranges, glyph_ids))
 }
 
+/// The script a run's features are read for. Measured (Studio 0.751, ui-text/text-fallback-weights): "αβγδ" at weight 900 has Source
+/// Sans Black's own Greek letters, where the font's feature for Latin text (`locl`) puts the phonetic alpha and beta in their place.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Script {
+    Latin,
+    Greek,
+    Cyrillic,
+}
+
+impl Script {
+    /// The script of a letter, None for what stands in text of any script. Letters of the scripts not named here count as Latin.
+    pub fn of(code: u32) -> Option<Script> {
+        if !char::from_u32(code).is_some_and(char::is_alphabetic) {
+            return None;
+        }
+        Some(match code {
+            0x0370..=0x03E1 | 0x03F0..=0x03FF | 0x1F00..=0x1FFF => Script::Greek,
+            0x0400..=0x052F | 0x1C80..=0x1C8F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => Script::Cyrillic,
+            _ => Script::Latin,
+        })
+    }
+
+    fn tag(self) -> &'static [u8; 4] {
+        match self {
+            Script::Latin => b"latn",
+            Script::Greek => b"grek",
+            Script::Cyrillic => b"cyrl",
+        }
+    }
+}
+
 struct LayoutTable {
-    enabled: Vec<u32>,
+    /// The lookups the default features turn on, by `Script`
+    enabled: [Vec<u32>; 3],
     lookups: Vec<Lookup>,
 }
 
@@ -606,7 +638,7 @@ pub struct Font {
     pub name: String,
     gsub: OnceLock<LayoutTable>,
     gpos: OnceLock<LayoutTable>,
-    gsub_extra: Mutex<HashMap<String, std::sync::Arc<Vec<u32>>>>,
+    gsub_extra: Mutex<HashMap<(Script, String), std::sync::Arc<Vec<u32>>>>,
     legacy_kern: OnceLock<Vec<IntMap<u64, i32>>>,
 }
 
@@ -739,23 +771,24 @@ impl Font {
         cell.get_or_init(|| {
             let tag = if gpos { b"GPOS" } else { b"GSUB" };
             let Some(offset) = self.table(tag) else {
-                return LayoutTable { enabled: Vec::new(), lookups: Vec::new() };
+                return LayoutTable { enabled: Default::default(), lookups: Vec::new() };
             };
             let features: &[&[u8; 4]] = if gpos { &DEFAULT_GPOS } else { &DEFAULT_GSUB };
+            let enabled = |script: Script| read_feature_lookups(&self.data, offset, features, script.tag());
             let result = read_lookups(&self.data, offset, gpos)
-                .and_then(|lookups| Ok((lookups, read_feature_lookups(&self.data, offset, features, b"latn")?)));
+                .and_then(|lookups| Ok((lookups, [enabled(Script::Latin)?, enabled(Script::Greek)?, enabled(Script::Cyrillic)?])));
             match result {
                 Ok((lookups, enabled)) => LayoutTable { enabled, lookups },
-                Err(()) => LayoutTable { enabled: Vec::new(), lookups: Vec::new() },
+                Err(()) => LayoutTable { enabled: Default::default(), lookups: Vec::new() },
             }
         })
     }
 
-    fn extra_gsub_lookups(&self, extra: &[&str]) -> std::sync::Arc<Vec<u32>> {
+    fn extra_gsub_lookups(&self, extra: &[&str], script: Script) -> std::sync::Arc<Vec<u32>> {
         let mut key: Vec<&str> = extra.to_vec();
         key.sort_unstable();
         key.dedup();
-        let cache_key = key.join(",");
+        let cache_key = (script, key.join(","));
         let mut cache = self.gsub_extra.lock().unwrap();
         if let Some(found) = cache.get(&cache_key) {
             return found.clone();
@@ -769,7 +802,7 @@ impl Font {
         }
         let refs: Vec<&[u8; 4]> = features.iter().collect();
         let enabled = match self.table(b"GSUB") {
-            Some(offset) => read_feature_lookups(&self.data, offset, &refs, b"latn").unwrap_or_default(),
+            Some(offset) => read_feature_lookups(&self.data, offset, &refs, script.tag()).unwrap_or_default(),
             None => Vec::new(),
         };
         let enabled = std::sync::Arc::new(enabled);
@@ -795,15 +828,15 @@ impl Font {
         })
     }
 
-    fn apply_gsub(&self, glyphs: &mut Vec<GlyphInfo>, extra: Option<&[&str]>) {
+    fn apply_gsub(&self, glyphs: &mut Vec<GlyphInfo>, extra: Option<&[&str]>, script: Script) {
         let table = self.layout_table(false);
         let extra_enabled;
         let enabled: &[u32] = match extra {
             Some(extra) => {
-                extra_enabled = self.extra_gsub_lookups(extra);
+                extra_enabled = self.extra_gsub_lookups(extra, script);
                 &extra_enabled
             }
-            None => &table.enabled,
+            None => &table.enabled[script as usize],
         };
         for &lookup_index in enabled {
             let Some(lookup) = table.lookups.get(lookup_index as usize) else {
@@ -833,9 +866,9 @@ impl Font {
         }
     }
 
-    fn apply_gpos(&self, glyphs: &mut [GlyphInfo]) {
+    fn apply_gpos(&self, glyphs: &mut [GlyphInfo], script: Script) {
         let table = self.layout_table(true);
-        for &lookup_index in &table.enabled {
+        for &lookup_index in &table.enabled[script as usize] {
             let Some(lookup) = table.lookups.get(lookup_index as usize) else {
                 continue;
             };
@@ -963,9 +996,9 @@ impl Font {
     }
 
     /// `OpenType.Shape`: shapes (code, cluster) pairs with the default features (plus `extra` GSUB
-    /// features); advances and offsets in font units.
-    pub fn shape(&self, codepoints: &[(u32, u32)], extra: Option<&[&str]>) -> Vec<GlyphInfo> {
-        if codepoints.iter().any(|&(code, _)| indic(code) || arabic(code) || combining(code))
+    /// features) of `script`; advances and offsets in font units.
+    pub fn shape(&self, codepoints: &[(u32, u32)], extra: Option<&[&str]>, script: Script) -> Vec<GlyphInfo> {
+        if codepoints.iter().any(|&(code, _)| shaped(code) || arabic(code) || combining(code))
             && let Some(shaped) = self.shape_harfbuzz(codepoints, extra)
         {
             return shaped;
@@ -985,16 +1018,16 @@ impl Font {
             glyphs.push(GlyphInfo { glyph: self.cmap.lookup(code).unwrap_or(0), cluster, advance: 0, x_offset: 0, y_offset: 0, kern: [0; 2] });
             last_code = Some(code);
         }
-        self.apply_gsub(&mut glyphs, extra);
+        self.apply_gsub(&mut glyphs, extra, script);
         for info in glyphs.iter_mut() {
             info.advance = self.advance(info.glyph);
         }
-        self.apply_gpos(&mut glyphs);
+        self.apply_gpos(&mut glyphs, script);
         self.apply_legacy_kern(&mut glyphs);
         glyphs
     }
 
-    /// Text with an Indic letter or a combining mark, shaped as HarfBuzz does (rustybuzz, its port). A mark goes where the
+    /// Text of a script with shapes of its own or with a combining mark, shaped as HarfBuzz does (rustybuzz, its port). A mark goes where the
     /// font's `mark` and `mkmk` tables put it on its letter or on the mark below it: the circumflex and tilde of "a\u{301}\u{302}\u{303}" stand
     /// over the "\u{E1}" in BuilderSans, 375 units back and 221 up (the same recording's picture). The Indic shaper reorders a
     /// pre-base vowel sign, makes half forms and conjuncts and places the marks, which [`Font::shape`]'s own
@@ -1041,9 +1074,11 @@ fn arabic(code: u32) -> bool {
     matches!(code, 0x0600..=0x06FF | 0x0750..=0x077F | 0x0870..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFE)
 }
 
-/// A letter of an Indic script (Devanagari to Malayalam, and Sinhala), which HarfBuzz shapes with its Indic shaper
-fn indic(code: u32) -> bool {
-    matches!(code, 0x0900..=0x0DFF | 0xA8E0..=0xA8FF | 0x1CD0..=0x1CFF)
+/// A letter of a script HarfBuzz has a shaper for: the Indic scripts (Devanagari to Malayalam, and Sinhala), Thai, Lao, Tibetan,
+/// Myanmar and Khmer. Measured (Studio 0.751, ui-text/text-fallback-weights): "\u{179F}\u{17BD}\u{179F}\u{17D2}\u{178F}\u{17B8}" at 80 is 110
+/// wide, the fifth letter under the third; letter by letter it was 148.
+fn shaped(code: u32) -> bool {
+    matches!(code, 0x0900..=0x109F | 0x1780..=0x17FF | 0x19E0..=0x19FF | 0x1CD0..=0x1CFF | 0xA8E0..=0xA8FF | 0xA9E0..=0xA9FF | 0xAA60..=0xAA7F)
 }
 
 fn parse_single_subst(data: &[u8], offset: usize) -> Read<SingleSubst> {
@@ -1240,6 +1275,17 @@ mod tests {
         assert!(parse_cmap(&cmap12(8, 0, &[]), 0).is_err());
         // (no groups at all is a table that maps nothing)
         assert_eq!(parse_cmap(&cmap12(16, 0, &[]), 0).expect("an empty table").lookup(0x41), None);
+    }
+
+    /// Greek and Cyrillic text takes the features its font has for that script; quotes, digits and marks belong to none
+    #[test]
+    fn letters_name_their_script() {
+        let scripts = |text: &str| text.chars().map(|letter| Script::of(letter as u32)).collect::<Vec<_>>();
+        assert_eq!(scripts("aé\u{1D00}中"), [Some(Script::Latin); 4]);
+        assert_eq!(scripts("αΩ\u{1F00}"), [Some(Script::Greek); 3]);
+        assert_eq!(scripts("жЁ\u{A64A}"), [Some(Script::Cyrillic); 3]);
+        assert_eq!(scripts("1 \u{201C}.\u{301}\u{37E}\u{2026}"), [None; 7]);
+        assert_eq!((Script::Latin.tag(), Script::Greek.tag(), Script::Cyrillic.tag()), (b"latn", b"grek", b"cyrl"));
     }
 
     #[test]

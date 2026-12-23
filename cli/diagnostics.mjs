@@ -84,7 +84,13 @@ export function cullReason(node, byId) {
 
 // Missing glyphs
 
-const FALLBACK_FILES = ["sourcesanspro-regular", "arimo-regular", "robloxemoji", "twemojimozilla", "notosansthaiui-regular", "notonaskharabicui-regular", "notosansdevanagariui-regular", "123924484074402"];
+const FALLBACK_FILES = [
+	"sourcesanspro-", "arimo-", "robloxemoji", "twemojimozilla", "notosansthaiui-regular", "notonaskharabicui-regular", "notosansdevanagariui-regular",
+	"notosansbengaliui-regular", "notosansgeorgian-regular", "notosanskhmerui-regular", "notosansmyanmarui-regular", "notosanssinhalaui-regular", "123924484074402",
+];
+// Some of their weights are cloud fonts, whose files are named by asset id
+const FALLBACK_FAMILIES = ["families/SourceSansPro.json", "families/Arimo.json"];
+const isFallback = entry => FALLBACK_FILES.some(name => path.basename(String(entry.file)).toLowerCase().includes(name)) || FALLBACK_FAMILIES.some(family => String(entry.family).endsWith(family));
 const fontCache = new Map();
 
 function loadFont(file) {
@@ -126,7 +132,7 @@ function nodeMissingGlyphs(node, fonts) {
 	let text = String(props.text ?? "");
 	if (node.text.rich) text = text.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 	const font = primary && primary.file ? loadFont(String(primary.file)) : null;
-	const fallbacks = fonts.filter(entry => entry && entry.file && FALLBACK_FILES.some(name => path.basename(String(entry.file)).toLowerCase().includes(name))).map(entry => loadFont(String(entry.file))).filter(Boolean);
+	const fallbacks = fonts.filter(entry => entry && entry.file && isFallback(entry)).map(entry => loadFont(String(entry.file))).filter(Boolean);
 	const missing = [];
 	const seen = new Set();
 	if (font) {

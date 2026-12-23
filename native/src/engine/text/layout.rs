@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use super::fonts::{FaceId, FontRegistry};
 use super::num::{clamp, f32r, idiv, lmax};
-use super::opentype::{Font, combining};
+use super::opentype::{Font, Script, combining};
 use super::utf8::{Codepoint, codepoints_into};
 use super::{KeyHasher, TextEngine};
 use crate::engine::cache_counts::{self, Cache};
@@ -424,16 +424,17 @@ fn hidden(code: u32) -> bool {
 }
 
 /// `TextLayout.ShapeParagraph`: shapes one paragraph (no newlines) into glyphs with pixel advances,
-/// taking missing glyphs from the fallback faces (cloud fallbacks last). Appends to `out`.
-/// `lettered`: whether the text had a letter before this paragraph or run. What stands before a text's first letter is shaped as a
-/// run of its own, so the kern into that letter is not applied. Measured (Studio 0.751): `1, "quoted", Diva's & co` is drawn with
+/// taking missing glyphs from the fallback faces (cloud fallbacks last). Appends to `out`. The one newline it takes is the line
+/// feed of a "\r\n" that ends the paragraph: it helps choose the carriage return's face and gives no glyph.
+/// `script`: the script of the text's last letter before this paragraph or run, None before its first. A letter of another script
+/// starts a run, and what is no letter stays in the run before it. What stands before a text's first letter is so shaped as a run of
+/// its own, and the kern into that letter is not applied. Measured (Studio 0.751): `1, "quoted", Diva's & co` is drawn with
 /// all 17 glyphs from the "q" on where the pen without the kern of `"q` puts them (recording ui-richtext/tags-breaks-escapes), as
 /// TextService measures ".T" unkerned and "a.T" kerned (r-engine's text_measure.rs, recording parity/text_fit).
-pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face: FaceId, size: f64, extra: Option<&[&str]>, lettered: &mut bool, out: &mut Vec<Glyph>) {
+pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face: FaceId, size: f64, extra: Option<&[&str]>, script: &mut Option<Script>, out: &mut Vec<Glyph>) {
     if codepoints.is_empty() {
         return;
     }
-    fonts.fallbacks();
     let primary = fonts.face(face).font.clone();
     // The face of each code point, then runs of consecutive code points with the same face: (face, start, end).
     let mut faces: Vec<FaceId> = Vec::with_capacity(codepoints.len());
@@ -449,23 +450,11 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
         if let Some((_, before_face)) = joined {
             chosen = before_face;
         } else if !primary.has_glyph(code) && !is_space(code) {
-            let mut found = None;
-            for &fallback in fonts.loaded_fallbacks() {
-                if fonts.face(fallback).font.has_glyph(code) {
-                    found = Some(fallback);
-                    break;
-                }
-            }
+            let mut found = fonts.fallback(face, |font| font.has_glyph(code));
             if found.is_none() {
                 // (none of the local faces that are here has it: a fallback that is not here may have drawn it)
                 fonts.note_missing_fallbacks();
-                let cloud: Vec<FaceId> = fonts.cloud_fallbacks().to_vec();
-                for fallback in cloud {
-                    if fonts.face(fallback).font.has_glyph(code) {
-                        found = Some(fallback);
-                        break;
-                    }
-                }
+                found = fonts.cloud_fallback(|font| font.has_glyph(code));
             }
             match found {
                 Some(found) => chosen = found,
@@ -489,13 +478,9 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
             _ => start + 1 + codepoints[start + 1..].iter().take_while(|&&(code, _)| combining(code)).count(),
         };
         let cluster = &codepoints[start..end];
-        let whole = |id: FaceId| cluster.iter().all(|&(code, _)| fonts.face(id).font.has_glyph(code));
-        if cluster.len() > 1 && !is_space(cluster[0].0) && !whole(faces[start]) {
-            let mut found = fonts.loaded_fallbacks().iter().copied().find(|&id| whole(id));
-            if found.is_none() {
-                let cloud: Vec<FaceId> = fonts.cloud_fallbacks().to_vec();
-                found = cloud.into_iter().find(|&id| cluster.iter().all(|&(code, _)| fonts.face(id).font.has_glyph(code)));
-            }
+        let whole = |font: &Font| cluster.iter().all(|&(code, _)| font.has_glyph(code));
+        if cluster.len() > 1 && !is_space(cluster[0].0) && !whole(&fonts.face(faces[start]).font) {
+            let found = fonts.fallback(face, whole).or_else(|| fonts.cloud_fallback(whole));
             if let Some(found) = found {
                 faces[start..end].fill(found);
             }
@@ -515,29 +500,28 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
         if fonts.face(faces[index - 1]).font.has_glyph(code) {
             continue;
         }
-        let mut candidates: Vec<FaceId> = fonts.loaded_fallbacks().to_vec();
-        candidates.extend(fonts.cloud_fallbacks().iter().copied());
-        if let Some(found) = candidates.into_iter().find(|&id| fonts.face(id).font.has_glyph(code) && fonts.face(id).font.has_glyph(before)) {
+        let both = |font: &Font| font.has_glyph(code) && font.has_glyph(before);
+        if let Some(found) = fonts.fallback(face, both).or_else(|| fonts.cloud_fallback(both)) {
             faces[index - 1] = found;
             faces[index] = found;
         }
     }
-    let mut runs: Vec<(FaceId, usize, usize)> = Vec::new();
+    let mut runs: Vec<(FaceId, Script, usize, usize)> = Vec::new();
     for (index, &chosen) in faces.iter().enumerate() {
-        let first_letter = !*lettered && char::from_u32(codepoints[index].0).is_some_and(char::is_alphabetic);
-        *lettered |= first_letter;
+        let letter = Script::of(codepoints[index].0).filter(|&letter| *script != Some(letter));
+        *script = letter.or(*script);
         match runs.last_mut() {
-            Some(run) if run.0 == chosen && !first_letter => run.2 = index + 1,
-            _ => runs.push((chosen, index, index + 1)),
+            Some(run) if run.0 == chosen && letter.is_none() => run.3 = index + 1,
+            _ => runs.push((chosen, script.unwrap_or(Script::Latin), index, index + 1)),
         }
     }
 
-    for (run_face, start, end) in runs {
+    for (run_face, run_script, start, end) in runs {
         let font = fonts.face(run_face).font.clone();
         let (x_scale, hb_scale) = scales(&font, size);
         let units_per_em = font.units_per_em;
         let run_codepoints = &codepoints[start..end];
-        let shaped = font.shape(run_codepoints, if run_face == face { extra } else { None });
+        let shaped = font.shape(run_codepoints, if run_face == face { extra } else { None }, run_script);
         out.reserve(shaped.len());
         for info in shaped {
             let nominal = font.advance(info.glyph) as f64;
@@ -1532,17 +1516,17 @@ impl TextEngine {
         codepoints_into(text, &mut points);
         let mut result: Vec<Vec<Glyph>> = if !text.contains(&b'\n') {
             let mut shaped = Vec::new();
-            shape_paragraph(&mut self.fonts, &points, face, size, None, &mut false, &mut shaped);
+            shape_paragraph(&mut self.fonts, &points, face, size, None, &mut None, &mut shaped);
             vec![shaped]
         } else {
             let mut result: Vec<Vec<Glyph>> = Vec::new();
             let mut paragraph: Vec<Codepoint> = Vec::new();
-            let mut lettered = false;
+            let mut script = None;
             for &entry in &points {
                 if entry.0 == 10 {
                     paragraph.extend(paragraph.last().is_some_and(|before| before.0 == 13).then_some(entry));
                     let mut shaped = Vec::new();
-                    shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut lettered, &mut shaped);
+                    shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut script, &mut shaped);
                     result.push(shaped);
                     paragraph.clear();
                 } else {
@@ -1550,7 +1534,7 @@ impl TextEngine {
                 }
             }
             let mut shaped = Vec::new();
-            shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut lettered, &mut shaped);
+            shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut script, &mut shaped);
             result.push(shaped);
             result
         };
@@ -1587,7 +1571,7 @@ impl TextEngine {
         let text: &[u8] = if font.has_glyph(0x2026) { "\u{2026}".as_bytes() } else { b"..." };
         let points = super::utf8::codepoints(text);
         let mut glyphs = Vec::new();
-        shape_paragraph(&mut self.fonts, &points, face, size, None, &mut true, &mut glyphs);
+        shape_paragraph(&mut self.fonts, &points, face, size, None, &mut Some(Script::Latin), &mut glyphs);
         round_pen(std::slice::from_mut(&mut glyphs));
         let width: f64 = glyphs.iter().map(|glyph| glyph.advance).sum();
         // The ellipsis is a pen of its own: its exact pens sit below zero, under every pen of the text it
