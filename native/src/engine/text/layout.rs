@@ -479,9 +479,15 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
     // the character's face lacks one of its marks, all of it comes from the first fallback that has them all. Measured (Studio
     // 0.751, 1.5x, recording ui-text/text-unicode): the "l", "g" and "o" of "l\u{335}g\u{336}o\u{337}" are Arimo's, so the text
     // they end is 45 px in SourceSans and 46 in BuilderSans at 22, and 115 at 56, where the label's own letters give 42, 44, 110.
+    // A carriage return and the line feed after it are one cluster too. Measured (Studio 0.751, 1.5x, recording
+    // ui-text/text-control-characters, SourceSans, FredokaOne and Arial at 20 and 40): "\r" is Arimo's, 5 and 10 px wide in all
+    // three, but before "\n" it is about 3 and 6, the glyph the CJK fallback has for both characters.
     let mut start = 0;
     while start < codepoints.len() {
-        let end = start + 1 + codepoints[start + 1..].iter().take_while(|&&(code, _)| combining(code)).count();
+        let end = match codepoints[start..] {
+            [(13, _), (10, _), ..] => start + 2,
+            _ => start + 1 + codepoints[start + 1..].iter().take_while(|&&(code, _)| combining(code)).count(),
+        };
         let cluster = &codepoints[start..end];
         let whole = |id: FaceId| cluster.iter().all(|&(code, _)| fonts.face(id).font.has_glyph(code));
         if cluster.len() > 1 && !is_space(cluster[0].0) && !whole(faces[start]) {
@@ -539,6 +545,9 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                 Ok(position) => run_codepoints[position].0,
                 Err(_) => run_codepoints.iter().rev().find(|entry| entry.1 == info.cluster).map(|entry| entry.0).unwrap_or(0),
             };
+            if code == 10 {
+                continue;
+            }
             if code == 9 {
                 // A tab: four spaces of its run's face and size, each space's advance rounded half up to a whole device px,
                 // drawn as nothing and wrapped as a space. Measured (a 0.747 client, fixtures/text-probe-tabs.luau): "Hello\t" is
@@ -1521,7 +1530,7 @@ impl TextEngine {
         let mut points = std::mem::take(&mut self.scratch_codepoints);
         points.clear();
         codepoints_into(text, &mut points);
-        let mut result: Vec<Vec<Glyph>> = if !text.contains(&b'\n') && !text.contains(&b'\r') {
+        let mut result: Vec<Vec<Glyph>> = if !text.contains(&b'\n') {
             let mut shaped = Vec::new();
             shape_paragraph(&mut self.fonts, &points, face, size, None, &mut false, &mut shaped);
             vec![shaped]
@@ -1531,11 +1540,12 @@ impl TextEngine {
             let mut lettered = false;
             for &entry in &points {
                 if entry.0 == 10 {
+                    paragraph.extend(paragraph.last().is_some_and(|before| before.0 == 13).then_some(entry));
                     let mut shaped = Vec::new();
                     shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut lettered, &mut shaped);
                     result.push(shaped);
                     paragraph.clear();
-                } else if entry.0 != 13 {
+                } else {
                     paragraph.push(entry);
                 }
             }

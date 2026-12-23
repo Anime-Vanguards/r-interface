@@ -695,7 +695,7 @@ impl TextEngine {
 
             points.clear();
             super::utf8::codepoints_into(text, &mut points);
-            if !text.contains(&b'\n') && !text.contains(&b'\r') {
+            if !text.contains(&b'\n') {
                 if let (false, Some(face)) = (points.is_empty(), face) {
                     shaped.clear();
                     shape_paragraph(&mut self.fonts, &points, face, size, extra, &mut lettered, &mut shaped);
@@ -724,10 +724,11 @@ impl TextEngine {
             segment.clear();
             for &entry in &points {
                 if entry.0 == 10 {
+                    segment.extend(segment.last().is_some_and(|before| before.0 == 13).then_some(entry));
                     flush_segment(&mut segment, &mut paragraphs, &mut self.fonts);
                     paragraph_sizes.push(size);
                     paragraphs.push(Vec::new());
-                } else if entry.0 != 13 {
+                } else {
                     segment.push(entry);
                 }
             }
