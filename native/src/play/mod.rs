@@ -3604,11 +3604,9 @@ fn take_recorder_sample(recorder: &engine::record::Recorder) -> Option<TakenSamp
 /// keeping vector allocations warm across steady-state frames.
 fn convert_typed_delta_into(frame: engine::record::LiveDeltaFrame, dst: &mut r_object::scene::typed_delta::TypedDeltaFrame) {
     use r_object::scene::typed_delta as td;
-    let engine::record::LiveDeltaFrame { frame, time, instances, file_roots, refs, actions, motion, motion_keys, camera, frames } = frame;
+    let engine::record::LiveDeltaFrame { frame, time, instances, file_roots, refs, actions, motion, motion_keys, camera, frames, terrain } = frame;
     dst.frame = frame;
     dst.time = time;
-    // This recorder has no terrain delta. Reused storage must not carry one over from another frame.
-    dst.terrain = None;
     dst.instances.clear();
     if instances.is_empty() && dst.instances.capacity() > 512 {
         dst.instances = Vec::new();
@@ -3641,6 +3639,7 @@ fn convert_typed_delta_into(frame: engine::record::LiveDeltaFrame, dst: &mut r_o
                 engine::record::DeltaTarget::Record(id) => td::TypedDeltaTarget::Record(id),
                 engine::record::DeltaTarget::Lighting => td::TypedDeltaTarget::Lighting,
                 engine::record::DeltaTarget::Clouds => td::TypedDeltaTarget::Clouds,
+                engine::record::DeltaTarget::Terrain => td::TypedDeltaTarget::Terrain,
                 engine::record::DeltaTarget::StarterGui => td::TypedDeltaTarget::StarterGui,
             },
             property,
@@ -3675,6 +3674,7 @@ fn convert_typed_delta_into(frame: engine::record::LiveDeltaFrame, dst: &mut r_o
     dst.camera.extend(camera.into_iter().map(|c| td::TypedDeltaCameraKey { at: c.at, cframe: c.cframe, fov: c.fov }));
     dst.frames.clear();
     dst.frames.extend(frames);
+    dst.terrain = terrain;
 }
 
 /// Duplicates an `InstanceBuilder` tree (preserving referents, properties, and child order) so

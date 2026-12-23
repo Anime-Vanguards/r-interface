@@ -421,9 +421,9 @@ return Read("Looped") .. ", " .. Read("Once")
         assert!(time(&early, "Once") > 0.05, "the playhead moves on the client: {early}");
         step(&mut host, 30);
         let late = read(&host);
-        // (30 frames are 0.5 s: once round the asset's 0.3323 s)
-        let round = time(&early, "Looped") + 0.5 - 0.3322902494331066;
-        assert!(late.contains("Looped playing") && (time(&late, "Looped") - round).abs() < 0.002, "the looped one went round: {late}");
+        // The server's head start can put a second wrap within these 30 frames (0.5 s).
+        let expected = (time(&early, "Looped") + 0.5) % 0.3322902494331066;
+        assert!(late.contains("Looped playing") && (time(&late, "Looped") - expected).abs() < 0.002, "the looped one went round: {late}");
         assert!(late.contains("Once stopped 0.000"), "the other ended: {late}");
         let _ = std::fs::remove_dir_all(&dir);
     }

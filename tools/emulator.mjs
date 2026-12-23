@@ -140,7 +140,9 @@ function engineArchive(lock, manifest) {
 	const wanted = engine?.dependencies.map(name => /^(\S+)(?: (\S+))?(?: \((.+)\))?$/.exec(name)).find(match => match && names.has(match[1]));
 	if (!wanted) return null;
 	const [named, name, version, source] = wanted;
-	const readers = packages.filter(entry => entry.name === name && (!version || entry.version === version) && (!source || entry.source === source));
+	// Cargo can leave the resolved commit off a git dependency's source, keeping it on the package.
+	const readers = packages.filter(entry => entry.name === name && (!version || entry.version === version)
+		&& (!source || entry.source === source || (source.startsWith("git+") && entry.source?.replace(/#[0-9a-f]{40}$/, "") === source)));
 	if (readers.length !== 1) throw new Error(`Cargo.lock: the engine's dependency "${named}" matches ${readers.length} ${name} packages`);
 	const where = /^git\+([^?#]+)\?(?:[^#]*&)?rev=([0-9a-f]+)/.exec(readers[0].source ?? "");
 	return where ? { package: name, url: where[1], rev: where[2] } : null;

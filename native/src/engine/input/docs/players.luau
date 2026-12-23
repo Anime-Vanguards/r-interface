@@ -540,7 +540,7 @@ Case("Humanoid.TargetPoint", "This property describes a 3D position in space whe
 	-- (Studio's Changed did not fire for the write)
 	Observed(Humanoid, "TargetPoint", Vector3.zero, Vector3.new(1, 2, 3), 0)
 	Model:Destroy()
-end, { known = "When a script sets TargetPoint, its changed signal fires. In Roblox it doesn't" })
+end)
 Case("Humanoid.AutomaticScalingEnabled", "Changing the value of any of these causes the character's body parts and accessories to change size, but only if AutomaticScalingEnabled is true", function()
 	local Humanoid, Model = Rig()
 	Observed(Humanoid, "AutomaticScalingEnabled", true, false, 1)

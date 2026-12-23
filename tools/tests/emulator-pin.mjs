@@ -97,6 +97,12 @@ const third = archiveReaderWithEngine(manifest(OLD), locked(NEW, OLD, RENDERER))
 assert.deepEqual({ from: third.from, to: third.to }, { from: OLD, to: NEW });
 assert.equal(archiveReaderWithEngine(manifest(OLD), locked(OLD, RENDERER)), null, "and agreeing with the engine is left alone");
 
+// Cargo can omit the resolved hash from the dependency while keeping it on the package.
+const qualified = locked(NEW, OLD, RENDERER).replace(`#${NEW})`, ")");
+assert.equal(archiveReaderWithEngine(manifest(OLD), qualified).manifest, manifest(NEW));
+assert.throws(() => archiveReaderWithEngine(manifest(OLD), qualified.replace(`rev=${NEW})`, `rev=${ENGINE})`)), /matches 0 r-object-archive packages/);
+assert.throws(() => archiveReaderWithEngine(manifest(OLD), qualified.replace(`rev=${OLD}#`, `rev=${NEW}#`)), /matches 2 r-object-archive packages/);
+
 // An engine that depends on no reader leaves the manifest alone; one whose reader the lock lacks is an error
 assert.equal(archiveReaderWithEngine(manifest(OLD), locked(OLD).replace(/^ "r-object-archive",\n/m, "")), null);
 assert.throws(() => archiveReaderWithEngine(manifest(OLD), locked(NEW, OLD).replace(`rev=${NEW}#${NEW}"\n`, `rev=${RENDERER}#${RENDERER}"\n`)), /matches 0 r-object-archive packages/);
