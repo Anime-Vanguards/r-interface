@@ -721,6 +721,45 @@ fn installed_story_and_module_use_their_place_unless_one_is_named() {
     }
 }
 
+#[test]
+fn checkout_sweep_reports_renderer_startup_once_per_worker() {
+    let install = Installation::checkout("sweep-startup");
+    let roots = install.project.join("src");
+    for name in ["First.story.luau", "Second.story.luau"] {
+        std::fs::copy(install.project.join("story.luau"), roots.join("ReplicatedStorage").join(name)).unwrap();
+    }
+    for png in [false, true] {
+        let out = install.dir.join(if png { "pictures" } else { "scenes" });
+        let mut command = install.command();
+        command
+            .env_remove("R_INTERFACE_SWEEP_ISOLATED")
+            .args(["sweep", "--offline", "--jobs", "1", "--project"])
+            .arg(&install.project)
+            .arg("--roots")
+            .arg(&roots)
+            .arg("--out")
+            .arg(&out);
+        if !png {
+            command.arg("--no-png");
+        }
+        let output = command.output_locked().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let read = |file| serde_json::from_slice::<serde_json::Value>(&std::fs::read(file).unwrap()).unwrap();
+        let report = read(out.join("report.json"));
+        let records = report["records"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        for (index, record) in records.iter().enumerate() {
+            let dir = out.join(record["out"].as_str().unwrap());
+            assert_eq!(dir.join("render.png").is_file(), png);
+            let summary = read(dir.join("summary.json"));
+            let timings = &record["timings"];
+            assert_eq!(timings["png"].is_number(), png);
+            assert_eq!(timings["rendererStartup"].is_number(), png && index == 0);
+            assert_eq!(timings["rendererStartup"], summary["phases"]["rendererStartup"]);
+        }
+    }
+}
+
 /// `sweep` and `diff` are the release binary's own commands, with no Node and no checkout: the sweep finds the stories
 /// of the current project's place, renders each in a child process and writes its report; `diff --git-ref` renders a
 /// story at a commit and in the working tree and names what changed.
@@ -755,30 +794,6 @@ fn installed_sweep_and_diff_run_without_node() {
     assert_eq!(records[0]["story"], "src/ReplicatedStorage/Stories/First.story.luau", "{report}");
     assert_eq!(records[0]["place"], "main");
     assert!(out.join("summary.md").is_file() && out.join(records[1]["out"].as_str().unwrap()).join("summary.json").is_file());
-
-    assert!(records.iter().all(|record| record["timings"].get("rendererStartup").is_none()));
-
-    let pictures = install.dir.join("sweep-png");
-    let output = install
-        .command()
-        .env_remove("R_INTERFACE_SWEEP_ISOLATED")
-        .args(["sweep", "--offline", "--jobs", "1", "--out"])
-        .arg(&pictures)
-        .output_locked()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(pictures.join("report.json")).unwrap()).unwrap();
-    let records = report["records"].as_array().unwrap();
-    assert_eq!(records.len(), 2);
-    for (index, record) in records.iter().enumerate() {
-        let dir = pictures.join(record["out"].as_str().unwrap());
-        assert!(dir.join("render.png").is_file());
-        let summary: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("summary.json")).unwrap()).unwrap();
-        let timings = &record["timings"];
-        assert!(timings["png"].is_number());
-        assert_eq!(timings["rendererStartup"].is_number(), index == 0);
-        assert_eq!(timings["rendererStartup"], summary["phases"]["rendererStartup"]);
-    }
 
     let git = |args: &[&str]| {
         Command::new("git")
