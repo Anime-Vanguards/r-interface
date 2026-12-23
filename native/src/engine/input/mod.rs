@@ -272,6 +272,8 @@ pub struct Input {
     below_held: RefCell<FxHashSet<InstanceId>>,
     /// --device touch: the fingers that are down and the ScrollingFrames coasting after a drag (touch.rs)
     pub(crate) touches: touch::Touch,
+    /// A script sent a touch (VirtualInput:SendTouch) on a device without a touch screen: its fingers are stepped there too
+    sent_touch: Cell<bool>,
     /// Touch gestures as the client's TouchInputService recognizes them (gestures.rs)
     gestures: gestures::Gestures,
     /// Presses by button number (ascending, like the Luau array)
@@ -687,6 +689,7 @@ impl Input {
             hidden_idle: RefCell::default(),
             below_held: RefCell::default(),
             touches: touch::Touch::default(),
+            sent_touch: Cell::new(false),
             gestures: gestures::Gestures::default(),
             presses: RefCell::default(),
             held_look: RefCell::default(),
@@ -3236,7 +3239,12 @@ impl Input {
             return Ok(());
         }
         let cx = Cx { lua, engine, i: self };
-        if !cx.touch_device() && matches!(event.get("type").and_then(Json::as_str), Some("move" | "down" | "up" | "wheel")) {
+        // (a script's touch is a finger's on a computer too. Measured in Studio 0.751 play tests, parity/touch_tap_in_world: their
+        // SendTouch taps fire TouchTap and TouchTapInWorld)
+        let sent = !cx.touch_device() && event.get("touch") == Some(&Json::Bool(true));
+        self.sent_touch.set(self.sent_touch.get() || sent);
+        let fingers = sent || cx.touch_device();
+        if !fingers && matches!(event.get("type").and_then(Json::as_str), Some("move" | "down" | "up" | "wheel")) {
             self.mouse_input.set(true);
         }
         // (a gamepad's buttons and sticks wait for the frame's input step: take_pad)
@@ -3248,7 +3256,7 @@ impl Input {
             match event.get("type").and_then(Json::as_str) {
                 // With --device touch, `move` / `down` / `up` (button 1) of `finger` N (0 when left out) are that
                 // finger's; other devices have one pointer and ignore `finger`
-                Some("move") if cx.touch_device() => {
+                Some("move") if fingers => {
                     let finger = touch::finger_of(event);
                     let (x, y) = touch::point(&cx, finger, event);
                     touch::moved(&cx, finger, x, y)?;
@@ -3268,7 +3276,7 @@ impl Input {
                 }
                 Some(kind @ ("down" | "up")) => {
                     let button = json_number(event.get("button")).unwrap_or(1.0);
-                    if button == 1.0 && cx.touch_device() {
+                    if button == 1.0 && fingers {
                         let finger = touch::finger_of(event);
                         let (x, y) = touch::point(&cx, finger, event);
                         if kind == "down" {
@@ -3412,6 +3420,9 @@ impl Input {
             if cx.touch_device() {
                 touch::frame_start(&cx);
                 profiled("pointer", || process_move(&cx))?;
+            } else if self.sent_touch.get() {
+                touch::frame_start(&cx);
+                profiled("pointer", || touch::process_moves(&cx))?;
             }
             profiled("scrolling", || scrolling::step(&cx, delta))?;
             profiled("hover", || {
@@ -4130,6 +4141,7 @@ local Bound = { Tab = true, Escape = true, One = true, F7 = true, F9 = true, But
 -- "meaningful only for text-manipulation keys ... Passing true for any other key throws a runtime error"
 local Repeats = { Backspace = true, Delete = true, Left = true, Right = true, Up = true, Down = true }
 local Buttons = { MouseButton1 = 1, MouseButton2 = 2, MouseButton3 = 3 }
+local Touches = { Begin = "down", Change = "move", End = "up", Cancel = "up" }
 return function()
 	local Virtual = { ClassName = "VirtualInput", ScreenInsets = Enum.ScreenInsets.None }
 	local function Point(Position, Method)
@@ -4183,6 +4195,15 @@ return function()
 	end
 	function Virtual.SendTextInput(_, Text)
 		Deliver({ type = "text", text = Text })
+	end
+	-- (a contact by its number, from 1, on a client without a touch screen too)
+	function Virtual.SendTouch(_, Id, State, Position)
+		local X, Y = Point(Position, "SendTouch")
+		local Kind = Touches[if type(State) == "string" then State else (State and State.Name)]
+		if not Kind or type(Id) ~= "number" or Id < 1 then
+			error("VirtualInput::SendTouch: a contact from 1 and its state, Begin, Change, End or Cancel.", 2)
+		end
+		Deliver({ type = Kind, finger = Id - 1, x = X, y = Y, touch = true })
 	end
 	function Virtual.SendPointerAction(_, Position, Action)
 		local X, Y = Point(Position, "SendPointerAction")

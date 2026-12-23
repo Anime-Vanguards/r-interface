@@ -4230,6 +4230,55 @@ assert(Tap == Vector2.new(141, 92) and World == Vector2.new(200, 150))
 "#);
 }
 
+/// Studio's play tests that send touches (parity/touch_tap_in_world, 0.751) run on a computer: VirtualInput:SendTouch is a finger
+/// there too, and the mouse stays where it was used
+#[test]
+fn a_scripts_touch_is_a_finger_on_a_computer() {
+    let (lua, engine) = start_on("play", |_| {});
+    run(&lua, &engine, r#"
+local UIS = game:GetService("UserInputService")
+local Virtual = UIS:CreateVirtualInput()
+local Seen = {}
+UIS.InputBegan:Connect(function(Input) table.insert(Seen, "began " .. Input.UserInputType.Name) end)
+UIS.TouchStarted:Connect(function() table.insert(Seen, "started") end)
+UIS.TouchMoved:Connect(function(Input) table.insert(Seen, "moved " .. Input.Position.X) end)
+UIS.TouchEnded:Connect(function() table.insert(Seen, "ended") end)
+UIS.TouchTap:Connect(function() table.insert(Seen, "tap") end)
+UIS.TouchTapInWorld:Connect(function() table.insert(Seen, "tap in world") end)
+local Rotation
+UIS.TouchRotate:Connect(function(_, Turned) Rotation = Turned end)
+local function Step()
+	StepDisplay(1 / 60)
+	Flush()
+end
+local At = Vector2.new(400, 300)
+Virtual:SendTouch(1, Enum.UserInputState.Begin, At)
+Step()
+Virtual:SendTouch(1, Enum.UserInputState.End, At)
+Step()
+assert(table.concat(Seen, ", ") == "began Touch, started, ended, tap, tap in world", table.concat(Seen, ", "))
+assert(UIS:GetLastInputType() == Enum.UserInputType.Touch)
+table.clear(Seen)
+Dispatch({ type = "down", button = 1, x = 400, y = 300 })
+Dispatch({ type = "up", button = 1, x = 400, y = 300 })
+Step()
+assert(table.concat(Seen, ", ") == "began MouseButton1", table.concat(Seen, ", "))
+-- two fingers a quarter turn about their centre
+local function Fingers(State, Angle)
+	local Way = Vector2.new(math.cos(Angle), math.sin(Angle)) * 100
+	Virtual:SendTouch(1, State, At + Way)
+	Virtual:SendTouch(2, State, At - Way)
+	Step()
+end
+Fingers(Enum.UserInputState.Begin, 0)
+for Turn = 1, 18 do
+	Fingers(Enum.UserInputState.Change, math.rad(Turn * 5))
+end
+Fingers(Enum.UserInputState.End, math.rad(90))
+assert(Rotation, "no TouchRotate")
+"#);
+}
+
 // Touch gestures (gestures.rs) against a 0.747 client: data/studio/touch-gestures/ holds the cases (cases.luau, bounds.luau,
 // same-frame.luau) and the lines a sim client on the frame clock logged for them with GESTURES on (client.json; two
 // sessions equal on every line, U14B). The runner is the sim kit's: touches go out one plan step a frame, every
