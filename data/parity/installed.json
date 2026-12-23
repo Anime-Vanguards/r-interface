@@ -3,13 +3,13 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "ac271cc0031eade3586c9dc4ad163641762561f8",
+			"commit": "b45c575c7ced7b232d1c225dfb3d01bf6a077826",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "dbc0ea92096611e8fc75bb6105f0c4d79a6fbecd"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-22",
+			"date": "2026-12-23",
 			"sources": {
 				"native/src/engine/input/docs/audio.luau": "cd71ec0a8dbb9558e4a324bdcb6862eb5f345fd9fd1b9ca284c16981c2bf5bd9",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
@@ -24,13 +24,13 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "ac271cc0031eade3586c9dc4ad163641762561f8",
+			"commit": "b45c575c7ced7b232d1c225dfb3d01bf6a077826",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "dbc0ea92096611e8fc75bb6105f0c4d79a6fbecd"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-22",
+			"date": "2026-12-23",
 			"sources": {
 				"native/src/engine/input/docs/gui_effects_api.luau": "ea09e193b199fd54769bc18adca37da9f14974525dcac485e93819375c01b43e",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
@@ -47,13 +47,13 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "ac271cc0031eade3586c9dc4ad163641762561f8",
+			"commit": "b45c575c7ced7b232d1c225dfb3d01bf6a077826",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "dbc0ea92096611e8fc75bb6105f0c4d79a6fbecd"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-22",
+			"date": "2026-12-23",
 			"sources": {
 				"native/src/engine/input/docs/gui_text_api.luau": "3cadf6f06644025a8b59b975ec2a8da859b9b96c986d76a0500f54ed615fada2",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
@@ -87,13 +87,13 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "ac271cc0031eade3586c9dc4ad163641762561f8",
+			"commit": "b45c575c7ced7b232d1c225dfb3d01bf6a077826",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "dbc0ea92096611e8fc75bb6105f0c4d79a6fbecd"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-22",
+			"date": "2026-12-23",
 			"sources": {
 				"native/src/engine/input/docs/modes.luau": "6aea5191a4690f95377ecd8f2b665de25c5cde180e4cce07357a61ee93f844a7",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
@@ -196,13 +196,13 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "ac271cc0031eade3586c9dc4ad163641762561f8",
+			"commit": "b45c575c7ced7b232d1c225dfb3d01bf6a077826",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "dbc0ea92096611e8fc75bb6105f0c4d79a6fbecd"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-22",
+			"date": "2026-12-23",
 			"sources": {
 				"native/src/engine/input/docs/modes_touch.luau": "940e5a82a66a72dc413d9aa0d3fb243d93ded238ba3ef175bb44529f913ecaef",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
@@ -1061,15 +1061,15 @@
 			}
 		},
 		"studio-ui-text": {
-			"commit": "ac271cc0031eade3586c9dc4ad163641762561f8",
+			"commit": "b45c575c7ced7b232d1c225dfb3d01bf6a077826",
 			"pins": {
 				"r-engine": "51e83810c9f4e2f5d0bd4b0878d5b9eda72d045c",
 				"r-object": "dbc0ea92096611e8fc75bb6105f0c4d79a6fbecd"
 			},
 			"studio": "0.751.0.7511587",
-			"date": "2026-12-22",
+			"date": "2026-12-23",
 			"sources": {
-				"data/studio/recordings/ui-text": "9ce357dacd8e3fd74a65f9fbfe2ab1fbab7f19f7df48a602bcf82b7e3ad278d4",
+				"data/studio/recordings/ui-text": "8cb35297710e0eeddadec57ea52bebf7b5c494a4315146c739ce33f0cd6525f7",
 				"tools/studio-recordings/run.mjs": "761891f08d434bdfd89a56f8da1ecd311bccf47fc6ae94218dddf770a0fd0e91",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
@@ -1100,6 +1100,14 @@
 						"unit": "pixels"
 					}
 				},
+				"opentype-features-forms": {
+					"result": "fail",
+					"numbers": {
+						"match": 221,
+						"total": 234,
+						"unit": "values"
+					}
+				},
 				"opentype-features-later": {
 					"result": "fail",
 					"numbers": {
@@ -1124,6 +1132,14 @@
 						"unit": "values"
 					}
 				},
+				"tabs-1x": {
+					"result": "fail",
+					"numbers": {
+						"match": 574,
+						"total": 576,
+						"unit": "values"
+					}
+				},
 				"tabs": {
 					"result": "fail",
 					"numbers": {
@@ -1141,8 +1157,12 @@
 					}
 				},
 				"text-alignment-pixels (pixels)": {
-					"result": "fail",
-					"note": "not checked: the recording doesn't say whether Studio drew its text on whole or quarter pixels, so it has to be recorded again"
+					"result": "pass",
+					"numbers": {
+						"match": 2304000,
+						"total": 2304000,
+						"unit": "pixels"
+					}
 				},
 				"text-autosize": {
 					"result": "pass",
@@ -1190,6 +1210,14 @@
 						"match": 53,
 						"total": 53,
 						"unit": "values"
+					}
+				},
+				"text-dotted-glyphs (pixels)": {
+					"result": "pass",
+					"numbers": {
+						"match": 720000,
+						"total": 720000,
+						"unit": "pixels"
 					}
 				},
 				"text-fontface-weights-styles": {
@@ -1264,11 +1292,27 @@
 						"unit": "values"
 					}
 				},
+				"text-size-device-sweep": {
+					"result": "pass",
+					"numbers": {
+						"match": 4785,
+						"total": 4785,
+						"unit": "values"
+					}
+				},
 				"text-size-extremes": {
 					"result": "pass",
 					"numbers": {
 						"match": 234,
 						"total": 234,
+						"unit": "values"
+					}
+				},
+				"text-truncate-ellipsis": {
+					"result": "pass",
+					"numbers": {
+						"match": 799,
+						"total": 799,
 						"unit": "values"
 					}
 				},
@@ -1318,6 +1362,14 @@
 						"match": 2231819,
 						"total": 2232000,
 						"unit": "pixels"
+					}
+				},
+				"text-wrap-scaled-lineheight": {
+					"result": "fail",
+					"numbers": {
+						"match": 1691,
+						"total": 1703,
+						"unit": "values"
 					}
 				},
 				"textbox-placeholder-multiline": {
