@@ -225,9 +225,7 @@ impl TextEngine {
                 // Rich text does not pick the largest fitting size but whatever Studio's own search lands
                 // on (rich_scaled_size); when that search gives up, the largest fitting size among those
                 // Studio can draw (whole unscaled px N).
-                let start_from = ScaledFrom { tried: reference, reference, whole: false };
-                let below = has_constraint && rich_scaled_pixels(own(start_from), dpi, Some(family), Some(scale)) < low_pixels;
-                let cap = below.then(|| f32r(100.0 / f32r(scale)));
+                let cap = f32r(100.0 / f32r(scale));
                 let at = |tried: f64| ScaledFrom { tried, reference, whole: true };
                 let picked_from = match self.rich_scaled_size(text_size, reference, width, height, scale, dpi, cap, &drawn, &fit_box, &measure) {
                     Some(tried) => at(tried),
@@ -493,11 +491,11 @@ impl TextEngine {
     ///  * a tried size s is laid out at N = floor(f32(s x DPI) + 0.999) unscaled px, drawn at
     ///    RichScaledPixels(N) and clamped to the UITextSizeConstraint's pixel range (`drawn`), every other size at
     ///    its share of s rounded up in the same way, and fits by the usual rules;
-    ///  * lo = S0, hi = E; while hi fits, (lo, hi) = (hi, 2 hi - lo); then while hi - lo > 1: mid =
-    ///    f32((lo + hi) / 2) replaces lo if it fits, else hi. The pick is lo's size.
-    ///  * a start that a UITextSizeConstraint's MinTextSize makes larger (`cap`: 100 over the UIScale, whatever its MaxTextSize): once E fits, hi
-    ///    is 2 E or the cap, the larger, which is not tried. So with E under half the cap the pick can stay a device px under
-    ///    it (99.33 where 100 fits: ui-text/text-scaled-rich-min, -legacy-max; rich-min-max has the MaxTextSizes).
+    ///  * lo = S0, hi = E; if E fits, lo = E and hi is 2 E or the cap, the larger, which is not tried (`cap`: 100 over the
+    ///    UIScale, whatever a MaxTextSize); then while hi - lo > 1: mid = f32((lo + hi) / 2) replaces lo if it fits, else hi.
+    ///    The pick is lo's size. So with E under half the cap the pick can stay a device px under it (99.33 where 100 fits
+    ///    under a MinTextSize: ui-text/text-scaled-rich-min, -legacy-max; rich-min-max has the MaxTextSizes). E fits where the
+    ///    text wraps between S0 and E, or a MinTextSize raises the start (ui-text/rich-scaled-above-estimate).
     ///  * a start that does not fit (notes/text.md rounds 6 and 7; -richscaled8/10/12/14/16/17 and
     ///    fixtures/text-probe-richscaled.luau): bisect lo = 0, hi = 2 E (so E itself is tried first),
     ///    and whenever mid fits, hi also drops to S0 if it is above it.
@@ -505,7 +503,7 @@ impl TextEngine {
     /// None when nothing tried fits (the caller takes the largest fitting drawable size) or when there
     /// is nothing to estimate from (empty text or box).
     #[allow(clippy::too_many_arguments)]
-    fn rich_scaled_size<D, F>(&mut self, text_size: f64, start: f64, width: f64, height: f64, scale: f64, dpi: f64, cap: Option<f64>, drawn: &D, fit_box: &Box, measure: &F) -> Option<f64>
+    fn rich_scaled_size<D, F>(&mut self, text_size: f64, start: f64, width: f64, height: f64, scale: f64, dpi: f64, cap: f64, drawn: &D, fit_box: &Box, measure: &F) -> Option<f64>
     where
         D: Fn(ScaledFrom) -> f64,
         F: Fn(&mut TextEngine, f64, bool, Option<f64>, Option<f64>, Option<ScaledFrom>, bool) -> Arc<TextLayout>,
@@ -551,19 +549,8 @@ impl TextEngine {
         }
         let mut low = start;
         let mut high = f32r(start * f32r(f32r(area / text_area).sqrt()));
-        if let Some(cap) = cap {
-            if try_size(self, high) {
-                (low, high) = (high, lmax(f32r(2.0 * high), cap));
-            }
-        } else {
-            for _ in 0..32 {
-                if !try_size(self, high) {
-                    break;
-                }
-                let next = f32r(2.0 * high - low);
-                low = high;
-                high = next;
-            }
+        if try_size(self, high) {
+            (low, high) = (high, lmax(f32r(2.0 * high), cap));
         }
         // (An infinite estimate, from a start layout of denormal area, is not bisected.)
         while high - low > 1.0 && high - low < f64::INFINITY {

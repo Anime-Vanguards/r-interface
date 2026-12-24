@@ -64,7 +64,6 @@
 		"ui-style/style-selectors",
 		"ui-text/glyph-positions",
 		"ui-text/rich-faces-drawn",
-		"ui-text/rich-scaled-above-estimate",
 		"ui-text/text-alignment-pixels",
 		"ui-text/text-color-stroke-legacy",
 		"ui-text/text-direction",

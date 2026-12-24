@@ -1,0 +1,4114 @@
+{
+	"schema": 1,
+	"area": "ui-text",
+	"scene": "rich-scaled-above-estimate",
+	"question": "Rich text in a TextScaled label whose first estimate already fits: how far up does the size search go from there?",
+	"expected_before": "Docs for TextScaled give no numbers. Under a MinTextSize the search goes on to the larger of twice the estimate and 100 (ui-text/text-scaled-rich-min); without one r-interface went to twice the estimate less the size it started at.",
+	"can_not_show": "Glyph pixels (values only).",
+	"viewport": [
+		1600,
+		900
+	],
+	"fonts": true,
+	"wants_pixels": false,
+	"scene_sha256": "1f36c317aa934f0d408f20a823ed05ef23cd0ec1aaa164be8a06d3a3f1c2f49f",
+	"run_id": "PUBLISHED",
+	"fixture": "local H = (function()\n-- studio-harness recorder: the measuring half of every scene script. The same text runs in Studio (through MCP\n-- execute_luau) and in r-interface or r-object, so both sides measure with the same code. It reads documented\n-- properties only and returns them as JSON in numbered pieces, each with the run's ID and a CRC-32\n-- (PLAN-NEXT 1.2 step 5).\nlocal H = {}\nH.runId = \"PUBLISHED\"\nlocal rows = {}\nH.rows = rows\n\nlocal function fmt(n)\n\tif n ~= n then\n\t\treturn '\"nan\"'\n\telseif n == math.huge then\n\t\treturn '\"inf\"'\n\telseif n == -math.huge then\n\t\treturn '\"-inf\"'\n\telseif n == math.floor(n) and math.abs(n) < 1e15 then\n\t\treturn string.format(\"%d\", n)\n\tend\n\treturn string.format(\"%.9g\", n)\nend\n\nlocal escapes = { ['\"'] = '\\\\\"', [\"\\\\\"] = \"\\\\\\\\\", [\"\\n\"] = \"\\\\n\", [\"\\r\"] = \"\\\\r\", [\"\\t\"] = \"\\\\t\" }\n-- ASCII only, so pieces can be cut at any byte: other code points as \\u escapes (surrogate pairs above U+FFFF)\nlocal function encString(s)\n\tlocal out = {}\n\tlocal ok = pcall(function()\n\t\tfor _, cp in utf8.codes(s) do\n\t\t\tif cp >= 0x10000 then\n\t\t\t\tlocal v = cp - 0x10000\n\t\t\t\ttable.insert(out, string.format(\"\\\\u%04x\\\\u%04x\", 0xD800 + bit32.rshift(v, 10), 0xDC00 + bit32.band(v, 0x3FF)))\n\t\t\telseif cp >= 0x7F or cp < 0x20 or cp == 0x22 or cp == 0x5C then\n\t\t\t\tlocal ch = utf8.char(cp)\n\t\t\t\ttable.insert(out, escapes[ch] or string.format(\"\\\\u%04x\", cp))\n\t\t\telse\n\t\t\t\ttable.insert(out, utf8.char(cp))\n\t\t\tend\n\t\tend\n\tend)\n\tif not ok then\n\t\treturn '\"<invalid utf-8>\"'\n\tend\n\treturn '\"' .. table.concat(out) .. '\"'\nend\n\nlocal encode\nfunction encode(v)\n\tlocal t = typeof(v)\n\tif t == \"nil\" then\n\t\treturn \"null\"\n\telseif t == \"number\" then\n\t\treturn fmt(v)\n\telseif t == \"boolean\" then\n\t\treturn v and \"true\" or \"false\"\n\telseif t == \"string\" then\n\t\treturn encString(v)\n\telseif t == \"Vector2\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \"]\"\n\telseif t == \"Vector3\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \",\" .. fmt(v.Z) .. \"]\"\n\telseif t == \"UDim2\" then\n\t\treturn \"[\" .. fmt(v.X.Scale) .. \",\" .. fmt(v.X.Offset) .. \",\" .. fmt(v.Y.Scale) .. \",\" .. fmt(v.Y.Offset) .. \"]\"\n\telseif t == \"UDim\" then\n\t\treturn \"[\" .. fmt(v.Scale) .. \",\" .. fmt(v.Offset) .. \"]\"\n\telseif t == \"Color3\" then\n\t\treturn \"[\" .. fmt(v.R) .. \",\" .. fmt(v.G) .. \",\" .. fmt(v.B) .. \"]\"\n\telseif t == \"EnumItem\" then\n\t\treturn encString(tostring(v))\n\telseif t == \"table\" then\n\t\tif #v > 0 or next(v) == nil then\n\t\t\tlocal parts = {}\n\t\t\tfor i = 1, #v do\n\t\t\t\tparts[i] = encode(v[i])\n\t\t\tend\n\t\t\treturn \"[\" .. table.concat(parts, \",\") .. \"]\"\n\t\tend\n\t\tlocal keys = {}\n\t\tfor k in pairs(v) do\n\t\t\ttable.insert(keys, tostring(k))\n\t\tend\n\t\ttable.sort(keys)\n\t\tlocal parts = {}\n\t\tfor _, k in ipairs(keys) do\n\t\t\ttable.insert(parts, encString(k) .. \":\" .. encode(v[k]))\n\t\tend\n\t\treturn \"{\" .. table.concat(parts, \",\") .. \"}\"\n\tend\n\treturn encString(t .. \":\" .. tostring(v))\nend\nH.encode = encode\n\nlocal crcTable = {}\nfor i = 0, 255 do\n\tlocal c = i\n\tfor _ = 1, 8 do\n\t\tif bit32.band(c, 1) == 1 then\n\t\t\tc = bit32.bxor(0xEDB88320, bit32.rshift(c, 1))\n\t\telse\n\t\t\tc = bit32.rshift(c, 1)\n\t\tend\n\tend\n\tcrcTable[i] = c\nend\nlocal function crc32(s)\n\tlocal c = 0xFFFFFFFF\n\tfor i = 1, #s do\n\t\tc = bit32.bxor(crcTable[bit32.band(bit32.bxor(c, string.byte(s, i)), 0xFF)], bit32.rshift(c, 8))\n\tend\n\treturn string.format(\"%08x\", bit32.bxor(c, 0xFFFFFFFF))\nend\nH.crc32 = crc32\n\n-- A scene's own measurement: record(\"Label.TextBounds\", label.TextBounds)\nfunction H.record(key, value)\n\ttable.insert(rows, { key, value })\nend\n\n-- Waits `n` frames, so layout and text settle.\nfunction H.settle(n)\n\tfor _ = 1, n or 6 do\n\t\ttask.wait()\n\tend\nend\n\n-- Every GuiBase2d under `target`, by its path from `target`; positions are relative to `target`'s.\nfunction H.gui(target)\n\tlocal origin = target.AbsolutePosition\n\tlocal seen = {}\n\tlocal function pathOf(inst)\n\t\tlocal names = {}\n\t\tlocal cur = inst\n\t\twhile cur and cur ~= target do\n\t\t\ttable.insert(names, 1, cur.Name)\n\t\t\tcur = cur.Parent\n\t\tend\n\t\tlocal p = table.concat(names, \".\")\n\t\tif seen[p] and seen[p] ~= inst then\n\t\t\tlocal i = 2\n\t\t\twhile seen[p .. \"#\" .. i] do\n\t\t\t\ti += 1\n\t\t\tend\n\t\t\tp = p .. \"#\" .. i\n\t\tend\n\t\tseen[p] = inst\n\t\treturn p\n\tend\n\tfor _, inst in ipairs(target:GetDescendants()) do\n\t\tlocal p = pathOf(inst)\n\t\tif inst:IsA(\"GuiBase2d\") then\n\t\t\tH.record(p .. \".AbsolutePosition\", inst.AbsolutePosition - origin)\n\t\t\tH.record(p .. \".AbsoluteSize\", inst.AbsoluteSize)\n\t\t\tH.record(p .. \".AbsoluteRotation\", inst.AbsoluteRotation)\n\t\tend\n\t\tif inst:IsA(\"TextLabel\") or inst:IsA(\"TextButton\") or inst:IsA(\"TextBox\") then\n\t\t\tH.record(p .. \".TextBounds\", inst.TextBounds)\n\t\t\tH.record(p .. \".TextFits\", inst.TextFits)\n\t\tend\n\t\tif inst:IsA(\"ScrollingFrame\") then\n\t\t\tH.record(p .. \".AbsoluteCanvasSize\", inst.AbsoluteCanvasSize)\n\t\t\tH.record(p .. \".AbsoluteWindowSize\", inst.AbsoluteWindowSize)\n\t\t\tH.record(p .. \".CanvasPosition\", inst.CanvasPosition)\n\t\tend\n\t\tif inst:IsA(\"UIGridStyleLayout\") then\n\t\t\tH.record(p .. \".AbsoluteContentSize\", inst.AbsoluteContentSize)\n\t\tend\n\t\tif inst:IsA(\"UIGridLayout\") then\n\t\t\tH.record(p .. \".AbsoluteCellSize\", inst.AbsoluteCellSize)\n\t\t\tH.record(p .. \".AbsoluteCellCount\", inst.AbsoluteCellCount)\n\t\tend\n\tend\nend\n\n-- 3D scenes: Lighting back to one baseline (no children, fixed values), then the scene's own values on top.\n-- Lighting.Technology isn't scriptable; the place file sets it (Future).\nfunction H.lighting(props)\n\tlocal Lighting = game:GetService(\"Lighting\")\n\tfor _, child in ipairs(Lighting:GetChildren()) do\n\t\tchild:Destroy()\n\tend\n\tlocal base = {\n\t\tAmbient = Color3.fromRGB(70, 70, 70),\n\t\tBrightness = 2,\n\t\tClockTime = 14,\n\t\tGeographicLatitude = 0,\n\t\tEnvironmentDiffuseScale = 1,\n\t\tEnvironmentSpecularScale = 1,\n\t\tExposureCompensation = 0,\n\t\tFogColor = Color3.fromRGB(192, 192, 192),\n\t\tFogEnd = 100000,\n\t\tFogStart = 0,\n\t\tGlobalShadows = true,\n\t\tOutdoorAmbient = Color3.fromRGB(128, 128, 128),\n\t\tShadowSoftness = 0.2,\n\t\tColorShift_Bottom = Color3.new(0, 0, 0),\n\t\tColorShift_Top = Color3.new(0, 0, 0),\n\t}\n\t-- newer properties: set one by one, so a Studio without one still runs the scene (recorded as \"unsupported\")\n\tlocal newer = {\n\t\tLightingStyle = Enum.LightingStyle.Realistic,\n\t\tPrioritizeLightingQuality = true,\n\t\tAmbientOcclusionIntensity = 1,\n\t}\n\tfor k, v in pairs(props or {}) do\n\t\tif newer[k] ~= nil then\n\t\t\tnewer[k] = v\n\t\telse\n\t\t\tbase[k] = v\n\t\tend\n\tend\n\tfor k, v in pairs(base) do\n\t\tLighting[k] = v\n\tend\n\tfor k in pairs(base) do\n\t\tH.record(\"Lighting.\" .. k, Lighting[k])\n\tend\n\tfor k, v in pairs(newer) do\n\t\tlocal ok = pcall(function()\n\t\t\tLighting[k] = v\n\t\tend)\n\t\tH.record(\"Lighting.\" .. k, if ok then Lighting[k] else \"unsupported\")\n\tend\n\treturn Lighting\nend\n\n-- The result as numbered lines: \"@@H <run> 0/<n> <crc of body> <length>\" then \"@@H <run> <i>/<n> <crc> <piece>\".\nfunction H.finish(extra)\n\tlocal body = encode({ run = H.runId, rows = rows, extra = extra })\n\tlocal size = 1800\n\tlocal n = math.max(1, math.ceil(#body / size))\n\tlocal lines = { string.format(\"@@H %s 0/%d %s %d\", H.runId, n, crc32(body), #body) }\n\tfor i = 1, n do\n\t\tlocal piece = string.sub(body, (i - 1) * size + 1, i * size)\n\t\ttable.insert(lines, string.format(\"@@H %s %d/%d %s %s\", H.runId, i, n, crc32(piece), piece))\n\tend\n\tfor _, line in ipairs(lines) do\n\t\tprint(line)\n\tend\n\tshared.studioHarness = shared.studioHarness or {}\n\tshared.studioHarness[H.runId] = lines\n\treturn table.concat(lines, \"\\n\")\nend\n\n-- Studio side: a fixed-size target to build into, as r-interface's StoryTarget is (a Frame in a ScreenGui).\nfunction H.mountStudio(width, height)\n\tlocal StarterGui = game:GetService(\"StarterGui\")\n\tlocal old = StarterGui:FindFirstChild(\"StudioHarness\")\n\tif old then\n\t\told:Destroy()\n\tend\n\tlocal gui = Instance.new(\"ScreenGui\")\n\tgui.Name = \"StudioHarness\"\n\tgui.IgnoreGuiInset = true\n\tgui.ResetOnSpawn = false\n\tlocal target = Instance.new(\"Frame\")\n\ttarget.Name = \"StoryTarget\"\n\ttarget.BackgroundTransparency = 1\n\ttarget.BorderSizePixel = 0\n\ttarget.Position = UDim2.fromOffset(0, 0)\n\ttarget.Size = UDim2.fromOffset(width, height)\n\ttarget.Parent = gui\n\tgui.Parent = StarterGui\n\tH.mounted = gui\n\treturn target\nend\n\nfunction H.unmount()\n\tif H.mounted then\n\t\tH.mounted:Destroy()\n\t\tH.mounted = nil\n\tend\nend\n\nreturn H\n\nend)()\nlocal build = (function()\n-- { text, TextSize, { { width, height } } }: boxes in which the text at the estimate, TextSize x sqrt(box / text area), fits\nlocal BOXES = {\n\t{ \"Ab cd\", 9, { { 132, 243 }, { 136, 257 }, { 144, 264 }, { 144, 271 }, { 108, 201 }, { 100, 187 }, { 48, 89 }, { 104, 194 }, { 84, 152 } } },\n\t{ \"Ab cd\", 14, { { 68, 131 }, { 72, 131 }, { 76, 138 }, { 80, 152 }, { 84, 166 }, { 88, 159 }, { 112, 222 }, { 116, 208 }, { 116, 215 }, { 124, 229 }, { 124, 236 }, { 124, 243 }, { 128, 243 }, { 132, 250 }, { 132, 257 }, { 136, 243 }, { 136, 264 }, { 140, 257 }, { 140, 264 }, { 144, 264 }, { 144, 271 }, { 148, 264 }, { 148, 285 }, { 152, 68 }, { 152, 264 }, { 156, 271 }, { 232, 103 }, { 244, 110 }, { 124, 222 }, { 148, 271 }, { 152, 278 }, { 112, 208 }, { 128, 236 }, { 140, 61 }, { 128, 257 }, { 72, 124 }, { 60, 110 }, { 96, 187 }, { 156, 285 }, { 76, 145 }, { 108, 201 }, { 76, 152 }, { 132, 236 }, { 164, 75 } } },\n\t{ \"Ab cd\", 24, { { 92, 166 }, { 92, 173 }, { 120, 222 }, { 124, 222 }, { 128, 236 }, { 128, 250 }, { 132, 243 }, { 132, 250 }, { 136, 243 }, { 136, 257 }, { 140, 257 }, { 140, 271 }, { 152, 271 }, { 152, 278 }, { 156, 278 }, { 168, 75 }, { 56, 103 }, { 144, 264 }, { 120, 229 }, { 152, 285 }, { 60, 110 }, { 112, 201 }, { 72, 131 }, { 144, 271 }, { 136, 264 }, { 84, 159 } } },\n\t{ \"Ab cd\", 37, { { 36, 278 }, { 104, 194 }, { 116, 215 }, { 124, 236 }, { 128, 236 }, { 132, 250 }, { 144, 278 }, { 148, 278 }, { 132, 243 }, { 92, 173 }, { 36, 257 } } },\n\t{ \"Hg Ab Hg\", 9, { { 28, 229 }, { 28, 236 }, { 28, 243 }, { 28, 271 }, { 32, 68 }, { 32, 75 }, { 32, 89 }, { 32, 250 }, { 44, 117 }, { 44, 124 }, { 48, 124 }, { 52, 131 }, { 52, 138 }, { 56, 138 }, { 56, 145 }, { 56, 159 }, { 60, 152 }, { 64, 159 }, { 68, 173 }, { 72, 180 }, { 72, 187 }, { 72, 194 }, { 76, 215 }, { 84, 222 }, { 40, 96 }, { 28, 285 }, { 68, 194 }, { 44, 110 }, { 80, 229 }, { 40, 110 }, { 100, 250 }, { 92, 250 } } },\n\t{ \"Hg Ab Hg\", 14, { { 36, 103 }, { 36, 110 }, { 36, 131 }, { 36, 271 }, { 40, 103 }, { 44, 110 }, { 44, 117 }, { 44, 159 }, { 48, 96 }, { 48, 103 }, { 48, 138 }, { 48, 145 }, { 52, 131 }, { 52, 152 }, { 52, 159 }, { 56, 138 }, { 56, 145 }, { 64, 187 }, { 72, 187 }, { 72, 194 }, { 76, 194 }, { 76, 201 }, { 76, 215 }, { 80, 201 }, { 80, 236 }, { 84, 250 }, { 84, 257 }, { 88, 243 }, { 92, 236 }, { 92, 243 }, { 92, 250 }, { 92, 257 }, { 96, 243 }, { 208, 54 }, { 232, 61 }, { 176, 47 }, { 56, 166 }, { 36, 96 }, { 84, 208 }, { 40, 138 }, { 60, 166 }, { 84, 222 }, { 88, 271 }, { 100, 243 } } },\n\t{ \"Hg Ab Hg\", 24, { { 60, 124 }, { 60, 159 }, { 60, 208 }, { 64, 208 }, { 68, 131 }, { 68, 138 }, { 68, 145 }, { 68, 152 }, { 68, 215 }, { 68, 222 }, { 72, 145 }, { 72, 152 }, { 72, 194 }, { 72, 229 }, { 72, 236 }, { 72, 243 }, { 72, 250 }, { 72, 257 }, { 76, 145 }, { 76, 152 }, { 76, 166 }, { 76, 194 }, { 76, 215 }, { 76, 222 }, { 80, 173 }, { 80, 194 }, { 80, 201 }, { 84, 180 }, { 88, 173 }, { 88, 180 }, { 88, 187 }, { 88, 208 }, { 88, 215 }, { 92, 194 }, { 92, 201 }, { 92, 250 }, { 92, 271 }, { 96, 264 }, { 100, 264 }, { 100, 285 }, { 104, 264 }, { 104, 271 }, { 108, 271 }, { 116, 285 }, { 232, 61 }, { 76, 250 }, { 80, 250 }, { 84, 187 }, { 84, 166 }, { 88, 243 }, { 92, 187 }, { 60, 117 }, { 76, 243 }, { 96, 236 } } },\n\t{ \"Hg Ab Hg\", 37, { { 92, 201 }, { 92, 229 }, { 92, 243 }, { 96, 208 }, { 96, 229 }, { 100, 215 }, { 104, 201 }, { 124, 271 }, { 124, 278 }, { 124, 285 }, { 128, 271 }, { 132, 257 }, { 132, 264 }, { 132, 278 }, { 132, 285 }, { 40, 285 }, { 136, 264 }, { 136, 271 }, { 112, 243 }, { 100, 222 }, { 100, 243 }, { 124, 264 }, { 100, 229 } } },\n\t{ \"Abcd\", 14, { { 28, 68 }, { 28, 159 }, { 28, 166 }, { 28, 180 }, { 28, 187 }, { 28, 215 }, { 28, 222 }, { 28, 229 }, { 28, 236 }, { 28, 250 }, { 152, 75 }, { 208, 103 }, { 216, 110 }, { 224, 110 }, { 240, 117 }, { 244, 124 }, { 252, 124 }, { 256, 124 }, { 260, 131 }, { 28, 89 }, { 172, 89 }, { 28, 152 }, { 164, 82 }, { 112, 54 }, { 96, 47 }, { 252, 131 }, { 220, 110 }, { 28, 40 } } },\n\t{ \"Abcd\", 24, { { 40, 61 }, { 40, 75 }, { 40, 229 }, { 40, 243 }, { 40, 264 }, { 40, 278 }, { 40, 285 }, { 44, 68 }, { 44, 110 }, { 44, 271 }, { 48, 89 }, { 220, 110 }, { 248, 124 }, { 48, 96 }, { 48, 278 }, { 44, 103 }, { 232, 117 }, { 260, 131 }, { 48, 159 }, { 44, 61 }, { 44, 145 } } },\n\t{ \"Abcd\", 37, { { 36, 278 }, { 56, 124 }, { 56, 187 }, { 60, 96 }, { 60, 103 }, { 60, 124 }, { 60, 138 }, { 60, 187 }, { 64, 117 }, { 64, 124 }, { 64, 131 }, { 64, 138 }, { 64, 215 }, { 68, 103 }, { 68, 110 }, { 68, 124 }, { 68, 145 }, { 68, 159 }, { 68, 208 }, { 56, 103 }, { 68, 96 }, { 72, 145 }, { 64, 103 }, { 36, 222 }, { 64, 89 }, { 56, 89 }, { 72, 131 }, { 68, 166 }, { 68, 152 }, { 68, 117 }, { 60, 152 }, { 68, 131 }, { 64, 194 }, { 56, 138 }, { 64, 96 }, { 68, 138 }, { 36, 236 } } },\n\t{ \"of an ox\", 9, { { 28, 96 }, { 52, 159 }, { 60, 187 }, { 88, 278 }, { 28, 103 }, { 56, 173 }, { 28, 187 } } },\n\t{ \"of an ox\", 14, { { 32, 110 }, { 32, 117 }, { 32, 124 }, { 32, 131 }, { 32, 215 }, { 32, 222 }, { 40, 138 }, { 40, 173 }, { 40, 180 }, { 44, 124 }, { 44, 131 }, { 44, 159 }, { 44, 166 }, { 44, 180 }, { 44, 187 }, { 44, 278 }, { 48, 138 }, { 48, 145 }, { 60, 173 }, { 64, 194 }, { 68, 194 }, { 68, 208 }, { 72, 236 }, { 76, 222 }, { 76, 229 }, { 76, 243 }, { 76, 250 }, { 80, 229 }, { 232, 75 }, { 236, 75 }, { 52, 159 }, { 40, 117 }, { 80, 264 }, { 40, 124 }, { 40, 131 }, { 32, 145 }, { 40, 250 }, { 60, 180 }, { 72, 208 } } },\n\t{ \"of an ox\", 24, { { 48, 124 }, { 48, 131 }, { 48, 138 }, { 48, 145 }, { 52, 194 }, { 56, 138 }, { 56, 180 }, { 56, 187 }, { 56, 201 }, { 56, 208 }, { 56, 215 }, { 56, 222 }, { 56, 243 }, { 56, 250 }, { 60, 152 }, { 60, 159 }, { 60, 166 }, { 60, 180 }, { 60, 194 }, { 60, 229 }, { 60, 236 }, { 60, 250 }, { 60, 257 }, { 60, 264 }, { 60, 271 }, { 64, 180 }, { 68, 180 }, { 68, 201 }, { 72, 201 }, { 76, 250 }, { 80, 250 }, { 88, 257 }, { 92, 278 }, { 72, 166 }, { 64, 250 }, { 56, 257 }, { 68, 68 }, { 52, 166 }, { 60, 208 }, { 48, 194 }, { 60, 215 }, { 88, 271 }, { 64, 166 }, { 68, 243 }, { 72, 264 }, { 76, 201 }, { 52, 138 }, { 56, 236 } } },\n\t{ \"of an ox\", 37, { { 76, 194 }, { 76, 201 }, { 80, 215 }, { 84, 215 }, { 104, 264 }, { 104, 271 }, { 104, 278 }, { 104, 285 }, { 96, 229 }, { 92, 285 }, { 100, 236 }, { 84, 271 }, { 88, 278 }, { 96, 271 }, { 108, 285 }, { 96, 278 } } },\n}\nreturn function(Target, record)\n\tlocal labels = {}\n\tlocal function add(text, size, box, scale)\n\t\tlocal label = Instance.new(\"TextLabel\")\n\t\tlabel.Name = `{text} {size} in {box[1]}x{box[2]} at {scale}`\n\t\tlabel.Size = UDim2.fromOffset(box[1], box[2])\n\t\tlabel.Font = Enum.Font.Arimo\n\t\tlabel.TextSize = size\n\t\tlabel.RichText = true\n\t\tlabel.TextScaled = true\n\t\tlabel.Text = text\n\t\tif scale ~= 1 then\n\t\t\tlocal by = Instance.new(\"UIScale\")\n\t\t\tby.Scale = scale\n\t\t\tby.Parent = label\n\t\tend\n\t\tlabel.Parent = Target\n\t\ttable.insert(labels, label)\n\tend\n\tfor index, set in BOXES do\n\t\tfor step, box in set[3] do\n\t\t\tadd(set[1], set[2], box, 1)\n\t\t\tif step % 3 == index % 3 then\n\t\t\t\tadd(set[1], set[2], box, if step % 2 == 0 then 0.8 else 1.3)\n\t\t\tend\n\t\tend\n\t\ttask.wait()\n\tend\n\tfor _ = 1, 15 do\n\t\ttask.wait()\n\tend\n\tfor _, label in labels do\n\t\trecord(label.Name, { label.TextBounds.X, label.TextBounds.Y })\n\t\tlabel:Destroy()\n\tend\nend\n\nend)()\nreturn function(Target)\n\tlocal Gui = Target:FindFirstAncestorOfClass(\"ScreenGui\")\n\tif Gui then\n\t\tGui.ZIndexBehavior = Instance.new(\"ScreenGui\").ZIndexBehavior\n\tend\n\ttask.spawn(function()\n\t\ttask.wait()\n\t\tlocal ok, err = pcall(build, Target, H.record)\n\t\tif not ok then\n\t\t\tH.record(\"error\", tostring(err))\n\t\tend\n\t\tH.settle(30)\n\t\tH.gui(Target)\n\t\tH.finish()\n\tend)\nend\n",
+	"recorded": {
+		"folder": "ui-text/rich-scaled-above-estimate/2026-12-24-015517-1094d7-auto",
+		"source": "studio-automation ui-text/rich-scaled-above-estimate/2026-12-24-015517-1094d7-auto",
+		"studio": "Roblox 0.751.0.7511587 client",
+		"started_utc": "2026-12-24T01:56:03.376Z",
+		"repeats": 3
+	},
+	"rows": [
+		[
+			"Ab cd 9 in 132x243 at 1",
+			[
+				130,
+				242
+			]
+		],
+		[
+			"Ab cd 9 in 132x243 at 1.3",
+			[
+				168,
+				314
+			]
+		],
+		[
+			"Ab cd 9 in 136x257 at 1",
+			[
+				136,
+				255
+			]
+		],
+		[
+			"Ab cd 9 in 144x264 at 1",
+			[
+				142,
+				264
+			]
+		],
+		[
+			"Ab cd 9 in 144x271 at 1",
+			[
+				144,
+				270
+			]
+		],
+		[
+			"Ab cd 9 in 144x271 at 0.8",
+			[
+				116,
+				216
+			]
+		],
+		[
+			"Ab cd 9 in 108x201 at 1",
+			[
+				108,
+				200
+			]
+		],
+		[
+			"Ab cd 9 in 100x187 at 1",
+			[
+				100,
+				187
+			]
+		],
+		[
+			"Ab cd 9 in 48x89 at 1",
+			[
+				48,
+				88
+			]
+		],
+		[
+			"Ab cd 9 in 48x89 at 1.3",
+			[
+				61,
+				114
+			]
+		],
+		[
+			"Ab cd 9 in 104x194 at 1",
+			[
+				104,
+				194
+			]
+		],
+		[
+			"Ab cd 9 in 84x152 at 1",
+			[
+				82,
+				152
+			]
+		],
+		[
+			"Ab cd 14 in 68x131 at 1",
+			[
+				68,
+				127
+			]
+		],
+		[
+			"Ab cd 14 in 72x131 at 1",
+			[
+				70,
+				130
+			]
+		],
+		[
+			"Ab cd 14 in 72x131 at 0.8",
+			[
+				56,
+				103
+			]
+		],
+		[
+			"Ab cd 14 in 76x138 at 1",
+			[
+				74,
+				138
+			]
+		],
+		[
+			"Ab cd 14 in 80x152 at 1",
+			[
+				80,
+				150
+			]
+		],
+		[
+			"Ab cd 14 in 84x166 at 1",
+			[
+				84,
+				156
+			]
+		],
+		[
+			"Ab cd 14 in 84x166 at 1.3",
+			[
+				110,
+				204
+			]
+		],
+		[
+			"Ab cd 14 in 88x159 at 1",
+			[
+				86,
+				159
+			]
+		],
+		[
+			"Ab cd 14 in 112x222 at 1",
+			[
+				112,
+				210
+			]
+		],
+		[
+			"Ab cd 14 in 116x208 at 1",
+			[
+				111,
+				207
+			]
+		],
+		[
+			"Ab cd 14 in 116x208 at 0.8",
+			[
+				89,
+				166
+			]
+		],
+		[
+			"Ab cd 14 in 116x215 at 1",
+			[
+				114,
+				214
+			]
+		],
+		[
+			"Ab cd 14 in 124x229 at 1",
+			[
+				122,
+				228
+			]
+		],
+		[
+			"Ab cd 14 in 124x236 at 1",
+			[
+				124,
+				232
+			]
+		],
+		[
+			"Ab cd 14 in 124x236 at 1.3",
+			[
+				161,
+				302
+			]
+		],
+		[
+			"Ab cd 14 in 124x243 at 1",
+			[
+				124,
+				232
+			]
+		],
+		[
+			"Ab cd 14 in 128x243 at 1",
+			[
+				128,
+				239
+			]
+		],
+		[
+			"Ab cd 14 in 132x250 at 1",
+			[
+				132,
+				246
+			]
+		],
+		[
+			"Ab cd 14 in 132x250 at 0.8",
+			[
+				106,
+				198
+			]
+		],
+		[
+			"Ab cd 14 in 132x257 at 1",
+			[
+				132,
+				246
+			]
+		],
+		[
+			"Ab cd 14 in 136x243 at 1",
+			[
+				130,
+				243
+			]
+		],
+		[
+			"Ab cd 14 in 136x264 at 1",
+			[
+				136,
+				255
+			]
+		],
+		[
+			"Ab cd 14 in 136x264 at 1.3",
+			[
+				178,
+				332
+			]
+		],
+		[
+			"Ab cd 14 in 140x257 at 1",
+			[
+				136,
+				255
+			]
+		],
+		[
+			"Ab cd 14 in 140x264 at 1",
+			[
+				139,
+				260
+			]
+		],
+		[
+			"Ab cd 14 in 144x264 at 1",
+			[
+				142,
+				264
+			]
+		],
+		[
+			"Ab cd 14 in 144x264 at 0.8",
+			[
+				113,
+				211
+			]
+		],
+		[
+			"Ab cd 14 in 144x271 at 1",
+			[
+				144,
+				270
+			]
+		],
+		[
+			"Ab cd 14 in 148x264 at 1",
+			[
+				142,
+				264
+			]
+		],
+		[
+			"Ab cd 14 in 148x285 at 1",
+			[
+				148,
+				278
+			]
+		],
+		[
+			"Ab cd 14 in 148x285 at 1.3",
+			[
+				193,
+				362
+			]
+		],
+		[
+			"Ab cd 14 in 152x68 at 1",
+			[
+				152,
+				68
+			]
+		],
+		[
+			"Ab cd 14 in 152x264 at 1",
+			[
+				142,
+				264
+			]
+		],
+		[
+			"Ab cd 14 in 156x271 at 1",
+			[
+				145,
+				271
+			]
+		],
+		[
+			"Ab cd 14 in 156x271 at 0.8",
+			[
+				116,
+				216
+			]
+		],
+		[
+			"Ab cd 14 in 232x103 at 1",
+			[
+				228,
+				102
+			]
+		],
+		[
+			"Ab cd 14 in 244x110 at 1",
+			[
+				244,
+				109
+			]
+		],
+		[
+			"Ab cd 14 in 124x222 at 1",
+			[
+				119,
+				222
+			]
+		],
+		[
+			"Ab cd 14 in 124x222 at 1.3",
+			[
+				153,
+				286
+			]
+		],
+		[
+			"Ab cd 14 in 148x271 at 1",
+			[
+				145,
+				271
+			]
+		],
+		[
+			"Ab cd 14 in 152x278 at 1",
+			[
+				148,
+				278
+			]
+		],
+		[
+			"Ab cd 14 in 112x208 at 1",
+			[
+				112,
+				208
+			]
+		],
+		[
+			"Ab cd 14 in 112x208 at 0.8",
+			[
+				89,
+				166
+			]
+		],
+		[
+			"Ab cd 14 in 128x236 at 1",
+			[
+				126,
+				236
+			]
+		],
+		[
+			"Ab cd 14 in 140x61 at 1",
+			[
+				137,
+				61
+			]
+		],
+		[
+			"Ab cd 14 in 128x257 at 1",
+			[
+				128,
+				239
+			]
+		],
+		[
+			"Ab cd 14 in 128x257 at 1.3",
+			[
+				167,
+				312
+			]
+		],
+		[
+			"Ab cd 14 in 72x124 at 1",
+			[
+				67,
+				124
+			]
+		],
+		[
+			"Ab cd 14 in 60x110 at 1",
+			[
+				59,
+				110
+			]
+		],
+		[
+			"Ab cd 14 in 96x187 at 1",
+			[
+				96,
+				179
+			]
+		],
+		[
+			"Ab cd 14 in 96x187 at 0.8",
+			[
+				78,
+				144
+			]
+		],
+		[
+			"Ab cd 14 in 156x285 at 1",
+			[
+				152,
+				284
+			]
+		],
+		[
+			"Ab cd 14 in 76x145 at 1",
+			[
+				76,
+				142
+			]
+		],
+		[
+			"Ab cd 14 in 108x201 at 1",
+			[
+				108,
+				200
+			]
+		],
+		[
+			"Ab cd 14 in 108x201 at 1.3",
+			[
+				139,
+				260
+			]
+		],
+		[
+			"Ab cd 14 in 76x152 at 1",
+			[
+				76,
+				142
+			]
+		],
+		[
+			"Ab cd 14 in 132x236 at 1",
+			[
+				126,
+				236
+			]
+		],
+		[
+			"Ab cd 14 in 164x75 at 1",
+			[
+				164,
+				73
+			]
+		],
+		[
+			"Ab cd 14 in 164x75 at 0.8",
+			[
+				129,
+				58
+			]
+		],
+		[
+			"Ab cd 24 in 92x166 at 1",
+			[
+				89,
+				166
+			]
+		],
+		[
+			"Ab cd 24 in 92x173 at 1",
+			[
+				92,
+				172
+			]
+		],
+		[
+			"Ab cd 24 in 120x222 at 1",
+			[
+				118,
+				220
+			]
+		],
+		[
+			"Ab cd 24 in 120x222 at 1.3",
+			[
+				153,
+				286
+			]
+		],
+		[
+			"Ab cd 24 in 124x222 at 1",
+			[
+				118,
+				220
+			]
+		],
+		[
+			"Ab cd 24 in 128x236 at 1",
+			[
+				126,
+				236
+			]
+		],
+		[
+			"Ab cd 24 in 128x250 at 1",
+			[
+				127,
+				238
+			]
+		],
+		[
+			"Ab cd 24 in 128x250 at 0.8",
+			[
+				103,
+				192
+			]
+		],
+		[
+			"Ab cd 24 in 132x243 at 1",
+			[
+				130,
+				242
+			]
+		],
+		[
+			"Ab cd 24 in 132x250 at 1",
+			[
+				132,
+				247
+			]
+		],
+		[
+			"Ab cd 24 in 136x243 at 1",
+			[
+				130,
+				242
+			]
+		],
+		[
+			"Ab cd 24 in 136x243 at 1.3",
+			[
+				168,
+				315
+			]
+		],
+		[
+			"Ab cd 24 in 136x257 at 1",
+			[
+				136,
+				255
+			]
+		],
+		[
+			"Ab cd 24 in 140x257 at 1",
+			[
+				137,
+				256
+			]
+		],
+		[
+			"Ab cd 24 in 140x271 at 1",
+			[
+				140,
+				262
+			]
+		],
+		[
+			"Ab cd 24 in 140x271 at 0.8",
+			[
+				112,
+				210
+			]
+		],
+		[
+			"Ab cd 24 in 152x271 at 1",
+			[
+				145,
+				271
+			]
+		],
+		[
+			"Ab cd 24 in 152x278 at 1",
+			[
+				148,
+				278
+			]
+		],
+		[
+			"Ab cd 24 in 156x278 at 1",
+			[
+				148,
+				278
+			]
+		],
+		[
+			"Ab cd 24 in 156x278 at 1.3",
+			[
+				193,
+				362
+			]
+		],
+		[
+			"Ab cd 24 in 168x75 at 1",
+			[
+				168,
+				75
+			]
+		],
+		[
+			"Ab cd 24 in 56x103 at 1",
+			[
+				56,
+				103
+			]
+		],
+		[
+			"Ab cd 24 in 144x264 at 1",
+			[
+				142,
+				264
+			]
+		],
+		[
+			"Ab cd 24 in 144x264 at 0.8",
+			[
+				113,
+				211
+			]
+		],
+		[
+			"Ab cd 24 in 120x229 at 1",
+			[
+				120,
+				224
+			]
+		],
+		[
+			"Ab cd 24 in 152x285 at 1",
+			[
+				152,
+				284
+			]
+		],
+		[
+			"Ab cd 24 in 60x110 at 1",
+			[
+				58,
+				108
+			]
+		],
+		[
+			"Ab cd 24 in 60x110 at 1.3",
+			[
+				77,
+				143
+			]
+		],
+		[
+			"Ab cd 24 in 112x201 at 1",
+			[
+				108,
+				200
+			]
+		],
+		[
+			"Ab cd 24 in 72x131 at 1",
+			[
+				70,
+				131
+			]
+		],
+		[
+			"Ab cd 24 in 144x271 at 1",
+			[
+				144,
+				270
+			]
+		],
+		[
+			"Ab cd 24 in 144x271 at 0.8",
+			[
+				116,
+				216
+			]
+		],
+		[
+			"Ab cd 24 in 136x264 at 1",
+			[
+				136,
+				254
+			]
+		],
+		[
+			"Ab cd 24 in 84x159 at 1",
+			[
+				84,
+				156
+			]
+		],
+		[
+			"Ab cd 37 in 36x278 at 1",
+			[
+				36,
+				246
+			]
+		],
+		[
+			"Ab cd 37 in 36x278 at 1.3",
+			[
+				47,
+				320
+			]
+		],
+		[
+			"Ab cd 37 in 104x194 at 1",
+			[
+				104,
+				194
+			]
+		],
+		[
+			"Ab cd 37 in 116x215 at 1",
+			[
+				114,
+				214
+			]
+		],
+		[
+			"Ab cd 37 in 124x236 at 1",
+			[
+				124,
+				232
+			]
+		],
+		[
+			"Ab cd 37 in 124x236 at 0.8",
+			[
+				100,
+				186
+			]
+		],
+		[
+			"Ab cd 37 in 128x236 at 1",
+			[
+				126,
+				235
+			]
+		],
+		[
+			"Ab cd 37 in 132x250 at 1",
+			[
+				132,
+				246
+			]
+		],
+		[
+			"Ab cd 37 in 144x278 at 1",
+			[
+				144,
+				270
+			]
+		],
+		[
+			"Ab cd 37 in 144x278 at 1.3",
+			[
+				188,
+				351
+			]
+		],
+		[
+			"Ab cd 37 in 148x278 at 1",
+			[
+				148,
+				278
+			]
+		],
+		[
+			"Ab cd 37 in 132x243 at 1",
+			[
+				130,
+				243
+			]
+		],
+		[
+			"Ab cd 37 in 92x173 at 1",
+			[
+				92,
+				172
+			]
+		],
+		[
+			"Ab cd 37 in 92x173 at 0.8",
+			[
+				74,
+				138
+			]
+		],
+		[
+			"Ab cd 37 in 36x257 at 1",
+			[
+				36,
+				246
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 28x229 at 1",
+			[
+				25,
+				228
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 28x236 at 1",
+			[
+				25,
+				232
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 28x236 at 0.8",
+			[
+				20,
+				188
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 28x243 at 1",
+			[
+				26,
+				240
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 28x271 at 1",
+			[
+				28,
+				264
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 32x68 at 1",
+			[
+				26,
+				68
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 32x68 at 1.3",
+			[
+				34,
+				88
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 32x75 at 1",
+			[
+				28,
+				74
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 32x89 at 1",
+			[
+				32,
+				84
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 32x250 at 1",
+			[
+				27,
+				248
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 32x250 at 0.8",
+			[
+				22,
+				200
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 44x117 at 1",
+			[
+				44,
+				116
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 44x124 at 1",
+			[
+				44,
+				116
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 48x124 at 1",
+			[
+				47,
+				124
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 48x124 at 1.3",
+			[
+				60,
+				160
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 52x131 at 1",
+			[
+				50,
+				130
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 52x138 at 1",
+			[
+				52,
+				138
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 56x138 at 1",
+			[
+				52,
+				138
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 56x138 at 0.8",
+			[
+				42,
+				110
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 56x145 at 1",
+			[
+				54,
+				144
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 56x159 at 1",
+			[
+				56,
+				148
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 60x152 at 1",
+			[
+				58,
+				152
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 60x152 at 1.3",
+			[
+				74,
+				196
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 64x159 at 1",
+			[
+				60,
+				158
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 68x173 at 1",
+			[
+				65,
+				172
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 72x180 at 1",
+			[
+				67,
+				178
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 72x180 at 0.8",
+			[
+				54,
+				144
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 72x187 at 1",
+			[
+				69,
+				184
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 72x194 at 1",
+			[
+				72,
+				190
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 76x215 at 1",
+			[
+				76,
+				202
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 76x215 at 1.3",
+			[
+				100,
+				266
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 84x222 at 1",
+			[
+				84,
+				222
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 40x96 at 1",
+			[
+				36,
+				96
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 28x285 at 1",
+			[
+				28,
+				264
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 28x285 at 0.8",
+			[
+				23,
+				212
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 68x194 at 1",
+			[
+				68,
+				182
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 44x110 at 1",
+			[
+				42,
+				110
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 80x229 at 1",
+			[
+				80,
+				214
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 80x229 at 1.3",
+			[
+				104,
+				278
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 40x110 at 1",
+			[
+				40,
+				106
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 100x250 at 1",
+			[
+				94,
+				250
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 92x250 at 1",
+			[
+				92,
+				246
+			]
+		],
+		[
+			"Hg Ab Hg 9 in 92x250 at 0.8",
+			[
+				74,
+				198
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 36x103 at 1",
+			[
+				36,
+				96
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 36x110 at 1",
+			[
+				36,
+				96
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 36x131 at 1",
+			[
+				36,
+				96
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 36x131 at 1.3",
+			[
+				48,
+				126
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 36x271 at 1",
+			[
+				29,
+				268
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 40x103 at 1",
+			[
+				39,
+				102
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 44x110 at 1",
+			[
+				42,
+				110
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 44x110 at 0.8",
+			[
+				34,
+				88
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 44x117 at 1",
+			[
+				44,
+				116
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 44x159 at 1",
+			[
+				44,
+				116
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 48x96 at 1",
+			[
+				36,
+				96
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 48x96 at 1.3",
+			[
+				47,
+				124
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 48x103 at 1",
+			[
+				39,
+				102
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 48x138 at 1",
+			[
+				48,
+				128
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 48x145 at 1",
+			[
+				48,
+				128
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 48x145 at 0.8",
+			[
+				39,
+				102
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 52x131 at 1",
+			[
+				50,
+				130
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 52x152 at 1",
+			[
+				52,
+				138
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 52x159 at 1",
+			[
+				52,
+				138
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 52x159 at 1.3",
+			[
+				68,
+				182
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 56x138 at 1",
+			[
+				52,
+				138
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 56x145 at 1",
+			[
+				54,
+				142
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 64x187 at 1",
+			[
+				64,
+				170
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 64x187 at 0.8",
+			[
+				52,
+				136
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 72x187 at 1",
+			[
+				70,
+				186
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 72x194 at 1",
+			[
+				72,
+				192
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 76x194 at 1",
+			[
+				73,
+				194
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 76x194 at 1.3",
+			[
+				94,
+				252
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 76x201 at 1",
+			[
+				75,
+				200
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 76x215 at 1",
+			[
+				76,
+				202
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 80x201 at 1",
+			[
+				75,
+				200
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 80x201 at 0.8",
+			[
+				60,
+				160
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 80x236 at 1",
+			[
+				80,
+				214
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 84x250 at 1",
+			[
+				84,
+				224
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 84x257 at 1",
+			[
+				84,
+				224
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 84x257 at 1.3",
+			[
+				109,
+				292
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 88x243 at 1",
+			[
+				88,
+				236
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 92x236 at 1",
+			[
+				88,
+				236
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 92x243 at 1",
+			[
+				91,
+				242
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 92x243 at 0.8",
+			[
+				73,
+				194
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 92x250 at 1",
+			[
+				92,
+				246
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 92x257 at 1",
+			[
+				92,
+				246
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 96x243 at 1",
+			[
+				91,
+				242
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 96x243 at 1.3",
+			[
+				118,
+				314
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 208x54 at 1",
+			[
+				204,
+				54
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 232x61 at 1",
+			[
+				228,
+				61
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 176x47 at 1",
+			[
+				176,
+				47
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 176x47 at 0.8",
+			[
+				142,
+				38
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 56x166 at 1",
+			[
+				56,
+				148
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 36x96 at 1",
+			[
+				36,
+				96
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 84x208 at 1",
+			[
+				78,
+				208
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 84x208 at 1.3",
+			[
+				101,
+				270
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 40x138 at 1",
+			[
+				40,
+				106
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 60x166 at 1",
+			[
+				60,
+				160
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 84x222 at 1",
+			[
+				84,
+				222
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 84x222 at 0.8",
+			[
+				66,
+				176
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 88x271 at 1",
+			[
+				88,
+				236
+			]
+		],
+		[
+			"Hg Ab Hg 14 in 100x243 at 1",
+			[
+				91,
+				242
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 60x124 at 1",
+			[
+				47,
+				124
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 60x124 at 1.3",
+			[
+				60,
+				160
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 60x159 at 1",
+			[
+				60,
+				158
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 60x208 at 1",
+			[
+				60,
+				160
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 64x208 at 1",
+			[
+				64,
+				170
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 64x208 at 0.8",
+			[
+				52,
+				136
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 68x131 at 1",
+			[
+				50,
+				130
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 68x138 at 1",
+			[
+				52,
+				138
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 68x145 at 1",
+			[
+				54,
+				144
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 68x145 at 1.3",
+			[
+				71,
+				188
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 68x152 at 1",
+			[
+				58,
+				152
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 68x215 at 1",
+			[
+				68,
+				182
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 68x222 at 1",
+			[
+				68,
+				180
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 68x222 at 0.8",
+			[
+				55,
+				146
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x145 at 1",
+			[
+				54,
+				144
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x152 at 1",
+			[
+				58,
+				152
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x194 at 1",
+			[
+				72,
+				192
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x194 at 1.3",
+			[
+				94,
+				252
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x229 at 1",
+			[
+				72,
+				192
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x236 at 1",
+			[
+				72,
+				192
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x243 at 1",
+			[
+				72,
+				192
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x243 at 0.8",
+			[
+				58,
+				154
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x250 at 1",
+			[
+				72,
+				192
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 72x257 at 1",
+			[
+				72,
+				192
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x145 at 1",
+			[
+				54,
+				144
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x145 at 1.3",
+			[
+				71,
+				188
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x152 at 1",
+			[
+				58,
+				152
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x166 at 1",
+			[
+				63,
+				166
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x194 at 1",
+			[
+				73,
+				194
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x194 at 0.8",
+			[
+				58,
+				154
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x215 at 1",
+			[
+				76,
+				202
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x222 at 1",
+			[
+				76,
+				202
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 80x173 at 1",
+			[
+				64,
+				170
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 80x173 at 1.3",
+			[
+				84,
+				222
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 80x194 at 1",
+			[
+				73,
+				194
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 80x201 at 1",
+			[
+				75,
+				200
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 84x180 at 1",
+			[
+				68,
+				180
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 84x180 at 0.8",
+			[
+				54,
+				144
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 88x173 at 1",
+			[
+				65,
+				172
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 88x180 at 1",
+			[
+				68,
+				180
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 88x187 at 1",
+			[
+				70,
+				186
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 88x187 at 1.3",
+			[
+				90,
+				238
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 88x208 at 1",
+			[
+				78,
+				208
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 88x215 at 1",
+			[
+				80,
+				214
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 92x194 at 1",
+			[
+				73,
+				194
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 92x194 at 0.8",
+			[
+				58,
+				154
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 92x201 at 1",
+			[
+				75,
+				200
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 92x250 at 1",
+			[
+				92,
+				246
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 92x271 at 1",
+			[
+				92,
+				246
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 92x271 at 1.3",
+			[
+				120,
+				322
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 96x264 at 1",
+			[
+				96,
+				256
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 100x264 at 1",
+			[
+				99,
+				264
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 100x285 at 1",
+			[
+				100,
+				268
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 100x285 at 0.8",
+			[
+				80,
+				214
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 104x264 at 1",
+			[
+				99,
+				264
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 104x271 at 1",
+			[
+				101,
+				270
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 108x271 at 1",
+			[
+				101,
+				270
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 108x271 at 1.3",
+			[
+				132,
+				352
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 116x285 at 1",
+			[
+				106,
+				284
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 232x61 at 1",
+			[
+				228,
+				61
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x250 at 1",
+			[
+				76,
+				202
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x250 at 0.8",
+			[
+				61,
+				162
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 80x250 at 1",
+			[
+				80,
+				214
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 84x187 at 1",
+			[
+				70,
+				186
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 84x166 at 1",
+			[
+				63,
+				166
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 84x166 at 1.3",
+			[
+				80,
+				214
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 88x243 at 1",
+			[
+				88,
+				236
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 92x187 at 1",
+			[
+				70,
+				186
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 60x117 at 1",
+			[
+				44,
+				114
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 60x117 at 0.8",
+			[
+				34,
+				90
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 76x243 at 1",
+			[
+				76,
+				202
+			]
+		],
+		[
+			"Hg Ab Hg 24 in 96x236 at 1",
+			[
+				88,
+				236
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 92x201 at 1",
+			[
+				75,
+				200
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 92x229 at 1",
+			[
+				86,
+				228
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 92x229 at 0.8",
+			[
+				68,
+				182
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 92x243 at 1",
+			[
+				91,
+				242
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 96x208 at 1",
+			[
+				78,
+				208
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 96x229 at 1",
+			[
+				86,
+				228
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 96x229 at 1.3",
+			[
+				111,
+				296
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 100x215 at 1",
+			[
+				80,
+				214
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 104x201 at 1",
+			[
+				75,
+				200
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 124x271 at 1",
+			[
+				101,
+				270
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 124x271 at 0.8",
+			[
+				81,
+				216
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 124x278 at 1",
+			[
+				104,
+				278
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 124x285 at 1",
+			[
+				106,
+				284
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 128x271 at 1",
+			[
+				101,
+				270
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 128x271 at 1.3",
+			[
+				132,
+				352
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 132x257 at 1",
+			[
+				96,
+				256
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 132x264 at 1",
+			[
+				99,
+				264
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 132x278 at 1",
+			[
+				104,
+				278
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 132x278 at 0.8",
+			[
+				84,
+				222
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 132x285 at 1",
+			[
+				106,
+				284
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 40x285 at 1",
+			[
+				30,
+				284
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 136x264 at 1",
+			[
+				99,
+				264
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 136x264 at 1.3",
+			[
+				128,
+				342
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 136x271 at 1",
+			[
+				101,
+				270
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 112x243 at 1",
+			[
+				91,
+				242
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 100x222 at 1",
+			[
+				84,
+				222
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 100x222 at 0.8",
+			[
+				66,
+				176
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 100x243 at 1",
+			[
+				91,
+				242
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 124x264 at 1",
+			[
+				99,
+				264
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 100x229 at 1",
+			[
+				86,
+				228
+			]
+		],
+		[
+			"Hg Ab Hg 37 in 100x229 at 1.3",
+			[
+				111,
+				296
+			]
+		],
+		[
+			"Abcd 14 in 28x68 at 1",
+			[
+				28,
+				51
+			]
+		],
+		[
+			"Abcd 14 in 28x159 at 1",
+			[
+				23,
+				155
+			]
+		],
+		[
+			"Abcd 14 in 28x166 at 1",
+			[
+				24,
+				163
+			]
+		],
+		[
+			"Abcd 14 in 28x166 at 1.3",
+			[
+				32,
+				214
+			]
+		],
+		[
+			"Abcd 14 in 28x180 at 1",
+			[
+				26,
+				176
+			]
+		],
+		[
+			"Abcd 14 in 28x187 at 1",
+			[
+				28,
+				187
+			]
+		],
+		[
+			"Abcd 14 in 28x215 at 1",
+			[
+				28,
+				190
+			]
+		],
+		[
+			"Abcd 14 in 28x215 at 0.8",
+			[
+				23,
+				155
+			]
+		],
+		[
+			"Abcd 14 in 28x222 at 1",
+			[
+				28,
+				192
+			]
+		],
+		[
+			"Abcd 14 in 28x229 at 1",
+			[
+				28,
+				192
+			]
+		],
+		[
+			"Abcd 14 in 28x236 at 1",
+			[
+				28,
+				192
+			]
+		],
+		[
+			"Abcd 14 in 28x236 at 1.3",
+			[
+				37,
+				251
+			]
+		],
+		[
+			"Abcd 14 in 28x250 at 1",
+			[
+				28,
+				190
+			]
+		],
+		[
+			"Abcd 14 in 152x75 at 1",
+			[
+				150,
+				75
+			]
+		],
+		[
+			"Abcd 14 in 208x103 at 1",
+			[
+				204,
+				102
+			]
+		],
+		[
+			"Abcd 14 in 208x103 at 0.8",
+			[
+				164,
+				82
+			]
+		],
+		[
+			"Abcd 14 in 216x110 at 1",
+			[
+				214,
+				108
+			]
+		],
+		[
+			"Abcd 14 in 224x110 at 1",
+			[
+				218,
+				110
+			]
+		],
+		[
+			"Abcd 14 in 240x117 at 1",
+			[
+				232,
+				116
+			]
+		],
+		[
+			"Abcd 14 in 240x117 at 1.3",
+			[
+				303,
+				152
+			]
+		],
+		[
+			"Abcd 14 in 244x124 at 1",
+			[
+				242,
+				122
+			]
+		],
+		[
+			"Abcd 14 in 252x124 at 1",
+			[
+				246,
+				124
+			]
+		],
+		[
+			"Abcd 14 in 256x124 at 1",
+			[
+				246,
+				124
+			]
+		],
+		[
+			"Abcd 14 in 256x124 at 0.8",
+			[
+				197,
+				99
+			]
+		],
+		[
+			"Abcd 14 in 260x131 at 1",
+			[
+				260,
+				131
+			]
+		],
+		[
+			"Abcd 14 in 28x89 at 1",
+			[
+				28,
+				88
+			]
+		],
+		[
+			"Abcd 14 in 172x89 at 1",
+			[
+				172,
+				86
+			]
+		],
+		[
+			"Abcd 14 in 172x89 at 1.3",
+			[
+				224,
+				112
+			]
+		],
+		[
+			"Abcd 14 in 28x152 at 1",
+			[
+				23,
+				152
+			]
+		],
+		[
+			"Abcd 14 in 164x82 at 1",
+			[
+				164,
+				82
+			]
+		],
+		[
+			"Abcd 14 in 112x54 at 1",
+			[
+				109,
+				54
+			]
+		],
+		[
+			"Abcd 14 in 112x54 at 0.8",
+			[
+				86,
+				43
+			]
+		],
+		[
+			"Abcd 14 in 96x47 at 1",
+			[
+				94,
+				47
+			]
+		],
+		[
+			"Abcd 14 in 252x131 at 1",
+			[
+				252,
+				126
+			]
+		],
+		[
+			"Abcd 14 in 220x110 at 1",
+			[
+				220,
+				110
+			]
+		],
+		[
+			"Abcd 14 in 220x110 at 1.3",
+			[
+				283,
+				142
+			]
+		],
+		[
+			"Abcd 14 in 28x40 at 1",
+			[
+				22,
+				40
+			]
+		],
+		[
+			"Abcd 24 in 40x61 at 1",
+			[
+				33,
+				60
+			]
+		],
+		[
+			"Abcd 24 in 40x61 at 1.3",
+			[
+				43,
+				79
+			]
+		],
+		[
+			"Abcd 24 in 40x75 at 1",
+			[
+				40,
+				74
+			]
+		],
+		[
+			"Abcd 24 in 40x229 at 1",
+			[
+				34,
+				227
+			]
+		],
+		[
+			"Abcd 24 in 40x243 at 1",
+			[
+				36,
+				240
+			]
+		],
+		[
+			"Abcd 24 in 40x243 at 0.8",
+			[
+				28,
+				192
+			]
+		],
+		[
+			"Abcd 24 in 40x264 at 1",
+			[
+				38,
+				262
+			]
+		],
+		[
+			"Abcd 24 in 40x278 at 1",
+			[
+				40,
+				272
+			]
+		],
+		[
+			"Abcd 24 in 40x285 at 1",
+			[
+				40,
+				272
+			]
+		],
+		[
+			"Abcd 24 in 40x285 at 1.3",
+			[
+				52,
+				355
+			]
+		],
+		[
+			"Abcd 24 in 44x68 at 1",
+			[
+				37,
+				68
+			]
+		],
+		[
+			"Abcd 24 in 44x110 at 1",
+			[
+				44,
+				80
+			]
+		],
+		[
+			"Abcd 24 in 44x271 at 1",
+			[
+				40,
+				267
+			]
+		],
+		[
+			"Abcd 24 in 44x271 at 0.8",
+			[
+				32,
+				216
+			]
+		],
+		[
+			"Abcd 24 in 48x89 at 1",
+			[
+				47,
+				87
+			]
+		],
+		[
+			"Abcd 24 in 220x110 at 1",
+			[
+				218,
+				110
+			]
+		],
+		[
+			"Abcd 24 in 248x124 at 1",
+			[
+				246,
+				124
+			]
+		],
+		[
+			"Abcd 24 in 248x124 at 1.3",
+			[
+				320,
+				161
+			]
+		],
+		[
+			"Abcd 24 in 48x96 at 1",
+			[
+				48,
+				90
+			]
+		],
+		[
+			"Abcd 24 in 48x278 at 1",
+			[
+				41,
+				278
+			]
+		],
+		[
+			"Abcd 24 in 44x103 at 1",
+			[
+				44,
+				82
+			]
+		],
+		[
+			"Abcd 24 in 44x103 at 0.8",
+			[
+				36,
+				66
+			]
+		],
+		[
+			"Abcd 24 in 232x117 at 1",
+			[
+				232,
+				116
+			]
+		],
+		[
+			"Abcd 24 in 260x131 at 1",
+			[
+				260,
+				131
+			]
+		],
+		[
+			"Abcd 24 in 48x159 at 1",
+			[
+				48,
+				156
+			]
+		],
+		[
+			"Abcd 24 in 48x159 at 1.3",
+			[
+				63,
+				204
+			]
+		],
+		[
+			"Abcd 24 in 44x61 at 1",
+			[
+				33,
+				60
+			]
+		],
+		[
+			"Abcd 24 in 44x145 at 1",
+			[
+				44,
+				140
+			]
+		],
+		[
+			"Abcd 37 in 36x278 at 1",
+			[
+				36,
+				246
+			]
+		],
+		[
+			"Abcd 37 in 56x124 at 1",
+			[
+				56,
+				104
+			]
+		],
+		[
+			"Abcd 37 in 56x124 at 0.8",
+			[
+				46,
+				84
+			]
+		],
+		[
+			"Abcd 37 in 56x187 at 1",
+			[
+				56,
+				182
+			]
+		],
+		[
+			"Abcd 37 in 60x96 at 1",
+			[
+				52,
+				95
+			]
+		],
+		[
+			"Abcd 37 in 60x103 at 1",
+			[
+				55,
+				102
+			]
+		],
+		[
+			"Abcd 37 in 60x103 at 1.3",
+			[
+				72,
+				134
+			]
+		],
+		[
+			"Abcd 37 in 60x124 at 1",
+			[
+				60,
+				111
+			]
+		],
+		[
+			"Abcd 37 in 60x138 at 1",
+			[
+				60,
+				112
+			]
+		],
+		[
+			"Abcd 37 in 60x187 at 1",
+			[
+				57,
+				184
+			]
+		],
+		[
+			"Abcd 37 in 60x187 at 0.8",
+			[
+				46,
+				146
+			]
+		],
+		[
+			"Abcd 37 in 64x117 at 1",
+			[
+				63,
+				116
+			]
+		],
+		[
+			"Abcd 37 in 64x124 at 1",
+			[
+				64,
+				119
+			]
+		],
+		[
+			"Abcd 37 in 64x131 at 1",
+			[
+				64,
+				118
+			]
+		],
+		[
+			"Abcd 37 in 64x131 at 1.3",
+			[
+				82,
+				154
+			]
+		],
+		[
+			"Abcd 37 in 64x138 at 1",
+			[
+				64,
+				118
+			]
+		],
+		[
+			"Abcd 37 in 64x215 at 1",
+			[
+				64,
+				208
+			]
+		],
+		[
+			"Abcd 37 in 68x103 at 1",
+			[
+				56,
+				103
+			]
+		],
+		[
+			"Abcd 37 in 68x103 at 0.8",
+			[
+				44,
+				82
+			]
+		],
+		[
+			"Abcd 37 in 68x110 at 1",
+			[
+				59,
+				110
+			]
+		],
+		[
+			"Abcd 37 in 68x124 at 1",
+			[
+				66,
+				123
+			]
+		],
+		[
+			"Abcd 37 in 68x145 at 1",
+			[
+				68,
+				127
+			]
+		],
+		[
+			"Abcd 37 in 68x145 at 1.3",
+			[
+				89,
+				166
+			]
+		],
+		[
+			"Abcd 37 in 68x159 at 1",
+			[
+				68,
+				127
+			]
+		],
+		[
+			"Abcd 37 in 68x208 at 1",
+			[
+				64,
+				208
+			]
+		],
+		[
+			"Abcd 37 in 56x103 at 1",
+			[
+				56,
+				103
+			]
+		],
+		[
+			"Abcd 37 in 56x103 at 0.8",
+			[
+				44,
+				82
+			]
+		],
+		[
+			"Abcd 37 in 68x96 at 1",
+			[
+				52,
+				96
+			]
+		],
+		[
+			"Abcd 37 in 72x145 at 1",
+			[
+				72,
+				135
+			]
+		],
+		[
+			"Abcd 37 in 64x103 at 1",
+			[
+				56,
+				103
+			]
+		],
+		[
+			"Abcd 37 in 64x103 at 1.3",
+			[
+				72,
+				134
+			]
+		],
+		[
+			"Abcd 37 in 36x222 at 1",
+			[
+				33,
+				222
+			]
+		],
+		[
+			"Abcd 37 in 64x89 at 1",
+			[
+				48,
+				88
+			]
+		],
+		[
+			"Abcd 37 in 56x89 at 1",
+			[
+				48,
+				88
+			]
+		],
+		[
+			"Abcd 37 in 56x89 at 0.8",
+			[
+				38,
+				71
+			]
+		],
+		[
+			"Abcd 37 in 72x131 at 1",
+			[
+				70,
+				131
+			]
+		],
+		[
+			"Abcd 37 in 68x166 at 1",
+			[
+				68,
+				127
+			]
+		],
+		[
+			"Abcd 37 in 68x152 at 1",
+			[
+				68,
+				127
+			]
+		],
+		[
+			"Abcd 37 in 68x152 at 1.3",
+			[
+				88,
+				164
+			]
+		],
+		[
+			"Abcd 37 in 68x117 at 1",
+			[
+				63,
+				116
+			]
+		],
+		[
+			"Abcd 37 in 60x152 at 1",
+			[
+				60,
+				112
+			]
+		],
+		[
+			"Abcd 37 in 68x131 at 1",
+			[
+				68,
+				127
+			]
+		],
+		[
+			"Abcd 37 in 68x131 at 0.8",
+			[
+				55,
+				102
+			]
+		],
+		[
+			"Abcd 37 in 64x194 at 1",
+			[
+				60,
+				194
+			]
+		],
+		[
+			"Abcd 37 in 56x138 at 1",
+			[
+				56,
+				104
+			]
+		],
+		[
+			"Abcd 37 in 64x96 at 1",
+			[
+				52,
+				96
+			]
+		],
+		[
+			"Abcd 37 in 64x96 at 1.3",
+			[
+				67,
+				124
+			]
+		],
+		[
+			"Abcd 37 in 68x138 at 1",
+			[
+				68,
+				127
+			]
+		],
+		[
+			"Abcd 37 in 36x236 at 1",
+			[
+				34,
+				232
+			]
+		],
+		[
+			"of an ox 9 in 28x96 at 1",
+			[
+				28,
+				86
+			]
+		],
+		[
+			"of an ox 9 in 52x159 at 1",
+			[
+				52,
+				156
+			]
+		],
+		[
+			"of an ox 9 in 60x187 at 1",
+			[
+				60,
+				182
+			]
+		],
+		[
+			"of an ox 9 in 60x187 at 1.3",
+			[
+				78,
+				238
+			]
+		],
+		[
+			"of an ox 9 in 88x278 at 1",
+			[
+				87,
+				268
+			]
+		],
+		[
+			"of an ox 9 in 28x103 at 1",
+			[
+				28,
+				86
+			]
+		],
+		[
+			"of an ox 9 in 56x173 at 1",
+			[
+				56,
+				172
+			]
+		],
+		[
+			"of an ox 9 in 56x173 at 0.8",
+			[
+				45,
+				138
+			]
+		],
+		[
+			"of an ox 9 in 28x187 at 1",
+			[
+				28,
+				187
+			]
+		],
+		[
+			"of an ox 14 in 32x110 at 1",
+			[
+				32,
+				96
+			]
+		],
+		[
+			"of an ox 14 in 32x110 at 1.3",
+			[
+				42,
+				128
+			]
+		],
+		[
+			"of an ox 14 in 32x117 at 1",
+			[
+				32,
+				96
+			]
+		],
+		[
+			"of an ox 14 in 32x124 at 1",
+			[
+				32,
+				96
+			]
+		],
+		[
+			"of an ox 14 in 32x131 at 1",
+			[
+				31,
+				131
+			]
+		],
+		[
+			"of an ox 14 in 32x131 at 0.8",
+			[
+				26,
+				80
+			]
+		],
+		[
+			"of an ox 14 in 32x215 at 1",
+			[
+				31,
+				210
+			]
+		],
+		[
+			"of an ox 14 in 32x222 at 1",
+			[
+				32,
+				214
+			]
+		],
+		[
+			"of an ox 14 in 40x138 at 1",
+			[
+				40,
+				120
+			]
+		],
+		[
+			"of an ox 14 in 40x138 at 1.3",
+			[
+				52,
+				158
+			]
+		],
+		[
+			"of an ox 14 in 40x173 at 1",
+			[
+				40,
+				171
+			]
+		],
+		[
+			"of an ox 14 in 40x180 at 1",
+			[
+				40,
+				174
+			]
+		],
+		[
+			"of an ox 14 in 44x124 at 1",
+			[
+				40,
+				122
+			]
+		],
+		[
+			"of an ox 14 in 44x124 at 0.8",
+			[
+				33,
+				98
+			]
+		],
+		[
+			"of an ox 14 in 44x131 at 1",
+			[
+				42,
+				128
+			]
+		],
+		[
+			"of an ox 14 in 44x159 at 1",
+			[
+				44,
+				136
+			]
+		],
+		[
+			"of an ox 14 in 44x166 at 1",
+			[
+				44,
+				136
+			]
+		],
+		[
+			"of an ox 14 in 44x166 at 1.3",
+			[
+				58,
+				176
+			]
+		],
+		[
+			"of an ox 14 in 44x180 at 1",
+			[
+				44,
+				136
+			]
+		],
+		[
+			"of an ox 14 in 44x187 at 1",
+			[
+				44,
+				187
+			]
+		],
+		[
+			"of an ox 14 in 44x278 at 1",
+			[
+				40,
+				274
+			]
+		],
+		[
+			"of an ox 14 in 44x278 at 0.8",
+			[
+				33,
+				220
+			]
+		],
+		[
+			"of an ox 14 in 48x138 at 1",
+			[
+				44,
+				136
+			]
+		],
+		[
+			"of an ox 14 in 48x145 at 1",
+			[
+				46,
+				142
+			]
+		],
+		[
+			"of an ox 14 in 60x173 at 1",
+			[
+				56,
+				170
+			]
+		],
+		[
+			"of an ox 14 in 60x173 at 1.3",
+			[
+				73,
+				222
+			]
+		],
+		[
+			"of an ox 14 in 64x194 at 1",
+			[
+				63,
+				192
+			]
+		],
+		[
+			"of an ox 14 in 68x194 at 1",
+			[
+				63,
+				192
+			]
+		],
+		[
+			"of an ox 14 in 68x208 at 1",
+			[
+				68,
+				208
+			]
+		],
+		[
+			"of an ox 14 in 68x208 at 0.8",
+			[
+				54,
+				166
+			]
+		],
+		[
+			"of an ox 14 in 72x236 at 1",
+			[
+				72,
+				220
+			]
+		],
+		[
+			"of an ox 14 in 76x222 at 1",
+			[
+				73,
+				222
+			]
+		],
+		[
+			"of an ox 14 in 76x229 at 1",
+			[
+				74,
+				228
+			]
+		],
+		[
+			"of an ox 14 in 76x229 at 1.3",
+			[
+				96,
+				296
+			]
+		],
+		[
+			"of an ox 14 in 76x243 at 1",
+			[
+				76,
+				234
+			]
+		],
+		[
+			"of an ox 14 in 76x250 at 1",
+			[
+				76,
+				234
+			]
+		],
+		[
+			"of an ox 14 in 80x229 at 1",
+			[
+				74,
+				228
+			]
+		],
+		[
+			"of an ox 14 in 80x229 at 0.8",
+			[
+				60,
+				182
+			]
+		],
+		[
+			"of an ox 14 in 232x75 at 1",
+			[
+				232,
+				74
+			]
+		],
+		[
+			"of an ox 14 in 236x75 at 1",
+			[
+				234,
+				75
+			]
+		],
+		[
+			"of an ox 14 in 52x159 at 1",
+			[
+				52,
+				158
+			]
+		],
+		[
+			"of an ox 14 in 52x159 at 1.3",
+			[
+				67,
+				206
+			]
+		],
+		[
+			"of an ox 14 in 40x117 at 1",
+			[
+				38,
+				116
+			]
+		],
+		[
+			"of an ox 14 in 80x264 at 1",
+			[
+				80,
+				246
+			]
+		],
+		[
+			"of an ox 14 in 40x124 at 1",
+			[
+				40,
+				122
+			]
+		],
+		[
+			"of an ox 14 in 40x124 at 0.8",
+			[
+				32,
+				96
+			]
+		],
+		[
+			"of an ox 14 in 40x131 at 1",
+			[
+				40,
+				122
+			]
+		],
+		[
+			"of an ox 14 in 32x145 at 1",
+			[
+				32,
+				136
+			]
+		],
+		[
+			"of an ox 14 in 40x250 at 1",
+			[
+				37,
+				250
+			]
+		],
+		[
+			"of an ox 14 in 40x250 at 1.3",
+			[
+				48,
+				324
+			]
+		],
+		[
+			"of an ox 14 in 60x180 at 1",
+			[
+				59,
+				180
+			]
+		],
+		[
+			"of an ox 14 in 72x208 at 1",
+			[
+				68,
+				208
+			]
+		],
+		[
+			"of an ox 24 in 48x124 at 1",
+			[
+				40,
+				122
+			]
+		],
+		[
+			"of an ox 24 in 48x131 at 1",
+			[
+				42,
+				128
+			]
+		],
+		[
+			"of an ox 24 in 48x131 at 0.8",
+			[
+				34,
+				104
+			]
+		],
+		[
+			"of an ox 24 in 48x138 at 1",
+			[
+				44,
+				136
+			]
+		],
+		[
+			"of an ox 24 in 48x145 at 1",
+			[
+				46,
+				142
+			]
+		],
+		[
+			"of an ox 24 in 52x194 at 1",
+			[
+				52,
+				158
+			]
+		],
+		[
+			"of an ox 24 in 52x194 at 1.3",
+			[
+				67,
+				206
+			]
+		],
+		[
+			"of an ox 24 in 56x138 at 1",
+			[
+				45,
+				138
+			]
+		],
+		[
+			"of an ox 24 in 56x180 at 1",
+			[
+				56,
+				172
+			]
+		],
+		[
+			"of an ox 24 in 56x187 at 1",
+			[
+				56,
+				172
+			]
+		],
+		[
+			"of an ox 24 in 56x187 at 0.8",
+			[
+				46,
+				140
+			]
+		],
+		[
+			"of an ox 24 in 56x201 at 1",
+			[
+				56,
+				172
+			]
+		],
+		[
+			"of an ox 24 in 56x208 at 1",
+			[
+				56,
+				170
+			]
+		],
+		[
+			"of an ox 24 in 56x215 at 1",
+			[
+				56,
+				170
+			]
+		],
+		[
+			"of an ox 24 in 56x215 at 1.3",
+			[
+				73,
+				222
+			]
+		],
+		[
+			"of an ox 24 in 56x222 at 1",
+			[
+				56,
+				170
+			]
+		],
+		[
+			"of an ox 24 in 56x243 at 1",
+			[
+				56,
+				238
+			]
+		],
+		[
+			"of an ox 24 in 56x250 at 1",
+			[
+				56,
+				238
+			]
+		],
+		[
+			"of an ox 24 in 56x250 at 0.8",
+			[
+				46,
+				195
+			]
+		],
+		[
+			"of an ox 24 in 60x152 at 1",
+			[
+				50,
+				152
+			]
+		],
+		[
+			"of an ox 24 in 60x159 at 1",
+			[
+				52,
+				158
+			]
+		],
+		[
+			"of an ox 24 in 60x166 at 1",
+			[
+				54,
+				164
+			]
+		],
+		[
+			"of an ox 24 in 60x166 at 1.3",
+			[
+				70,
+				214
+			]
+		],
+		[
+			"of an ox 24 in 60x180 at 1",
+			[
+				58,
+				178
+			]
+		],
+		[
+			"of an ox 24 in 60x194 at 1",
+			[
+				60,
+				184
+			]
+		],
+		[
+			"of an ox 24 in 60x229 at 1",
+			[
+				60,
+				182
+			]
+		],
+		[
+			"of an ox 24 in 60x229 at 0.8",
+			[
+				48,
+				148
+			]
+		],
+		[
+			"of an ox 24 in 60x236 at 1",
+			[
+				60,
+				182
+			]
+		],
+		[
+			"of an ox 24 in 60x250 at 1",
+			[
+				60,
+				184
+			]
+		],
+		[
+			"of an ox 24 in 60x257 at 1",
+			[
+				59,
+				254
+			]
+		],
+		[
+			"of an ox 24 in 60x257 at 1.3",
+			[
+				77,
+				331
+			]
+		],
+		[
+			"of an ox 24 in 60x264 at 1",
+			[
+				60,
+				256
+			]
+		],
+		[
+			"of an ox 24 in 60x271 at 1",
+			[
+				60,
+				256
+			]
+		],
+		[
+			"of an ox 24 in 64x180 at 1",
+			[
+				59,
+				180
+			]
+		],
+		[
+			"of an ox 24 in 64x180 at 0.8",
+			[
+				47,
+				144
+			]
+		],
+		[
+			"of an ox 24 in 68x180 at 1",
+			[
+				59,
+				180
+			]
+		],
+		[
+			"of an ox 24 in 68x201 at 1",
+			[
+				64,
+				198
+			]
+		],
+		[
+			"of an ox 24 in 72x201 at 1",
+			[
+				64,
+				198
+			]
+		],
+		[
+			"of an ox 24 in 72x201 at 1.3",
+			[
+				84,
+				258
+			]
+		],
+		[
+			"of an ox 24 in 76x250 at 1",
+			[
+				76,
+				234
+			]
+		],
+		[
+			"of an ox 24 in 80x250 at 1",
+			[
+				80,
+				246
+			]
+		],
+		[
+			"of an ox 24 in 88x257 at 1",
+			[
+				84,
+				256
+			]
+		],
+		[
+			"of an ox 24 in 88x257 at 0.8",
+			[
+				66,
+				204
+			]
+		],
+		[
+			"of an ox 24 in 92x278 at 1",
+			[
+				90,
+				276
+			]
+		],
+		[
+			"of an ox 24 in 72x166 at 1",
+			[
+				54,
+				164
+			]
+		],
+		[
+			"of an ox 24 in 64x250 at 1",
+			[
+				64,
+				196
+			]
+		],
+		[
+			"of an ox 24 in 64x250 at 1.3",
+			[
+				84,
+				258
+			]
+		],
+		[
+			"of an ox 24 in 56x257 at 1",
+			[
+				56,
+				240
+			]
+		],
+		[
+			"of an ox 24 in 68x68 at 1",
+			[
+				68,
+				68
+			]
+		],
+		[
+			"of an ox 24 in 52x166 at 1",
+			[
+				52,
+				158
+			]
+		],
+		[
+			"of an ox 24 in 52x166 at 0.8",
+			[
+				42,
+				128
+			]
+		],
+		[
+			"of an ox 24 in 60x208 at 1",
+			[
+				60,
+				184
+			]
+		],
+		[
+			"of an ox 24 in 48x194 at 1",
+			[
+				48,
+				148
+			]
+		],
+		[
+			"of an ox 24 in 60x215 at 1",
+			[
+				60,
+				184
+			]
+		],
+		[
+			"of an ox 24 in 60x215 at 1.3",
+			[
+				78,
+				240
+			]
+		],
+		[
+			"of an ox 24 in 88x271 at 1",
+			[
+				88,
+				270
+			]
+		],
+		[
+			"of an ox 24 in 64x166 at 1",
+			[
+				54,
+				166
+			]
+		],
+		[
+			"of an ox 24 in 68x243 at 1",
+			[
+				68,
+				208
+			]
+		],
+		[
+			"of an ox 24 in 68x243 at 0.8",
+			[
+				55,
+				168
+			]
+		],
+		[
+			"of an ox 24 in 72x264 at 1",
+			[
+				72,
+				220
+			]
+		],
+		[
+			"of an ox 24 in 76x201 at 1",
+			[
+				65,
+				200
+			]
+		],
+		[
+			"of an ox 24 in 52x138 at 1",
+			[
+				45,
+				138
+			]
+		],
+		[
+			"of an ox 24 in 52x138 at 1.3",
+			[
+				58,
+				178
+			]
+		],
+		[
+			"of an ox 24 in 56x236 at 1",
+			[
+				54,
+				235
+			]
+		],
+		[
+			"of an ox 37 in 76x194 at 1",
+			[
+				63,
+				192
+			]
+		],
+		[
+			"of an ox 37 in 76x201 at 1",
+			[
+				64,
+				198
+			]
+		],
+		[
+			"of an ox 37 in 80x215 at 1",
+			[
+				70,
+				214
+			]
+		],
+		[
+			"of an ox 37 in 80x215 at 1.3",
+			[
+				91,
+				278
+			]
+		],
+		[
+			"of an ox 37 in 84x215 at 1",
+			[
+				70,
+				214
+			]
+		],
+		[
+			"of an ox 37 in 104x264 at 1",
+			[
+				86,
+				264
+			]
+		],
+		[
+			"of an ox 37 in 104x271 at 1",
+			[
+				88,
+				270
+			]
+		],
+		[
+			"of an ox 37 in 104x271 at 0.8",
+			[
+				71,
+				216
+			]
+		],
+		[
+			"of an ox 37 in 104x278 at 1",
+			[
+				90,
+				276
+			]
+		],
+		[
+			"of an ox 37 in 104x285 at 1",
+			[
+				93,
+				284
+			]
+		],
+		[
+			"of an ox 37 in 96x229 at 1",
+			[
+				74,
+				228
+			]
+		],
+		[
+			"of an ox 37 in 96x229 at 1.3",
+			[
+				96,
+				296
+			]
+		],
+		[
+			"of an ox 37 in 92x285 at 1",
+			[
+				92,
+				282
+			]
+		],
+		[
+			"of an ox 37 in 100x236 at 1",
+			[
+				77,
+				236
+			]
+		],
+		[
+			"of an ox 37 in 84x271 at 1",
+			[
+				84,
+				260
+			]
+		],
+		[
+			"of an ox 37 in 84x271 at 0.8",
+			[
+				68,
+				208
+			]
+		],
+		[
+			"of an ox 37 in 88x278 at 1",
+			[
+				88,
+				270
+			]
+		],
+		[
+			"of an ox 37 in 96x271 at 1",
+			[
+				88,
+				270
+			]
+		],
+		[
+			"of an ox 37 in 108x285 at 1",
+			[
+				93,
+				284
+			]
+		],
+		[
+			"of an ox 37 in 108x285 at 1.3",
+			[
+				120,
+				370
+			]
+		],
+		[
+			"of an ox 37 in 96x278 at 1",
+			[
+				91,
+				278
+			]
+		]
+	]
+}
