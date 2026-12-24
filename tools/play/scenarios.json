@@ -473,6 +473,24 @@
 				{ "f": 80, "probe": "list", "label": "scroll to the end of the list" },
 				{ "f": 105, "probe": "list", "label": "click at the same point after scrolling" }
 			]
+		},
+		{
+			"group": "GUI", "name": "drag a list with a finger", "place": "relay", "device": "touch", "inputs": { "keyboard": true, "mouse": true }, "viewport": [844, 390], "frames": 170,
+			"events": [
+				{ "f": 10, "touch": 0, "state": "begin", "x": 120, "y": 265 },
+				{ "f": 20, "touch": 0, "state": "change", "x": 120, "y": 260 }, { "f": 24, "touch": 0, "state": "change", "x": 120, "y": 255 }, { "f": 28, "touch": 0, "state": "change", "x": 120, "y": 250 }, { "f": 32, "touch": 0, "state": "change", "x": 120, "y": 245 },
+				{ "f": 36, "touch": 0, "state": "change", "x": 120, "y": 240 }, { "f": 40, "touch": 0, "state": "change", "x": 120, "y": 235 }, { "f": 44, "touch": 0, "state": "change", "x": 120, "y": 230 }, { "f": 48, "touch": 0, "state": "change", "x": 120, "y": 225 },
+				{ "f": 52, "touch": 0, "state": "change", "x": 120, "y": 220 }, { "f": 56, "touch": 0, "state": "change", "x": 120, "y": 215 }, { "f": 60, "touch": 0, "state": "change", "x": 120, "y": 210 }, { "f": 64, "touch": 0, "state": "change", "x": 120, "y": 205 },
+				{ "f": 68, "touch": 0, "state": "change", "x": 120, "y": 200 }, { "f": 72, "touch": 0, "state": "change", "x": 120, "y": 195 }, { "f": 76, "touch": 0, "state": "change", "x": 120, "y": 190 }, { "f": 80, "touch": 0, "state": "change", "x": 120, "y": 185 },
+				{ "f": 110, "touch": 0, "state": "end", "x": 120, "y": 185 },
+				{ "f": 150, "touch": 0, "state": "begin", "x": 120, "y": 280 }, { "f": 154, "touch": 0, "state": "end", "x": 120, "y": 280 }
+			],
+			"steps": [
+				{ "f": 16, "probe": "list", "label": "the finger is down on the first item" },
+				{ "f": 104, "probe": "list", "label": "it has moved up by 80 px and holds still" },
+				{ "f": 144, "probe": "list", "label": "it is lifted" },
+				{ "f": 166, "probe": "list", "label": "a tap on the last item" }
+			]
 		}
 	]
 }

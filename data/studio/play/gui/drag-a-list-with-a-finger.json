@@ -1,0 +1,22 @@
+{
+	"source": "studio-public-api parity/play_gui_drag_a_list_with_a_finger/2026-12-24-075955-0cd08a",
+	"studio": "Roblox 0.751.0.7511587 client",
+	"captured": "2026-12-24",
+	"how": "a play test in an unmodified Roblox Studio on a simulated touch device (StudioDeviceSimulatorService), the scenario as a LocalScript, touches through UserInputService:CreateVirtualInput():SendTouch, a frame 1/60 s of elapsed time",
+	"device": "iPad 6th Generation preset (1024x768), resolution 844x390, 132 DPI, Enum.DeviceSimulatorScalingMode.ActualResolution, Enum.ScreenOrientation.LandscapeLeft",
+	"viewport": [
+		844,
+		390
+	],
+	"takes": 2,
+	"recordings": [
+		"parity/play_gui_drag_a_list_with_a_finger/2026-12-24-075955-0cd08a",
+		"parity/play_gui_drag_a_list_with_a_finger_again/2026-12-24-080034-e0e9f4"
+	],
+	"lines": [
+		"the finger is down on the first item: scroll 0.00, first 0, last 0",
+		"it has moved up by 80 px and holds still: scroll 65.00, first 0, last 0",
+		"it is lifted: scroll 65.00, first 0, last 0",
+		"a tap on the last item: scroll 65.00, first 0, last 1"
+	]
+}
