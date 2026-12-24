@@ -59,6 +59,11 @@ function slowNormalizeValue(value) {
 	return value;
 }
 
+// Whether `promise` has settled by now: true once the events that are due have run
+async function settled(promise) {
+	return Promise.race([promise.then(() => true), new Promise(resolve => setImmediate(resolve, false))]);
+}
+
 class FakeChild extends EventEmitter {
 	constructor(handler) {
 		super();
@@ -124,7 +129,10 @@ test("timeouts retry once after the batch, alone, and still need the recorded di
 	}
 });
 
-test("BatchWorker recovers cleanly from a mid-batch timeout and ignores stale child events", async () => {
+test("BatchWorker recovers cleanly from a mid-batch timeout and ignores stale child events", async (t) => {
+	// The time limit runs on the test's clock, which moves only for the job that hangs: by the machine's clock a busy
+	// machine took the 40 ms from the jobs after it too.
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	let spawns = 0;
 	let staleChild = null;
 	const worker = new BatchWorker({
@@ -147,17 +155,20 @@ test("BatchWorker recovers cleanly from a mid-batch timeout and ignores stale ch
 					stale.exitCode = 1;
 					stale.emit("close", 1);
 				}
-				setTimeout(() => {
+				setImmediate(() => {
 					self.stdout.write(`${BATCH_SCENE}${job.id} ${JSON.stringify({ job: job.argv[0], seq: job.id })}\n`);
 					self.stdout.write(`${BATCH_ANSWER}${JSON.stringify({ id: job.id, code: 0 })}\n`);
-				}, 5);
+				});
 			});
 			return child;
 		},
 	});
 
-	const r1 = await worker.run(["job-1"], {}, { inline: true });
-	assert.equal(r1, "timeout");
+	const hung = worker.run(["job-1"], {}, { inline: true });
+	t.mock.timers.tick(39);
+	assert.equal(await settled(hung), false);
+	t.mock.timers.tick(1);
+	assert.equal(await hung, "timeout");
 
 	for (const name of ["job-2", "job-3", "job-4"]) {
 		let scene = null;
@@ -171,7 +182,9 @@ test("BatchWorker recovers cleanly from a mid-batch timeout and ignores stale ch
 		assert.deepEqual(scene, { job: name, seq: answer.id }, `${name} must get its own scene`);
 	}
 	assert.equal(spawns, 2);
-	await worker.close(100);
+	const closed = worker.close(100);
+	t.mock.timers.tick(100);
+	await closed;
 });
 
 test("BatchWorker rejects mismatched job id on answer or scene line", async () => {
@@ -196,7 +209,9 @@ test("BatchWorker rejects mismatched job id on answer or scene line", async () =
 	await worker.close(100);
 });
 
-test("BatchWorker.close enforces its timeout when a worker ignores stdin EOF", async () => {
+test("BatchWorker.close enforces its timeout when a worker ignores stdin EOF", async (t) => {
+	// (the test's clock: by the machine's, a busy one took the 500 ms from the job)
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	let spawned = null;
 	const worker = new BatchWorker({
 		timeoutMs: 500,
@@ -209,9 +224,12 @@ test("BatchWorker.close enforces its timeout when a worker ignores stdin EOF", a
 	});
 	const res = await worker.run(["ok"], {});
 	assert.equal(res?.code, 0);
-	const started = Date.now();
-	await worker.close(60);
-	assert.ok(Date.now() - started < 1000, "close() must resolve after timeout instead of hanging");
+	const closed = worker.close(60);
+	t.mock.timers.tick(59);
+	assert.equal(await settled(closed), false, "close() gives the worker its whole timeout");
+	assert.equal(spawned.killed, false);
+	t.mock.timers.tick(1);
+	assert.equal(await settled(closed), true, "close() must resolve after timeout instead of hanging");
 	assert.equal(spawned.killed, true, "hung worker must be killed on close timeout");
 });
 
@@ -249,7 +267,9 @@ test("BatchPool gives each of the jobs a runner runs side by side its own lines 
 	await pool.close(100);
 });
 
-test("BatchPool kills a runner that cannot stop a job and hands its other jobs back", async () => {
+test("BatchPool kills a runner that cannot stop a job and hands its other jobs back", async (t) => {
+	// The limits run on the test's clock: by the machine's, a busy one took the 60 ms from the jobs after the stuck one too
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	let spawns = 0;
 	const children = [];
 	const pool = new BatchPool({}, 4, {
@@ -267,9 +287,13 @@ test("BatchPool kills a runner that cannot stop a job and hands its other jobs b
 		},
 	});
 	const stuck = pool.run(["stuck"], {}, { inline: true });
-	await new Promise(resolve => setTimeout(resolve, 20));
+	t.mock.timers.tick(20);
 	// (sent later: its own limit is not up when the runner goes)
 	const other = pool.run(["other"], {}, { inline: true });
+	t.mock.timers.tick(39);
+	assert.equal(await settled(stuck), false, "the runner has the job's limit and the time after it to answer");
+	assert.equal(children[0].killed, false);
+	t.mock.timers.tick(1);
 	assert.equal(await stuck, "timeout");
 	assert.equal(await other, null, "a job the killed runner had not answered is run again by its caller");
 	assert.equal(children[0].killed, true);
@@ -280,7 +304,9 @@ test("BatchPool kills a runner that cannot stop a job and hands its other jobs b
 	assert.equal((await next)?.code, 0);
 	assert.deepEqual(scene, { job: "next" });
 	assert.equal(spawns, 2);
-	await pool.close(100);
+	const closed = pool.close(100);
+	t.mock.timers.tick(100);
+	await closed;
 });
 
 test("normalizeValue fast path matches slow path including own __proto__ keys", () => {
