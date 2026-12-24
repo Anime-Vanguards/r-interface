@@ -546,4 +546,12 @@ Case("Humanoid.AutomaticScalingEnabled", "Changing the value of any of these cau
 	Observed(Humanoid, "AutomaticScalingEnabled", true, false, 1)
 	Model:Destroy()
 end)
+Case("Humanoid:ApplyAvatarRulesAsync", "This method raises an error if: avatarRules isn't a valid AvatarRules tree, or the table describing one is invalid", function()
+	-- (a table that names no rules category, as the same play test's client raised for its character's Humanoid)
+	local Humanoid, Model = Rig()
+	local Ok, Message = pcall(Humanoid.ApplyAvatarRulesAsync, Humanoid, {})
+	Eq(Ok, false, "whether a table naming no category is taken")
+	Eq(tostring(Message), "Humanoid::ApplyAvatarRulesAsync(): avatarRules table expected a table with an 'AvatarRules' key naming at least one rules category", "the error")
+	Model:Destroy()
+end)
 

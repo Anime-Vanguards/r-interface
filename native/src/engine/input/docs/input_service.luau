@@ -669,6 +669,36 @@ Case("GuiService.CoreGuiNavigationEnabled", "Toggles whether or not objects in t
 		GuiService.CoreGuiNavigationEnabled = Before
 	end)
 end, { studio = "it stays true when a script writes false, recording docs_input_play_2" })
+
+-- The Avatar Inspect Menu is core UI. Both methods have an empty return list in the API reference.
+-- The client also checked a repeated user ID and invalid arguments (recordings automation/client/punch_two_distances/20261220T171741
+-- and automation/server/contract_server/20261220T170407, two sessions alike each).
+Case("GuiService:InspectPlayerFromUserId", "This method allows the Avatar Inspect Menu to appear showing the user that has the given UserId", function()
+	for _, Id in { 1, 1, 1.5, 10000000000 } do
+		Eq(select("#", GuiService:InspectPlayerFromUserId(Id)), 0, "it returns nothing for " .. Id)
+	end
+	local Invalid = "GuiService:InspectPlayerFromUserId - Got invalid userId."
+	for _, Each in { { -1, Invalid }, { 0, Invalid }, { 2 ^ 53, Invalid }, { "x", "Unable to cast string to User" }, { nil, "Argument 1 missing or nil" } } do
+		local Ok, Err = pcall(GuiService.InspectPlayerFromUserId, GuiService, Each[1])
+		Is(not Ok, tostring(Each[1]) .. " fails")
+		Eq(tostring(Err), Each[2], "its error")
+	end
+	GuiService:CloseInspectMenu()
+end)
+Case("GuiService:InspectPlayerFromHumanoidDescription", "This method allows the Avatar Inspect Menu to appear showing the assets listed in a HumanoidDescription object", function()
+	local Description = Instance.new("HumanoidDescription")
+	Eq(select("#", GuiService:InspectPlayerFromHumanoidDescription(Description, "Probe")), 0, "it returns nothing")
+	local Wrong = "GuiService:InspectPlayerFromHumanoidDescription - Expected a HumanoidDescription object."
+	local function Error(...)
+		local Ok, Err = pcall(GuiService.InspectPlayerFromHumanoidDescription, GuiService, ...)
+		return if Ok then "none" else tostring(Err)
+	end
+	Eq(Error(Instance.new("Part"), "Probe"), Wrong, "another object")
+	Eq(Error(nil, "Probe"), Wrong, "nil for the object")
+	Eq(Error(Description, nil), "Argument 2 missing or nil", "no name")
+	GuiService:CloseInspectMenu()
+end)
+
 Case("GuiService:CloseInspectMenu", "This method closes the Avatar Inspect Menu, if open, when run from a LocalScript", function()
 	Is(pcall(function()
 		GuiService:CloseInspectMenu()
