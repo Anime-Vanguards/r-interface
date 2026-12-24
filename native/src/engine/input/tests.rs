@@ -3285,6 +3285,88 @@ Near(Rows[20].y, 0, 0, "never fling stays")
     run(&lua, &engine, &source);
 }
 
+/// What keeps a finger's lift from a fling, and where a fling ends, in Studio 0.751 (SendTouch, notes/interaction.md "Touch
+/// drag-scrolling"): only the moves of the last 0.3 s count, a release under 100 px/s does not coast, and the first frame
+/// that moves the canvas less than 0.3 px is the last, at any frame rate; a frame that scrolls both ways goes by the whole
+/// speed and the whole step.
+#[test]
+fn touch_flings_need_a_quick_finger_that_has_not_rested() {
+    let (lua, engine) = start_with(800.0, 600.0, "play", Some(r_engine::client_profile::DeviceKind::Touch));
+    let source = format!(
+        "{DRAG_SCENE}\n{}",
+        r##"
+-- The canvas and its speed the frame after the lift, and where the canvas is 30 frames on
+local function Lift(Moves)
+	Fresh(1000)
+	local P = Plan(Moves)
+	local Rows = Run(P, #P + 31)
+	return Rows[#P + 1].v, Rows[#P + 1].y, Rows[#P + 31].y
+end
+local function Near(A, B, Tolerance, What)
+	assert(math.abs(A - B) <= Tolerance, string.format("%s: %.6f vs %.6f", What, A, B))
+end
+-- 12 moves of 10 px, then a rest (the last move is one frame older than the rest)
+local V, From, To = Lift(Cat(Rep(12, -10), Rep(16, 0)))
+Near(V, -780, 0.01, "a rest of 0.27 s")
+assert(To > From + 100, "it coasts")
+V, From, To = Lift(Cat(Rep(12, -10), Rep(20, 0)))
+Near(V, 0, 0, "a rest of 0.33 s")
+Near(From, 1100, 1e-4, "the canvas at the lift")
+Near(To, From, 0, "the canvas stays")
+-- Only the last move is young enough: its speed counts from the move before it, 10 px in 3 frames
+V = Lift(Cat(Rep(8, -10), { -30, 0, 0, -10 }, Rep(16, 0)))
+Near(V, -260, 0.01, "one young move")
+-- 75 px/s of finger is 97.5 px/s of release, 81 is 105.3
+V, From, To = Lift(Rep(24, -1.25))
+Near(V, 0, 0, "a slow drag")
+Near(To, From, 0, "a slow drag stays")
+V, From, To = Lift(Rep(24, -1.35))
+Near(V, -105.3, 0.01, "a drag just quick enough")
+assert(To > From + 10, "it coasts too")
+-- Both ways: 93.6 and 46.8 px/s are 104.6 together, and the two axes end in one frame
+Fresh(1000, { CanvasSize = UDim2.fromOffset(3000, 3000), ScrollingDirection = Enum.ScrollingDirection.XY })
+S.CanvasPosition = Vector2.new(1000, 1000)
+local Slant = { { "down", 350, 250 } }
+for K = 1, 24 do
+	table.insert(Slant, { "move", 350 - 1.2 * K, 250 - 0.6 * K })
+end
+table.insert(Slant, { "up", 350 - 1.2 * 24, 250 - 0.6 * 24 })
+Run(Slant, #Slant + 1)
+local Now, Moves = S.CanvasPosition, 0
+for _ = 1, 200 do
+	StepDisplay(1 / 60)
+	local Step = S.CanvasPosition - Now
+	Now = S.CanvasPosition
+	if Step.Magnitude == 0 then
+		break
+	end
+	assert(Step.X > 0 and Step.Y > 0, "both axes move")
+	Moves += 1
+end
+assert(Moves > 10 and Moves < 200, "a slanted coast of " .. Moves .. " frames")
+-- The end of a coast at 40, 60 and 120 frames a second
+for _, Rate in { 40, 60, 120 } do
+	Fresh(1000)
+	local P = Plan(Rep(8, -10))
+	Run(P, #P + 1)
+	local Steps, Before = {}, S.CanvasPosition.Y
+	for _ = 1, 6 * Rate do
+		StepDisplay(1 / Rate)
+		table.insert(Steps, S.CanvasPosition.Y - Before)
+		Before = S.CanvasPosition.Y
+	end
+	local Last = #Steps
+	while Steps[Last] == 0 do
+		Last -= 1
+	end
+	assert(Last > 10 and Last < #Steps, "no end at " .. Rate)
+	assert(Steps[Last] < 0.3005 and Steps[Last - 1] >= 0.2995, string.format("the end at %d: %.4f, %.4f", Rate, Steps[Last - 1], Steps[Last]))
+end
+"##
+    );
+    run(&lua, &engine, &source);
+}
+
 /// A fling past an edge as a 0.747 client shows it (P6b): the coast carries on past the edge until a spring from rest
 /// that began at the last frame inside (band(0.1714 |v| - 0.89 p) out) is nearer the edge, then the spring brings it
 /// back. The client's two captures of each fling differ with their release velocities; r-interface's peak is within 10 % of

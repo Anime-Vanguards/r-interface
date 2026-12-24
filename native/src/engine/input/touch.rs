@@ -28,10 +28,10 @@
 //!     down when the drag started).
 //!   - Releasing: past an edge the canvas springs back (a critically damped spring, omega = 6 pi, as the wheel's
 //!     with a lower omega); inside, it coasts at 1.3 x the mean of the velocities between the finger's last 6
-//!     samples (where it came down, then its moves from the one that started the drag): each
-//!     frame x -= v h and v *= 1 - 2.35 h (h = 0.99021 dt), stopping once |v| < 17.477 px/s. Coasting past an edge
-//!     starts a spring from rest at the last frame inside, f(0.1714 |v| - 0.89 p) out (p the distance left to the
-//!     edge), and the canvas shows whichever of the two is nearer the edge.
+//!     samples (where it came down, then its moves from the one that started the drag), of moves at most 0.3 s old, if
+//!     that is 100 px/s or more: each frame x -= v h and v *= 1 - 2.35 h (h = 0.99021 dt), until a frame moves less
+//!     than 0.3 px. Coasting past an edge starts a spring from rest at the last frame inside, f(0.1714 |v| - 0.89 p)
+//!     out (p the distance left to the edge), and the canvas shows whichever of the two is nearer the edge.
 //!   - A finger coming down on the ScrollingFrame stops its coasting (after that frame's step), a touch elsewhere
 //!     does not, and a script write of CanvasPosition does not either. When the finger dragging a frame lifts,
 //!     another finger on it takes the frame over at its first move that leaves it more than the slop from where it came
@@ -78,10 +78,22 @@ const WAIT_STEP: f64 = 2.0;
 /// 5 samples before the release counts, 6 before does not)
 const GAIN: f64 = 1.3;
 const SAMPLES: usize = 5;
-/// Coasting: each frame x -= v h, v *= 1 - FRICTION h, h = STEP_SCALE dt; stops once |v| < STOP px/s
+/// Measured in Studio 0.751 (three sessions, 106 releases of moves that each have a speed of their own): only the moves of
+/// the last 0.3 s before the lift count (up to 293 ms old they do, from 303 ms they do not), so a finger that rests as long
+/// leaves the canvas where it is
+const SAMPLE_AGE: f64 = 0.3;
+/// Coasting: each frame x -= v h, v *= 1 - FRICTION h, h = STEP_SCALE dt; the first frame that moves the canvas less than
+/// STOP_STEP px is the last (Studio 0.751, 45 coasts at 40 to 120 fps; at 60 fps that is once v falls under 17.477 px/s, as
+/// the frame-clocked client read). A release slower than START px/s does not coast (99.7 px/s does not, 107.7 does). Both
+/// look at the whole step and speed of a frame that scrolls both ways (61 slanted coasts: its axes stop in one frame, the
+/// longer one's last step up to 0.269 px; 98.3 px/s at 27 degrees does not coast, 108.0 does). A frame shorter than
+/// SHORTEST_FRAME s is looked at as one that long (own choice: Roblox draws at most 240 frames a second; a window that draws
+/// 1,000 would end every coast under 303 px/s at its first frame)
 const FRICTION: f64 = 2.35;
 const STEP_SCALE: f64 = 0.99021;
-const STOP: f64 = 17.477;
+const STOP_STEP: f64 = 0.3;
+const SHORTEST_FRAME: f64 = 1.0 / 240.0;
+const START: f64 = 100.0;
 /// The rubber band past an edge: band(x) = (1 - 1 / (BAND x / d + 1)) d
 const BAND: f64 = 0.55;
 /// A coast past an edge bounces from band(BOUNCE_V |v| - BOUNCE_P p) out
@@ -192,10 +204,19 @@ struct Finger {
     /// go to them at the release)
     takers: Vec<InstanceId>,
     drag: Option<Drag>,
-    /// (frame, x, y) where it was, one per frame, for the release velocity
-    samples: Vec<(u64, f64, f64)>,
+    /// Where it was, one per frame, for the release velocity
+    samples: Vec<Sample>,
     /// Where it came down
     down: (f64, f64),
+}
+
+/// Where a finger was at a frame's touch events
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    frame: u64,
+    time: f64,
+    x: f64,
+    y: f64,
 }
 
 /// A ScrollingFrame's coasting / spring on one axis
@@ -277,6 +298,12 @@ impl Touch {
         }
         if dt > 0.0 {
             self.last_dt.set(dt);
+        }
+        // (a sample taken before its frame began has a time counted on from the frame before)
+        for finger in self.fingers.borrow_mut().iter_mut() {
+            if let Some(last) = finger.samples.last_mut().filter(|s| s.frame == frame) {
+                last.time = now;
+            }
         }
     }
 
@@ -734,6 +761,7 @@ fn finger_moved(cx: &Cx, id: u32, x: f64, y: f64, frame: u64, last: bool) -> Lua
         }
     };
     {
+        let time = cx.i.touches.event_time(frame);
         let mut fingers = cx.i.touches.fingers.borrow_mut();
         if let Some(finger) = fingers.iter_mut().find(|f| f.id == id) {
             finger.x = x;
@@ -751,7 +779,7 @@ fn finger_moved(cx: &Cx, id: u32, x: f64, y: f64, frame: u64, last: bool) -> Lua
                 // Measured (P6c, IN12b): the release velocity of a finger that took the frame over counts from where
                 // the finger was before that move, at that move's time
                 finger.samples.clear();
-                finger.samples.push((frame, from.0, from.1));
+                finger.samples.push(Sample { frame, time, x: from.0, y: from.1 });
             } else {
                 // Measured on the sim's frame clock (U14, IN12b): a release counts from where the finger came down and
                 // its moves from the one that starts the drag; moves inside the slop are no samples (a rest or a pause
@@ -767,7 +795,7 @@ fn finger_moved(cx: &Cx, id: u32, x: f64, y: f64, frame: u64, last: bool) -> Lua
                             && !drag_before.is_some_and(|b| b.dragging)
                             && let (Some(last), Some(origin)) = (finger.samples.last_mut(), d.origin)
                         {
-                            (last.1, last.2) = origin;
+                            (last.x, last.y) = origin;
                         }
                         Some((x, y))
                     }
@@ -778,8 +806,8 @@ fn finger_moved(cx: &Cx, id: u32, x: f64, y: f64, frame: u64, last: bool) -> Lua
                 };
                 if let Some((sx, sy)) = sample {
                     match finger.samples.last_mut() {
-                        Some(last) if last.0 == frame => *last = (frame, sx, sy),
-                        _ => finger.samples.push((frame, sx, sy)),
+                        Some(last) if last.frame == frame => *last = Sample { frame, time, x: sx, y: sy },
+                        _ => finger.samples.push(Sample { frame, time, x: sx, y: sy }),
                     }
                 }
             }
@@ -925,7 +953,7 @@ pub(crate) fn down(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
         press,
         takers,
         drag: scroller.map(|frame| Drag::new(frame, Some((x, y)), (x, y))),
-        samples: vec![(frame, x, y)],
+        samples: vec![Sample { frame, time: cx.i.touches.event_time(frame), x, y }],
         down: (x, y),
     });
     cx.refresh_touch_hover();
@@ -1103,7 +1131,7 @@ pub(crate) fn up(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
         // (measured, U14: a finger that took the frame over coasts it at its release before its own drag started, at
         // its samples' velocity: none for a lone sample)
         if drag.dragging || drag.taken {
-            release_frame(cx, drag.frame, &finger.samples);
+            release_frame(cx, drag.frame, &finger.samples, cx.i.touches.event_time(cx.i.touches.frame.get() + 1));
         }
         // Another finger on the frame takes it over (it starts counting at its next move)
         let mut fingers = cx.i.touches.fingers.borrow_mut();
@@ -1353,14 +1381,14 @@ fn write_canvas(cx: &Cx, frame: InstanceId, current: (f64, f64), next: (f64, f64
 }
 
 /// The release velocity per axis: GAIN x the mean of the velocities between the finger's last SAMPLES + 1 samples (where
-/// it came down or took the frame over, then its moves as `finger_moved` keeps them), px/s in the finger's direction
-fn release_velocity(cx: &Cx, samples: &[(u64, f64, f64)]) -> (f64, f64) {
-    let timed: Vec<(f64, f64, f64)> = samples.iter().filter_map(|&(frame, x, y)| cx.i.touches.time_of(frame).map(|t| (t, x, y))).collect();
+/// it came down or took the frame over, then its moves as `finger_moved` keeps them), those of moves up to SAMPLE_AGE
+/// before the lift at `lifted`, px/s in the finger's direction
+fn release_velocity(samples: &[Sample], lifted: f64) -> (f64, f64) {
     let mut velocities: Vec<(f64, f64)> = Vec::new();
-    for pair in timed.windows(2) {
-        let dt = pair[1].0 - pair[0].0;
-        if dt > 0.0 {
-            velocities.push(((pair[1].1 - pair[0].1) / dt, (pair[1].2 - pair[0].2) / dt));
+    for pair in samples.windows(2) {
+        let dt = pair[1].time - pair[0].time;
+        if dt > 0.0 && lifted - pair[1].time <= SAMPLE_AGE + 1e-6 {
+            velocities.push(((pair[1].x - pair[0].x) / dt, (pair[1].y - pair[0].y) / dt));
         }
     }
     let last = &velocities[velocities.len().saturating_sub(SAMPLES)..];
@@ -1373,14 +1401,15 @@ fn release_velocity(cx: &Cx, samples: &[(u64, f64, f64)]) -> (f64, f64) {
 }
 
 /// The dragging finger lifted: per axis the canvas springs back from past an edge, or coasts
-fn release_frame(cx: &Cx, frame: InstanceId, samples: &[(u64, f64, f64)]) {
+fn release_frame(cx: &Cx, frame: InstanceId, samples: &[Sample], lifted: f64) {
     if !cx.alive(frame) {
         return;
     }
     let g = geometry(cx, frame);
     let canvas = cx.vector2(frame, cx.i.n.CanvasPosition);
     // Measured (P6c): a release while the frame is not ScrollingEnabled does not coast
-    let (vx, vy) = if cx.is_false(frame, cx.i.n.ScrollingEnabled) { (0.0, 0.0) } else { release_velocity(cx, samples) };
+    let (vx, vy) = if cx.is_false(frame, cx.i.n.ScrollingEnabled) { (0.0, 0.0) } else { release_velocity(samples, lifted) };
+    let quick = f64::hypot(if g.allow.0 { vx } else { 0.0 }, if g.allow.1 { vy } else { 0.0 }) >= START;
     let coast = |allow: bool, c: f64, max: f64, v: f64| {
         let mut coast = Coast::default();
         if !allow {
@@ -1389,7 +1418,7 @@ fn release_frame(cx: &Cx, frame: InstanceId, samples: &[(u64, f64, f64)]) {
         if c < 0.0 || c > max {
             let target = if c < 0.0 { 0.0 } else { max };
             coast.spring = Some(Axis { position: c, velocity: 0.0, target });
-        } else if v.abs() >= STOP {
+        } else if quick {
             coast.velocity = v as f32;
         }
         coast
@@ -1418,8 +1447,20 @@ fn over(c: f64, max: f64) -> f64 {
     }
 }
 
-/// One frame of one axis: the coast moves the canvas (and bounces at an edge), the spring brings it back
-fn advance_axis(c: f64, coast: &mut Coast, max: f64, size: f64, elastic: bool, dt: f64) -> f64 {
+/// How far a coast moves the canvas in a frame of `dt`
+fn coast_step(coast: &Coast, dt: f64) -> f64 {
+    f32r(coast.velocity as f64 * f32r(STEP_SCALE * dt))
+}
+
+/// Whether a frame of `dt` is a coast's last: both axes' step together is under STOP_STEP
+fn ends(motion: &Motion, dt: f64) -> bool {
+    let dt = dt.max(SHORTEST_FRAME);
+    coast_step(&motion.x, dt).hypot(coast_step(&motion.y, dt)) < STOP_STEP
+}
+
+/// One frame of one axis: the coast moves the canvas (and bounces at an edge), the spring brings it back. `last`: the coast
+/// ends with this frame
+fn advance_axis(c: f64, coast: &mut Coast, max: f64, size: f64, elastic: bool, last: bool, dt: f64) -> f64 {
     let omega = spring_omega();
     if coast.handed {
         coast.velocity = 0.0;
@@ -1433,7 +1474,7 @@ fn advance_axis(c: f64, coast: &mut Coast, max: f64, size: f64, elastic: bool, d
         let v = coast.velocity as f64;
         let moved = f32r(c - f32r(v * h));
         let decayed = f32r(v * f32r(1.0 - FRICTION * h));
-        coast.velocity = if decayed.abs() < STOP { 0.0 } else { decayed as f32 };
+        coast.velocity = if last { 0.0 } else { decayed as f32 };
         if !elastic && ((c <= 0.0 && v > 0.0) || (c >= max && v < 0.0)) {
             // ElasticBehavior Never, measured: a coast at an edge heading out stops there; one that reaches the edge
             // stops at it (its velocity reads on for that frame)
@@ -1481,11 +1522,12 @@ fn advance(cx: &Cx, frame: InstanceId, motion: &mut Motion, dt: f64) {
     let g = geometry(cx, frame);
     let canvas = cx.vector2(frame, cx.i.n.CanvasPosition);
     let mut next = canvas;
+    let last = ends(motion, dt);
     if motion.x.active() {
-        next.0 = advance_axis(canvas.0, &mut motion.x, g.max.0, g.window.0, g.elastic, dt);
+        next.0 = advance_axis(canvas.0, &mut motion.x, g.max.0, g.window.0, g.elastic, last, dt);
     }
     if motion.y.active() {
-        next.1 = advance_axis(canvas.1, &mut motion.y, g.max.1, g.window.1, g.elastic, dt);
+        next.1 = advance_axis(canvas.1, &mut motion.y, g.max.1, g.window.1, g.elastic, last, dt);
     }
     write_canvas(cx, frame, canvas, next);
 }
@@ -1607,9 +1649,31 @@ mod tests {
             let mut coast = Coast { velocity: *velocity as f32, ..Default::default() };
             let mut c = *start;
             for (k, expected) in rows.iter().enumerate() {
-                c = advance_axis(c, &mut coast, 2700.0, 300.0, true, 1.0 / 60.0);
+                let last = coast_step(&coast, 1.0 / 60.0).abs() < STOP_STEP;
+                c = advance_axis(c, &mut coast, 2700.0, 300.0, true, last, 1.0 / 60.0);
                 assert!((c - expected).abs() <= 1.25, "{label} frame {}: r-interface {c:.4}, client {expected:.4}", k + 1);
             }
+        }
+    }
+
+    /// A coast goes about as far however many frames a second are drawn: from 250 px/s down to the end speed of a 240 fps
+    /// frame it covers (250 - 72.7) / 2.35 = 75 px, at 1,000 fps too, where its first frame moves it 0.25 px
+    #[test]
+    fn a_coast_covers_its_way_at_very_high_frame_rates() {
+        let covered = |fps: f64| {
+            let mut motion = Motion { x: Coast { velocity: 250.0, ..Default::default() }, y: Coast::default(), began: 0, stepped: 0 };
+            let (mut c, mut frames) = (1000.0, 0);
+            while motion.x.velocity != 0.0 && frames < 20_000 {
+                let last = ends(&motion, 1.0 / fps);
+                c = advance_axis(c, &mut motion.x, 2700.0, 300.0, true, last, 1.0 / fps);
+                frames += 1;
+            }
+            1000.0 - c
+        };
+        let at_240 = covered(240.0);
+        assert!((at_240 - 75.4).abs() < 1.0, "{at_240}");
+        for fps in [500.0, 1000.0, 4000.0] {
+            assert!((covered(fps) - at_240).abs() < 1.0, "{fps} fps: {} px, 240 fps: {at_240}", covered(fps));
         }
     }
 
