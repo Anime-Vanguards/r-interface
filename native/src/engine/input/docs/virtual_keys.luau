@@ -7,7 +7,8 @@
 local UIS = game:GetService("UserInputService")
 local CAS = game:GetService("ContextActionService")
 
--- The KeyCode, what its page says of it, and the lines the play test printed for it
+-- The KeyCode, what its page says of it, the lines the play test printed for it, and whether Roblox's player scripts, which ran in the
+-- play test, take the key first: only ButtonR3, the camera's, whose lines need them to run here too
 local KEYS = {
 	{ "None", "", { "Began Keyboard None Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=None", "Ended Keyboard None End delta=0, 0, 0 processed=false" } },
 	{ "Clear", "Only present on certain keyboards.", { "Action Begin Clear", "Began Keyboard Clear Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=Clear", "Action End Clear", "Ended Keyboard Clear End delta=0, 0, 0 processed=false" } },
@@ -67,7 +68,7 @@ local KEYS = {
 	{ "ButtonL3", "Gamepad `L3` button.", { "Action Begin ButtonL3", "Began Keyboard ButtonL3 Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonL3", "Action End ButtonL3", "Ended Keyboard ButtonL3 End delta=0, 0, 0 processed=false" } },
 	{ "ButtonR1", "Gamepad `R1` button.", { "Action Begin ButtonR1", "Began Keyboard ButtonR1 Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonR1", "Action End ButtonR1", "Ended Keyboard ButtonR1 End delta=0, 0, 0 processed=false" } },
 	{ "ButtonR2", "Gamepad `R2` button.", { "Action Begin ButtonR2", "Began Keyboard ButtonR2 Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonR2", "Action End ButtonR2", "Ended Keyboard ButtonR2 End delta=0, 0, 0 processed=false" } },
-	{ "ButtonR3", "Gamepad `R3` button.", { "Action Begin ButtonR3", "Began Keyboard ButtonR3 Begin delta=0, 0, 0 processed=true", "Changed MouseMovement None Change delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonR3", "Action End ButtonR3", "Ended Keyboard ButtonR3 End delta=0, 0, 0 processed=true" }, "In Studio, Roblox's own player scripts take this button first. This case runs without them" },
+	{ "ButtonR3", "Gamepad `R3` button.", { "Action Begin ButtonR3", "Began Keyboard ButtonR3 Begin delta=0, 0, 0 processed=true", "Changed MouseMovement None Change delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonR3", "Action End ButtonR3", "Ended Keyboard ButtonR3 End delta=0, 0, 0 processed=true" }, true },
 	{ "ButtonSelect", "Gamepad `Select` button.", { "Action Begin ButtonSelect", "Began Keyboard ButtonSelect Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=ButtonSelect", "Action End ButtonSelect", "Ended Keyboard ButtonSelect End delta=0, 0, 0 processed=false" } },
 	{ "DPadDown", "Down arrow on a gamepad D-pad.", { "Action Begin DPadDown", "Began Keyboard DPadDown Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=DPadDown", "Action End DPadDown", "Ended Keyboard DPadDown End delta=0, 0, 0 processed=false" } },
 	{ "DPadLeft", "Left arrow on a gamepad D-pad.", { "Action Begin DPadLeft", "Began Keyboard DPadLeft Begin delta=0, 0, 0 processed=false", "IsKeyDown true pressed=DPadLeft", "Action End DPadLeft", "Ended Keyboard DPadLeft End delta=0, 0, 0 processed=false" } },
@@ -130,14 +131,19 @@ local function Sent(Virtual, Code)
 	return Seen, Bound
 end
 
-for _, Row in KEYS do
+local function KeyCase(Row, Options)
 	local Code, Quote, Expected = Enum.KeyCode[Row[1]], Row[2], Row[3]
 	Case(`KeyCode.{Row[1]}`, Quote, function()
 		Eq(table.concat(Sent(UIS:CreateVirtualInput(), Code), "; "), table.concat(Expected, "; "), "what UserInputService and ContextActionService report")
 		-- The probe logged held keys during the press. Check both device lists after release too.
 		Eq(#UIS:GetKeysPressed(), 0, "held keys after release")
 		Eq(#UIS:GetConnectedGamepads(), 0, "no gamepad connected by SendKey")
-	end, if Row[4] then { known = Row[4] } else nil)
+	end, Options)
+end
+for _, Row in KEYS do
+	if not Row[4] then
+		KeyCase(Row, nil)
+	end
 end
 
 -- VirtualInput:SendKey (create.roblox.com/docs/reference/engine/classes/VirtualInput#SendKey).
@@ -170,3 +176,12 @@ Case("VirtualInput:SendKey", "It also throws if the requested key is permanently
 	Check(Enum.KeyCode.F9, Reserved)
 	Delivered(Enum.KeyCode.F10)
 end, { covers = { "KeyCode.F7", "KeyCode.F9" } })
+
+-- Last, as the player scripts stay once they run: they come from the machine's Studio install, as in modes.luau
+Install(PlayerScripts())
+Frames(30)
+for _, Row in KEYS do
+	if Row[4] then
+		KeyCase(Row, { install = true })
+	end
+end
