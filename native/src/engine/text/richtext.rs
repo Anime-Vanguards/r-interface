@@ -6,6 +6,8 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use r_engine::gui::features::FeaturesInGui;
+
 use super::fonts::FontRegistry;
 use super::layout::{Glyph, LayoutParams, Prepared, TextLayout, line_ascent, rich_scaled_pixels, rich_size_for, round_pen, shape_paragraph, size_multiplier};
 use super::num::{clamp, f32r, lmax, tonumber};
@@ -596,6 +598,7 @@ impl TextEngine {
         hasher.bytes(params.family.as_bytes());
         hasher.u64(params.weight.to_bits());
         hasher.bytes(params.style.as_bytes());
+        hasher.u64(params.features.bits());
         hasher.bytes(params.text);
         // (sized runs scale with a rich TextScaled size and clamp to a UITextSizeConstraint: `run_pixels`;
         // text with no `<font size>` run, and none whose face has another size factor than the label's, ignores both and shares
@@ -621,7 +624,7 @@ impl TextEngine {
             [u64::MAX; 7]
         };
         let hash = hasher.finish();
-        let key = (base_size.to_bits(), scale.to_bits(), params.pixel_scale.to_bits(), params.weight.to_bits(), run_key);
+        let key = (base_size.to_bits(), scale.to_bits(), params.pixel_scale.to_bits(), params.weight.to_bits(), params.features.bits(), run_key);
         let mut shaped = None;
         if let Some(bucket) = self.rich_shape_cache.get(&hash) {
             for entry in bucket {
@@ -708,7 +711,8 @@ impl TextEngine {
             }
             let _ = write!(
                 cache_key,
-                "{family}/{weight:?}/{font_style}/{size:?}/{}{}",
+                "{family}/{weight:?}/{font_style}/{size:?}/{}{}{}",
+                params.features.bits(),
                 u8::from(style.uppercase),
                 u8::from(style.small_caps)
             );
@@ -720,7 +724,8 @@ impl TextEngine {
             } else {
                 &run.text
             };
-            let extra: Option<&[&str]> = if style.small_caps { Some(&["smcp"]) } else { None };
+            let extra: Vec<&str> = params.features.tags().chain(style.small_caps.then_some("smcp")).collect();
+            let extra = (!extra.is_empty()).then_some(&extra[..]);
 
             points.clear();
             super::utf8::codepoints_into(text, &mut points);

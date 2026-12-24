@@ -9,6 +9,8 @@
 
 use std::sync::Arc;
 
+use r_engine::gui::features::{Features, FeaturesInGui};
+
 use super::fonts::{FaceId, FontRegistry};
 use super::num::{clamp, f32r, idiv, lmax};
 use super::opentype::{Font, Script, combining};
@@ -161,6 +163,8 @@ pub struct LayoutParams<'a> {
     pub run_bounds: Option<(f64, f64)>,
     /// The label's own TextSize, which rich TextScaled scales like a run's (`text_size` may be the size picked)
     pub label_size: f64,
+    /// OpenTypeFeatures: what the shaper turns on and off beside the features it always applies
+    pub features: Features,
 }
 
 impl<'a> LayoutParams<'a> {
@@ -185,6 +189,7 @@ impl<'a> LayoutParams<'a> {
             scaled_from: None,
             run_bounds: None,
             label_size: text_size,
+            features: Features::default(),
         }
     }
 }
@@ -502,6 +507,7 @@ fn hidden(code: u32) -> bool {
 /// its own, and the kern into that letter is not applied. Measured (Studio 0.751): `1, "quoted", Diva's & co` is drawn with
 /// all 17 glyphs from the "q" on where the pen without the kern of `"q` puts them (recording ui-richtext/tags-breaks-escapes), as
 /// TextService measures ".T" unkerned and "a.T" kerned (r-engine's text_measure.rs, recording parity/text_fit).
+/// `extra`: features turned on ("zero") and off ("-liga") beside the ones every text has ([`Font::shape`]), in the text's own face.
 pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face: FaceId, size: f64, extra: Option<&[&str]>, script: &mut Option<Script>, out: &mut Vec<Glyph>) {
     if codepoints.is_empty() {
         return;
@@ -1585,17 +1591,19 @@ pub(crate) fn opt_bits(value: Option<f64>) -> u64 {
 impl TextEngine {
     /// Plain shaped paragraphs per (font, size, text) (`ShapedParagraphs`), so a new box only wraps
     /// again. The glyph arrays are shared: never mutated.
-    fn shaped_paragraphs(&mut self, text: &[u8], family: &str, weight: f64, style: &str, face: FaceId, size: f64) -> Arc<Vec<Vec<Glyph>>> {
+    fn shaped_paragraphs(&mut self, params: &LayoutParams, face: FaceId, size: f64) -> Arc<Vec<Vec<Glyph>>> {
+        let LayoutParams { text, family, weight, style, features, .. } = *params;
         let mut hasher = KeyHasher::new();
         hasher.bytes(family.as_bytes());
         hasher.u64(weight.to_bits());
         hasher.bytes(style.as_bytes());
         hasher.u64(size.to_bits());
+        hasher.u64(features.bits());
         hasher.bytes(text);
         let hash = hasher.finish();
         if let Some(bucket) = self.shape_cache.get(&hash) {
             for entry in bucket {
-                if &*entry.family == family && entry.weight == weight.to_bits() && &*entry.style == style && entry.size == size.to_bits() && &*entry.text == text {
+                if &*entry.family == family && entry.weight == weight.to_bits() && &*entry.style == style && entry.size == size.to_bits() && entry.features == features.bits() && &*entry.text == text {
                     cache_counts::hit(Cache::Shapes);
                     return entry.value.clone();
                 }
@@ -1603,12 +1611,14 @@ impl TextEngine {
         }
         cache_counts::miss(Cache::Shapes);
 
+        let extra: Vec<&str> = features.tags().collect();
+        let extra = (!extra.is_empty()).then_some(&extra[..]);
         let mut points = std::mem::take(&mut self.scratch_codepoints);
         points.clear();
         codepoints_into(text, &mut points);
         let mut result: Vec<Vec<Glyph>> = if !text.contains(&b'\n') {
             let mut shaped = Vec::new();
-            shape_paragraph(&mut self.fonts, &points, face, size, None, &mut None, &mut shaped);
+            shape_paragraph(&mut self.fonts, &points, face, size, extra, &mut None, &mut shaped);
             vec![shaped]
         } else {
             let mut result: Vec<Vec<Glyph>> = Vec::new();
@@ -1618,7 +1628,7 @@ impl TextEngine {
                 if entry.0 == 10 {
                     paragraph.extend(paragraph.last().is_some_and(|before| before.0 == 13).then_some(entry));
                     let mut shaped = Vec::new();
-                    shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut script, &mut shaped);
+                    shape_paragraph(&mut self.fonts, &paragraph, face, size, extra, &mut script, &mut shaped);
                     result.push(shaped);
                     paragraph.clear();
                 } else {
@@ -1626,7 +1636,7 @@ impl TextEngine {
                 }
             }
             let mut shaped = Vec::new();
-            shape_paragraph(&mut self.fonts, &paragraph, face, size, None, &mut script, &mut shaped);
+            shape_paragraph(&mut self.fonts, &paragraph, face, size, extra, &mut script, &mut shaped);
             result.push(shaped);
             result
         };
@@ -1645,6 +1655,7 @@ impl TextEngine {
             weight: weight.to_bits(),
             style: style.into(),
             size: size.to_bits(),
+            features: features.bits(),
             text: text.into(),
             value: value.clone(),
         });
@@ -1730,6 +1741,7 @@ impl TextEngine {
         hasher.u64(line_factor.to_bits());
         hasher.u64(truncate as u64);
         hasher.u64(params.direction as u64);
+        hasher.u64(params.features.bits());
         hasher.u64(u64::from(box_wrap));
         hasher.u64(opt_bits(empty_height));
         let min_line = prepared.map_or(0.0, |prepared| prepared.min_line);
@@ -1747,6 +1759,7 @@ impl TextEngine {
             line_factor: line_factor.to_bits(),
             truncate,
             direction: params.direction,
+            features: params.features.bits(),
             box_wrap,
             empty_height: opt_bits(empty_height),
             min_line: min_line.to_bits(),
@@ -1766,7 +1779,7 @@ impl TextEngine {
             Some(prepared) => (prepared.paragraphs, Some(prepared.paragraph_sizes)),
             None => match face {
                 Some(face) => {
-                    plain_paragraphs = self.shaped_paragraphs(params.text, params.family, params.weight, params.style, face, size);
+                    plain_paragraphs = self.shaped_paragraphs(params, face, size);
                     (&plain_paragraphs[..], None)
                 }
                 None => (&[], None),

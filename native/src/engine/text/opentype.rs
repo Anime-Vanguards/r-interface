@@ -798,6 +798,10 @@ impl Font {
         }
         let mut features: Vec<[u8; 4]> = DEFAULT_GSUB.iter().map(|tag| **tag).collect();
         for tag in &key {
+            if let Some(off) = tag.strip_prefix('-') {
+                features.retain(|tag| tag != off.as_bytes());
+                continue;
+            }
             let bytes = tag.as_bytes();
             if bytes.len() == 4 {
                 features.push([bytes[0], bytes[1], bytes[2], bytes[3]]);
@@ -998,8 +1002,8 @@ impl Font {
         }
     }
 
-    /// `OpenType.Shape`: shapes (code, cluster) pairs with the default features (plus `extra` GSUB
-    /// features) of `script`; advances and offsets in font units.
+    /// `OpenType.Shape`: shapes (code, cluster) pairs with the default features (`extra` GSUB features added, "zero",
+    /// or left out, "-liga") of `script`; advances and offsets in font units.
     pub fn shape(&self, codepoints: &[(u32, u32)], extra: Option<&[&str]>, script: Script) -> Vec<GlyphInfo> {
         if codepoints.iter().any(|&(code, _)| shaped(code) || arabic(code) || combining(code))
             && let Some(shaped) = self.shape_harfbuzz(codepoints, extra)

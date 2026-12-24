@@ -72,6 +72,8 @@ pub(crate) struct MeasureKey<'a> {
     pub line_factor: u64,
     pub truncate: Truncate,
     pub direction: TextDirection,
+    /// OpenTypeFeatures (`Features::bits`)
+    pub features: u64,
     /// A plain TextBox's wrap (`LayoutParams::box_wrap`)
     pub box_wrap: bool,
     pub empty_height: u64,
@@ -85,7 +87,7 @@ pub(crate) struct MeasureEntry {
     style: Box<str>,
     cache_key: Box<str>,
     text: Box<[u8]>,
-    numbers: [u64; 9],
+    numbers: [u64; 10],
     truncate: Truncate,
     direction: TextDirection,
     value: Arc<TextLayout>,
@@ -96,12 +98,13 @@ pub(crate) struct ShapeEntry {
     pub weight: u64,
     pub style: Box<str>,
     pub size: u64,
+    pub features: u64,
     pub text: Box<[u8]>,
     pub value: Arc<Vec<Vec<Glyph>>>,
 }
 
 pub(crate) struct RichShapeEntry {
-    pub key: (u64, u64, u64, u64, [u64; 7]),
+    pub key: (u64, u64, u64, u64, u64, [u64; 7]),
     pub family: Box<str>,
     pub style: Box<str>,
     pub text: Box<[u8]>,
@@ -149,8 +152,8 @@ impl TextEngine {
         self.fonts.face(id)
     }
 
-    fn measure_numbers(key: &MeasureKey) -> [u64; 9] {
-        [key.weight, key.size, key.max_width, key.max_height, key.box_width, key.line_factor, key.empty_height, key.min_line, u64::from(key.box_wrap)]
+    fn measure_numbers(key: &MeasureKey) -> [u64; 10] {
+        [key.weight, key.size, key.max_width, key.max_height, key.box_width, key.line_factor, key.empty_height, key.min_line, key.features, u64::from(key.box_wrap)]
     }
 
     pub(crate) fn measure_lookup(&self, hash: u64, key: &MeasureKey) -> Option<Arc<TextLayout>> {

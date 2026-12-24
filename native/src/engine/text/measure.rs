@@ -187,6 +187,7 @@ impl TextEngine {
                 scaled_from,
                 run_bounds,
                 label_size: text_size,
+                features: object.features,
             };
             if let Some(parsed) = parsed_ref { engine.layout_rich_parsed(&params, parsed) } else { engine.layout_plain(&params) }
         };
@@ -442,6 +443,7 @@ impl TextEngine {
                 scaled_from: None,
                 run_bounds: None,
                 label_size: 100.0,
+                features: object.features,
             };
             if let Some(parsed) = parsed { engine.layout_rich_parsed(&params, parsed) } else { engine.layout_plain(&params) }
         };
