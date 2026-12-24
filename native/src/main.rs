@@ -204,11 +204,11 @@ fn main() -> anyhow::Result<()> {
         Some("play") => std::process::exit(r_interface::play::cli(&argv[2..])),
         // `r-interface play-standby [<place>] ...`: zero-VRAM pre-booted standby host for sub-250 ms wake (play/standby.rs)
         Some("play-standby") => std::process::exit(r_interface::play::standby::cli(&argv[2..])),
-        // `r-interface viewport-worker [--offline]`: ViewportFrames drawn for another r-interface process (viewports.rs)
+        // `r-interface viewport-worker [--offline]`: ViewportFrames drawn for another r-interface process (viewport_worker.rs)
         #[cfg(feature = "desktop")]
         Some("viewport-worker") => {
             r_interface::process::watch_parent("viewport-worker");
-            std::process::exit(r_interface::viewports::serve_cli(&argv[2..]));
+            std::process::exit(r_interface::viewport_worker::serve_cli(&argv[2..]));
         }
         // `r-interface doctor [--json]`: what this install uses and is missing, with how to fix it (doctor.rs)
         Some("doctor") => std::process::exit(r_interface::doctor::cli(&argv[2..])),

@@ -86,6 +86,8 @@ pub mod summary;
 /// `r-interface sweep` (also the Node CLI's `sweep`): every story of a project rendered and reported on
 #[cfg(feature = "native")]
 pub mod sweep;
+#[cfg(feature = "desktop")]
+pub mod viewport_worker;
 #[cfg(feature = "native")]
 pub mod viewports;
 #[cfg(feature = "native")]

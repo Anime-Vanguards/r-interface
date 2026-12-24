@@ -3,7 +3,7 @@
 //! `r-interface-viewport://<slot>/<digest>`); this module starts the worker, asks it for each snapshot's
 //! picture and hands back the PNG, which then takes the ordinary image path. The worker is
 //! r-object's `r-object viewport-worker`, or without one this program's own `r-interface viewport-worker`
-//! ([`serve_cli`]), which runs the r-object it is built with; it keeps the GPU and its caches warm between
+//! (viewport_worker.rs), which runs the r-object it is built with; it keeps the GPU and its caches warm between
 //! requests and exits when its stdin closes.
 //!
 //! The same worker answers the model bundle requests of a project that mounts bundles lazily
@@ -45,36 +45,11 @@ const R_OBJECT_RELEASES: &str = "https://github.com/Anime-Vanguards/r-object/rel
 static OWN: OnceLock<PathBuf> = OnceLock::new();
 
 /// Has ViewportFrames drawn by this program where no other worker is found: for a `main` that hands `viewport-worker` to
-/// [`serve_cli`]
+/// `viewport_worker::serve_cli`
 #[cfg(feature = "desktop")]
 pub fn offer_own() {
     if let Ok(program) = std::env::current_exe() {
         let _ = OWN.set(program);
-    }
-}
-
-/// `r-interface viewport-worker [--offline]`: r-object's worker (`r-object viewport-worker`) run by the r-object this program is
-/// built with, on r-object's own caches beside r-interface's
-#[cfg(feature = "desktop")]
-pub fn serve_cli(args: &[String]) -> i32 {
-    let offline = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => false,
-        ["--offline"] => true,
-        ["--help"] => {
-            println!("usage: r-interface viewport-worker [--offline]\nDraws ViewportFrames for r-interface: one JSON request a line on stdin, one JSON reply a line on stdout.");
-            return 0;
-        }
-        _ => {
-            eprintln!("usage: r-interface viewport-worker [--offline]");
-            return 64;
-        }
-    };
-    match r_object::viewport::serve(crate::backdrop::r_object_assets(&crate::engine::default_repo(), offline), &mut ()) {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("r-interface viewport-worker: {error:#}");
-            1
-        }
     }
 }
 
