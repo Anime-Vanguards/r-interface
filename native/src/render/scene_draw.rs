@@ -1600,7 +1600,7 @@ impl DrawPreparer {
         let _raster_scope = crate::microprofile::scope_detail("Rasterize layers (parallel)", self.pending.len() as u64);
         use rayon::prelude::*;
         let pixels: u64 = self.pending.iter().map(|p| u64::from(p.width) * u64::from(p.height)).sum();
-        let serial = self.pending.len() == 1 || pixels < SERIAL_RASTER_PIXELS;
+        let serial = !cfg!(feature = "native") || self.pending.len() == 1 || pixels < SERIAL_RASTER_PIXELS;
         let raster = |p: PendingRaster| {
             let kind = raster_kind(&p);
             let done = match p.work {
@@ -4943,9 +4943,15 @@ fn shadow_alpha_bytes(origin: [f64; 2], centre: [f64; 2], size: [u32; 2], rect: 
     alpha
 }
 
+#[cfg(not(feature = "native"))]
+fn raster_pool() -> Option<&'static rayon::ThreadPool> {
+    None
+}
+
 /// The pool a frame's layers are rasterized on: threads of their own, so they never wait behind other work handed to
 /// the process's global pool (r-object's world draw: its light grid, particles, prewarm). R_INTERFACE_GUI_POOL=0: the
 /// global pool.
+#[cfg(feature = "native")]
 fn raster_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {

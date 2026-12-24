@@ -119,6 +119,9 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: native
         run: cargo build --release --locked
+      - name: Check the web feature on Windows
+        working-directory: native
+        run: cargo check --release --locked --no-default-features --features web
       # native-assets.mjs runs `r-interface assets`: the binary the step above built
       - name: Node checks
         if: ${{ !cancelled() }}
