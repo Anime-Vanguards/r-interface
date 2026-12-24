@@ -87,8 +87,7 @@ pub struct TextMeasure {
     /// Quad scale for the renderer (unfloored over floored pixel size), None when 1.
     pub quad_scale: Option<f64>,
     /// TextScaled text in a BillboardGui ([`TextEngine::billboard_scaled`]): `layout` is the text's at TextSize 100,
-    /// drawn scaled by this factor (its pens, line tops and glyphs; the glyphs unhinted at the scaled size). None
-    /// otherwise.
+    /// drawn scaled by this factor (its pens, line tops and glyphs). None otherwise.
     pub world_scale: Option<f64>,
     /// Whether the text as laid out fits its box, the half of TextFits the layout gives (`TextLayout::fits`): a
     /// BillboardGui's TextScaled text keeps the ScreenGui rule's ([`TextEngine::billboard_scaled`]).
@@ -382,7 +381,8 @@ impl TextEngine {
             // others (text_bounds); TextFits stays the ScreenGui rule's (a 0.747 client: MinTextSize 30 in a 40 x 22
             // billboard label reads false while its text, ignoring the constraint, fits)
             let exact = |px: f64| f32r(px * k / dpi);
-            let bounds = |px: f64| if dpi == 1.0 { exact(px) } else { text_bounds(exact(px)) };
+            // (a last digit over a whole px is that px: ui-world/billboard-text-aligned-large's two lines of 24.75 px read 33)
+            let bounds = |px: f64| if dpi == 1.0 { exact(px) } else { text_bounds(exact(px) - 1e-5) };
             let (x, y) = (bounds(layout.fit_width), bounds(layout.height));
             measured = TextMeasure {
                 text_size: 100.0 * k,
@@ -466,7 +466,8 @@ impl TextEngine {
         }
         // The fit, exact: the lines found bound it by their height or their widest line
         let fit = lmin(box_h / fitting.height, if fitting.fit_width > 0.0 { box_w / fitting.fit_width } else { f64::INFINITY });
-        Some((fitting, lmin(1.0, 0.99 * fit)))
+        // (float32 steps: ui-world/billboard-text-sizes-1x, 126 sizes to the bit)
+        Some((fitting, lmin(1.0, f32r(f32r(0.99) * f32r(fit)))))
     }
 
     /// Rich TextScaled's size search (round 4,

@@ -289,15 +289,40 @@ pub(crate) fn text_quarter(text: &Value, x: Option<&Value>, rotated: bool) -> Op
     Some((((x - x.floor()) * 4.0 + 0.5).floor() as u8) & 3)
 }
 
-/// Whether a scene text is drawn soft (`soft`: a BillboardGui's TextScaled text, engine/export.rs world_text_lines): its
-/// glyphs rasterized unhinted (`UNHINTED`). render/text.rs reads it the same way.
-pub(crate) fn text_soft(text: &Value) -> bool {
-    text.get("soft").and_then(Value::as_bool) == Some(true)
+/// The field a glyph of a BillboardGui's text is drawn from: the ppem of its master (`field_style`), the device px a texel
+/// covers, and the factor its strokes are scaled by. None for other text, and for the flat text a billboard draws up to 33 px.
+/// `text.field` (engine/export.rs) is the factor TextScaled text is drawn scaled by, its glyphs laid out at TextSize 100, and 1 for
+/// text of a fixed size. Measured (Roblox client 0.751 at device scales 1 and 1.5, a white-on-black billboard, sizes 6 to 100 px
+/// and 400): text of px 33 and less is a ScreenGui's, pixel for pixel; from 34 it is drawn from the glyph's distance field (`glow_field`), px 34 to 55 from the master of
+/// TextSize 34 and px 56 on from the one of 56, each rasterized a size larger. TextScaled text is drawn at the next multiple of 6
+/// GUI px and scaled down to its size, its outlines too: that larger size picks the raster or the master (54.2 px, 36.1 GUI px at
+/// 1.5, comes from the master of 56, as text of 63 px does).
+pub(crate) fn billboard_field(text: &Value, font: &Value, ppem: f64, scale: f64) -> Option<(f64, f64, f64)> {
+    let (size, drawn, _) = billboard_size(text, font, ppem, scale)?;
+    let master = if drawn < 56.0 { 34.0 } else { 56.0 };
+    (drawn >= 34.0).then(|| (size_ppem(font, master), size / master, size / drawn))
 }
-
-/// A soft text's glyph style: the unhinted token last.
-fn soft_style(style: Option<String>, soft: bool) -> Option<String> {
-    if soft { Some(unhinted_style(style.as_deref())) } else { style }
+/// The raster small TextScaled text in a BillboardGui is drawn from, as (its ppem, the factor its quad is scaled by): the glyph at
+/// the TextSize that is the next multiple of 6 GUI px, while that is up to 33 device px (`billboard_field` from there on). Its
+/// quad is a fractional size's (render/text.rs `placed_quad`), at the exact pen. Measured (Roblox client 0.751): 15.3 GUI px come
+/// from 18, 19.8 from 24 and 25.6 from 30, at device scales 1 and 1.5.
+pub(crate) fn billboard_raster(text: &Value, font: &Value, ppem: f64, scale: f64) -> Option<(f64, f64)> {
+    let (size, drawn, scaled) = billboard_size(text, font, ppem, scale)?;
+    (scaled && drawn < 34.0).then(|| (size_ppem(font, drawn), size / drawn))
+}
+/// The device px a BillboardGui's text is, the size its letters are drawn at before they are scaled to it, and whether they are
+fn billboard_size(text: &Value, font: &Value, ppem: f64, scale: f64) -> Option<(f64, f64, bool)> {
+    let by = text.get("field").and_then(Value::as_f64).filter(|by| *by > 0.0)?;
+    let (upem, units) = (font.get("unitsPerEm").and_then(Value::as_f64).unwrap_or(1.0), crate::render::text::size_units(font));
+    // (the ppem of S px spreads over S + 1: render/text.rs font_size)
+    let size = ((ppem / by * units / upem).round() - 1.0) * by;
+    let scaled = by != 1.0;
+    let drawn = if scaled { ((size / scale / 6.0).ceil() * 6.0 * scale).floor() } else { size };
+    (size > 0.0).then_some((size, drawn, scaled))
+}
+/// The ppem of a font at `size` px
+fn size_ppem(font: &Value, size: f64) -> f64 {
+    (size + 1.0) * font.get("unitsPerEm").and_then(Value::as_f64).unwrap_or(1.0) / crate::render::text::size_units(font)
 }
 
 /// The style token of a glyph rasterized without hinting: the glyphs under a text shadow's glow (a
@@ -306,8 +331,6 @@ pub const UNHINTED: &str = "u";
 /// `style` with the unhinted token
 pub fn unhinted_style(style: Option<&str>) -> String {
     match style.filter(|style| !style.is_empty()) {
-        // (a soft text's glyphs are unhinted already: their glow's are the same)
-        Some(style) if style.split('+').any(|token| token == UNHINTED) => style.to_string(),
         Some(style) => format!("{style}+{UNHINTED}"),
         None => UNHINTED.to_string(),
     }
@@ -490,7 +513,6 @@ pub fn atlas_entries(scene: &Value) -> Vec<AtlasEntry> {
             .collect();
         let runs = as_array(text.get("runs"));
         let glow = text_glow(node);
-        let soft = text_soft(text);
         for line in as_array(text.get("lines")) {
             let copies = as_array(line.get("copies"));
             for (row_index, row) in as_array(line.get("glyphs")).iter().enumerate() {
@@ -514,17 +536,32 @@ pub fn atlas_entries(scene: &Value) -> Vec<AtlasEntry> {
                     continue;
                 };
                 let run = row.get(4).and_then(|position| index(runs, position)).filter(|run| truthy(Some(run)));
+                let field = billboard_field(text, font, ppem, scale).map(|(master, ..)| master);
+                let small = billboard_raster(text, font, ppem, scale).is_some();
                 // (a glyph over the raster cap: the cap's raster, `raster_ppem`)
                 let (ppem, enlarged) = crate::render::text::drawn_ppem(text, run, font, ppem, scale);
+                if let Some(master) = field {
+                    want(AtlasEntry {
+                        font_file: file.to_string(),
+                        ppem: master,
+                        glyph,
+                        stroke_px: 0.0,
+                        font_index,
+                        style: Some(field_style(text_glyph_style(None, text_bold_strength(text, run, font, master), None).as_deref())),
+                    });
+                    if !glow {
+                        continue;
+                    }
+                }
                 let bold = text_bold_strength(text, run, font, ppem);
-                let quarter = text_quarter(text, row.get(2), node.get("matrix").is_some_and(Value::is_array));
+                let quarter = text_quarter(text, row.get(2), small || node.get("matrix").is_some_and(Value::is_array));
                 want(AtlasEntry {
                     font_file: file.to_string(),
                     ppem,
                     glyph,
                     stroke_px: 0.0,
                     font_index,
-                    style: soft_style(text_glyph_style(None, bold, quarter), soft),
+                    style: text_glyph_style(None, bold, quarter),
                 });
                 if glow {
                     want(AtlasEntry {
@@ -574,7 +611,7 @@ pub fn atlas_entries(scene: &Value) -> Vec<AtlasEntry> {
                             glyph,
                             stroke_px: px,
                             font_index,
-                            style: soft_style(text_glyph_style(text_stroke_join(stroke), bold, quarter), soft),
+                            style: text_glyph_style(text_stroke_join(stroke), bold, quarter),
                         });
                     }
                 }
@@ -1266,25 +1303,34 @@ mod tests {
         assert_eq!(unhinted_style(Some("b42+q3")), "b42+q3+u");
         assert_eq!(field_style(Some("b42")), "b42+f");
     }
-    /// A BillboardGui's TextScaled text (`soft`, engine/export.rs world_text_lines) wants its glyphs unhinted at their
-    /// quarter-pixel phases, its stroked ones too, and its glow's are the same glyphs.
+    /// A BillboardGui's text (`field`): flat glyphs up to 33 px, one field a glyph from 34 (the master of TextSize 34, then 56), its
+    /// strokes drawn from the same one; TextScaled text the raster of the next multiple of 6 GUI px, and a field once that is over 33 px.
     #[test]
-    fn a_soft_text_wants_unhinted_glyphs() {
-        let scene = |soft: bool, shadow: Value| {
-            json!({
+    fn a_billboards_large_text_wants_fields() {
+        // (1000 units an em, 1200 a line: a master of TextSize S is (S + 1) / 1.2 ppem)
+        let keys = |field: Value, size: f64, shadow: Value| {
+            let by = field.as_f64().unwrap_or(1.0);
+            let scene = json!({
                 "viewport": {"scale": 1},
                 "fonts": [{"file": "a.ttf", "weight": 400, "ascender": 900, "descender": -300, "unitsPerEm": 1000}],
-                "nodes": [{"text": {"subpixel": 4, "soft": soft, "lines": [{"glyphs": [[0, 5, 0.5, 13.25]]}]}, "shadows": [shadow],
+                "nodes": [{"text": {"subpixel": 4, "field": field, "lines": [{"glyphs": [[0, 5, 0.5, (size + 1.0) / 1.2 * by]]}]}, "shadows": [shadow],
                     "strokes": [{"mode": "Contextual", "thickness": 1}]}]
-            })
+            });
+            atlas_entries(&scene).iter().map(|entry| (entry.ppem * 1.2 - 1.0).round().to_string() + entry.style.as_deref().unwrap_or("") + if entry.stroke_px > 0.0 { "s" } else { "" }).collect::<Vec<_>>()
         };
-        let keys = |soft: bool, shadow: Value| atlas_entries(&scene(soft, shadow)).iter().map(AtlasEntry::key).collect::<Vec<String>>();
-        assert_eq!(keys(true, json!({})), ["0|13.25|5|0|q2+u", "0|13.25|5|1|q2+u"]);
-        assert_eq!(keys(false, json!({})), ["0|13.25|5|0|q2", "0|13.25|5|1|q2"]);
-        // (its glow wants the same unhinted glyphs, and the field at the master size)
-        assert_eq!(keys(true, json!({"mode": "Text", "blur": 4})), ["0|13.25|5|0|q2+u", "0|29.166666666666668|5|0|f", "0|13.25|5|1|q2+u"]);
-        assert_eq!(unhinted_style(Some("q2+u")), "q2+u");
-        assert!(text_soft(&json!({"soft": true})) && !text_soft(&json!({"soft": false})) && !text_soft(&json!({})));
+        assert_eq!(keys(Value::Null, 40.0, json!({})), ["40q2", "40q2s"]);
+        assert_eq!(keys(json!(1), 33.0, json!({})), ["33q2", "33q2s"]);
+        assert_eq!(keys(json!(1), 34.0, json!({})), ["34f"]);
+        assert_eq!(keys(json!(1), 55.0, json!({})), ["34f"]);
+        assert_eq!(keys(json!(1), 56.0, json!({})), ["56f"]);
+        assert_eq!(keys(json!(0.2), 100.0, json!({})), ["24q0", "24q0s"]);
+        assert_eq!(keys(json!(0.3), 100.0, json!({})), ["30q0", "30q0s"]);
+        assert_eq!(keys(json!(0.31), 100.0, json!({})), ["34f"]);
+        assert_eq!(keys(json!(0.539), 100.0, json!({})), ["34f"]);
+        assert_eq!(keys(json!(0.5445), 100.0, json!({})), ["56f"]);
+        assert_eq!(keys(json!(0.6), 100.0, json!({})), ["56f"]);
+        // (under a glow: the glow's glyphs too, its field the same one)
+        assert_eq!(keys(json!(1), 40.0, json!({"mode": "Text", "blur": 4})), ["34f", "40q2", "40q2+u", "40q2s"]);
     }
     #[test]
     fn entries_keep_map_order_and_variants() {

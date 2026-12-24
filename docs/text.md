@@ -24,7 +24,7 @@ At device scales 1 and 2 the pen and glyph scenes were recorded by our own autom
 pixel that differs there either (0 of 2,295,000 at scale 1, 0 of 9,180,000 at scale 2, leaving out the pen scene's row
 that moves with the clock).
 
-Not measured: phones. `TextScaled` text on a `BillboardGui` still stands at quarter pixels.
+Not measured: phones. Text of a `BillboardGui` that is large or `TextScaled` has a rule of its own ([below](#textscaled-in-a-billboardgui)).
 
 ## Fonts and fallback
 
@@ -86,8 +86,17 @@ beside the same labels in a `ScreenGui`:
 - A `UITextSizeConstraint` is ignored (`MaxTextSize` 12 in an 80 x 22 box: 19.36).
 - `TextBounds` are the scaled layout's, with the whitespace that ends a paragraph hanging: fractional at device scale 1
   (37.8675 x 16.83), rounded up to whole logical px at others. `TextFits` keeps the `ScreenGui` rule's.
-- Each glyph stands at its 100 px pen times the factor, at quarter pixels, rasterized without hinting at its scaled size.
-  The client's glyphs are softer still (a distance field's edges), and r-interface does not match that.
+- Each glyph stands at its 100 px pen times the factor. The box's left edge, right edge or centre, whichever the text is
+  aligned to, lands on a whole device pixel first, and so does the top of the text.
+- Letters come from the raster at the next multiple of 6 logical px (15.3 px from 18), scaled down, while that is up to 33
+  device px.
+
+A client draws larger letters, 34 device px and up, from distance fields, so their corners are a little round (client 0.751,
+device scales 1 and 1.5):
+
+- A letter comes from its field at `TextSize` 34 up to 55 device px and at 56 above that, stretched over whole device pixels.
+- A `UIStroke` is the same field cut further out. `TextStroke` is four copies of the letters, as elsewhere.
+- Text of up to 33 device px that isn't `TextScaled` is drawn as in a `ScreenGui`.
 
 A `SurfaceGui`'s `TextScaled` text keeps the whole sizes of a `ScreenGui`.
 

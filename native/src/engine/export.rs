@@ -322,6 +322,11 @@ impl Ctx<'_> {
         class.is_some_and(|c| self.reflection.class(self.class(id)).is_a(c))
     }
 
+    /// Whether `id` is content of a BillboardGui sent as a ScreenGui (r-engine's gui/world.rs)
+    fn in_billboard(&self, id: InstanceId) -> bool {
+        WorldGui::of(self.state, self.layout.find_root(self.state, self.reflection, id)) == Some(WorldGui::Billboard)
+    }
+
     /// `Class.Name == name`
     fn is_exactly(&self, id: InstanceId, class: Option<ClassId>) -> bool {
         class.is_some() && Some(self.class(id)) == class
@@ -1084,8 +1089,10 @@ fn text_lines(
     let mut built: Vec<CachedLine> = Vec::new();
     let reveal = text_reveal(ctx, text, id, result);
     // Quarter-pixel text under a text glow: each glyph entry's exact pen (`pens`), which its glow follows
+    // (and those of a BillboardGui's large text: glyphs.rs `billboard_field`)
     let glow_pens = !rotated && text_glow(ctx, id);
-    let lined = result.runs.iter().flat_map(|runs| runs.iter()).any(|run| run.style.underline || run.style.strikethrough);
+    let exact_pens = glow_pens || !rotated && (result.size >= 34.0 || result.runs.is_some()) && ctx.in_billboard(id);
+    let lined = glow_pens && result.runs.iter().flat_map(|runs| runs.iter()).any(|run| run.style.underline || run.style.strikethrough);
     let label_italic = font_parts(ctx, id).2 == "italic";
     let mut lines = Vec::with_capacity(result.lines.len());
     // A line after the first at a LineHeight other than 1 sits at the block's whole pixel plus its offset floored, the
@@ -1283,7 +1290,7 @@ fn text_lines(
         // Measured (fixtures/shadow-probe-glow-pens.luau with quarter-pixel text, 1.5x): a glyph's
         // glow quad lies at the line's whole pixel `px` plus the glyph's exact 26.6 pen, not its quarter pixel
         // (render/text.rs field_glow). (A line MaxVisibleGraphemes cuts moves its ellipsis: its glows keep the quarter.)
-        if glow_pens && cut.is_none() {
+        if exact_pens && cut.is_none() {
             entry.insert("pens".into(), Json::Array(pens.iter().map(|&(exact, ..)| number(exact)).collect()));
             // Where each of `runs` ends before it is rounded: its underline's or strikethrough's glow is that wide, the
             // line itself whole pixels (data/studio/text-glow-lines.json)
@@ -1336,10 +1343,10 @@ fn text_lines(
 /// [`text_lines`] of a BillboardGui's TextScaled text (text/measure.rs `billboard_scaled`): its layout at TextSize 100
 /// scaled by `k` about the content box as a client draws it (R11b, a 0.747 client at device scales 1 and 1.5): the
 /// lines aligned by their scaled widths and stacked by their scaled tops from the scaled block's place in the box,
-/// each glyph at its whole-pixel pen at 100 times `k` (the glyphs of "jumps" at 16.5 px stand where 100 px puts
-/// them, the gap after its "m" a pixel wide), rasterized unhinted at the scaled ppem (`soft`). The pens go to the
-/// renderer at quarter pixels (`subpixel`: 4), the line's start folded into them. No truncation, reveal or
-/// TextStroke copies: TextScaled text fits its box.
+/// each glyph at its exact pen at 100 times `k`, drawn from its distance field at that size (glyphs.rs `billboard_field`)
+/// on a baseline that far below the line's top as the whole pixels at 100 say, times `k` (render/text.rs `placements`;
+/// 0.751 clients at 1 and 1.5). The line's start is folded into the pens. No truncation, reveal or TextStroke copies:
+/// TextScaled text fits its box.
 fn world_text_lines(ctx: &Ctx, text: &TextEngine, registry: &mut Registry, id: InstanceId, record: &Record, pixel_scale: f64, k: f64) -> (Json, Json) {
     let info = record.text.as_deref().and_then(super::text::drawn).expect("a text record");
     let result = &info.layout;
@@ -1349,31 +1356,40 @@ fn world_text_lines(ctx: &Ctx, text: &TextEngine, registry: &mut Registry, id: I
     let x_align = ctx.enum_name(ctx.get(id, K::TextXAlignment as NameId)).unwrap_or("Center");
     let y_align = ctx.enum_name(ctx.get(id, K::TextYAlignment as NameId)).unwrap_or("Center");
     let block = result.height * k;
-    let top = match y_align {
+    // The box's edge or centre the text is aligned to lands on a whole pixel across, and a centred line starts half its
+    // width before it, whole pixels at TextSize 100; down, the block's top does, each rounded as other text's anchors are
+    // (recordings ui-world/billboard-text-aligned and -1x, 0.751: boxes at quarters of a pixel, their sizes too)
+    let whole = |at: f64| super::text::layout::snap_anchor(at, pixel_scale);
+    let top = whole(match y_align {
         "Top" => content_y,
         "Bottom" => content_y + content_h - block,
         _ => content_y + (content_h - block) / 2.0,
-    };
+    });
     let rich = result.runs.is_some();
     let mut lines = Vec::with_capacity(result.lines.len());
     for line in &result.lines {
         let width = line.width * k;
         let left = match x_align {
-            "Left" => content_x,
-            "Right" => content_x + content_w - width,
-            _ => content_x + (content_w - width) / 2.0,
+            "Left" => whole(content_x),
+            "Right" => whole(content_x + content_w) - width,
+            _ => whole(content_x + content_w / 2.0) - (line.width / 2.0).floor() * k,
         };
         let px = left.floor();
         let mut glyphs = Vec::with_capacity(line.glyphs.len());
+        // (a stretch of one run starts at a whole pixel of the layout, as in `text_lines`)
+        let (mut segment_x, mut segment_pen, mut segment_run) = (0.0, 0.0, u32::MAX);
         for glyph in &line.glyphs {
+            if glyph.run != segment_run {
+                (segment_x, segment_pen, segment_run) = (glyph.x, glyph.pen, glyph.run);
+            }
             if is_space(glyph.code) {
                 continue;
             }
             let size = drawn_size(glyph, result.size);
             let font_index = registry.font_index(text, glyph.face);
             let face_ppem = ppem(&text.face(glyph.face).font, size) * k;
-            let x = left - px + (glyph.x + glyph.x_offset) * k;
-            let mut entry = vec![Json::from(font_index), Json::from(glyph.glyph), number((x * 4.0 + 0.5).floor() / 4.0), number(round(face_ppem, 5))];
+            let x = left - px + (segment_x + glyph.pen - segment_pen + glyph.offset) * k;
+            let mut entry = vec![Json::from(font_index), Json::from(glyph.glyph), number(round(x, 4)), number(round(face_ppem, 5))];
             if rich {
                 entry.push(Json::from(glyph.run.max(1) - 1));
             }
@@ -1634,9 +1650,10 @@ fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record
     // The glyphs are lightly hinted (a scene saved before this field has fully hinted ones); their pens stop at
     // `PEN_STEPS`, those of a BillboardGui's scaled text at quarter pixels
     export.insert("subpixel".into(), Json::from(4));
-    // The glyphs unhinted at their scaled size (`world_text_lines`)
-    if info.world_scale.is_some() {
-        export.insert("soft".into(), Json::Bool(true));
+    // A BillboardGui's text, which a client draws from distance fields where it is large or TextScaled: the factor its
+    // glyphs' sizes are scaled by, 1 without TextScaled (glyphs.rs `billboard_field`, `world_text_lines`)
+    if ctx.in_billboard(id) {
+        export.insert("field".into(), number(info.world_scale.unwrap_or(1.0)));
     }
     export.insert("color".into(), ctx.color(color));
     export.insert("transparency".into(), number(ctx.number(id, K::TextTransparency as NameId).unwrap_or(0.0)));

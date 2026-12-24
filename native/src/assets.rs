@@ -1787,7 +1787,7 @@ fn glyph_key(node: &Value, scale: f64) -> Option<Vec<u64>> {
     encode_value(&mut key, text.get("weight"));
     let glow = crate::glyphs::text_glow(node);
     key.push(u64::from(glow));
-    key.push(u64::from(crate::glyphs::text_soft(text)));
+    encode_value(&mut key, text.get("field"));
     key.push(u64::from(text["style"] == "italic"));
     let stroke = |key: &mut Vec<u64>, value: Option<&Value>| match value.filter(|value| !value.is_null()) {
         Some(value) => {
@@ -2876,7 +2876,7 @@ pub(crate) mod tests {
     fn rtl_reveal_reuses_the_full_glyph_key() {
         let glyphs: Vec<_> = (0..1024).map(|i| json!([i % 2, i % 23, i as f64 * 1.25, 18])).collect();
         let mut node = json!({
-            "text":{"weight":400,"subpixel":4,"style":"normal","soft":false,"lines":[{"glyphs":glyphs}]},
+            "text":{"weight":400,"subpixel":4,"style":"normal","field":1,"lines":[{"glyphs":glyphs}]},
             "shadows":[{"mode":"Text","blur":0}],
             "strokes":[{"mode":"Contextual","thickness":1,"joins":"Miter"}]
         });
@@ -2899,7 +2899,7 @@ pub(crate) mod tests {
             ("/text/lines/0/glyphs/0/3", json!(19)),
             ("/text/weight", json!(700)),
             ("/text/style", json!("italic")),
-            ("/text/soft", json!(true)),
+            ("/text/field", json!(0.5)),
             ("/shadows/0/blur", json!(1)),
             ("/strokes/0/thickness", json!(2)),
             ("/strokes/0/joins", json!("Bevel")),

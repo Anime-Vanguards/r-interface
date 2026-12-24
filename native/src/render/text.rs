@@ -39,6 +39,15 @@ impl fmt::Display for TextError {
 }
 impl std::error::Error for TextError {}
 
+/// The distance field a glyph is drawn from: its master's ppem, the device px a texel covers, the factor its strokes are scaled
+/// by, and its synthetic bold strength
+#[derive(Clone, Copy)]
+struct Field {
+    ppem: f64,
+    k: f64,
+    shrink: f64,
+    bold: u32,
+}
 #[derive(Clone)]
 struct Placement {
     font: u32,
@@ -59,13 +68,13 @@ struct Placement {
     shown: bool,
     /// The pen's quarter-pixel phase (a text with `subpixel`: 4), None for whole-pixel text
     quarter: Option<u8>,
-    /// Rasterized unhinted (a text with `soft`: a BillboardGui's TextScaled text, export.rs world_text_lines)
-    soft: bool,
+    /// Drawn from its distance field (a BillboardGui's text: glyphs.rs `billboard_field`)
+    field: Option<Field>,
     x: f64,
     /// How far right of `x` a synthetic italic glyph's exact pen is (the line's `slants`, export.rs), px
     past: f64,
-    /// Quarter-pixel text under a text glow: the glyph's exact pen (the line's `pens`, export.rs), which its glow
-    /// follows (`field_glow`)
+    /// The glyph's exact pen (the line's `pens`, export.rs), which its glow (`field_glow`) and its field (`field_letter`)
+    /// follow
     exact: Option<f64>,
     /// The legacy TextStroke copies left and right of a tied pen that round another way than the glyph
     /// (the line's `copies`, export.rs `tie_step`): the glyph at their x and quarter-pixel phase
@@ -213,15 +222,18 @@ fn line_face<'a>(text: &'a Value, run: Option<usize>, font: &'a Value, ppem: f64
     let scaled = (size + 1.0) * n(metrics, "unitsPerEm", 1.0) / size_units(metrics);
     (metrics, (scaled * 1e5).round() / 1e5)
 }
-/// The ppem a glyph's bitmap is rasterized at and the factor its quad is drawn larger by: a `quadScale` of its run or its
-/// text, and what glyphs.rs raster_ppem's cap leaves out. The atlas (glyphs.rs atlas_entries) and the drawing both take a
-/// glyph's size from here, so the glow field one asks for is the one the other looks up.
-pub(crate) fn drawn_ppem(text: &Value, run: Option<&Value>, font: &Value, ppem: f64, device_scale: f64) -> (f64, f64) {
+/// The `quadScale` of a glyph's run or its text
+fn quad_scale(text: &Value, run: Option<&Value>) -> f64 {
     let base = n(text, "quadScale", 1.0);
     let base = if base > 0.0 { base } else { 1.0 };
-    let scale = run.map(|r| n(r, "quadScale", base)).filter(|r| *r > 0.0).unwrap_or(base);
-    let (raster, factor) = crate::glyphs::raster_ppem(font, ppem, device_scale);
-    (raster, scale * factor)
+    run.map(|r| n(r, "quadScale", base)).filter(|r| *r > 0.0).unwrap_or(base)
+}
+/// The ppem a glyph's bitmap is rasterized at and the factor its quad is drawn larger by: `quad_scale`, and what glyphs.rs
+/// raster_ppem's cap leaves out or the larger raster of small billboard text (`billboard_raster`) puts in. The atlas (glyphs.rs atlas_entries) and the drawing both take a
+/// glyph's size from here, so the glow field one asks for is the one the other looks up.
+pub(crate) fn drawn_ppem(text: &Value, run: Option<&Value>, font: &Value, ppem: f64, device_scale: f64) -> (f64, f64) {
+    let (raster, factor) = crate::glyphs::billboard_raster(text, font, ppem, device_scale).unwrap_or_else(|| crate::glyphs::raster_ppem(font, ppem, device_scale));
+    (raster, quad_scale(text, run) * factor)
 }
 /// The size a label's text is drawn at, in device pixels, whatever the sizes of its runs (None: a text without one)
 fn label_size(text: &Value) -> Option<f64> {
@@ -231,13 +243,16 @@ fn label_size(text: &Value) -> Option<f64> {
 fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> (Vec<Placement>, Vec<Line>) {
     let mut out = Vec::new();
     let mut lines = Vec::new();
-    let soft = crate::glyphs::text_soft(text);
+    // TextScaled text in a billboard is laid out at TextSize 100 and drawn scaled as a whole (export.rs `world_text_lines`):
+    // its lines' tops and that layout's whole-pixel ascents are scaled and land on no whole pixel
+    let by = text["field"].as_f64().filter(|by| *by > 0.0 && *by != 1.0);
+    let ascent = |font: &Value, ppem: f64| by.map_or_else(|| ascent(font, ppem), |by| ascent(font, ppem / by) * by);
     for line in arr(&text["lines"]) {
         let px = n(line, "px", snap(n(line, "x", 0.0)));
         let ox = if rotated { n(line, "ux", px) } else { px };
         // An unrotated line's top lands on a whole device pixel as an alignment anchor does (`line_top`: up from 0.001
         // GUI px below k + 0.5)
-        let top = if rotated { n(line, "top", 0.0) } else { line_top(n(line, "top", 0.0), device_scale) };
+        let top = if rotated || by.is_some() { n(line, "top", 0.0) } else { line_top(n(line, "top", 0.0), device_scale) };
         let mut local = Vec::new();
         let mut largest = f64::NEG_INFINITY;
         let mut asc = 0.0;
@@ -284,34 +299,40 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
             let size = font_size(font, ppem);
             // A glyph larger than the client rasterizes is drawn from its raster at that size, its quad scaled up
             // (glyphs.rs raster_ppem); its line keeps the glyph's own size
+            // (small TextScaled text in a billboard: the raster of a larger size)
+            let small = crate::glyphs::billboard_raster(text, font, ppem, device_scale);
             let (raster_ppem, scale) = drawn_ppem(text, info, font, ppem, device_scale);
             let raster_size = font_size(font, raster_ppem);
+            let bold = |size: f64| if requested >= 600.0 && face < 600.0 && size > 0.0 { (2.0 * size) as u32 } else { 0 };
+            let field = crate::glyphs::billboard_field(text, font, ppem, device_scale)
+                .map(|(master, k, shrink)| Field { ppem: master, k: k * quad_scale(text, info), shrink, bold: bold(font_size(font, master)) });
             let p = Placement {
                 font: fi as u32,
                 glyph: num(&glyph[1], 0.0) as u32,
                 ppem: raster_ppem,
                 line_ppem: ppem,
                 run,
-                bold: if requested >= 600.0 && face < 600.0 && raster_size > 0.0 {
-                    (2.0 * raster_size) as u32
-                } else {
-                    0
-                },
+                bold: bold(raster_size),
                 italic: italic_requested && !face_italic,
                 scale,
                 unsnapped: rotated,
                 shown: index < shown || index >= tail,
-                quarter: crate::glyphs::text_quarter(text, glyph.get(2), rotated),
-                soft,
+                quarter: crate::glyphs::text_quarter(text, glyph.get(2), rotated || small.is_some()),
+                field,
                 // Quarter-pixel text: the whole pixel under the pen (its bitmap carries the quarter); rotated,
                 // the exact pen (the unshifted bitmap, resampled)
-                x: ox + match (text["subpixel"] == 4, rotated) {
+                x: ox + match (text["subpixel"] == 4, rotated || small.is_some()) {
                     (true, true) => num(&glyph[2], 0.0),
                     (true, false) => (num(&glyph[2], 0.0) + 0.125).floor(),
                     (false, _) => snap(num(&glyph[2], 0.0)),
                 },
                 past: arr(&line["slants"]).iter().find(|slant| slant[0].as_u64() == Some(index as u64)).map_or(0.0, |slant| num(&slant[1], 0.0) - snap(num(&glyph[2], 0.0))),
-                exact: if rotated { None } else { line["pens"].get(index).and_then(Value::as_f64).map(|pen| ox + pen) },
+                exact: if rotated {
+                    None
+                } else {
+                    // (TextScaled text in a billboard has exact pens in its rows)
+                    line["pens"].get(index).and_then(Value::as_f64).or((field.is_some() || small.is_some()).then(|| num(&glyph[2], 0.0))).map(|pen| ox + pen)
+                },
                 copies: None,
                 part: line["part"].as_array().filter(|part| part[0].as_u64() == Some(index as u64)).map(|part| [num(&part[1], 1.0), num(&part[2], 1.0), num(&part[3], 0.0)]),
                 // (the line's baseline is added below; a mark stands above it: export.rs `rises`)
@@ -381,7 +402,13 @@ fn shading(q: &Quad, x: f64, y: f64, coverage: f64) -> [f64; 4] {
 fn stroke_radius(stroke: &Value, scale: f64) -> f64 {
     crate::glyphs::text_stroke_radius(n(stroke, "thickness", 0.0), scale)
 }
+/// The atlas keys a glyph is drawn from: its raster's, or its field's, which its strokes come from too
 fn glyph_keys(p: &Placement, stroke: f64, join: Option<&str>) -> Vec<GlyphKey> {
+    let Some(field) = p.field else { return raster_keys(p, stroke, join) };
+    let style = crate::glyphs::field_style(crate::glyphs::text_glyph_style(None, f64::from(field.bold), None).as_deref());
+    vec![GlyphKey::new(p.font, field.ppem, p.glyph, 0.0, Some(&style))]
+}
+fn raster_keys(p: &Placement, stroke: f64, join: Option<&str>) -> Vec<GlyphKey> {
     let mut style = join.unwrap_or("").to_string();
     if p.bold > 0 {
         if !style.is_empty() {
@@ -391,13 +418,11 @@ fn glyph_keys(p: &Placement, stroke: f64, join: Option<&str>) -> Vec<GlyphKey> {
     }
     let quarter = p.quarter.map(|quarter| format!("q{quarter}"));
     let with_quarter = |style: &str| {
-        let style = match &quarter {
+        match &quarter {
             Some(quarter) if style.is_empty() => quarter.clone(),
             Some(quarter) => format!("{style}+{quarter}"),
             None => style.to_string(),
-        };
-        // (soft text: unhinted, the token last as glyphs.rs atlas_entries writes it)
-        if p.soft { crate::glyphs::unhinted_style(Some(&style)) } else { style }
+        }
     };
     let style = with_quarter(&style);
     let mut keys = vec![GlyphKey::new(
@@ -657,7 +682,7 @@ fn glyph_bitmap(
 }
 /// The unhinted variant of each of a fill glyph's keys (glyphs.rs UNHINTED)
 fn unhinted_keys(p: &Placement) -> Vec<GlyphKey> {
-    glyph_keys(p, 0.0, None)
+    raster_keys(p, 0.0, None)
         .into_iter()
         .map(|key| {
             let style = key.0.splitn(5, '|').nth(4).map(str::to_string);
@@ -731,7 +756,11 @@ fn glyph_quad(
                 Some("miter") => 1,
                 Some(_) => 2,
             };
-            let key = (p.font, p.ppem.to_bits(), p.glyph, stroke.to_bits(), p.bold, p.italic, join_code, p.quarter);
+            let key = match p.field {
+                // (a field has no stroke radius: every stroke is drawn from the one field)
+                Some(field) => (p.font, field.ppem.to_bits(), p.glyph, (-1.0f64).to_bits(), field.bold, false, 0, None),
+                None => (p.font, p.ppem.to_bits(), p.glyph, stroke.to_bits(), p.bold, p.italic, join_code, p.quarter),
+            };
             let (bitmap, fallback) = match memo.bitmaps.get(&key) {
                 Some(found) => found.clone(),
                 None => {
@@ -748,6 +777,18 @@ fn glyph_quad(
     let Some(bitmap) = bitmap else {
         return Ok(());
     };
+    if let Some(field) = p.field {
+        let mut letter = |bitmap: &GlyphBitmap, color: [f64; 3], alpha: f64| out.extend(field_letter(p, field, bitmap, stroke * field.shrink, offset, color, alpha, gradient, rect, dpi));
+        if bitmap.layers.is_empty() {
+            letter(&bitmap, color, alpha);
+        } else if offset == [0.0; 2] && stroke == 0.0 {
+            for layer in &bitmap.layers {
+                let [r, g, b, a] = layer.color.map(f64::from);
+                if layer.foreground { letter(&layer.bitmap, color, alpha) } else { letter(&layer.bitmap, [r, g, b], alpha * a / 255.0) }
+            }
+        }
+        return Ok(());
+    }
     let bitmap = match p.part {
         Some(part) => cut_ligature(bitmap, part, p.x + offset[0]),
         None => bitmap,
@@ -777,6 +818,90 @@ fn glyph_quad(
         out.push(placed_quad(p, layer.bitmap, offset, layer_color, layer_alpha, gradient, rect, dpi));
     }
     Ok(())
+}
+/// A letter of a BillboardGui's text drawn from its distance field (glyphs.rs `glow_field`): the field over its `field_quad` at the
+/// exact pen, sampled bilinearly at each pixel's centre (v, 0 to 1, 0.5 on the outline), and a smoothstep over 0.65 of how much v
+/// changes across the pixel, taken as a GPU does in blocks of 2 x 2 pixels, on either side of the outline. A UIStroke of
+/// `stroke` device px is the same with the outline that much further out, less the letter itself. Measured (Roblox client 0.751
+/// at device scales 1 and 1.5, SourceSans at TextSize 23 to 100 and 400): the opacity of whole lines to 0.004 to 0.02 rms; the 0.65
+/// read 0.642 to 0.649 on three letters of 400; strokes of Thickness 1, 2, 3 and 6 reach 1.498, 2.999, 4.498 and 9.000 px at 1.5.
+#[allow(clippy::too_many_arguments)]
+fn field_letter(p: &Placement, field: Field, bitmap: &GlyphBitmap, stroke: f64, offset: [f64; 2], color: [f64; 3], alpha: f64, gradient: &Value, rect: [f64; 4], dpi: f64) -> Option<Quad> {
+    let k = field.k;
+    let pen = p.exact.unwrap_or_else(|| p.x + p.quarter.map_or(0.0, |quarter| quarter as f64 / 4.0)) + offset[0];
+    let baseline = p.baseline + offset[1];
+    // (its corners rounded as an anchor is: ui-world/billboard-text-aligned-large has one 0.0012 px below a half, drawn above it)
+    let quad = field_quad(pen, baseline, bitmap, k, true);
+    let [x0, y0, x1, y1] = if p.unsnapped { quad } else { quad.map(|at| line_top(at, dpi)) };
+    let (w, h) = (bitmap.w as usize, bitmap.h as usize);
+    if x1 <= x0 || y1 <= y0 || w == 0 || h == 0 {
+        return None;
+    }
+    let skew = if p.italic { TEXT_ITALIC_SKEW } else { 0.0 };
+    // The pixels that can show something: the ink, the stroke and a pixel for the ramp, from an even one on
+    let spare = ((crate::glyphs::FIELD_PAD as f64 - 1.0) * k - stroke - 2.0).max(0.0);
+    let even = |v: f64| (v / 2.0).floor() * 2.0;
+    let (left, top) = (even(x0 + spare - skew * (y1 - baseline).max(0.0)), even(y0 + spare));
+    // A ligature some letters of which are hidden ends at their share of its ink, 1 px wider on each side (`cut_ligature`)
+    let ink = bitmap.w as f64 - 2.0 * crate::glyphs::FIELD_PAD as f64;
+    let end = p.part.map_or(f64::INFINITY, |[visible, joined, _]| snap(pen + (bitmap.left as f64 + crate::glyphs::FIELD_PAD as f64) * k - 1.0 + (ink * k + 2.0) * visible / joined));
+    let right = (x1 - spare + skew * (baseline - y0).max(0.0)).min(end);
+    let (qw, qh) = ((right - left).ceil().max(0.0) as usize, (y1 - spare - top).ceil().max(0.0) as usize);
+    if qw == 0 || qh == 0 {
+        return None;
+    }
+    let texel = |i: usize, j: usize| bitmap.coverage[j.min(h - 1) * w + i.min(w - 1)] as f64;
+    let (kx, ky) = ((x1 - x0) / w as f64, (y1 - y0) / h as f64);
+    // (whole blocks, so the last pixel has its neighbour)
+    let (gw, gh) = (qw + qw % 2, qh + qh % 2);
+    let mut values = Vec::with_capacity(gw * gh);
+    for j in 0..gh {
+        let y = top + j as f64 + 0.5;
+        let v = ((y - y0) / ky - 0.5).clamp(0.0, (h - 1) as f64);
+        let (row, sv) = (v.floor() as usize, ((v - v.floor()) * 256.0 + 0.5).floor() / 256.0);
+        for i in 0..gw {
+            let x = left + i as f64 + 0.5 - skew * (baseline - y);
+            let u = ((x - x0) / kx - 0.5).clamp(0.0, (w - 1) as f64);
+            let (column, su) = (u.floor() as usize, ((u - u.floor()) * 256.0 + 0.5).floor() / 256.0);
+            let upper = texel(column, row) + (texel(column + 1, row) - texel(column, row)) * su;
+            let lower = texel(column, row + 1) + (texel(column + 1, row + 1) - texel(column, row + 1)) * su;
+            values.push((upper + (lower - upper) * sv) / 255.0);
+        }
+    }
+    let further = stroke / k * 5.1 / 255.0;
+    let mut coverage = Vec::with_capacity(qw * qh);
+    for j in 0..qh {
+        for i in 0..qw {
+            let at = |i: usize, j: usize| values[j * gw + i];
+            let v = at(i, j);
+            // (one change for the block's four pixels, taken from its upper left one)
+            let (column, row) = (i & !1, j & !1);
+            let change = (at(column | 1, row) - at(column, row)).abs() + (at(column, row | 1) - at(column, row)).abs();
+            let shown = |v: f64| {
+                let t = if change > 0.0 { ((v - 0.5) / (1.3 * change) + 0.5).clamp(0.0, 1.0) } else { f64::from(v >= 0.5) };
+                t * t * (3.0 - 2.0 * t)
+            };
+            let share = if stroke > 0.0 { shown(v + further) - shown(v) } else { shown(v) };
+            coverage.push(snap(share * 255.0) as u8);
+        }
+    }
+    let bounds = [left, top, left + qw as f64, top + qh as f64];
+    Some(Quad {
+        x: left,
+        y: top,
+        w: qw,
+        h: qh,
+        coverage: coverage.into(),
+        bounds,
+        scaled: false,
+        skew: 0.0,
+        pivot: 0.0,
+        color,
+        alpha,
+        shade: gradient.is_object().then(|| super::gradients::gradient_mesh(gradient, rect, color, alpha, bounds)),
+        // (a move by whole px may change which pixels share a block)
+        margin: 0.0,
+    })
 }
 /// A ligature with `visible` of the letters it joins shown, its pen at `pen`: the quad, 1 px wider than the glyph on each side, is
 /// cut at that share of its width. The cut is the whole device pixel nearest to its place from the exact pen (`past` right of
@@ -2839,7 +2964,7 @@ mod tests {
             unsnapped: false,
             shown: true,
             quarter: None,
-            soft: false,
+            field: None,
             x,
             past: 0.0,
             exact: None,
@@ -2899,7 +3024,7 @@ mod tests {
             unsnapped,
             shown: true,
             quarter: None,
-            soft: false,
+            field: None,
             x: 100.0,
             past: 0.0,
             exact: None,
