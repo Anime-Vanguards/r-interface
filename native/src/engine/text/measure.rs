@@ -224,7 +224,9 @@ impl TextEngine {
                 // Rich text does not pick the largest fitting size but whatever Studio's own search lands
                 // on (rich_scaled_size); when that search gives up, the largest fitting size among those
                 // Studio can draw (whole unscaled px N).
-                let unscaled = match self.rich_scaled_size(text_size, reference, width, height, scale, dpi, &drawn, &fit_box, &measure) {
+                let below = has_constraint && rich_scaled_pixels(base(f32r(reference * dpi)), dpi, Some(family), Some(scale)) < low_pixels;
+                let cap = below.then(|| f32r(100.0 / f32r(scale)));
+                let unscaled = match self.rich_scaled_size(text_size, reference, width, height, scale, dpi, cap, &drawn, &fit_box, &measure) {
                     Some(unscaled) => unscaled,
                     None => {
                         let high_unscaled = if has_constraint {
@@ -488,6 +490,9 @@ impl TextEngine {
     ///    by the usual rules;
     ///  * lo = S0, hi = E; while hi fits, (lo, hi) = (hi, 2 hi - lo); then while hi - lo > 1: mid =
     ///    f32((lo + hi) / 2) replaces lo if it fits, else hi. The pick is lo's size.
+    ///  * a start that a UITextSizeConstraint's MinTextSize makes larger (`cap`: 100 over the UIScale, whatever its MaxTextSize): once E fits, hi
+    ///    is 2 E or the cap, the larger, which is not tried. So with E under half the cap the pick can stay a device px under
+    ///    it (99.33 where 100 fits: ui-text/text-scaled-rich-min, -legacy-max; rich-min-max has the MaxTextSizes).
     ///  * a start that does not fit (notes/text.md rounds 6 and 7; -richscaled8/10/12/14/16/17 and
     ///    fixtures/text-probe-richscaled.luau): bisect lo = 0, hi = 2 E (so E itself is tried first),
     ///    and whenever mid fits, hi also drops to S0 if it is above it.
@@ -495,7 +500,7 @@ impl TextEngine {
     /// None when nothing tried fits (the caller takes the largest fitting drawable size) or when there
     /// is nothing to estimate from (empty text or box).
     #[allow(clippy::too_many_arguments)]
-    fn rich_scaled_size<D, F>(&mut self, text_size: f64, start: f64, width: f64, height: f64, scale: f64, dpi: f64, drawn: &D, fit_box: &Box, measure: &F) -> Option<f64>
+    fn rich_scaled_size<D, F>(&mut self, text_size: f64, start: f64, width: f64, height: f64, scale: f64, dpi: f64, cap: Option<f64>, drawn: &D, fit_box: &Box, measure: &F) -> Option<f64>
     where
         D: Fn(f64) -> f64,
         F: Fn(&mut TextEngine, f64, bool, Option<f64>, Option<f64>, Option<(f64, f64)>, bool) -> Arc<TextLayout>,
@@ -544,13 +549,19 @@ impl TextEngine {
         }
         let mut low = start;
         let mut high = f32r(start * f32r(f32r(area / text_area).sqrt()));
-        for _ in 0..32 {
-            if !try_size(self, high) {
-                break;
+        if let Some(cap) = cap {
+            if try_size(self, high) {
+                (low, high) = (high, lmax(f32r(2.0 * high), cap));
             }
-            let next = f32r(2.0 * high - low);
-            low = high;
-            high = next;
+        } else {
+            for _ in 0..32 {
+                if !try_size(self, high) {
+                    break;
+                }
+                let next = f32r(2.0 * high - low);
+                low = high;
+                high = next;
+            }
         }
         // (An infinite estimate, from a start layout of denormal area, is not bisected.)
         while high - low > 1.0 && high - low < f64::INFINITY {
