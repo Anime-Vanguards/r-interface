@@ -206,10 +206,12 @@ test('the scenarios are well formed, each probe exists, and each scenario has a 
 	bad.scenarios[0].steps[0].probe = 'nope';
 	bad.scenarios[1].events.push({ f: 1, key: 'Q', down: true, wheel: 1 });
 	bad.scenarios[2].group = 'Elsewhere';
+	bad.scenarios[3].inputs = { keyboard: 'yes' };
 	const problems = checkScenarios(bad, probes).join('\n');
 	assert.match(problems, /has no probe nope/);
 	assert.match(problems, /bad event/);
 	assert.match(problems, /no group Elsewhere/);
+	assert.match(problems, /bad inputs/);
 });
 
 test('a step matches within its tolerance, word for word', () => {

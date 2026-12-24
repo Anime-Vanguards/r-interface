@@ -23,6 +23,7 @@ export const NEEDS = {
 	studio: 'needs Studio',
 };
 export const DEVICES = ['desktop', 'touch'];
+const INPUTS = ['keyboard', 'mouse', 'touch', 'gamepad'];
 const EVENT_KINDS = ['key', 'mouse', 'wheel', 'pad', 'button', 'stick', 'touch', 'text', 'act'];
 
 export const id = (s) => `${s.group}/${s.name}`;
@@ -61,6 +62,7 @@ export function checkScenarios(file, probes = probeNames()) {
 		seen.add(key);
 		if (s.place !== undefined && !PLACES[s.place]) problems.push(`${where}: no place ${s.place}`);
 		if (s.device !== undefined && !DEVICES.includes(s.device)) problems.push(`${where}: no device ${s.device}`);
+		if (s.inputs !== undefined && (s.clients > 1 || !Object.entries(s.inputs).every(([input, on]) => INPUTS.includes(input) && typeof on === 'boolean'))) problems.push(`${where}: bad inputs`);
 		if (s.needs !== undefined && !NEEDS[s.needs]) problems.push(`${where}: needs ${s.needs}, which is none of ${Object.keys(NEEDS).join(', ')}`);
 		if ((s.clients !== undefined || s.needs === 'players') && (!Number.isInteger(s.clients) || s.clients < (s.needs === 'players' ? 2 : 1) || s.clients > 64)) problems.push(`${where}: bad client count`);
 		if (s.viewport !== undefined && !(Array.isArray(s.viewport) && s.viewport.length === 2 && s.viewport.every((n) => Number.isInteger(n) && n > 0))) problems.push(`${where}: bad viewport`);

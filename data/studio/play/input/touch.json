@@ -1,10 +1,20 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_input_touch/2026-12-24-062327-1a4e73",
+	"studio": "Roblox 0.751.0.7511587 client",
+	"captured": "2026-12-24",
+	"how": "a play test in an unmodified Roblox Studio on a simulated touch device (StudioDeviceSimulatorService), the scenario as a LocalScript, touches through UserInputService:CreateVirtualInput():SendTouch, a frame 1/60 s of elapsed time",
+	"device": "iPad 6th Generation preset (1024x768), resolution 844x390, 132 DPI, Enum.DeviceSimulatorScalingMode.ActualResolution, Enum.ScreenOrientation.LandscapeLeft",
+	"viewport": [
+		844,
+		390
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_input_touch/2026-12-24-062327-1a4e73",
+		"parity/play_input_touch_again/2026-12-24-062523-c4ab57"
+	],
 	"lines": [
-		"the client is a touch device: last Touch, keys none, 0 gamepads, touch on, keyboard off",
+		"the client is a touch device: last Touch, keys none, 0 gamepads, touch on, keyboard on",
 		"a tap activates the button: GUI enter Button; UIS InputBegan Touch None Begin at 140.00 72.00 0.00 delta 0.00 0.00 sunk true; GUI Activated Button by Touch; GUI MouseButton1Click Button; GUI leave Button; UIS InputEnded Touch None End at 140.00 72.00 0.00 delta 0.00 0.00 sunk true"
 	]
 }

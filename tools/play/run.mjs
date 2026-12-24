@@ -121,7 +121,9 @@ export async function play(s, opts, probes) {
 	const out = mkdtempSync(join(opts.keep ?? tmpdir(), 'play-'));
 	const argv = [PLACES[s.place ?? 'playground'], '--headless', '--session', '--fps', '60', '--viewport', viewport, '--out', out];
 	if (s.clients > 1) argv.push('--client-profile', JSON.stringify(Array.from({ length: s.clients }, () => ({}))));
-	if (s.device === 'touch') argv.push('--device', 'touch');
+	// (the inputs its Roblox client had besides the device's own, as a touch screen on a PC, with its keyboard and mouse)
+	if (s.inputs) argv.push('--client-profile', JSON.stringify({ device: { kind: s.device ?? 'desktop', inputs: s.inputs } }));
+	else if (s.device === 'touch') argv.push('--device', 'touch');
 	if (playsOffline(s, opts)) argv.push('--offline');
 	const env = { ...process.env };
 	if (opts.robloxContent) env.R_INTERFACE_ROBLOX_CONTENT = opts.robloxContent;

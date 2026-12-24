@@ -17,7 +17,7 @@ everything left for play without counting anything twice.
   `client:walk-forward` and `client:walk-stop` (Humanoid:Move each frame), `client:jump` (Humanoid.Jump) and
   `client:prompt-hold-begin`/`-end` (ProximityPrompt:InputHoldBegin/End), so Studio can record those scenarios with no input) and its `steps` (each at frame `f`: a
   `label`, a `probe` with its `args`, and `tol`, how far each number in its line may be off). `place` (`playground`,
-  `roblox-scripts`, `no-character` or `relay`), `device` (`touch`), `viewport`, `note` (why a step reads what it reads), `clients` and `needs` (`studio`, `r-object`, `sound` or `players`)
+  `roblox-scripts`, `no-character` or `relay`), `device` (`touch`), `inputs` (what else its Roblox client had, as `{ "keyboard": true, "mouse": true }`), `viewport`, `note` (why a step reads what it reads), `clients` and `needs` (`studio`, `r-object`, `sound` or `players`)
   are optional.
 - `probes.luau`: what the steps read, the functions of a `Probe` table. Each returns one line and never yields. Both
   sides run this file as it is: the capture's job on the client (`clientJob` in `scenarios.mjs`) and `run.mjs`'s

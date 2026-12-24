@@ -100,7 +100,7 @@
 			]
 		},
 		{
-			"group": "Input", "name": "touch", "device": "touch", "viewport": [844, 390], "frames": 12,
+			"group": "Input", "name": "touch", "device": "touch", "inputs": { "keyboard": true, "mouse": true }, "viewport": [844, 390], "frames": 12,
 			"events": [
 				{ "f": 4, "touch": 0, "state": "begin", "x": 140, "y": 130 }, { "f": 6, "touch": 0, "state": "end", "x": 140, "y": 130 }
 			],
