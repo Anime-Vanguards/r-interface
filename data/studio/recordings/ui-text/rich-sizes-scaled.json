@@ -1,0 +1,3834 @@
+{
+	"schema": 1,
+	"area": "ui-text",
+	"scene": "rich-sizes-scaled",
+	"question": "Rich text with a <font size> run in a TextScaled label: how many pixels does each run get at the size the search picks?",
+	"expected_before": "Docs for TextScaled and the rich text tags give no numbers. In ui-text/rich-legacy-runs a run smaller than the largest is at times 1 px larger than its rounded share.",
+	"can_not_show": "Glyph pixels (values only).",
+	"viewport": [
+		1600,
+		900
+	],
+	"fonts": true,
+	"wants_pixels": false,
+	"scene_sha256": "ed090a7a1fd19924e959f54d167bfac7dd93c0735d4354632d94fe7b4829f3b5",
+	"run_id": "PUBLISHED",
+	"fixture": "local H = (function()\n-- studio-harness recorder: the measuring half of every scene script. The same text runs in Studio (through MCP\n-- execute_luau) and in r-interface or r-object, so both sides measure with the same code. It reads documented\n-- properties only and returns them as JSON in numbered pieces, each with the run's ID and a CRC-32\n-- (PLAN-NEXT 1.2 step 5).\nlocal H = {}\nH.runId = \"PUBLISHED\"\nlocal rows = {}\nH.rows = rows\n\nlocal function fmt(n)\n\tif n ~= n then\n\t\treturn '\"nan\"'\n\telseif n == math.huge then\n\t\treturn '\"inf\"'\n\telseif n == -math.huge then\n\t\treturn '\"-inf\"'\n\telseif n == math.floor(n) and math.abs(n) < 1e15 then\n\t\treturn string.format(\"%d\", n)\n\tend\n\treturn string.format(\"%.9g\", n)\nend\n\nlocal escapes = { ['\"'] = '\\\\\"', [\"\\\\\"] = \"\\\\\\\\\", [\"\\n\"] = \"\\\\n\", [\"\\r\"] = \"\\\\r\", [\"\\t\"] = \"\\\\t\" }\n-- ASCII only, so pieces can be cut at any byte: other code points as \\u escapes (surrogate pairs above U+FFFF)\nlocal function encString(s)\n\tlocal out = {}\n\tlocal ok = pcall(function()\n\t\tfor _, cp in utf8.codes(s) do\n\t\t\tif cp >= 0x10000 then\n\t\t\t\tlocal v = cp - 0x10000\n\t\t\t\ttable.insert(out, string.format(\"\\\\u%04x\\\\u%04x\", 0xD800 + bit32.rshift(v, 10), 0xDC00 + bit32.band(v, 0x3FF)))\n\t\t\telseif cp >= 0x7F or cp < 0x20 or cp == 0x22 or cp == 0x5C then\n\t\t\t\tlocal ch = utf8.char(cp)\n\t\t\t\ttable.insert(out, escapes[ch] or string.format(\"\\\\u%04x\", cp))\n\t\t\telse\n\t\t\t\ttable.insert(out, utf8.char(cp))\n\t\t\tend\n\t\tend\n\tend)\n\tif not ok then\n\t\treturn '\"<invalid utf-8>\"'\n\tend\n\treturn '\"' .. table.concat(out) .. '\"'\nend\n\nlocal encode\nfunction encode(v)\n\tlocal t = typeof(v)\n\tif t == \"nil\" then\n\t\treturn \"null\"\n\telseif t == \"number\" then\n\t\treturn fmt(v)\n\telseif t == \"boolean\" then\n\t\treturn v and \"true\" or \"false\"\n\telseif t == \"string\" then\n\t\treturn encString(v)\n\telseif t == \"Vector2\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \"]\"\n\telseif t == \"Vector3\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \",\" .. fmt(v.Z) .. \"]\"\n\telseif t == \"UDim2\" then\n\t\treturn \"[\" .. fmt(v.X.Scale) .. \",\" .. fmt(v.X.Offset) .. \",\" .. fmt(v.Y.Scale) .. \",\" .. fmt(v.Y.Offset) .. \"]\"\n\telseif t == \"UDim\" then\n\t\treturn \"[\" .. fmt(v.Scale) .. \",\" .. fmt(v.Offset) .. \"]\"\n\telseif t == \"Color3\" then\n\t\treturn \"[\" .. fmt(v.R) .. \",\" .. fmt(v.G) .. \",\" .. fmt(v.B) .. \"]\"\n\telseif t == \"EnumItem\" then\n\t\treturn encString(tostring(v))\n\telseif t == \"table\" then\n\t\tif #v > 0 or next(v) == nil then\n\t\t\tlocal parts = {}\n\t\t\tfor i = 1, #v do\n\t\t\t\tparts[i] = encode(v[i])\n\t\t\tend\n\t\t\treturn \"[\" .. table.concat(parts, \",\") .. \"]\"\n\t\tend\n\t\tlocal keys = {}\n\t\tfor k in pairs(v) do\n\t\t\ttable.insert(keys, tostring(k))\n\t\tend\n\t\ttable.sort(keys)\n\t\tlocal parts = {}\n\t\tfor _, k in ipairs(keys) do\n\t\t\ttable.insert(parts, encString(k) .. \":\" .. encode(v[k]))\n\t\tend\n\t\treturn \"{\" .. table.concat(parts, \",\") .. \"}\"\n\tend\n\treturn encString(t .. \":\" .. tostring(v))\nend\nH.encode = encode\n\nlocal crcTable = {}\nfor i = 0, 255 do\n\tlocal c = i\n\tfor _ = 1, 8 do\n\t\tif bit32.band(c, 1) == 1 then\n\t\t\tc = bit32.bxor(0xEDB88320, bit32.rshift(c, 1))\n\t\telse\n\t\t\tc = bit32.rshift(c, 1)\n\t\tend\n\tend\n\tcrcTable[i] = c\nend\nlocal function crc32(s)\n\tlocal c = 0xFFFFFFFF\n\tfor i = 1, #s do\n\t\tc = bit32.bxor(crcTable[bit32.band(bit32.bxor(c, string.byte(s, i)), 0xFF)], bit32.rshift(c, 8))\n\tend\n\treturn string.format(\"%08x\", bit32.bxor(c, 0xFFFFFFFF))\nend\nH.crc32 = crc32\n\n-- A scene's own measurement: record(\"Label.TextBounds\", label.TextBounds)\nfunction H.record(key, value)\n\ttable.insert(rows, { key, value })\nend\n\n-- Waits `n` frames, so layout and text settle.\nfunction H.settle(n)\n\tfor _ = 1, n or 6 do\n\t\ttask.wait()\n\tend\nend\n\n-- Every GuiBase2d under `target`, by its path from `target`; positions are relative to `target`'s.\nfunction H.gui(target)\n\tlocal origin = target.AbsolutePosition\n\tlocal seen = {}\n\tlocal function pathOf(inst)\n\t\tlocal names = {}\n\t\tlocal cur = inst\n\t\twhile cur and cur ~= target do\n\t\t\ttable.insert(names, 1, cur.Name)\n\t\t\tcur = cur.Parent\n\t\tend\n\t\tlocal p = table.concat(names, \".\")\n\t\tif seen[p] and seen[p] ~= inst then\n\t\t\tlocal i = 2\n\t\t\twhile seen[p .. \"#\" .. i] do\n\t\t\t\ti += 1\n\t\t\tend\n\t\t\tp = p .. \"#\" .. i\n\t\tend\n\t\tseen[p] = inst\n\t\treturn p\n\tend\n\tfor _, inst in ipairs(target:GetDescendants()) do\n\t\tlocal p = pathOf(inst)\n\t\tif inst:IsA(\"GuiBase2d\") then\n\t\t\tH.record(p .. \".AbsolutePosition\", inst.AbsolutePosition - origin)\n\t\t\tH.record(p .. \".AbsoluteSize\", inst.AbsoluteSize)\n\t\t\tH.record(p .. \".AbsoluteRotation\", inst.AbsoluteRotation)\n\t\tend\n\t\tif inst:IsA(\"TextLabel\") or inst:IsA(\"TextButton\") or inst:IsA(\"TextBox\") then\n\t\t\tH.record(p .. \".TextBounds\", inst.TextBounds)\n\t\t\tH.record(p .. \".TextFits\", inst.TextFits)\n\t\tend\n\t\tif inst:IsA(\"ScrollingFrame\") then\n\t\t\tH.record(p .. \".AbsoluteCanvasSize\", inst.AbsoluteCanvasSize)\n\t\t\tH.record(p .. \".AbsoluteWindowSize\", inst.AbsoluteWindowSize)\n\t\t\tH.record(p .. \".CanvasPosition\", inst.CanvasPosition)\n\t\tend\n\t\tif inst:IsA(\"UIGridStyleLayout\") then\n\t\t\tH.record(p .. \".AbsoluteContentSize\", inst.AbsoluteContentSize)\n\t\tend\n\t\tif inst:IsA(\"UIGridLayout\") then\n\t\t\tH.record(p .. \".AbsoluteCellSize\", inst.AbsoluteCellSize)\n\t\t\tH.record(p .. \".AbsoluteCellCount\", inst.AbsoluteCellCount)\n\t\tend\n\tend\nend\n\n-- 3D scenes: Lighting back to one baseline (no children, fixed values), then the scene's own values on top.\n-- Lighting.Technology isn't scriptable; the place file sets it (Future).\nfunction H.lighting(props)\n\tlocal Lighting = game:GetService(\"Lighting\")\n\tfor _, child in ipairs(Lighting:GetChildren()) do\n\t\tchild:Destroy()\n\tend\n\tlocal base = {\n\t\tAmbient = Color3.fromRGB(70, 70, 70),\n\t\tBrightness = 2,\n\t\tClockTime = 14,\n\t\tGeographicLatitude = 0,\n\t\tEnvironmentDiffuseScale = 1,\n\t\tEnvironmentSpecularScale = 1,\n\t\tExposureCompensation = 0,\n\t\tFogColor = Color3.fromRGB(192, 192, 192),\n\t\tFogEnd = 100000,\n\t\tFogStart = 0,\n\t\tGlobalShadows = true,\n\t\tOutdoorAmbient = Color3.fromRGB(128, 128, 128),\n\t\tShadowSoftness = 0.2,\n\t\tColorShift_Bottom = Color3.new(0, 0, 0),\n\t\tColorShift_Top = Color3.new(0, 0, 0),\n\t}\n\t-- newer properties: set one by one, so a Studio without one still runs the scene (recorded as \"unsupported\")\n\tlocal newer = {\n\t\tLightingStyle = Enum.LightingStyle.Realistic,\n\t\tPrioritizeLightingQuality = true,\n\t\tAmbientOcclusionIntensity = 1,\n\t}\n\tfor k, v in pairs(props or {}) do\n\t\tif newer[k] ~= nil then\n\t\t\tnewer[k] = v\n\t\telse\n\t\t\tbase[k] = v\n\t\tend\n\tend\n\tfor k, v in pairs(base) do\n\t\tLighting[k] = v\n\tend\n\tfor k in pairs(base) do\n\t\tH.record(\"Lighting.\" .. k, Lighting[k])\n\tend\n\tfor k, v in pairs(newer) do\n\t\tlocal ok = pcall(function()\n\t\t\tLighting[k] = v\n\t\tend)\n\t\tH.record(\"Lighting.\" .. k, if ok then Lighting[k] else \"unsupported\")\n\tend\n\treturn Lighting\nend\n\n-- The result as numbered lines: \"@@H <run> 0/<n> <crc of body> <length>\" then \"@@H <run> <i>/<n> <crc> <piece>\".\nfunction H.finish(extra)\n\tlocal body = encode({ run = H.runId, rows = rows, extra = extra })\n\tlocal size = 1800\n\tlocal n = math.max(1, math.ceil(#body / size))\n\tlocal lines = { string.format(\"@@H %s 0/%d %s %d\", H.runId, n, crc32(body), #body) }\n\tfor i = 1, n do\n\t\tlocal piece = string.sub(body, (i - 1) * size + 1, i * size)\n\t\ttable.insert(lines, string.format(\"@@H %s %d/%d %s %s\", H.runId, i, n, crc32(piece), piece))\n\tend\n\tfor _, line in ipairs(lines) do\n\t\tprint(line)\n\tend\n\tshared.studioHarness = shared.studioHarness or {}\n\tshared.studioHarness[H.runId] = lines\n\treturn table.concat(lines, \"\\n\")\nend\n\n-- Studio side: a fixed-size target to build into, as r-interface's StoryTarget is (a Frame in a ScreenGui).\nfunction H.mountStudio(width, height)\n\tlocal StarterGui = game:GetService(\"StarterGui\")\n\tlocal old = StarterGui:FindFirstChild(\"StudioHarness\")\n\tif old then\n\t\told:Destroy()\n\tend\n\tlocal gui = Instance.new(\"ScreenGui\")\n\tgui.Name = \"StudioHarness\"\n\tgui.IgnoreGuiInset = true\n\tgui.ResetOnSpawn = false\n\tlocal target = Instance.new(\"Frame\")\n\ttarget.Name = \"StoryTarget\"\n\ttarget.BackgroundTransparency = 1\n\ttarget.BorderSizePixel = 0\n\ttarget.Position = UDim2.fromOffset(0, 0)\n\ttarget.Size = UDim2.fromOffset(width, height)\n\ttarget.Parent = gui\n\tgui.Parent = StarterGui\n\tH.mounted = gui\n\treturn target\nend\n\nfunction H.unmount()\n\tif H.mounted then\n\t\tH.mounted:Destroy()\n\t\tH.mounted = nil\n\tend\nend\n\nreturn H\n\nend)()\nlocal build = (function()\nreturn function(Target, record)\n\tlocal labels = {}\n\tlocal function add(size, run, width, height, scale, text)\n\t\tlocal label = Instance.new(\"TextLabel\")\n\t\tlabel.Name = `{text and \"back \" or \"\"}{size} with {run} in {width}x{height}{scale and ` at {scale}` or \"\"}`\n\t\tlabel.Size = UDim2.fromOffset(width, height)\n\t\tlabel.Font = Enum.Font.Arimo\n\t\tlabel.TextSize = size\n\t\tlabel.RichText = true\n\t\tlabel.TextScaled = true\n\t\tlabel.Text = string.format(text or 'Ab<font size=\"%d\">cd</font>', run)\n\t\tif scale then\n\t\t\tlocal by = Instance.new(\"UIScale\")\n\t\t\tby.Scale = scale\n\t\t\tby.Parent = label\n\t\tend\n\t\tlabel.Parent = Target\n\t\ttable.insert(labels, label)\n\tend\n\tfor _, size in { 24, 17 } do\n\t\tfor run = 12, 60, 3 do\n\t\t\tfor _, height in { 30, 41, 57, 75 } do\n\t\t\t\tfor _, scale in { false, 0.8, 1.3 } do\n\t\t\t\t\tadd(size, run, 900, height, scale or nil)\n\t\t\t\tend\n\t\t\tend\n\t\t\tadd(size, run, 63, 200)\n\t\t\tadd(size, run, 98, 200)\n\t\t\tadd(size, run, 98, 200, 1.1)\n\t\t\tadd(size, run, 300, 90, nil, '<font size=\"%d\">Ab<br/></font>cd')\n\t\tend\n\t\ttask.wait()\n\tend\n\tfor _ = 1, 15 do\n\t\ttask.wait()\n\tend\n\tfor _, label in labels do\n\t\trecord(label.Name, { label.TextBounds.X, label.TextBounds.Y })\n\t\tlabel:Destroy()\n\tend\nend\n\nend)()\nreturn function(Target)\n\tlocal Gui = Target:FindFirstAncestorOfClass(\"ScreenGui\")\n\tif Gui then\n\t\tGui.ZIndexBehavior = Instance.new(\"ScreenGui\").ZIndexBehavior\n\tend\n\ttask.spawn(function()\n\t\ttask.wait()\n\t\tlocal ok, err = pcall(build, Target, H.record)\n\t\tif not ok then\n\t\t\tH.record(\"error\", tostring(err))\n\t\tend\n\t\tH.settle(30)\n\t\tH.gui(Target)\n\t\tH.finish()\n\tend)\nend\n",
+	"recorded": {
+		"folder": "ui-text/rich-sizes-scaled/2026-12-24-004952-a786ce-auto",
+		"source": "studio-automation ui-text/rich-sizes-scaled/2026-12-24-004952-a786ce-auto",
+		"studio": "Roblox 0.751.0.7511587 client",
+		"started_utc": "2026-12-24T00:50:51.959Z",
+		"repeats": 3
+	},
+	"rows": [
+		[
+			"24 with 12 in 900x30",
+			[
+				48,
+				30
+			]
+		],
+		[
+			"24 with 12 in 900x30 at 0.8",
+			[
+				38,
+				24
+			]
+		],
+		[
+			"24 with 12 in 900x30 at 1.3",
+			[
+				60,
+				39
+			]
+		],
+		[
+			"24 with 12 in 900x41",
+			[
+				64,
+				41
+			]
+		],
+		[
+			"24 with 12 in 900x41 at 0.8",
+			[
+				51,
+				33
+			]
+		],
+		[
+			"24 with 12 in 900x41 at 1.3",
+			[
+				82,
+				53
+			]
+		],
+		[
+			"24 with 12 in 900x57",
+			[
+				88,
+				57
+			]
+		],
+		[
+			"24 with 12 in 900x57 at 0.8",
+			[
+				71,
+				46
+			]
+		],
+		[
+			"24 with 12 in 900x57 at 1.3",
+			[
+				114,
+				74
+			]
+		],
+		[
+			"24 with 12 in 900x75",
+			[
+				116,
+				75
+			]
+		],
+		[
+			"24 with 12 in 900x75 at 0.8",
+			[
+				93,
+				60
+			]
+		],
+		[
+			"24 with 12 in 900x75 at 1.3",
+			[
+				150,
+				98
+			]
+		],
+		[
+			"24 with 12 in 63x200",
+			[
+				57,
+				200
+			]
+		],
+		[
+			"24 with 12 in 98x200",
+			[
+				95,
+				200
+			]
+		],
+		[
+			"24 with 12 in 98x200 at 1.1",
+			[
+				105,
+				220
+			]
+		],
+		[
+			"back 24 with 12 in 300x90",
+			[
+				56,
+				90
+			]
+		],
+		[
+			"24 with 15 in 900x30",
+			[
+				51,
+				30
+			]
+		],
+		[
+			"24 with 15 in 900x30 at 0.8",
+			[
+				41,
+				24
+			]
+		],
+		[
+			"24 with 15 in 900x30 at 1.3",
+			[
+				65,
+				39
+			]
+		],
+		[
+			"24 with 15 in 900x41",
+			[
+				69,
+				41
+			]
+		],
+		[
+			"24 with 15 in 900x41 at 0.8",
+			[
+				56,
+				33
+			]
+		],
+		[
+			"24 with 15 in 900x41 at 1.3",
+			[
+				87,
+				52
+			]
+		],
+		[
+			"24 with 15 in 900x57",
+			[
+				95,
+				57
+			]
+		],
+		[
+			"24 with 15 in 900x57 at 0.8",
+			[
+				76,
+				46
+			]
+		],
+		[
+			"24 with 15 in 900x57 at 1.3",
+			[
+				123,
+				74
+			]
+		],
+		[
+			"24 with 15 in 900x75",
+			[
+				124,
+				75
+			]
+		],
+		[
+			"24 with 15 in 900x75 at 0.8",
+			[
+				99,
+				60
+			]
+		],
+		[
+			"24 with 15 in 900x75 at 1.3",
+			[
+				162,
+				98
+			]
+		],
+		[
+			"24 with 15 in 63x200",
+			[
+				58,
+				198
+			]
+		],
+		[
+			"24 with 15 in 98x200",
+			[
+				98,
+				149
+			]
+		],
+		[
+			"24 with 15 in 98x200 at 1.1",
+			[
+				108,
+				203
+			]
+		],
+		[
+			"back 24 with 15 in 300x90",
+			[
+				52,
+				90
+			]
+		],
+		[
+			"24 with 18 in 900x30",
+			[
+				54,
+				30
+			]
+		],
+		[
+			"24 with 18 in 900x30 at 0.8",
+			[
+				44,
+				24
+			]
+		],
+		[
+			"24 with 18 in 900x30 at 1.3",
+			[
+				70,
+				39
+			]
+		],
+		[
+			"24 with 18 in 900x41",
+			[
+				72,
+				40
+			]
+		],
+		[
+			"24 with 18 in 900x41 at 0.8",
+			[
+				59,
+				33
+			]
+		],
+		[
+			"24 with 18 in 900x41 at 1.3",
+			[
+				94,
+				53
+			]
+		],
+		[
+			"24 with 18 in 900x57",
+			[
+				101,
+				57
+			]
+		],
+		[
+			"24 with 18 in 900x57 at 0.8",
+			[
+				82,
+				46
+			]
+		],
+		[
+			"24 with 18 in 900x57 at 1.3",
+			[
+				131,
+				74
+			]
+		],
+		[
+			"24 with 18 in 900x75",
+			[
+				132,
+				75
+			]
+		],
+		[
+			"24 with 18 in 900x75 at 0.8",
+			[
+				107,
+				60
+			]
+		],
+		[
+			"24 with 18 in 900x75 at 1.3",
+			[
+				172,
+				98
+			]
+		],
+		[
+			"24 with 18 in 63x200",
+			[
+				60,
+				200
+			]
+		],
+		[
+			"24 with 18 in 98x200",
+			[
+				98,
+				160
+			]
+		],
+		[
+			"24 with 18 in 98x200 at 1.1",
+			[
+				108,
+				177
+			]
+		],
+		[
+			"back 24 with 18 in 300x90",
+			[
+				48,
+				90
+			]
+		],
+		[
+			"24 with 21 in 900x30",
+			[
+				58,
+				30
+			]
+		],
+		[
+			"24 with 21 in 900x30 at 0.8",
+			[
+				47,
+				24
+			]
+		],
+		[
+			"24 with 21 in 900x30 at 1.3",
+			[
+				73,
+				38
+			]
+		],
+		[
+			"24 with 21 in 900x41",
+			[
+				78,
+				41
+			]
+		],
+		[
+			"24 with 21 in 900x41 at 0.8",
+			[
+				62,
+				32
+			]
+		],
+		[
+			"24 with 21 in 900x41 at 1.3",
+			[
+				100,
+				53
+			]
+		],
+		[
+			"24 with 21 in 900x57",
+			[
+				107,
+				57
+			]
+		],
+		[
+			"24 with 21 in 900x57 at 0.8",
+			[
+				86,
+				46
+			]
+		],
+		[
+			"24 with 21 in 900x57 at 1.3",
+			[
+				140,
+				74
+			]
+		],
+		[
+			"24 with 21 in 900x75",
+			[
+				141,
+				75
+			]
+		],
+		[
+			"24 with 21 in 900x75 at 0.8",
+			[
+				114,
+				60
+			]
+		],
+		[
+			"24 with 21 in 900x75 at 1.3",
+			[
+				184,
+				98
+			]
+		],
+		[
+			"24 with 21 in 63x200",
+			[
+				61,
+				198
+			]
+		],
+		[
+			"24 with 21 in 98x200",
+			[
+				98,
+				172
+			]
+		],
+		[
+			"24 with 21 in 98x200 at 1.1",
+			[
+				108,
+				190
+			]
+		],
+		[
+			"back 24 with 21 in 300x90",
+			[
+				46,
+				90
+			]
+		],
+		[
+			"24 with 24 in 900x30",
+			[
+				61,
+				30
+			]
+		],
+		[
+			"24 with 24 in 900x30 at 0.8",
+			[
+				49,
+				24
+			]
+		],
+		[
+			"24 with 24 in 900x30 at 1.3",
+			[
+				78,
+				39
+			]
+		],
+		[
+			"24 with 24 in 900x41",
+			[
+				82,
+				41
+			]
+		],
+		[
+			"24 with 24 in 900x41 at 0.8",
+			[
+				66,
+				33
+			]
+		],
+		[
+			"24 with 24 in 900x41 at 1.3",
+			[
+				105,
+				52
+			]
+		],
+		[
+			"24 with 24 in 900x57",
+			[
+				114,
+				57
+			]
+		],
+		[
+			"24 with 24 in 900x57 at 0.8",
+			[
+				92,
+				46
+			]
+		],
+		[
+			"24 with 24 in 900x57 at 1.3",
+			[
+				148,
+				74
+			]
+		],
+		[
+			"24 with 24 in 900x75",
+			[
+				150,
+				75
+			]
+		],
+		[
+			"24 with 24 in 900x75 at 0.8",
+			[
+				120,
+				60
+			]
+		],
+		[
+			"24 with 24 in 900x75 at 1.3",
+			[
+				194,
+				98
+			]
+		],
+		[
+			"24 with 24 in 63x200",
+			[
+				62,
+				198
+			]
+		],
+		[
+			"24 with 24 in 98x200",
+			[
+				98,
+				183
+			]
+		],
+		[
+			"24 with 24 in 98x200 at 1.1",
+			[
+				108,
+				202
+			]
+		],
+		[
+			"back 24 with 24 in 300x90",
+			[
+				48,
+				90
+			]
+		],
+		[
+			"24 with 27 in 900x30",
+			[
+				58,
+				30
+			]
+		],
+		[
+			"24 with 27 in 900x30 at 0.8",
+			[
+				46,
+				24
+			]
+		],
+		[
+			"24 with 27 in 900x30 at 1.3",
+			[
+				73,
+				39
+			]
+		],
+		[
+			"24 with 27 in 900x41",
+			[
+				77,
+				41
+			]
+		],
+		[
+			"24 with 27 in 900x41 at 0.8",
+			[
+				63,
+				33
+			]
+		],
+		[
+			"24 with 27 in 900x41 at 1.3",
+			[
+				100,
+				53
+			]
+		],
+		[
+			"24 with 27 in 900x57",
+			[
+				107,
+				57
+			]
+		],
+		[
+			"24 with 27 in 900x57 at 0.8",
+			[
+				86,
+				46
+			]
+		],
+		[
+			"24 with 27 in 900x57 at 1.3",
+			[
+				139,
+				74
+			]
+		],
+		[
+			"24 with 27 in 900x75",
+			[
+				141,
+				75
+			]
+		],
+		[
+			"24 with 27 in 900x75 at 0.8",
+			[
+				114,
+				60
+			]
+		],
+		[
+			"24 with 27 in 900x75 at 1.3",
+			[
+				182,
+				98
+			]
+		],
+		[
+			"24 with 27 in 63x200",
+			[
+				60,
+				198
+			]
+		],
+		[
+			"24 with 27 in 98x200",
+			[
+				98,
+				194
+			]
+		],
+		[
+			"24 with 27 in 98x200 at 1.1",
+			[
+				108,
+				215
+			]
+		],
+		[
+			"back 24 with 27 in 300x90",
+			[
+				52,
+				90
+			]
+		],
+		[
+			"24 with 30 in 900x30",
+			[
+				55,
+				30
+			]
+		],
+		[
+			"24 with 30 in 900x30 at 0.8",
+			[
+				44,
+				24
+			]
+		],
+		[
+			"24 with 30 in 900x30 at 1.3",
+			[
+				70,
+				39
+			]
+		],
+		[
+			"24 with 30 in 900x41",
+			[
+				74,
+				41
+			]
+		],
+		[
+			"24 with 30 in 900x41 at 0.8",
+			[
+				59,
+				32
+			]
+		],
+		[
+			"24 with 30 in 900x41 at 1.3",
+			[
+				94,
+				52
+			]
+		],
+		[
+			"24 with 30 in 900x57",
+			[
+				102,
+				57
+			]
+		],
+		[
+			"24 with 30 in 900x57 at 0.8",
+			[
+				82,
+				46
+			]
+		],
+		[
+			"24 with 30 in 900x57 at 1.3",
+			[
+				133,
+				74
+			]
+		],
+		[
+			"24 with 30 in 900x75",
+			[
+				134,
+				75
+			]
+		],
+		[
+			"24 with 30 in 900x75 at 0.8",
+			[
+				108,
+				60
+			]
+		],
+		[
+			"24 with 30 in 900x75 at 1.3",
+			[
+				175,
+				98
+			]
+		],
+		[
+			"24 with 30 in 63x200",
+			[
+				61,
+				200
+			]
+		],
+		[
+			"24 with 30 in 98x200",
+			[
+				98,
+				190
+			]
+		],
+		[
+			"24 with 30 in 98x200 at 1.1",
+			[
+				108,
+				209
+			]
+		],
+		[
+			"back 24 with 30 in 300x90",
+			[
+				54,
+				90
+			]
+		],
+		[
+			"24 with 33 in 900x30",
+			[
+				52,
+				30
+			]
+		],
+		[
+			"24 with 33 in 900x30 at 0.8",
+			[
+				43,
+				24
+			]
+		],
+		[
+			"24 with 33 in 900x30 at 1.3",
+			[
+				67,
+				39
+			]
+		],
+		[
+			"24 with 33 in 900x41",
+			[
+				70,
+				41
+			]
+		],
+		[
+			"24 with 33 in 900x41 at 0.8",
+			[
+				57,
+				33
+			]
+		],
+		[
+			"24 with 33 in 900x41 at 1.3",
+			[
+				90,
+				53
+			]
+		],
+		[
+			"24 with 33 in 900x57",
+			[
+				98,
+				57
+			]
+		],
+		[
+			"24 with 33 in 900x57 at 0.8",
+			[
+				79,
+				46
+			]
+		],
+		[
+			"24 with 33 in 900x57 at 1.3",
+			[
+				127,
+				74
+			]
+		],
+		[
+			"24 with 33 in 900x75",
+			[
+				128,
+				75
+			]
+		],
+		[
+			"24 with 33 in 900x75 at 0.8",
+			[
+				103,
+				60
+			]
+		],
+		[
+			"24 with 33 in 900x75 at 1.3",
+			[
+				167,
+				98
+			]
+		],
+		[
+			"24 with 33 in 63x200",
+			[
+				58,
+				200
+			]
+		],
+		[
+			"24 with 33 in 98x200",
+			[
+				98,
+				184
+			]
+		],
+		[
+			"24 with 33 in 98x200 at 1.1",
+			[
+				108,
+				201
+			]
+		],
+		[
+			"back 24 with 33 in 300x90",
+			[
+				56,
+				90
+			]
+		],
+		[
+			"24 with 36 in 900x30",
+			[
+				50,
+				30
+			]
+		],
+		[
+			"24 with 36 in 900x30 at 0.8",
+			[
+				41,
+				24
+			]
+		],
+		[
+			"24 with 36 in 900x30 at 1.3",
+			[
+				65,
+				39
+			]
+		],
+		[
+			"24 with 36 in 900x41",
+			[
+				68,
+				41
+			]
+		],
+		[
+			"24 with 36 in 900x41 at 0.8",
+			[
+				54,
+				32
+			]
+		],
+		[
+			"24 with 36 in 900x41 at 1.3",
+			[
+				88,
+				53
+			]
+		],
+		[
+			"24 with 36 in 900x57",
+			[
+				94,
+				57
+			]
+		],
+		[
+			"24 with 36 in 900x57 at 0.8",
+			[
+				75,
+				46
+			]
+		],
+		[
+			"24 with 36 in 900x57 at 1.3",
+			[
+				122,
+				74
+			]
+		],
+		[
+			"24 with 36 in 900x75",
+			[
+				124,
+				75
+			]
+		],
+		[
+			"24 with 36 in 900x75 at 0.8",
+			[
+				99,
+				60
+			]
+		],
+		[
+			"24 with 36 in 900x75 at 1.3",
+			[
+				160,
+				98
+			]
+		],
+		[
+			"24 with 36 in 63x200",
+			[
+				54,
+				200
+			]
+		],
+		[
+			"24 with 36 in 98x200",
+			[
+				98,
+				177
+			]
+		],
+		[
+			"24 with 36 in 98x200 at 1.1",
+			[
+				108,
+				196
+			]
+		],
+		[
+			"back 24 with 36 in 300x90",
+			[
+				58,
+				90
+			]
+		],
+		[
+			"24 with 39 in 900x30",
+			[
+				49,
+				30
+			]
+		],
+		[
+			"24 with 39 in 900x30 at 0.8",
+			[
+				40,
+				24
+			]
+		],
+		[
+			"24 with 39 in 900x30 at 1.3",
+			[
+				63,
+				39
+			]
+		],
+		[
+			"24 with 39 in 900x41",
+			[
+				64,
+				40
+			]
+		],
+		[
+			"24 with 39 in 900x41 at 0.8",
+			[
+				53,
+				33
+			]
+		],
+		[
+			"24 with 39 in 900x41 at 1.3",
+			[
+				84,
+				52
+			]
+		],
+		[
+			"24 with 39 in 900x57",
+			[
+				91,
+				57
+			]
+		],
+		[
+			"24 with 39 in 900x57 at 0.8",
+			[
+				73,
+				46
+			]
+		],
+		[
+			"24 with 39 in 900x57 at 1.3",
+			[
+				118,
+				74
+			]
+		],
+		[
+			"24 with 39 in 900x75",
+			[
+				119,
+				75
+			]
+		],
+		[
+			"24 with 39 in 900x75 at 0.8",
+			[
+				96,
+				60
+			]
+		],
+		[
+			"24 with 39 in 900x75 at 1.3",
+			[
+				156,
+				98
+			]
+		],
+		[
+			"24 with 39 in 63x200",
+			[
+				51,
+				199
+			]
+		],
+		[
+			"24 with 39 in 98x200",
+			[
+				98,
+				172
+			]
+		],
+		[
+			"24 with 39 in 98x200 at 1.1",
+			[
+				108,
+				190
+			]
+		],
+		[
+			"back 24 with 39 in 300x90",
+			[
+				60,
+				90
+			]
+		],
+		[
+			"24 with 42 in 900x30",
+			[
+				48,
+				30
+			]
+		],
+		[
+			"24 with 42 in 900x30 at 0.8",
+			[
+				38,
+				24
+			]
+		],
+		[
+			"24 with 42 in 900x30 at 1.3",
+			[
+				60,
+				39
+			]
+		],
+		[
+			"24 with 42 in 900x41",
+			[
+				64,
+				41
+			]
+		],
+		[
+			"24 with 42 in 900x41 at 0.8",
+			[
+				52,
+				33
+			]
+		],
+		[
+			"24 with 42 in 900x41 at 1.3",
+			[
+				82,
+				53
+			]
+		],
+		[
+			"24 with 42 in 900x57",
+			[
+				88,
+				57
+			]
+		],
+		[
+			"24 with 42 in 900x57 at 0.8",
+			[
+				71,
+				46
+			]
+		],
+		[
+			"24 with 42 in 900x57 at 1.3",
+			[
+				114,
+				74
+			]
+		],
+		[
+			"24 with 42 in 900x75",
+			[
+				116,
+				75
+			]
+		],
+		[
+			"24 with 42 in 900x75 at 0.8",
+			[
+				94,
+				60
+			]
+		],
+		[
+			"24 with 42 in 900x75 at 1.3",
+			[
+				150,
+				98
+			]
+		],
+		[
+			"24 with 42 in 63x200",
+			[
+				48,
+				199
+			]
+		],
+		[
+			"24 with 42 in 98x200",
+			[
+				98,
+				167
+			]
+		],
+		[
+			"24 with 42 in 98x200 at 1.1",
+			[
+				108,
+				183
+			]
+		],
+		[
+			"back 24 with 42 in 300x90",
+			[
+				62,
+				90
+			]
+		],
+		[
+			"24 with 45 in 900x30",
+			[
+				46,
+				30
+			]
+		],
+		[
+			"24 with 45 in 900x30 at 0.8",
+			[
+				38,
+				24
+			]
+		],
+		[
+			"24 with 45 in 900x30 at 1.3",
+			[
+				59,
+				39
+			]
+		],
+		[
+			"24 with 45 in 900x41",
+			[
+				62,
+				41
+			]
+		],
+		[
+			"24 with 45 in 900x41 at 0.8",
+			[
+				50,
+				32
+			]
+		],
+		[
+			"24 with 45 in 900x41 at 1.3",
+			[
+				80,
+				53
+			]
+		],
+		[
+			"24 with 45 in 900x57",
+			[
+				86,
+				57
+			]
+		],
+		[
+			"24 with 45 in 900x57 at 0.8",
+			[
+				69,
+				46
+			]
+		],
+		[
+			"24 with 45 in 900x57 at 1.3",
+			[
+				112,
+				74
+			]
+		],
+		[
+			"24 with 45 in 900x75",
+			[
+				113,
+				75
+			]
+		],
+		[
+			"24 with 45 in 900x75 at 0.8",
+			[
+				91,
+				60
+			]
+		],
+		[
+			"24 with 45 in 900x75 at 1.3",
+			[
+				147,
+				98
+			]
+		],
+		[
+			"24 with 45 in 63x200",
+			[
+				46,
+				200
+			]
+		],
+		[
+			"24 with 45 in 98x200",
+			[
+				98,
+				163
+			]
+		],
+		[
+			"24 with 45 in 98x200 at 1.1",
+			[
+				108,
+				178
+			]
+		],
+		[
+			"back 24 with 45 in 300x90",
+			[
+				64,
+				90
+			]
+		],
+		[
+			"24 with 48 in 900x30",
+			[
+				46,
+				30
+			]
+		],
+		[
+			"24 with 48 in 900x30 at 0.8",
+			[
+				36,
+				24
+			]
+		],
+		[
+			"24 with 48 in 900x30 at 1.3",
+			[
+				58,
+				39
+			]
+		],
+		[
+			"24 with 48 in 900x41",
+			[
+				61,
+				41
+			]
+		],
+		[
+			"24 with 48 in 900x41 at 0.8",
+			[
+				49,
+				33
+			]
+		],
+		[
+			"24 with 48 in 900x41 at 1.3",
+			[
+				78,
+				53
+			]
+		],
+		[
+			"24 with 48 in 900x57",
+			[
+				84,
+				57
+			]
+		],
+		[
+			"24 with 48 in 900x57 at 0.8",
+			[
+				68,
+				46
+			]
+		],
+		[
+			"24 with 48 in 900x57 at 1.3",
+			[
+				108,
+				74
+			]
+		],
+		[
+			"24 with 48 in 900x75",
+			[
+				110,
+				75
+			]
+		],
+		[
+			"24 with 48 in 900x75 at 0.8",
+			[
+				89,
+				60
+			]
+		],
+		[
+			"24 with 48 in 900x75 at 1.3",
+			[
+				144,
+				98
+			]
+		],
+		[
+			"24 with 48 in 63x200",
+			[
+				44,
+				200
+			]
+		],
+		[
+			"24 with 48 in 98x200",
+			[
+				98,
+				160
+			]
+		],
+		[
+			"24 with 48 in 98x200 at 1.1",
+			[
+				108,
+				176
+			]
+		],
+		[
+			"back 24 with 48 in 300x90",
+			[
+				65,
+				90
+			]
+		],
+		[
+			"24 with 51 in 900x30",
+			[
+				44,
+				30
+			]
+		],
+		[
+			"24 with 51 in 900x30 at 0.8",
+			[
+				36,
+				24
+			]
+		],
+		[
+			"24 with 51 in 900x30 at 1.3",
+			[
+				56,
+				39
+			]
+		],
+		[
+			"24 with 51 in 900x41",
+			[
+				60,
+				41
+			]
+		],
+		[
+			"24 with 51 in 900x41 at 0.8",
+			[
+				48,
+				33
+			]
+		],
+		[
+			"24 with 51 in 900x41 at 1.3",
+			[
+				76,
+				53
+			]
+		],
+		[
+			"24 with 51 in 900x57",
+			[
+				82,
+				57
+			]
+		],
+		[
+			"24 with 51 in 900x57 at 0.8",
+			[
+				66,
+				46
+			]
+		],
+		[
+			"24 with 51 in 900x57 at 1.3",
+			[
+				107,
+				74
+			]
+		],
+		[
+			"24 with 51 in 900x75",
+			[
+				108,
+				75
+			]
+		],
+		[
+			"24 with 51 in 900x75 at 0.8",
+			[
+				86,
+				60
+			]
+		],
+		[
+			"24 with 51 in 900x75 at 1.3",
+			[
+				141,
+				98
+			]
+		],
+		[
+			"24 with 51 in 63x200",
+			[
+				42,
+				200
+			]
+		],
+		[
+			"24 with 51 in 98x200",
+			[
+				95,
+				200
+			]
+		],
+		[
+			"24 with 51 in 98x200 at 1.1",
+			[
+				104,
+				220
+			]
+		],
+		[
+			"back 24 with 51 in 300x90",
+			[
+				66,
+				90
+			]
+		],
+		[
+			"24 with 54 in 900x30",
+			[
+				44,
+				30
+			]
+		],
+		[
+			"24 with 54 in 900x30 at 0.8",
+			[
+				35,
+				24
+			]
+		],
+		[
+			"24 with 54 in 900x30 at 1.3",
+			[
+				55,
+				39
+			]
+		],
+		[
+			"24 with 54 in 900x41",
+			[
+				58,
+				41
+			]
+		],
+		[
+			"24 with 54 in 900x41 at 0.8",
+			[
+				47,
+				33
+			]
+		],
+		[
+			"24 with 54 in 900x41 at 1.3",
+			[
+				75,
+				53
+			]
+		],
+		[
+			"24 with 54 in 900x57",
+			[
+				80,
+				57
+			]
+		],
+		[
+			"24 with 54 in 900x57 at 0.8",
+			[
+				65,
+				46
+			]
+		],
+		[
+			"24 with 54 in 900x57 at 1.3",
+			[
+				105,
+				74
+			]
+		],
+		[
+			"24 with 54 in 900x75",
+			[
+				106,
+				75
+			]
+		],
+		[
+			"24 with 54 in 900x75 at 0.8",
+			[
+				85,
+				60
+			]
+		],
+		[
+			"24 with 54 in 900x75 at 1.3",
+			[
+				136,
+				98
+			]
+		],
+		[
+			"24 with 54 in 63x200",
+			[
+				40,
+				199
+			]
+		],
+		[
+			"24 with 54 in 98x200",
+			[
+				92,
+				200
+			]
+		],
+		[
+			"24 with 54 in 98x200 at 1.1",
+			[
+				101,
+				220
+			]
+		],
+		[
+			"back 24 with 54 in 300x90",
+			[
+				67,
+				90
+			]
+		],
+		[
+			"24 with 57 in 900x30",
+			[
+				43,
+				30
+			]
+		],
+		[
+			"24 with 57 in 900x30 at 0.8",
+			[
+				35,
+				24
+			]
+		],
+		[
+			"24 with 57 in 900x30 at 1.3",
+			[
+				54,
+				39
+			]
+		],
+		[
+			"24 with 57 in 900x41",
+			[
+				58,
+				41
+			]
+		],
+		[
+			"24 with 57 in 900x41 at 0.8",
+			[
+				46,
+				33
+			]
+		],
+		[
+			"24 with 57 in 900x41 at 1.3",
+			[
+				74,
+				53
+			]
+		],
+		[
+			"24 with 57 in 900x57",
+			[
+				80,
+				58
+			]
+		],
+		[
+			"24 with 57 in 900x57 at 0.8",
+			[
+				63,
+				46
+			]
+		],
+		[
+			"24 with 57 in 900x57 at 1.3",
+			[
+				102,
+				74
+			]
+		],
+		[
+			"24 with 57 in 900x75",
+			[
+				104,
+				75
+			]
+		],
+		[
+			"24 with 57 in 900x75 at 0.8",
+			[
+				84,
+				60
+			]
+		],
+		[
+			"24 with 57 in 900x75 at 1.3",
+			[
+				135,
+				98
+			]
+		],
+		[
+			"24 with 57 in 63x200",
+			[
+				40,
+				200
+			]
+		],
+		[
+			"24 with 57 in 98x200",
+			[
+				90,
+				200
+			]
+		],
+		[
+			"24 with 57 in 98x200 at 1.1",
+			[
+				98,
+				220
+			]
+		],
+		[
+			"back 24 with 57 in 300x90",
+			[
+				68,
+				90
+			]
+		],
+		[
+			"24 with 60 in 900x30",
+			[
+				42,
+				30
+			]
+		],
+		[
+			"24 with 60 in 900x30 at 0.8",
+			[
+				34,
+				24
+			]
+		],
+		[
+			"24 with 60 in 900x30 at 1.3",
+			[
+				54,
+				39
+			]
+		],
+		[
+			"24 with 60 in 900x41",
+			[
+				57,
+				41
+			]
+		],
+		[
+			"24 with 60 in 900x41 at 0.8",
+			[
+				46,
+				33
+			]
+		],
+		[
+			"24 with 60 in 900x41 at 1.3",
+			[
+				73,
+				53
+			]
+		],
+		[
+			"24 with 60 in 900x57",
+			[
+				78,
+				57
+			]
+		],
+		[
+			"24 with 60 in 900x57 at 0.8",
+			[
+				63,
+				46
+			]
+		],
+		[
+			"24 with 60 in 900x57 at 1.3",
+			[
+				102,
+				74
+			]
+		],
+		[
+			"24 with 60 in 900x75",
+			[
+				102,
+				75
+			]
+		],
+		[
+			"24 with 60 in 900x75 at 0.8",
+			[
+				82,
+				60
+			]
+		],
+		[
+			"24 with 60 in 900x75 at 1.3",
+			[
+				132,
+				98
+			]
+		],
+		[
+			"24 with 60 in 63x200",
+			[
+				41,
+				200
+			]
+		],
+		[
+			"24 with 60 in 98x200",
+			[
+				87,
+				199
+			]
+		],
+		[
+			"24 with 60 in 98x200 at 1.1",
+			[
+				96,
+				220
+			]
+		],
+		[
+			"back 24 with 60 in 300x90",
+			[
+				69,
+				90
+			]
+		],
+		[
+			"17 with 12 in 900x30",
+			[
+				53,
+				30
+			]
+		],
+		[
+			"17 with 12 in 900x30 at 0.8",
+			[
+				43,
+				24
+			]
+		],
+		[
+			"17 with 12 in 900x30 at 1.3",
+			[
+				68,
+				39
+			]
+		],
+		[
+			"17 with 12 in 900x41",
+			[
+				71,
+				41
+			]
+		],
+		[
+			"17 with 12 in 900x41 at 0.8",
+			[
+				58,
+				33
+			]
+		],
+		[
+			"17 with 12 in 900x41 at 1.3",
+			[
+				92,
+				53
+			]
+		],
+		[
+			"17 with 12 in 900x57",
+			[
+				98,
+				57
+			]
+		],
+		[
+			"17 with 12 in 900x57 at 0.8",
+			[
+				79,
+				46
+			]
+		],
+		[
+			"17 with 12 in 900x57 at 1.3",
+			[
+				129,
+				74
+			]
+		],
+		[
+			"17 with 12 in 900x75",
+			[
+				130,
+				75
+			]
+		],
+		[
+			"17 with 12 in 900x75 at 0.8",
+			[
+				105,
+				60
+			]
+		],
+		[
+			"17 with 12 in 900x75 at 1.3",
+			[
+				168,
+				98
+			]
+		],
+		[
+			"17 with 12 in 63x200",
+			[
+				59,
+				200
+			]
+		],
+		[
+			"17 with 12 in 98x200",
+			[
+				98,
+				156
+			]
+		],
+		[
+			"17 with 12 in 98x200 at 1.1",
+			[
+				108,
+				172
+			]
+		],
+		[
+			"back 17 with 12 in 300x90",
+			[
+				49,
+				90
+			]
+		],
+		[
+			"17 with 15 in 900x30",
+			[
+				58,
+				30
+			]
+		],
+		[
+			"17 with 15 in 900x30 at 0.8",
+			[
+				47,
+				24
+			]
+		],
+		[
+			"17 with 15 in 900x30 at 1.3",
+			[
+				74,
+				39
+			]
+		],
+		[
+			"17 with 15 in 900x41",
+			[
+				78,
+				41
+			]
+		],
+		[
+			"17 with 15 in 900x41 at 0.8",
+			[
+				63,
+				33
+			]
+		],
+		[
+			"17 with 15 in 900x41 at 1.3",
+			[
+				98,
+				52
+			]
+		],
+		[
+			"17 with 15 in 900x57",
+			[
+				108,
+				57
+			]
+		],
+		[
+			"17 with 15 in 900x57 at 0.8",
+			[
+				86,
+				46
+			]
+		],
+		[
+			"17 with 15 in 900x57 at 1.3",
+			[
+				140,
+				74
+			]
+		],
+		[
+			"17 with 15 in 900x75",
+			[
+				142,
+				75
+			]
+		],
+		[
+			"17 with 15 in 900x75 at 0.8",
+			[
+				114,
+				60
+			]
+		],
+		[
+			"17 with 15 in 900x75 at 1.3",
+			[
+				184,
+				98
+			]
+		],
+		[
+			"17 with 15 in 63x200",
+			[
+				61,
+				200
+			]
+		],
+		[
+			"17 with 15 in 98x200",
+			[
+				98,
+				172
+			]
+		],
+		[
+			"17 with 15 in 98x200 at 1.1",
+			[
+				108,
+				190
+			]
+		],
+		[
+			"back 17 with 15 in 300x90",
+			[
+				46,
+				90
+			]
+		],
+		[
+			"17 with 18 in 900x30",
+			[
+				59,
+				30
+			]
+		],
+		[
+			"17 with 18 in 900x30 at 0.8",
+			[
+				48,
+				24
+			]
+		],
+		[
+			"17 with 18 in 900x30 at 1.3",
+			[
+				76,
+				39
+			]
+		],
+		[
+			"17 with 18 in 900x41",
+			[
+				80,
+				41
+			]
+		],
+		[
+			"17 with 18 in 900x41 at 0.8",
+			[
+				64,
+				32
+			]
+		],
+		[
+			"17 with 18 in 900x41 at 1.3",
+			[
+				103,
+				53
+			]
+		],
+		[
+			"17 with 18 in 900x57",
+			[
+				110,
+				57
+			]
+		],
+		[
+			"17 with 18 in 900x57 at 0.8",
+			[
+				89,
+				46
+			]
+		],
+		[
+			"17 with 18 in 900x57 at 1.3",
+			[
+				145,
+				74
+			]
+		],
+		[
+			"17 with 18 in 900x75",
+			[
+				146,
+				75
+			]
+		],
+		[
+			"17 with 18 in 900x75 at 0.8",
+			[
+				116,
+				60
+			]
+		],
+		[
+			"17 with 18 in 900x75 at 1.3",
+			[
+				190,
+				98
+			]
+		],
+		[
+			"17 with 18 in 63x200",
+			[
+				62,
+				200
+			]
+		],
+		[
+			"17 with 18 in 98x200",
+			[
+				98,
+				188
+			]
+		],
+		[
+			"17 with 18 in 98x200 at 1.1",
+			[
+				108,
+				208
+			]
+		],
+		[
+			"back 17 with 18 in 300x90",
+			[
+				49,
+				89
+			]
+		],
+		[
+			"17 with 21 in 900x30",
+			[
+				56,
+				30
+			]
+		],
+		[
+			"17 with 21 in 900x30 at 0.8",
+			[
+				45,
+				24
+			]
+		],
+		[
+			"17 with 21 in 900x30 at 1.3",
+			[
+				71,
+				39
+			]
+		],
+		[
+			"17 with 21 in 900x41",
+			[
+				74,
+				41
+			]
+		],
+		[
+			"17 with 21 in 900x41 at 0.8",
+			[
+				60,
+				33
+			]
+		],
+		[
+			"17 with 21 in 900x41 at 1.3",
+			[
+				95,
+				53
+			]
+		],
+		[
+			"17 with 21 in 900x57",
+			[
+				102,
+				57
+			]
+		],
+		[
+			"17 with 21 in 900x57 at 0.8",
+			[
+				83,
+				46
+			]
+		],
+		[
+			"17 with 21 in 900x57 at 1.3",
+			[
+				134,
+				74
+			]
+		],
+		[
+			"17 with 21 in 900x75",
+			[
+				135,
+				75
+			]
+		],
+		[
+			"17 with 21 in 900x75 at 0.8",
+			[
+				108,
+				60
+			]
+		],
+		[
+			"17 with 21 in 900x75 at 1.3",
+			[
+				175,
+				98
+			]
+		],
+		[
+			"17 with 21 in 63x200",
+			[
+				62,
+				199
+			]
+		],
+		[
+			"17 with 21 in 98x200",
+			[
+				98,
+				192
+			]
+		],
+		[
+			"17 with 21 in 98x200 at 1.1",
+			[
+				108,
+				210
+			]
+		],
+		[
+			"back 17 with 21 in 300x90",
+			[
+				54,
+				90
+			]
+		],
+		[
+			"17 with 24 in 900x30",
+			[
+				52,
+				30
+			]
+		],
+		[
+			"17 with 24 in 900x30 at 0.8",
+			[
+				42,
+				24
+			]
+		],
+		[
+			"17 with 24 in 900x30 at 1.3",
+			[
+				66,
+				39
+			]
+		],
+		[
+			"17 with 24 in 900x41",
+			[
+				70,
+				41
+			]
+		],
+		[
+			"17 with 24 in 900x41 at 0.8",
+			[
+				56,
+				32
+			]
+		],
+		[
+			"17 with 24 in 900x41 at 1.3",
+			[
+				90,
+				53
+			]
+		],
+		[
+			"17 with 24 in 900x57",
+			[
+				97,
+				57
+			]
+		],
+		[
+			"17 with 24 in 900x57 at 0.8",
+			[
+				77,
+				46
+			]
+		],
+		[
+			"17 with 24 in 900x57 at 1.3",
+			[
+				126,
+				74
+			]
+		],
+		[
+			"17 with 24 in 900x75",
+			[
+				126,
+				75
+			]
+		],
+		[
+			"17 with 24 in 900x75 at 0.8",
+			[
+				102,
+				60
+			]
+		],
+		[
+			"17 with 24 in 900x75 at 1.3",
+			[
+				164,
+				98
+			]
+		],
+		[
+			"17 with 24 in 63x200",
+			[
+				56,
+				199
+			]
+		],
+		[
+			"17 with 24 in 98x200",
+			[
+				98,
+				181
+			]
+		],
+		[
+			"17 with 24 in 98x200 at 1.1",
+			[
+				108,
+				199
+			]
+		],
+		[
+			"back 17 with 24 in 300x90",
+			[
+				57,
+				90
+			]
+		],
+		[
+			"17 with 27 in 900x30",
+			[
+				49,
+				30
+			]
+		],
+		[
+			"17 with 27 in 900x30 at 0.8",
+			[
+				40,
+				24
+			]
+		],
+		[
+			"17 with 27 in 900x30 at 1.3",
+			[
+				63,
+				39
+			]
+		],
+		[
+			"17 with 27 in 900x41",
+			[
+				65,
+				40
+			]
+		],
+		[
+			"17 with 27 in 900x41 at 0.8",
+			[
+				53,
+				32
+			]
+		],
+		[
+			"17 with 27 in 900x41 at 1.3",
+			[
+				84,
+				52
+			]
+		],
+		[
+			"17 with 27 in 900x57",
+			[
+				92,
+				57
+			]
+		],
+		[
+			"17 with 27 in 900x57 at 0.8",
+			[
+				74,
+				46
+			]
+		],
+		[
+			"17 with 27 in 900x57 at 1.3",
+			[
+				119,
+				74
+			]
+		],
+		[
+			"17 with 27 in 900x75",
+			[
+				120,
+				75
+			]
+		],
+		[
+			"17 with 27 in 900x75 at 0.8",
+			[
+				96,
+				60
+			]
+		],
+		[
+			"17 with 27 in 900x75 at 1.3",
+			[
+				157,
+				98
+			]
+		],
+		[
+			"17 with 27 in 63x200",
+			[
+				52,
+				200
+			]
+		],
+		[
+			"17 with 27 in 98x200",
+			[
+				98,
+				174
+			]
+		],
+		[
+			"17 with 27 in 98x200 at 1.1",
+			[
+				108,
+				190
+			]
+		],
+		[
+			"back 17 with 27 in 300x90",
+			[
+				59,
+				90
+			]
+		],
+		[
+			"17 with 30 in 900x30",
+			[
+				48,
+				30
+			]
+		],
+		[
+			"17 with 30 in 900x30 at 0.8",
+			[
+				38,
+				24
+			]
+		],
+		[
+			"17 with 30 in 900x30 at 1.3",
+			[
+				60,
+				39
+			]
+		],
+		[
+			"17 with 30 in 900x41",
+			[
+				64,
+				41
+			]
+		],
+		[
+			"17 with 30 in 900x41 at 0.8",
+			[
+				51,
+				32
+			]
+		],
+		[
+			"17 with 30 in 900x41 at 1.3",
+			[
+				80,
+				52
+			]
+		],
+		[
+			"17 with 30 in 900x57",
+			[
+				88,
+				57
+			]
+		],
+		[
+			"17 with 30 in 900x57 at 0.8",
+			[
+				71,
+				46
+			]
+		],
+		[
+			"17 with 30 in 900x57 at 1.3",
+			[
+				114,
+				74
+			]
+		],
+		[
+			"17 with 30 in 900x75",
+			[
+				116,
+				75
+			]
+		],
+		[
+			"17 with 30 in 900x75 at 0.8",
+			[
+				93,
+				60
+			]
+		],
+		[
+			"17 with 30 in 900x75 at 1.3",
+			[
+				150,
+				98
+			]
+		],
+		[
+			"17 with 30 in 63x200",
+			[
+				48,
+				199
+			]
+		],
+		[
+			"17 with 30 in 98x200",
+			[
+				98,
+				166
+			]
+		],
+		[
+			"17 with 30 in 98x200 at 1.1",
+			[
+				108,
+				182
+			]
+		],
+		[
+			"back 17 with 30 in 300x90",
+			[
+				62,
+				90
+			]
+		],
+		[
+			"17 with 33 in 900x30",
+			[
+				46,
+				30
+			]
+		],
+		[
+			"17 with 33 in 900x30 at 0.8",
+			[
+				37,
+				24
+			]
+		],
+		[
+			"17 with 33 in 900x30 at 1.3",
+			[
+				59,
+				39
+			]
+		],
+		[
+			"17 with 33 in 900x41",
+			[
+				60,
+				40
+			]
+		],
+		[
+			"17 with 33 in 900x41 at 0.8",
+			[
+				50,
+				33
+			]
+		],
+		[
+			"17 with 33 in 900x41 at 1.3",
+			[
+				78,
+				52
+			]
+		],
+		[
+			"17 with 33 in 900x57",
+			[
+				85,
+				57
+			]
+		],
+		[
+			"17 with 33 in 900x57 at 0.8",
+			[
+				69,
+				46
+			]
+		],
+		[
+			"17 with 33 in 900x57 at 1.3",
+			[
+				110,
+				74
+			]
+		],
+		[
+			"17 with 33 in 900x75",
+			[
+				112,
+				75
+			]
+		],
+		[
+			"17 with 33 in 900x75 at 0.8",
+			[
+				90,
+				60
+			]
+		],
+		[
+			"17 with 33 in 900x75 at 1.3",
+			[
+				145,
+				98
+			]
+		],
+		[
+			"17 with 33 in 63x200",
+			[
+				45,
+				200
+			]
+		],
+		[
+			"17 with 33 in 98x200",
+			[
+				98,
+				161
+			]
+		],
+		[
+			"17 with 33 in 98x200 at 1.1",
+			[
+				108,
+				178
+			]
+		],
+		[
+			"back 17 with 33 in 300x90",
+			[
+				64,
+				90
+			]
+		],
+		[
+			"17 with 36 in 900x30",
+			[
+				45,
+				30
+			]
+		],
+		[
+			"17 with 36 in 900x30 at 0.8",
+			[
+				36,
+				24
+			]
+		],
+		[
+			"17 with 36 in 900x30 at 1.3",
+			[
+				56,
+				39
+			]
+		],
+		[
+			"17 with 36 in 900x41",
+			[
+				59,
+				40
+			]
+		],
+		[
+			"17 with 36 in 900x41 at 0.8",
+			[
+				48,
+				33
+			]
+		],
+		[
+			"17 with 36 in 900x41 at 1.3",
+			[
+				76,
+				52
+			]
+		],
+		[
+			"17 with 36 in 900x57",
+			[
+				82,
+				57
+			]
+		],
+		[
+			"17 with 36 in 900x57 at 0.8",
+			[
+				66,
+				46
+			]
+		],
+		[
+			"17 with 36 in 900x57 at 1.3",
+			[
+				107,
+				74
+			]
+		],
+		[
+			"17 with 36 in 900x75",
+			[
+				108,
+				75
+			]
+		],
+		[
+			"17 with 36 in 900x75 at 0.8",
+			[
+				87,
+				60
+			]
+		],
+		[
+			"17 with 36 in 900x75 at 1.3",
+			[
+				141,
+				98
+			]
+		],
+		[
+			"17 with 36 in 63x200",
+			[
+				42,
+				198
+			]
+		],
+		[
+			"17 with 36 in 98x200",
+			[
+				95,
+				200
+			]
+		],
+		[
+			"17 with 36 in 98x200 at 1.1",
+			[
+				104,
+				220
+			]
+		],
+		[
+			"back 17 with 36 in 300x90",
+			[
+				66,
+				90
+			]
+		],
+		[
+			"17 with 39 in 900x30",
+			[
+				44,
+				30
+			]
+		],
+		[
+			"17 with 39 in 900x30 at 0.8",
+			[
+				35,
+				24
+			]
+		],
+		[
+			"17 with 39 in 900x30 at 1.3",
+			[
+				55,
+				39
+			]
+		],
+		[
+			"17 with 39 in 900x41",
+			[
+				58,
+				40
+			]
+		],
+		[
+			"17 with 39 in 900x41 at 0.8",
+			[
+				46,
+				33
+			]
+		],
+		[
+			"17 with 39 in 900x41 at 1.3",
+			[
+				74,
+				52
+			]
+		],
+		[
+			"17 with 39 in 900x57",
+			[
+				80,
+				57
+			]
+		],
+		[
+			"17 with 39 in 900x57 at 0.8",
+			[
+				64,
+				46
+			]
+		],
+		[
+			"17 with 39 in 900x57 at 1.3",
+			[
+				104,
+				74
+			]
+		],
+		[
+			"17 with 39 in 900x75",
+			[
+				105,
+				75
+			]
+		],
+		[
+			"17 with 39 in 900x75 at 0.8",
+			[
+				85,
+				60
+			]
+		],
+		[
+			"17 with 39 in 900x75 at 1.3",
+			[
+				136,
+				98
+			]
+		],
+		[
+			"17 with 39 in 63x200",
+			[
+				40,
+				199
+			]
+		],
+		[
+			"17 with 39 in 98x200",
+			[
+				92,
+				200
+			]
+		],
+		[
+			"17 with 39 in 98x200 at 1.1",
+			[
+				100,
+				220
+			]
+		],
+		[
+			"back 17 with 39 in 300x90",
+			[
+				68,
+				90
+			]
+		],
+		[
+			"17 with 42 in 900x30",
+			[
+				43,
+				30
+			]
+		],
+		[
+			"17 with 42 in 900x30 at 0.8",
+			[
+				34,
+				24
+			]
+		],
+		[
+			"17 with 42 in 900x30 at 1.3",
+			[
+				54,
+				39
+			]
+		],
+		[
+			"17 with 42 in 900x41",
+			[
+				57,
+				41
+			]
+		],
+		[
+			"17 with 42 in 900x41 at 0.8",
+			[
+				46,
+				33
+			]
+		],
+		[
+			"17 with 42 in 900x41 at 1.3",
+			[
+				73,
+				53
+			]
+		],
+		[
+			"17 with 42 in 900x57",
+			[
+				78,
+				57
+			]
+		],
+		[
+			"17 with 42 in 900x57 at 0.8",
+			[
+				63,
+				46
+			]
+		],
+		[
+			"17 with 42 in 900x57 at 1.3",
+			[
+				102,
+				74
+			]
+		],
+		[
+			"17 with 42 in 900x75",
+			[
+				103,
+				75
+			]
+		],
+		[
+			"17 with 42 in 900x75 at 0.8",
+			[
+				82,
+				60
+			]
+		],
+		[
+			"17 with 42 in 900x75 at 1.3",
+			[
+				133,
+				98
+			]
+		],
+		[
+			"17 with 42 in 63x200",
+			[
+				40,
+				200
+			]
+		],
+		[
+			"17 with 42 in 98x200",
+			[
+				88,
+				200
+			]
+		],
+		[
+			"17 with 42 in 98x200 at 1.1",
+			[
+				97,
+				220
+			]
+		],
+		[
+			"back 17 with 42 in 300x90",
+			[
+				69,
+				90
+			]
+		],
+		[
+			"17 with 45 in 900x30",
+			[
+				41,
+				30
+			]
+		],
+		[
+			"17 with 45 in 900x30 at 0.8",
+			[
+				34,
+				24
+			]
+		],
+		[
+			"17 with 45 in 900x30 at 1.3",
+			[
+				53,
+				39
+			]
+		],
+		[
+			"17 with 45 in 900x41",
+			[
+				55,
+				41
+			]
+		],
+		[
+			"17 with 45 in 900x41 at 0.8",
+			[
+				45,
+				33
+			]
+		],
+		[
+			"17 with 45 in 900x41 at 1.3",
+			[
+				70,
+				53
+			]
+		],
+		[
+			"17 with 45 in 900x57",
+			[
+				76,
+				57
+			]
+		],
+		[
+			"17 with 45 in 900x57 at 0.8",
+			[
+				62,
+				46
+			]
+		],
+		[
+			"17 with 45 in 900x57 at 1.3",
+			[
+				100,
+				74
+			]
+		],
+		[
+			"17 with 45 in 900x75",
+			[
+				100,
+				74
+			]
+		],
+		[
+			"17 with 45 in 900x75 at 0.8",
+			[
+				81,
+				60
+			]
+		],
+		[
+			"17 with 45 in 900x75 at 1.3",
+			[
+				130,
+				98
+			]
+		],
+		[
+			"17 with 45 in 63x200",
+			[
+				42,
+				200
+			]
+		],
+		[
+			"17 with 45 in 98x200",
+			[
+				85,
+				200
+			]
+		],
+		[
+			"17 with 45 in 98x200 at 1.1",
+			[
+				93,
+				220
+			]
+		],
+		[
+			"back 17 with 45 in 300x90",
+			[
+				70,
+				90
+			]
+		],
+		[
+			"17 with 48 in 900x30",
+			[
+				40,
+				30
+			]
+		],
+		[
+			"17 with 48 in 900x30 at 0.8",
+			[
+				33,
+				24
+			]
+		],
+		[
+			"17 with 48 in 900x30 at 1.3",
+			[
+				52,
+				39
+			]
+		],
+		[
+			"17 with 48 in 900x41",
+			[
+				54,
+				41
+			]
+		],
+		[
+			"17 with 48 in 900x41 at 0.8",
+			[
+				44,
+				33
+			]
+		],
+		[
+			"17 with 48 in 900x41 at 1.3",
+			[
+				70,
+				53
+			]
+		],
+		[
+			"17 with 48 in 900x57",
+			[
+				75,
+				57
+			]
+		],
+		[
+			"17 with 48 in 900x57 at 0.8",
+			[
+				60,
+				46
+			]
+		],
+		[
+			"17 with 48 in 900x57 at 1.3",
+			[
+				98,
+				74
+			]
+		],
+		[
+			"17 with 48 in 900x75",
+			[
+				98,
+				75
+			]
+		],
+		[
+			"17 with 48 in 900x75 at 0.8",
+			[
+				80,
+				60
+			]
+		],
+		[
+			"17 with 48 in 900x75 at 1.3",
+			[
+				127,
+				98
+			]
+		],
+		[
+			"17 with 48 in 63x200",
+			[
+				42,
+				200
+			]
+		],
+		[
+			"17 with 48 in 98x200",
+			[
+				83,
+				200
+			]
+		],
+		[
+			"17 with 48 in 98x200 at 1.1",
+			[
+				90,
+				220
+			]
+		],
+		[
+			"back 17 with 48 in 300x90",
+			[
+				71,
+				90
+			]
+		],
+		[
+			"17 with 51 in 900x30",
+			[
+				40,
+				30
+			]
+		],
+		[
+			"17 with 51 in 900x30 at 0.8",
+			[
+				32,
+				24
+			]
+		],
+		[
+			"17 with 51 in 900x30 at 1.3",
+			[
+				50,
+				39
+			]
+		],
+		[
+			"17 with 51 in 900x41",
+			[
+				54,
+				41
+			]
+		],
+		[
+			"17 with 51 in 900x41 at 0.8",
+			[
+				43,
+				33
+			]
+		],
+		[
+			"17 with 51 in 900x41 at 1.3",
+			[
+				69,
+				53
+			]
+		],
+		[
+			"17 with 51 in 900x57",
+			[
+				74,
+				57
+			]
+		],
+		[
+			"17 with 51 in 900x57 at 0.8",
+			[
+				60,
+				46
+			]
+		],
+		[
+			"17 with 51 in 900x57 at 1.3",
+			[
+				96,
+				74
+			]
+		],
+		[
+			"17 with 51 in 900x75",
+			[
+				97,
+				75
+			]
+		],
+		[
+			"17 with 51 in 900x75 at 0.8",
+			[
+				78,
+				60
+			]
+		],
+		[
+			"17 with 51 in 900x75 at 1.3",
+			[
+				126,
+				98
+			]
+		],
+		[
+			"17 with 51 in 63x200",
+			[
+				42,
+				200
+			]
+		],
+		[
+			"17 with 51 in 98x200",
+			[
+				80,
+				200
+			]
+		],
+		[
+			"17 with 51 in 98x200 at 1.1",
+			[
+				88,
+				220
+			]
+		],
+		[
+			"back 17 with 51 in 300x90",
+			[
+				72,
+				90
+			]
+		],
+		[
+			"17 with 54 in 900x30",
+			[
+				39,
+				30
+			]
+		],
+		[
+			"17 with 54 in 900x30 at 0.8",
+			[
+				32,
+				24
+			]
+		],
+		[
+			"17 with 54 in 900x30 at 1.3",
+			[
+				50,
+				39
+			]
+		],
+		[
+			"17 with 54 in 900x41",
+			[
+				53,
+				41
+			]
+		],
+		[
+			"17 with 54 in 900x41 at 0.8",
+			[
+				43,
+				33
+			]
+		],
+		[
+			"17 with 54 in 900x41 at 1.3",
+			[
+				68,
+				53
+			]
+		],
+		[
+			"17 with 54 in 900x57",
+			[
+				73,
+				57
+			]
+		],
+		[
+			"17 with 54 in 900x57 at 0.8",
+			[
+				58,
+				46
+			]
+		],
+		[
+			"17 with 54 in 900x57 at 1.3",
+			[
+				94,
+				74
+			]
+		],
+		[
+			"17 with 54 in 900x75",
+			[
+				94,
+				74
+			]
+		],
+		[
+			"17 with 54 in 900x75 at 0.8",
+			[
+				76,
+				60
+			]
+		],
+		[
+			"17 with 54 in 900x75 at 1.3",
+			[
+				124,
+				98
+			]
+		],
+		[
+			"17 with 54 in 63x200",
+			[
+				42,
+				200
+			]
+		],
+		[
+			"17 with 54 in 98x200",
+			[
+				78,
+				200
+			]
+		],
+		[
+			"17 with 54 in 98x200 at 1.1",
+			[
+				86,
+				220
+			]
+		],
+		[
+			"back 17 with 54 in 300x90",
+			[
+				74,
+				90
+			]
+		],
+		[
+			"17 with 57 in 900x30",
+			[
+				39,
+				30
+			]
+		],
+		[
+			"17 with 57 in 900x30 at 0.8",
+			[
+				32,
+				24
+			]
+		],
+		[
+			"17 with 57 in 900x30 at 1.3",
+			[
+				50,
+				39
+			]
+		],
+		[
+			"17 with 57 in 900x41",
+			[
+				52,
+				41
+			]
+		],
+		[
+			"17 with 57 in 900x41 at 0.8",
+			[
+				42,
+				33
+			]
+		],
+		[
+			"17 with 57 in 900x41 at 1.3",
+			[
+				67,
+				53
+			]
+		],
+		[
+			"17 with 57 in 900x57",
+			[
+				73,
+				58
+			]
+		],
+		[
+			"17 with 57 in 900x57 at 0.8",
+			[
+				58,
+				46
+			]
+		],
+		[
+			"17 with 57 in 900x57 at 1.3",
+			[
+				93,
+				74
+			]
+		],
+		[
+			"17 with 57 in 900x75",
+			[
+				94,
+				75
+			]
+		],
+		[
+			"17 with 57 in 900x75 at 0.8",
+			[
+				76,
+				60
+			]
+		],
+		[
+			"17 with 57 in 900x75 at 1.3",
+			[
+				122,
+				98
+			]
+		],
+		[
+			"17 with 57 in 63x200",
+			[
+				42,
+				200
+			]
+		],
+		[
+			"17 with 57 in 98x200",
+			[
+				77,
+				200
+			]
+		],
+		[
+			"17 with 57 in 98x200 at 1.1",
+			[
+				84,
+				220
+			]
+		],
+		[
+			"back 17 with 57 in 300x90",
+			[
+				75,
+				90
+			]
+		],
+		[
+			"17 with 60 in 900x30",
+			[
+				38,
+				30
+			]
+		],
+		[
+			"17 with 60 in 900x30 at 0.8",
+			[
+				32,
+				24
+			]
+		],
+		[
+			"17 with 60 in 900x30 at 1.3",
+			[
+				48,
+				39
+			]
+		],
+		[
+			"17 with 60 in 900x41",
+			[
+				52,
+				41
+			]
+		],
+		[
+			"17 with 60 in 900x41 at 0.8",
+			[
+				42,
+				33
+			]
+		],
+		[
+			"17 with 60 in 900x41 at 1.3",
+			[
+				66,
+				53
+			]
+		],
+		[
+			"17 with 60 in 900x57",
+			[
+				72,
+				57
+			]
+		],
+		[
+			"17 with 60 in 900x57 at 0.8",
+			[
+				58,
+				46
+			]
+		],
+		[
+			"17 with 60 in 900x57 at 1.3",
+			[
+				92,
+				74
+			]
+		],
+		[
+			"17 with 60 in 900x75",
+			[
+				93,
+				75
+			]
+		],
+		[
+			"17 with 60 in 900x75 at 0.8",
+			[
+				74,
+				60
+			]
+		],
+		[
+			"17 with 60 in 900x75 at 1.3",
+			[
+				120,
+				98
+			]
+		],
+		[
+			"17 with 60 in 63x200",
+			[
+				43,
+				200
+			]
+		],
+		[
+			"17 with 60 in 98x200",
+			[
+				75,
+				200
+			]
+		],
+		[
+			"17 with 60 in 98x200 at 1.1",
+			[
+				82,
+				220
+			]
+		],
+		[
+			"back 17 with 60 in 300x90",
+			[
+				76,
+				90
+			]
+		]
+	]
+}

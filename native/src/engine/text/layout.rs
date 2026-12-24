@@ -153,13 +153,13 @@ pub struct LayoutParams<'a> {
     /// A plain TextBox's wrap (`wrap_paragraph`): whitespace that does not fit starts the next line. Rich
     /// layouts ignore it.
     pub box_wrap: bool,
-    /// Rich TextScaled: the whole unscaled px size N the text is tried or drawn at (`TextEngine::rich_scaled_size`) and the
-    /// search's start S0 (floor(TextSize)): its `<font size>` runs scale by N / S0 (richtext.rs `run_pixels`). None otherwise.
-    pub scaled_from: Option<(f64, f64)>,
+    /// Rich TextScaled: the size the text is tried or drawn at, which every size in it scales by (richtext.rs `run_pixels`).
+    /// None otherwise.
+    pub scaled_from: Option<ScaledFrom>,
     /// A UITextSizeConstraint's range (floor(MinTextSize), floor(MaxTextSize)), to which rich text's `<font size>` runs are
     /// clamped, each with its own face's factor (richtext.rs `run_pixels`). None otherwise.
     pub run_bounds: Option<(f64, f64)>,
-    /// The label's own TextSize, which rich TextScaled scales by N / S0 like a run's (`text_size` may be the size picked)
+    /// The label's own TextSize, which rich TextScaled scales like a run's (`text_size` may be the size picked)
     pub label_size: f64,
 }
 
@@ -340,6 +340,29 @@ pub fn rich_size_for(text_size: f64, pixel_scale: f64, family: Option<&str>, sca
     let unscaled = f32r(effective / ui_scale);
     let rescaled = f32r(unscaled * ui_scale);
     (lmax(f32r(rescaled * multiplier * pixel_scale).floor(), 1.0), effective * multiplier)
+}
+
+/// A size of rich TextScaled's search (`TextEngine::rich_scaled_size`): what the search tries it for is the largest size in the
+/// text, `reference`, and every other size takes its share.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScaledFrom {
+    /// The size tried, unscaled logical px
+    pub tried: f64,
+    /// The largest of floor(TextSize) and the `<font size>` runs' sizes
+    pub reference: f64,
+    /// A size the search tries is laid out at whole unscaled px; the size it starts from isn't.
+    pub whole: bool,
+}
+
+impl ScaledFrom {
+    /// The unscaled px a text of `size` is laid out at: its share of the size tried, then rounded up as the size tried is,
+    /// floor(f32(share x DPI) + 0.999). So a run smaller than the largest can be a px larger than its share of the whole px.
+    /// Measured (sim client 0.751: ui-text/rich-sizes-scaled, ui-text/rich-legacy-runs).
+    pub fn pixels(&self, size: f64, pixel_scale: f64) -> f64 {
+        let share = if size == self.reference { self.tried } else { f32r(f32r(size * self.tried) / self.reference) };
+        let pixels = f32r(share * pixel_scale);
+        if self.whole { f32r(pixels + f32r(0.999)).floor() } else { pixels }
+    }
 }
 
 /// `TextLayout.RichScaledPixels`. Rich TextScaled (layout-probe-richscaled2, 3005/3005 labels at
