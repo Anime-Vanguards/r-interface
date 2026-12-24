@@ -71,6 +71,7 @@ pub struct Args {
     pub fixture: Option<String>,
     pub module: Option<String>,
     pub story: Option<String>,
+    pub story_entry: Option<String>,
     pub model: Option<String>,
     pub time: Option<f64>,
     pub margin: f64,
@@ -212,6 +213,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--fixture" => result.fixture = Some(need()?),
             "--module" => result.module = Some(need()?),
             "--story" => result.story = Some(need()?),
+            "--story-entry" => result.story_entry = Some(need()?),
             "--model" => result.model = Some(need()?),
             "--controls" => result.controls = Some(need()?),
             "--actions" => result.actions = Some(need()?),
@@ -267,6 +269,9 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             }
         }
         index += if matches!(key, "--headless" | "--no-png" | "engine") { 1 } else { 2 };
+    }
+    if result.story_entry.is_some() && result.story.is_none() {
+        return Err("--story-entry requires --story".into());
     }
     Ok(result)
 }
@@ -909,15 +914,20 @@ pub fn draw_scale(args: &Args) -> Option<f64> {
 
 /// The story source of `args`
 fn source_of(args: &Args) -> Option<story::Source> {
-    if let Some(story) = &args.story {
-        Some(story::Source { kind: story::SourceKind::Story, path: absolute(story) })
+    let (kind, path) = if let Some(story) = &args.story {
+        (story::SourceKind::Story, story)
     } else if let Some(module) = &args.module {
-        Some(story::Source { kind: story::SourceKind::Module, path: absolute(module) })
+        (story::SourceKind::Module, module)
     } else if let Some(fixture) = &args.fixture {
-        Some(story::Source { kind: story::SourceKind::Fixture, path: absolute(fixture) })
+        (story::SourceKind::Fixture, fixture)
     } else {
-        args.model.as_ref().map(|model| story::Source { kind: story::SourceKind::Model, path: absolute(model) })
-    }
+        (story::SourceKind::Model, args.model.as_ref()?)
+    };
+    Some(story::Source {
+        kind,
+        entry: args.story_entry.clone(),
+        path: absolute(path),
+    })
 }
 
 /// The moment a run captures for `--time`: the engine frame nearest the requested time (its frames are
@@ -1784,6 +1794,7 @@ pub fn startup_key(args: &Args) -> String {
     startup.fixture = None;
     startup.module = None;
     startup.story = None;
+    startup.story_entry = None;
     startup.model = None;
     startup.time = None;
     startup.actions = None;

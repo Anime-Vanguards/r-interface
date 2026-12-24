@@ -299,7 +299,11 @@ fn in_process_session_patches_rebuild_the_scene() {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source { kind: story::SourceKind::Fixture, path: fixture.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Fixture,
+        entry: None,
+        path: fixture.to_string_lossy().into_owned(),
+    };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
     let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
     let mut store = crate::scene::SceneStore::default();
@@ -369,7 +373,11 @@ fn a_resize_event_lays_the_gui_out_at_the_new_size() {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source { kind: story::SourceKind::Fixture, path: fixture.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Fixture,
+        entry: None,
+        path: fixture.to_string_lossy().into_owned(),
+    };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
     let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
     let mut store = crate::scene::SceneStore::default();
@@ -429,7 +437,11 @@ fn a_session_says_when_its_style_links_change() {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source { kind: story::SourceKind::Fixture, path: fixture.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Fixture,
+        entry: None,
+        path: fixture.to_string_lossy().into_owned(),
+    };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
     let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
     let ready = session.ready(&lua).unwrap();
@@ -511,7 +523,11 @@ fn a_session_frees_what_a_story_destroys() {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source { kind: story::SourceKind::Fixture, path: fixture.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Fixture,
+        entry: None,
+        path: fixture.to_string_lossy().into_owned(),
+    };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
     let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
     let mut store = crate::scene::SceneStore::default();
@@ -613,7 +629,11 @@ fn a_generic_story_follows_its_controls() {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source { kind: story::SourceKind::Fixture, path: fixture.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Fixture,
+        entry: None,
+        path: fixture.to_string_lossy().into_owned(),
+    };
     let controls = json!({ "Group.Size": 30 });
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), Some(&controls)).unwrap();
     assert_eq!(mounted.status, "ok", "{:?}", mounted.failure);
@@ -705,7 +725,11 @@ fn a_generic_story_converts_and_calls_listeners_as_ui_labs_does() {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source { kind: story::SourceKind::Fixture, path: fixture.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Fixture,
+        entry: None,
+        path: fixture.to_string_lossy().into_owned(),
+    };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
     assert_eq!(mounted.status, "ok", "{:?}", mounted.failure);
     let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
@@ -834,7 +858,11 @@ fn mount_flipbook(dir: &std::path::Path, file: &str, controls: Option<&serde_jso
     let spec = story::ProjectSpec { roots: vec![dir.to_string_lossy().into_owned()], ..Default::default() };
     let project = story::mount_project(&lua, &engine, &spec, std::time::Instant::now()).unwrap();
     let path = dir.join("ReplicatedStorage").join("Stories").join(file);
-    let source = story::Source { kind: story::SourceKind::Story, path: path.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Story,
+        entry: None,
+        path: path.to_string_lossy().into_owned(),
+    };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), controls).unwrap();
     assert_eq!(mounted.status, "ok", "{file}: {:?}", mounted.failure);
     let session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
@@ -902,6 +930,112 @@ fn a_storys_handlers_run_as_its_places_signal_behavior_says() {
     assert_eq!(mode("set-roots", Some(&set("Immediate")), None, None), "Immediate");
     assert_eq!(mode("set-place", Some(&set("Deferred")), None, Some(&saved(1))), "Deferred");
     assert_eq!(mode("set-unknown", Some(&set("Sometimes")), None, None), "Deferred");
+}
+
+#[test]
+fn flipbook_entries_select_by_key_and_merge_journeys() {
+    use super::cli;
+    let dir = flipbook_root("entries", &[
+        ("Keys.story.luau", r#"return {
+            packages = {},
+            journeys = { kept = 42, shared = "group" },
+            stories = {
+                apple = function() _G.Picked = "apple" end,
+                Apple = function() _G.Picked = "Apple" end,
+                Second = {
+                    id = "not-the-key", journeys = { shared = "entry", extra = true },
+                    story = function(props) _G.Picked = props.story.journeys end,
+                },
+            },
+        }"#),
+        ("Array.story.luau", r#"return { packages = {}, stories = {
+            function() _G.Picked = "first" end,
+            { name = "Other", story = function() _G.Picked = "second" end },
+        } }"#),
+    ]);
+    let mount = |file: &str, key: Option<&str>, check: &str| {
+        let path = dir.join("ReplicatedStorage/Stories").join(file);
+        let mut argv = vec!["--roots".into(), dir.display().to_string(), "--story".into(), path.display().to_string()];
+        if let Some(key) = key {
+            argv.extend(["--story-entry".into(), key.into()]);
+        }
+        let args = cli::parse_command(&argv).unwrap();
+        let mut host = cli::Host::start(&args).unwrap();
+        let ready = host.mount(&args).unwrap();
+        if !check.is_empty() {
+            assert_eq!(ready["delta"]["header"]["status"], "ok", "{ready}");
+            run(&host.lua, &host.engine, check);
+        }
+        ready
+    };
+    let ready = mount("Keys.story.luau", None, r#"assert(_G.Picked == "Apple")"#);
+    assert_eq!(ready["entries"], json!(["Apple", "apple", "Second"]));
+    mount("Keys.story.luau", Some("Second"), r#"assert(_G.Picked.kept == 42 and _G.Picked.shared == "entry" and _G.Picked.extra)"#);
+    mount("Array.story.luau", Some("2"), r#"assert(_G.Picked == "second")"#);
+    let bad = mount("Keys.story.luau", Some("missing"), "");
+    assert_eq!(bad["delta"]["header"]["status"], "error");
+    let reason = bad["delta"]["header"]["failure"].as_str().unwrap();
+    assert!(reason.contains("missing") && reason.contains("Apple, apple, Second"), "{reason}");
+}
+
+#[test]
+fn flipbook_object_paths_mixed_controls_and_non_string_choices() {
+    use super::cli;
+    let dir = flipbook_root("objects", &[("Objects.story.luau", r#"
+        return {
+            packages = {},
+            controls = {
+                label = "plain", flag = { type = "Boolean", default = true },
+                blue = Color3.new(0, 0, 1),
+                ink = { EntryType = "Control", Type = "Color3", ControlValue = Color3.new() },
+                source = { EntryType = "Control", Type = "Object", ControlValue = script },
+                nested = { EntryType = "ControlGroup", Controls = { object = { type = "Object" } } },
+                size = { type = "Select", items = { 10, 20 } },
+                switch = { type = "Radio", items = { true, false }, default = false },
+                colors = { type = "MultiSelect", items = { Color3.new(), Color3.new(1, 0, 0) } },
+                items = { type = "Check", items = { script, false, Enum.Font.Code } },
+            },
+            story = function(props)
+                _G.Values = props.controls
+                Instance.new("Frame").Parent = props.target
+                return function() error("teardown broke") end
+            end,
+        }"#)]);
+    let story = dir.join("ReplicatedStorage/Stories/Objects.story.luau");
+    let controls = json!({
+        "nested.object":"ReplicatedStorage.Stories", "source":"game.ReplicatedStorage.Fake",
+        "flag":false, "ink":[1,0,0], "size":2, "colors":[2], "items":[1,2,"Enum.Font.Code"]
+    });
+    let file = dir.join("controls.json");
+    std::fs::write(&file, controls.to_string()).unwrap();
+    for spec in [controls.to_string(), file.display().to_string()] {
+        let args = cli::parse_command(&[
+            "--roots".into(), dir.display().to_string(), "--story".into(), story.display().to_string(),
+            "--controls".into(), spec,
+        ]).unwrap();
+        let mut host = cli::Host::start(&args).unwrap();
+        let ready = host.mount(&args).unwrap();
+        assert_eq!(ready["delta"]["header"]["status"], "ok", "{ready}");
+        let controls = ready["controls"].as_array().unwrap();
+        assert!(controls.iter().any(|c| c["kind"] == "object" && c["path"] == json!(["nested", "object"])));
+        assert!(controls.iter().any(|c| c["path"] == json!(["switch"]) && c["value"] == false));
+        run(&host.lua, &host.engine, r#"
+            local v = _G.Values
+            assert(v.nested.object == game.ReplicatedStorage.Stories and v.source == game.ReplicatedStorage.Fake)
+            assert(v.flag == false and v.switch == false and v.label == "plain" and v.size == 20)
+            assert(v.ink == Color3.new(1,0,0) and v.blue == Color3.new(0,0,1) and v.colors[1] == v.ink)
+            assert(v.items[1].Parent == v.nested.object and v.items[2] == false and v.items[3] == Enum.Font.Code)
+        "#);
+        let update = host.handle(&json!({"cmd":"control","path":["nested","object"],"value":"ReplicatedStorage.Fake"})).unwrap();
+        assert_eq!(update["type"], "frame", "{update}");
+        run(&host.lua, &host.engine, r#"
+            assert(_G.Values.nested.object == _G.Values.source)
+            assert(#game:GetService("CoreGui").RInterfaceStory.StoryTarget:GetChildren() == 1)
+        "#);
+        assert!(host.engine.state.borrow().output.entries.iter().any(|line| line.kind == "warn" && line.message.contains("teardown broke")));
+        let bad = host.handle(&json!({"cmd":"control","path":["source"],"value":"ReplicatedStorage.Missing"})).unwrap();
+        assert_eq!(bad["type"], "error", "{bad}");
+    }
 }
 
 /// A Flipbook story whose storybook names React: its function is rendered as a component through createRoot with
@@ -1238,7 +1372,7 @@ fn the_storybook_index_finds_each_storys_storybook_as_a_mount_does() {
         ("Broken.storybook.luau", r#"error("this storybook fails to load")"#),
         ("Empty.storybook.luau", r#"return { name = "Empty", storyRoots = {} }"#),
         ("Overlap.storybook.luau", "return { storyRoots = { script.Parent.Alpha } }"),
-        ("Loose/Lonely.story.luau", "return function() end"),
+        ("Loose/Lonely.story.luau", "return { stories = { B = function() end, A = function() end } }"),
     ];
     for (file, source) in files {
         let path = storage.join(file);
@@ -1253,6 +1387,7 @@ fn the_storybook_index_finds_each_storys_storybook_as_a_mount_does() {
         ["Alpha/Button.story.luau", "Alpha/Deep/Nested/Card.story.luau", "Beta/Thing.story.luau", "Loose/Lonely.story.luau"].iter().map(|file| storage.join(file)).collect();
     stories.push(dir.join("Elsewhere.story.luau"));
     let index = story::storybook_index(&lua, &engine, &project, &stories).unwrap();
+    assert_eq!(index.entries[3], ["A", "B"]);
     let listed: Vec<(String, Option<String>, bool)> = index
         .storybooks
         .iter()
@@ -1699,7 +1834,11 @@ fn a_storybook_session_sends_new_output_lines_and_keeps_the_engines_list_short()
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source { kind: story::SourceKind::Fixture, path: fixture.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Fixture,
+        entry: None,
+        path: fixture.to_string_lossy().into_owned(),
+    };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
     let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
     session.keep_output = true;

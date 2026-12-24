@@ -580,6 +580,7 @@ mod tests {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let roots = repo.join("native/tests/fixtures");
         let options = RuntimeOptions {
+            story_entry: None,
             story: roots.join("ReplicatedStorage/Output.story.luau"),
             project: repo.clone(),
             repo,

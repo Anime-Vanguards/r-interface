@@ -109,6 +109,8 @@ impl Pane {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Layout {
+    /// Last open group entry, restored only if this project's catalog still lists it.
+    pub story_entry: Option<(PathBuf, String)>,
     pub stories: bool,
     pub controls: bool,
     pub inspector: bool,
@@ -126,6 +128,7 @@ pub(crate) struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         Layout {
+            story_entry: None,
             stories: true,
             controls: true,
             inspector: false,
@@ -200,7 +203,7 @@ impl Layout {
 
     /// Whether `other` differs in what is worth saving
     pub fn differs(&self, other: &Layout) -> bool {
-        self.flags() != other.flags() || self.fit != other.fit || self.sizes() != other.sizes()
+        self.story_entry != other.story_entry || self.flags() != other.flags() || self.fit != other.fit || self.sizes() != other.sizes()
     }
 }
 
@@ -318,6 +321,7 @@ mod tests {
         layout.fit = false;
         layout.side_width = 412.0;
         layout.output_height = 180.0;
+        layout.story_entry = Some(("Card.story.luau".into(), "Quiet".into()));
         layout.save(&path).unwrap();
         assert!(!path.with_extension("json.partial").exists());
         let loaded = Layout::load(&path);

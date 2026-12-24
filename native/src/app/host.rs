@@ -200,6 +200,11 @@ pub(super) fn check_control(controls: &[Value], path: &Value, value: &Value) -> 
         "boolean" => (value.is_boolean(), "true or false"),
         "number" => (value.is_number(), "a number"),
         "string" => (value.is_string(), "a string"),
+        "object" => (value.is_string(), "an instance path"),
+        "multi" => (
+            value.as_array().is_some_and(|items| items.iter().all(|item| item.as_u64().is_some_and(|i| i > 0 && i as usize <= options.len()))),
+            "an array of option indices",
+        ),
         "color" => (
             value.as_array().is_some_and(|rgb| rgb.len() == 3 && rgb.iter().all(|part| part.as_f64().is_some_and(|part| (0.0..=1.0).contains(&part)))),
             "[r, g, b], each 0 to 1",

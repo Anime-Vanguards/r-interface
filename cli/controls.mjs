@@ -10,12 +10,17 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ensureEngine } from "./engine.mjs";
-import { runtimeArgs, snapshotDir } from "./r-interface.mjs";
+import { isMain } from "./entry.mjs";
+import { parseArgs, runtimeArgs, snapshotDir } from "./r-interface.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PREFIX = "@@R-INTERFACE ";
 
-export async function storyControls(options, { timeoutMs = 45000 } = {}) {
+export async function storyControls(options, settings) {
+	return (await describeStory(options, settings)).controls;
+}
+
+export async function describeStory(options, { timeoutMs = 45000 } = {}) {
 	const engine = await ensureEngine();
 	const args = { viewport: "1200x900", scale: "1.5", ...options, time: "0" };
 	args["snapshot-dir"] = snapshotDir(args);
@@ -46,7 +51,19 @@ export async function storyControls(options, { timeoutMs = 45000 } = {}) {
 			child.removeAllListeners("close");
 			const reply = JSON.parse(line.slice(PREFIX.length));
 			if (reply.type === "error") finish(new Error(reply.message || "the story failed to mount"));
-			else finish(null, Array.isArray(reply.controls) ? reply.controls : []);
+			else if (reply.delta?.header?.status === "error" && args["story-entry"] !== undefined) finish(new Error(reply.delta.header.failure));
+			else finish(null, { entries: reply.entries ?? [], controls: Array.isArray(reply.controls) ? reply.controls : [] });
 		});
 	});
+}
+
+if (isMain(import.meta.url)) {
+	try {
+		const args = parseArgs(process.argv.slice(2));
+		if (!args.story || args.story === true) throw new Error("usage: node cli/controls.mjs --story <file> [--story-entry <key>]");
+		console.log(JSON.stringify(await describeStory(args), null, 2));
+	} catch (error) {
+		console.error(error.message);
+		process.exitCode = 1;
+	}
 }

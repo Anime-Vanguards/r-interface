@@ -194,13 +194,13 @@ impl NativeApp {
             selected = self.catalog_contents(ui);
         });
         self.layout.stories_width = width;
-        if let Some(path) = selected {
-            self.open_story(path);
+        if let Some((path, entry)) = selected {
+            self.open_entry(path, entry);
         }
     }
 
     /// The story list's contents; the story picked, if one was
-    fn catalog_contents(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
+    fn catalog_contents(&mut self, ui: &mut egui::Ui) -> Option<(PathBuf, Option<String>)> {
         let mut selected = None;
         ui.horizontal(|ui| {
             ui.set_min_height(theme::ROW);
@@ -242,7 +242,7 @@ impl NativeApp {
                     }
                     if (open.clicked() || entered) && !self.open_path.trim().is_empty() {
                         let typed = PathBuf::from(self.open_path.trim());
-                        selected = Some(crate::paths::open_path(&self.options.repo, &self.options.project, &typed));
+                        selected = Some((crate::paths::open_path(&self.options.repo, &self.options.project, &typed), None));
                         self.open_file = false;
                     }
                 });
@@ -326,7 +326,10 @@ impl NativeApp {
         let current = self.options.story.as_ref();
         if refiltered || self.open_row.as_ref().is_none_or(|(story, _)| story.as_ref() != current) {
             let row = self.catalog_view.rows.iter().position(|row| match row {
-                CatalogRow::Story(index) => Some(&self.catalog.entries[*index].file) == current,
+                CatalogRow::Story(index) => {
+                    let entry = &self.catalog.entries[*index];
+                    Some(&entry.file) == current && entry.story_entry == self.options.story_entry
+                }
                 _ => false,
             });
             self.open_row = Some((current.cloned(), row));
@@ -393,11 +396,11 @@ impl NativeApp {
                     }
                     CatalogRow::Story(index) => {
                         let entry = &self.catalog.entries[index];
-                        let current = self.options.story.as_ref() == Some(&entry.file);
+                        let current = self.options.story.as_ref() == Some(&entry.file) && entry.story_entry == self.options.story_entry;
                         let text = if current { theme::bold(&entry.name) } else { RichText::new(&entry.name) };
-                        ui.push_id(&entry.file, |ui| {
+                        ui.push_id((&entry.file, &entry.story_entry), |ui| {
                             if theme::list_row(ui, current, text, 16.0 + inset, row_height).on_hover_text(&entry.key).clicked() {
-                                selected = Some(entry.file.clone());
+                                selected = Some((entry.file.clone(), entry.story_entry.clone()));
                             }
                         });
                     }
@@ -536,7 +539,8 @@ impl NativeApp {
                     if let Some(story) = &self.options.story {
                         let file = story.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
                         let name = file.trim_end_matches(".luau").trim_end_matches(".lua").trim_end_matches(".story");
-                        ui.label(theme::bold(name)).on_hover_text(story.display().to_string());
+                        let title = self.options.story_entry.as_ref().map_or_else(|| name.to_owned(), |key| format!("{name} / {key}"));
+                        ui.label(theme::bold(title)).on_hover_text(story.display().to_string());
                     }
                     // (a story's failure is in the card above the preview)
                     let shown = matches!(self.explained, Some((true, _)));
@@ -834,6 +838,44 @@ pub(super) fn control_widget(ui: &mut egui::Ui, control: &mut Value, label: &str
             });
             if changed {
                 control["value"] = json!(value);
+            }
+        }
+        "object" => {
+            // Commit a complete path, never a partial name on every keystroke.
+            let mut path = control["draft"].as_str().or_else(|| control["value"].as_str()).unwrap_or_default().to_owned();
+            let response = theme::form_row(ui, label, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut path).hint_text("Instance path").desired_width(ui.available_width()))
+            });
+            if response.lost_focus() {
+                if !path.is_empty() && control["value"] != path {
+                    control["value"] = json!(path);
+                    changed = true;
+                }
+                control["draft"] = Value::Null;
+            } else if response.changed() {
+                control["draft"] = json!(path);
+            }
+        }
+        "multi" => {
+            let mut selected = control["value"].as_array().cloned().unwrap_or_default();
+            theme::form_row(ui, label, |ui| {
+                ui.vertical(|ui| {
+                    for (index, option) in control["options"].as_array().into_iter().flatten().enumerate() {
+                        let key = json!(index + 1);
+                        let mut checked = selected.contains(&key);
+                        if ui.checkbox(&mut checked, super::display_value(option)).changed() {
+                            if checked {
+                                selected.push(key);
+                            } else {
+                                selected.retain(|item| item != &key);
+                            }
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            if changed {
+                control["value"] = Value::Array(selected);
             }
         }
         "string" => {

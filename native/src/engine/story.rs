@@ -93,6 +93,7 @@ pub enum SourceKind {
 #[derive(Clone, Debug)]
 pub struct Source {
     pub kind: SourceKind,
+    pub entry: Option<String>,
     /// Absolute path (the CLI passes resolved paths)
     pub path: String,
 }
@@ -722,6 +723,7 @@ pub fn mount(
     let Some(source) = source else {
         return Ok(story);
     };
+    story.state.set("StoryEntry", source.entry.as_deref()).map_err(lua_error)?;
     let module = if source.kind == SourceKind::Model {
         None
     } else if source.kind == SourceKind::Fixture {
@@ -996,6 +998,8 @@ pub struct StorybookIndex {
     pub storybooks: Vec<FoundStorybook>,
     /// For each story asked about, its storybook's index in `storybooks`
     pub owners: Vec<Option<usize>>,
+    /// Each module's sorted group keys. Empty for single stories and modules that could not load.
+    pub entries: Vec<Vec<String>>,
 }
 
 /// What a failed `require` raised, as a person needs to read it: Roblox raises a generic wrapper to require's caller and
@@ -1044,9 +1048,8 @@ pub fn storybook_index(lua: &Lua, engine: &Rc<Engine>, project: &Project, storie
         };
         storybooks.push(FoundStorybook { file, name, problem });
     }
-    if loaded.is_empty() {
-        return Ok(StorybookIndex { owners: vec![None; stories.len()], storybooks });
-    }
+    let keys: LuaFunction = project.host.get("StoryEntries").map_err(lua_error)?;
+    let mut entries = vec![Vec::new(); stories.len()];
     // The story modules by path, in one walk (the first in depth-first child order, as project::find_module_by_path)
     let key = |path: &str| path.replace('\\', "/").to_lowercase();
     let mut wanted: rustc_hash::FxHashMap<String, Option<InstanceId>> = stories.iter().map(|story| (key(&story.to_string_lossy()), None)).collect();
@@ -1067,7 +1070,7 @@ pub fn storybook_index(lua: &Lua, engine: &Rc<Engine>, project: &Project, storie
         }
     }
     let mut owners = Vec::with_capacity(stories.len());
-    for story in stories {
+    for (story, group) in stories.iter().zip(&mut entries) {
         let Some(id) = wanted.get(&key(&story.to_string_lossy())).copied().flatten() else {
             owners.push(None);
             continue;
@@ -1076,8 +1079,15 @@ pub fn storybook_index(lua: &Lua, engine: &Rc<Engine>, project: &Project, storie
         // (a storybook whose roots can't be read holds nothing)
         let owner = loaded.iter().find(|(_, storybook)| holds.call::<bool>((storybook.clone(), module.clone())).unwrap_or(false));
         owners.push(owner.map(|(index, _)| *index));
+        // Inspect the module in the catalog VM without mounting it. A broken or waiting module
+        // keeps its ordinary row so opening it can still show the problem.
+        if let Ok(CallOutcome::Finished(values)) = call(lua, engine, require.clone(), LuaMultiValue::from_iter([module])).and_then(|call| call.outcome())
+            && let Some(LuaValue::Table(table)) = values.into_iter().next()
+        {
+            *group = keys.call(table).unwrap_or_default();
+        }
     }
-    Ok(StorybookIndex { storybooks, owners })
+    Ok(StorybookIndex { storybooks, owners, entries })
 }
 
 /// An input event handler (runtime/input Dispatch): the input port installs one; without it

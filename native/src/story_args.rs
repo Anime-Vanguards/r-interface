@@ -500,6 +500,7 @@ impl Context {
             result.extend(["--plugin".to_string(), if inline { value } else { self.resolve(&value).display().to_string() }]);
         }
         const KEYS: [&str; 20] = [
+            "--story-entry",
             "--story", "--module", "--model", "--fixture", "--viewport", "--scale", "--glyph-scale", "--time", "--mode", "--player", "--background", "--place-name",
             "--snapshot-dir", "--actions", "--controls", "--camera", "--place-id", "--rotation-clipping", "--topbar-inset", "--device",
         ];

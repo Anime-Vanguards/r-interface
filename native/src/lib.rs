@@ -115,6 +115,9 @@ pub struct NativeOptions {
     pub project: PathBuf,
     #[arg(long, conflicts_with = "scene")]
     pub story: Option<PathBuf>,
+    /// Key in a Flipbook story group (default: first in sorted order)
+    #[arg(long, requires = "story")]
+    pub story_entry: Option<String>,
     #[arg(long, conflicts_with = "story")]
     pub scene: Option<PathBuf>,
     #[arg(long, conflicts_with_all = ["story", "scene", "actions", "benchmark"])]

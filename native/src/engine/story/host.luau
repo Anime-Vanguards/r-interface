@@ -62,6 +62,8 @@ local function DescribeValue(Value)
 		return "color", { Value.R, Value.G, Value.B }
 	elseif Kind == "EnumItem" then
 		return "enum", tostring(Value)
+	elseif Kind == "Instance" then
+		return "object", Value:GetFullName()
 	end
 	return "other", tostring(Value)
 end
@@ -93,13 +95,26 @@ local function DescribeControls(Specs, Prefix, Out)
 			Entry.max = Spec.Max
 			Entry.step = Spec.Step
 			if type(Spec.List) == "table" then
-				Entry.kind = "choose"
+				local Many = Spec.Type == "Check" or Spec.Type == "MultiSelect"
+				Entry.kind = if Many then "multi" else "choose"
 				Entry.options = {}
 				for _, Option in Spec.List do
 					local _, Described = DescribeValue(Option)
 					table.insert(Entry.options, Described)
 				end
-				Entry.value = Entry.value ~= nil and Entry.value or Entry.options[1]
+				if Many then
+					Entry.value = {}
+					for _, Selected in Spec.ControlValue do
+						table.insert(Entry.value, table.find(Spec.List, Selected))
+					end
+				elseif Spec.ControlValue == nil then
+					Entry.value = Entry.options[1]
+				end
+			elseif Spec.Type == "Object" then
+				Entry.kind = "object"
+				if Spec.ControlValue == nil then
+					Entry.value = ""
+				end
 			end
 		elseif type(Spec) == "table" and #Spec > 0 then
 			Entry.kind = "choose"
@@ -134,23 +149,64 @@ local function FindControl(Controls, Specs, Path)
 	return Source, Spec
 end
 
--- Converts a JSON value back to the control's Luau type (colours arrive as [r, g, b]; choices by
--- 1-based index or by the option's label)
-local function ControlValue(Spec, Value)
-	local Current = if type(Spec) == "table" and Spec.EntryType == "Control" then Spec.ControlValue else Spec
-	local List = if type(Spec) == "table" and Spec.EntryType == "Control" then Spec.List elseif type(Spec) == "table" and #Spec > 0 then Spec else nil
-	if type(List) == "table" and type(Value) == "number" and List[Value] ~= nil then
-		return List[Value]
+-- Object controls hold Instances. Resolve an absolute path in this run's mounted tree, without yielding.
+local function ObjectValue(Path)
+	if type(Path) ~= "string" then
+		error("Object control needs an instance path", 0)
 	end
-	if type(List) == "table" and type(Value) == "string" then
-		for _, Option in List do
-			local _, Described = DescribeValue(Option)
-			if tostring(Described) == Value then
-				return Option
-			end
+	local Object = game
+	for Index, Name in string.split(Path, ".") do
+		if Index == 1 and Name == "game" then
+			continue
+		end
+		Object = Object:FindFirstChild(Name)
+		if not Object then
+			error("Object control: no instance at " .. Path, 0)
 		end
 	end
-	if typeof(Current) == "Color3" and type(Value) == "table" then
+	return Object
+end
+
+-- Keep the option itself (an enum, Instance, DateTime, etc.), not its JSON label.
+local function Choice(List, Value)
+	if type(Value) == "number" and List[Value] ~= nil then
+		return List[Value]
+	end
+	for _, Option in List do
+		local _, Described = DescribeValue(Option)
+		if Option == Value or tostring(Described) == Value then
+			return Option
+		end
+		if typeof(Option) == "Color3" and type(Value) == "table" and Option == Color3.new(Value[1], Value[2], Value[3]) then
+			return Option
+		end
+	end
+	return Value
+end
+
+local function ControlValue(Spec, Value)
+	local Descriptor = type(Spec) == "table" and Spec.EntryType == "Control"
+	local Current = if Descriptor then Spec.ControlValue else Spec
+	local List = if Descriptor then Spec.List elseif type(Spec) == "table" and #Spec > 0 then Spec else nil
+	if (Descriptor and Spec.Type == "Object") or typeof(Current) == "Instance" then
+		if not List then
+			return ObjectValue(Value)
+		end
+	end
+	if type(List) == "table" then
+		if Spec.Type == "Check" or Spec.Type == "MultiSelect" then
+			if type(Value) ~= "table" then
+				error(Spec.Type .. " control needs a list of choices", 0)
+			end
+			local Selected = {}
+			for _, Item in Value do
+				table.insert(Selected, Choice(List, Item))
+			end
+			return Selected
+		end
+		return Choice(List, Value)
+	end
+	if (typeof(Current) == "Color3" or (Descriptor and (Spec.Type == "Color" or Spec.Type == "Color3"))) and type(Value) == "table" then
 		return Color3.new(Value[1], Value[2], Value[3])
 	end
 	return Value
@@ -199,7 +255,11 @@ end
 -- --controls) is applied before the mount; the story's control sources and definitions are
 -- kept in State.StoryControls / State.StoryControlSpecs for live sessions.
 function Host.MountStory(Story, Target, IsModule, State)
-	if IsModule and not Host.IsStoryTable(Story) then
+	local Key
+	Story, Key = Host.ChooseStory(Story, State)
+	if Key ~= nil then
+		Host.MountRendered(Story, Target, State, Key)
+	elseif IsModule and not Host.IsStoryTable(Story) then
 		local Result = if type(Story) == "function" then Story(Target, table.unpack(Host.ModuleArguments(State))) else Story
 		if typeof(Result) == "Instance" and Result.Parent == nil then
 			Result.Parent = Target
@@ -475,8 +535,8 @@ function Host.SetControl(Controls, Specs, Path, Value, Strict)
 end
 
 
--- Flipbook stories and storybooks (github.com/flipbook-labs/flipbook 2.x, which loads them through Storyteller 1.13:
--- github.com/flipbook-labs/storyteller at v1.13.0, src/loadStoryModuleData.luau, src/createRendererForStory.luau,
+-- Flipbook stories and storybooks (github.com/flipbook-labs/flipbook 2.x, which loads them through Storyteller 1.19:
+-- github.com/flipbook-labs/storyteller at v1.19.0, src/loadStoryModuleData.luau, src/createRendererForStory.luau,
 -- src/renderers/*, src/render.luau). A story table whose `story` needs a renderer is mounted here: it names `packages`
 -- (or the legacy `react` / `reactRoblox` / `roact` / `fusion` keys, as UI Labs React stories do), or its storybook
 -- names packages or middleware (`mapStory`, `mapDefinition`), or `story` is an element or an Instance. The storybook is
@@ -575,7 +635,7 @@ local function LoadedStory(Story, Storybook, State, Key)
 	return Loaded
 end
 
--- A storybook's middleware for a story it owns, as every renderer of Storyteller 1.13 reads it: the definition
+-- A storybook's middleware for a story it owns, as every renderer of Storyteller 1.19 reads it: the definition
 -- mapDefinition makes of the loaded story, once, when the story mounts (else the story itself), and mapStory or nil
 local function Middleware(Story, Storybook, State, Key)
 	if type(Storybook) ~= "table" then
@@ -600,6 +660,13 @@ function Host.NeedsRenderer(Story, State)
 	if type(Story.story) ~= "function" or LegacyPackages(Story) ~= nil then
 		return true
 	end
+	if type(Story.controls) == "table" then
+		for _, Control in Story.controls do
+			if type(Control) == "table" and type(Control.type) == "string" and Control.EntryType == nil then
+				return true
+			end
+		end
+	end
 	local Storybook = Host.StorybookOf(State)
 	return LegacyPackages(Storybook) ~= nil or HasMiddleware(Storybook)
 end
@@ -616,7 +683,10 @@ function Host.FlipbookControls(Controls)
 		if type(Control) == "table" and type(Control.type) == "string" and Control.EntryType == nil then
 			local Kind = Control.type
 			local Entry = { EntryType = "Control", Type = Kind, ControlValue = Control.default }
-			if Kind == "Select" or Kind == "Radio" then
+			if Kind == "Check" or Kind == "MultiSelect" then
+				Entry.List = Control.items
+				Entry.ControlValue = Control.default or {}
+			elseif Kind == "Select" or Kind == "Radio" then
 				Entry.Type = "Choose"
 				Entry.List = Control.items
 			elseif Kind == "Number" or Kind == "Slider" then
@@ -630,10 +700,13 @@ function Host.FlipbookControls(Controls)
 			elseif Entry.ControlValue == nil then
 				Entry.ControlValue = if Kind == "Boolean" then false
 					elseif Kind == "String" then ""
-					elseif Kind == "MultiSelect" or Kind == "Check" then {}
 					else nil
 			end
 			Result[Key] = Entry
+		elseif type(Control) == "table" and Control.EntryType == "ControlGroup" then
+			local Group = table.clone(Control)
+			Group.Controls = Host.FlipbookControls(Control.Controls)
+			Result[Key] = Group
 		else
 			Result[Key] = Control
 		end
@@ -641,41 +714,72 @@ function Host.FlipbookControls(Controls)
 	return Result
 end
 
--- A `stories` group (v1.13's multiple stories per module): its first entry (in key order for a dictionary), with the
--- group's packages, controls and props as fallbacks, and its key
-local function FirstOfGroup(Story)
-	if type(Story.stories) ~= "table" or Story.story ~= nil then
+-- The catalog and the mount use the same keys. Array positions are decimal strings on the wire.
+function Host.StoryEntries(Story)
+	local Keys = {}
+	if type(Story) ~= "table" or type(Story.stories) ~= "table" or Story.story ~= nil then
+		return Keys
+	end
+	for Key in Story.stories do
+		table.insert(Keys, tostring(Key))
+	end
+	if #Story.stories > 0 then
+		table.sort(Keys, function(A, B) return tonumber(A) < tonumber(B) end)
+	else
+		table.sort(Keys, function(A, B)
+			local Left, Right = string.lower(A), string.lower(B)
+			return if Left == Right then A < B else Left < Right
+		end)
+	end
+	return Keys
+end
+
+function Host.ChooseStory(Story, State)
+	local Keys = Host.StoryEntries(Story)
+	local Requested = State and State.StoryEntry
+	if State then
+		State.StoryEntries = Keys
+	end
+	if Requested and not table.find(Keys, Requested) then
+		error("--story-entry: unknown key " .. Requested .. ". Available keys: " .. (if #Keys > 0 then table.concat(Keys, ", ") else "(none)"), 0)
+	end
+	if type(Story) ~= "table" or type(Story.stories) ~= "table" or Story.story ~= nil then
 		return Story
 	end
-	local Keys = {}
-	for Key in Story.stories do
-		table.insert(Keys, Key)
+	local Key = Requested or Keys[1]
+	if Key == nil then
+		error("stories must contain at least one entry", 0)
 	end
-	table.sort(Keys, function(A, B)
-		if type(A) == "number" and type(B) == "number" then
-			return A < B
-		end
-		return string.lower(tostring(A)) < string.lower(tostring(B))
-	end)
-	local Entry = Story.stories[Keys[1]]
+	local Index = if #Story.stories > 0 then tonumber(Key) else Key
+	local Entry = Story.stories[Index]
 	local Chosen = if type(Entry) == "table" and Entry.story ~= nil then table.clone(Entry) else { story = Entry }
-	for _, Key in { "packages", "controls", "props", "summary", "react", "reactRoblox", "roact", "fusion" } do
-		if Chosen[Key] == nil then
-			Chosen[Key] = Story[Key]
+	for _, Field in { "packages", "controls", "props", "journeys" } do
+		local Defaults = Story[Field]
+		if type(Defaults) == "table" and type(Chosen[Field]) == "table" then
+			local Combined = table.clone(Defaults)
+			for Name, Value in Chosen[Field] do
+				Combined[Name] = Value
+			end
+			Chosen[Field] = Combined
+		elseif Chosen[Field] == nil then
+			Chosen[Field] = Defaults
 		end
 	end
-	return Chosen, Keys[1]
+	for _, Field in { "summary", "react", "reactRoblox", "roact", "fusion" } do
+		if Chosen[Field] == nil then
+			Chosen[Field] = Story[Field]
+		end
+	end
+	return Chosen, Index
 end
 
 -- Mounts a story that needs a renderer (Storyteller createRendererForStory: Roact, else React + ReactRoblox, else
 -- Fusion, else Vide, else the story itself) and keeps how to render it again with new controls in Host.Rendered.
--- The storybook's middleware runs as each Storyteller 1.13 renderer runs it: mapDefinition once, at the mount (the
+-- The storybook's middleware runs as each Storyteller 1.19 renderer runs it: mapDefinition once, at the mount (the
 -- story's own controls and props still make its props); mapStory's component renders with the props (React and Roact:
 -- with the story's element as its children) and is made again for each render of React, Roact and the Manual
 -- renderer, once for Fusion and Vide, whose controls change in place.
-function Host.MountRendered(Story, Target, State)
-	local Key
-	Story, Key = FirstOfGroup(Story)
+function Host.MountRendered(Story, Target, State, Key)
 	local Storybook = Host.StorybookOf(State)
 	local Packages = LegacyPackages(Story) or LegacyPackages(Storybook) or {}
 	local Definition, MapStory = Middleware(Story, Storybook, State, Key)
@@ -783,7 +887,10 @@ function Host.MountRendered(Story, Target, State)
 		Mount(Controls)
 		Update = function(Values)
 			if Cleanup then
-				Cleanup()
+				local Ok, Failure = xpcall(Cleanup, debug.traceback)
+				if not Ok then
+					warn("Story cleanup failed: " .. tostring(Failure))
+				end
 			end
 			Target:ClearAllChildren()
 			Mount(Values)

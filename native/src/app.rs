@@ -518,6 +518,10 @@ impl NativeApp {
     }
 
     fn open_story(&mut self, path: PathBuf) {
+        self.open_entry(path, self.options.story_entry.clone());
+    }
+
+    fn open_entry(&mut self, path: PathBuf, entry: Option<String>) {
         self.viewport_resize.clear();
         let maximum = self.render_state.device.limits().max_texture_dimension_2d;
         if self
@@ -535,12 +539,15 @@ impl NativeApp {
             .options
             .story
             .as_ref()
-            .is_some_and(|current| current != &path)
+            .is_some_and(|current| current != &path || self.options.story_entry != entry)
         {
             self.options.controls = json!({});
         }
         self.font_reloads = 0;
         self.pending_fonts = None;
+        self.open_row = None;
+        self.layout.story_entry = entry.clone().map(|key| (path.clone(), key));
+        self.options.story_entry = entry;
         self.options.story = Some(path.clone());
         self.options.scene = None;
         self.scene = SceneStore::default();
@@ -609,7 +616,14 @@ impl NativeApp {
 
     fn receive(&mut self, ctx: &egui::Context) {
         self.clipboard_echo = None;
+        let revision = self.catalog.revision;
         self.catalog.poll();
+        if self.catalog.revision != revision && self.options.story.is_none() && self.options.scene.is_none()
+            && let Some((file, key)) = &self.layout.story_entry
+            && self.catalog.entries.iter().any(|row| row.file == *file && row.story_entry.as_ref() == Some(key))
+        {
+            self.open_entry(file.clone(), Some(key.clone()));
+        }
         loop {
             let Some(event) = self.held.pop_front().or_else(|| self.runtime.as_ref().and_then(RuntimeWorker::poll)) else {
                 break;
@@ -669,6 +683,14 @@ impl NativeApp {
                         self.runtime_failed = true;
                         self.story_controls = false;
                         continue;
+                    }
+                    if self.options.story_entry.is_none()
+                        && let Some(first) = reply["entries"].get(0).and_then(Value::as_str)
+                        && let Some(file) = &self.options.story
+                    {
+                        self.options.story_entry = Some(first.to_string());
+                        self.layout.story_entry = Some((file.clone(), first.to_string()));
+                        self.open_row = None;
                     }
                     if let Some(controls) = reply.get("controls").and_then(Value::as_array) {
                         self.controls = controls.clone();

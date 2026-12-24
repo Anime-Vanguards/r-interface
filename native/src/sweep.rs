@@ -182,7 +182,8 @@ pub fn story_entries(context: &Context, args: &Args) -> Result<Vec<Entry>, Strin
 }
 
 /// The render options a sweep passes to each story's render
-const PASSED: [&str; 16] = [
+const PASSED: [&str; 17] = [
+    "--story-entry",
     "--viewport", "--time", "--scale", "--mode", "--player", "--background", "--project", "--roots", "--place-id", "--rotation-clipping", "--device",
     "--topbar-inset", "--rojo", "--rojo-at", "--git-ref", "--plugin",
 ];

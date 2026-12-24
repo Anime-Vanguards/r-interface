@@ -297,7 +297,11 @@ fn a_session_sends_the_particles_as_they_move() {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source { kind: story::SourceKind::Fixture, path: fixture.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Fixture,
+        entry: None,
+        path: fixture.to_string_lossy().into_owned(),
+    };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (400.0, 300.0), None).unwrap();
     let mut session = crate::engine::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
     let mut store = crate::scene::SceneStore::default();
@@ -347,7 +351,11 @@ fn the_studio_probes_export_their_particles() {
         let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
         let lua = Lua::new();
         let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-        let source = story::Source { kind: story::SourceKind::Fixture, path: root.join(name).to_string_lossy().into_owned() };
+        let source = story::Source {
+            kind: story::SourceKind::Fixture,
+            entry: None,
+            path: root.join(name).to_string_lossy().into_owned(),
+        };
         let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (820.0, 300.0), None).unwrap();
         let mut session = crate::engine::session::Session::new(&engine, project, mounted, [0.0, 0.0, 0.0], true);
         session.ready(&lua).unwrap();

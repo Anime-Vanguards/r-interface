@@ -60,6 +60,7 @@ pub struct RuntimeOptions {
     pub repo: PathBuf,
     pub project: PathBuf,
     pub story: PathBuf,
+    pub story_entry: Option<String>,
     pub viewport: [u32; 2],
     pub scale: f64,
     pub time: f64,
@@ -85,6 +86,7 @@ impl RuntimeOptions {
             scale: options.scale,
             time: options.time,
             margin: options.story_margin(),
+            story_entry: options.story_entry.clone(),
             controls: options.controls.clone(),
             roots: options.roots.clone(),
             rojo: options.rojo.clone(),
@@ -221,6 +223,9 @@ impl RuntimeOptions {
             "--time".into(),
             self.time.to_string(),
         ];
+        if let Some(entry) = &self.story_entry {
+            args.extend(["--story-entry".into(), entry.clone()]);
+        }
         if let Some(controls) = self.controls_json() {
             args.extend(["--controls".into(), controls]);
         }
@@ -581,6 +586,7 @@ fn requires_list(options: &RuntimeOptions) -> Option<PathBuf> {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     options.story.hash(&mut hash);
+    options.story_entry.hash(&mut hash);
     options.project.hash(&mut hash);
     options.roots.hash(&mut hash);
     options.rojo.hash(&mut hash);
@@ -722,6 +728,7 @@ mod tests {
             .to_path_buf();
         let roots = repo.join("native/tests/fixtures");
         RuntimeOptions {
+            story_entry: None,
             story: roots.join("ReplicatedStorage/Worker.story.luau"),
             project: repo.clone(),
             repo,
@@ -891,6 +898,7 @@ mod tests {
         };
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let options = RuntimeOptions {
+            story_entry: None,
             story: PathBuf::from(story),
             project: std::env::var_os("R_INTERFACE_PROJECT").map(PathBuf::from).unwrap_or_else(|| repo.join("examples/project")),
             repo,

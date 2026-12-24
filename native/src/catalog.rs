@@ -30,6 +30,7 @@ pub type Progress = Arc<AtomicUsize>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoryEntry {
+    pub story_entry: Option<String>,
     pub file: PathBuf,
     pub place: String,
     pub key: String,
@@ -97,7 +98,7 @@ impl Catalog {
                 progress.load(Ordering::Relaxed),
                 started.elapsed().as_secs_f64()
             );
-            let options = storybooks.filter(|_| grouping_enabled() && scanned.storybooks > 0 && !scanned.entries.is_empty());
+            let options = storybooks.filter(|_| grouping_enabled() && !scanned.entries.is_empty());
             let Some(options) = options else {
                 let _ = sender.send(Found::Stories(scanned.entries, false));
                 return;
@@ -171,9 +172,10 @@ impl Catalog {
                     self.loading = false;
                     self.revision = self.revision.wrapping_add(1);
                 }
-                Ok(Found::Groups(groups)) => {
+                Ok(Found::Groups(mut groups)) => {
                     // (for the entries they were sorted from)
                     if groups.owner.len() == self.entries.len() {
+                        groups.expand(&mut self.entries);
                         self.groups = Some(groups);
                     }
                     self.grouping = false;
@@ -220,6 +222,34 @@ pub struct Groups {
     pub owner: Vec<Option<usize>>,
     /// A place whose storybooks could not be read, and why (its stories are listed without a storybook)
     pub problems: Vec<String>,
+    /// Group keys by module row, consumed when the scan replaces those rows with their entries.
+    pub modules: HashMap<usize, Vec<String>>,
+}
+
+impl Groups {
+    fn expand(&mut self, entries: &mut Vec<StoryEntry>) {
+        if self.modules.is_empty() {
+            return;
+        }
+        let owners = std::mem::take(&mut self.owner);
+        for (index, (module, owner)) in std::mem::take(entries).into_iter().zip(owners).enumerate() {
+            let Some(keys) = self.modules.remove(&index) else {
+                entries.push(module);
+                self.owner.push(owner);
+                continue;
+            };
+            for key in keys {
+                entries.push(StoryEntry {
+                    category: format!("{}/{}", module.category, module.name),
+                    key: format!("{}#{key}", module.key),
+                    name: key.clone(),
+                    story_entry: Some(key),
+                    ..module.clone()
+                });
+                self.owner.push(owner);
+            }
+        }
+    }
 }
 
 /// The name the list gives a storybook without a `name`: its module's name without `.storybook`, as UI Labs and Flipbook
@@ -250,6 +280,7 @@ pub fn group(project: &Path, entries: &[StoryEntry], mut index: impl FnMut(&[Pat
     let mut storybooks: Vec<Storybook> = Vec::new();
     let mut by_file: HashMap<String, usize> = HashMap::new();
     let mut owner = vec![None; entries.len()];
+    let mut modules = HashMap::new();
     let mut problems = Vec::new();
     for (place, stories) in places {
         let files: Vec<PathBuf> = stories.iter().map(|&at| entries[at].file.clone()).collect();
@@ -261,6 +292,11 @@ pub fn group(project: &Path, entries: &[StoryEntry], mut index: impl FnMut(&[Pat
             }
         };
         // (the place's storybooks in this list)
+        for (&story, keys) in stories.iter().zip(found.entries) {
+            if !keys.is_empty() {
+                modules.insert(story, keys);
+            }
+        }
         let mut ours = Vec::with_capacity(found.storybooks.len());
         for storybook in found.storybooks {
             let at = *by_file.entry(file_key(&storybook.file)).or_insert_with(|| {
@@ -297,7 +333,7 @@ pub fn group(project: &Path, entries: &[StoryEntry], mut index: impl FnMut(&[Pat
     let mut slots: Vec<Option<Storybook>> = storybooks.into_iter().map(Some).collect();
     let storybooks = order.iter().map(|&old| slots[old].take().expect("each storybook once")).collect();
     let owner = owner.into_iter().map(|holder| holder.map(|old: usize| moved[old])).collect();
-    Groups { storybooks, owner, problems }
+    Groups { storybooks, owner, problems, modules }
 }
 
 // The desktop viewer's story list (app.rs)
@@ -522,6 +558,7 @@ pub fn scan_project(project: &Path, roots: Option<&str>, budget: Budget, progres
                 .map(|(dir, _)| dir.to_owned())
                 .unwrap_or_else(|| place.clone());
             StoryEntry {
+                story_entry: None,
                 file,
                 place,
                 key,
@@ -591,12 +628,29 @@ mod tests {
     fn story(place: &str, category: &str, name: &str) -> StoryEntry {
         let key = format!("{category}/{name}.story.luau");
         StoryEntry {
+            story_entry: None,
             file: PathBuf::from(&key),
             place: place.into(),
             key,
             category: category.into(),
             name: name.into(),
         }
+    }
+
+    #[test]
+    fn flipbook_group_rows_keep_their_module_and_storybook() {
+        let mut entries = vec![story("test", "Widgets", "Card"), story("test", "Widgets", "Button")];
+        let mut groups = Groups {
+            modules: HashMap::from([(0, vec!["First".into(), "Next".into()])]),
+            owner: vec![Some(0), None],
+            ..Default::default()
+        };
+        groups.expand(&mut entries);
+        assert_eq!(groups.owner, [Some(0), Some(0), None]);
+        assert_eq!(entries[0].file, entries[1].file);
+        assert_eq!(entries[0].category, "Widgets/Card");
+        assert_eq!(entries[1].story_entry.as_deref(), Some("Next"));
+        assert_eq!(entries[2].name, "Button");
     }
 
     /// A folder's own stories come before its subfolders', so it is headed once
@@ -672,6 +726,7 @@ mod tests {
                 .map(|(file, name, problem)| crate::engine::story::FoundStorybook { file: PathBuf::from(file), name: name.map(str::to_string), problem: problem.map(str::to_string) })
                 .collect(),
             owners: owners.to_vec(),
+            entries: Vec::new(),
         }
     }
 
@@ -757,6 +812,7 @@ mod tests {
             storybooks: vec![storybook("Alpha", &["lobby"]), storybook("Beta", &["lobby", "game"]), storybook("Empty", &["lobby"])],
             owner: vec![Some(0), Some(0), None, Some(1), Some(1)],
             problems: Vec::new(),
+            modules: HashMap::new(),
         };
         (entries, groups)
     }

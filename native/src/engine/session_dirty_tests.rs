@@ -142,7 +142,11 @@ fn mount(fixture: &std::path::Path, rule: DirtyRule) -> (Lua, Session) {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source { kind: story::SourceKind::Fixture, path: fixture.to_string_lossy().into_owned() };
+    let source = story::Source {
+        kind: story::SourceKind::Fixture,
+        entry: None,
+        path: fixture.to_string_lossy().into_owned(),
+    };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
     let mut session = Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
     session.rule = rule;

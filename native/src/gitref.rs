@@ -296,6 +296,9 @@ pub fn cli(argv: &[String]) -> i32 {
     use crate::story_args::{Context, Failure};
     let run = || -> Result<Json, Failure> {
         let (context, args) = Context::new(argv)?;
+        if args.get("--story-entry").is_some() {
+            return Err(Failure::Usage("git-ref only extracts source files. Use render --git-ref with --story-entry to select a story".into()));
+        }
         let reference = args.value("--git-ref").ok_or_else(|| Failure::Usage("git-ref needs --git-ref <ref>".into()))?;
         let roots = match args.given("--roots") {
             Some(roots) => roots.split(';').filter(|root| !root.is_empty()).map(|root| context.resolve(root).display().to_string()).collect(),

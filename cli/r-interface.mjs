@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // r-interface — offline Roblox UI renderer.
 //
-//   r-interface render --story <file.story.luau> [--out dir] [--viewport 1920x1080] [--scale 1.5] [--time 1]
+//   r-interface render --story <file.story.luau> [--story-entry <key>] [--out dir] [--viewport 1920x1080] [--scale 1.5] [--time 1]
 //   r-interface render --model <file.rbxm|.rbxmx|.rbx> ...      render a saved instance tree (.rbx: a Roblox archive)
 //   r-interface render --module <file.luau> ...                 require a module (function(target) or Instance)
 //   r-interface sequence --story <file> [--from 0] [--to 4 | --frames 240 | --duration 4] [--fps 60] [--crop <node>|x,y,w,h]
@@ -227,7 +227,10 @@ export function runtimeArgs(args, scenePath = null, project = null) {
 		const value = args.plugin === true ? "1" : String(args.plugin);
 		result.push("--plugin", value.trim().startsWith("{") || value === "1" || value === "0" ? value : path.resolve(value));
 	}
-	for (const key of ["story", "module", "model", "fixture", "viewport", "scale", "glyph-scale", "time", "mode", "player", "background", "place-name", "snapshot-dir", "actions", "controls", "camera", "place-id", "rotation-clipping", "topbar-inset", "device", "run-context", "server-harness", "latency", "render-client"]) {
+	if (args["story-entry"] === true) throw new UsageError("--story-entry needs a key");
+	for (const key of [
+		"story-entry",
+		"story", "module", "model", "fixture", "viewport", "scale", "glyph-scale", "time", "mode", "player", "background", "place-name", "snapshot-dir", "actions", "controls", "camera", "place-id", "rotation-clipping", "topbar-inset", "device", "run-context", "server-harness", "latency", "render-client"]) {
 		if (args[key] !== undefined && args[key] !== true) {
 			// --actions / --controls: a JSON file or inline JSON
 			const inline = key === "actions" ? "[" : "{";
@@ -840,6 +843,9 @@ async function jsonResult(args, work, shape = value => value) {
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	const command = args._[0];
+	if (args["story-entry"] !== undefined && ["compare", "record"].includes(command)) {
+		throw new UsageError(command + " cannot select a Flipbook --story-entry in Studio");
+	}
 	// `--help` / `-h` on sequence: its usage is the binary's (native/src/story_render.rs), so it is forwarded like sweep's
 	const helpAsked = process.argv.slice(3).some(arg => arg === "--help" || arg === "-h");
 	// A story beside a Rojo project (default.project.json) and no project options: that project is the run's
