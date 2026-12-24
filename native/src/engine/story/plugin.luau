@@ -4,7 +4,7 @@
 -- and the list of dock widgets it created (exported as layers after the story's own gui).
 --
 --   GetSetting / SetSetting        in memory, seeded from --plugin <settings JSON> when given
---   CreateDockWidgetPluginGui       a real DockWidgetPluginGui in CoreGui, Enabled, the size of the
+--   CreateDockWidgetPluginGui       a real DockWidgetPluginGui in PluginGuiService, Enabled, the size of the
 --                                   viewport; parent UI into it (or Vide/Roact mount into it)
 --   CreateToolbar():CreateButton()  objects whose Click signal never fires
 --   CreatePluginAction / Menu       objects with Triggered signals; ShowAsync returns nil

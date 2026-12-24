@@ -336,10 +336,15 @@ impl Session {
         Ok(extra)
     }
 
+    fn find_layers(&mut self) {
+        self.story.find_layers(&self.engine);
+        story::refresh_plugin_widgets(&self.engine, &self.project, &mut self.story);
+    }
+
     /// The current state's one-shot scene (layout + export) with the session header fields.
     fn build(&mut self, lua: &Lua) -> LuaResult<Json> {
         let extra = self.header_fields(lua)?;
-        self.story.find_layers(&self.engine);
+        self.find_layers();
         Ok(story::build_scene(&self.engine, &self.story.roots, extra))
     }
 
@@ -410,7 +415,7 @@ impl Session {
         }
         // Frame replies: the session cache's export, of an `--all-layers`
         // run's layers as they are now (a ScreenGui parented or enabled since marked the scene dirty)
-        self.story.find_layers(&self.engine);
+        self.find_layers();
         let fields = self.header_fields(lua)?;
         let build_layout_before = layout_time(&self.engine);
         {
@@ -652,7 +657,7 @@ impl Session {
                 // building or serializing the GUI scene cache until `capture_gui` runs.
                 super::timing::time("fast_boot: layout", || {
                     if !self.clean("frame", self.screen_changed()) {
-                        self.story.find_layers(&self.engine);
+                        self.find_layers();
                         super::layout::update_all(&self.engine);
                         for root in super::export::drawn_roots(&self.engine, &self.story.roots) {
                             super::layout::ensure(&self.engine, root);

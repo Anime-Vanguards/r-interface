@@ -99,7 +99,9 @@ Use `--rojo <file.project.json>` or repeatable `--mount Service/Name=<dir|file>`
 
 ## Plugin UIs (`--plugin`)
 
-Pass `--plugin` (or `--plugin '{"Theme":"Dark"}'` / JSON file to seed plugin settings) to expose a `plugin` global (`native/src/engine/story/plugin.luau`) with in-memory `GetSetting`/`SetSetting`, `CreateDockWidgetPluginGui` (returning a real `DockWidgetPluginGui` sized to the viewport and exported as additional layers), stub toolbars/actions/menus, and a mouse at `(0, 0)`.
+Pass `--plugin` (or `--plugin '{"Theme":"Dark"}'` / JSON file to seed plugin settings) to expose a `plugin` global (`native/src/engine/story/plugin.luau`) with in-memory `GetSetting`/`SetSetting`, `CreateDockWidgetPluginGui` (returning a real `DockWidgetPluginGui` under `PluginGuiService`, sized to the viewport and exported as an additional layer), stub toolbars/actions/menus, and a mouse at `(0, 0)`.
+
+In edit mode the story stays under `CoreGui.RInterfaceStory`. A widget named `Panel` has the path `PluginGuiService.Panel` and receives input in both regular and `--all-layers` renders.
 
 ## Full PlayerGuis (`--all-layers`, `--load`)
 

@@ -134,6 +134,7 @@ macro_rules! classes {
 classes!(
     GuiObject, GuiButton, TextBox, ScrollingFrame, ImageButton, CanvasGroup, ScreenGui, LayerCollector, Folder,
     UIDragDetector, DragDetector, InputObject, GuiBase2d, UIComponent, UIBase, CoreGui, StarterGui, Players, PlayerGui, PluginGui,
+    PluginGuiService,
     DockWidgetPluginGui, UserInputService, GuiService, BasePlayerGui, TextLabel, InputAction,
     TextButton, UIStroke, UIGradient, UIShadow, BillboardGui, BasePart, Attachment, Model, Workspace, SurfaceGui,
 );

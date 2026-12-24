@@ -234,12 +234,12 @@ pub fn mount_project(lua: &Lua, engine: &Rc<Engine>, spec: &ProjectSpec, started
 }
 
 /// `--plugin`: the `plugin` global (story/plugin.luau) in the shared environment. Its dock widgets are
-/// DockWidgetPluginGuis in CoreGui (not creatable by scripts, so made here). Returns the widget list.
+/// DockWidgetPluginGuis in PluginGuiService (not creatable by scripts, so made here). Returns the widget list.
 fn install_plugin(lua: &Lua, engine: &Rc<Engine>, shared: &LuaTable, settings: &Json) -> LuaResult<LuaTable> {
     let e = engine.clone();
     let new_widget = lua.create_function(move |lua, name: String| {
         let game = e.world().game;
-        let core_gui = services::get_service(&e, game, "CoreGui").map_err(|_| LuaError::runtime("CoreGui"))?;
+        let plugins = services::get_service(&e, game, "PluginGuiService").map_err(|_| LuaError::runtime("PluginGuiService"))?;
         let class = e.reflection.class_id("DockWidgetPluginGui").ok_or_else(|| LuaError::runtime("no DockWidgetPluginGui class"))?;
         let widget = {
             let mut state = e.state.borrow_mut();
@@ -247,7 +247,7 @@ fn install_plugin(lua: &Lua, engine: &Rc<Engine>, shared: &LuaTable, settings: &
             super::instance::raw_set_silent(&mut state, &e.reflection, widget, K::Name as NameId, Value::String(Str::from(name)));
             widget
         };
-        engine_lua::instance::set_parent(&e, widget, Some(core_gui)).map_err(|_| LuaError::runtime("widget parent"))?;
+        engine_lua::instance::set_parent(&e, widget, Some(plugins)).map_err(|_| LuaError::runtime("widget parent"))?;
         instance_value(lua, &e, widget)
     })?;
     let settings = match settings {
@@ -275,6 +275,18 @@ pub fn add_plugin_widgets(project: &Project, story: &mut Story) {
             story.roots.push(id);
         }
     }
+}
+
+/// A widget can be created or destroyed after the mount, including in an input handler.
+/// Drop detached widgets even when they were among the original roots of an all-layers run.
+pub(super) fn refresh_plugin_widgets(engine: &Engine, project: &Project, story: &mut Story) {
+    if project.plugin_widgets.is_none() {
+        return;
+    }
+    add_plugin_widgets(project, story);
+    let widget = engine.reflection.class_id("DockWidgetPluginGui");
+    let state = engine.state.borrow();
+    story.roots.retain(|&id| state.dom.get(id).is_some_and(|node| Some(node.class) != widget || node.parent.is_some()));
 }
 
 /// A mount call that yielded: it may still finish while virtual time runs.
@@ -1276,7 +1288,7 @@ pub fn diagnostics_fields(
     Json::Object(result)
 }
 
-/// The StyleLinks under the services styles reach (the Workspace, StarterGui, Lighting, Players and CoreGui) that style
+/// The StyleLinks under the services styles reach (the Workspace, StarterGui, Lighting, Players, CoreGui and PluginGuiService) that style
 /// nothing, a line each naming the link: one with no StyleSheet, or whose StyleSheet is not in the DataModel (a client and
 /// Studio style nothing through either: r-engine `styles`). What it would style then draws unstyled, which a story whose project
 /// does not mount its sheet shows as bare frames at their own sizes. Nothing is walked while no StyleLink exists.
@@ -1289,7 +1301,7 @@ pub fn style_link_problems(engine: &Rc<Engine>) -> Vec<String> {
     let links = engine.state.borrow_mut().dom.instances_of_class(link);
     let state = engine.state.borrow();
     let game = engine.world().game;
-    let places: Vec<_> = ["Workspace", "StarterGui", "Lighting", "Players", "CoreGui"].iter().filter_map(|name| reflection.class_id(name)).collect();
+    let places: Vec<_> = ["Workspace", "StarterGui", "Lighting", "Players", "CoreGui", "PluginGuiService"].iter().filter_map(|name| reflection.class_id(name)).collect();
     // (the child of the DataModel that `id` is under, when it is in the DataModel)
     let service_of = |id: InstanceId| {
         let mut below = id;

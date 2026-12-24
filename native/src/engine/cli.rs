@@ -925,7 +925,7 @@ fn mount_story(
     };
     story::load_models(engine, &args.loads)?;
     let mut mounted = story::mount(lua, engine, project, source, args.margin, target, controls.as_ref())?;
-    story::add_plugin_widgets(project, &mut mounted);
+    story::refresh_plugin_widgets(engine, project, &mut mounted);
     Ok(mounted)
 }
 
@@ -960,7 +960,7 @@ fn mount_and_run(
     mounted.protected(engine, "frame loop", frame_loop);
     mounted.settle(lua, engine).map_err(lua_error)?;
     // Widgets a plugin creates while it runs (after a yield) are exported too
-    story::add_plugin_widgets(project, &mut mounted);
+    story::refresh_plugin_widgets(engine, project, &mut mounted);
     story::apply_order(lua, engine, &mut mounted);
     // (a session of several clients: a harness entry that failed on any side, after a yield too, fails the run, as does a captured
     // client that has left)
@@ -2157,7 +2157,7 @@ fn run_on(
     }
     // Widgets a plugin creates while it runs (after a yield) are exported too
     mounted.roots = base_roots.clone();
-    story::add_plugin_widgets(project, mounted);
+    story::refresh_plugin_widgets(engine, project, mounted);
     *base_roots = mounted.roots.clone();
     story::apply_order(lua, engine, mounted);
     if super::env::var("R_INTERFACE_ORDER").is_some_and(|file| !file.is_empty()) {
@@ -2257,7 +2257,7 @@ fn run_sequence(
     let start = timeline.advance(lua, engine, moment(0), spec.from, &mut whole_frames);
     mounted.protected(engine, "frame loop", start);
     mounted.settle(lua, engine).map_err(lua_error)?;
-    story::add_plugin_widgets(&project, &mut mounted);
+    story::refresh_plugin_widgets(engine, &project, &mut mounted);
     story::apply_order(lua, engine, &mut mounted);
     let base_roots = mounted.roots.clone();
     if args.all_layers {
@@ -3052,6 +3052,62 @@ mod layer_tests {
         layers.sort_by(|a, b| crate::scene::layer_pass(a).cmp(&crate::scene::layer_pass(b))
             .then(a["displayOrder"].as_f64().unwrap_or(0.).total_cmp(&b["displayOrder"].as_f64().unwrap_or(0.))));
         layers.iter().map(|l| names.get(&l["root"].as_u64().unwrap()).copied().unwrap_or("?").to_string()).collect()
+    }
+
+    #[test]
+    fn plugin_widgets_draw_and_take_input_outside_core_gui() {
+        const FIXTURE: &str = r#"return function(Target)
+	local Core = game:GetService("CoreGui")
+	local Panel = plugin:CreateDockWidgetPluginGui("Panel")
+	local Plugins = Panel.Parent
+	assert(Target:IsDescendantOf(Core))
+	assert(Plugins.ClassName == "PluginGuiService" and Panel:GetFullName() == "PluginGuiService.Panel")
+	assert(table.find(Plugins:GetChildren(), Panel) and not Panel:IsDescendantOf(Core))
+	local Button = Instance.new("TextButton")
+	Button.Name = "Press"
+	Button.Size = UDim2.fromOffset(80, 60)
+	Button.Parent = Panel
+	assert(not Button:IsDescendantOf(Core))
+	Button.MouseButton1Click:Connect(function()
+		Button.Name = "Clicked"
+	end)
+	Instance.new("StyleLink", Button)
+	local Old = plugin:CreateDockWidgetPluginGui("Old")
+	Old.Enabled = false
+	assert(Old.Parent == Plugins)
+	task.delay(0.05, function()
+		Old:Destroy()
+		assert(not table.find(Plugins:GetChildren(), Old))
+	end)
+end"#;
+        let directory = crate::test_dirs::unique("r-interface-plugin-widget");
+        std::fs::create_dir_all(&directory).unwrap();
+        let fixture = directory.join("plugin.luau");
+        std::fs::write(&fixture, FIXTURE).unwrap();
+        for all in ["0", "1"] {
+            let options = args(&fixture, &["--plugin", "1", "--all-layers", all, "--time", "0.2"]);
+            let output = run_once(&options).unwrap();
+            let scene = &output.scene;
+            assert_eq!(output.status, "ok", "{}", scene["failure"]);
+            assert_eq!(drawn(scene), ["RInterfaceStory", "Panel"]);
+            let nodes = scene["nodes"].as_array().unwrap();
+            assert!(nodes.iter().any(|node| node["path"] == "CoreGui.RInterfaceStory.StoryTarget"));
+            let button = nodes.iter().find(|node| node["path"] == "PluginGuiService.Panel.Press").unwrap();
+            assert_eq!(scene["layers"][1]["draw"], json!([button["id"]]));
+            assert!(scene["diagnostics"]["styleLinks"][0].as_str().unwrap().contains("PluginGuiService.Panel.Press.StyleLink"));
+
+            let session = args(&fixture, &["--plugin", "1", "--all-layers", all, "--session", "1"]);
+            let mut host = Host::start(&session).unwrap();
+            host.mount(&session).unwrap();
+            for kind in ["move", "down", "up"] {
+                host.handle(&json!({"cmd":"frame", "dt":0.025, "events":[{"type":kind, "x":20, "y":20, "button":1}]})).unwrap();
+            }
+            let reply = host.handle(&json!({"cmd":"scene"})).unwrap();
+            let scene = &reply["scene"];
+            assert_eq!(drawn(scene), ["RInterfaceStory", "Panel"]);
+            assert!(scene["nodes"].as_array().unwrap().iter().any(|node| node["path"] == "PluginGuiService.Panel.Clicked"));
+        }
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// `--all-layers` draws the PlayerGui pass under CoreGui's, then by DisplayOrder, ties by when a

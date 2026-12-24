@@ -515,6 +515,7 @@ impl Input {
             let class = Some(state.dom.at(node).class);
             if class == self.c.PlayerGui
                 || class == self.c.CoreGui
+                || class == self.c.PluginGuiService
                 || class == self.c.StarterGui
                 || class == self.c.PluginGui
                 || class == self.c.DockWidgetPluginGui
@@ -557,7 +558,7 @@ impl Input {
         root
     }
 
-    /// Layout.DisplayedRoots: every LayerCollector of CoreGui, StarterGui (edit mode) and the players' PlayerGuis, and the
+    /// Layout.DisplayedRoots: every LayerCollector of CoreGui, PluginGuiService, StarterGui (edit mode) and the players' PlayerGuis, and the
     /// ScreenGuis nested in GuiObjects there (layers.rs `nested_screen_guis`), by DisplayOrder, then the order input meets
     /// them in: when each came into its container, parents first (layers.rs; measured in a 0.747 client with
     /// GetGuiObjectsAtPosition and clicks: Enabled does not change it, and a ScreenGui made before another but parented
@@ -577,7 +578,7 @@ impl Input {
         let mut result = Vec::new();
         for &child in &state.dom.at(game).children {
             let class = Some(state.dom.at(child).class);
-            if class == self.c.CoreGui || (class == self.c.StarterGui && engine.options.edit_mode()) {
+            if class == self.c.CoreGui || class == self.c.PluginGuiService || (class == self.c.StarterGui && engine.options.edit_mode()) {
                 collect(self, state, child, &mut result);
             } else if class == self.c.Players {
                 for &player in &state.dom.at(child).children {
@@ -626,18 +627,21 @@ impl Input {
         self.hit_dirty.set(true);
     }
 
+    fn screen_layer(&self, class: ClassId) -> bool {
+        self.class_is(class, self.c.ScreenGui) || self.class_is(class, self.c.PluginGui)
+    }
+
     /// [`Input::invalidate_hit`] for a change at `id`: also marks each ScreenGui above it (and it, if it is one), whose part
     /// of the order is then collected anew while the other ScreenGuis' parts are kept.
     /// Whether there was one.
     pub(crate) fn invalidate_hit_at(&self, state: &State, id: InstanceId) -> bool {
         self.hit_dirty.set(true);
-        let Some(screen_gui) = self.c.ScreenGui else { return false };
         let mut found = false;
         let mut at = Some(id);
         let mut dirty = self.hit_dirty_roots.borrow_mut();
         while let Some(node) = at {
             let Some(instance) = state.dom.get(node) else { break };
-            if self.class_is(instance.class, Some(screen_gui)) {
+            if self.screen_layer(instance.class) {
                 dirty.insert(node);
                 found = true;
             }
@@ -669,7 +673,7 @@ impl Input {
     fn find_modal(&self, engine: &Engine, state: &State) -> bool {
         let mut stack = self.displayed_roots(engine, state);
         stack.retain(|&root| {
-            state.dom.get(root).is_some_and(|gui| self.class_is(gui.class, self.c.ScreenGui)) && !matches!(styled::get(state, root, self.n.Enabled), Some(Value::Bool(false)))
+            state.dom.get(root).is_some_and(|gui| self.screen_layer(gui.class)) && !matches!(styled::get(state, root, self.n.Enabled), Some(Value::Bool(false)))
         });
         while let Some(id) = stack.pop() {
             let Some(instance) = state.dom.get(id) else { continue };
@@ -975,7 +979,7 @@ impl Input {
         for (index, &root) in roots.iter().enumerate() {
             let place = world.map(|world| &world[index]);
             let class = state.dom.at(root).class;
-            if place.is_none() && !self.class_is(class, self.c.ScreenGui) {
+            if place.is_none() && !self.screen_layer(class) {
                 continue;
             }
             if layout.record(root).is_none() || matches!(state.dom.raw_get(root, self.n.Enabled), Some(Value::Bool(false))) {
