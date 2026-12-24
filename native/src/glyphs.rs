@@ -215,7 +215,16 @@ fn text_stroke_join(stroke: &Value) -> Option<&'static str> {
     }
 }
 
-/// 2 * S (26.6 units) when a weight of 600 or more is asked of a lighter face
+/// How much a client thickens a glyph at `ppem` for a weight its family has no file of, both ways, in 1/64 px: what FreeType's
+/// FT_GlyphSlot_Embolden (ftsynth.c, 2.13 on) adds, 0x0AAA / 0x10000 of the whole-pixel ppem, a 24th of the em. Measured (sim
+/// client 0.751, ui-text/text-synthetic-bold: ten families, TextSize 9 to 40, `<b>`, `<font weight>` and FontFace alike; Antique's
+/// letters exact at all nine sizes). Studio 0.747 added S / 32 px.
+pub(crate) fn bold_strength(ppem: f64) -> f64 {
+    let whole = (((ppem * 64.0).round() + 32.0) / 64.0).floor();
+    (whole * 2730.0 / 1024.0).floor().max(0.0)
+}
+
+/// `bold_strength` when a weight of 600 or more is asked of a lighter face, else 0
 pub(crate) fn text_bold_strength(text: &Value, run: Option<&Value>, font: &Value, ppem: f64) -> f64 {
     let requested = match run {
         Some(run) => match run.get("weight") {
@@ -241,14 +250,7 @@ pub(crate) fn text_bold_strength(text: &Value, run: Option<&Value>, font: &Value
     if !(requested >= 600.0) || !(face_weight < 600.0) {
         return 0.0;
     }
-    // the pixel size S of the ppem, as render/text.rs font_size reads it (the two must agree: the
-    // strength is part of the glyph's atlas key)
-    let size_units = match font.get("sizeUnits") {
-        Some(units) if units.is_number() => to_number(Some(units)),
-        _ => to_number(font.get("ascender")) - to_number(font.get("descender")),
-    };
-    let size = js_round(ppem * size_units / to_number(font.get("unitsPerEm"))) - 1.0;
-    if size > 0.0 { 2.0 * size } else { 0.0 }
+    bold_strength(ppem)
 }
 
 /// The largest glyph the client rasterizes, in logical px (S of the ppem over the device scale). Measured (Roblox
@@ -1134,15 +1136,15 @@ mod tests {
         assert_eq!(text_glyph_style(Some("round"), 0.0, Some(3)).as_deref(), Some("round+q3"));
     }
 
-    /// The synthetic bold strength is 2 S for the pixel size S of the ppem, whichever units the scene's
-    /// font spreads over S + 1 px (render/text.rs font_size reads the same size).
+    /// Source: studio-automation ui-text/text-synthetic-bold (sim client 0.751, 1.5x). FreeType halves the strength, so a letter
+    /// shows it to 2: Antique "b" (1049 of 1000 units a line) at TextSize 9 to 40, Bangers (1064) at 16, just under 23.5 ppem.
     #[test]
-    fn bold_strength_reads_the_size_units() {
-        let text = json!({ "weight": 700 });
-        let sized = json!({"ascender":1854,"descender":-434,"unitsPerEm":2048,"lineGap":67,"sizeUnits":2355,"weight":400});
-        let saved = json!({"ascender":1854,"descender":-434,"unitsPerEm":2048,"lineGap":67,"weight":400});
-        assert_eq!(text_bold_strength(&text, None, &sized, 55.0 * 2048.0 / 2355.0), 108.0);
-        assert_eq!(text_bold_strength(&text, None, &saved, 55.0 * 2048.0 / 2288.0), 108.0);
+    fn bold_strength_is_a_24th_of_the_whole_ppem() {
+        let halves = [13.0, 19.0, 24.0, 27.0, 30.0, 36.0, 42.0, 49.0, 60.0].map(|size: f64| (bold_strength((size + 1.0) * 1000.0 / 1049.0) / 2.0).floor());
+        assert_eq!(halves, [17.0, 25.0, 31.0, 35.0, 39.0, 46.0, 54.0, 63.0, 77.0]);
+        assert_eq!(bold_strength(25.0 * 1000.0 / 1064.0), 63.0);
+        let font = json!({ "weight": 400 });
+        assert_eq!([600, 500].map(|weight| text_bold_strength(&json!({ "weight": weight }), None, &font, 48.0)), [127.0, 0.0]);
     }
 
     #[test]
@@ -1346,14 +1348,14 @@ mod tests {
             ]
         });
         let keys: Vec<String> = atlas_entries(&scene).iter().map(AtlasEntry::key).collect();
-        // bold: round(18 * 1200 / 1000) - 1 = 21 -> b42
+        // bold: floor(18 * 2730 / 1024) = 47 (`bold_strength`)
         assert_eq!(
             keys,
             [
-                "0|18|5|0|b42",
-                "0|18|5|1.5|miter+b42",
-                "0|18|6|0|b42",
-                "0|18|6|1.5|miter+b42",
+                "0|18|5|0|b47",
+                "0|18|5|1.5|miter+b47",
+                "0|18|6|0|b47",
+                "0|18|6|1.5|miter+b47",
                 "0|18|5|0",
                 "0|18|5|3|bevel",
                 "0|18.5|7|0",

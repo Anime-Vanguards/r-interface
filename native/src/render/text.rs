@@ -302,17 +302,16 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
             // (small TextScaled text in a billboard: the raster of a larger size)
             let small = crate::glyphs::billboard_raster(text, font, ppem, device_scale);
             let (raster_ppem, scale) = drawn_ppem(text, info, font, ppem, device_scale);
-            let raster_size = font_size(font, raster_ppem);
-            let bold = |size: f64| if requested >= 600.0 && face < 600.0 && size > 0.0 { (2.0 * size) as u32 } else { 0 };
+            let bold = |ppem: f64| if requested >= 600.0 && face < 600.0 { crate::glyphs::bold_strength(ppem) as u32 } else { 0 };
             let field = crate::glyphs::billboard_field(text, font, ppem, device_scale)
-                .map(|(master, k, shrink)| Field { ppem: master, k: k * quad_scale(text, info), shrink, bold: bold(font_size(font, master)) });
+                .map(|(master, k, shrink)| Field { ppem: master, k: k * quad_scale(text, info), shrink, bold: bold(master) });
             let p = Placement {
                 font: fi as u32,
                 glyph: num(&glyph[1], 0.0) as u32,
                 ppem: raster_ppem,
                 line_ppem: ppem,
                 run,
-                bold: bold(raster_size),
+                bold: bold(raster_ppem),
                 italic: italic_requested && !face_italic,
                 scale,
                 unsnapped: rotated,
@@ -3162,10 +3161,10 @@ mod tests {
         assert_eq!(
             strings,
             vec![
-                vec!["0|20|7|1.796875|miter+b46", "0|20|7|1.796875|miter"],
-                vec!["0|20|8|3|bevel+b46", "0|20|8|3|bevel"],
-                vec!["0|20|7|0|b46", "0|20|7|0"],
-                vec!["0|20|8|0|b46", "0|20|8|0"]
+                vec!["0|20|7|1.796875|miter+b53", "0|20|7|1.796875|miter"],
+                vec!["0|20|8|3|bevel+b53", "0|20|8|3|bevel"],
+                vec!["0|20|7|0|b53", "0|20|7|0"],
+                vec!["0|20|8|0|b53", "0|20|8|0"]
             ]
         );
         let ready = |present: &std::collections::HashSet<GlyphKey>| {
@@ -3213,7 +3212,7 @@ mod tests {
                 p.iter().map(|p| p.x).collect::<Vec<_>>(),
                 [11.0, 24.0, 39.0]
             );
-            assert_eq!(p.iter().map(|p| p.bold).collect::<Vec<_>>(), [46, 0, 48]);
+            assert_eq!(p.iter().map(|p| p.bold).collect::<Vec<_>>(), [53, 0, 55]);
             assert_eq!(
                 p.iter().map(|p| p.scale).collect::<Vec<_>>(),
                 [1.025, 1.025, 1.125]

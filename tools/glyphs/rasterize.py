@@ -20,7 +20,7 @@ Studio); joins Round -> ROUND, Bevel -> BEVEL, Miter -> MITER_VARIABLE with mite
 
 Synthetic bold (C port only; measured, fixtures/text-probe-synth.luau: FredokaOne, Bangers, PermanentMarker asked for
 weight 700 / 900 through <b> or FontFace, 12..72 px, 100%): the hinted outline emboldened with
-FT_Outline_EmboldenXY(strength, strength), strength = 2 * S in 26.6 units (S = the pixel size, S / 32 px),
+FT_Outline_EmboldenXY(strength, strength), strength = FT_GlyphSlot_Embolden's, a 24th of the whole-pixel ppem (glyphs.rs bold_strength),
 before it is rendered or stroked (a UIStroke band follows the emboldened outline).
 
 Synthetic italic (the renderer's skew, native/src/render/text.rs; measured, fixtures/text-probe-synth.luau and text-probe-rich.luau RichBoldFO: <i> and
