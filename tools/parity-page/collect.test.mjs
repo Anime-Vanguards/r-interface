@@ -479,6 +479,12 @@ test('documented members: a member matches only when a documented case that name
 			{ name: 'GuiService.MenuIsOpen', reason: 'no-test', path: 'data/docs/members-x.json' },
 			{ name: 'GuiService.TouchControlsEnabled', reason: 'needs-roblox', path: 'a.luau', line: 15 },
 		]);
+		// (a member nothing accepted can record says why; the list may not name one that has a case)
+		writeFileSync(join(dir, 'not-recordable.json'), JSON.stringify({ 'GuiService.MenuIsOpen': 'Only a player can open it.' }));
+		assert.deepEqual(coverageCategories(records, { dir })[0].groups[0].notMeasured[0], { name: 'GuiService.MenuIsOpen', reason: 'not-recordable', note: 'Only a player can open it.', path: 'data/docs/members-x.json' });
+		writeFileSync(join(dir, 'not-recordable.json'), JSON.stringify({ 'GuiService:Select': 'x' }));
+		assert.throws(() => coverageCategories(records, { dir }), /not-recordable\.json lists GuiService:Select, which has a case or is no member/);
+		rmSync(join(dir, 'not-recordable.json'));
 		// (a member in two scopes, or a members file behind its scope, stops the collect)
 		writeFileSync(join(dir, 'scope-y.json'), JSON.stringify({ ...scope, category: { id: 'api-y', name: 'Y', match: 'm' } }));
 		writeFileSync(join(dir, 'members-y.json'), JSON.stringify({ source: 'creator-docs@abc', groups: [{ name: 'GuiService', members: ['GuiService:Select'] }] }));

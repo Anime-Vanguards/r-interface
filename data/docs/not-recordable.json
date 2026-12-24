@@ -1,0 +1,17 @@
+{
+	"Enum.TeleportResult.Success": "Only a teleport in a live experience can succeed, and TeleportInitFailed, which carries this value, fires only for one that fails.",
+	"Enum.TeleportResult.GameNotFound": "Only a teleport in a live experience can give it. In a Studio play test a failing TeleportAsync raises an error and TeleportInitFailed doesn't fire.",
+	"Enum.TeleportResult.GameEnded": "Only a teleport in a live experience can give it. In a Studio play test a failing TeleportAsync raises an error and TeleportInitFailed doesn't fire.",
+	"Enum.TeleportResult.GameFull": "Only a teleport in a live experience can give it. In a Studio play test a failing TeleportAsync raises an error and TeleportInitFailed doesn't fire.",
+	"Enum.TeleportResult.Unauthorized": "Only a teleport in a live experience can give it. In a Studio play test a failing TeleportAsync raises an error and TeleportInitFailed doesn't fire.",
+	"Enum.TeleportResult.Flooded": "Only a teleport in a live experience can give it. In a Studio play test a failing TeleportAsync raises an error and TeleportInitFailed doesn't fire.",
+	"Enum.TeleportResult.IsTeleporting": "Only a teleport in a live experience can give it. In a Studio play test a failing TeleportAsync raises an error and TeleportInitFailed doesn't fire.",
+	"Enum.TeleportState.WaitingForServer": "Only a teleport in a live experience can give it.",
+	"Enum.GuiNavigationDirection.Forward": "No documented input moves the selection in sequence, and no key tried in Roblox did.",
+	"Enum.GuiNavigationDirection.Backward": "No documented input moves the selection in sequence, and no key tried in Roblox did.",
+	"Enum.UserInputType.Focus": "It comes when the Roblox window gets the focus. The recordings run in a window that never has it.",
+	"Enum.UserInputType.InputMethod": "The documentation says that no input of this type is fired.",
+	"Enum.SwipeDirection.None": "Every swipe tried in Roblox, one each 15 degrees, had one of the other four directions.",
+	"Enum.TouchMovementMode.DPad": "Only a player can choose it, in the game menu, where Roblox doesn't offer it by default.",
+	"Enum.TouchMovementMode.Thumbpad": "Only a player can choose it, in the game menu, where Roblox doesn't offer it by default."
+}

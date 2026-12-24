@@ -276,7 +276,12 @@ export function documentedCases(records, installed = null) {
 export function coverageCategories(records, { dir, installed = null } = {}) {
 	const cases = documentedCases(records, installed);
 	const seen = new Map();
-	return scopeFiles(dir).map((file) => {
+	const files = scopeFiles(dir);
+	// The members no accepted recording can show, each with what stands in the way. One that has a case after all stops the collect.
+	const apart = files.length ? join(dirname(files[0]), 'not-recordable.json') : '';
+	const reasons = existsSync(apart) ? readJson(apart) : {};
+	const unused = new Set(Object.keys(reasons));
+	const categories = files.map((file) => {
 		const scope = readJson(file);
 		const membersFile = membersFileOf(file);
 		if (!existsSync(membersFile)) throw new Error(`collect: no ${membersFile}: run tools/parity-page/members.mjs`);
@@ -301,6 +306,7 @@ export function coverageCategories(records, { dir, installed = null } = {}) {
 				} else if (differs) group.failing.push({ name: member, ...(differs.note ? { note: differs.note } : {}), path: differs.path, line: differs.line });
 				// (a member whose every documented case isn't measured isn't either, for the same reason)
 				else if (found.length) group.notMeasured.push(notMeasured({ name: member, path: found[0].path, line: found[0].line }, found[0].reason, found[0].note));
+				else if (unused.delete(member)) group.notMeasured.push(notMeasured({ name: member, path: rel }, 'not-recordable', reasons[member]));
 				else group.notMeasured.push(notMeasured({ name: member, path: rel }, 'no-test'));
 			}
 			return group;
@@ -308,6 +314,8 @@ export function coverageCategories(records, { dir, installed = null } = {}) {
 		const { id, name, match, roblox } = scope.category;
 		return { id, name, match, how: ['A member matches when a case of "Documented behaviour" that checks it matches. A member that nothing checks yet is not measured.'], roblox: roblox ?? "Roblox's API reference", groups: groups.filter((g) => g.total > 0) };
 	});
+	if (unused.size) throw new Error(`collect: ${basename(apart)} lists ${[...unused].join(', ')}, which has a case or is no member`);
+	return categories;
 }
 
 // The three sites' parity data a cause can point into: r-interface's own (being collected) and its siblings', from a folder or a
