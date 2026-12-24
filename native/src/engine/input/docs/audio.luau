@@ -696,7 +696,7 @@ end
 
 -- AudioPlayer:GetWaveformAsync: how many values it gives, their range, and when it gives none or refuses (recordings parity/play_probe_111 and play_probe_116 of 2026-12-19 (a Studio play test's client, two takes alike); TONE is
 -- silent, so its values are 0). The values
--- themselves are the last case's, on a sound of Studio's own
+-- themselves are checked below on Studio's own sounds
 Case("AudioPlayer:GetWaveformAsync", "Returns a sampling of the waveform data for the loaded Asset, allowing you to check the volume of an asset over its full duration without playing it", function()
 	local Loose = Instance.new("AudioPlayer") :: any
 	local Ok, Err = pcall(function()
@@ -718,6 +718,10 @@ Case("AudioPlayer:GetWaveformAsync", "Returns a sampling of the waveform data fo
 	Eq(Shape(0, Length / 2, 6), 6, "6 over the first half")
 	Eq(Shape(0, Length, 1), 1, "1")
 	Eq(Shape(0, Length, 1.5), 2, "1.5 gives 2")
+	-- (a count is rounded to the nearest: recording automation/client/punch_two_distances/20261220T171741, two sessions alike)
+	for Asked, Given in { [0.4] = 0, [0.5] = 1, [1.2] = 1, [2.4] = 2, [2.5] = 3, [3.5] = 4 } do
+		Eq(Shape(0, Length, Asked), Given, Asked .. " gives " .. Given)
+	end
 	Eq(Shape(0, Length, 0), 0, "0 gives none")
 	Eq(Shape(0, Length, -1), 0, "-1 gives none")
 	Eq(Shape(0, Length, 100000), 8192, "at most 8192")
@@ -725,20 +729,23 @@ Case("AudioPlayer:GetWaveformAsync", "Returns a sampling of the waveform data fo
 	P:Destroy()
 end)
 
--- AudioPlayer:GetWaveformAsync's values on a sound of Studio's own, which r-engine reads from the user's install as it runs (sim
--- recording automation/client/waveform_install/20261219T223255, two sessions alike): twelve over its 10 s, and 64 asked for over 64 of its
--- samples, the last of which has none after it to go towards. The decoders differ by a step or two of 16-bit audio. A machine without
--- an install (CI) can't run it: recorded as not run, a miss
+-- The sounds come from the user's Studio install. The decoders can differ by a few 16-bit steps.
+-- On action_falling.ogg the client took twelve samples over 10 s. Asking for 64 over 64 frames gave 63
+-- (recording automation/client/waveform_install/20261219T223255, two sessions alike).
 Install(StudioInstall())
 Case("AudioPlayer:GetWaveformAsync", "A table of samples numbers ranging between -1 and 1 representing the sampled waveform, or an empty table if a waveform could not be read", function()
-	local P = Player({ Asset = "rbxasset://sounds/action_falling.ogg" })
-	for _ = 1, 30 do
-		if P.IsReady then
-			break
+	local function Loaded(Asset)
+		local Sound = Player({ Asset = Asset })
+		for _ = 1, 30 do
+			if Sound.IsReady then
+				break
+			end
+			Frames()
 		end
-		Frames()
+		Is(Sound.IsReady, Asset .. " loaded")
+		return Sound
 	end
-	Is(P.IsReady, "loaded")
+	local P = Loaded("rbxasset://sounds/action_falling.ogg")
 	local Want = { -0.00622577593, -0.00534073915, 0.00155644398, 0.009704886, -0.00189214759, 0.00949125644, 0.00100711081, 0.00253303628, -0.00848414563, 0.00335703604, -0.00415051728, 0.00823999755 }
 	local Got = P:GetWaveformAsync(Range(0, P.TimeLength), #Want)
 	Eq(#Got, #Want, "values over the whole sound")
@@ -747,4 +754,16 @@ Case("AudioPlayer:GetWaveformAsync", "A table of samples numbers ranging between
 	end
 	Eq(#P:GetWaveformAsync(Range(0.1, 0.1 + 64 / 44100), 64), 63, "64 asked for over 64 samples")
 	P:Destroy()
+
+	-- This file decodes to more frames than TimeLength spans. A range past the end samples only up to TimeLength
+	-- (recording automation/client/punch_two_distances/20261220T171741, two sessions alike).
+	local Short = Loaded("rbxasset://sounds/oof.ogg")
+	local L = Short.TimeLength
+	local Past = Short:GetWaveformAsync(Range(L / 2, L * 2), 8)
+	Short:Destroy()
+	local LastHalf = { -0.389233083, -0.461378813, -0.334727019, -0.281868964, -0.0153813288, 0.0542008728, -0.0351878405, 0.00134281442 }
+	Eq(#Past, #LastHalf, "samples up to TimeLength")
+	for Index, Value in LastHalf do
+		Near(Past[Index], Value, "last half, value " .. Index, 1e-4)
+	end
 end, { install = true, studio = "64 asked for over 64 samples of a sound gives 63, the last having none after it, recording automation/client/waveform_install/20261219T223255" })
