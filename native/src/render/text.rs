@@ -820,6 +820,14 @@ fn glyph_quad(
     }
     Ok(())
 }
+/// A distance field read between its texels as the GPU reads it (sampling.rs `level_weights`, `filtered`), 0 to 1: `texels` are the
+/// bytes at the upper left, upper right, lower left and lower right, `a` and `b` how far right and down the read is, in 256ths
+/// of a texel. Where a field is almost flat a letter's edge shows the read's rounding: of the 5,514 edge bytes of a client's
+/// "Ha1" at 600 px (0.4 to 0.7 of a level a pixel) an exact read has 2,749 off, 60 of them by more than 2, this one 337, all by 1.
+fn field_read(texels: [i32; 4], a: i32, b: i32) -> f64 {
+    let weights = super::sampling::level_weights(256, a, b);
+    super::sampling::filtered(texels.iter().zip(weights).map(|(texel, weight)| texel * weight).sum()) as f64
+}
 /// A letter of a BillboardGui's text drawn from its distance field (glyphs.rs `glow_field`): the field over its `field_quad` at the
 /// exact pen, sampled bilinearly at each pixel's centre (v, 0 to 1, 0.5 on the outline), and a smoothstep over 0.65 of how much v
 /// changes across the pixel, taken as a GPU does in blocks of 2 x 2 pixels, on either side of the outline. A UIStroke of
@@ -851,7 +859,7 @@ fn field_letter(p: &Placement, field: Field, bitmap: &GlyphBitmap, stroke: f64, 
     if qw == 0 || qh == 0 {
         return None;
     }
-    let texel = |i: usize, j: usize| bitmap.coverage[j.min(h - 1) * w + i.min(w - 1)] as f64;
+    let texel = |i: usize, j: usize| bitmap.coverage[j.min(h - 1) * w + i.min(w - 1)] as i32;
     let (kx, ky) = ((x1 - x0) / w as f64, (y1 - y0) / h as f64);
     // (whole blocks, so the last pixel has its neighbour)
     let (gw, gh) = (qw + qw % 2, qh + qh % 2);
@@ -859,14 +867,13 @@ fn field_letter(p: &Placement, field: Field, bitmap: &GlyphBitmap, stroke: f64, 
     for j in 0..gh {
         let y = top + j as f64 + 0.5;
         let v = ((y - y0) / ky - 0.5).clamp(0.0, (h - 1) as f64);
-        let (row, sv) = (v.floor() as usize, ((v - v.floor()) * 256.0 + 0.5).floor() / 256.0);
+        let (row, sv) = (v.floor() as usize, ((v - v.floor()) * 256.0 + 0.5) as i32);
         for i in 0..gw {
             let x = left + i as f64 + 0.5 - skew * (baseline - y);
             let u = ((x - x0) / kx - 0.5).clamp(0.0, (w - 1) as f64);
-            let (column, su) = (u.floor() as usize, ((u - u.floor()) * 256.0 + 0.5).floor() / 256.0);
-            let upper = texel(column, row) + (texel(column + 1, row) - texel(column, row)) * su;
-            let lower = texel(column, row + 1) + (texel(column + 1, row + 1) - texel(column, row + 1)) * su;
-            values.push((upper + (lower - upper) * sv) / 255.0);
+            let (column, su) = (u.floor() as usize, ((u - u.floor()) * 256.0 + 0.5) as i32);
+            let texels = [texel(column, row), texel(column + 1, row), texel(column, row + 1), texel(column + 1, row + 1)];
+            values.push(field_read(texels, su, sv));
         }
     }
     let further = stroke / k * 5.1 / 255.0;
@@ -2924,6 +2931,22 @@ pub fn prep_text(
 
 #[cfg(test)]
 mod tests {
+    /// The lower right pixel of a block on an "8" at 49 px (ui-world/billboard-text-sizes, 199, 1067): the client's byte is 103.
+    /// The field changes by 0.25 of a level across the block, and an exact read draws 107.
+    #[test]
+    fn a_field_is_read_as_the_gpu_reads_it() {
+        let read = |texels, a, b| super::field_read(texels, a, b) * 65535.0;
+        let block = [
+            read([125, 130, 130, 130], 239, 26),
+            read([130, 130, 130, 125], 161, 26),
+            read([125, 130, 130, 130], 239, 205),
+            read([130, 130, 130, 125], 161, 205),
+        ];
+        assert_eq!(block.map(f64::round), [33335.0, 33330.0, 33395.0, 32762.0]);
+        let change = (block[1] - block[0]).abs() + (block[2] - block[0]).abs();
+        let t = (block[3] - 32767.5) / (1.3 * change) + 0.5;
+        assert_eq!((t * t * (3.0 - 2.0 * t) * 255.0).round(), 103.0);
+    }
     #[test]
     fn synthetic_italic_leans_left_by_its_depth_below_the_baseline() {
         // A glyph on the baseline (its padded quad 2 px below it) stays; deeper ones start whole px left
