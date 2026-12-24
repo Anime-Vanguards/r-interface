@@ -565,6 +565,15 @@ mod tests {
         assert_eq!(queue.take(), None);
     }
 
+    /// Returns once the watchdog has fired the limit, however late its thread gets to it.
+    fn wait_until_fired(cancel: &Cancel) {
+        let started = Instant::now();
+        while !cancel.fired() {
+            assert!(started.elapsed() < Duration::from_secs(60), "the limit never fired");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// A VM past its job's limit raises at its next safepoint, in a loop that never yields too, and
     /// keeps raising: nothing a script catches lets it go on.
     #[test]
@@ -584,8 +593,7 @@ mod tests {
         watchdog.disarm(&cancel);
         // (a limit that fires with no VM watched touches nothing)
         let late = watchdog.arm(Duration::from_millis(1));
-        std::thread::sleep(Duration::from_millis(60));
-        assert!(late.fired());
+        wait_until_fired(&late);
         let watched = WatchedVm::new(Some(late.clone()), &lua);
         assert!(lua.load("for i = 1, 10 do end").exec().is_err());
         drop(watched);
@@ -631,9 +639,20 @@ mod tests {
     #[test]
     fn a_disarmed_limit_never_fires() {
         let watchdog = Watchdog::start().expect("watchdog thread starts");
-        let cancel = watchdog.arm(Duration::from_millis(30));
-        watchdog.disarm(&cancel);
-        std::thread::sleep(Duration::from_millis(90));
+        // A limit that passed before it was disarmed shows nothing: the next one is twice as long. (It fires under the
+        // lock `disarm` takes, so whether it did is settled by then.)
+        let mut limit = Duration::from_millis(30);
+        let cancel = loop {
+            let cancel = watchdog.arm(limit);
+            watchdog.disarm(&cancel);
+            if !cancel.fired() {
+                break cancel;
+            }
+            limit *= 2;
+        };
+        // (as long and armed later: once this one fires, the disarmed one's time has passed too)
+        let later = watchdog.arm(limit);
+        wait_until_fired(&later);
         assert!(!cancel.fired());
         watchdog.stop();
     }
