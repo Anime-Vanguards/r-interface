@@ -605,7 +605,7 @@ mod last_run_tests {
     fn line(glyphs: Vec<Glyph>, paragraph_end: bool) -> Line {
         let width: f64 = glyphs.iter().map(|g| g.advance).sum();
         let last = glyphs.len();
-        Line { glyphs, width, first: 1, last, paragraph_end, split: false, truncated: false, top: 0.0, height: 16.0, default_size: 16.0 }
+        Line { glyphs, width, first: 1, last, paragraph_end, split: false, truncated: false, top: 0.0, height: 16.0, default_size: 16.0, ascent: None }
     }
 
     fn layout(lines: Vec<Line>) -> TextLayout {

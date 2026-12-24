@@ -67,11 +67,13 @@ pub struct Line {
     pub top: f64,
     pub height: f64,
     pub default_size: f64,
+    /// The baseline below the line's top, px, on a rich line whose runs have several faces (`stack_runs`)
+    pub ascent: Option<f64>,
 }
 
 impl Line {
     fn new(glyphs: Vec<Glyph>, width: f64, first: usize, last: usize) -> Line {
-        Line { glyphs, width, first, last, paragraph_end: false, split: false, truncated: false, top: 0.0, height: 0.0, default_size: 0.0 }
+        Line { glyphs, width, first, last, paragraph_end: false, split: false, truncated: false, top: 0.0, height: 0.0, default_size: 0.0, ascent: None }
     }
 }
 
@@ -191,6 +193,8 @@ impl<'a> LayoutParams<'a> {
 pub(crate) struct Prepared<'p> {
     pub paragraphs: &'p [Vec<Glyph>],
     pub paragraph_sizes: &'p [f64],
+    /// Each run's ascent (`line_ascent`), when the runs have more than one face; empty otherwise
+    pub run_ascents: &'p [f64],
     pub cache_key: &'p str,
     pub empty_height: Option<f64>,
     /// The least height of a line with glyphs, px (`RichText.Layout`: 2 unless TextScaled picks the size; 0: none)
@@ -370,6 +374,33 @@ pub fn height_units(font: &Font) -> f64 {
 #[inline]
 pub fn ppem(font: &Font, size: f64) -> f64 {
     (size + 1.0) * font.units_per_em / height_units(font)
+}
+
+/// How far below its top a line of S px text has its baseline: the ascender's share of its S + 1 px, a whole pixel.
+pub fn line_ascent(font: &Font, size: f64) -> f64 {
+    ((size + 1.0) * font.ascender / height_units(font) + 0.5).floor()
+}
+
+/// The height of a rich line whose runs have several faces, and its baseline below its top. Each run, the spaces between
+/// two tags included, is added to what the line holds so far: a run whose ascent is larger pushes the baseline down and
+/// the line grows by as much, and the line is never less tall than a run's own size. So a SourceSans line with a Michroma
+/// word is 21 px at TextSize 20, and the order of the runs counts. Measured (sim client 0.751, 700 lines of one to four
+/// runs in 14 faces, ui-text/rich-faces-heights: all of them; 2,023 lines of two runs before that).
+fn stack_runs(glyphs: &[Glyph], run_ascents: &[f64]) -> Option<(f64, f64)> {
+    let mut line: Option<(f64, f64)> = None;
+    let mut run = 0;
+    for glyph in glyphs {
+        if glyph.run == run {
+            continue;
+        }
+        run = glyph.run;
+        let ascent = *run_ascents.get((run as usize).checked_sub(1)?)?;
+        line = Some(match line {
+            None => (glyph.size, ascent),
+            Some((height, above)) => (lmax(height + lmax(ascent - above, 0.0), glyph.size), lmax(above, ascent)),
+        });
+    }
+    line
 }
 
 /// `TextLayout.Scales`: the FreeType 16.16 x scale for a line height of S + 1 px and the HarfBuzz font
@@ -1744,7 +1775,7 @@ impl TextEngine {
             }
         }
 
-        // Measured: a line is as tall as its largest glyph size (the size of the break that ends an
+        // Measured: a line is as tall as its largest glyph size (`stack_runs` where its runs have several faces; the size of the break that ends an
         // empty rich line); each line starts LineHeight x the previous line's height below the previous
         // one, so plain text is S + (n - 1) * S * LineHeight tall. Wrapped text keeps only the lines that
         // fit the box height (TextBounds.Y and drawing drop the rest).
@@ -1753,6 +1784,11 @@ impl TextEngine {
             let mut height: f64 = 0.0;
             for glyph in &lines[index].glyphs {
                 height = lmax(height, glyph.size);
+            }
+            let stacked = prepared.and_then(|prepared| stack_runs(&lines[index].glyphs, prepared.run_ascents));
+            if let Some((stacked, ascent)) = stacked {
+                height = stacked;
+                lines[index].ascent = Some(ascent);
             }
             if height > 0.0 {
                 height = lmax(height, min_line);

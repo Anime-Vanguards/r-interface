@@ -283,7 +283,7 @@ mod tests {
     fn drawn(text: &str, direction: TextDirection) -> String {
         let glyphs = paragraph(text);
         let width = glyphs.last().map_or(0.0, |glyph| glyph.end);
-        let mut line = [Line { glyphs: glyphs.clone(), width, first: 1, last: glyphs.len(), paragraph_end: true, split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0 }];
+        let mut line = [Line { glyphs: glyphs.clone(), width, first: 1, last: glyphs.len(), paragraph_end: true, split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0, ascent: None }];
         order(&mut line, &[0], &[glyphs], direction, &mut |_, code| Some(code));
         let mut at = 0.0;
         for glyph in &line[0].glyphs {
@@ -359,7 +359,7 @@ mod tests {
         ] {
             let mut lines = [Line {
                 glyphs: glyphs.clone(), width: 63.0, first: 1, last: 6, paragraph_end: true,
-                split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0,
+                split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0, ascent: None,
             }];
             order(&mut lines, &[0], std::slice::from_ref(&glyphs), direction, &mut |_, code| Some(code));
             let line = &lines[0];
@@ -393,7 +393,7 @@ mod tests {
         if truncated {
             shown.push(Glyph { pen: -10.0, end: 0.0, ..paragraph("…")[0] });
         }
-        Line { glyphs: shown, width: 0.0, first: 1, last: kept, paragraph_end: !truncated, split: false, truncated, top: 0.0, height: 10.0, default_size: 10.0 }
+        Line { glyphs: shown, width: 0.0, first: 1, last: kept, paragraph_end: !truncated, split: false, truncated, top: 0.0, height: 10.0, default_size: 10.0, ascent: None }
     }
 
     fn drawn_cut(glyphs: Vec<Glyph>, kept: usize, direction: TextDirection) -> String {
@@ -478,7 +478,7 @@ mod tests {
             let width = glyphs.last().unwrap().end;
             let mut lines = vec![Line {
                 glyphs: glyphs.clone(), width, first: 1, last: glyphs.len(), paragraph_end: true,
-                split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0,
+                split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0, ascent: None,
             }];
             order(&mut lines, &[0], &[glyphs], TextDirection::LeftToRight, &mut |_, code| Some(code));
             let layout = TextLayout {
@@ -503,7 +503,7 @@ mod tests {
         engine.ellipsis_cache.insert((0, 10.0_f64.to_bits()), (dots.clone(), 10.0).into());
         let line = |glyphs: Vec<Glyph>, truncated| Line {
             width: glyphs.last().unwrap().end, first: 1, last: glyphs.len(), glyphs, paragraph_end: true,
-            split: false, truncated, top: if truncated { 10.0 } else { 0.0 }, height: 10.0, default_size: 10.0,
+            split: false, truncated, top: if truncated { 10.0 } else { 0.0 }, height: 10.0, default_size: 10.0, ascent: None,
         };
         let mut lines = vec![line(glyphs.clone(), false), line(dots, true)];
         order(&mut lines[..1], &[0], &[glyphs], TextDirection::LeftToRight, &mut |_, code| Some(code));
@@ -523,7 +523,7 @@ mod tests {
         let paragraphs = [paragraph("א!a"), paragraph("second")];
         let line = |glyphs: &[Glyph], truncated| Line {
             glyphs: glyphs.to_vec(), width: 30.0, first: 1, last: glyphs.len(), paragraph_end: true,
-            split: false, truncated, top: 0.0, height: 10.0, default_size: 10.0,
+            split: false, truncated, top: 0.0, height: 10.0, default_size: 10.0, ascent: None,
         };
         let mut lines = [line(&paragraphs[0], false), line(&paragraphs[1][..3], true)];
         for rows in [1, 2] {
@@ -549,7 +549,7 @@ mod tests {
             truncated: false,
             top: 0.0,
             height: 10.0,
-            default_size: 10.0,
+            default_size: 10.0, ascent: None,
         };
         let mut lines = [line(0, split), line(split, paragraph.len())];
         order(&mut lines, &[0, 0], &[paragraph], TextDirection::RightToLeft, &mut |_, code| Some(code));

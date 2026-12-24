@@ -1279,7 +1279,9 @@ fn text_lines(
         entry.insert("top".into(), number(exported_top(line_top, rotated, pixel_scale)));
         entry.insert("height".into(), number(line.height));
         entry.insert("width".into(), number(line_width));
-        if rich {
+        if let Some(ascent) = line.ascent {
+            entry.insert("ascent".into(), number(ascent));
+        } else if rich {
             if let Some(space) = tallest_space(line, size) {
                 let (space_size, face, run) = space;
                 let font_index = registry.font_index(text, face);
@@ -1403,6 +1405,9 @@ fn world_text_lines(ctx: &Ctx, text: &TextEngine, registry: &mut Registry, id: I
         entry.insert("height".into(), number(round(line.height * k, 6)));
         entry.insert("width".into(), number(round(width, 6)));
         entry.insert("glyphs".into(), Json::Array(glyphs));
+        if let Some(ascent) = line.ascent {
+            entry.insert("ascent".into(), number(round(ascent * k, 6)));
+        }
         if let Some(rises) = rises(line, result.size, k) {
             entry.insert("rises".into(), rises);
         }
@@ -3514,7 +3519,7 @@ mod tests {
         };
         let mut line = Line {
             glyphs: vec![glyph(' ', 4), glyph('!', 3), glyph('א', 1), glyph('a', 5)],
-            width: 40.0, first: 1, last: 4, paragraph_end: true, split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0,
+            width: 40.0, first: 1, last: 4, paragraph_end: true, split: false, truncated: false, top: 0.0, height: 10.0, default_size: 10.0, ascent: None,
         };
         let cut = LineReveal { visible: 0, cut: 0.0, ellipsis: 0, ellipsis_drawn: false, part: None };
         let mut row = json!({

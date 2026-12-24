@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::fonts::FontRegistry;
-use super::layout::{Glyph, LayoutParams, Prepared, TextLayout, rich_scaled_pixels, rich_size_for, round_pen, shape_paragraph, size_multiplier};
+use super::layout::{Glyph, LayoutParams, Prepared, TextLayout, line_ascent, rich_scaled_pixels, rich_size_for, round_pen, shape_paragraph, size_multiplier};
 use super::num::{clamp, f32r, lmax, tonumber};
 use super::utf8::Codepoint;
 use super::{KeyHasher, TextEngine};
@@ -334,6 +334,17 @@ fn resolve_face(fonts: &mut FontRegistry, name: &[u8]) -> Option<(String, Option
     None
 }
 
+/// The family a `<font family="...">` names: a content id, or the bare name of a family Roblox ships ("Michroma";
+/// Studio 0.751, ui-richtext/tags-font FamilyBareName: as wide as `<font face="Michroma">`).
+fn family_of(name: &[u8]) -> String {
+    let name = text_of(name);
+    if name.contains("://") {
+        return name;
+    }
+    let compact: String = name.chars().filter(|&ch| !(ch.is_ascii() && is_space(ch as u8))).collect();
+    format!("rbxasset://fonts/families/{compact}.json")
+}
+
 /// `RichText.Parse`. Markup a client rejects makes it show the raw source, which callers handle through the returned
 /// valid flag. Measured (a 0.747 client, 138 cases in fixtures/text-probe-tags.luau): the markup is read as XML. Every
 /// tag, known or not, needs its closing tag of exactly the same name (case and all: `<B>AW</b>` shows raw), or `/>`;
@@ -439,7 +450,7 @@ pub fn parse(fonts: &mut FontRegistry, source: &[u8]) -> (Vec<Run>, bool) {
                         next.font_style = style;
                     }
                     if let Some(family) = attribute(attributes, b"family") {
-                        next.family = Some(text_of(family));
+                        next.family = Some(family_of(family));
                     }
                     if let Some(weight) = attribute(attributes, b"weight") {
                         next.weight = Some(number_value(weight).or_else(|| weight_keyword(weight)).ok_or(())?);
@@ -487,6 +498,8 @@ pub fn parse(fonts: &mut FontRegistry, source: &[u8]) -> (Vec<Run>, bool) {
 pub(crate) struct RichShaped {
     paragraphs: Vec<Vec<Glyph>>,
     paragraph_sizes: Vec<f64>,
+    /// `Prepared::run_ascents`
+    run_ascents: Vec<f64>,
     cache_key: String,
 }
 
@@ -663,6 +676,7 @@ impl TextEngine {
         let prepared = Prepared {
             paragraphs: &shaped.paragraphs,
             paragraph_sizes: &shaped.paragraph_sizes,
+            run_ascents: &shaped.run_ascents,
             cache_key: &shaped.cache_key,
             empty_height,
             // Measured (Roblox 0.747 client, 1.5x: TextSize 1, sizes UIScale floors to 1 px, a <font size="1"> line,
@@ -677,6 +691,9 @@ impl TextEngine {
     fn shape_rich(&mut self, runs: &[Run], params: &LayoutParams, base_size: f64, scale: f64) -> RichShaped {
         let mut paragraphs: Vec<Vec<Glyph>> = vec![Vec::new()];
         let mut paragraph_sizes: Vec<f64> = Vec::new();
+        let mut run_ascents: Vec<f64> = Vec::with_capacity(runs.len());
+        let mut first_face = None;
+        let mut several_faces = false;
         let mut cache_key = String::from("rich:");
         let mut segment: Vec<Codepoint> = Vec::new();
         let mut points = std::mem::take(&mut self.scratch_codepoints);
@@ -693,6 +710,9 @@ impl TextEngine {
                 size = run_pixels(style.size, family, params, scale);
             }
             let face = self.fonts.get_face(family, weight, font_style);
+            run_ascents.push(face.map_or(0.0, |face| line_ascent(&self.fonts.face(face).font, size)));
+            several_faces |= first_face.is_some() && face.is_some() && first_face != face;
+            first_face = first_face.or(face);
             if index > 0 {
                 cache_key.push(';');
             }
@@ -756,7 +776,10 @@ impl TextEngine {
         self.scratch_codepoints = points;
         paragraph_sizes.push(base_size);
         round_pen(&mut paragraphs);
-        RichShaped { paragraphs, paragraph_sizes, cache_key }
+        if !several_faces {
+            run_ascents.clear();
+        }
+        RichShaped { paragraphs, paragraph_sizes, run_ascents, cache_key }
     }
 }
 

@@ -1,0 +1,4927 @@
+{
+	"schema": 1,
+	"area": "ui-text",
+	"scene": "rich-faces-heights",
+	"question": "How tall is a line of rich text whose runs have several faces and sizes, 700 lines of one to four runs?",
+	"expected_before": "The docs don't say. In ui-richtext/tags-font a SourceSans 20 line with a Michroma run of the same size is 21 px tall.",
+	"can_not_show": "Glyph pixels (values only).",
+	"viewport": [
+		1600,
+		900
+	],
+	"fonts": true,
+	"wants_pixels": false,
+	"scale": 1,
+	"scene_sha256": "db79d5f22f4fef36ef3eafa6c74b7159d7455df3964241a41e46e2999aa6a2c4",
+	"run_id": "PUBLISHED",
+	"fixture": "local H = (function()\n-- studio-harness recorder: the measuring half of every scene script. The same text runs in Studio (through MCP\n-- execute_luau) and in r-interface or r-object, so both sides measure with the same code. It reads documented\n-- properties only and returns them as JSON in numbered pieces, each with the run's ID and a CRC-32\n-- (PLAN-NEXT 1.2 step 5).\nlocal H = {}\nH.runId = \"PUBLISHED\"\nlocal rows = {}\nH.rows = rows\n\nlocal function fmt(n)\n\tif n ~= n then\n\t\treturn '\"nan\"'\n\telseif n == math.huge then\n\t\treturn '\"inf\"'\n\telseif n == -math.huge then\n\t\treturn '\"-inf\"'\n\telseif n == math.floor(n) and math.abs(n) < 1e15 then\n\t\treturn string.format(\"%d\", n)\n\tend\n\treturn string.format(\"%.9g\", n)\nend\n\nlocal escapes = { ['\"'] = '\\\\\"', [\"\\\\\"] = \"\\\\\\\\\", [\"\\n\"] = \"\\\\n\", [\"\\r\"] = \"\\\\r\", [\"\\t\"] = \"\\\\t\" }\n-- ASCII only, so pieces can be cut at any byte: other code points as \\u escapes (surrogate pairs above U+FFFF)\nlocal function encString(s)\n\tlocal out = {}\n\tlocal ok = pcall(function()\n\t\tfor _, cp in utf8.codes(s) do\n\t\t\tif cp >= 0x10000 then\n\t\t\t\tlocal v = cp - 0x10000\n\t\t\t\ttable.insert(out, string.format(\"\\\\u%04x\\\\u%04x\", 0xD800 + bit32.rshift(v, 10), 0xDC00 + bit32.band(v, 0x3FF)))\n\t\t\telseif cp >= 0x7F or cp < 0x20 or cp == 0x22 or cp == 0x5C then\n\t\t\t\tlocal ch = utf8.char(cp)\n\t\t\t\ttable.insert(out, escapes[ch] or string.format(\"\\\\u%04x\", cp))\n\t\t\telse\n\t\t\t\ttable.insert(out, utf8.char(cp))\n\t\t\tend\n\t\tend\n\tend)\n\tif not ok then\n\t\treturn '\"<invalid utf-8>\"'\n\tend\n\treturn '\"' .. table.concat(out) .. '\"'\nend\n\nlocal encode\nfunction encode(v)\n\tlocal t = typeof(v)\n\tif t == \"nil\" then\n\t\treturn \"null\"\n\telseif t == \"number\" then\n\t\treturn fmt(v)\n\telseif t == \"boolean\" then\n\t\treturn v and \"true\" or \"false\"\n\telseif t == \"string\" then\n\t\treturn encString(v)\n\telseif t == \"Vector2\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \"]\"\n\telseif t == \"Vector3\" then\n\t\treturn \"[\" .. fmt(v.X) .. \",\" .. fmt(v.Y) .. \",\" .. fmt(v.Z) .. \"]\"\n\telseif t == \"UDim2\" then\n\t\treturn \"[\" .. fmt(v.X.Scale) .. \",\" .. fmt(v.X.Offset) .. \",\" .. fmt(v.Y.Scale) .. \",\" .. fmt(v.Y.Offset) .. \"]\"\n\telseif t == \"UDim\" then\n\t\treturn \"[\" .. fmt(v.Scale) .. \",\" .. fmt(v.Offset) .. \"]\"\n\telseif t == \"Color3\" then\n\t\treturn \"[\" .. fmt(v.R) .. \",\" .. fmt(v.G) .. \",\" .. fmt(v.B) .. \"]\"\n\telseif t == \"EnumItem\" then\n\t\treturn encString(tostring(v))\n\telseif t == \"table\" then\n\t\tif #v > 0 or next(v) == nil then\n\t\t\tlocal parts = {}\n\t\t\tfor i = 1, #v do\n\t\t\t\tparts[i] = encode(v[i])\n\t\t\tend\n\t\t\treturn \"[\" .. table.concat(parts, \",\") .. \"]\"\n\t\tend\n\t\tlocal keys = {}\n\t\tfor k in pairs(v) do\n\t\t\ttable.insert(keys, tostring(k))\n\t\tend\n\t\ttable.sort(keys)\n\t\tlocal parts = {}\n\t\tfor _, k in ipairs(keys) do\n\t\t\ttable.insert(parts, encString(k) .. \":\" .. encode(v[k]))\n\t\tend\n\t\treturn \"{\" .. table.concat(parts, \",\") .. \"}\"\n\tend\n\treturn encString(t .. \":\" .. tostring(v))\nend\nH.encode = encode\n\nlocal crcTable = {}\nfor i = 0, 255 do\n\tlocal c = i\n\tfor _ = 1, 8 do\n\t\tif bit32.band(c, 1) == 1 then\n\t\t\tc = bit32.bxor(0xEDB88320, bit32.rshift(c, 1))\n\t\telse\n\t\t\tc = bit32.rshift(c, 1)\n\t\tend\n\tend\n\tcrcTable[i] = c\nend\nlocal function crc32(s)\n\tlocal c = 0xFFFFFFFF\n\tfor i = 1, #s do\n\t\tc = bit32.bxor(crcTable[bit32.band(bit32.bxor(c, string.byte(s, i)), 0xFF)], bit32.rshift(c, 8))\n\tend\n\treturn string.format(\"%08x\", bit32.bxor(c, 0xFFFFFFFF))\nend\nH.crc32 = crc32\n\n-- A scene's own measurement: record(\"Label.TextBounds\", label.TextBounds)\nfunction H.record(key, value)\n\ttable.insert(rows, { key, value })\nend\n\n-- Waits `n` frames, so layout and text settle.\nfunction H.settle(n)\n\tfor _ = 1, n or 6 do\n\t\ttask.wait()\n\tend\nend\n\n-- Every GuiBase2d under `target`, by its path from `target`; positions are relative to `target`'s.\nfunction H.gui(target)\n\tlocal origin = target.AbsolutePosition\n\tlocal seen = {}\n\tlocal function pathOf(inst)\n\t\tlocal names = {}\n\t\tlocal cur = inst\n\t\twhile cur and cur ~= target do\n\t\t\ttable.insert(names, 1, cur.Name)\n\t\t\tcur = cur.Parent\n\t\tend\n\t\tlocal p = table.concat(names, \".\")\n\t\tif seen[p] and seen[p] ~= inst then\n\t\t\tlocal i = 2\n\t\t\twhile seen[p .. \"#\" .. i] do\n\t\t\t\ti += 1\n\t\t\tend\n\t\t\tp = p .. \"#\" .. i\n\t\tend\n\t\tseen[p] = inst\n\t\treturn p\n\tend\n\tfor _, inst in ipairs(target:GetDescendants()) do\n\t\tlocal p = pathOf(inst)\n\t\tif inst:IsA(\"GuiBase2d\") then\n\t\t\tH.record(p .. \".AbsolutePosition\", inst.AbsolutePosition - origin)\n\t\t\tH.record(p .. \".AbsoluteSize\", inst.AbsoluteSize)\n\t\t\tH.record(p .. \".AbsoluteRotation\", inst.AbsoluteRotation)\n\t\tend\n\t\tif inst:IsA(\"TextLabel\") or inst:IsA(\"TextButton\") or inst:IsA(\"TextBox\") then\n\t\t\tH.record(p .. \".TextBounds\", inst.TextBounds)\n\t\t\tH.record(p .. \".TextFits\", inst.TextFits)\n\t\tend\n\t\tif inst:IsA(\"ScrollingFrame\") then\n\t\t\tH.record(p .. \".AbsoluteCanvasSize\", inst.AbsoluteCanvasSize)\n\t\t\tH.record(p .. \".AbsoluteWindowSize\", inst.AbsoluteWindowSize)\n\t\t\tH.record(p .. \".CanvasPosition\", inst.CanvasPosition)\n\t\tend\n\t\tif inst:IsA(\"UIGridStyleLayout\") then\n\t\t\tH.record(p .. \".AbsoluteContentSize\", inst.AbsoluteContentSize)\n\t\tend\n\t\tif inst:IsA(\"UIGridLayout\") then\n\t\t\tH.record(p .. \".AbsoluteCellSize\", inst.AbsoluteCellSize)\n\t\t\tH.record(p .. \".AbsoluteCellCount\", inst.AbsoluteCellCount)\n\t\tend\n\tend\nend\n\n-- 3D scenes: Lighting back to one baseline (no children, fixed values), then the scene's own values on top.\n-- Lighting.Technology isn't scriptable; the place file sets it (Future).\nfunction H.lighting(props)\n\tlocal Lighting = game:GetService(\"Lighting\")\n\tfor _, child in ipairs(Lighting:GetChildren()) do\n\t\tchild:Destroy()\n\tend\n\tlocal base = {\n\t\tAmbient = Color3.fromRGB(70, 70, 70),\n\t\tBrightness = 2,\n\t\tClockTime = 14,\n\t\tGeographicLatitude = 0,\n\t\tEnvironmentDiffuseScale = 1,\n\t\tEnvironmentSpecularScale = 1,\n\t\tExposureCompensation = 0,\n\t\tFogColor = Color3.fromRGB(192, 192, 192),\n\t\tFogEnd = 100000,\n\t\tFogStart = 0,\n\t\tGlobalShadows = true,\n\t\tOutdoorAmbient = Color3.fromRGB(128, 128, 128),\n\t\tShadowSoftness = 0.2,\n\t\tColorShift_Bottom = Color3.new(0, 0, 0),\n\t\tColorShift_Top = Color3.new(0, 0, 0),\n\t}\n\t-- newer properties: set one by one, so a Studio without one still runs the scene (recorded as \"unsupported\")\n\tlocal newer = {\n\t\tLightingStyle = Enum.LightingStyle.Realistic,\n\t\tPrioritizeLightingQuality = true,\n\t\tAmbientOcclusionIntensity = 1,\n\t}\n\tfor k, v in pairs(props or {}) do\n\t\tif newer[k] ~= nil then\n\t\t\tnewer[k] = v\n\t\telse\n\t\t\tbase[k] = v\n\t\tend\n\tend\n\tfor k, v in pairs(base) do\n\t\tLighting[k] = v\n\tend\n\tfor k in pairs(base) do\n\t\tH.record(\"Lighting.\" .. k, Lighting[k])\n\tend\n\tfor k, v in pairs(newer) do\n\t\tlocal ok = pcall(function()\n\t\t\tLighting[k] = v\n\t\tend)\n\t\tH.record(\"Lighting.\" .. k, if ok then Lighting[k] else \"unsupported\")\n\tend\n\treturn Lighting\nend\n\n-- The result as numbered lines: \"@@H <run> 0/<n> <crc of body> <length>\" then \"@@H <run> <i>/<n> <crc> <piece>\".\nfunction H.finish(extra)\n\tlocal body = encode({ run = H.runId, rows = rows, extra = extra })\n\tlocal size = 1800\n\tlocal n = math.max(1, math.ceil(#body / size))\n\tlocal lines = { string.format(\"@@H %s 0/%d %s %d\", H.runId, n, crc32(body), #body) }\n\tfor i = 1, n do\n\t\tlocal piece = string.sub(body, (i - 1) * size + 1, i * size)\n\t\ttable.insert(lines, string.format(\"@@H %s %d/%d %s %s\", H.runId, i, n, crc32(piece), piece))\n\tend\n\tfor _, line in ipairs(lines) do\n\t\tprint(line)\n\tend\n\tshared.studioHarness = shared.studioHarness or {}\n\tshared.studioHarness[H.runId] = lines\n\treturn table.concat(lines, \"\\n\")\nend\n\n-- Studio side: a fixed-size target to build into, as r-interface's StoryTarget is (a Frame in a ScreenGui).\nfunction H.mountStudio(width, height)\n\tlocal StarterGui = game:GetService(\"StarterGui\")\n\tlocal old = StarterGui:FindFirstChild(\"StudioHarness\")\n\tif old then\n\t\told:Destroy()\n\tend\n\tlocal gui = Instance.new(\"ScreenGui\")\n\tgui.Name = \"StudioHarness\"\n\tgui.IgnoreGuiInset = true\n\tgui.ResetOnSpawn = false\n\tlocal target = Instance.new(\"Frame\")\n\ttarget.Name = \"StoryTarget\"\n\ttarget.BackgroundTransparency = 1\n\ttarget.BorderSizePixel = 0\n\ttarget.Position = UDim2.fromOffset(0, 0)\n\ttarget.Size = UDim2.fromOffset(width, height)\n\ttarget.Parent = gui\n\tgui.Parent = StarterGui\n\tH.mounted = gui\n\treturn target\nend\n\nfunction H.unmount()\n\tif H.mounted then\n\t\tH.mounted:Destroy()\n\t\tH.mounted = nil\n\tend\nend\n\nreturn H\n\nend)()\nlocal build = (function()\nreturn function(Target, record)\n\t-- the label's face and TextSize, and its text\n\tlocal cases = {\n\t\t{ \"SciFi\", 47, 'Hg <font face=\"Cartoon\" size=\"20\">Hg</font> <font face=\"Legacy\" size=\"47\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 20, 'Hg <font face=\"LuckiestGuy\" size=\"20\">Hg</font>' },\n\t\t{ \"Fantasy\", 9, '<font face=\"SciFi\" size=\"9\">Hg</font> <font face=\"Garamond\" size=\"9\">Hg</font> Hg' },\n\t\t{ \"FredokaOne\", 20, '<font face=\"Arimo\" size=\"47\">Hg</font> <font face=\"Bangers\" size=\"9\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font>' },\n\t\t{ \"Fantasy\", 31, 'Hg <font face=\"Bangers\" size=\"31\">Hg</font> <font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"Code\", 20, '<font face=\"Arimo\" size=\"24\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 20, '<font face=\"Michroma\" size=\"40\">Hg</font> Hg' },\n\t\t{ \"Gotham\", 14, '<font face=\"Bangers\" size=\"14\">Hg</font>' },\n\t\t{ \"Cartoon\", 9, '<font face=\"Bangers\" size=\"9\">Hg</font> Hg Hg <font face=\"Cartoon\" size=\"9\">Hg</font>' },\n\t\t{ \"Legacy\", 14, '<font face=\"Cartoon\" size=\"14\">Hg</font> <font face=\"FredokaOne\" size=\"14\">Hg</font> Hg <font face=\"Arimo\" size=\"14\">Hg</font>' },\n\t\t{ \"Bangers\", 47, 'Hg Hg <font face=\"Fantasy\" size=\"9\">Hg</font> <font face=\"Gotham\" size=\"55\">Hg</font>' },\n\t\t{ \"SourceSans\", 18, '<font face=\"Arimo\" size=\"18\">Hg</font>' },\n\t\t{ \"Garamond\", 36, '<font face=\"Arcade\" size=\"40\">Hg</font> <font face=\"Code\" size=\"40\">Hg</font> <font face=\"Arcade\" size=\"55\">Hg</font>' },\n\t\t{ \"Bangers\", 20, '<font face=\"Fantasy\" size=\"36\">Hg</font>' },\n\t\t{ \"SciFi\", 18, '<font face=\"FredokaOne\" size=\"18\">Hg</font> <font face=\"Gotham\" size=\"24\">Hg</font> <font face=\"Bangers\" size=\"22\">Hg</font>' },\n\t\t{ \"FredokaOne\", 40, '<font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"Bangers\", 22, '<font face=\"Garamond\" size=\"22\">Hg</font> <font face=\"Bangers\" size=\"12\">Hg</font> Hg Hg' },\n\t\t{ \"Gotham\", 55, '<font face=\"SciFi\" size=\"55\">Hg</font> <font face=\"FredokaOne\" size=\"55\">Hg</font> <font face=\"Arcade\" size=\"55\">Hg</font>' },\n\t\t{ \"Michroma\", 9, '<font face=\"SourceSans\" size=\"27\">Hg</font>' },\n\t\t{ \"Bangers\", 17, '<font face=\"SciFi\" size=\"27\">Hg</font> Hg <font face=\"Arcade\" size=\"24\">Hg</font> <font face=\"Code\" size=\"40\">Hg</font>' },\n\t\t{ \"Gotham\", 17, 'Hg <font face=\"Garamond\" size=\"12\">Hg</font>' },\n\t\t{ \"Arcade\", 9, '<font face=\"FredokaOne\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"Arimo\", 20, '<font face=\"Arcade\" size=\"20\">Hg</font> Hg <font face=\"SciFi\" size=\"20\">Hg</font> <font face=\"Cartoon\" size=\"20\">Hg</font>' },\n\t\t{ \"Cartoon\", 12, '<font face=\"FredokaOne\" size=\"24\">Hg</font>' },\n\t\t{ \"Garamond\", 36, '<font face=\"Fantasy\" size=\"36\">Hg</font> Hg <font face=\"Michroma\" size=\"36\">Hg</font>' },\n\t\t{ \"Legacy\", 36, 'Hg <font face=\"LuckiestGuy\" size=\"14\">Hg</font> <font face=\"Arcade\" size=\"9\">Hg</font>' },\n\t\t{ \"Code\", 27, '<font face=\"SourceSans\" size=\"17\">Hg</font> <font face=\"Michroma\" size=\"24\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Cartoon\" size=\"18\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 40, '<font face=\"SourceSans\" size=\"31\">Hg</font> <font face=\"Fantasy\" size=\"31\">Hg</font> <font face=\"Garamond\" size=\"31\">Hg</font>' },\n\t\t{ \"Arcade\", 12, '<font face=\"Cartoon\" size=\"12\">Hg</font>' },\n\t\t{ \"Garamond\", 36, '<font face=\"Arimo\" size=\"36\">Hg</font> <font face=\"FredokaOne\" size=\"36\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 55, '<font face=\"Legacy\" size=\"20\">Hg</font> <font face=\"Arcade\" size=\"31\">Hg</font> <font face=\"Arcade\" size=\"9\">Hg</font> <font face=\"Arcade\" size=\"18\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 17, 'Hg <font face=\"LuckiestGuy\" size=\"24\">Hg</font> <font face=\"Legacy\" size=\"22\">Hg</font>' },\n\t\t{ \"Gotham\", 31, '<font face=\"Michroma\" size=\"31\">Hg</font> <font face=\"Fantasy\" size=\"31\">Hg</font> Hg' },\n\t\t{ \"Arimo\", 18, '<font face=\"LuckiestGuy\" size=\"18\">Hg</font> <font face=\"Cartoon\" size=\"18\">Hg</font> <font face=\"Gotham\" size=\"18\">Hg</font>' },\n\t\t{ \"SourceSans\", 24, '<font face=\"FredokaOne\" size=\"24\">Hg</font>' },\n\t\t{ \"Garamond\", 24, '<font face=\"SciFi\" size=\"24\">Hg</font> <font face=\"Fantasy\" size=\"24\">Hg</font> <font face=\"Arcade\" size=\"24\">Hg</font>' },\n\t\t{ \"SciFi\", 22, '<font face=\"SciFi\" size=\"24\">Hg</font>' },\n\t\t{ \"Arimo\", 40, '<font face=\"LuckiestGuy\" size=\"40\">Hg</font> Hg' },\n\t\t{ \"Fantasy\", 17, '<font face=\"LuckiestGuy\" size=\"14\">Hg</font> <font face=\"LuckiestGuy\" size=\"17\">Hg</font> <font face=\"Legacy\" size=\"14\">Hg</font>' },\n\t\t{ \"Gotham\", 20, '<font face=\"Bangers\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Cartoon\" size=\"20\">Hg</font>' },\n\t\t{ \"Bangers\", 9, '<font face=\"Arcade\" size=\"17\">Hg</font> <font face=\"Bangers\" size=\"22\">Hg</font> <font face=\"Arcade\" size=\"14\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 31, '<font face=\"FredokaOne\" size=\"31\">Hg</font> <font face=\"Bangers\" size=\"31\">Hg</font>' },\n\t\t{ \"SourceSans\", 24, '<font face=\"Fantasy\" size=\"47\">Hg</font> <font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"55\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 9, 'Hg <font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"LuckiestGuy\" size=\"24\">Hg</font>' },\n\t\t{ \"Cartoon\", 17, '<font face=\"Code\" size=\"17\">Hg</font> <font face=\"SourceSans\" size=\"17\">Hg</font> <font face=\"Garamond\" size=\"17\">Hg</font>' },\n\t\t{ \"Arimo\", 47, '<font face=\"SourceSans\" size=\"14\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"31\">Hg</font> <font face=\"FredokaOne\" size=\"20\">Hg</font>' },\n\t\t{ \"SourceSans\", 17, 'Hg <font face=\"Gotham\" size=\"17\">Hg</font> <font face=\"Arcade\" size=\"17\">Hg</font> <font face=\"Cartoon\" size=\"17\">Hg</font>' },\n\t\t{ \"Fantasy\", 36, '<font face=\"SourceSans\" size=\"36\">Hg</font> <font face=\"Legacy\" size=\"36\">Hg</font> Hg' },\n\t\t{ \"Gotham\", 20, '<font face=\"Code\" size=\"20\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"Code\", 20, '<font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"FredokaOne\", 24, '<font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Arimo\" size=\"12\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 24, '<font face=\"Cartoon\" size=\"24\">Hg</font> <font face=\"Legacy\" size=\"24\">Hg</font>' },\n\t\t{ \"Bangers\", 17, '<font face=\"Michroma\" size=\"17\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 40, '<font face=\"Legacy\" size=\"40\">Hg</font> <font face=\"Code\" size=\"40\">Hg</font> <font face=\"SourceSans\" size=\"40\">Hg</font>' },\n\t\t{ \"Legacy\", 31, '<font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"Michroma\", 31, '<font face=\"Gotham\" size=\"22\">Hg</font>' },\n\t\t{ \"Legacy\", 40, '<font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"Arcade\", 17, '<font face=\"Michroma\" size=\"17\">Hg</font> <font face=\"Cartoon\" size=\"17\">Hg</font> Hg <font face=\"Legacy\" size=\"17\">Hg</font>' },\n\t\t{ \"Legacy\", 12, '<font face=\"SciFi\" size=\"12\">Hg</font>' },\n\t\t{ \"Cartoon\", 20, '<font face=\"LuckiestGuy\" size=\"27\">Hg</font> <font face=\"Gotham\" size=\"40\">Hg</font> <font face=\"LuckiestGuy\" size=\"12\">Hg</font>' },\n\t\t{ \"Arimo\", 18, '<font face=\"SourceSans\" size=\"18\">Hg</font> <font face=\"Bangers\" size=\"18\">Hg</font> <font face=\"LuckiestGuy\" size=\"18\">Hg</font>' },\n\t\t{ \"SourceSans\", 27, '<font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"Michroma\", 9, '<font face=\"SourceSans\" size=\"9\">Hg</font> <font face=\"Arcade\" size=\"9\">Hg</font> <font face=\"Code\" size=\"9\">Hg</font>' },\n\t\t{ \"Arcade\", 20, 'Hg <font face=\"FredokaOne\" size=\"31\">Hg</font> <font face=\"Arcade\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 9, '<font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"55\">Hg</font> Hg' },\n\t\t{ \"LuckiestGuy\", 20, '<font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Cartoon\" size=\"20\">Hg</font> <font face=\"LuckiestGuy\" size=\"20\">Hg</font>' },\n\t\t{ \"Michroma\", 20, '<font face=\"Garamond\" size=\"24\">Hg</font> <font face=\"Michroma\" size=\"14\">Hg</font> <font face=\"Michroma\" size=\"24\">Hg</font> <font face=\"Arimo\" size=\"36\">Hg</font>' },\n\t\t{ \"Legacy\", 20, '<font face=\"Arcade\" size=\"20\">Hg</font>' },\n\t\t{ \"FredokaOne\", 20, '<font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"Code\", 27, '<font face=\"LuckiestGuy\" size=\"27\">Hg</font> <font face=\"Bangers\" size=\"27\">Hg</font>' },\n\t\t{ \"Fantasy\", 9, '<font face=\"Garamond\" size=\"9\">Hg</font> <font face=\"Cartoon\" size=\"9\">Hg</font>' },\n\t\t{ \"Code\", 12, '<font face=\"Legacy\" size=\"27\">Hg</font>' },\n\t\t{ \"Bangers\", 22, '<font face=\"SourceSans\" size=\"22\">Hg</font> Hg' },\n\t\t{ \"FredokaOne\", 55, '<font face=\"LuckiestGuy\" size=\"55\">Hg</font> <font face=\"Cartoon\" size=\"55\">Hg</font> <font face=\"LuckiestGuy\" size=\"55\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 36, 'Hg <font face=\"Gotham\" size=\"22\">Hg</font> <font face=\"SciFi\" size=\"27\">Hg</font>' },\n\t\t{ \"Bangers\", 55, 'Hg Hg' },\n\t\t{ \"LuckiestGuy\", 12, '<font face=\"Cartoon\" size=\"12\">Hg</font> <font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"Legacy\" size=\"31\">Hg</font> <font face=\"Michroma\" size=\"31\">Hg</font>' },\n\t\t{ \"FredokaOne\", 14, '<font face=\"SciFi\" size=\"20\">Hg</font> Hg <font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 14, 'Hg' },\n\t\t{ \"Michroma\", 24, '<font face=\"Arcade\" size=\"36\">Hg</font> Hg <font face=\"Cartoon\" size=\"17\">Hg</font>' },\n\t\t{ \"Michroma\", 40, '<font face=\"Gotham\" size=\"40\">Hg</font>' },\n\t\t{ \"Legacy\", 22, '<font face=\"LuckiestGuy\" size=\"24\">Hg</font> <font face=\"Garamond\" size=\"12\">Hg</font> <font face=\"Arimo\" size=\"47\">Hg</font> <font face=\"Michroma\" size=\"12\">Hg</font>' },\n\t\t{ \"Arimo\", 27, '<font face=\"Garamond\" size=\"27\">Hg</font> <font face=\"Bangers\" size=\"27\">Hg</font> Hg <font face=\"Michroma\" size=\"27\">Hg</font>' },\n\t\t{ \"SciFi\", 20, '<font face=\"Cartoon\" size=\"36\">Hg</font> <font face=\"Cartoon\" size=\"40\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 40, 'Hg <font face=\"SourceSans\" size=\"40\">Hg</font>' },\n\t\t{ \"Bangers\", 20, '<font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"Gotham\", 36, 'Hg <font face=\"Arimo\" size=\"14\">Hg</font> <font face=\"FredokaOne\" size=\"27\">Hg</font>' },\n\t\t{ \"SourceSans\", 40, '<font face=\"Garamond\" size=\"40\">Hg</font> <font face=\"Gotham\" size=\"40\">Hg</font>' },\n\t\t{ \"Legacy\", 14, '<font face=\"FredokaOne\" size=\"27\">Hg</font>' },\n\t\t{ \"SciFi\", 31, '<font face=\"Michroma\" size=\"31\">Hg</font>' },\n\t\t{ \"Code\", 18, 'Hg <font face=\"Garamond\" size=\"18\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 12, '<font face=\"Legacy\" size=\"12\">Hg</font> <font face=\"Arimo\" size=\"12\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 27, '<font face=\"FredokaOne\" size=\"31\">Hg</font> <font face=\"Code\" size=\"14\">Hg</font> <font face=\"Code\" size=\"31\">Hg</font> <font face=\"Legacy\" size=\"22\">Hg</font>' },\n\t\t{ \"Cartoon\", 40, '<font face=\"Arcade\" size=\"40\">Hg</font> <font face=\"LuckiestGuy\" size=\"40\">Hg</font> <font face=\"SourceSans\" size=\"40\">Hg</font>' },\n\t\t{ \"Arimo\", 9, '<font face=\"Garamond\" size=\"24\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 31, '<font face=\"LuckiestGuy\" size=\"31\">Hg</font> <font face=\"Legacy\" size=\"31\">Hg</font> <font face=\"FredokaOne\" size=\"31\">Hg</font> <font face=\"SourceSans\" size=\"31\">Hg</font>' },\n\t\t{ \"SourceSans\", 55, '<font face=\"SourceSans\" size=\"55\">Hg</font> <font face=\"SciFi\" size=\"55\">Hg</font> <font face=\"SciFi\" size=\"55\">Hg</font>' },\n\t\t{ \"Cartoon\", 55, '<font face=\"FredokaOne\" size=\"17\">Hg</font> <font face=\"Legacy\" size=\"12\">Hg</font>' },\n\t\t{ \"Bangers\", 20, 'Hg <font face=\"Legacy\" size=\"20\">Hg</font> <font face=\"Code\" size=\"17\">Hg</font>' },\n\t\t{ \"Arcade\", 18, '<font face=\"Michroma\" size=\"18\">Hg</font> <font face=\"SciFi\" size=\"18\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 24, '<font face=\"SourceSans\" size=\"18\">Hg</font> <font face=\"Code\" size=\"31\">Hg</font> <font face=\"Gotham\" size=\"24\">Hg</font> <font face=\"LuckiestGuy\" size=\"18\">Hg</font>' },\n\t\t{ \"Code\", 22, '<font face=\"Arimo\" size=\"22\">Hg</font>' },\n\t\t{ \"Arcade\", 18, '<font face=\"SourceSans\" size=\"9\">Hg</font> <font face=\"LuckiestGuy\" size=\"40\">Hg</font> <font face=\"SciFi\" size=\"18\">Hg</font>' },\n\t\t{ \"SciFi\", 18, '<font face=\"Gotham\" size=\"18\">Hg</font> Hg <font face=\"Gotham\" size=\"18\">Hg</font>' },\n\t\t{ \"Arcade\", 47, 'Hg Hg <font face=\"Bangers\" size=\"47\">Hg</font>' },\n\t\t{ \"Bangers\", 31, '<font face=\"Arcade\" size=\"55\">Hg</font> <font face=\"Fantasy\" size=\"40\">Hg</font> <font face=\"Code\" size=\"12\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 24, '<font face=\"FredokaOne\" size=\"24\">Hg</font> <font face=\"Arimo\" size=\"24\">Hg</font> Hg' },\n\t\t{ \"Code\", 27, '<font face=\"LuckiestGuy\" size=\"27\">Hg</font> <font face=\"SourceSans\" size=\"27\">Hg</font> <font face=\"FredokaOne\" size=\"27\">Hg</font> <font face=\"Arimo\" size=\"27\">Hg</font>' },\n\t\t{ \"Bangers\", 20, '<font face=\"SourceSans\" size=\"22\">Hg</font> <font face=\"Code\" size=\"14\">Hg</font> <font face=\"Code\" size=\"55\">Hg</font> Hg' },\n\t\t{ \"Arcade\", 36, '<font face=\"FredokaOne\" size=\"40\">Hg</font> <font face=\"SciFi\" size=\"24\">Hg</font> <font face=\"Code\" size=\"17\">Hg</font> <font face=\"SciFi\" size=\"40\">Hg</font>' },\n\t\t{ \"SciFi\", 22, '<font face=\"Legacy\" size=\"18\">Hg</font> <font face=\"Arimo\" size=\"20\">Hg</font> <font face=\"Code\" size=\"55\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 55, '<font face=\"LuckiestGuy\" size=\"55\">Hg</font> <font face=\"Garamond\" size=\"55\">Hg</font> <font face=\"FredokaOne\" size=\"55\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 20, '<font face=\"LuckiestGuy\" size=\"24\">Hg</font> Hg <font face=\"Code\" size=\"27\">Hg</font>' },\n\t\t{ \"Code\", 24, 'Hg <font face=\"Arimo\" size=\"24\">Hg</font> <font face=\"Garamond\" size=\"24\">Hg</font>' },\n\t\t{ \"Arcade\", 22, '<font face=\"Bangers\" size=\"22\">Hg</font>' },\n\t\t{ \"Fantasy\", 40, '<font face=\"SciFi\" size=\"40\">Hg</font> <font face=\"Arcade\" size=\"40\">Hg</font> <font face=\"Bangers\" size=\"40\">Hg</font> Hg' },\n\t\t{ \"Arimo\", 17, '<font face=\"SourceSans\" size=\"18\">Hg</font> <font face=\"Michroma\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"47\">Hg</font>' },\n\t\t{ \"Michroma\", 20, '<font face=\"Garamond\" size=\"18\">Hg</font> <font face=\"Arimo\" size=\"55\">Hg</font> <font face=\"Legacy\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 20, '<font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Arimo\" size=\"20\">Hg</font> <font face=\"FredokaOne\" size=\"20\">Hg</font>' },\n\t\t{ \"Cartoon\", 20, '<font face=\"Michroma\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"LuckiestGuy\", 20, 'Hg' },\n\t\t{ \"FredokaOne\", 9, '<font face=\"Bangers\" size=\"9\">Hg</font> <font face=\"Bangers\" size=\"9\">Hg</font> <font face=\"Cartoon\" size=\"9\">Hg</font> <font face=\"LuckiestGuy\" size=\"9\">Hg</font>' },\n\t\t{ \"Cartoon\", 14, '<font face=\"SourceSans\" size=\"17\">Hg</font> <font face=\"SourceSans\" size=\"17\">Hg</font> <font face=\"Gotham\" size=\"40\">Hg</font>' },\n\t\t{ \"Fantasy\", 55, 'Hg <font face=\"FredokaOne\" size=\"55\">Hg</font> Hg' },\n\t\t{ \"Gotham\", 17, '<font face=\"LuckiestGuy\" size=\"17\">Hg</font> <font face=\"Garamond\" size=\"17\">Hg</font> <font face=\"Bangers\" size=\"17\">Hg</font> <font face=\"Code\" size=\"17\">Hg</font>' },\n\t\t{ \"FredokaOne\", 36, 'Hg <font face=\"FredokaOne\" size=\"47\">Hg</font> Hg <font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"Code\", 40, '<font face=\"Bangers\" size=\"14\">Hg</font> <font face=\"Arimo\" size=\"12\">Hg</font>' },\n\t\t{ \"Arimo\", 40, '<font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 14, '<font face=\"SciFi\" size=\"14\">Hg</font> <font face=\"LuckiestGuy\" size=\"14\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 12, '<font face=\"Garamond\" size=\"12\">Hg</font> <font face=\"SourceSans\" size=\"12\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, '<font face=\"Bangers\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"20\">Hg</font>' },\n\t\t{ \"Bangers\", 12, '<font face=\"Fantasy\" size=\"36\">Hg</font> Hg Hg' },\n\t\t{ \"SciFi\", 36, '<font face=\"Michroma\" size=\"36\">Hg</font> <font face=\"Bangers\" size=\"36\">Hg</font>' },\n\t\t{ \"FredokaOne\", 14, '<font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"SciFi\" size=\"47\">Hg</font> <font face=\"LuckiestGuy\" size=\"22\">Hg</font>' },\n\t\t{ \"Legacy\", 27, '<font face=\"Cartoon\" size=\"27\">Hg</font> <font face=\"SciFi\" size=\"27\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 22, '<font face=\"Arcade\" size=\"22\">Hg</font> <font face=\"Michroma\" size=\"22\">Hg</font> <font face=\"LuckiestGuy\" size=\"22\">Hg</font>' },\n\t\t{ \"Gotham\", 14, 'Hg <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"Fantasy\" size=\"27\">Hg</font>' },\n\t\t{ \"Cartoon\", 47, '<font face=\"Garamond\" size=\"27\">Hg</font> <font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"Legacy\", 20, '<font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"Gotham\", 22, '<font face=\"SourceSans\" size=\"14\">Hg</font> Hg <font face=\"Garamond\" size=\"22\">Hg</font> <font face=\"Code\" size=\"40\">Hg</font>' },\n\t\t{ \"Gotham\", 20, '<font face=\"Cartoon\" size=\"20\">Hg</font> Hg Hg <font face=\"Garamond\" size=\"12\">Hg</font>' },\n\t\t{ \"FredokaOne\", 36, '<font face=\"FredokaOne\" size=\"36\">Hg</font> Hg <font face=\"Bangers\" size=\"36\">Hg</font> <font face=\"SourceSans\" size=\"36\">Hg</font>' },\n\t\t{ \"Code\", 18, '<font face=\"Cartoon\" size=\"18\">Hg</font> <font face=\"Gotham\" size=\"18\">Hg</font> <font face=\"Arcade\" size=\"18\">Hg</font>' },\n\t\t{ \"SciFi\", 36, '<font face=\"Arcade\" size=\"18\">Hg</font> Hg' },\n\t\t{ \"LuckiestGuy\", 18, '<font face=\"Arcade\" size=\"18\">Hg</font> Hg' },\n\t\t{ \"Cartoon\", 12, '<font face=\"Arcade\" size=\"9\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 9, 'Hg <font face=\"Arimo\" size=\"18\">Hg</font> <font face=\"LuckiestGuy\" size=\"22\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"Legacy\", 27, '<font face=\"Legacy\" size=\"9\">Hg</font> <font face=\"Cartoon\" size=\"20\">Hg</font> <font face=\"Code\" size=\"36\">Hg</font> <font face=\"Michroma\" size=\"9\">Hg</font>' },\n\t\t{ \"Michroma\", 55, '<font face=\"Code\" size=\"40\">Hg</font> <font face=\"SciFi\" size=\"9\">Hg</font> <font face=\"Fantasy\" size=\"24\">Hg</font> <font face=\"Bangers\" size=\"18\">Hg</font>' },\n\t\t{ \"Arcade\", 22, '<font face=\"SourceSans\" size=\"22\">Hg</font> <font face=\"Fantasy\" size=\"22\">Hg</font> <font face=\"Bangers\" size=\"22\">Hg</font>' },\n\t\t{ \"Michroma\", 27, 'Hg <font face=\"Cartoon\" size=\"27\">Hg</font> <font face=\"FredokaOne\" size=\"27\">Hg</font>' },\n\t\t{ \"SourceSans\", 14, '<font face=\"Fantasy\" size=\"14\">Hg</font> Hg' },\n\t\t{ \"Arimo\", 36, '<font face=\"Michroma\" size=\"36\">Hg</font> Hg <font face=\"Michroma\" size=\"36\">Hg</font>' },\n\t\t{ \"Legacy\", 36, 'Hg Hg <font face=\"LuckiestGuy\" size=\"36\">Hg</font> <font face=\"Garamond\" size=\"36\">Hg</font>' },\n\t\t{ \"Gotham\", 17, 'Hg <font face=\"Arcade\" size=\"40\">Hg</font> <font face=\"Gotham\" size=\"27\">Hg</font>' },\n\t\t{ \"Cartoon\", 18, '<font face=\"FredokaOne\" size=\"18\">Hg</font> <font face=\"Code\" size=\"18\">Hg</font>' },\n\t\t{ \"Arimo\", 24, '<font face=\"Cartoon\" size=\"40\">Hg</font> <font face=\"Legacy\" size=\"18\">Hg</font>' },\n\t\t{ \"Gotham\", 31, '<font face=\"Fantasy\" size=\"55\">Hg</font> Hg <font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"Michroma\", 17, '<font face=\"Michroma\" size=\"17\">Hg</font> <font face=\"Fantasy\" size=\"17\">Hg</font> <font face=\"Arcade\" size=\"17\">Hg</font>' },\n\t\t{ \"Bangers\", 40, '<font face=\"Arcade\" size=\"40\">Hg</font> <font face=\"Arimo\" size=\"40\">Hg</font> Hg' },\n\t\t{ \"Arcade\", 17, '<font face=\"Code\" size=\"22\">Hg</font> <font face=\"LuckiestGuy\" size=\"55\">Hg</font>' },\n\t\t{ \"SciFi\", 40, '<font face=\"Gotham\" size=\"20\">Hg</font> Hg <font face=\"Code\" size=\"12\">Hg</font>' },\n\t\t{ \"Bangers\", 31, '<font face=\"Garamond\" size=\"31\">Hg</font> Hg <font face=\"Garamond\" size=\"31\">Hg</font>' },\n\t\t{ \"SciFi\", 27, '<font face=\"Gotham\" size=\"27\">Hg</font> <font face=\"Legacy\" size=\"27\">Hg</font>' },\n\t\t{ \"SourceSans\", 31, '<font face=\"FredokaOne\" size=\"31\">Hg</font>' },\n\t\t{ \"Bangers\", 40, 'Hg <font face=\"Garamond\" size=\"12\">Hg</font> <font face=\"Gotham\" size=\"18\">Hg</font> Hg' },\n\t\t{ \"Michroma\", 36, '<font face=\"Arimo\" size=\"14\">Hg</font>' },\n\t\t{ \"SourceSans\", 14, '<font face=\"Legacy\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"47\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"22\">Hg</font>' },\n\t\t{ \"Code\", 14, 'Hg <font face=\"Cartoon\" size=\"36\">Hg</font> <font face=\"Gotham\" size=\"12\">Hg</font>' },\n\t\t{ \"Arimo\", 20, '<font face=\"Code\" size=\"47\">Hg</font> <font face=\"Arcade\" size=\"12\">Hg</font> <font face=\"SciFi\" size=\"27\">Hg</font>' },\n\t\t{ \"Bangers\", 24, '<font face=\"Legacy\" size=\"24\">Hg</font> <font face=\"SourceSans\" size=\"24\">Hg</font>' },\n\t\t{ \"Cartoon\", 17, '<font face=\"Bangers\" size=\"17\">Hg</font> <font face=\"Garamond\" size=\"17\">Hg</font> <font face=\"Garamond\" size=\"17\">Hg</font>' },\n\t\t{ \"Garamond\", 31, '<font face=\"Arcade\" size=\"22\">Hg</font>' },\n\t\t{ \"Arimo\", 36, 'Hg <font face=\"Garamond\" size=\"40\">Hg</font> <font face=\"Code\" size=\"47\">Hg</font> Hg' },\n\t\t{ \"Bangers\", 40, '<font face=\"SourceSans\" size=\"20\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 47, 'Hg <font face=\"Gotham\" size=\"47\">Hg</font> <font face=\"SciFi\" size=\"47\">Hg</font>' },\n\t\t{ \"Michroma\", 31, 'Hg <font face=\"Arcade\" size=\"14\">Hg</font> <font face=\"Arcade\" size=\"9\">Hg</font>' },\n\t\t{ \"Garamond\", 22, '<font face=\"Arimo\" size=\"22\">Hg</font> <font face=\"Bangers\" size=\"22\">Hg</font> <font face=\"Garamond\" size=\"22\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 20, '<font face=\"Code\" size=\"20\">Hg</font> Hg <font face=\"LuckiestGuy\" size=\"20\">Hg</font>' },\n\t\t{ \"Bangers\", 18, 'Hg <font face=\"Arcade\" size=\"18\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 47, '<font face=\"Gotham\" size=\"36\">Hg</font> Hg <font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"Legacy\", 24, 'Hg <font face=\"FredokaOne\" size=\"24\">Hg</font>' },\n\t\t{ \"Code\", 36, '<font face=\"LuckiestGuy\" size=\"36\">Hg</font>' },\n\t\t{ \"Code\", 31, '<font face=\"Garamond\" size=\"31\">Hg</font> <font face=\"Michroma\" size=\"31\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, 'Hg' },\n\t\t{ \"Gotham\", 17, '<font face=\"SourceSans\" size=\"27\">Hg</font> <font face=\"Cartoon\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 36, '<font face=\"Legacy\" size=\"55\">Hg</font> <font face=\"SourceSans\" size=\"31\">Hg</font>' },\n\t\t{ \"Bangers\", 22, '<font face=\"Bangers\" size=\"22\">Hg</font>' },\n\t\t{ \"Code\", 22, '<font face=\"Legacy\" size=\"22\">Hg</font> Hg <font face=\"Gotham\" size=\"22\">Hg</font>' },\n\t\t{ \"SourceSans\", 36, '<font face=\"SciFi\" size=\"18\">Hg</font> <font face=\"LuckiestGuy\" size=\"9\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 36, '<font face=\"SciFi\" size=\"36\">Hg</font> <font face=\"SourceSans\" size=\"36\">Hg</font> <font face=\"Arimo\" size=\"36\">Hg</font>' },\n\t\t{ \"Fantasy\", 47, 'Hg <font face=\"Michroma\" size=\"22\">Hg</font> <font face=\"Arimo\" size=\"27\">Hg</font> <font face=\"Arimo\" size=\"27\">Hg</font>' },\n\t\t{ \"Arcade\", 9, '<font face=\"SciFi\" size=\"20\">Hg</font> <font face=\"Fantasy\" size=\"47\">Hg</font> Hg' },\n\t\t{ \"Fantasy\", 27, 'Hg <font face=\"Gotham\" size=\"27\">Hg</font>' },\n\t\t{ \"Code\", 18, 'Hg <font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 9, '<font face=\"LuckiestGuy\" size=\"9\">Hg</font> <font face=\"Legacy\" size=\"9\">Hg</font>' },\n\t\t{ \"Legacy\", 12, 'Hg <font face=\"Fantasy\" size=\"12\">Hg</font> <font face=\"Gotham\" size=\"12\">Hg</font>' },\n\t\t{ \"FredokaOne\", 47, 'Hg <font face=\"SourceSans\" size=\"47\">Hg</font> <font face=\"Michroma\" size=\"47\">Hg</font>' },\n\t\t{ \"Fantasy\", 47, '<font face=\"Garamond\" size=\"47\">Hg</font> <font face=\"Arcade\" size=\"47\">Hg</font>' },\n\t\t{ \"Arcade\", 9, 'Hg <font face=\"Garamond\" size=\"9\">Hg</font> Hg' },\n\t\t{ \"LuckiestGuy\", 31, 'Hg <font face=\"SourceSans\" size=\"12\">Hg</font> <font face=\"Bangers\" size=\"18\">Hg</font> <font face=\"FredokaOne\" size=\"40\">Hg</font>' },\n\t\t{ \"Cartoon\", 12, '<font face=\"Legacy\" size=\"17\">Hg</font> <font face=\"Cartoon\" size=\"27\">Hg</font> <font face=\"Garamond\" size=\"17\">Hg</font>' },\n\t\t{ \"Legacy\", 22, '<font face=\"Cartoon\" size=\"22\">Hg</font> <font face=\"Legacy\" size=\"22\">Hg</font> <font face=\"Michroma\" size=\"22\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 14, 'Hg' },\n\t\t{ \"Gotham\", 9, '<font face=\"Bangers\" size=\"9\">Hg</font>' },\n\t\t{ \"Garamond\", 14, 'Hg <font face=\"SciFi\" size=\"27\">Hg</font>' },\n\t\t{ \"SourceSans\", 17, '<font face=\"Bangers\" size=\"17\">Hg</font> <font face=\"Bangers\" size=\"17\">Hg</font> Hg Hg' },\n\t\t{ \"Arcade\", 20, '<font face=\"SciFi\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"14\">Hg</font> <font face=\"Bangers\" size=\"9\">Hg</font>' },\n\t\t{ \"SourceSans\", 27, '<font face=\"Code\" size=\"27\">Hg</font> Hg <font face=\"Michroma\" size=\"27\">Hg</font> <font face=\"Gotham\" size=\"27\">Hg</font>' },\n\t\t{ \"Gotham\", 12, '<font face=\"Fantasy\" size=\"36\">Hg</font> <font face=\"Cartoon\" size=\"14\">Hg</font> <font face=\"Gotham\" size=\"31\">Hg</font>' },\n\t\t{ \"Garamond\", 14, '<font face=\"Gotham\" size=\"24\">Hg</font> <font face=\"Michroma\" size=\"27\">Hg</font> <font face=\"Gotham\" size=\"12\">Hg</font>' },\n\t\t{ \"Michroma\", 17, 'Hg Hg Hg' },\n\t\t{ \"LuckiestGuy\", 9, '<font face=\"Gotham\" size=\"9\">Hg</font> <font face=\"FredokaOne\" size=\"9\">Hg</font> <font face=\"Bangers\" size=\"9\">Hg</font> Hg' },\n\t\t{ \"Arimo\", 27, '<font face=\"Cartoon\" size=\"20\">Hg</font> <font face=\"Arimo\" size=\"18\">Hg</font> <font face=\"Legacy\" size=\"40\">Hg</font> <font face=\"LuckiestGuy\" size=\"20\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, 'Hg <font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 55, '<font face=\"Garamond\" size=\"55\">Hg</font> <font face=\"Legacy\" size=\"55\">Hg</font>' },\n\t\t{ \"SciFi\", 27, '<font face=\"FredokaOne\" size=\"27\">Hg</font> Hg <font face=\"Legacy\" size=\"27\">Hg</font>' },\n\t\t{ \"Legacy\", 20, '<font face=\"Arimo\" size=\"22\">Hg</font> <font face=\"LuckiestGuy\" size=\"9\">Hg</font> <font face=\"Garamond\" size=\"55\">Hg</font>' },\n\t\t{ \"Fantasy\", 22, '<font face=\"Garamond\" size=\"22\">Hg</font> Hg <font face=\"Fantasy\" size=\"22\">Hg</font>' },\n\t\t{ \"Cartoon\", 9, '<font face=\"SciFi\" size=\"9\">Hg</font> <font face=\"SciFi\" size=\"9\">Hg</font> <font face=\"Bangers\" size=\"9\">Hg</font> Hg' },\n\t\t{ \"Code\", 36, '<font face=\"LuckiestGuy\" size=\"36\">Hg</font> Hg' },\n\t\t{ \"SciFi\", 20, '<font face=\"SourceSans\" size=\"20\">Hg</font>' },\n\t\t{ \"Gotham\", 47, '<font face=\"LuckiestGuy\" size=\"55\">Hg</font> Hg <font face=\"Bangers\" size=\"55\">Hg</font> <font face=\"Cartoon\" size=\"14\">Hg</font>' },\n\t\t{ \"FredokaOne\", 40, '<font face=\"LuckiestGuy\" size=\"40\">Hg</font> Hg <font face=\"Arcade\" size=\"40\">Hg</font>' },\n\t\t{ \"Arcade\", 55, '<font face=\"Bangers\" size=\"55\">Hg</font> <font face=\"SciFi\" size=\"55\">Hg</font> <font face=\"Fantasy\" size=\"55\">Hg</font> <font face=\"Cartoon\" size=\"55\">Hg</font>' },\n\t\t{ \"Bangers\", 55, '<font face=\"FredokaOne\" size=\"17\">Hg</font> <font face=\"Arcade\" size=\"12\">Hg</font> <font face=\"LuckiestGuy\" size=\"55\">Hg</font> Hg' },\n\t\t{ \"Michroma\", 18, '<font face=\"SourceSans\" size=\"18\">Hg</font> <font face=\"Fantasy\" size=\"18\">Hg</font> <font face=\"Gotham\" size=\"18\">Hg</font> <font face=\"Gotham\" size=\"18\">Hg</font>' },\n\t\t{ \"SourceSans\", 31, '<font face=\"SciFi\" size=\"55\">Hg</font> <font face=\"Gotham\" size=\"40\">Hg</font>' },\n\t\t{ \"SourceSans\", 36, 'Hg <font face=\"Cartoon\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"12\">Hg</font>' },\n\t\t{ \"Arcade\", 12, '<font face=\"Garamond\" size=\"36\">Hg</font>' },\n\t\t{ \"Bangers\", 27, 'Hg Hg Hg' },\n\t\t{ \"Arimo\", 40, '<font face=\"FredokaOne\" size=\"27\">Hg</font> <font face=\"Arimo\" size=\"17\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"36\">Hg</font>' },\n\t\t{ \"Arimo\", 20, '<font face=\"Fantasy\" size=\"20\">Hg</font> <font face=\"LuckiestGuy\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 27, '<font face=\"Arimo\" size=\"27\">Hg</font> <font face=\"SciFi\" size=\"27\">Hg</font>' },\n\t\t{ \"FredokaOne\", 12, '<font face=\"SciFi\" size=\"36\">Hg</font> <font face=\"Code\" size=\"24\">Hg</font> <font face=\"Cartoon\" size=\"47\">Hg</font>' },\n\t\t{ \"Garamond\", 22, '<font face=\"Arcade\" size=\"31\">Hg</font> <font face=\"Arimo\" size=\"12\">Hg</font> <font face=\"SciFi\" size=\"27\">Hg</font>' },\n\t\t{ \"Gotham\", 24, 'Hg' },\n\t\t{ \"Bangers\", 22, '<font face=\"Arcade\" size=\"22\">Hg</font> <font face=\"LuckiestGuy\" size=\"22\">Hg</font> <font face=\"Fantasy\" size=\"22\">Hg</font>' },\n\t\t{ \"Bangers\", 9, '<font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"27\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 17, '<font face=\"Arimo\" size=\"36\">Hg</font> <font face=\"Code\" size=\"47\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 17, '<font face=\"Cartoon\" size=\"17\">Hg</font>' },\n\t\t{ \"Legacy\", 27, '<font face=\"LuckiestGuy\" size=\"12\">Hg</font> Hg <font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"FredokaOne\", 22, 'Hg' },\n\t\t{ \"Garamond\", 47, '<font face=\"Arimo\" size=\"47\">Hg</font> <font face=\"Bangers\" size=\"47\">Hg</font> <font face=\"Legacy\" size=\"47\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 9, '<font face=\"Cartoon\" size=\"12\">Hg</font> <font face=\"FredokaOne\" size=\"22\">Hg</font> <font face=\"FredokaOne\" size=\"9\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 55, '<font face=\"Cartoon\" size=\"14\">Hg</font> Hg' },\n\t\t{ \"Gotham\", 20, 'Hg <font face=\"Legacy\" size=\"22\">Hg</font>' },\n\t\t{ \"Michroma\", 22, '<font face=\"Gotham\" size=\"22\">Hg</font> <font face=\"Legacy\" size=\"22\">Hg</font> <font face=\"Code\" size=\"22\">Hg</font> Hg' },\n\t\t{ \"Gotham\", 47, 'Hg <font face=\"Arcade\" size=\"40\">Hg</font> <font face=\"SourceSans\" size=\"47\">Hg</font>' },\n\t\t{ \"Arcade\", 20, '<font face=\"Arimo\" size=\"20\">Hg</font> <font face=\"Arimo\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"Code\", 22, '<font face=\"Legacy\" size=\"31\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"LuckiestGuy\" size=\"47\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 20, 'Hg <font face=\"Fantasy\" size=\"12\">Hg</font> <font face=\"FredokaOne\" size=\"12\">Hg</font> <font face=\"Arcade\" size=\"31\">Hg</font>' },\n\t\t{ \"Legacy\", 36, '<font face=\"SourceSans\" size=\"36\">Hg</font>' },\n\t\t{ \"Arcade\", 24, '<font face=\"Arcade\" size=\"24\">Hg</font> Hg' },\n\t\t{ \"Code\", 31, 'Hg' },\n\t\t{ \"Michroma\", 18, '<font face=\"Fantasy\" size=\"31\">Hg</font> <font face=\"Garamond\" size=\"24\">Hg</font> Hg' },\n\t\t{ \"Code\", 36, '<font face=\"Michroma\" size=\"36\">Hg</font> <font face=\"SourceSans\" size=\"36\">Hg</font> <font face=\"Cartoon\" size=\"36\">Hg</font>' },\n\t\t{ \"SciFi\", 36, '<font face=\"Arcade\" size=\"12\">Hg</font> <font face=\"Fantasy\" size=\"47\">Hg</font> <font face=\"SciFi\" size=\"20\">Hg</font>' },\n\t\t{ \"Arcade\", 27, '<font face=\"Arimo\" size=\"27\">Hg</font> <font face=\"Bangers\" size=\"27\">Hg</font>' },\n\t\t{ \"Legacy\", 36, 'Hg Hg <font face=\"Cartoon\" size=\"47\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"Arimo\", 20, '<font face=\"Code\" size=\"20\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 20, '<font face=\"SourceSans\" size=\"20\">Hg</font> <font face=\"LuckiestGuy\" size=\"20\">Hg</font> <font face=\"SciFi\" size=\"20\">Hg</font>' },\n\t\t{ \"Gotham\", 9, '<font face=\"Arcade\" size=\"18\">Hg</font> <font face=\"SourceSans\" size=\"22\">Hg</font> <font face=\"Michroma\" size=\"31\">Hg</font> <font face=\"FredokaOne\" size=\"36\">Hg</font>' },\n\t\t{ \"Fantasy\", 14, '<font face=\"Arimo\" size=\"17\">Hg</font> <font face=\"Arcade\" size=\"36\">Hg</font> Hg <font face=\"Legacy\" size=\"14\">Hg</font>' },\n\t\t{ \"Cartoon\", 24, '<font face=\"Arimo\" size=\"24\">Hg</font> <font face=\"SciFi\" size=\"24\">Hg</font>' },\n\t\t{ \"Cartoon\", 20, '<font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 40, '<font face=\"LuckiestGuy\" size=\"40\">Hg</font> <font face=\"SourceSans\" size=\"40\">Hg</font> <font face=\"Bangers\" size=\"40\">Hg</font>' },\n\t\t{ \"Legacy\", 55, '<font face=\"SourceSans\" size=\"14\">Hg</font> <font face=\"Garamond\" size=\"55\">Hg</font> <font face=\"Gotham\" size=\"27\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 55, '<font face=\"Fantasy\" size=\"18\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font> <font face=\"LuckiestGuy\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 27, '<font face=\"Bangers\" size=\"27\">Hg</font> <font face=\"Bangers\" size=\"27\">Hg</font> <font face=\"LuckiestGuy\" size=\"27\">Hg</font> <font face=\"Gotham\" size=\"27\">Hg</font>' },\n\t\t{ \"SourceSans\", 20, '<font face=\"Fantasy\" size=\"36\">Hg</font> <font face=\"Fantasy\" size=\"40\">Hg</font> <font face=\"Legacy\" size=\"55\">Hg</font>' },\n\t\t{ \"SciFi\", 55, '<font face=\"Gotham\" size=\"55\">Hg</font>' },\n\t\t{ \"Arcade\", 27, 'Hg <font face=\"Fantasy\" size=\"27\">Hg</font> <font face=\"Cartoon\" size=\"27\">Hg</font> <font face=\"Gotham\" size=\"27\">Hg</font>' },\n\t\t{ \"SourceSans\", 27, '<font face=\"Arimo\" size=\"22\">Hg</font>' },\n\t\t{ \"Arimo\", 20, '<font face=\"Garamond\" size=\"18\">Hg</font> <font face=\"FredokaOne\" size=\"31\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font> <font face=\"SciFi\" size=\"17\">Hg</font>' },\n\t\t{ \"Bangers\", 31, '<font face=\"Code\" size=\"31\">Hg</font> <font face=\"Arimo\" size=\"31\">Hg</font> <font face=\"Arimo\" size=\"31\">Hg</font>' },\n\t\t{ \"Michroma\", 14, '<font face=\"LuckiestGuy\" size=\"14\">Hg</font> <font face=\"Arimo\" size=\"14\">Hg</font> <font face=\"Legacy\" size=\"14\">Hg</font> <font face=\"Michroma\" size=\"14\">Hg</font>' },\n\t\t{ \"Arimo\", 27, '<font face=\"FredokaOne\" size=\"27\">Hg</font> <font face=\"Bangers\" size=\"27\">Hg</font> <font face=\"SciFi\" size=\"27\">Hg</font>' },\n\t\t{ \"FredokaOne\", 20, '<font face=\"Garamond\" size=\"20\">Hg</font>' },\n\t\t{ \"Gotham\", 9, '<font face=\"Garamond\" size=\"36\">Hg</font>' },\n\t\t{ \"Fantasy\", 17, '<font face=\"LuckiestGuy\" size=\"17\">Hg</font> Hg <font face=\"SourceSans\" size=\"17\">Hg</font>' },\n\t\t{ \"Michroma\", 27, 'Hg <font face=\"SourceSans\" size=\"27\">Hg</font>' },\n\t\t{ \"SourceSans\", 20, '<font face=\"Arimo\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"SourceSans\", 20, '<font face=\"FredokaOne\" size=\"31\">Hg</font>' },\n\t\t{ \"Michroma\", 20, '<font face=\"Arimo\" size=\"55\">Hg</font> Hg' },\n\t\t{ \"SciFi\", 40, '<font face=\"Garamond\" size=\"12\">Hg</font> <font face=\"SciFi\" size=\"22\">Hg</font> <font face=\"Legacy\" size=\"17\">Hg</font> Hg' },\n\t\t{ \"FredokaOne\", 47, '<font face=\"Garamond\" size=\"47\">Hg</font> <font face=\"Gotham\" size=\"47\">Hg</font> <font face=\"Code\" size=\"47\">Hg</font>' },\n\t\t{ \"SciFi\", 9, 'Hg <font face=\"Cartoon\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 55, 'Hg <font face=\"Garamond\" size=\"22\">Hg</font> <font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"Bangers\", 20, '<font face=\"Michroma\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font> Hg <font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"Bangers\", 31, '<font face=\"LuckiestGuy\" size=\"24\">Hg</font> <font face=\"Arimo\" size=\"40\">Hg</font>' },\n\t\t{ \"Legacy\", 20, 'Hg' },\n\t\t{ \"SourceSans\", 40, '<font face=\"Bangers\" size=\"12\">Hg</font> Hg <font face=\"SourceSans\" size=\"17\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 31, 'Hg <font face=\"Cartoon\" size=\"31\">Hg</font> <font face=\"Garamond\" size=\"31\">Hg</font>' },\n\t\t{ \"SciFi\", 55, '<font face=\"LuckiestGuy\" size=\"20\">Hg</font> Hg <font face=\"Bangers\" size=\"9\">Hg</font> <font face=\"LuckiestGuy\" size=\"55\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, '<font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font>' },\n\t\t{ \"Arcade\", 27, '<font face=\"FredokaOne\" size=\"55\">Hg</font> Hg <font face=\"SourceSans\" size=\"47\">Hg</font> <font face=\"FredokaOne\" size=\"17\">Hg</font>' },\n\t\t{ \"SourceSans\", 17, '<font face=\"Cartoon\" size=\"27\">Hg</font> <font face=\"Cartoon\" size=\"14\">Hg</font> <font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"Arimo\", 40, '<font face=\"Code\" size=\"40\">Hg</font> <font face=\"SciFi\" size=\"40\">Hg</font> <font face=\"Michroma\" size=\"40\">Hg</font> <font face=\"LuckiestGuy\" size=\"40\">Hg</font>' },\n\t\t{ \"Code\", 18, 'Hg' },\n\t\t{ \"Michroma\", 20, '<font face=\"LuckiestGuy\" size=\"12\">Hg</font> <font face=\"Cartoon\" size=\"18\">Hg</font> Hg <font face=\"Michroma\" size=\"14\">Hg</font>' },\n\t\t{ \"Fantasy\", 55, '<font face=\"LuckiestGuy\" size=\"55\">Hg</font> Hg <font face=\"Code\" size=\"55\">Hg</font>' },\n\t\t{ \"Code\", 36, '<font face=\"Fantasy\" size=\"36\">Hg</font> <font face=\"Michroma\" size=\"36\">Hg</font> <font face=\"Gotham\" size=\"36\">Hg</font>' },\n\t\t{ \"Arimo\", 40, '<font face=\"LuckiestGuy\" size=\"40\">Hg</font> <font face=\"SciFi\" size=\"40\">Hg</font> <font face=\"Fantasy\" size=\"40\">Hg</font>' },\n\t\t{ \"Garamond\", 40, '<font face=\"Arcade\" size=\"47\">Hg</font> <font face=\"Michroma\" size=\"9\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"Code\", 24, '<font face=\"Fantasy\" size=\"24\">Hg</font> <font face=\"Garamond\" size=\"24\">Hg</font> <font face=\"Code\" size=\"24\">Hg</font>' },\n\t\t{ \"Fantasy\", 47, '<font face=\"Arimo\" size=\"31\">Hg</font> Hg <font face=\"Fantasy\" size=\"22\">Hg</font> <font face=\"SourceSans\" size=\"24\">Hg</font>' },\n\t\t{ \"Arimo\", 47, '<font face=\"Gotham\" size=\"47\">Hg</font> <font face=\"Arcade\" size=\"47\">Hg</font> <font face=\"LuckiestGuy\" size=\"47\">Hg</font> <font face=\"Legacy\" size=\"47\">Hg</font>' },\n\t\t{ \"FredokaOne\", 20, '<font face=\"SourceSans\" size=\"22\">Hg</font> <font face=\"LuckiestGuy\" size=\"17\">Hg</font> <font face=\"Garamond\" size=\"55\">Hg</font>' },\n\t\t{ \"Arcade\", 20, '<font face=\"Bangers\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font> Hg <font face=\"FredokaOne\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 18, '<font face=\"Cartoon\" size=\"14\">Hg</font> <font face=\"Michroma\" size=\"31\">Hg</font>' },\n\t\t{ \"Legacy\", 36, '<font face=\"LuckiestGuy\" size=\"36\">Hg</font>' },\n\t\t{ \"Arimo\", 27, '<font face=\"Arcade\" size=\"27\">Hg</font> <font face=\"Cartoon\" size=\"27\">Hg</font> Hg <font face=\"SourceSans\" size=\"27\">Hg</font>' },\n\t\t{ \"Code\", 18, '<font face=\"Michroma\" size=\"18\">Hg</font> <font face=\"LuckiestGuy\" size=\"18\">Hg</font> <font face=\"Gotham\" size=\"18\">Hg</font>' },\n\t\t{ \"Garamond\", 20, '<font face=\"Arimo\" size=\"20\">Hg</font> <font face=\"SourceSans\" size=\"20\">Hg</font>' },\n\t\t{ \"Arimo\", 20, '<font face=\"LuckiestGuy\" size=\"24\">Hg</font> <font face=\"Bangers\" size=\"55\">Hg</font> <font face=\"Cartoon\" size=\"55\">Hg</font> <font face=\"FredokaOne\" size=\"12\">Hg</font>' },\n\t\t{ \"Bangers\", 40, 'Hg Hg' },\n\t\t{ \"Garamond\", 9, '<font face=\"Cartoon\" size=\"17\">Hg</font> <font face=\"FredokaOne\" size=\"31\">Hg</font> <font face=\"Code\" size=\"24\">Hg</font> <font face=\"Fantasy\" size=\"24\">Hg</font>' },\n\t\t{ \"SourceSans\", 47, '<font face=\"Garamond\" size=\"47\">Hg</font> <font face=\"Fantasy\" size=\"47\">Hg</font>' },\n\t\t{ \"Code\", 20, 'Hg' },\n\t\t{ \"FredokaOne\", 47, 'Hg Hg <font face=\"FredokaOne\" size=\"47\">Hg</font>' },\n\t\t{ \"Gotham\", 47, '<font face=\"Arimo\" size=\"47\">Hg</font> Hg <font face=\"SourceSans\" size=\"47\">Hg</font> Hg' },\n\t\t{ \"Bangers\", 27, '<font face=\"Gotham\" size=\"27\">Hg</font> <font face=\"Cartoon\" size=\"27\">Hg</font> <font face=\"Michroma\" size=\"27\">Hg</font> <font face=\"Fantasy\" size=\"27\">Hg</font>' },\n\t\t{ \"Michroma\", 40, '<font face=\"Cartoon\" size=\"40\">Hg</font>' },\n\t\t{ \"Garamond\", 55, '<font face=\"LuckiestGuy\" size=\"36\">Hg</font> <font face=\"SourceSans\" size=\"31\">Hg</font> <font face=\"Arcade\" size=\"14\">Hg</font>' },\n\t\t{ \"Cartoon\", 36, '<font face=\"Gotham\" size=\"36\">Hg</font> <font face=\"LuckiestGuy\" size=\"36\">Hg</font> <font face=\"Code\" size=\"36\">Hg</font>' },\n\t\t{ \"Legacy\", 55, 'Hg' },\n\t\t{ \"Code\", 27, 'Hg <font face=\"SciFi\" size=\"27\">Hg</font> <font face=\"Legacy\" size=\"27\">Hg</font>' },\n\t\t{ \"Code\", 31, '<font face=\"SciFi\" size=\"20\">Hg</font> <font face=\"Garamond\" size=\"27\">Hg</font>' },\n\t\t{ \"Gotham\", 27, 'Hg <font face=\"Fantasy\" size=\"27\">Hg</font>' },\n\t\t{ \"Legacy\", 17, '<font face=\"Legacy\" size=\"55\">Hg</font> Hg <font face=\"Arimo\" size=\"9\">Hg</font> <font face=\"SciFi\" size=\"12\">Hg</font>' },\n\t\t{ \"Bangers\", 17, '<font face=\"Fantasy\" size=\"17\">Hg</font> <font face=\"Code\" size=\"17\">Hg</font> <font face=\"Fantasy\" size=\"17\">Hg</font> <font face=\"Legacy\" size=\"17\">Hg</font>' },\n\t\t{ \"SourceSans\", 20, '<font face=\"SciFi\" size=\"20\">Hg</font> <font face=\"Fantasy\" size=\"18\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, 'Hg <font face=\"SourceSans\" size=\"9\">Hg</font>' },\n\t\t{ \"Legacy\", 55, '<font face=\"Garamond\" size=\"55\">Hg</font> Hg <font face=\"Code\" size=\"55\">Hg</font>' },\n\t\t{ \"SciFi\", 55, '<font face=\"Arimo\" size=\"55\">Hg</font> Hg <font face=\"Cartoon\" size=\"12\">Hg</font> Hg' },\n\t\t{ \"Code\", 47, '<font face=\"SourceSans\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"Bangers\", 47, '<font face=\"LuckiestGuy\" size=\"20\">Hg</font> <font face=\"Arcade\" size=\"47\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 17, '<font face=\"SourceSans\" size=\"17\">Hg</font> <font face=\"Fantasy\" size=\"17\">Hg</font> <font face=\"Arcade\" size=\"17\">Hg</font>' },\n\t\t{ \"Cartoon\", 9, '<font face=\"Bangers\" size=\"14\">Hg</font> Hg <font face=\"Michroma\" size=\"22\">Hg</font>' },\n\t\t{ \"Arcade\", 9, '<font face=\"FredokaOne\" size=\"9\">Hg</font>' },\n\t\t{ \"Gotham\", 31, '<font face=\"Arimo\" size=\"31\">Hg</font> <font face=\"Legacy\" size=\"31\">Hg</font> <font face=\"FredokaOne\" size=\"31\">Hg</font> <font face=\"Arimo\" size=\"31\">Hg</font>' },\n\t\t{ \"Gotham\", 36, 'Hg Hg <font face=\"Arimo\" size=\"40\">Hg</font> <font face=\"LuckiestGuy\" size=\"36\">Hg</font>' },\n\t\t{ \"Legacy\", 20, 'Hg Hg' },\n\t\t{ \"Bangers\", 14, 'Hg <font face=\"Gotham\" size=\"14\">Hg</font> <font face=\"Gotham\" size=\"14\">Hg</font>' },\n\t\t{ \"Legacy\", 27, '<font face=\"SourceSans\" size=\"27\">Hg</font> <font face=\"Cartoon\" size=\"31\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"SourceSans\", 20, '<font face=\"Legacy\" size=\"20\">Hg</font> Hg <font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"FredokaOne\", 12, '<font face=\"Legacy\" size=\"12\">Hg</font> <font face=\"Code\" size=\"12\">Hg</font> <font face=\"SourceSans\" size=\"12\">Hg</font>' },\n\t\t{ \"Fantasy\", 27, '<font face=\"Bangers\" size=\"27\">Hg</font> <font face=\"Arcade\" size=\"27\">Hg</font> <font face=\"Arimo\" size=\"27\">Hg</font> <font face=\"Code\" size=\"27\">Hg</font>' },\n\t\t{ \"Bangers\", 14, '<font face=\"Cartoon\" size=\"9\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, '<font face=\"Bangers\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"20\">Hg</font> <font face=\"SciFi\" size=\"20\">Hg</font>' },\n\t\t{ \"Arcade\", 31, '<font face=\"Arcade\" size=\"31\">Hg</font> <font face=\"SourceSans\" size=\"31\">Hg</font> <font face=\"Arimo\" size=\"31\">Hg</font>' },\n\t\t{ \"Michroma\", 14, 'Hg <font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, '<font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"Gotham\", 20, '<font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"Bangers\", 40, '<font face=\"SciFi\" size=\"40\">Hg</font> <font face=\"SciFi\" size=\"40\">Hg</font> <font face=\"SourceSans\" size=\"40\">Hg</font>' },\n\t\t{ \"Arcade\", 55, '<font face=\"Fantasy\" size=\"55\">Hg</font>' },\n\t\t{ \"Arcade\", 17, '<font face=\"Cartoon\" size=\"22\">Hg</font> <font face=\"LuckiestGuy\" size=\"14\">Hg</font> <font face=\"Cartoon\" size=\"22\">Hg</font>' },\n\t\t{ \"Gotham\", 24, '<font face=\"Code\" size=\"20\">Hg</font>' },\n\t\t{ \"Fantasy\", 47, '<font face=\"Arimo\" size=\"47\">Hg</font> <font face=\"SourceSans\" size=\"47\">Hg</font> <font face=\"Arimo\" size=\"47\">Hg</font>' },\n\t\t{ \"Bangers\", 40, '<font face=\"SciFi\" size=\"40\">Hg</font>' },\n\t\t{ \"Arimo\", 20, 'Hg <font face=\"Michroma\" size=\"20\">Hg</font> <font face=\"Arimo\" size=\"55\">Hg</font>' },\n\t\t{ \"SciFi\", 36, '<font face=\"Arimo\" size=\"27\">Hg</font>' },\n\t\t{ \"Code\", 40, 'Hg <font face=\"Garamond\" size=\"24\">Hg</font>' },\n\t\t{ \"Gotham\", 20, 'Hg <font face=\"Cartoon\" size=\"20\">Hg</font>' },\n\t\t{ \"Arcade\", 12, '<font face=\"SciFi\" size=\"31\">Hg</font> <font face=\"Bangers\" size=\"27\">Hg</font>' },\n\t\t{ \"SciFi\", 18, '<font face=\"Bangers\" size=\"18\">Hg</font> <font face=\"Cartoon\" size=\"18\">Hg</font> <font face=\"Arcade\" size=\"18\">Hg</font>' },\n\t\t{ \"FredokaOne\", 20, '<font face=\"FredokaOne\" size=\"55\">Hg</font> <font face=\"Arcade\" size=\"22\">Hg</font> <font face=\"FredokaOne\" size=\"36\">Hg</font>' },\n\t\t{ \"Bangers\", 47, '<font face=\"Fantasy\" size=\"47\">Hg</font> <font face=\"Cartoon\" size=\"47\">Hg</font> <font face=\"FredokaOne\" size=\"47\">Hg</font>' },\n\t\t{ \"Legacy\", 20, '<font face=\"Gotham\" size=\"20\">Hg</font> Hg <font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 24, '<font face=\"Arcade\" size=\"40\">Hg</font> <font face=\"SciFi\" size=\"55\">Hg</font> <font face=\"FredokaOne\" size=\"14\">Hg</font>' },\n\t\t{ \"Arcade\", 17, 'Hg' },\n\t\t{ \"Fantasy\", 12, '<font face=\"Michroma\" size=\"55\">Hg</font>' },\n\t\t{ \"Garamond\", 12, '<font face=\"Garamond\" size=\"22\">Hg</font> Hg <font face=\"Bangers\" size=\"22\">Hg</font>' },\n\t\t{ \"Legacy\", 40, 'Hg <font face=\"LuckiestGuy\" size=\"20\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font> <font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 12, 'Hg <font face=\"LuckiestGuy\" size=\"12\">Hg</font> <font face=\"Gotham\" size=\"12\">Hg</font>' },\n\t\t{ \"Michroma\", 22, '<font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"Legacy\" size=\"36\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 31, '<font face=\"Fantasy\" size=\"31\">Hg</font> <font face=\"Arimo\" size=\"31\">Hg</font> Hg <font face=\"Arimo\" size=\"31\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 47, 'Hg' },\n\t\t{ \"Arcade\", 20, '<font face=\"LuckiestGuy\" size=\"24\">Hg</font> Hg' },\n\t\t{ \"Bangers\", 20, '<font face=\"Legacy\" size=\"20\">Hg</font> Hg Hg <font face=\"Cartoon\" size=\"20\">Hg</font>' },\n\t\t{ \"Cartoon\", 47, '<font face=\"Fantasy\" size=\"47\">Hg</font> <font face=\"Cartoon\" size=\"47\">Hg</font> <font face=\"Cartoon\" size=\"47\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 20, '<font face=\"Arcade\" size=\"17\">Hg</font> <font face=\"FredokaOne\" size=\"40\">Hg</font> <font face=\"Cartoon\" size=\"12\">Hg</font>' },\n\t\t{ \"Fantasy\", 36, '<font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"27\">Hg</font> <font face=\"Gotham\" size=\"47\">Hg</font>' },\n\t\t{ \"Michroma\", 31, 'Hg Hg <font face=\"SourceSans\" size=\"31\">Hg</font>' },\n\t\t{ \"Garamond\", 9, '<font face=\"Gotham\" size=\"31\">Hg</font> <font face=\"Fantasy\" size=\"36\">Hg</font> <font face=\"Fantasy\" size=\"22\">Hg</font>' },\n\t\t{ \"SourceSans\", 18, '<font face=\"Code\" size=\"31\">Hg</font> <font face=\"FredokaOne\" size=\"18\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 14, '<font face=\"SciFi\" size=\"9\">Hg</font> <font face=\"Garamond\" size=\"24\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 24, '<font face=\"Cartoon\" size=\"24\">Hg</font> <font face=\"Arimo\" size=\"24\">Hg</font> <font face=\"Arcade\" size=\"24\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 55, '<font face=\"Legacy\" size=\"14\">Hg</font> <font face=\"Cartoon\" size=\"12\">Hg</font> <font face=\"Fantasy\" size=\"36\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 36, '<font face=\"Garamond\" size=\"20\">Hg</font> Hg <font face=\"SourceSans\" size=\"27\">Hg</font>' },\n\t\t{ \"Cartoon\", 22, 'Hg <font face=\"FredokaOne\" size=\"18\">Hg</font> <font face=\"LuckiestGuy\" size=\"17\">Hg</font>' },\n\t\t{ \"Arimo\", 20, '<font face=\"LuckiestGuy\" size=\"55\">Hg</font> <font face=\"SciFi\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 40, 'Hg Hg Hg' },\n\t\t{ \"LuckiestGuy\", 27, '<font face=\"Code\" size=\"14\">Hg</font>' },\n\t\t{ \"Arcade\", 14, '<font face=\"Arimo\" size=\"22\">Hg</font>' },\n\t\t{ \"Arcade\", 17, '<font face=\"Michroma\" size=\"17\">Hg</font> <font face=\"Arimo\" size=\"17\">Hg</font> <font face=\"Garamond\" size=\"17\">Hg</font> <font face=\"Code\" size=\"17\">Hg</font>' },\n\t\t{ \"FredokaOne\", 14, '<font face=\"Gotham\" size=\"14\">Hg</font> <font face=\"Code\" size=\"14\">Hg</font> <font face=\"FredokaOne\" size=\"14\">Hg</font>' },\n\t\t{ \"SourceSans\", 20, '<font face=\"LuckiestGuy\" size=\"20\">Hg</font> <font face=\"SourceSans\" size=\"20\">Hg</font>' },\n\t\t{ \"Bangers\", 20, '<font face=\"SourceSans\" size=\"20\">Hg</font>' },\n\t\t{ \"Legacy\", 9, '<font face=\"Legacy\" size=\"9\">Hg</font> Hg <font face=\"Code\" size=\"9\">Hg</font>' },\n\t\t{ \"Arimo\", 47, '<font face=\"FredokaOne\" size=\"47\">Hg</font> Hg Hg' },\n\t\t{ \"Bangers\", 55, '<font face=\"Garamond\" size=\"18\">Hg</font> Hg Hg <font face=\"Gotham\" size=\"47\">Hg</font>' },\n\t\t{ \"Code\", 20, '<font face=\"Garamond\" size=\"20\">Hg</font>' },\n\t\t{ \"Cartoon\", 20, '<font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"SourceSans\" size=\"20\">Hg</font>' },\n\t\t{ \"SourceSans\", 14, 'Hg <font face=\"Arcade\" size=\"12\">Hg</font> <font face=\"SourceSans\" size=\"9\">Hg</font> <font face=\"SciFi\" size=\"40\">Hg</font>' },\n\t\t{ \"Cartoon\", 12, '<font face=\"Cartoon\" size=\"12\">Hg</font> <font face=\"SourceSans\" size=\"12\">Hg</font>' },\n\t\t{ \"FredokaOne\", 31, '<font face=\"Arimo\" size=\"31\">Hg</font> <font face=\"SourceSans\" size=\"31\">Hg</font>' },\n\t\t{ \"Fantasy\", 12, '<font face=\"FredokaOne\" size=\"12\">Hg</font>' },\n\t\t{ \"Gotham\", 47, '<font face=\"Arcade\" size=\"27\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"Arcade\" size=\"20\">Hg</font>' },\n\t\t{ \"Bangers\", 55, '<font face=\"Michroma\" size=\"20\">Hg</font>' },\n\t\t{ \"Cartoon\", 36, '<font face=\"Bangers\" size=\"36\">Hg</font> <font face=\"FredokaOne\" size=\"36\">Hg</font> Hg <font face=\"Bangers\" size=\"36\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 20, 'Hg Hg <font face=\"Code\" size=\"20\">Hg</font>' },\n\t\t{ \"FredokaOne\", 22, '<font face=\"LuckiestGuy\" size=\"22\">Hg</font> <font face=\"Legacy\" size=\"22\">Hg</font> <font face=\"Garamond\" size=\"22\">Hg</font> <font face=\"Bangers\" size=\"22\">Hg</font>' },\n\t\t{ \"SciFi\", 24, '<font face=\"Cartoon\" size=\"24\">Hg</font> <font face=\"Garamond\" size=\"24\">Hg</font> <font face=\"Legacy\" size=\"24\">Hg</font>' },\n\t\t{ \"FredokaOne\", 12, '<font face=\"Gotham\" size=\"12\">Hg</font>' },\n\t\t{ \"Fantasy\", 9, '<font face=\"Garamond\" size=\"12\">Hg</font> <font face=\"Arimo\" size=\"27\">Hg</font> <font face=\"Fantasy\" size=\"55\">Hg</font>' },\n\t\t{ \"Garamond\", 12, 'Hg' },\n\t\t{ \"Arcade\", 22, 'Hg <font face=\"Code\" size=\"20\">Hg</font>' },\n\t\t{ \"Arcade\", 40, '<font face=\"Arimo\" size=\"24\">Hg</font> <font face=\"Arcade\" size=\"12\">Hg</font> <font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 18, '<font face=\"FredokaOne\" size=\"18\">Hg</font> <font face=\"Cartoon\" size=\"18\">Hg</font>' },\n\t\t{ \"Cartoon\", 9, '<font face=\"SciFi\" size=\"12\">Hg</font> <font face=\"Fantasy\" size=\"22\">Hg</font>' },\n\t\t{ \"Bangers\", 47, '<font face=\"Legacy\" size=\"47\">Hg</font> <font face=\"Cartoon\" size=\"47\">Hg</font> <font face=\"Michroma\" size=\"47\">Hg</font>' },\n\t\t{ \"FredokaOne\", 36, 'Hg Hg <font face=\"Code\" size=\"36\">Hg</font>' },\n\t\t{ \"Arimo\", 55, '<font face=\"Arcade\" size=\"22\">Hg</font> <font face=\"Gotham\" size=\"22\">Hg</font>' },\n\t\t{ \"Gotham\", 20, 'Hg <font face=\"Garamond\" size=\"18\">Hg</font>' },\n\t\t{ \"Michroma\", 18, '<font face=\"Legacy\" size=\"24\">Hg</font> Hg <font face=\"Garamond\" size=\"17\">Hg</font>' },\n\t\t{ \"Cartoon\", 18, '<font face=\"Code\" size=\"27\">Hg</font> <font face=\"FredokaOne\" size=\"17\">Hg</font>' },\n\t\t{ \"Arimo\", 20, '<font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 31, '<font face=\"Bangers\" size=\"31\">Hg</font> <font face=\"Code\" size=\"31\">Hg</font> <font face=\"Garamond\" size=\"31\">Hg</font>' },\n\t\t{ \"Michroma\", 17, '<font face=\"Legacy\" size=\"18\">Hg</font> <font face=\"SourceSans\" size=\"18\">Hg</font>' },\n\t\t{ \"FredokaOne\", 9, '<font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"27\">Hg</font> Hg <font face=\"Arcade\" size=\"20\">Hg</font>' },\n\t\t{ \"Gotham\", 17, '<font face=\"Michroma\" size=\"17\">Hg</font> <font face=\"Cartoon\" size=\"17\">Hg</font> Hg <font face=\"Bangers\" size=\"17\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, '<font face=\"SciFi\" size=\"22\">Hg</font> <font face=\"Cartoon\" size=\"14\">Hg</font> Hg <font face=\"Gotham\" size=\"36\">Hg</font>' },\n\t\t{ \"Bangers\", 12, '<font face=\"Garamond\" size=\"12\">Hg</font>' },\n\t\t{ \"Michroma\", 40, 'Hg <font face=\"SciFi\" size=\"20\">Hg</font> <font face=\"Arcade\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 24, 'Hg Hg' },\n\t\t{ \"Legacy\", 20, '<font face=\"Code\" size=\"17\">Hg</font> <font face=\"Garamond\" size=\"12\">Hg</font>' },\n\t\t{ \"Michroma\", 12, '<font face=\"Arcade\" size=\"12\">Hg</font> <font face=\"LuckiestGuy\" size=\"12\">Hg</font> <font face=\"SourceSans\" size=\"12\">Hg</font> <font face=\"Code\" size=\"12\">Hg</font>' },\n\t\t{ \"Arcade\", 12, '<font face=\"SourceSans\" size=\"12\">Hg</font> <font face=\"SourceSans\" size=\"12\">Hg</font>' },\n\t\t{ \"SourceSans\", 31, 'Hg <font face=\"LuckiestGuy\" size=\"31\">Hg</font> Hg' },\n\t\t{ \"Arimo\", 47, '<font face=\"Fantasy\" size=\"47\">Hg</font> Hg <font face=\"Arcade\" size=\"47\">Hg</font>' },\n\t\t{ \"Garamond\", 20, '<font face=\"Arcade\" size=\"20\">Hg</font>' },\n\t\t{ \"Arimo\", 9, '<font face=\"SciFi\" size=\"24\">Hg</font> <font face=\"Arimo\" size=\"47\">Hg</font> <font face=\"Garamond\" size=\"24\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"Arcade\", 40, 'Hg <font face=\"SciFi\" size=\"40\">Hg</font> <font face=\"Garamond\" size=\"40\">Hg</font>' },\n\t\t{ \"Code\", 22, 'Hg <font face=\"Bangers\" size=\"47\">Hg</font> <font face=\"Arcade\" size=\"55\">Hg</font> Hg' },\n\t\t{ \"FredokaOne\", 12, '<font face=\"FredokaOne\" size=\"12\">Hg</font>' },\n\t\t{ \"FredokaOne\", 55, '<font face=\"Legacy\" size=\"40\">Hg</font>' },\n\t\t{ \"Garamond\", 36, 'Hg Hg' },\n\t\t{ \"Arimo\", 55, '<font face=\"Michroma\" size=\"14\">Hg</font> <font face=\"Arimo\" size=\"18\">Hg</font>' },\n\t\t{ \"FredokaOne\", 22, '<font face=\"Bangers\" size=\"22\">Hg</font> <font face=\"Arcade\" size=\"22\">Hg</font> Hg' },\n\t\t{ \"SciFi\", 17, '<font face=\"Fantasy\" size=\"31\">Hg</font> <font face=\"Code\" size=\"17\">Hg</font>' },\n\t\t{ \"Garamond\", 22, 'Hg <font face=\"Code\" size=\"22\">Hg</font> Hg' },\n\t\t{ \"Cartoon\", 20, '<font face=\"Code\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 24, '<font face=\"Code\" size=\"24\">Hg</font> <font face=\"Arimo\" size=\"24\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, 'Hg <font face=\"SciFi\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"Cartoon\", 12, '<font face=\"Fantasy\" size=\"24\">Hg</font> Hg Hg' },\n\t\t{ \"Code\", 20, '<font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font>' },\n\t\t{ \"Bangers\", 14, 'Hg <font face=\"Garamond\" size=\"14\">Hg</font> <font face=\"Code\" size=\"14\">Hg</font> Hg' },\n\t\t{ \"Bangers\", 40, '<font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 9, '<font face=\"SciFi\" size=\"9\">Hg</font> <font face=\"FredokaOne\" size=\"9\">Hg</font> Hg' },\n\t\t{ \"Cartoon\", 22, '<font face=\"Gotham\" size=\"22\">Hg</font> <font face=\"Gotham\" size=\"22\">Hg</font> <font face=\"Legacy\" size=\"22\">Hg</font>' },\n\t\t{ \"Michroma\", 55, '<font face=\"Michroma\" size=\"55\">Hg</font> <font face=\"Gotham\" size=\"55\">Hg</font>' },\n\t\t{ \"Arimo\", 12, '<font face=\"Arimo\" size=\"9\">Hg</font> <font face=\"Code\" size=\"18\">Hg</font> <font face=\"Code\" size=\"55\">Hg</font> <font face=\"Legacy\" size=\"55\">Hg</font>' },\n\t\t{ \"FredokaOne\", 20, '<font face=\"FredokaOne\" size=\"20\">Hg</font>' },\n\t\t{ \"FredokaOne\", 24, '<font face=\"Legacy\" size=\"24\">Hg</font> <font face=\"Legacy\" size=\"24\">Hg</font> <font face=\"Bangers\" size=\"24\">Hg</font>' },\n\t\t{ \"Gotham\", 12, 'Hg <font face=\"Arcade\" size=\"12\">Hg</font> <font face=\"FredokaOne\" size=\"12\">Hg</font>' },\n\t\t{ \"Cartoon\", 36, '<font face=\"Cartoon\" size=\"36\">Hg</font>' },\n\t\t{ \"Code\", 20, '<font face=\"Arimo\" size=\"27\">Hg</font> <font face=\"FredokaOne\" size=\"9\">Hg</font> Hg' },\n\t\t{ \"Legacy\", 9, 'Hg <font face=\"Michroma\" size=\"55\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"SourceSans\", 24, 'Hg <font face=\"Cartoon\" size=\"24\">Hg</font> <font face=\"SourceSans\" size=\"24\">Hg</font> <font face=\"Code\" size=\"24\">Hg</font>' },\n\t\t{ \"Bangers\", 47, 'Hg <font face=\"Michroma\" size=\"9\">Hg</font> <font face=\"Legacy\" size=\"9\">Hg</font> <font face=\"FredokaOne\" size=\"24\">Hg</font>' },\n\t\t{ \"Arimo\", 47, '<font face=\"Arimo\" size=\"47\">Hg</font> <font face=\"Gotham\" size=\"47\">Hg</font> <font face=\"Garamond\" size=\"47\">Hg</font>' },\n\t\t{ \"SourceSans\", 17, '<font face=\"Legacy\" size=\"40\">Hg</font> <font face=\"Bangers\" size=\"17\">Hg</font>' },\n\t\t{ \"Michroma\", 20, '<font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 12, '<font face=\"Bangers\" size=\"12\">Hg</font> Hg Hg <font face=\"Arcade\" size=\"12\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 18, '<font face=\"SourceSans\" size=\"12\">Hg</font> <font face=\"SciFi\" size=\"55\">Hg</font> <font face=\"Cartoon\" size=\"20\">Hg</font> <font face=\"FredokaOne\" size=\"14\">Hg</font>' },\n\t\t{ \"Cartoon\", 20, '<font face=\"Garamond\" size=\"55\">Hg</font> <font face=\"Garamond\" size=\"55\">Hg</font> <font face=\"Legacy\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"14\">Hg</font>' },\n\t\t{ \"SourceSans\", 20, '<font face=\"LuckiestGuy\" size=\"18\">Hg</font> <font face=\"Legacy\" size=\"17\">Hg</font> <font face=\"Arcade\" size=\"31\">Hg</font>' },\n\t\t{ \"Gotham\", 17, '<font face=\"LuckiestGuy\" size=\"24\">Hg</font>' },\n\t\t{ \"Fantasy\", 22, '<font face=\"Arimo\" size=\"40\">Hg</font> <font face=\"Garamond\" size=\"17\">Hg</font>' },\n\t\t{ \"Bangers\", 47, '<font face=\"Fantasy\" size=\"22\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Arimo\" size=\"18\">Hg</font>' },\n\t\t{ \"Cartoon\", 20, 'Hg <font face=\"LuckiestGuy\" size=\"20\">Hg</font> <font face=\"Arimo\" size=\"14\">Hg</font> <font face=\"Code\" size=\"27\">Hg</font>' },\n\t\t{ \"Code\", 20, '<font face=\"SciFi\" size=\"47\">Hg</font> <font face=\"Fantasy\" size=\"31\">Hg</font> <font face=\"Bangers\" size=\"9\">Hg</font> <font face=\"Garamond\" size=\"12\">Hg</font>' },\n\t\t{ \"FredokaOne\", 20, '<font face=\"Gotham\" size=\"31\">Hg</font>' },\n\t\t{ \"Legacy\", 55, '<font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"SciFi\" size=\"40\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 14, '<font face=\"Arcade\" size=\"18\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"FredokaOne\" size=\"31\">Hg</font>' },\n\t\t{ \"Code\", 24, '<font face=\"Michroma\" size=\"24\">Hg</font> <font face=\"Bangers\" size=\"24\">Hg</font> <font face=\"SourceSans\" size=\"24\">Hg</font>' },\n\t\t{ \"Gotham\", 14, 'Hg <font face=\"LuckiestGuy\" size=\"47\">Hg</font> <font face=\"Code\" size=\"27\">Hg</font>' },\n\t\t{ \"Fantasy\", 24, '<font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"SourceSans\", 31, '<font face=\"LuckiestGuy\" size=\"31\">Hg</font> <font face=\"Arimo\" size=\"31\">Hg</font> <font face=\"Legacy\" size=\"31\">Hg</font>' },\n\t\t{ \"Michroma\", 20, 'Hg <font face=\"Garamond\" size=\"22\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"SourceSans\", 17, 'Hg <font face=\"Fantasy\" size=\"17\">Hg</font> <font face=\"LuckiestGuy\" size=\"17\">Hg</font>' },\n\t\t{ \"Legacy\", 22, '<font face=\"Arcade\" size=\"31\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"Arcade\" size=\"47\">Hg</font>' },\n\t\t{ \"Gotham\", 47, '<font face=\"Code\" size=\"47\">Hg</font> <font face=\"Fantasy\" size=\"47\">Hg</font> <font face=\"Michroma\" size=\"47\">Hg</font>' },\n\t\t{ \"Gotham\", 55, '<font face=\"Michroma\" size=\"55\">Hg</font>' },\n\t\t{ \"Bangers\", 20, 'Hg <font face=\"Cartoon\" size=\"18\">Hg</font>' },\n\t\t{ \"Cartoon\", 12, 'Hg' },\n\t\t{ \"Michroma\", 9, '<font face=\"LuckiestGuy\" size=\"47\">Hg</font> <font face=\"Legacy\" size=\"36\">Hg</font> <font face=\"Fantasy\" size=\"55\">Hg</font>' },\n\t\t{ \"FredokaOne\", 31, '<font face=\"Michroma\" size=\"20\">Hg</font> Hg <font face=\"Fantasy\" size=\"14\">Hg</font>' },\n\t\t{ \"Garamond\", 17, '<font face=\"Code\" size=\"18\">Hg</font> <font face=\"Arimo\" size=\"20\">Hg</font> <font face=\"Legacy\" size=\"24\">Hg</font>' },\n\t\t{ \"SciFi\", 20, '<font face=\"Fantasy\" size=\"20\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"Code\", 18, '<font face=\"Cartoon\" size=\"20\">Hg</font>' },\n\t\t{ \"Legacy\", 27, '<font face=\"Bangers\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"Arcade\", 24, '<font face=\"SourceSans\" size=\"24\">Hg</font> <font face=\"Cartoon\" size=\"24\">Hg</font> <font face=\"Michroma\" size=\"24\">Hg</font> Hg' },\n\t\t{ \"Arcade\", 47, 'Hg <font face=\"FredokaOne\" size=\"9\">Hg</font>' },\n\t\t{ \"Legacy\", 55, '<font face=\"Arimo\" size=\"36\">Hg</font> <font face=\"Code\" size=\"47\">Hg</font> <font face=\"Arcade\" size=\"27\">Hg</font>' },\n\t\t{ \"Bangers\", 55, '<font face=\"Bangers\" size=\"55\">Hg</font> <font face=\"LuckiestGuy\" size=\"55\">Hg</font>' },\n\t\t{ \"Arcade\", 24, '<font face=\"Fantasy\" size=\"12\">Hg</font> Hg <font face=\"Garamond\" size=\"20\">Hg</font>' },\n\t\t{ \"Arcade\", 20, '<font face=\"Arcade\" size=\"27\">Hg</font> <font face=\"Arcade\" size=\"24\">Hg</font> Hg' },\n\t\t{ \"Legacy\", 22, '<font face=\"Michroma\" size=\"12\">Hg</font> <font face=\"SciFi\" size=\"24\">Hg</font>' },\n\t\t{ \"Code\", 12, '<font face=\"Gotham\" size=\"27\">Hg</font> Hg' },\n\t\t{ \"Gotham\", 55, '<font face=\"Arimo\" size=\"31\">Hg</font>' },\n\t\t{ \"Arimo\", 36, 'Hg Hg <font face=\"Legacy\" size=\"40\">Hg</font>' },\n\t\t{ \"Michroma\", 9, '<font face=\"FredokaOne\" size=\"14\">Hg</font> Hg <font face=\"Fantasy\" size=\"22\">Hg</font> Hg' },\n\t\t{ \"Garamond\", 55, '<font face=\"SourceSans\" size=\"55\">Hg</font> <font face=\"SourceSans\" size=\"55\">Hg</font> <font face=\"FredokaOne\" size=\"55\">Hg</font> <font face=\"Fantasy\" size=\"55\">Hg</font>' },\n\t\t{ \"Arimo\", 14, '<font face=\"SourceSans\" size=\"14\">Hg</font> <font face=\"Legacy\" size=\"14\">Hg</font> <font face=\"Fantasy\" size=\"14\">Hg</font>' },\n\t\t{ \"Michroma\", 24, '<font face=\"Garamond\" size=\"20\">Hg</font> Hg <font face=\"SciFi\" size=\"47\">Hg</font> Hg' },\n\t\t{ \"LuckiestGuy\", 36, '<font face=\"SciFi\" size=\"20\">Hg</font> <font face=\"Fantasy\" size=\"14\">Hg</font> <font face=\"FredokaOne\" size=\"27\">Hg</font> <font face=\"SourceSans\" size=\"20\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 31, '<font face=\"Gotham\" size=\"31\">Hg</font> <font face=\"Cartoon\" size=\"31\">Hg</font> <font face=\"Arimo\" size=\"31\">Hg</font>' },\n\t\t{ \"Gotham\", 20, '<font face=\"Cartoon\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"Michroma\", 12, 'Hg <font face=\"Garamond\" size=\"12\">Hg</font> <font face=\"SourceSans\" size=\"12\">Hg</font> <font face=\"Bangers\" size=\"12\">Hg</font>' },\n\t\t{ \"SciFi\", 22, '<font face=\"LuckiestGuy\" size=\"22\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 47, '<font face=\"FredokaOne\" size=\"22\">Hg</font> Hg' },\n\t\t{ \"SciFi\", 12, '<font face=\"Arimo\" size=\"27\">Hg</font> <font face=\"Fantasy\" size=\"27\">Hg</font>' },\n\t\t{ \"Michroma\", 27, '<font face=\"Fantasy\" size=\"27\">Hg</font> <font face=\"Michroma\" size=\"27\">Hg</font> <font face=\"Code\" size=\"27\">Hg</font>' },\n\t\t{ \"Code\", 17, 'Hg Hg' },\n\t\t{ \"FredokaOne\", 36, '<font face=\"Arimo\" size=\"14\">Hg</font> <font face=\"Cartoon\" size=\"47\">Hg</font>' },\n\t\t{ \"Arimo\", 55, '<font face=\"Cartoon\" size=\"55\">Hg</font> <font face=\"Legacy\" size=\"55\">Hg</font> <font face=\"Gotham\" size=\"55\">Hg</font>' },\n\t\t{ \"FredokaOne\", 31, '<font face=\"Bangers\" size=\"31\">Hg</font>' },\n\t\t{ \"Gotham\", 47, '<font face=\"Arcade\" size=\"40\">Hg</font>' },\n\t\t{ \"Arcade\", 27, '<font face=\"Fantasy\" size=\"27\">Hg</font> <font face=\"Code\" size=\"27\">Hg</font> <font face=\"FredokaOne\" size=\"27\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 18, 'Hg Hg <font face=\"SourceSans\" size=\"40\">Hg</font>' },\n\t\t{ \"Cartoon\", 20, '<font face=\"Legacy\" size=\"55\">Hg</font> <font face=\"Bangers\" size=\"17\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"Legacy\", 24, '<font face=\"Bangers\" size=\"14\">Hg</font> <font face=\"SourceSans\" size=\"27\">Hg</font> <font face=\"Fantasy\" size=\"22\">Hg</font>' },\n\t\t{ \"Michroma\", 12, '<font face=\"Gotham\" size=\"47\">Hg</font> Hg <font face=\"Fantasy\" size=\"18\">Hg</font>' },\n\t\t{ \"Garamond\", 20, '<font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"20\">Hg</font> <font face=\"LuckiestGuy\" size=\"20\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 17, '<font face=\"Arimo\" size=\"18\">Hg</font> <font face=\"LuckiestGuy\" size=\"24\">Hg</font> <font face=\"Fantasy\" size=\"24\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font>' },\n\t\t{ \"Fantasy\", 18, '<font face=\"Cartoon\" size=\"17\">Hg</font> Hg' },\n\t\t{ \"LuckiestGuy\", 55, '<font face=\"Bangers\" size=\"55\">Hg</font> <font face=\"Bangers\" size=\"55\">Hg</font>' },\n\t\t{ \"SciFi\", 47, 'Hg' },\n\t\t{ \"Legacy\", 9, '<font face=\"Garamond\" size=\"12\">Hg</font> Hg' },\n\t\t{ \"Cartoon\", 17, '<font face=\"Gotham\" size=\"17\">Hg</font>' },\n\t\t{ \"Gotham\", 36, '<font face=\"SourceSans\" size=\"36\">Hg</font> Hg <font face=\"SciFi\" size=\"36\">Hg</font>' },\n\t\t{ \"SourceSans\", 47, '<font face=\"Garamond\" size=\"22\">Hg</font> <font face=\"SciFi\" size=\"27\">Hg</font> <font face=\"Gotham\" size=\"18\">Hg</font>' },\n\t\t{ \"Bangers\", 14, 'Hg <font face=\"Gotham\" size=\"24\">Hg</font> <font face=\"Code\" size=\"18\">Hg</font>' },\n\t\t{ \"Arcade\", 12, 'Hg Hg <font face=\"SourceSans\" size=\"12\">Hg</font> <font face=\"Bangers\" size=\"12\">Hg</font>' },\n\t\t{ \"Michroma\", 20, '<font face=\"Cartoon\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 14, '<font face=\"Bangers\" size=\"14\">Hg</font> <font face=\"LuckiestGuy\" size=\"14\">Hg</font> <font face=\"Cartoon\" size=\"14\">Hg</font> <font face=\"Fantasy\" size=\"14\">Hg</font>' },\n\t\t{ \"Bangers\", 18, '<font face=\"SourceSans\" size=\"18\">Hg</font> <font face=\"LuckiestGuy\" size=\"18\">Hg</font> <font face=\"Arcade\" size=\"18\">Hg</font> Hg' },\n\t\t{ \"SciFi\", 55, '<font face=\"SciFi\" size=\"14\">Hg</font> Hg <font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"Garamond\", 18, '<font face=\"FredokaOne\" size=\"9\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 12, 'Hg <font face=\"Garamond\" size=\"47\">Hg</font> <font face=\"Bangers\" size=\"14\">Hg</font>' },\n\t\t{ \"Code\", 17, '<font face=\"Bangers\" size=\"47\">Hg</font>' },\n\t\t{ \"Bangers\", 40, '<font face=\"Arcade\" size=\"9\">Hg</font> <font face=\"Arcade\" size=\"40\">Hg</font> <font face=\"Arimo\" size=\"55\">Hg</font>' },\n\t\t{ \"Michroma\", 22, '<font face=\"Arcade\" size=\"31\">Hg</font>' },\n\t\t{ \"FredokaOne\", 12, 'Hg' },\n\t\t{ \"LuckiestGuy\", 36, '<font face=\"Gotham\" size=\"36\">Hg</font>' },\n\t\t{ \"Legacy\", 20, '<font face=\"Michroma\" size=\"47\">Hg</font> <font face=\"SourceSans\" size=\"9\">Hg</font> <font face=\"Bangers\" size=\"22\">Hg</font>' },\n\t\t{ \"SciFi\", 40, '<font face=\"Gotham\" size=\"40\">Hg</font> <font face=\"LuckiestGuy\" size=\"40\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 22, '<font face=\"Cartoon\" size=\"22\">Hg</font> <font face=\"FredokaOne\" size=\"22\">Hg</font> <font face=\"SourceSans\" size=\"22\">Hg</font> <font face=\"SciFi\" size=\"22\">Hg</font>' },\n\t\t{ \"Cartoon\", 55, '<font face=\"LuckiestGuy\" size=\"36\">Hg</font> <font face=\"LuckiestGuy\" size=\"20\">Hg</font> <font face=\"SourceSans\" size=\"55\">Hg</font> <font face=\"LuckiestGuy\" size=\"14\">Hg</font>' },\n\t\t{ \"Code\", 9, '<font face=\"Garamond\" size=\"36\">Hg</font>' },\n\t\t{ \"SciFi\", 36, '<font face=\"LuckiestGuy\" size=\"36\">Hg</font> <font face=\"Garamond\" size=\"36\">Hg</font> <font face=\"Legacy\" size=\"36\">Hg</font>' },\n\t\t{ \"SourceSans\", 24, '<font face=\"Bangers\" size=\"24\">Hg</font> <font face=\"Arimo\" size=\"24\">Hg</font> <font face=\"LuckiestGuy\" size=\"24\">Hg</font>' },\n\t\t{ \"Arcade\", 47, '<font face=\"Fantasy\" size=\"31\">Hg</font> Hg <font face=\"Gotham\" size=\"27\">Hg</font> Hg' },\n\t\t{ \"Arcade\", 31, '<font face=\"Legacy\" size=\"14\">Hg</font> <font face=\"Garamond\" size=\"14\">Hg</font>' },\n\t\t{ \"SciFi\", 22, '<font face=\"Fantasy\" size=\"55\">Hg</font> Hg Hg' },\n\t\t{ \"SourceSans\", 9, 'Hg <font face=\"Michroma\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"LuckiestGuy\", 12, '<font face=\"Fantasy\" size=\"12\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, 'Hg' },\n\t\t{ \"LuckiestGuy\", 27, '<font face=\"SciFi\" size=\"27\">Hg</font> <font face=\"Arimo\" size=\"20\">Hg</font> <font face=\"Fantasy\" size=\"55\">Hg</font>' },\n\t\t{ \"Legacy\", 31, '<font face=\"Arimo\" size=\"40\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 40, '<font face=\"SourceSans\" size=\"40\">Hg</font> <font face=\"Arcade\" size=\"40\">Hg</font> <font face=\"Fantasy\" size=\"40\">Hg</font>' },\n\t\t{ \"Cartoon\", 55, 'Hg Hg <font face=\"Gotham\" size=\"55\">Hg</font>' },\n\t\t{ \"Arimo\", 17, 'Hg <font face=\"Arimo\" size=\"17\">Hg</font> <font face=\"LuckiestGuy\" size=\"17\">Hg</font> <font face=\"Garamond\" size=\"17\">Hg</font>' },\n\t\t{ \"Fantasy\", 20, 'Hg <font face=\"Arcade\" size=\"14\">Hg</font> <font face=\"Gotham\" size=\"36\">Hg</font>' },\n\t\t{ \"Gotham\", 20, '<font face=\"Code\" size=\"20\">Hg</font> <font face=\"SourceSans\" size=\"20\">Hg</font> <font face=\"FredokaOne\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 20, '<font face=\"Fantasy\" size=\"20\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 18, '<font face=\"Gotham\" size=\"55\">Hg</font> <font face=\"SciFi\" size=\"36\">Hg</font> <font face=\"Arcade\" size=\"17\">Hg</font>' },\n\t\t{ \"Michroma\", 17, 'Hg' },\n\t\t{ \"Bangers\", 18, '<font face=\"Cartoon\" size=\"20\">Hg</font> <font face=\"Cartoon\" size=\"18\">Hg</font>' },\n\t\t{ \"Arcade\", 36, '<font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 36, '<font face=\"Garamond\" size=\"36\">Hg</font> <font face=\"LuckiestGuy\" size=\"36\">Hg</font> <font face=\"Michroma\" size=\"36\">Hg</font>' },\n\t\t{ \"Michroma\", 31, '<font face=\"LuckiestGuy\" size=\"31\">Hg</font> <font face=\"FredokaOne\" size=\"31\">Hg</font>' },\n\t\t{ \"Bangers\", 17, '<font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 14, '<font face=\"SourceSans\" size=\"9\">Hg</font>' },\n\t\t{ \"Arcade\", 20, '<font face=\"Garamond\" size=\"20\">Hg</font> Hg <font face=\"Gotham\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 18, '<font face=\"Code\" size=\"12\">Hg</font> <font face=\"Fantasy\" size=\"24\">Hg</font>' },\n\t\t{ \"Legacy\", 31, '<font face=\"Garamond\" size=\"12\">Hg</font> <font face=\"Michroma\" size=\"14\">Hg</font> <font face=\"Arcade\" size=\"20\">Hg</font>' },\n\t\t{ \"Gotham\", 24, 'Hg <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 47, '<font face=\"Legacy\" size=\"47\">Hg</font> <font face=\"Arcade\" size=\"47\">Hg</font> Hg' },\n\t\t{ \"Arimo\", 20, '<font face=\"Legacy\" size=\"12\">Hg</font> <font face=\"Cartoon\" size=\"55\">Hg</font> <font face=\"Garamond\" size=\"12\">Hg</font> <font face=\"Arcade\" size=\"18\">Hg</font>' },\n\t\t{ \"Legacy\", 9, '<font face=\"Cartoon\" size=\"9\">Hg</font> <font face=\"FredokaOne\" size=\"9\">Hg</font> <font face=\"Arcade\" size=\"9\">Hg</font>' },\n\t\t{ \"SourceSans\", 27, '<font face=\"SciFi\" size=\"36\">Hg</font> Hg <font face=\"Gotham\" size=\"24\">Hg</font> <font face=\"Michroma\" size=\"47\">Hg</font>' },\n\t\t{ \"Gotham\", 47, '<font face=\"Bangers\" size=\"27\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font>' },\n\t\t{ \"Legacy\", 18, '<font face=\"FredokaOne\" size=\"18\">Hg</font> <font face=\"FredokaOne\" size=\"24\">Hg</font> Hg <font face=\"Cartoon\" size=\"9\">Hg</font>' },\n\t\t{ \"Legacy\", 20, '<font face=\"Arcade\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 36, 'Hg <font face=\"Bangers\" size=\"55\">Hg</font> <font face=\"SciFi\" size=\"24\">Hg</font>' },\n\t\t{ \"Michroma\", 17, '<font face=\"SourceSans\" size=\"55\">Hg</font>' },\n\t\t{ \"Code\", 9, '<font face=\"LuckiestGuy\" size=\"36\">Hg</font> <font face=\"Arimo\" size=\"31\">Hg</font>' },\n\t\t{ \"FredokaOne\", 31, '<font face=\"Legacy\" size=\"14\">Hg</font> <font face=\"Michroma\" size=\"27\">Hg</font> <font face=\"Cartoon\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"LuckiestGuy\", 40, 'Hg <font face=\"Gotham\" size=\"9\">Hg</font>' },\n\t\t{ \"Legacy\", 27, '<font face=\"Bangers\" size=\"27\">Hg</font> <font face=\"Code\" size=\"27\">Hg</font> Hg' },\n\t\t{ \"SciFi\", 40, 'Hg' },\n\t\t{ \"Gotham\", 36, '<font face=\"Gotham\" size=\"24\">Hg</font> <font face=\"FredokaOne\" size=\"55\">Hg</font> <font face=\"Legacy\" size=\"17\">Hg</font> Hg' },\n\t\t{ \"Fantasy\", 47, 'Hg <font face=\"SourceSans\" size=\"20\">Hg</font> <font face=\"FredokaOne\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 55, '<font face=\"Arcade\" size=\"9\">Hg</font> <font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Garamond\" size=\"24\">Hg</font>' },\n\t\t{ \"FredokaOne\", 18, '<font face=\"Cartoon\" size=\"18\">Hg</font> <font face=\"Fantasy\" size=\"18\">Hg</font> <font face=\"Code\" size=\"18\">Hg</font>' },\n\t\t{ \"Arcade\", 12, '<font face=\"LuckiestGuy\" size=\"31\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"Legacy\" size=\"22\">Hg</font>' },\n\t\t{ \"Legacy\", 14, '<font face=\"Bangers\" size=\"14\">Hg</font> <font face=\"Fantasy\" size=\"14\">Hg</font> <font face=\"Code\" size=\"14\">Hg</font>' },\n\t\t{ \"Legacy\", 20, '<font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"Michroma\", 40, '<font face=\"Fantasy\" size=\"20\">Hg</font> <font face=\"FredokaOne\" size=\"31\">Hg</font>' },\n\t\t{ \"SourceSans\", 18, '<font face=\"Arimo\" size=\"18\">Hg</font> <font face=\"Legacy\" size=\"36\">Hg</font> <font face=\"Garamond\" size=\"36\">Hg</font> <font face=\"SciFi\" size=\"14\">Hg</font>' },\n\t\t{ \"SourceSans\", 12, 'Hg' },\n\t\t{ \"Garamond\", 40, '<font face=\"Arimo\" size=\"40\">Hg</font> Hg' },\n\t\t{ \"Code\", 12, '<font face=\"Arcade\" size=\"12\">Hg</font>' },\n\t\t{ \"Arimo\", 20, 'Hg Hg <font face=\"Legacy\" size=\"27\">Hg</font> <font face=\"Gotham\" size=\"47\">Hg</font>' },\n\t\t{ \"Legacy\", 17, '<font face=\"Gotham\" size=\"17\">Hg</font>' },\n\t\t{ \"SourceSans\", 47, 'Hg <font face=\"Michroma\" size=\"47\">Hg</font> <font face=\"Code\" size=\"47\">Hg</font> <font face=\"Gotham\" size=\"47\">Hg</font>' },\n\t\t{ \"Cartoon\", 14, '<font face=\"Gotham\" size=\"14\">Hg</font> Hg <font face=\"Code\" size=\"14\">Hg</font> <font face=\"Arimo\" size=\"14\">Hg</font>' },\n\t\t{ \"Arcade\", 27, '<font face=\"Michroma\" size=\"27\">Hg</font>' },\n\t\t{ \"Fantasy\", 9, 'Hg' },\n\t\t{ \"FredokaOne\", 20, '<font face=\"LuckiestGuy\" size=\"20\">Hg</font> <font face=\"Garamond\" size=\"20\">Hg</font>' },\n\t\t{ \"Legacy\", 20, '<font face=\"SciFi\" size=\"40\">Hg</font> <font face=\"Fantasy\" size=\"27\">Hg</font> <font face=\"Michroma\" size=\"9\">Hg</font>' },\n\t\t{ \"Cartoon\", 20, '<font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font> Hg <font face=\"Cartoon\" size=\"20\">Hg</font>' },\n\t\t{ \"Michroma\", 47, '<font face=\"Garamond\" size=\"40\">Hg</font> <font face=\"Fantasy\" size=\"20\">Hg</font> Hg <font face=\"Bangers\" size=\"47\">Hg</font>' },\n\t\t{ \"Michroma\", 22, '<font face=\"Michroma\" size=\"22\">Hg</font> Hg <font face=\"LuckiestGuy\" size=\"22\">Hg</font> Hg' },\n\t\t{ \"SciFi\", 20, '<font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 20, '<font face=\"Legacy\" size=\"20\">Hg</font> <font face=\"FredokaOne\" size=\"20\">Hg</font> <font face=\"Legacy\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 12, '<font face=\"Gotham\" size=\"27\">Hg</font> <font face=\"FredokaOne\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 20, '<font face=\"Bangers\" size=\"17\">Hg</font> <font face=\"Gotham\" size=\"20\">Hg</font> <font face=\"SciFi\" size=\"27\">Hg</font>' },\n\t\t{ \"Garamond\", 12, '<font face=\"Legacy\" size=\"12\">Hg</font> <font face=\"Gotham\" size=\"12\">Hg</font> <font face=\"Arimo\" size=\"12\">Hg</font>' },\n\t\t{ \"Garamond\", 40, '<font face=\"Legacy\" size=\"12\">Hg</font>' },\n\t\t{ \"SourceSans\", 17, '<font face=\"Arcade\" size=\"17\">Hg</font>' },\n\t\t{ \"Gotham\", 9, '<font face=\"Fantasy\" size=\"20\">Hg</font> Hg <font face=\"Michroma\" size=\"20\">Hg</font>' },\n\t\t{ \"SourceSans\", 20, '<font face=\"Legacy\" size=\"9\">Hg</font>' },\n\t\t{ \"SciFi\", 9, '<font face=\"Gotham\" size=\"9\">Hg</font> Hg' },\n\t\t{ \"Fantasy\", 55, '<font face=\"FredokaOne\" size=\"55\">Hg</font> <font face=\"Arcade\" size=\"55\">Hg</font> Hg <font face=\"Fantasy\" size=\"55\">Hg</font>' },\n\t\t{ \"Bangers\", 14, '<font face=\"Legacy\" size=\"22\">Hg</font> <font face=\"Legacy\" size=\"17\">Hg</font> <font face=\"Michroma\" size=\"40\">Hg</font>' },\n\t\t{ \"Michroma\", 20, '<font face=\"Michroma\" size=\"40\">Hg</font>' },\n\t\t{ \"Arcade\", 20, '<font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"Code\" size=\"20\">Hg</font>' },\n\t\t{ \"Cartoon\", 20, '<font face=\"SourceSans\" size=\"31\">Hg</font>' },\n\t\t{ \"Garamond\", 20, '<font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"Michroma\", 17, '<font face=\"SourceSans\" size=\"22\">Hg</font> <font face=\"Bangers\" size=\"40\">Hg</font> <font face=\"Code\" size=\"36\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 17, 'Hg' },\n\t\t{ \"Legacy\", 20, 'Hg <font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"Michroma\", 14, '<font face=\"SciFi\" size=\"14\">Hg</font> <font face=\"Gotham\" size=\"14\">Hg</font> <font face=\"SourceSans\" size=\"14\">Hg</font>' },\n\t\t{ \"Fantasy\", 18, '<font face=\"SourceSans\" size=\"31\">Hg</font> Hg <font face=\"Michroma\" size=\"40\">Hg</font> <font face=\"LuckiestGuy\" size=\"36\">Hg</font>' },\n\t\t{ \"Code\", 31, '<font face=\"Legacy\" size=\"31\">Hg</font> <font face=\"Bangers\" size=\"31\">Hg</font>' },\n\t\t{ \"Cartoon\", 31, '<font face=\"Legacy\" size=\"17\">Hg</font> Hg <font face=\"Fantasy\" size=\"20\">Hg</font> Hg' },\n\t\t{ \"FredokaOne\", 9, '<font face=\"Gotham\" size=\"55\">Hg</font> Hg Hg' },\n\t\t{ \"SourceSans\", 47, '<font face=\"SourceSans\" size=\"31\">Hg</font> Hg <font face=\"LuckiestGuy\" size=\"20\">Hg</font>' },\n\t\t{ \"Arimo\", 9, 'Hg <font face=\"Arimo\" size=\"36\">Hg</font> <font face=\"SciFi\" size=\"40\">Hg</font> <font face=\"Michroma\" size=\"40\">Hg</font>' },\n\t\t{ \"Michroma\", 47, '<font face=\"Bangers\" size=\"12\">Hg</font> <font face=\"Fantasy\" size=\"27\">Hg</font> <font face=\"FredokaOne\" size=\"31\">Hg</font>' },\n\t\t{ \"Garamond\", 18, '<font face=\"Code\" size=\"18\">Hg</font> <font face=\"Bangers\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 55, '<font face=\"Arimo\" size=\"55\">Hg</font> <font face=\"Arcade\" size=\"55\">Hg</font> <font face=\"LuckiestGuy\" size=\"55\">Hg</font>' },\n\t\t{ \"Fantasy\", 47, '<font face=\"SourceSans\" size=\"20\">Hg</font> <font face=\"SciFi\" size=\"9\">Hg</font>' },\n\t\t{ \"SourceSans\", 18, 'Hg <font face=\"SourceSans\" size=\"18\">Hg</font>' },\n\t\t{ \"Arcade\", 31, 'Hg <font face=\"Garamond\" size=\"31\">Hg</font> Hg <font face=\"Cartoon\" size=\"31\">Hg</font>' },\n\t\t{ \"Fantasy\", 17, '<font face=\"Michroma\" size=\"17\">Hg</font> <font face=\"SciFi\" size=\"17\">Hg</font> <font face=\"Fantasy\" size=\"17\">Hg</font> <font face=\"Garamond\" size=\"17\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 18, 'Hg' },\n\t\t{ \"LuckiestGuy\", 20, 'Hg <font face=\"Code\" size=\"47\">Hg</font> <font face=\"Gotham\" size=\"47\">Hg</font>' },\n\t\t{ \"Gotham\", 17, '<font face=\"Arimo\" size=\"40\">Hg</font> <font face=\"Fantasy\" size=\"36\">Hg</font> <font face=\"Legacy\" size=\"18\">Hg</font>' },\n\t\t{ \"SciFi\", 24, 'Hg <font face=\"Arcade\" size=\"40\">Hg</font>' },\n\t\t{ \"Garamond\", 20, '<font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"20\">Hg</font> <font face=\"SourceSans\" size=\"20\">Hg</font> <font face=\"Cartoon\" size=\"20\">Hg</font>' },\n\t\t{ \"Garamond\", 20, '<font face=\"Gotham\" size=\"17\">Hg</font> <font face=\"Arcade\" size=\"20\">Hg</font> <font face=\"SourceSans\" size=\"40\">Hg</font> <font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"LuckiestGuy\", 12, '<font face=\"Legacy\" size=\"12\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 47, '<font face=\"FredokaOne\" size=\"47\">Hg</font>' },\n\t\t{ \"FredokaOne\", 31, '<font face=\"SourceSans\" size=\"36\">Hg</font> <font face=\"Cartoon\" size=\"47\">Hg</font> <font face=\"FredokaOne\" size=\"24\">Hg</font> <font face=\"Fantasy\" size=\"22\">Hg</font>' },\n\t\t{ \"Gotham\", 20, '<font face=\"Arimo\" size=\"22\">Hg</font> <font face=\"LuckiestGuy\" size=\"20\">Hg</font> <font face=\"Code\" size=\"18\">Hg</font>' },\n\t\t{ \"SciFi\", 27, '<font face=\"Arimo\" size=\"27\">Hg</font> Hg <font face=\"Gotham\" size=\"27\">Hg</font>' },\n\t\t{ \"Garamond\", 55, 'Hg' },\n\t\t{ \"SourceSans\", 20, '<font face=\"Arimo\" size=\"20\">Hg</font>' },\n\t\t{ \"SciFi\", 55, 'Hg <font face=\"Gotham\" size=\"55\">Hg</font> <font face=\"Arcade\" size=\"55\">Hg</font>' },\n\t\t{ \"Garamond\", 17, '<font face=\"Arimo\" size=\"17\">Hg</font> <font face=\"Michroma\" size=\"17\">Hg</font> Hg' },\n\t\t{ \"Code\", 55, '<font face=\"SciFi\" size=\"14\">Hg</font> <font face=\"Fantasy\" size=\"12\">Hg</font> Hg' },\n\t\t{ \"Arimo\", 20, '<font face=\"Garamond\" size=\"20\">Hg</font> <font face=\"Michroma\" size=\"14\">Hg</font> Hg' },\n\t\t{ \"Cartoon\", 47, '<font face=\"LuckiestGuy\" size=\"9\">Hg</font> <font face=\"Arimo\" size=\"9\">Hg</font> <font face=\"FredokaOne\" size=\"27\">Hg</font>' },\n\t\t{ \"Gotham\", 18, '<font face=\"LuckiestGuy\" size=\"18\">Hg</font> <font face=\"Garamond\" size=\"18\">Hg</font> Hg' },\n\t\t{ \"SciFi\", 12, '<font face=\"Arimo\" size=\"12\">Hg</font> <font face=\"Garamond\" size=\"12\">Hg</font> <font face=\"Arcade\" size=\"12\">Hg</font> <font face=\"SciFi\" size=\"12\">Hg</font>' },\n\t\t{ \"Michroma\", 17, '<font face=\"Arcade\" size=\"17\">Hg</font> <font face=\"Arcade\" size=\"17\">Hg</font> <font face=\"Code\" size=\"17\">Hg</font> Hg' },\n\t\t{ \"Michroma\", 31, '<font face=\"SciFi\" size=\"36\">Hg</font> <font face=\"SourceSans\" size=\"12\">Hg</font> <font face=\"Bangers\" size=\"12\">Hg</font> <font face=\"Code\" size=\"31\">Hg</font>' },\n\t\t{ \"Arimo\", 31, '<font face=\"LuckiestGuy\" size=\"31\">Hg</font> <font face=\"Arcade\" size=\"31\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 9, '<font face=\"Legacy\" size=\"9\">Hg</font> <font face=\"Bangers\" size=\"9\">Hg</font> <font face=\"Gotham\" size=\"9\">Hg</font>' },\n\t\t{ \"Code\", 24, '<font face=\"Code\" size=\"9\">Hg</font> <font face=\"Garamond\" size=\"31\">Hg</font>' },\n\t\t{ \"Bangers\", 47, '<font face=\"LuckiestGuy\" size=\"20\">Hg</font>' },\n\t\t{ \"Michroma\", 9, '<font face=\"SourceSans\" size=\"9\">Hg</font> <font face=\"LuckiestGuy\" size=\"9\">Hg</font> <font face=\"FredokaOne\" size=\"9\">Hg</font> <font face=\"SourceSans\" size=\"9\">Hg</font>' },\n\t\t{ \"Garamond\", 9, 'Hg' },\n\t\t{ \"Fantasy\", 40, '<font face=\"Garamond\" size=\"40\">Hg</font>' },\n\t\t{ \"Code\", 20, '<font face=\"SciFi\" size=\"36\">Hg</font> <font face=\"FredokaOne\" size=\"40\">Hg</font> <font face=\"LuckiestGuy\" size=\"22\">Hg</font>' },\n\t\t{ \"Code\", 20, 'Hg' },\n\t\t{ \"Bangers\", 47, 'Hg' },\n\t\t{ \"FredokaOne\", 22, '<font face=\"Bangers\" size=\"22\">Hg</font> <font face=\"Gotham\" size=\"14\">Hg</font> <font face=\"Legacy\" size=\"47\">Hg</font> Hg' },\n\t\t{ \"SourceSans\", 40, '<font face=\"Cartoon\" size=\"40\">Hg</font> <font face=\"FredokaOne\" size=\"40\">Hg</font> Hg' },\n\t\t{ \"Gotham\", 40, '<font face=\"Legacy\" size=\"40\">Hg</font>' },\n\t\t{ \"Gotham\", 40, 'Hg <font face=\"Cartoon\" size=\"14\">Hg</font> <font face=\"Legacy\" size=\"24\">Hg</font> <font face=\"Michroma\" size=\"20\">Hg</font>' },\n\t\t{ \"Bangers\", 12, '<font face=\"SourceSans\" size=\"12\">Hg</font> Hg Hg' },\n\t\t{ \"Fantasy\", 31, '<font face=\"LuckiestGuy\" size=\"31\">Hg</font> <font face=\"Garamond\" size=\"31\">Hg</font> <font face=\"Fantasy\" size=\"31\">Hg</font>' },\n\t\t{ \"Garamond\", 22, 'Hg <font face=\"Michroma\" size=\"36\">Hg</font> <font face=\"Arimo\" size=\"14\">Hg</font> <font face=\"Arcade\" size=\"36\">Hg</font>' },\n\t}\n\tlocal labels = {}\n\tfor index, case in cases do\n\t\tlocal label = Instance.new(\"TextLabel\")\n\t\tlabel.Name = `{index}`\n\t\tlabel.Size = UDim2.fromOffset(1500, 300)\n\t\tlabel.Font = Enum.Font[case[1]]\n\t\tlabel.TextSize = case[2]\n\t\tlabel.RichText = true\n\t\tlabel.Text = case[3]\n\t\tlabel.Parent = Target\n\t\tlabels[index] = label\n\t\tif index % 100 == 0 then\n\t\t\ttask.wait()\n\t\tend\n\tend\n\tfor _ = 1, 15 do\n\t\ttask.wait()\n\tend\n\tfor index, label in labels do\n\t\trecord(`{index} {label.Font.Name} {label.TextSize}`, { label.TextBounds.X, label.TextBounds.Y })\n\t\tlabel:Destroy()\n\tend\nend\n\nend)()\nreturn function(Target)\n\tlocal Gui = Target:FindFirstAncestorOfClass(\"ScreenGui\")\n\tif Gui then\n\t\tGui.ZIndexBehavior = Instance.new(\"ScreenGui\").ZIndexBehavior\n\tend\n\ttask.spawn(function()\n\t\ttask.wait()\n\t\tlocal ok, err = pcall(build, Target, H.record)\n\t\tif not ok then\n\t\t\tH.record(\"error\", tostring(err))\n\t\tend\n\t\tH.settle(30)\n\t\tH.gui(Target)\n\t\tH.finish()\n\tend)\nend\n",
+	"recorded": {
+		"folder": "ui-text/rich-faces-heights/2026-12-23-224223-a7e289-auto",
+		"source": "studio-automation ui-text/rich-faces-heights/2026-12-23-224223-a7e289-auto",
+		"studio": "Roblox 0.751.0.7511587 client",
+		"started_utc": "2026-12-23T22:49:37.198Z",
+		"repeats": 3
+	},
+	"rows": [
+		[
+			"1 SciFi 47",
+			[
+				230,
+				70
+			]
+		],
+		[
+			"2 SourceSans 20",
+			[
+				49,
+				20
+			]
+		],
+		[
+			"3 Fantasy 9",
+			[
+				35,
+				9
+			]
+		],
+		[
+			"4 FredokaOne 20",
+			[
+				91,
+				47
+			]
+		],
+		[
+			"5 Fantasy 31",
+			[
+				111,
+				33
+			]
+		],
+		[
+			"6 Code 20",
+			[
+				58,
+				24
+			]
+		],
+		[
+			"7 Garamond 20",
+			[
+				78,
+				40
+			]
+		],
+		[
+			"8 Gotham 14",
+			[
+				13,
+				14
+			]
+		],
+		[
+			"9 Cartoon 9",
+			[
+				49,
+				9
+			]
+		],
+		[
+			"10 Legacy 14",
+			[
+				89,
+				21
+			]
+		],
+		[
+			"11 Bangers 47",
+			[
+				192,
+				55
+			]
+		],
+		[
+			"12 SourceSans 18",
+			[
+				21,
+				18
+			]
+		],
+		[
+			"13 Garamond 36",
+			[
+				160,
+				55
+			]
+		],
+		[
+			"14 Bangers 20",
+			[
+				42,
+				36
+			]
+		],
+		[
+			"15 SciFi 18",
+			[
+				79,
+				24
+			]
+		],
+		[
+			"16 FredokaOne 40",
+			[
+				33,
+				31
+			]
+		],
+		[
+			"17 Bangers 22",
+			[
+				87,
+				23
+			]
+		],
+		[
+			"18 Gotham 55",
+			[
+				203,
+				55
+			]
+		],
+		[
+			"19 Michroma 9",
+			[
+				26,
+				27
+			]
+		],
+		[
+			"20 Bangers 17",
+			[
+				122,
+				40
+			]
+		],
+		[
+			"21 Gotham 17",
+			[
+				38,
+				17
+			]
+		],
+		[
+			"22 Arcade 9",
+			[
+				39,
+				20
+			]
+		],
+		[
+			"23 Arimo 20",
+			[
+				105,
+				20
+			]
+		],
+		[
+			"24 Cartoon 12",
+			[
+				27,
+				24
+			]
+		],
+		[
+			"25 Garamond 36",
+			[
+				141,
+				37
+			]
+		],
+		[
+			"26 Legacy 36",
+			[
+				117,
+				54
+			]
+		],
+		[
+			"27 Code 27",
+			[
+				129,
+				27
+			]
+		],
+		[
+			"28 LuckiestGuy 40",
+			[
+				112,
+				40
+			]
+		],
+		[
+			"29 Arcade 12",
+			[
+				14,
+				12
+			]
+		],
+		[
+			"30 Garamond 36",
+			[
+				130,
+				37
+			]
+		],
+		[
+			"31 Garamond 55",
+			[
+				135,
+				55
+			]
+		],
+		[
+			"32 LuckiestGuy 17",
+			[
+				99,
+				33
+			]
+		],
+		[
+			"33 Gotham 31",
+			[
+				131,
+				31
+			]
+		],
+		[
+			"34 Arimo 18",
+			[
+				76,
+				20
+			]
+		],
+		[
+			"35 SourceSans 24",
+			[
+				27,
+				24
+			]
+		],
+		[
+			"36 Garamond 24",
+			[
+				92,
+				24
+			]
+		],
+		[
+			"37 SciFi 22",
+			[
+				26,
+				24
+			]
+		],
+		[
+			"38 Arimo 40",
+			[
+				107,
+				43
+			]
+		],
+		[
+			"39 Fantasy 17",
+			[
+				73,
+				21
+			]
+		],
+		[
+			"40 Gotham 20",
+			[
+				94,
+				20
+			]
+		],
+		[
+			"41 Bangers 9",
+			[
+				60,
+				22
+			]
+		],
+		[
+			"42 LuckiestGuy 31",
+			[
+				69,
+				32
+			]
+		],
+		[
+			"43 SourceSans 24",
+			[
+				135,
+				55
+			]
+		],
+		[
+			"44 LuckiestGuy 9",
+			[
+				71,
+				24
+			]
+		],
+		[
+			"45 Cartoon 17",
+			[
+				61,
+				17
+			]
+		],
+		[
+			"46 Arimo 47",
+			[
+				130,
+				47
+			]
+		],
+		[
+			"47 SourceSans 17",
+			[
+				86,
+				18
+			]
+		],
+		[
+			"48 Fantasy 36",
+			[
+				152,
+				54
+			]
+		],
+		[
+			"49 Gotham 20",
+			[
+				83,
+				30
+			]
+		],
+		[
+			"50 Code 20",
+			[
+				34,
+				30
+			]
+		],
+		[
+			"51 FredokaOne 24",
+			[
+				71,
+				24
+			]
+		],
+		[
+			"52 SourceSans 24",
+			[
+				71,
+				36
+			]
+		],
+		[
+			"53 Bangers 17",
+			[
+				23,
+				17
+			]
+		],
+		[
+			"54 LuckiestGuy 40",
+			[
+				161,
+				60
+			]
+		],
+		[
+			"55 Legacy 31",
+			[
+				33,
+				31
+			]
+		],
+		[
+			"56 Michroma 31",
+			[
+				28,
+				22
+			]
+		],
+		[
+			"57 Legacy 40",
+			[
+				23,
+				20
+			]
+		],
+		[
+			"58 Arcade 17",
+			[
+				120,
+				25
+			]
+		],
+		[
+			"59 Legacy 12",
+			[
+				14,
+				12
+			]
+		],
+		[
+			"60 Cartoon 20",
+			[
+				114,
+				40
+			]
+		],
+		[
+			"61 Arimo 18",
+			[
+				67,
+				19
+			]
+		],
+		[
+			"62 SourceSans 27",
+			[
+				24,
+				20
+			]
+		],
+		[
+			"63 Michroma 9",
+			[
+				34,
+				9
+			]
+		],
+		[
+			"64 Arcade 20",
+			[
+				103,
+				31
+			]
+		],
+		[
+			"65 Garamond 9",
+			[
+				105,
+				55
+			]
+		],
+		[
+			"66 LuckiestGuy 20",
+			[
+				79,
+				20
+			]
+		],
+		[
+			"67 Michroma 20",
+			[
+				130,
+				36
+			]
+		],
+		[
+			"68 Legacy 20",
+			[
+				23,
+				20
+			]
+		],
+		[
+			"69 FredokaOne 20",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"70 Code 27",
+			[
+				73,
+				30
+			]
+		],
+		[
+			"71 Fantasy 9",
+			[
+				22,
+				9
+			]
+		],
+		[
+			"72 Code 12",
+			[
+				46,
+				40
+			]
+		],
+		[
+			"73 Bangers 22",
+			[
+				46,
+				23
+			]
+		],
+		[
+			"74 FredokaOne 55",
+			[
+				293,
+				61
+			]
+		],
+		[
+			"75 Garamond 36",
+			[
+				108,
+				36
+			]
+		],
+		[
+			"76 Bangers 55",
+			[
+				109,
+				55
+			]
+		],
+		[
+			"77 LuckiestGuy 12",
+			[
+				138,
+				46
+			]
+		],
+		[
+			"78 FredokaOne 14",
+			[
+				68,
+				20
+			]
+		],
+		[
+			"79 LuckiestGuy 14",
+			[
+				19,
+				14
+			]
+		],
+		[
+			"80 Michroma 24",
+			[
+				102,
+				36
+			]
+		],
+		[
+			"81 Michroma 40",
+			[
+				50,
+				40
+			]
+		],
+		[
+			"82 Legacy 22",
+			[
+				139,
+				47
+			]
+		],
+		[
+			"83 Arimo 27",
+			[
+				139,
+				29
+			]
+		],
+		[
+			"84 SciFi 20",
+			[
+				85,
+				40
+			]
+		],
+		[
+			"85 LuckiestGuy 40",
+			[
+				97,
+				43
+			]
+		],
+		[
+			"86 Bangers 20",
+			[
+				98,
+				20
+			]
+		],
+		[
+			"87 Gotham 36",
+			[
+				108,
+				36
+			]
+		],
+		[
+			"88 SourceSans 40",
+			[
+				96,
+				42
+			]
+		],
+		[
+			"89 Legacy 14",
+			[
+				30,
+				27
+			]
+		],
+		[
+			"90 SciFi 31",
+			[
+				42,
+				31
+			]
+		],
+		[
+			"91 Code 18",
+			[
+				45,
+				18
+			]
+		],
+		[
+			"92 LuckiestGuy 12",
+			[
+				38,
+				18
+			]
+		],
+		[
+			"93 LuckiestGuy 27",
+			[
+				133,
+				33
+			]
+		],
+		[
+			"94 Cartoon 40",
+			[
+				158,
+				40
+			]
+		],
+		[
+			"95 Arimo 9",
+			[
+				24,
+				24
+			]
+		],
+		[
+			"96 LuckiestGuy 31",
+			[
+				174,
+				46
+			]
+		],
+		[
+			"97 SourceSans 55",
+			[
+				187,
+				57
+			]
+		],
+		[
+			"98 Cartoon 55",
+			[
+				57,
+				55
+			]
+		],
+		[
+			"99 Bangers 20",
+			[
+				78,
+				30
+			]
+		],
+		[
+			"100 Arcade 18",
+			[
+				55,
+				19
+			]
+		],
+		[
+			"101 LuckiestGuy 24",
+			[
+				117,
+				32
+			]
+		],
+		[
+			"102 Code 22",
+			[
+				26,
+				22
+			]
+		],
+		[
+			"103 Arcade 18",
+			[
+				101,
+				40
+			]
+		],
+		[
+			"104 SciFi 18",
+			[
+				74,
+				19
+			]
+		],
+		[
+			"105 Arcade 47",
+			[
+				199,
+				48
+			]
+		],
+		[
+			"106 Bangers 31",
+			[
+				166,
+				55
+			]
+		],
+		[
+			"107 Garamond 24",
+			[
+				88,
+				24
+			]
+		],
+		[
+			"108 Code 27",
+			[
+				162,
+				30
+			]
+		],
+		[
+			"109 Bangers 20",
+			[
+				119,
+				55
+			]
+		],
+		[
+			"110 Arcade 36",
+			[
+				190,
+				41
+			]
+		],
+		[
+			"111 SciFi 22",
+			[
+				117,
+				55
+			]
+		],
+		[
+			"112 LuckiestGuy 55",
+			[
+				204,
+				61
+			]
+		],
+		[
+			"113 LuckiestGuy 20",
+			[
+				93,
+				29
+			]
+		],
+		[
+			"114 Code 24",
+			[
+				99,
+				24
+			]
+		],
+		[
+			"115 Arcade 22",
+			[
+				20,
+				22
+			]
+		],
+		[
+			"116 Fantasy 40",
+			[
+				195,
+				40
+			]
+		],
+		[
+			"117 Arimo 17",
+			[
+				116,
+				47
+			]
+		],
+		[
+			"118 Michroma 20",
+			[
+				153,
+				55
+			]
+		],
+		[
+			"119 Garamond 20",
+			[
+				76,
+				20
+			]
+		],
+		[
+			"120 Cartoon 20",
+			[
+				80,
+				20
+			]
+		],
+		[
+			"121 LuckiestGuy 20",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"122 FredokaOne 9",
+			[
+				47,
+				9
+			]
+		],
+		[
+			"123 Cartoon 14",
+			[
+				92,
+				40
+			]
+		],
+		[
+			"124 Fantasy 55",
+			[
+				209,
+				56
+			]
+		],
+		[
+			"125 Gotham 17",
+			[
+				84,
+				19
+			]
+		],
+		[
+			"126 FredokaOne 36",
+			[
+				177,
+				47
+			]
+		],
+		[
+			"127 Code 40",
+			[
+				47,
+				40
+			]
+		],
+		[
+			"128 Arimo 40",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"129 SciFi 14",
+			[
+				56,
+				14
+			]
+		],
+		[
+			"130 SourceSans 12",
+			[
+				26,
+				12
+			]
+		],
+		[
+			"131 Fantasy 20",
+			[
+				80,
+				20
+			]
+		],
+		[
+			"132 Bangers 12",
+			[
+				70,
+				36
+			]
+		],
+		[
+			"133 SciFi 36",
+			[
+				88,
+				37
+			]
+		],
+		[
+			"134 FredokaOne 14",
+			[
+				108,
+				47
+			]
+		],
+		[
+			"135 Legacy 27",
+			[
+				124,
+				40
+			]
+		],
+		[
+			"136 Garamond 22",
+			[
+				93,
+				22
+			]
+		],
+		[
+			"137 Gotham 14",
+			[
+				83,
+				27
+			]
+		],
+		[
+			"138 Cartoon 47",
+			[
+				75,
+				47
+			]
+		],
+		[
+			"139 Legacy 20",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"140 Gotham 22",
+			[
+				118,
+				40
+			]
+		],
+		[
+			"141 Gotham 20",
+			[
+				99,
+				21
+			]
+		],
+		[
+			"142 FredokaOne 36",
+			[
+				168,
+				37
+			]
+		],
+		[
+			"143 Code 18",
+			[
+				82,
+				19
+			]
+		],
+		[
+			"144 SciFi 36",
+			[
+				67,
+				36
+			]
+		],
+		[
+			"145 LuckiestGuy 18",
+			[
+				48,
+				18
+			]
+		],
+		[
+			"146 Cartoon 12",
+			[
+				41,
+				20
+			]
+		],
+		[
+			"147 SciFi 9",
+			[
+				92,
+				23
+			]
+		],
+		[
+			"148 Legacy 27",
+			[
+				115,
+				40
+			]
+		],
+		[
+			"149 Michroma 55",
+			[
+				129,
+				55
+			]
+		],
+		[
+			"150 Arcade 22",
+			[
+				93,
+				23
+			]
+		],
+		[
+			"151 Michroma 27",
+			[
+				107,
+				27
+			]
+		],
+		[
+			"152 SourceSans 14",
+			[
+				33,
+				14
+			]
+		],
+		[
+			"153 Arimo 36",
+			[
+				155,
+				36
+			]
+		],
+		[
+			"154 Legacy 36",
+			[
+				243,
+				54
+			]
+		],
+		[
+			"155 Gotham 17",
+			[
+				109,
+				40
+			]
+		],
+		[
+			"156 Cartoon 18",
+			[
+				44,
+				19
+			]
+		],
+		[
+			"157 Arimo 24",
+			[
+				80,
+				40
+			]
+		],
+		[
+			"158 Gotham 31",
+			[
+				141,
+				55
+			]
+		],
+		[
+			"159 Michroma 17",
+			[
+				71,
+				17
+			]
+		],
+		[
+			"160 Bangers 40",
+			[
+				142,
+				40
+			]
+		],
+		[
+			"161 Arcade 17",
+			[
+				102,
+				55
+			]
+		],
+		[
+			"162 SciFi 40",
+			[
+				97,
+				40
+			]
+		],
+		[
+			"163 Bangers 31",
+			[
+				101,
+				34
+			]
+		],
+		[
+			"164 SciFi 27",
+			[
+				85,
+				40
+			]
+		],
+		[
+			"165 SourceSans 31",
+			[
+				34,
+				31
+			]
+		],
+		[
+			"166 Bangers 40",
+			[
+				131,
+				40
+			]
+		],
+		[
+			"167 Michroma 36",
+			[
+				17,
+				14
+			]
+		],
+		[
+			"168 SourceSans 14",
+			[
+				145,
+				47
+			]
+		],
+		[
+			"169 Code 14",
+			[
+				83,
+				36
+			]
+		],
+		[
+			"170 Arimo 20",
+			[
+				99,
+				47
+			]
+		],
+		[
+			"171 Bangers 24",
+			[
+				69,
+				36
+			]
+		],
+		[
+			"172 Cartoon 17",
+			[
+				61,
+				17
+			]
+		],
+		[
+			"173 Garamond 31",
+			[
+				25,
+				22
+			]
+		],
+		[
+			"174 Arimo 36",
+			[
+				194,
+				48
+			]
+		],
+		[
+			"175 Bangers 40",
+			[
+				19,
+				20
+			]
+		],
+		[
+			"176 LuckiestGuy 47",
+			[
+				188,
+				53
+			]
+		],
+		[
+			"177 Michroma 31",
+			[
+				82,
+				31
+			]
+		],
+		[
+			"178 Garamond 22",
+			[
+				77,
+				23
+			]
+		],
+		[
+			"179 LuckiestGuy 20",
+			[
+				81,
+				20
+			]
+		],
+		[
+			"180 Bangers 18",
+			[
+				41,
+				18
+			]
+		],
+		[
+			"181 LuckiestGuy 47",
+			[
+				148,
+				47
+			]
+		],
+		[
+			"182 Legacy 24",
+			[
+				77,
+				36
+			]
+		],
+		[
+			"183 Code 36",
+			[
+				46,
+				36
+			]
+		],
+		[
+			"184 Code 31",
+			[
+				87,
+				33
+			]
+		],
+		[
+			"185 Fantasy 20",
+			[
+				24,
+				20
+			]
+		],
+		[
+			"186 Gotham 17",
+			[
+				77,
+				27
+			]
+		],
+		[
+			"187 SourceSans 36",
+			[
+				128,
+				82
+			]
+		],
+		[
+			"188 Bangers 22",
+			[
+				20,
+				22
+			]
+		],
+		[
+			"189 Code 22",
+			[
+				110,
+				33
+			]
+		],
+		[
+			"190 SourceSans 36",
+			[
+				78,
+				36
+			]
+		],
+		[
+			"191 SourceSans 36",
+			[
+				126,
+				36
+			]
+		],
+		[
+			"192 Fantasy 47",
+			[
+				175,
+				47
+			]
+		],
+		[
+			"193 Arcade 9",
+			[
+				99,
+				47
+			]
+		],
+		[
+			"194 Fantasy 27",
+			[
+				72,
+				27
+			]
+		],
+		[
+			"195 Code 18",
+			[
+				51,
+				20
+			]
+		],
+		[
+			"196 SciFi 9",
+			[
+				30,
+				13
+			]
+		],
+		[
+			"197 Legacy 12",
+			[
+				61,
+				18
+			]
+		],
+		[
+			"198 FredokaOne 47",
+			[
+				178,
+				47
+			]
+		],
+		[
+			"199 Fantasy 47",
+			[
+				107,
+				49
+			]
+		],
+		[
+			"200 Arcade 9",
+			[
+				42,
+				9
+			]
+		],
+		[
+			"201 LuckiestGuy 31",
+			[
+				131,
+				41
+			]
+		],
+		[
+			"202 Cartoon 12",
+			[
+				83,
+				27
+			]
+		],
+		[
+			"203 Legacy 22",
+			[
+				108,
+				33
+			]
+		],
+		[
+			"204 LuckiestGuy 14",
+			[
+				19,
+				14
+			]
+		],
+		[
+			"205 Gotham 9",
+			[
+				9,
+				9
+			]
+		],
+		[
+			"206 Garamond 14",
+			[
+				47,
+				27
+			]
+		],
+		[
+			"207 SourceSans 17",
+			[
+				74,
+				17
+			]
+		],
+		[
+			"208 Arcade 20",
+			[
+				73,
+				20
+			]
+		],
+		[
+			"209 SourceSans 27",
+			[
+				137,
+				27
+			]
+		],
+		[
+			"210 Gotham 12",
+			[
+				103,
+				36
+			]
+		],
+		[
+			"211 Garamond 14",
+			[
+				89,
+				27
+			]
+		],
+		[
+			"212 Michroma 17",
+			[
+				78,
+				17
+			]
+		],
+		[
+			"213 LuckiestGuy 9",
+			[
+				50,
+				9
+			]
+		],
+		[
+			"214 Arimo 27",
+			[
+				157,
+				60
+			]
+		],
+		[
+			"215 Fantasy 20",
+			[
+				54,
+				21
+			]
+		],
+		[
+			"216 Garamond 55",
+			[
+				157,
+				82
+			]
+		],
+		[
+			"217 SciFi 27",
+			[
+				116,
+				40
+			]
+		],
+		[
+			"218 Legacy 20",
+			[
+				106,
+				55
+			]
+		],
+		[
+			"219 Fantasy 22",
+			[
+				83,
+				22
+			]
+		],
+		[
+			"220 Cartoon 9",
+			[
+				49,
+				9
+			]
+		],
+		[
+			"221 Code 36",
+			[
+				99,
+				40
+			]
+		],
+		[
+			"222 SciFi 20",
+			[
+				19,
+				20
+			]
+		],
+		[
+			"223 Gotham 47",
+			[
+				225,
+				62
+			]
+		],
+		[
+			"224 FredokaOne 40",
+			[
+				157,
+				45
+			]
+		],
+		[
+			"225 Arcade 55",
+			[
+				322,
+				55
+			]
+		],
+		[
+			"226 Bangers 55",
+			[
+				184,
+				55
+			]
+		],
+		[
+			"227 Michroma 18",
+			[
+				97,
+				18
+			]
+		],
+		[
+			"228 SourceSans 31",
+			[
+				114,
+				55
+			]
+		],
+		[
+			"229 SourceSans 36",
+			[
+				84,
+				36
+			]
+		],
+		[
+			"230 Arcade 12",
+			[
+				35,
+				36
+			]
+		],
+		[
+			"231 Bangers 27",
+			[
+				85,
+				27
+			]
+		],
+		[
+			"232 Arimo 40",
+			[
+				136,
+				40
+			]
+		],
+		[
+			"233 Arimo 20",
+			[
+				55,
+				21
+			]
+		],
+		[
+			"234 Garamond 27",
+			[
+				66,
+				28
+			]
+		],
+		[
+			"235 FredokaOne 12",
+			[
+				118,
+				47
+			]
+		],
+		[
+			"236 Garamond 22",
+			[
+				88,
+				31
+			]
+		],
+		[
+			"237 Gotham 24",
+			[
+				31,
+				24
+			]
+		],
+		[
+			"238 Bangers 22",
+			[
+				89,
+				22
+			]
+		],
+		[
+			"239 Bangers 9",
+			[
+				59,
+				27
+			]
+		],
+		[
+			"240 LuckiestGuy 17",
+			[
+				114,
+				47
+			]
+		],
+		[
+			"241 Garamond 17",
+			[
+				19,
+				17
+			]
+		],
+		[
+			"242 Legacy 27",
+			[
+				115,
+				40
+			]
+		],
+		[
+			"243 FredokaOne 22",
+			[
+				24,
+				22
+			]
+		],
+		[
+			"244 Garamond 47",
+			[
+				194,
+				70
+			]
+		],
+		[
+			"245 LuckiestGuy 9",
+			[
+				67,
+				22
+			]
+		],
+		[
+			"246 SourceSans 55",
+			[
+				76,
+				55
+			]
+		],
+		[
+			"247 Gotham 20",
+			[
+				68,
+				33
+			]
+		],
+		[
+			"248 Michroma 22",
+			[
+				132,
+				33
+			]
+		],
+		[
+			"249 Gotham 47",
+			[
+				168,
+				47
+			]
+		],
+		[
+			"250 Arcade 20",
+			[
+				93,
+				20
+			]
+		],
+		[
+			"251 Code 22",
+			[
+				154,
+				47
+			]
+		],
+		[
+			"252 LuckiestGuy 20",
+			[
+				102,
+				31
+			]
+		],
+		[
+			"253 Legacy 36",
+			[
+				34,
+				36
+			]
+		],
+		[
+			"254 Arcade 24",
+			[
+				68,
+				24
+			]
+		],
+		[
+			"255 Code 31",
+			[
+				31,
+				31
+			]
+		],
+		[
+			"256 Michroma 18",
+			[
+				93,
+				31
+			]
+		],
+		[
+			"257 Code 36",
+			[
+				156,
+				36
+			]
+		],
+		[
+			"258 SciFi 36",
+			[
+				106,
+				47
+			]
+		],
+		[
+			"259 Arcade 27",
+			[
+				71,
+				28
+			]
+		],
+		[
+			"260 Legacy 36",
+			[
+				231,
+				54
+			]
+		],
+		[
+			"261 Arimo 20",
+			[
+				20,
+				20
+			]
+		],
+		[
+			"262 LuckiestGuy 20",
+			[
+				76,
+				21
+			]
+		],
+		[
+			"263 Gotham 9",
+			[
+				129,
+				36
+			]
+		],
+		[
+			"264 Fantasy 14",
+			[
+				111,
+				36
+			]
+		],
+		[
+			"265 Cartoon 24",
+			[
+				61,
+				25
+			]
+		],
+		[
+			"266 Cartoon 20",
+			[
+				82,
+				20
+			]
+		],
+		[
+			"267 Garamond 40",
+			[
+				142,
+				45
+			]
+		],
+		[
+			"268 Legacy 55",
+			[
+				141,
+				82
+			]
+		],
+		[
+			"269 LuckiestGuy 55",
+			[
+				94,
+				55
+			]
+		],
+		[
+			"270 Garamond 27",
+			[
+				136,
+				27
+			]
+		],
+		[
+			"271 SourceSans 20",
+			[
+				188,
+				82
+			]
+		],
+		[
+			"272 SciFi 55",
+			[
+				69,
+				55
+			]
+		],
+		[
+			"273 Arcade 27",
+			[
+				172,
+				27
+			]
+		],
+		[
+			"274 SourceSans 27",
+			[
+				26,
+				22
+			]
+		],
+		[
+			"275 Arimo 20",
+			[
+				110,
+				31
+			]
+		],
+		[
+			"276 Bangers 31",
+			[
+				113,
+				32
+			]
+		],
+		[
+			"277 Michroma 14",
+			[
+				88,
+				21
+			]
+		],
+		[
+			"278 Arimo 27",
+			[
+				97,
+				27
+			]
+		],
+		[
+			"279 FredokaOne 20",
+			[
+				20,
+				20
+			]
+		],
+		[
+			"280 Gotham 9",
+			[
+				35,
+				36
+			]
+		],
+		[
+			"281 Fantasy 17",
+			[
+				67,
+				18
+			]
+		],
+		[
+			"282 Michroma 27",
+			[
+				68,
+				27
+			]
+		],
+		[
+			"283 SourceSans 20",
+			[
+				45,
+				20
+			]
+		],
+		[
+			"284 SourceSans 20",
+			[
+				34,
+				31
+			]
+		],
+		[
+			"285 Michroma 20",
+			[
+				94,
+				55
+			]
+		],
+		[
+			"286 SciFi 40",
+			[
+				133,
+				40
+			]
+		],
+		[
+			"287 FredokaOne 47",
+			[
+				170,
+				49
+			]
+		],
+		[
+			"288 SciFi 9",
+			[
+				34,
+				20
+			]
+		],
+		[
+			"289 Garamond 55",
+			[
+				131,
+				55
+			]
+		],
+		[
+			"290 Bangers 20",
+			[
+				107,
+				20
+			]
+		],
+		[
+			"291 Bangers 31",
+			[
+				83,
+				40
+			]
+		],
+		[
+			"292 Legacy 20",
+			[
+				34,
+				30
+			]
+		],
+		[
+			"293 SourceSans 40",
+			[
+				79,
+				40
+			]
+		],
+		[
+			"294 LuckiestGuy 31",
+			[
+				116,
+				33
+			]
+		],
+		[
+			"295 SciFi 55",
+			[
+				197,
+				55
+			]
+		],
+		[
+			"296 Fantasy 20",
+			[
+				94,
+				20
+			]
+		],
+		[
+			"297 Arcade 27",
+			[
+				199,
+				55
+			]
+		],
+		[
+			"298 SourceSans 17",
+			[
+				85,
+				30
+			]
+		],
+		[
+			"299 Arimo 40",
+			[
+				217,
+				40
+			]
+		],
+		[
+			"300 Code 18",
+			[
+				18,
+				18
+			]
+		],
+		[
+			"301 Michroma 20",
+			[
+				96,
+				20
+			]
+		],
+		[
+			"302 Fantasy 55",
+			[
+				210,
+				62
+			]
+		],
+		[
+			"303 Code 36",
+			[
+				171,
+				37
+			]
+		],
+		[
+			"304 Arimo 40",
+			[
+				161,
+				45
+			]
+		],
+		[
+			"305 Garamond 40",
+			[
+				106,
+				47
+			]
+		],
+		[
+			"306 Code 24",
+			[
+				100,
+				24
+			]
+		],
+		[
+			"307 Fantasy 47",
+			[
+				168,
+				47
+			]
+		],
+		[
+			"308 Arimo 47",
+			[
+				285,
+				70
+			]
+		],
+		[
+			"309 FredokaOne 20",
+			[
+				105,
+				55
+			]
+		],
+		[
+			"310 Arcade 20",
+			[
+				117,
+				20
+			]
+		],
+		[
+			"311 Garamond 18",
+			[
+				61,
+				31
+			]
+		],
+		[
+			"312 Legacy 36",
+			[
+				46,
+				36
+			]
+		],
+		[
+			"313 Arimo 27",
+			[
+				137,
+				27
+			]
+		],
+		[
+			"314 Code 18",
+			[
+				90,
+				19
+			]
+		],
+		[
+			"315 Garamond 20",
+			[
+				47,
+				20
+			]
+		],
+		[
+			"316 Arimo 20",
+			[
+				168,
+				55
+			]
+		],
+		[
+			"317 Bangers 40",
+			[
+				80,
+				40
+			]
+		],
+		[
+			"318 Garamond 9",
+			[
+				111,
+				31
+			]
+		],
+		[
+			"319 SourceSans 47",
+			[
+				108,
+				48
+			]
+		],
+		[
+			"320 Code 20",
+			[
+				20,
+				20
+			]
+		],
+		[
+			"321 FredokaOne 47",
+			[
+				173,
+				47
+			]
+		],
+		[
+			"322 Gotham 47",
+			[
+				246,
+				47
+			]
+		],
+		[
+			"323 Bangers 27",
+			[
+				147,
+				28
+			]
+		],
+		[
+			"324 Michroma 40",
+			[
+				43,
+				40
+			]
+		],
+		[
+			"325 Garamond 55",
+			[
+				115,
+				55
+			]
+		],
+		[
+			"326 Cartoon 36",
+			[
+				149,
+				37
+			]
+		],
+		[
+			"327 Legacy 55",
+			[
+				92,
+				82
+			]
+		],
+		[
+			"328 Code 27",
+			[
+				128,
+				40
+			]
+		],
+		[
+			"329 Code 31",
+			[
+				64,
+				31
+			]
+		],
+		[
+			"330 Gotham 27",
+			[
+				72,
+				27
+			]
+		],
+		[
+			"331 Legacy 17",
+			[
+				165,
+				82
+			]
+		],
+		[
+			"332 Bangers 17",
+			[
+				97,
+				25
+			]
+		],
+		[
+			"333 SourceSans 20",
+			[
+				47,
+				20
+			]
+		],
+		[
+			"334 Fantasy 20",
+			[
+				37,
+				20
+			]
+		],
+		[
+			"335 Legacy 55",
+			[
+				239,
+				82
+			]
+		],
+		[
+			"336 SciFi 55",
+			[
+				226,
+				57
+			]
+		],
+		[
+			"337 Code 47",
+			[
+				88,
+				47
+			]
+		],
+		[
+			"338 Bangers 47",
+			[
+				87,
+				47
+			]
+		],
+		[
+			"339 LuckiestGuy 17",
+			[
+				64,
+				18
+			]
+		],
+		[
+			"340 Cartoon 9",
+			[
+				60,
+				22
+			]
+		],
+		[
+			"341 Arcade 9",
+			[
+				11,
+				9
+			]
+		],
+		[
+			"342 Gotham 31",
+			[
+				178,
+				46
+			]
+		],
+		[
+			"343 Gotham 36",
+			[
+				207,
+				40
+			]
+		],
+		[
+			"344 Legacy 20",
+			[
+				76,
+				30
+			]
+		],
+		[
+			"345 Bangers 14",
+			[
+				56,
+				14
+			]
+		],
+		[
+			"346 Legacy 27",
+			[
+				105,
+				40
+			]
+		],
+		[
+			"347 SourceSans 20",
+			[
+				84,
+				30
+			]
+		],
+		[
+			"348 FredokaOne 12",
+			[
+				51,
+				18
+			]
+		],
+		[
+			"349 Fantasy 27",
+			[
+				130,
+				27
+			]
+		],
+		[
+			"350 Bangers 14",
+			[
+				10,
+				9
+			]
+		],
+		[
+			"351 Fantasy 20",
+			[
+				76,
+				20
+			]
+		],
+		[
+			"352 Arcade 31",
+			[
+				135,
+				31
+			]
+		],
+		[
+			"353 Michroma 14",
+			[
+				89,
+				20
+			]
+		],
+		[
+			"354 Fantasy 20",
+			[
+				19,
+				20
+			]
+		],
+		[
+			"355 Gotham 20",
+			[
+				102,
+				20
+			]
+		],
+		[
+			"356 Bangers 40",
+			[
+				139,
+				40
+			]
+		],
+		[
+			"357 Arcade 55",
+			[
+				64,
+				55
+			]
+		],
+		[
+			"358 Arcade 17",
+			[
+				86,
+				22
+			]
+		],
+		[
+			"359 Gotham 24",
+			[
+				20,
+				20
+			]
+		],
+		[
+			"360 Fantasy 47",
+			[
+				170,
+				47
+			]
+		],
+		[
+			"361 Bangers 40",
+			[
+				43,
+				40
+			]
+		],
+		[
+			"362 Arimo 20",
+			[
+				123,
+				55
+			]
+		],
+		[
+			"363 SciFi 36",
+			[
+				31,
+				27
+			]
+		],
+		[
+			"364 Code 40",
+			[
+				82,
+				40
+			]
+		],
+		[
+			"365 Gotham 20",
+			[
+				52,
+				20
+			]
+		],
+		[
+			"366 Arcade 12",
+			[
+				65,
+				31
+			]
+		],
+		[
+			"367 SciFi 18",
+			[
+				65,
+				18
+			]
+		],
+		[
+			"368 FredokaOne 20",
+			[
+				133,
+				55
+			]
+		],
+		[
+			"369 Bangers 47",
+			[
+				173,
+				49
+			]
+		],
+		[
+			"370 Legacy 20",
+			[
+				99,
+				30
+			]
+		],
+		[
+			"371 Garamond 24",
+			[
+				130,
+				55
+			]
+		],
+		[
+			"372 Arcade 17",
+			[
+				20,
+				17
+			]
+		],
+		[
+			"373 Fantasy 12",
+			[
+				73,
+				55
+			]
+		],
+		[
+			"374 Garamond 12",
+			[
+				60,
+				23
+			]
+		],
+		[
+			"375 Legacy 40",
+			[
+				197,
+				60
+			]
+		],
+		[
+			"376 LuckiestGuy 12",
+			[
+				54,
+				13
+			]
+		],
+		[
+			"377 Michroma 22",
+			[
+				126,
+				54
+			]
+		],
+		[
+			"378 Garamond 31",
+			[
+				158,
+				31
+			]
+		],
+		[
+			"379 LuckiestGuy 47",
+			[
+				60,
+				47
+			]
+		],
+		[
+			"380 Arcade 20",
+			[
+				66,
+				24
+			]
+		],
+		[
+			"381 Bangers 20",
+			[
+				105,
+				30
+			]
+		],
+		[
+			"382 Cartoon 47",
+			[
+				183,
+				47
+			]
+		],
+		[
+			"383 LuckiestGuy 20",
+			[
+				85,
+				40
+			]
+		],
+		[
+			"384 Fantasy 36",
+			[
+				136,
+				47
+			]
+		],
+		[
+			"385 Michroma 31",
+			[
+				126,
+				31
+			]
+		],
+		[
+			"386 Garamond 9",
+			[
+				112,
+				36
+			]
+		],
+		[
+			"387 SourceSans 18",
+			[
+				74,
+				31
+			]
+		],
+		[
+			"388 Garamond 14",
+			[
+				54,
+				24
+			]
+		],
+		[
+			"389 SourceSans 24",
+			[
+				89,
+				25
+			]
+		],
+		[
+			"390 LuckiestGuy 55",
+			[
+				102,
+				55
+			]
+		],
+		[
+			"391 LuckiestGuy 36",
+			[
+				106,
+				36
+			]
+		],
+		[
+			"392 Cartoon 22",
+			[
+				80,
+				22
+			]
+		],
+		[
+			"393 Arimo 20",
+			[
+				97,
+				55
+			]
+		],
+		[
+			"394 SciFi 40",
+			[
+				145,
+				40
+			]
+		],
+		[
+			"395 LuckiestGuy 27",
+			[
+				14,
+				14
+			]
+		],
+		[
+			"396 Arcade 14",
+			[
+				26,
+				22
+			]
+		],
+		[
+			"397 Arcade 17",
+			[
+				107,
+				17
+			]
+		],
+		[
+			"398 FredokaOne 14",
+			[
+				55,
+				14
+			]
+		],
+		[
+			"399 SourceSans 20",
+			[
+				49,
+				21
+			]
+		],
+		[
+			"400 Bangers 20",
+			[
+				19,
+				20
+			]
+		],
+		[
+			"401 Legacy 9",
+			[
+				47,
+				13
+			]
+		],
+		[
+			"402 Arimo 47",
+			[
+				181,
+				47
+			]
+		],
+		[
+			"403 Bangers 55",
+			[
+				207,
+				55
+			]
+		],
+		[
+			"404 Code 20",
+			[
+				20,
+				20
+			]
+		],
+		[
+			"405 Cartoon 20",
+			[
+				80,
+				20
+			]
+		],
+		[
+			"406 SourceSans 14",
+			[
+				87,
+				40
+			]
+		],
+		[
+			"407 Cartoon 12",
+			[
+				29,
+				12
+			]
+		],
+		[
+			"408 FredokaOne 31",
+			[
+				72,
+				32
+			]
+		],
+		[
+			"409 Fantasy 12",
+			[
+				14,
+				12
+			]
+		],
+		[
+			"410 Gotham 47",
+			[
+				100,
+				47
+			]
+		],
+		[
+			"411 Bangers 55",
+			[
+				27,
+				20
+			]
+		],
+		[
+			"412 Cartoon 36",
+			[
+				176,
+				36
+			]
+		],
+		[
+			"413 LuckiestGuy 20",
+			[
+				81,
+				22
+			]
+		],
+		[
+			"414 FredokaOne 22",
+			[
+				123,
+				33
+			]
+		],
+		[
+			"415 SciFi 24",
+			[
+				101,
+				36
+			]
+		],
+		[
+			"416 FredokaOne 12",
+			[
+				16,
+				12
+			]
+		],
+		[
+			"417 Fantasy 9",
+			[
+				111,
+				55
+			]
+		],
+		[
+			"418 Garamond 12",
+			[
+				12,
+				12
+			]
+		],
+		[
+			"419 Arcade 22",
+			[
+				58,
+				22
+			]
+		],
+		[
+			"420 Arcade 40",
+			[
+				110,
+				40
+			]
+		],
+		[
+			"421 LuckiestGuy 18",
+			[
+				44,
+				18
+			]
+		],
+		[
+			"422 Cartoon 9",
+			[
+				43,
+				22
+			]
+		],
+		[
+			"423 Bangers 47",
+			[
+				209,
+				70
+			]
+		],
+		[
+			"424 FredokaOne 36",
+			[
+				129,
+				36
+			]
+		],
+		[
+			"425 Arimo 55",
+			[
+				67,
+				55
+			]
+		],
+		[
+			"426 Gotham 20",
+			[
+				48,
+				20
+			]
+		],
+		[
+			"427 Michroma 18",
+			[
+				91,
+				36
+			]
+		],
+		[
+			"428 Cartoon 18",
+			[
+				51,
+				27
+			]
+		],
+		[
+			"429 Arimo 20",
+			[
+				34,
+				30
+			]
+		],
+		[
+			"430 Garamond 31",
+			[
+				102,
+				31
+			]
+		],
+		[
+			"431 Michroma 17",
+			[
+				52,
+				27
+			]
+		],
+		[
+			"432 FredokaOne 9",
+			[
+				94,
+				27
+			]
+		],
+		[
+			"433 Gotham 17",
+			[
+				92,
+				17
+			]
+		],
+		[
+			"434 Fantasy 20",
+			[
+				122,
+				36
+			]
+		],
+		[
+			"435 Bangers 12",
+			[
+				12,
+				12
+			]
+		],
+		[
+			"436 Michroma 40",
+			[
+				176,
+				40
+			]
+		],
+		[
+			"437 Garamond 24",
+			[
+				52,
+				24
+			]
+		],
+		[
+			"438 Legacy 20",
+			[
+				37,
+				30
+			]
+		],
+		[
+			"439 Michroma 12",
+			[
+				63,
+				12
+			]
+		],
+		[
+			"440 Arcade 12",
+			[
+				31,
+				13
+			]
+		],
+		[
+			"441 SourceSans 31",
+			[
+				109,
+				31
+			]
+		],
+		[
+			"442 Arimo 47",
+			[
+				184,
+				48
+			]
+		],
+		[
+			"443 Garamond 20",
+			[
+				23,
+				20
+			]
+		],
+		[
+			"444 Arimo 9",
+			[
+				136,
+				47
+			]
+		],
+		[
+			"445 Arcade 40",
+			[
+				171,
+				40
+			]
+		],
+		[
+			"446 Code 22",
+			[
+				180,
+				55
+			]
+		],
+		[
+			"447 FredokaOne 12",
+			[
+				14,
+				12
+			]
+		],
+		[
+			"448 FredokaOne 55",
+			[
+				68,
+				60
+			]
+		],
+		[
+			"449 Garamond 36",
+			[
+				78,
+				36
+			]
+		],
+		[
+			"450 Arimo 55",
+			[
+				54,
+				55
+			]
+		],
+		[
+			"451 FredokaOne 22",
+			[
+				79,
+				22
+			]
+		],
+		[
+			"452 SciFi 17",
+			[
+				57,
+				31
+			]
+		],
+		[
+			"453 Garamond 22",
+			[
+				75,
+				23
+			]
+		],
+		[
+			"454 Cartoon 20",
+			[
+				71,
+				20
+			]
+		],
+		[
+			"455 SciFi 24",
+			[
+				57,
+				25
+			]
+		],
+		[
+			"456 Fantasy 20",
+			[
+				73,
+				21
+			]
+		],
+		[
+			"457 Cartoon 12",
+			[
+				63,
+				24
+			]
+		],
+		[
+			"458 Code 20",
+			[
+				53,
+				20
+			]
+		],
+		[
+			"459 Bangers 14",
+			[
+				63,
+				14
+			]
+		],
+		[
+			"460 Bangers 40",
+			[
+				34,
+				30
+			]
+		],
+		[
+			"461 SciFi 9",
+			[
+				36,
+				9
+			]
+		],
+		[
+			"462 Cartoon 22",
+			[
+				108,
+				33
+			]
+		],
+		[
+			"463 Michroma 55",
+			[
+				153,
+				55
+			]
+		],
+		[
+			"464 Arimo 12",
+			[
+				184,
+				82
+			]
+		],
+		[
+			"465 FredokaOne 20",
+			[
+				22,
+				20
+			]
+		],
+		[
+			"466 FredokaOne 24",
+			[
+				115,
+				36
+			]
+		],
+		[
+			"467 Gotham 12",
+			[
+				50,
+				13
+			]
+		],
+		[
+			"468 Cartoon 36",
+			[
+				38,
+				36
+			]
+		],
+		[
+			"469 Code 20",
+			[
+				82,
+				27
+			]
+		],
+		[
+			"470 Legacy 9",
+			[
+				114,
+				55
+			]
+		],
+		[
+			"471 SourceSans 24",
+			[
+				108,
+				24
+			]
+		],
+		[
+			"472 Bangers 47",
+			[
+				124,
+				47
+			]
+		],
+		[
+			"473 Arimo 47",
+			[
+				181,
+				47
+			]
+		],
+		[
+			"474 SourceSans 17",
+			[
+				87,
+				60
+			]
+		],
+		[
+			"475 Michroma 20",
+			[
+				23,
+				20
+			]
+		],
+		[
+			"476 Garamond 12",
+			[
+				58,
+				12
+			]
+		],
+		[
+			"477 LuckiestGuy 18",
+			[
+				120,
+				55
+			]
+		],
+		[
+			"478 Cartoon 20",
+			[
+				177,
+				55
+			]
+		],
+		[
+			"479 SourceSans 20",
+			[
+				94,
+				31
+			]
+		],
+		[
+			"480 Gotham 17",
+			[
+				31,
+				24
+			]
+		],
+		[
+			"481 Fantasy 22",
+			[
+				67,
+				40
+			]
+		],
+		[
+			"482 Bangers 47",
+			[
+				118,
+				47
+			]
+		],
+		[
+			"483 Cartoon 20",
+			[
+				110,
+				27
+			]
+		],
+		[
+			"484 Code 20",
+			[
+				138,
+				47
+			]
+		],
+		[
+			"485 FredokaOne 20",
+			[
+				39,
+				31
+			]
+		],
+		[
+			"486 Legacy 55",
+			[
+				198,
+				82
+			]
+		],
+		[
+			"487 Garamond 14",
+			[
+				87,
+				31
+			]
+		],
+		[
+			"488 Code 24",
+			[
+				102,
+				25
+			]
+		],
+		[
+			"489 Gotham 14",
+			[
+				112,
+				47
+			]
+		],
+		[
+			"490 Fantasy 24",
+			[
+				33,
+				31
+			]
+		],
+		[
+			"491 SourceSans 31",
+			[
+				138,
+				46
+			]
+		],
+		[
+			"492 Michroma 20",
+			[
+				82,
+				22
+			]
+		],
+		[
+			"493 SourceSans 17",
+			[
+				65,
+				17
+			]
+		],
+		[
+			"494 Legacy 22",
+			[
+				124,
+				47
+			]
+		],
+		[
+			"495 Gotham 47",
+			[
+				184,
+				47
+			]
+		],
+		[
+			"496 Gotham 55",
+			[
+				73,
+				55
+			]
+		],
+		[
+			"497 Bangers 20",
+			[
+				42,
+				20
+			]
+		],
+		[
+			"498 Cartoon 12",
+			[
+				14,
+				12
+			]
+		],
+		[
+			"499 Michroma 9",
+			[
+				189,
+				57
+			]
+		],
+		[
+			"500 FredokaOne 31",
+			[
+				92,
+				31
+			]
+		],
+		[
+			"501 Garamond 17",
+			[
+				90,
+				36
+			]
+		],
+		[
+			"502 SciFi 20",
+			[
+				95,
+				21
+			]
+		],
+		[
+			"503 Code 18",
+			[
+				22,
+				20
+			]
+		],
+		[
+			"504 Legacy 27",
+			[
+				74,
+				40
+			]
+		],
+		[
+			"505 Arcade 24",
+			[
+				150,
+				24
+			]
+		],
+		[
+			"506 Arcade 47",
+			[
+				89,
+				47
+			]
+		],
+		[
+			"507 Legacy 55",
+			[
+				158,
+				82
+			]
+		],
+		[
+			"508 Bangers 55",
+			[
+				130,
+				55
+			]
+		],
+		[
+			"509 Arcade 24",
+			[
+				89,
+				24
+			]
+		],
+		[
+			"510 Arcade 20",
+			[
+				104,
+				27
+			]
+		],
+		[
+			"511 Legacy 22",
+			[
+				51,
+				33
+			]
+		],
+		[
+			"512 Code 12",
+			[
+				53,
+				27
+			]
+		],
+		[
+			"513 Gotham 55",
+			[
+				36,
+				31
+			]
+		],
+		[
+			"514 Arimo 36",
+			[
+				168,
+				60
+			]
+		],
+		[
+			"515 Michroma 9",
+			[
+				74,
+				22
+			]
+		],
+		[
+			"516 Garamond 55",
+			[
+				261,
+				56
+			]
+		],
+		[
+			"517 Arimo 14",
+			[
+				63,
+				21
+			]
+		],
+		[
+			"518 Michroma 24",
+			[
+				150,
+				47
+			]
+		],
+		[
+			"519 LuckiestGuy 36",
+			[
+				110,
+				36
+			]
+		],
+		[
+			"520 LuckiestGuy 31",
+			[
+				121,
+				31
+			]
+		],
+		[
+			"521 Gotham 20",
+			[
+				84,
+				21
+			]
+		],
+		[
+			"522 Michroma 12",
+			[
+				61,
+				12
+			]
+		],
+		[
+			"523 SciFi 22",
+			[
+				29,
+				22
+			]
+		],
+		[
+			"524 LuckiestGuy 47",
+			[
+				94,
+				47
+			]
+		],
+		[
+			"525 SciFi 12",
+			[
+				66,
+				27
+			]
+		],
+		[
+			"526 Michroma 27",
+			[
+				106,
+				28
+			]
+		],
+		[
+			"527 Code 17",
+			[
+				43,
+				17
+			]
+		],
+		[
+			"528 FredokaOne 36",
+			[
+				74,
+				47
+			]
+		],
+		[
+			"529 Arimo 55",
+			[
+				246,
+				82
+			]
+		],
+		[
+			"530 FredokaOne 31",
+			[
+				28,
+				31
+			]
+		],
+		[
+			"531 Gotham 47",
+			[
+				45,
+				40
+			]
+		],
+		[
+			"532 Arcade 27",
+			[
+				119,
+				28
+			]
+		],
+		[
+			"533 LuckiestGuy 18",
+			[
+				93,
+				40
+			]
+		],
+		[
+			"534 Cartoon 20",
+			[
+				169,
+				82
+			]
+		],
+		[
+			"535 Legacy 24",
+			[
+				83,
+				36
+			]
+		],
+		[
+			"536 Michroma 12",
+			[
+				103,
+				47
+			]
+		],
+		[
+			"537 Garamond 20",
+			[
+				82,
+				21
+			]
+		],
+		[
+			"538 LuckiestGuy 17",
+			[
+				111,
+				26
+			]
+		],
+		[
+			"539 Fantasy 18",
+			[
+				44,
+				18
+			]
+		],
+		[
+			"540 LuckiestGuy 55",
+			[
+				110,
+				55
+			]
+		],
+		[
+			"541 SciFi 47",
+			[
+				50,
+				47
+			]
+		],
+		[
+			"542 Legacy 9",
+			[
+				31,
+				13
+			]
+		],
+		[
+			"543 Cartoon 17",
+			[
+				22,
+				17
+			]
+		],
+		[
+			"544 Gotham 36",
+			[
+				134,
+				38
+			]
+		],
+		[
+			"545 SourceSans 47",
+			[
+				90,
+				47
+			]
+		],
+		[
+			"546 Bangers 14",
+			[
+				68,
+				24
+			]
+		],
+		[
+			"547 Arcade 12",
+			[
+				73,
+				12
+			]
+		],
+		[
+			"548 Michroma 20",
+			[
+				22,
+				20
+			]
+		],
+		[
+			"549 Garamond 14",
+			[
+				74,
+				14
+			]
+		],
+		[
+			"550 Bangers 18",
+			[
+				89,
+				19
+			]
+		],
+		[
+			"551 SciFi 55",
+			[
+				130,
+				55
+			]
+		],
+		[
+			"552 Garamond 18",
+			[
+				11,
+				9
+			]
+		],
+		[
+			"553 LuckiestGuy 12",
+			[
+				80,
+				47
+			]
+		],
+		[
+			"554 Code 17",
+			[
+				42,
+				47
+			]
+		],
+		[
+			"555 Bangers 40",
+			[
+				133,
+				55
+			]
+		],
+		[
+			"556 Michroma 22",
+			[
+				35,
+				31
+			]
+		],
+		[
+			"557 FredokaOne 12",
+			[
+				14,
+				12
+			]
+		],
+		[
+			"558 LuckiestGuy 36",
+			[
+				45,
+				36
+			]
+		],
+		[
+			"559 Legacy 20",
+			[
+				107,
+				47
+			]
+		],
+		[
+			"560 SciFi 40",
+			[
+				110,
+				41
+			]
+		],
+		[
+			"561 LuckiestGuy 22",
+			[
+				107,
+				23
+			]
+		],
+		[
+			"562 Cartoon 55",
+			[
+				192,
+				55
+			]
+		],
+		[
+			"563 Code 9",
+			[
+				35,
+				36
+			]
+		],
+		[
+			"564 SciFi 36",
+			[
+				157,
+				54
+			]
+		],
+		[
+			"565 SourceSans 24",
+			[
+				89,
+				24
+			]
+		],
+		[
+			"566 Arcade 47",
+			[
+				254,
+				47
+			]
+		],
+		[
+			"567 Arcade 31",
+			[
+				56,
+				31
+			]
+		],
+		[
+			"568 SciFi 22",
+			[
+				121,
+				55
+			]
+		],
+		[
+			"569 SourceSans 9",
+			[
+				49,
+				20
+			]
+		],
+		[
+			"570 LuckiestGuy 12",
+			[
+				15,
+				12
+			]
+		],
+		[
+			"571 Fantasy 20",
+			[
+				24,
+				20
+			]
+		],
+		[
+			"572 LuckiestGuy 27",
+			[
+				128,
+				55
+			]
+		],
+		[
+			"573 Legacy 31",
+			[
+				145,
+				46
+			]
+		],
+		[
+			"574 SourceSans 40",
+			[
+				142,
+				42
+			]
+		],
+		[
+			"575 Cartoon 55",
+			[
+				218,
+				55
+			]
+		],
+		[
+			"576 Arimo 17",
+			[
+				93,
+				17
+			]
+		],
+		[
+			"577 Fantasy 20",
+			[
+				94,
+				36
+			]
+		],
+		[
+			"578 Gotham 20",
+			[
+				71,
+				20
+			]
+		],
+		[
+			"579 SciFi 20",
+			[
+				24,
+				20
+			]
+		],
+		[
+			"580 LuckiestGuy 18",
+			[
+				135,
+				55
+			]
+		],
+		[
+			"581 Michroma 17",
+			[
+				23,
+				17
+			]
+		],
+		[
+			"582 Bangers 18",
+			[
+				45,
+				20
+			]
+		],
+		[
+			"583 Arcade 36",
+			[
+				33,
+				31
+			]
+		],
+		[
+			"584 LuckiestGuy 36",
+			[
+				144,
+				38
+			]
+		],
+		[
+			"585 Michroma 31",
+			[
+				80,
+				34
+			]
+		],
+		[
+			"586 Bangers 17",
+			[
+				33,
+				31
+			]
+		],
+		[
+			"587 LuckiestGuy 14",
+			[
+				9,
+				9
+			]
+		],
+		[
+			"588 Arcade 20",
+			[
+				91,
+				21
+			]
+		],
+		[
+			"589 SciFi 18",
+			[
+				45,
+				24
+			]
+		],
+		[
+			"590 Legacy 31",
+			[
+				77,
+				46
+			]
+		],
+		[
+			"591 Gotham 24",
+			[
+				91,
+				24
+			]
+		],
+		[
+			"592 Garamond 47",
+			[
+				196,
+				70
+			]
+		],
+		[
+			"593 Arimo 20",
+			[
+				128,
+				55
+			]
+		],
+		[
+			"594 Legacy 9",
+			[
+				39,
+				13
+			]
+		],
+		[
+			"595 SourceSans 27",
+			[
+				171,
+				47
+			]
+		],
+		[
+			"596 Gotham 47",
+			[
+				55,
+				47
+			]
+		],
+		[
+			"597 Legacy 18",
+			[
+				109,
+				27
+			]
+		],
+		[
+			"598 Legacy 20",
+			[
+				23,
+				20
+			]
+		],
+		[
+			"599 SciFi 36",
+			[
+				129,
+				55
+			]
+		],
+		[
+			"600 Michroma 17",
+			[
+				52,
+				55
+			]
+		],
+		[
+			"601 Code 9",
+			[
+				87,
+				36
+			]
+		],
+		[
+			"602 FredokaOne 31",
+			[
+				137,
+				31
+			]
+		],
+		[
+			"603 LuckiestGuy 40",
+			[
+				72,
+				40
+			]
+		],
+		[
+			"604 Legacy 27",
+			[
+				117,
+				40
+			]
+		],
+		[
+			"605 SciFi 40",
+			[
+				43,
+				40
+			]
+		],
+		[
+			"606 Gotham 36",
+			[
+				188,
+				55
+			]
+		],
+		[
+			"607 Fantasy 47",
+			[
+				115,
+				47
+			]
+		],
+		[
+			"608 SciFi 55",
+			[
+				79,
+				55
+			]
+		],
+		[
+			"609 FredokaOne 18",
+			[
+				68,
+				19
+			]
+		],
+		[
+			"610 Arcade 12",
+			[
+				118,
+				35
+			]
+		],
+		[
+			"611 Legacy 14",
+			[
+				55,
+				21
+			]
+		],
+		[
+			"612 Legacy 20",
+			[
+				95,
+				30
+			]
+		],
+		[
+			"613 Michroma 40",
+			[
+				66,
+				40
+			]
+		],
+		[
+			"614 SourceSans 18",
+			[
+				142,
+				54
+			]
+		],
+		[
+			"615 SourceSans 12",
+			[
+				12,
+				12
+			]
+		],
+		[
+			"616 Garamond 40",
+			[
+				93,
+				40
+			]
+		],
+		[
+			"617 Code 12",
+			[
+				14,
+				12
+			]
+		],
+		[
+			"618 Arimo 20",
+			[
+				166,
+				47
+			]
+		],
+		[
+			"619 Legacy 17",
+			[
+				22,
+				17
+			]
+		],
+		[
+			"620 SourceSans 47",
+			[
+				234,
+				48
+			]
+		],
+		[
+			"621 Cartoon 14",
+			[
+				78,
+				14
+			]
+		],
+		[
+			"622 Arcade 27",
+			[
+				37,
+				27
+			]
+		],
+		[
+			"623 Fantasy 9",
+			[
+				11,
+				9
+			]
+		],
+		[
+			"624 FredokaOne 20",
+			[
+				51,
+				22
+			]
+		],
+		[
+			"625 Legacy 20",
+			[
+				103,
+				40
+			]
+		],
+		[
+			"626 Cartoon 20",
+			[
+				104,
+				20
+			]
+		],
+		[
+			"627 Michroma 47",
+			[
+				197,
+				49
+			]
+		],
+		[
+			"628 Michroma 22",
+			[
+				133,
+				22
+			]
+		],
+		[
+			"629 SciFi 20",
+			[
+				34,
+				30
+			]
+		],
+		[
+			"630 SciFi 20",
+			[
+				99,
+				30
+			]
+		],
+		[
+			"631 Garamond 12",
+			[
+				74,
+				27
+			]
+		],
+		[
+			"632 SourceSans 20",
+			[
+				78,
+				27
+			]
+		],
+		[
+			"633 Garamond 12",
+			[
+				57,
+				18
+			]
+		],
+		[
+			"634 Garamond 40",
+			[
+				21,
+				18
+			]
+		],
+		[
+			"635 SourceSans 17",
+			[
+				20,
+				17
+			]
+		],
+		[
+			"636 Gotham 9",
+			[
+				68,
+				21
+			]
+		],
+		[
+			"637 SourceSans 20",
+			[
+				16,
+				13
+			]
+		],
+		[
+			"638 SciFi 9",
+			[
+				25,
+				9
+			]
+		],
+		[
+			"639 Fantasy 55",
+			[
+				281,
+				56
+			]
+		],
+		[
+			"640 Bangers 14",
+			[
+				126,
+				40
+			]
+		],
+		[
+			"641 Michroma 20",
+			[
+				53,
+				40
+			]
+		],
+		[
+			"642 Arcade 20",
+			[
+				54,
+				20
+			]
+		],
+		[
+			"643 Cartoon 20",
+			[
+				29,
+				31
+			]
+		],
+		[
+			"644 Garamond 20",
+			[
+				23,
+				20
+			]
+		],
+		[
+			"645 Michroma 17",
+			[
+				127,
+				40
+			]
+		],
+		[
+			"646 SourceSans 17",
+			[
+				17,
+				17
+			]
+		],
+		[
+			"647 Legacy 20",
+			[
+				96,
+				30
+			]
+		],
+		[
+			"648 Michroma 14",
+			[
+				54,
+				14
+			]
+		],
+		[
+			"649 Fantasy 18",
+			[
+				162,
+				40
+			]
+		],
+		[
+			"650 Code 31",
+			[
+				96,
+				46
+			]
+		],
+		[
+			"651 Cartoon 31",
+			[
+				148,
+				31
+			]
+		],
+		[
+			"652 FredokaOne 9",
+			[
+				94,
+				55
+			]
+		],
+		[
+			"653 SourceSans 47",
+			[
+				115,
+				47
+			]
+		],
+		[
+			"654 Arimo 9",
+			[
+				156,
+				41
+			]
+		],
+		[
+			"655 Michroma 47",
+			[
+				97,
+				47
+			]
+		],
+		[
+			"656 Garamond 18",
+			[
+				41,
+				20
+			]
+		],
+		[
+			"657 Garamond 55",
+			[
+				216,
+				57
+			]
+		],
+		[
+			"658 Fantasy 47",
+			[
+				39,
+				47
+			]
+		],
+		[
+			"659 SourceSans 18",
+			[
+				38,
+				18
+			]
+		],
+		[
+			"660 Arcade 31",
+			[
+				186,
+				31
+			]
+		],
+		[
+			"661 Fantasy 17",
+			[
+				91,
+				17
+			]
+		],
+		[
+			"662 LuckiestGuy 18",
+			[
+				24,
+				18
+			]
+		],
+		[
+			"663 LuckiestGuy 20",
+			[
+				139,
+				47
+			]
+		],
+		[
+			"664 Gotham 17",
+			[
+				127,
+				40
+			]
+		],
+		[
+			"665 SciFi 24",
+			[
+				76,
+				40
+			]
+		],
+		[
+			"666 Garamond 20",
+			[
+				101,
+				21
+			]
+		],
+		[
+			"667 Garamond 20",
+			[
+				119,
+				40
+			]
+		],
+		[
+			"668 LuckiestGuy 12",
+			[
+				40,
+				18
+			]
+		],
+		[
+			"669 SourceSans 47",
+			[
+				51,
+				47
+			]
+		],
+		[
+			"670 FredokaOne 31",
+			[
+				157,
+				47
+			]
+		],
+		[
+			"671 Gotham 20",
+			[
+				79,
+				22
+			]
+		],
+		[
+			"672 SciFi 27",
+			[
+				106,
+				28
+			]
+		],
+		[
+			"673 Garamond 55",
+			[
+				53,
+				55
+			]
+		],
+		[
+			"674 SourceSans 20",
+			[
+				23,
+				20
+			]
+		],
+		[
+			"675 SciFi 55",
+			[
+				211,
+				55
+			]
+		],
+		[
+			"676 Garamond 17",
+			[
+				68,
+				18
+			]
+		],
+		[
+			"677 Code 55",
+			[
+				137,
+				55
+			]
+		],
+		[
+			"678 Arimo 20",
+			[
+				73,
+				21
+			]
+		],
+		[
+			"679 Cartoon 47",
+			[
+				82,
+				47
+			]
+		],
+		[
+			"680 Gotham 18",
+			[
+				73,
+				20
+			]
+		],
+		[
+			"681 SciFi 12",
+			[
+				62,
+				13
+			]
+		],
+		[
+			"682 Michroma 17",
+			[
+				91,
+				17
+			]
+		],
+		[
+			"683 Michroma 31",
+			[
+				112,
+				36
+			]
+		],
+		[
+			"684 Arimo 31",
+			[
+				126,
+				34
+			]
+		],
+		[
+			"685 SourceSans 9",
+			[
+				40,
+				13
+			]
+		],
+		[
+			"686 Code 24",
+			[
+				52,
+				31
+			]
+		],
+		[
+			"687 Bangers 47",
+			[
+				26,
+				20
+			]
+		],
+		[
+			"688 Michroma 9",
+			[
+				48,
+				9
+			]
+		],
+		[
+			"689 Garamond 9",
+			[
+				9,
+				9
+			]
+		],
+		[
+			"690 Fantasy 40",
+			[
+				39,
+				40
+			]
+		],
+		[
+			"691 Code 20",
+			[
+				131,
+				40
+			]
+		],
+		[
+			"692 Code 20",
+			[
+				20,
+				20
+			]
+		],
+		[
+			"693 Bangers 47",
+			[
+				42,
+				47
+			]
+		],
+		[
+			"694 FredokaOne 22",
+			[
+				157,
+				70
+			]
+		],
+		[
+			"695 SourceSans 40",
+			[
+				137,
+				41
+			]
+		],
+		[
+			"696 Gotham 40",
+			[
+				68,
+				60
+			]
+		],
+		[
+			"697 Gotham 40",
+			[
+				161,
+				40
+			]
+		],
+		[
+			"698 Bangers 12",
+			[
+				40,
+				13
+			]
+		],
+		[
+			"699 Fantasy 31",
+			[
+				120,
+				33
+			]
+		],
+		[
+			"700 Garamond 22",
+			[
+				141,
+				36
+			]
+		]
+	]
+}

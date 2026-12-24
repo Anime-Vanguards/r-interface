@@ -360,6 +360,8 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
                 asc = ascent(face, face_ppem);
             }
         }
+        // A rich line of several faces names its baseline (engine/text/layout.rs `stack_runs`)
+        let asc = line["ascent"].as_f64().unwrap_or(asc);
         for p in &mut local {
             p.baseline += top + asc;
             for copy in p.copies.iter_mut().flat_map(|copies| copies.iter_mut()) {
