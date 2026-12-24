@@ -134,6 +134,19 @@ Case("TouchCameraMovementMode.Classic", "The camera remains at its zoom distance
 		Is(math.abs(Scene.Camera.CFrame.LookVector.Y - Before.LookVector.Y) > 0.02, "the vertical part of the drag changes the pitch")
 	end)
 end)
+Case("TouchCameraMovementMode.Default", "Default mode used by Roblox core scripts", function()
+	Play({ DevTouchCameraMode = Dev.UserChoice, ["Settings.TouchCameraMovementMode"] = Any.TouchCameraMovementMode.Default }, function(Scene)
+		local Zoom = (Scene.Camera.CFrame.Position - Scene.Camera.Focus.Position).Magnitude
+		local From = Scene.Root.Position
+		WalkRight(Scene)
+		Is((Scene.Root.Position - From).Magnitude > 8, "the player walked")
+		Near((Scene.Camera.CFrame.Position - Scene.Camera.Focus.Position).Magnitude, Zoom, "the camera's distance after the walk", 0.1)
+		Near((Flat(Scene.Camera.Focus.Position) - Flat(Scene.Root.Position)).Magnitude, 0, "how far from the player it looks", 0.5)
+		local Before = Scene.Camera.CFrame
+		Drag(400, 200, 150, -60)
+		Is(TurnedBy(Before, Scene.Camera.CFrame) > 10, "a drag orbits the camera")
+	end)
+end)
 for Name, Quote in {
 	Follow = "Camera moves with the subject and rotates to keep the subject in the center",
 	Orbital = "The camera locks at a certain angle. Once it's set, players can rotate the camera, but it will always maintain a consistent angle to the ground",
@@ -239,6 +252,21 @@ MOVES.Thumbstick = function(Scene)
 	Near(Flat(Scene.Root.Position - Before).Magnitude, 0, "how far a drag away from the thumbstick walked the player", 0.3)
 end
 local DevMove = Any.DevTouchMovementMode
+-- (the reference doesn't say which controller the default one is: a drag low on the screen walks the player, and a tap doesn't)
+Case("TouchMovementMode.Default", "The default movement controller", function()
+	Play({ DevTouchMovementMode = DevMove.UserChoice, ["Settings.TouchMovementMode"] = Any.TouchMovementMode.Default }, function(Scene)
+		local Forward, Before = Flat(Scene.Camera.CFrame.LookVector).Unit, Scene.Root.Position
+		Drag(120, 480, 0, -60, 45)
+		local Way = Flat(Scene.Root.Position - Before)
+		Is(Way.Magnitude > 5, "a drag up walks the player")
+		Near(Way.Unit:Dot(Forward), 1, "how far along the camera's look", 0.02)
+		Frames(20)
+		Before = Scene.Root.Position
+		TapFloor(Scene, Vector3.new(0, 0, -8))
+		Frames(60)
+		Near(Flat(Scene.Root.Position - Before).Magnitude, 0, "how far a tap on the floor walked the player", 0.3)
+	end)
+end)
 for Name, Quote in {
 	ClickToMove = "Change the movement controller to click to move",
 	DynamicThumbstick = "Change the movement controller to the dynamic thumbstick",
