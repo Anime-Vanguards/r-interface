@@ -999,6 +999,22 @@
 				"automation/client/play_probe_118/20261224T033039Z",
 				"automation/client/play_probe_118/20261224T033152Z"
 			]
+		},
+		"Roblox's player scripts/the touch jump button and thumbstick follow DevTouchMovementMode": {
+			"line": "DynamicThumbstick: DynamicThumbstickFrame and JumpButton; Thumbstick: JumpButton and ThumbstickFrame; Scriptable: JumpButton",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_032/2026-12-24-042750-3775f1",
+				"parity/play_probe_032_again/2026-12-24-042919-b9b79a"
+			]
+		},
+		"Roblox's player scripts/GuiService.TouchControlsEnabled false hides the touch controls": {
+			"line": "TouchGui shown true, then TouchGui shown false",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_033/2026-12-24-042809-7ab3fe",
+				"parity/play_probe_033_again/2026-12-24-042937-8e9124"
+			]
 		}
 	}
 }

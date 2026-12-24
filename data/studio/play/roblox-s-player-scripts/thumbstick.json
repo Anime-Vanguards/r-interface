@@ -1,8 +1,18 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-public-api parity/play_roblox_s_player_scripts_thumbstick/2026-12-24-042700-064e76",
+	"studio": "Roblox 0.751.0.7511587 client",
+	"captured": "2026-12-24",
+	"how": "a play test in an unmodified Roblox Studio on a simulated touch device (StudioDeviceSimulatorService), the scenario as a LocalScript, touches through UserInputService:CreateVirtualInput():SendTouch, a frame 1/60 s of elapsed time",
+	"device": "iPad 6th Generation preset (1024x768), resolution 844x390, 132 DPI, Enum.DeviceSimulatorScalingMode.ActualResolution, Enum.ScreenOrientation.LandscapeLeft",
+	"viewport": [
+		844,
+		390
+	],
 	"takes": 2,
+	"recordings": [
+		"parity/play_roblox_s_player_scripts_thumbstick/2026-12-24-042700-064e76",
+		"parity/play_roblox_s_player_scripts_thumbstick_again/2026-12-24-042840-9beb43"
+	],
 	"lines": [
 		"the thumbstick and the jump button show: DynamicThumbstickFrame, JumpButton",
 		"dragging the thumbstick walks: Running, moving 0.00 0.00 -1.00, on Plastic"
