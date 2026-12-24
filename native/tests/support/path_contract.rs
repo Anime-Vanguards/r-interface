@@ -276,7 +276,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/engine/cli.rs",
         "pub fn parse(",
-        0x2405c74e40cc38bb,
+        0xbec3c1aa4e73d50e,
     ),
     (
         Crate::Native,
@@ -336,7 +336,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/gitref.rs",
         "pub fn cli(",
-        0xd0d7f7b2c8bd1787,
+        0x4145c78138b725a8,
     ),
     (
         Crate::Native,
@@ -753,6 +753,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--standby-stop",
     "--stdin",
     "--stop",
+    "--story-entry",
     "--streaming",
     "--strict-assets",
     "--studio",
