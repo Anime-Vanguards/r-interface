@@ -3,6 +3,7 @@
 // the real ends, of stand-ins, come last and only after that answer was right.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -19,6 +20,41 @@ import { pickStudio } from "../../cli/studio.mjs";
 	assert.throws(() => pick("board"), /2 Studio instances match "board": name one by its id \(1 board.rbxl \(placeId: 0\), 2 /);
 	assert.throws(() => pick("board.rbxl", [studios[0], { ...studios[0], id: "5" }]), /2 Studio instances match/);
 	assert.throws(() => pick("nothing"), /no Studio instance matches "nothing" \(open: .*\(opening\)/);
+}
+
+// tools/studio-mcp.cjs follows the same rule, and runs nothing in either of two
+{
+	const ran = [], studios = [{ id: "1", name: "board.rbxl (placeId: 0)" }, { id: "2", name: "my-board.rbxl (placeId: 0)" }];
+	const bridge = net.createServer(socket => {
+		socket.on("error", () => {});
+		let text = "";
+		socket.on("data", data => {
+			text += data;
+			for (let end; (end = text.indexOf("\n")) >= 0; text = text.slice(end + 1)) {
+				const { id, method, params } = JSON.parse(text.slice(0, end));
+				if (id === undefined) continue;
+				if (method === "tools/call" && params.name !== "list_roblox_studios") ran.push(params.arguments.studio_id);
+				const answer = method !== "tools/call" ? {} : { content: [{ type: "text", text: params.name === "list_roblox_studios" ? JSON.stringify({ studios }) : "ran" }] };
+				socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: answer })}\n`);
+			}
+		});
+	});
+	await new Promise(resolve => bridge.listen(0, "127.0.0.1", resolve));
+	const { port } = bridge.address();
+	const luau = name => new Promise(resolve => {
+		const child = spawn(process.execPath, [fileURLToPath(new URL("../studio-mcp.cjs", import.meta.url)), "luau", fileURLToPath(import.meta.url), "--studio", name], {
+			env: { ...process.env, R_INTERFACE_STUDIO_MCP_PORT: String(port) }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+		});
+		let output = "";
+		for (const stream of [child.stdout, child.stderr]) stream.on("data", data => { output += data; });
+		child.on("close", code => resolve({ code, output }));
+	});
+	const two = await luau("board"), one = await luau("my-board");
+	bridge.close();
+	assert.notEqual(two.code, 0);
+	assert.match(two.output, /2 Studio instances match "board"/);
+	assert.equal(one.code, 0, one.output);
+	assert.deepEqual(ran, ["2"]);
 }
 
 if (process.platform !== "win32") {

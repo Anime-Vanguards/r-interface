@@ -109,9 +109,9 @@ async function resolveStudio(request, query) {
 	const text = (result.content || []).map(item => item.text || "").join("");
 	const studios = JSON.parse(text).studios || [];
 	if (!query && studios.length !== 1) throw new Error(`name a Studio with --studio or R_INTERFACE_STUDIO: ${text}`);
-	const match = studios.find(studio => studio.id === query) || studios.find(studio => studio.name.includes(query));
-	if (!match) throw new Error(`no Studio matches ${query}: ${text}`);
-	return match.id;
+	// (the CLI's own rule: a name that several open Studios match picks none of them)
+	const { pickStudio } = await import("../cli/studio.mjs");
+	return pickStudio(studios, query).id;
 }
 
 function parseArgs(raw) {
