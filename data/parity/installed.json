@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
+			"commit": "b8a31804ebd11bec335fcc7b17c01fdcf0f0c7b7",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -24,7 +24,7 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
+			"commit": "b8a31804ebd11bec335fcc7b17c01fdcf0f0c7b7",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -47,7 +47,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
+			"commit": "b8a31804ebd11bec335fcc7b17c01fdcf0f0c7b7",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -87,7 +87,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
+			"commit": "b8a31804ebd11bec335fcc7b17c01fdcf0f0c7b7",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -196,7 +196,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
+			"commit": "b8a31804ebd11bec335fcc7b17c01fdcf0f0c7b7",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -267,7 +267,7 @@
 			}
 		},
 		"docs-virtual_keys": {
-			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
+			"commit": "b8a31804ebd11bec335fcc7b17c01fdcf0f0c7b7",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -289,7 +289,7 @@
 			}
 		},
 		"play-studio": {
-			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
+			"commit": "b8a31804ebd11bec335fcc7b17c01fdcf0f0c7b7",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -297,16 +297,16 @@
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-24",
 			"sources": {
-				"tools/play/scenarios.json": "7b26d3c04592fb84a8c01dc8279cf9bcad9154b6a059c6be0ef0aef997fa73aa",
-				"tools/play/scenarios.mjs": "802dc8ba2c26ebd8c78ebb347b2ee45dc13ce5aa5137ad3e2c814bc56ade1db9",
-				"tools/play/run.mjs": "93bd382b43b35113d31fab1c95bad42bc34cde7dc9df39fa8ba27e9cc04cd527",
+				"tools/play/scenarios.json": "2321017609cecfd60f2525a48ec43aa407144312667b652f05caddc6f5e66ab2",
+				"tools/play/scenarios.mjs": "249f9744325a749f4852d925c3e0fc499dd4be454c100cdf37fbced7151a7b7b",
+				"tools/play/run.mjs": "30d840e96120a308d3fef85afb5e73ca487f10f5a90caf2a01c9fb8494063544",
 				"tools/play/probes.luau": "8d4b0aa5920c09209284de7c91a1c1a8d8cc4cdaee9a1a547a99375f2e6074e6",
 				"tools/play/studio-probes.luau": "f95f14d4e99f3ff2ffacb865a065763b20e504790f914f89c60c32b8e3f791f3",
 				"tools/play/probe-cases.json": "fafea393f1b584c0ffe01cb989d0098b71828bec8de7b8d95850af9f29452b31",
 				"tools/play/probe-cases.mjs": "5a299dbbe65f25567aacb2842eb7fe1d8bebf771526f99bdc5773315f2a93c82",
 				"tools/play/probe-setups.luau": "3f946ad0221723b24f17a31f520cb1221a933803622d78e893a5c1c5c2033cf3",
 				"tools/play/places": "95ff9d1fe12fb0a34f4748854d1da403ffb787dcedd1f8e33da38ff46f8ab930",
-				"data/studio/play": "9226d42735a4dc20b05f2f1f781e7bb8dfd12649dfd0b768f80e591968afa1b8",
+				"data/studio/play": "86faf04e18a953ba57adf7612be5201a4a14f6a682e35537f38b00f22aeae1f5",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
 				"native/src": "a2bef65a0862472bbdceaf5f3d8bad4177f60ba28fd3dcea28b8ffaddcf84775"
 			},
@@ -385,10 +385,22 @@
 				"Roblox's player scripts/first person": {
 					"result": "pass"
 				},
+				"Roblox's player scripts/thumbstick": {
+					"result": "pass"
+				},
+				"Roblox's player scripts/jump button": {
+					"result": "pass"
+				},
 				"Roblox's player scripts/animations": {
 					"result": "pass"
 				},
 				"Roblox's player scripts/PlayerScripts:RegisterComputerMovementMode adds a choice for the player": {
+					"result": "pass"
+				},
+				"Roblox's player scripts/the touch jump button and thumbstick follow DevTouchMovementMode": {
+					"result": "pass"
+				},
+				"Roblox's player scripts/GuiService.TouchControlsEnabled false hides the touch controls": {
 					"result": "pass"
 				},
 				"Roblox's player scripts/the default camera on a gamepad: Thumbstick2 turns it": {
