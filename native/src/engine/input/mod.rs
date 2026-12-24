@@ -2132,6 +2132,12 @@ fn button_down(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<b
         presses.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     }
 
+    // LastInputTypeChanged comes before the GUI's events of the click (measured: input_order, two 0.751 clients alike)
+    if !bound {
+        cx.set_last_input_type(type_name);
+        cx.interacted("Mouse")?;
+    }
+
     // Measured: a click elsewhere releases the focused TextBox first (FocusLost(false, input)), before the InputBegan of what it
     // reaches (T2's jump4); one that reaches no GUI object, after the bindings ran for it (below; U01's stack)
     let release_focus = || {
@@ -2177,10 +2183,6 @@ fn button_down(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<b
     }
     cx.flush_states();
 
-    if !bound {
-        cx.set_last_input_type(type_name);
-        cx.interacted("Mouse")?;
-    }
     // A press the GUI did not take goes to the bindings (measured, U01: before the focused TextBox's FocusLost)
     let sunk = !processed && context_actions::deliver(cx, object)?;
     if release_late {
@@ -2346,6 +2348,11 @@ fn button_up(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<boo
     let sink = sink.filter(|_| dragging.is_none());
     let sink_rank = sink.map(|s| ranks.of(cx, s));
 
+    // (the type before the GUI's events, as at the press)
+    if !bound {
+        cx.set_last_input_type(type_name);
+    }
+
     // Measured (a 0.747 client, P6d): ScreenGui by ScreenGui from the top, the sink's button events, then InputEnded. In a
     // ScreenGui the press reached, InputEnded goes to the objects it reached there (even if the cursor left them); in one
     // it did not, to the objects under the cursor down to its GuiButton / TextBox, which turn Idle though the cursor is on
@@ -2468,9 +2475,6 @@ fn button_up(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<boo
     let unreached: Vec<InstanceId> = receivers.iter().filter(|(_, rank)| !handles(*rank)).map(|(o, _)| *o).collect();
 
     // Measured: gameProcessedEvent of the release follows what is under the release point
-    if !bound {
-        cx.set_last_input_type(type_name);
-    }
     // (a button or TextBox does not process the middle button, measured P6e)
     let processed = detected.is_some() || active_under(cx, &under, button) || (button <= 2.0 && sink.is_some());
     let processed = processed || context_actions::deliver(cx, object)?;
@@ -2590,6 +2594,10 @@ fn wheel(cx: &Cx, event: &Json) -> LuaResult<()> {
         // ScreenGui gets none of it either, and has it from then on: measured, T1)
         reach.sunk.extend(list.iter().copied().filter(|id| !wheeled.contains(id)));
     }
+    // LastInputTypeChanged comes before the GUI's events of the turn (measured: input_order, two 0.751 clients alike)
+    cx.set_last_input_type("MouseWheel");
+    cx.interacted("Mouse")?;
+
     // ScreenGui by ScreenGui (measured, T1): MouseWheelForward / Backward, InputChanged on what has it, InputEnded on what is not
     // under the cursor any more, InputBegan on what is new to it; the ScreenGuis it does not reach keep what they have
     let turning: Vec<(InstanceId, Option<usize>)> = wheeled.iter().map(|&id| (id, ranks.of(cx, id))).collect();
@@ -2647,8 +2655,6 @@ fn wheel(cx: &Cx, event: &Json) -> LuaResult<()> {
             }
         }
     }
-    cx.set_last_input_type("MouseWheel");
-    cx.interacted("Mouse")?;
     // Measured (a 0.747 client, notes/interaction.md "Mouse wheel"): processed when an Active object or a
     // ScrollingFrame with ScrollingEnabled is under the cursor, whether or not anything scrolled (a frame with
     // nothing to scroll or at the end of its range counts, Active or not; ScrollingEnabled = false does not)
@@ -2733,7 +2739,11 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
     cx.set(object, n.KeyCode, Value::EnumItem(code));
     let mouse = cx.i.mouse.get();
     let position = if mouse.placed { vector3(mouse.x - cx.left(), mouse.y - cx.inset(), 0.0) } else { vector3(0.0, 0.0, 0.0) };
-    cx.set_last_input_type(input_type);
+    // A keyboard's key changes the last input type before anything hears the key, a gamepad's button once the bindings have had it
+    // (measured: input_order and play/input/gamepad, two 0.751 clients each)
+    if !is_pad {
+        cx.set_last_input_type(input_type);
+    }
     cx.interacted(input_type)?;
 
     // A focused TextBox takes a keyboard's keys, not a gamepad's (measured, U01: ButtonA reaches the bindings and the
@@ -2820,7 +2830,11 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         cx.flush_states();
         // What the GUI left goes to the bindings, which may sink it, then presses MouseButton1 for each of BindActivate's keys it
         // is (measured, E10)
-        let sunk = !used && (context_actions::deliver(cx, object)? || (!chrome && bound_click(cx, object, true, input_type != "Keyboard")?));
+        let bound = !used && context_actions::deliver(cx, object)?;
+        if is_pad {
+            cx.set_last_input_type(input_type);
+        }
+        let sunk = !used && (bound || (!chrome && bound_click(cx, object, true, is_pad)?));
         let used = used || sunk;
         // Measured (U01): the legacy Mouse's KeyDown for a key nothing took, before UserInputService's event; a key a focused
         // TextBox, a selection or a sinking binding took (gameProcessed true) reaches neither it nor an InputAction
@@ -2889,7 +2903,11 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
             cx.fire(button, n.SecondaryActivated, vec![Value::Instance(object)]);
         }
         cx.flush_states();
-        let processed = taken || context_actions::deliver(cx, object)? || bound_click(cx, object, false, input_type != "Keyboard")?;
+        let bound = taken || context_actions::deliver(cx, object)?;
+        if is_pad {
+            cx.set_last_input_type(input_type);
+        }
+        let processed = bound || bound_click(cx, object, false, is_pad)?;
         if !processed && input_type == "Keyboard" {
             cx.fire_legacy("KeyUp", vec![legacy_key(cx, code)])?;
         }

@@ -5417,6 +5417,50 @@ assert(table.concat(Changes, ",") == "KeyboardAndMouse" and UIS.PreferredInput =
     );
 }
 
+/// UserInputService.LastInputTypeChanged comes before the GUI's events of a click and of a wheel turn, and before a keyboard key's
+/// binding (two 0.751 clients alike); a gamepad button's comes once its binding has run (data/studio/play/input/gamepad.json).
+#[test]
+fn the_last_input_type_changes_before_the_gui_hears_the_mouse_and_after_a_gamepads_binding() {
+    let (lua, engine) = start_with(800.0, 600.0, "play", None);
+    run(
+        &lua,
+        &engine,
+        r##"
+local UIS, CAS = game:GetService("UserInputService"), game:GetService("ContextActionService")
+local Log = {}
+local Gui = Instance.new("ScreenGui")
+Gui.IgnoreGuiInset = true
+Gui.Parent = game:GetService("Players").LocalPlayer.PlayerGui
+local Button = Instance.new("TextButton")
+Button.Position = UDim2.fromOffset(300, 300)
+Button.Size = UDim2.fromOffset(200, 100)
+Button.Parent = Gui
+for _, Name in { "MouseButton1Down", "MouseButton1Up", "MouseButton1Click", "Activated" } do
+	Button[Name]:Connect(function() table.insert(Log, Name) end)
+end
+Button.InputBegan:Connect(function(I) if I.UserInputType ~= Enum.UserInputType.MouseMovement then table.insert(Log, "B " .. I.UserInputType.Name) end end)
+UIS.InputBegan:Connect(function(I) table.insert(Log, "UIS " .. I.UserInputType.Name) end)
+UIS.LastInputTypeChanged:Connect(function(T) if T ~= Enum.UserInputType.MouseMovement then table.insert(Log, "last " .. T.Name) end end)
+CAS:BindAction("G", function(_, State) if State == Enum.UserInputState.Begin then table.insert(Log, "bound") end return Enum.ContextActionResult.Sink end, false, Enum.KeyCode.G, Enum.KeyCode.ButtonX)
+local function Step(Events, Expected)
+	for _, E in Events do
+		Dispatch(E)
+		StepDisplay(1 / 60)
+		Flush()
+	end
+	local Got = table.concat(Log, ", ")
+	table.clear(Log)
+	assert(Got == Expected, Got)
+end
+Step({ { type = "move", x = 400, y = 350 }, { type = "down", x = 400, y = 350, button = 1 } }, "last MouseButton1, MouseButton1Down, B MouseButton1, UIS MouseButton1")
+Step({ { type = "up", x = 400, y = 350, button = 1 } }, "MouseButton1Click, MouseButton1Up, Activated")
+Step({ { type = "key", key = "G", down = true }, { type = "key", key = "G", down = false } }, "last Keyboard, B Keyboard, bound, UIS Keyboard")
+Step({ { type = "wheel", x = 400, y = 350, notches = 1 } }, "last MouseWheel, B MouseWheel")
+Step({ { type = "key", key = "ButtonX", down = true }, { type = "key", key = "ButtonX", down = false } }, "bound, last Gamepad1, UIS Gamepad1")
+"##,
+    );
+}
+
 /// The button size and the frame against the screen below the top bar inset: 35 x 35 at 320 px or less, else 45 x 45
 /// (measured twice at 800x320 / 800x321 without an inset and 800x378 / 800x379 with the 58 px top bar).
 #[test]
@@ -8820,8 +8864,8 @@ end
 /// Button1Down) before its own legacy and UserInputService events, which a taken click makes processed; the tool the last that came
 /// into the character; BindActivate's lists of keys; a pad's bound button. Left out: a client-made tool put into a client-made
 /// model that is no character, which a client does not equip and the engine does outside a loopback run (r-engine backlog
-/// CLIENT-RUN-NPC-EQUIP), and extra.luau's LastInputTypeChanged (a client ran a key's after its handlers, the engine before them,
-/// and a VirtualInputManager move between two keys changed nothing: r-interface backlog KEY-LAST-INPUT-TYPE), and a script's Deactivate
+/// CLIENT-RUN-NPC-EQUIP), and extra.luau's LastInputTypeChanged (its VirtualInputManager keys fired it after their handlers, as a
+/// gamepad's button does; a window's key fires it before them), and a script's Deactivate
 /// and Activate while a bound key is held with no tool to activate (four events in the client, two here: r-engine backlog
 /// TOOL-ACTIVATE-HELD).
 #[test]
