@@ -1062,6 +1062,7 @@ fn a_flipbook_story_renders_with_its_storybooks_react_and_controls() {
     );
     let (lua, engine, mut session) = mount_flipbook(&dir, "Counter.story.luau", Some(&json!({ "label": "Yo" })));
     let ready = session.ready(&lua).unwrap();
+    assert!(ready.get("entries").is_none(), "single stories keep their original ready reply");
     let controls = ready["controls"].as_array().cloned().unwrap_or_default();
     let size = controls.iter().find(|control| control["path"] == json!(["size"])).expect("size control");
     assert_eq!((size["kind"].as_str(), size["value"].as_str(), size["options"].clone()), (Some("choose"), Some("Large"), json!(["Small", "Large"])), "{ready}");

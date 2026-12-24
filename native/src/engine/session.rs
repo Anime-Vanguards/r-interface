@@ -634,8 +634,11 @@ impl Session {
         self.output_sent = self.engine.state.borrow().output.entries.len();
         self.style_links = diagnostics["styleLinks"].as_array().into_iter().flatten().filter_map(Json::as_str).map(str::to_string).collect();
         let mut extra = Map::new();
-        let entries = self.story.state.get::<Option<Vec<String>>>("StoryEntries")?.unwrap_or_default();
-        extra.insert("entries".into(), json!(entries));
+        if let Some(entries) = self.story.state.get::<Option<Vec<String>>>("StoryEntries")?
+            && !entries.is_empty()
+        {
+            extra.insert("entries".into(), json!(entries));
+        }
         extra.insert("controls".into(), match controls {
             Json::Object(map) if map.is_empty() => Json::Array(Vec::new()),
             other => other,
