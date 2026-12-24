@@ -535,6 +535,14 @@
 				"automation/client/play_probe_066/20261218T153547Z"
 			]
 		},
+		"Teleport/TeleportAsync in a Studio play test fails with TeleportInitFailed": {
+			"line": "nothing in 20 s",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_067/2026-12-23-155057-a5e235",
+				"parity/play_probe_067/2026-12-23-142702-d62066"
+			]
+		},
 		"Teleport/TeleportService:SetTeleportGui and GetTeleportGui keep the GUI": {
 			"line": "error GetTeleportGui is not a valid member of TeleportService \"Teleport Service\"",
 			"source": "studio-automation automation/client/play_probe_068/20261218T131749Z",
@@ -831,6 +839,30 @@
 				"automation/client/play_probe_098/20261223T155702Z"
 			]
 		},
+		"Input/TouchRotate's rotation for a quarter turn of two fingers, in degrees or radians": {
+			"line": "rotation 1.571, End",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_099/2026-12-23-162523-d5b4fa",
+				"parity/play_probe_099/2026-12-23-142725-679eab"
+			]
+		},
+		"Input/TouchTapInWorld for a tap on the world and on a button": {
+			"line": "TouchTapInWorld processedByUI false, processedByUI true",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_100/2026-12-23-173415-39fc88",
+				"parity/play_probe_100/2026-12-23-142754-a1ca3b"
+			]
+		},
+		"Input/the delay from touch-down to TouchLongPress Begin": {
+			"line": "Begin after 0.50 s",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_101/2026-12-23-181427-278e53",
+				"parity/play_probe_101/2026-12-23-142817-b0368a"
+			]
+		},
 		"Input/GuiObject.InputChanged for the mouse wheel over a frame": {
 			"line": "InputChanged MouseWheel 1, MouseWheel -1",
 			"studio": "Roblox Studio 0.751.0.7511587",
@@ -874,6 +906,13 @@
 				"automation/client/play_probe_106/20261220T101147Z"
 			]
 		},
+		"Input/the SwipeDirection of a swipe at every 15 degrees, a degree to each side of the diagonals": {
+			"line": "0 Right, 15 Right, 30 Right, 44 Right, 46 Up, 60 Up, 75 Up, 90 Up, 105 Up, 120 Up, 134 Up, 136 Left, 150 Left, 165 Left, 180 Left, 195 Left, 210 Left, 224 Left, 226 Down, 240 Down, 255 Down, 270 Down, 285 Down, 300 Down, 314 Down, 316 Right, 330 Right, 345 Right",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_110/2026-12-23-184902-7aaf17"
+			]
+		},
 		"Input/the order in which a key, a click and a wheel notch over a button fire bound actions, input events and LastInputTypeChanged": {
 			"line": "R over nothing: LastInputTypeChanged Keyboard, action Begin Keyboard, InputBegan Keyboard, action End Keyboard, InputEnded Keyboard; click: LastInputTypeChanged MouseButton1, MouseButton1Down, button InputBegan MouseButton1, sunk InputBegan MouseButton1, MouseButton1Click, MouseButton1Up, Activated, button InputEnded MouseButton1, sunk InputEnded MouseButton1; R over the button: LastInputTypeChanged Keyboard, button InputBegan Keyboard, action Begin Keyboard, InputBegan Keyboard, button InputEnded Keyboard, action End Keyboard, InputEnded Keyboard; wheel: LastInputTypeChanged MouseWheel, button InputBegan MouseWheel, sunk InputChanged MouseWheel",
 			"source": "studio-automation automation/client/play_probe_110/20261223T162945Z",
@@ -883,51 +922,12 @@
 				"automation/client/play_probe_110/20261223T162955Z"
 			]
 		},
-		"Teleport/TeleportAsync in a Studio play test fails with TeleportInitFailed": {
-			"line": "nothing in 20 s",
-			"studio": "Roblox Studio 0.751.0.7511587",
-			"recordings": [
-				"parity/play_probe_067/2026-12-23-155057-a5e235",
-				"parity/play_probe_067/2026-12-23-142702-d62066"
-			]
-		},
-		"Input/TouchRotate's rotation for a quarter turn of two fingers, in degrees or radians": {
-			"line": "rotation 1.571, End",
-			"studio": "Roblox Studio 0.751.0.7511587",
-			"recordings": [
-				"parity/play_probe_099/2026-12-23-162523-d5b4fa",
-				"parity/play_probe_099/2026-12-23-142725-679eab"
-			]
-		},
-		"Input/TouchTapInWorld for a tap on the world and on a button": {
-			"line": "TouchTapInWorld processedByUI false, processedByUI true",
-			"studio": "Roblox Studio 0.751.0.7511587",
-			"recordings": [
-				"parity/play_probe_100/2026-12-23-173415-39fc88",
-				"parity/play_probe_100/2026-12-23-142754-a1ca3b"
-			]
-		},
-		"Input/the delay from touch-down to TouchLongPress Begin": {
-			"line": "Begin after 0.50 s",
-			"studio": "Roblox Studio 0.751.0.7511587",
-			"recordings": [
-				"parity/play_probe_101/2026-12-23-181427-278e53",
-				"parity/play_probe_101/2026-12-23-142817-b0368a"
-			]
-		},
 		"Teleport/what a Studio play test reports for two teleports at once, for a server that is not there and for a place that is not there": {
 			"line": "no event in 28 s; the server's calls: first error Invalid placeId., second error Invalid placeId., no such server error Invalid placeId., no such place error Unable to look up the experience of the teleport destination.",
 			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
 				"parity/play_probe_110/2026-12-23-181709-f33402",
 				"parity/play_probe_110/2026-12-23-142944-c69a80"
-			]
-		},
-		"Input/the SwipeDirection of a swipe at every 15 degrees, a degree to each side of the diagonals": {
-			"line": "0 Right, 15 Right, 30 Right, 44 Right, 46 Up, 60 Up, 75 Up, 90 Up, 105 Up, 120 Up, 134 Up, 136 Left, 150 Left, 165 Left, 180 Left, 195 Left, 210 Left, 224 Left, 226 Down, 240 Down, 255 Down, 270 Down, 285 Down, 300 Down, 314 Down, 316 Right, 330 Right, 345 Right",
-			"studio": "Roblox Studio 0.751.0.7511587",
-			"recordings": [
-				"parity/play_probe_110/2026-12-23-184902-7aaf17"
 			]
 		},
 		"Sound/a loaded Sound plays half its length at PlaybackSpeed 2 and twice its length at 0.5": {
@@ -953,6 +953,51 @@
 			"recordings": [
 				"parity/play_probe_115/2026-12-23-223849-ba29b4",
 				"parity/play_probe_115/2026-12-23-223909-b1d34e"
+			]
+		},
+		"World input/a touched pickup is removed and paid once, and the player's score follows": {
+			"line": "coin there true, then false; Coins 0, then 1 after 1 change(s)",
+			"source": "studio-automation automation/client/play_probe_114/20261224T032914Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_114/20261224T032914Z",
+				"automation/client/play_probe_114/20261224T033022Z"
+			]
+		},
+		"Character/walking onto a Seat sits, a jump leaves it, and what Occupant, SeatPart and Sit read": {
+			"line": "on it: Occupant Humanoid, SeatPart ProbeSeat, Sit true; after the jump: Occupant nil, SeatPart nil, Sit false; Seated fired true ProbeSeat, false nil",
+			"source": "studio-automation automation/client/play_probe_115/20261224T032927Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_115/20261224T032927Z",
+				"automation/client/play_probe_115/20261224T033142Z"
+			]
+		},
+		"Character/W and D drive a VehicleSeat's Throttle and Steer": {
+			"line": "SeatPart ProbeSeat; Throttle 0 0.00, Steer 0 0.00; W Throttle 1 1.00, Steer 0 0.00; D Throttle 0 -0.00, Steer 1 1.00; released Throttle 0 -0.00, Steer 0 0.00",
+			"source": "studio-automation automation/client/play_probe_116/20261224T032955Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_116/20261224T032955Z",
+				"automation/client/play_probe_116/20261224T033131Z"
+			]
+		},
+		"Character/walking off a 6 stud ledge falls, lands and walks on": {
+			"line": "Freefall Landed Running, came down 6.00",
+			"source": "studio-automation automation/client/play_probe_117/20261224T033100Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_117/20261224T033100Z",
+				"automation/client/play_probe_117/20261224T033118Z"
+			]
+		},
+		"Character/walking up a 1 stud step": {
+			"line": "no change of state, rose 1.00",
+			"source": "studio-automation automation/client/play_probe_118/20261224T033039Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_118/20261224T033039Z",
+				"automation/client/play_probe_118/20261224T033152Z"
 			]
 		}
 	}

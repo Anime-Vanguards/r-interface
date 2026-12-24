@@ -259,5 +259,24 @@
 	"Input/the order in which a key, a click and a wheel notch over a button fire bound actions, input events and LastInputTypeChanged": {},
 	"Input/the delay from touch-down to TouchLongPress Begin": {
 		"tol": 0.05
+	},
+	"World input/a touched pickup is removed and paid once, and the player's score follows": {
+		"setup": "coin"
+	},
+	"Character/walking onto a Seat sits, a jump leaves it, and what Occupant, SeatPart and Sit read": {
+		"setup": "seat"
+	},
+	"Character/W and D drive a VehicleSeat's Throttle and Steer": {
+		"place": "roblox-scripts",
+		"setup": "vehicle seat",
+		"tol": 0.02
+	},
+	"Character/walking off a 6 stud ledge falls, lands and walks on": {
+		"setup": "ledge",
+		"tol": 0.05
+	},
+	"Character/walking up a 1 stud step": {
+		"setup": "step",
+		"tol": 0.05
 	}
 }

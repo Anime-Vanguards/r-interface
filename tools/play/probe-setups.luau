@@ -120,3 +120,32 @@ Setups["teleport"] = function()
 		end)
 	end)
 end
+Setups["coin"] = function()
+	local Stats = Instance.new("Folder")
+	Stats.Name = "leaderstats"
+	local Coins = Instance.new("IntValue")
+	Coins.Name = "Coins"
+	Coins.Parent = Stats
+	Stats.Parent = Player
+	local Coin = Block("ProbeCoin", "Part", Vector3.new(3, 3, 1), Base + Look * 5 + Vector3.new(0, 2, 0))
+	Coin.CanCollide = false
+	local Taken = false
+	Coin.Touched:Connect(function(Other)
+		if not Taken and Other:IsDescendantOf(Character) then
+			Taken = true
+			Coins.Value += 1
+			Coin:Destroy()
+		end
+	end)
+end
+Setups["vehicle seat"] = function()
+	Block("ProbeSeat", "VehicleSeat", Vector3.new(2, 1, 2), Base + Look * 4 + Vector3.new(0, 0.5, 0))
+end
+-- (the character stands on the SpawnLocation, 1 stud above the floor)
+Setups["ledge"] = function()
+	Character:PivotTo(Character:GetPivot() + Vector3.new(0, 5.1, 0))
+	Block("ProbeLedge", "Part", Vector3.new(8, 6, 8), Base + Vector3.new(0, 3, 0))
+end
+Setups["step"] = function()
+	Block("ProbeStep", "Part", Vector3.new(8, 2, 20), Base + Look * 12 + Vector3.new(0, 1, 0))
+end

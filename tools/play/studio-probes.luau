@@ -1480,4 +1480,82 @@ Probe("Sound", "a PlaybackRegion's TimePosition: where it starts, that it stays 
 	end
 	return table.concat(Out, "; ")
 end)
+
+-- Pieces of a round of a game: a pickup, seats, a ledge and a step
+Probe("World input", "a touched pickup is removed and paid once, and the player's score follows", "https://create.roblox.com/docs/reference/engine/classes/BasePart", "server: a part named ProbeCoin 5 studs ahead that a character's touch removes and adds 1 to the player's leaderstats.Coins; the probe walks through it", function()
+	local Coins = Player:WaitForChild("leaderstats"):WaitForChild("Coins")
+	local Before, Changes = Coins.Value, 0
+	local C = Coins.Changed:Connect(function()
+		Changes += 1
+	end)
+	local There = workspace:FindFirstChild("ProbeCoin") ~= nil
+	Walk(1)
+	Waits(1)
+	C:Disconnect()
+	return string.format("coin there %s, then %s; Coins %d, then %d after %d change(s)", tostring(There), tostring(workspace:FindFirstChild("ProbeCoin") ~= nil), Before, Coins.Value, Changes)
+end)
+Probe("Character", "walking onto a Seat sits, a jump leaves it, and what Occupant, SeatPart and Sit read", "https://create.roblox.com/docs/reference/engine/classes/Seat", "server: a Seat 4 studs ahead; the probe walks onto it with Humanoid:Move and sets Humanoid.Jump", function()
+	local Seat = workspace:WaitForChild("ProbeSeat")
+	local Events = {}
+	local C = Humanoid().Seated:Connect(function(Active, Part)
+		table.insert(Events, tostring(Active) .. " " .. tostring(Part))
+	end)
+	local function Now()
+		return string.format("Occupant %s, SeatPart %s, Sit %s", tostring(Seat.Occupant), tostring(Humanoid().SeatPart), tostring(Humanoid().Sit))
+	end
+	local Until = os.clock() + 3
+	while not Humanoid().SeatPart and os.clock() < Until do
+		Walk(0.1)
+	end
+	Waits(0.5)
+	local On = Now()
+	Jump()
+	Waits(0.5)
+	local Off = Now()
+	C:Disconnect()
+	return string.format("on it: %s; after the jump: %s; Seated fired %s", On, Off, if #Events > 0 then table.concat(Events, ", ") else "never")
+end)
+Probe("Character", "W and D drive a VehicleSeat's Throttle and Steer", "https://create.roblox.com/docs/reference/engine/classes/VehicleSeat", "server: a VehicleSeat 4 studs ahead; the probe walks onto it with Humanoid:Move; keyboard: hold W, then D", function()
+	local Seat = workspace:WaitForChild("ProbeSeat")
+	local Until = os.clock() + 3
+	while not Humanoid().SeatPart and os.clock() < Until do
+		Walk(0.1)
+	end
+	Waits(0.5)
+	local function Now()
+		return string.format("Throttle %d %.2f, Steer %d %.2f", Seat.Throttle, Seat.ThrottleFloat, Seat.Steer, Seat.SteerFloat)
+	end
+	local Out = { "SeatPart " .. tostring(Humanoid().SeatPart), Now() }
+	for _, Code in { Enum.KeyCode.W, Enum.KeyCode.D } do
+		Press(Code)
+		Waits(0.5)
+		table.insert(Out, Code.Name .. " " .. Now())
+		Release(Code)
+		Waits(0.5)
+	end
+	table.insert(Out, "released " .. Now())
+	return table.concat(Out, "; ")
+end)
+Probe("Character", "walking off a 6 stud ledge falls, lands and walks on", HUMANOID, "server: the character on a 6 stud block; the probe walks off it with Humanoid:Move", function()
+	local States = {}
+	local Start = Root().Position.Y
+	local C = Humanoid().StateChanged:Connect(function(_, New)
+		table.insert(States, New.Name)
+	end)
+	Walk(1.2)
+	Waits(0.3)
+	C:Disconnect()
+	return string.format("%s, came down %.2f", if #States > 0 then table.concat(States, " ") else "no change of state", Start - Root().Position.Y)
+end)
+Probe("Character", "walking up a 1 stud step", HUMANOID, "server: a block 1 stud higher than the SpawnLocation, from its edge on; the probe walks onto it with Humanoid:Move", function()
+	local States = {}
+	local Start = Root().Position.Y
+	local C = Humanoid().StateChanged:Connect(function(_, New)
+		table.insert(States, New.Name)
+	end)
+	Walk(0.6)
+	Waits(0.5)
+	C:Disconnect()
+	return string.format("%s, rose %.2f", if #States > 0 then table.concat(States, " ") else "no change of state", Root().Position.Y - Start)
+end)
 return Probes
