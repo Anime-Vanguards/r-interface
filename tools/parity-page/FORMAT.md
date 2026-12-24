@@ -21,7 +21,8 @@ out beside it.
 
 A total is always what matches, plus what is close, plus what differs, plus what isn't measured. The share is what matches, of
 that total. So calling a case "Close" or "Not measured" never raises a share, and every page shows how many of its cases aren't
-measured.
+measured. The first page's total counts a case once, though two categories may list it (the same file and name, up to the folder in
+front of the name).
 
 A close case is one of its group's `failing` cases with `"close": true`. The collector that sets it does so by one rule for all of a
 category's cases, and the category's "How it's measured" states the rule. Only a site with close cases shows the state.
@@ -32,11 +33,11 @@ which cases may give it.
 ## Reasons
 
 Every case that isn't measured or doesn't apply has a reason from the list in `states.mjs`. A collector names it by its key, and
-the pages show its sentence. A key that isn't in the list stops the collector and the build. A longer explanation can follow as
-the case's `note`, where it helps a reader.
+the pages show its words. A key that isn't in the list stops the collector and the build. A longer explanation can follow as
+the case's `note`, where it helps a reader; the pages fold it away.
 
-A new reason is a change to `states.mjs` in all three repositories. It is one plain sentence for someone who uses the library and
-has never seen the tools here, and it says what is missing.
+A new reason is a change to `states.mjs` in all three repositories. It is four plain words at most, for someone who uses the library
+and has never seen the tools here, and it says what is missing.
 
 A test or a comment in the source names a reason in brackets: `not measured (no-recording)`, or
 `not measured (not-recordable): <explanation>`.
@@ -54,7 +55,6 @@ now. The build refuses the words older pages used, such as "unscored" or "queued
 	"commit": "<sha>",
 	"version": "0.19.0",
 	"measured": "2026-12-03T12:00:00Z",
-	"notice": "One sentence a reader needs to read the numbers, on the first page.",
 	"categories": [{
 		"id": "physics",
 		"name": "Physics",
@@ -77,14 +77,14 @@ now. The build refuses the words older pages used, such as "unscored" or "queued
 }
 ```
 
-- `notice`, `version`, `how`, `title`, `passing`, `notMeasured` and `notApplicable` may be left out.
+- `version`, `how`, `title`, `passing`, `notMeasured` and `notApplicable` may be left out.
 - A group's `name` is its folder on the site, and links and other files point at it. `title`, when given, is what the page shows.
 - `failing` holds the cases that differ, all of them. `total` is `match` plus the lengths of `failing` and `notMeasured`.
 - `passing` may name fewer cases than `match`; the page counts the rest in one row.
 - A case may have a `note`, a `path` and a `line` in the repository, and a `url` (a page of Roblox's documentation).
 - A failing case made of several results gives `match` and `total`, in the `unit` it counts. The page draws them as a small bar.
 - `"installed": { "studio": "...", "date": "...", "commit": "..." }` on a case that matches or differs says that it was checked on
-  our own PC, which has Roblox Studio installed. The page says how many were.
+  our own PC, which has Roblox Studio installed. The category's "How it's measured" says how many were.
 
 `validate()` in `render.mjs` checks all of this, and `build.mjs` builds nothing from data that has a problem.
 
@@ -115,11 +115,17 @@ into the site's `frames/` exactly the files the results show; it refuses results
 
 ## The pages
 
-One level per page: the engine's categories, a category's groups, a group's cases and a case's results. A row has its bar, the
-share that matches and the number of cases in each state. In a bar, green matches, red differs and grey isn't measured.
+One level per page: the engine's categories, a category's groups, a group's cases and a case's results. Each opens with its own row,
+the engine's page with the site's total. A row has its bar, the share that matches and the number of cases in each state; a state
+with none has an empty cell, and a list has no column for a state none of its rows has. In a bar, green matches, red differs and
+grey isn't measured.
+
+The pages show names, numbers and bars, and no sentences. What a reader may ask for is one step away: a category's `match`, `roblox`
+and `how` are its "How it's measured" page, and a case's `note` is its title and, once for all that share it, under "Why".
 
 Rows that match in full come after the others. A group's page lists the cases that differ, the worst share first, then the ones
-not measured under their reasons, then the matching ones, and last the ones that don't apply. A case that differs as a whole, with
+not measured under their reasons, then the matching ones, and last, folded away, the ones that don't apply. A group with nothing
+else has no row and no page. A case that differs as a whole, with
 no counts, has a red square. Dark mode takes a softer green, which also stands further from the red for colorblind readers.
 
 Every page reads without scripts. `page.js` only shows a tapped result square's line on a touch screen, which shows no titles.

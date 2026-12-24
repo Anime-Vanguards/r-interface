@@ -226,10 +226,8 @@ test('the page counts them in its bars, says how many our own PC checked and whe
 		broken.categories[0].groups[0].passing[1].installed = true;
 		assert.ok(validate(broken).length > 0);
 		const pages = Object.fromEntries(renderSite(data).map((p) => [p.dir, p.html]));
-		for (const [at, n] of [['c/', 2], ['c/modes/', 1], ['api-x/camera/', 2]]) assert.match(pages[at], new RegExp(`${n} checked on our own PC with Roblox Studio`), at);
-		assert.equal(pages['c/modes/'].match(/<span class="where">our PC<\/span>/g).length, 1);
 		// (two groups' runs, each date)
-		assert.match(pages['c/modes/'], /18 December 2026/);
-		assert.match(pages['api-x/camera/'], /18 December 2026.*19 December 2026/);
+		assert.match(pages['c/how/'], /2 cases were checked on our own PC with Roblox Studio, from 18 December 2026 to 19 December 2026\./);
+		assert.match(pages['api-x/how/'], /2 cases were checked on our own PC with Roblox Studio, from 18 December 2026 to 19 December 2026\./);
 	});
 });

@@ -31,7 +31,6 @@ export function validate(data) {
 	if (data.schema !== SCHEMA) problems.push(`schema is ${data.schema}, expected ${SCHEMA}`);
 	if (!ENGINES.some((e) => e.key === data.engine)) problems.push(`unknown engine ${data.engine}`);
 	for (const field of ['repo', 'commit', 'measured']) if (typeof data[field] !== 'string' || !data[field]) problems.push(`missing ${field}`);
-	problems.push(...sentenceProblems(data, ['notice'], 'the page'));
 	if (!Array.isArray(data.categories)) return [...problems, 'categories is not a list'];
 	const ids = new Set();
 	for (const cat of data.categories) {
@@ -44,6 +43,7 @@ export function validate(data) {
 		if (cat.how !== undefined && (!Array.isArray(cat.how) || !cat.how.length || cat.how.some((p) => typeof p !== 'string' || !p))) problems.push(`${where}: bad how`);
 		else for (const p of cat.how ?? []) problems.push(...sentenceProblems({ how: p }, ['how'], where));
 		if (!Array.isArray(cat.groups) || cat.groups.length === 0) { problems.push(`${where}: no groups`); continue; }
+		if (!cat.groups.some((g) => g?.total > 0)) problems.push(`${where}: no case counts in its total`);
 		for (const g of cat.groups) {
 			if (!g || typeof g.name !== 'string') { problems.push(`${where}: a group has no name`); continue; }
 			problems.push(...groupProblems(g, data.engine, `${where}, group ${g.name}`));
@@ -203,14 +203,31 @@ export function totals(item) {
 	return t;
 }
 
-// The cases of a category or a group that were checked on our own PC, matching or not (README.md)
-const fromPc = (item) => (item.groups ?? [item]).flatMap((g) => [...g.failing, ...(g.passing ?? [])].filter((c) => c.installed));
-function pcLine(item) {
-	const cases = fromPc(item);
-	if (!cases.length) return '';
+// The whole site's cases by state, each counted once: a case that a second category lists too (a night scene that is among the scenes, a
+// physics script that is among the scripts) has the same file and name there, up to the folder in front of the name.
+export function siteTotals(data) {
+	const home = new Map();
+	const groups = data.categories.flatMap((cat) => cat.groups.map((g) => {
+		const once = (cases = []) => cases.filter((c) => {
+			if (!c.path) return true;
+			const key = `${c.path}\n${c.name.split('/').at(-1)}`;
+			if (!home.has(key)) home.set(key, cat);
+			return home.get(key) === cat;
+		});
+		const passing = once(g.passing), failing = once(g.failing), notMeasured = once(g.notMeasured);
+		const match = g.match - ((g.passing?.length ?? 0) - passing.length);
+		return { match, failing, notMeasured, notApplicable: g.notApplicable, total: match + failing.length + notMeasured.length };
+	}));
+	return totals({ groups });
+}
+
+// How many of a category's cases were checked on our own PC, matching or not, and when (README.md)
+function pcLine(cat) {
+	const cases = cat.groups.flatMap((g) => [...g.failing, ...(g.passing ?? [])].filter((c) => c.installed));
+	if (!cases.length) return [];
 	const days = [...new Set(cases.map((c) => day(c.installed.date)))].sort();
 	const when = days.length === 1 ? `on ${date(days[0])}` : `from ${date(days[0])} to ${date(days.at(-1))}`;
-	return `<p class="more" data-prose>${count(cases.length)} checked on our own PC with Roblox Studio, ${when}</p>`;
+	return [`${count(cases.length)} ${cases.length === 1 ? 'case was' : 'cases were'} checked on our own PC with Roblox Studio, ${when}.`];
 }
 
 // One decimal, rounded down, so a category that misses even one case never reads 100%.
@@ -259,20 +276,22 @@ function bar({ match, close = 0, differ = 0, notMeasured = 0 }) {
 }
 
 // The states a row counts, in their columns, each with its word: a list's head shows the words on a wide screen, the rows on a
-// phone (page.css). The one for close cases is there only on a site that has some.
+// phone (page.css). A list has a column only for the states some row of it has, and a row with none leaves its cell empty, so the
+// numbers that are there stand out.
 const COUNTED = [['matches', 'match'], ['close', 'close'], ['differs', 'differ'], ['notMeasured', 'notMeasured']];
 const hasClose = (data) => data.categories.some((cat) => totals(cat).close > 0);
 const counted = (data) => COUNTED.filter(([state]) => state !== 'close' || hasClose(data));
 const cls = (state) => (state === 'notMeasured' ? 'not-measured' : state);
+const counts = (n, states, titles) => `<span class="counts">${states.map(([state, key]) => (n[key]
+	? `<span class="n ${cls(state)}"${titles ? ` title="${esc(MEANINGS[state])}"` : ''}><span class="state">${esc(STATES[state])}</span> ${count(n[key])}</span>`
+	: `<span class="n ${cls(state)}"></span>`)).join('')}</span>`;
 const heads = (states) => `<div class="row heads" aria-hidden="true">${states.map(([state]) => `<span class="n ${cls(state)}" title="${esc(MEANINGS[state])}">${esc(STATES[state])}</span>`).join('')}</div>`;
 
-// A row of cases (a category or a group): its name, its bar, the share that matches and how many cases are in each state. With a
-// page below it, it is a link to that page. One with nothing in its total says how many cases don't apply.
-function row({ label, href, counts, tag = 'span' }, states) {
+// A row of cases (the engine, a category or a group): its name, its bar, the share that matches and how many cases are in each state.
+// With a page below it, it is a link to that page.
+function row({ label, href, counts: n, tag = 'span' }, states) {
 	const head = `<${tag} class="name">${label}</${tag}>`;
-	const figures = counts.total === 0
-		? `<span class="none">${esc(STATES.notApplicable)} ${count(counts.notApplicable)}</span>`
-		: `${bar(counts)}<span class="share">${percent(counts.match, counts.total)}</span><span class="counts">${states.map(([state, key]) => `<span class="n ${cls(state)}"><span class="state">${esc(STATES[state])}</span> ${count(counts[key])}</span>`).join('')}</span>`;
+	const figures = `${bar(n)}<span class="share">${percent(n.match, n.total)}</span>${counts(n, states, !href)}`;
 	return href ? `<a class="row" href="${esc(href)}">${head}${figures}</a>` : `<div class="row">${head}${figures}</div>`;
 }
 
@@ -286,8 +305,16 @@ function caseRow({ label, match, total, href, passing, close, tag = 'span' }) {
 	return href ? `<a class="row" href="${esc(href)}">${head}${figures}</a>` : `<div class="row">${head}${figures}</div>`;
 }
 
-// A case in a list: its row and, on a line of its own, its note
-const listed = (c, body) => `<li${c.anchor ? ` id="${esc(c.anchor)}"` : ''}>${body}${c.note ? `<p class="note" data-prose>${esc(c.note)}</p>` : ''}</li>`;
+// A case in a list: its row, with its note as its title
+const listed = (c, body) => `<li${c.anchor ? ` id="${esc(c.anchor)}"` : ''}${c.note ? ` title="${esc(c.note)}"` : ''}>${body}</li>`;
+
+// The notes of a list's cases, folded away below it: each once, after the cases it is about, or how many they are (each has it as its title)
+function whyBody(list) {
+	const notes = new Map();
+	for (const c of list) if (c.note) notes.set(c.note, [...(notes.get(c.note) ?? []), c.label]);
+	if (!notes.size) return '';
+	return `<details class="why"><summary>Why</summary>${[...notes].map(([note, labels]) => `<p><b>${labels.length > 3 ? `${count(labels.length)} cases` : labels.join(', ')}</b> ${esc(note)}</p>`).join('')}</details>`;
+}
 
 // The width of a list of cases' counts column: its longest N / M, so the bars line up down the list
 function countWidth(items) {
@@ -298,7 +325,10 @@ function countWidth(items) {
 // A list's rows, with the ones that match in full moved below the rest, each part in its own order, so what still differs leads
 // and what matches is still there, in green
 const met = (i) => i.counts.total > 0 && i.counts.match === i.counts.total;
-const rows = (items, states) => `${heads(states)}<ul class="rows">${[...items.filter((i) => !met(i)), ...items.filter(met)].map((i) => `<li>${row(i, states)}</li>`).join('')}</ul>`;
+const rows = (items) => {
+	const states = COUNTED.filter(([, key]) => items.some((i) => i.counts[key] > 0));
+	return `<div class="list" style="--states:${states.length}">${heads(states)}<ul class="rows">${[...items.filter((i) => !met(i)), ...items.filter(met)].map((i) => `<li>${row(i, states)}</li>`).join('')}</ul></div>`;
+};
 
 function source(data, item) {
 	if (!item.path) return '';
@@ -387,25 +417,24 @@ function byReason(list) {
 	return [...reasons].sort((a, b) => b[1].length - a[1].length);
 }
 
+// The cases outside the total are in no number on the page, so their list is folded away
+const section = (state, n, body) => (state === 'notApplicable'
+	? `<details class="apart"><summary>${esc(STATES[state])} <span>${count(n)}</span></summary>${body}</details>`
+	: `<section>${heading(state, n)}${body}</section>`);
+
 // How many of a category's cases are in a state, by reason
 function reasonsBody(cat, state) {
 	const list = cat.groups.flatMap((g) => g[state] ?? []);
 	if (!list.length) return '';
-	return `<section>${heading(state, list.length)}<ul class="reasons">${byReason(list).map(([key, of]) => `<li><span>${count(of.length)}</span> <span data-prose>${esc(reasonText(state, key))}</span></li>`).join('')}</ul></section>`;
+	return section(state, list.length, `<ul class="reasons">${byReason(list).map(([key, of]) => `<li><span>${count(of.length)}</span> <span>${esc(reasonText(state, key))}</span></li>`).join('')}</ul>`);
 }
 
-// A group's cases in a state, under the reason they share. An explanation that several of them share is given once, above them.
+// A group's cases in a state, under the reason they share; a reason they all share needs no number of its own
 function apartBody(list, state) {
 	if (!list.length) return '';
 	const named = (c) => listed(c, `<div class="row"><span class="name">${c.url ? `<a href="${esc(c.url)}">${c.label}</a>` : c.label}</span></div>`);
-	const names = (of) => (of.length ? `<ul class="cases">${of.map(named).join('')}</ul>` : '');
-	return `<section>${heading(state, list.length)}${byReason(list).map(([key, of]) => {
-		const notes = new Map();
-		for (const c of of) if (c.note) notes.set(c.note, [...(notes.get(c.note) ?? []), c]);
-		const alone = of.filter((c) => !c.note || notes.get(c.note).length === 1);
-		const shared = [...notes].filter(([, cases]) => cases.length > 1);
-		return `<h3 data-prose>${esc(reasonText(state, key))} <span>${count(of.length)}</span></h3>${names(alone)}${shared.map(([note, cases]) => `<p class="note" data-prose>${esc(note)}</p>${names(cases.map((c) => ({ ...c, note: undefined })))}`).join('')}`;
-	}).join('')}</section>`;
+	const reasons = byReason(list);
+	return section(state, list.length, reasons.map(([key, of]) => `<h3>${esc(reasonText(state, key))}${reasons.length > 1 ? ` <span>${count(of.length)}</span>` : ''}</h3><ul class="cases">${of.map(named).join('')}</ul>`).join('') + whyBody(list));
 }
 
 // A group's cases by state: the ones that differ, worst share first; the close ones, likewise; the ones not measured, by reason; the matching ones in their
@@ -417,9 +446,9 @@ function casesBody(g, kids) {
 	const failing = worstFirst.filter((c) => !c.close), close = worstFirst.filter((c) => c.close);
 	const passing = [...kids.matches];
 	const unnamed = g.match - passing.length;
-	if (unnamed > 0) passing.push({ label: `${count(unnamed)}${passing.length ? ' more' : ''}, not listed by name`, match: unnamed, total: unnamed });
+	if (unnamed > 0) passing.push({ label: `${count(unnamed)} ${passing.length ? 'more' : unnamed === 1 ? 'case' : 'cases'}`, match: unnamed, total: unnamed });
 	const width = countWidth([...failing, ...close, ...passing]);
-	const cases = (list) => `<ul class="cases"${width}>${list.map((c) => listed(c, caseRow(c))).join('')}</ul>`;
+	const cases = (list) => `<ul class="cases"${width}>${list.map((c) => listed(c, caseRow(c))).join('')}</ul>${whyBody(list)}`;
 	return [
 		failing.length ? `<section>${heading('differs', failing.length)}${cases(failing)}</section>` : '',
 		close.length ? `<section>${heading('close', close.length)}${cases(close)}</section>` : '',
@@ -433,36 +462,31 @@ function casesBody(g, kids) {
 // '<category>/<group>/<case>/' for each case that has results.
 export function renderSite(data, results = null) {
 	const engine = ENGINES.find((e) => e.key === data.engine);
-	const states = counted(data);
 	const pages = [];
 	const page = (dir, crumbs, body) => pages.push({ dir, html: shell(data, engine, crumbs, body) });
 
 	const catKids = data.categories.map((cat) => ({ cat, label: esc(cat.name), href: `${cat.id}/`, counts: totals(cat) }));
-	const notice = data.notice ? `<p class="more" data-prose>${esc(data.notice)}</p>` : '';
-	page('', [], catKids.length ? `${rows(catKids, states)}${notice}` : '<p>No categories yet.</p>');
+	page('', [], catKids.length ? rows(catKids) : '<p>No categories yet</p>');
 
 	for (const { cat, counts } of catKids) {
 		const groupSlugs = slugs(cat.groups.map((g) => g.name));
-		const groupKids = cat.groups.map((g, i) => ({ g, label: esc(g.title ?? g.name), href: `${groupSlugs[i]}/`, counts: totals(g) }));
+		// (a group with nothing in its total has no row and no page: its cases are among the category's that don't apply)
+		const groupKids = cat.groups.map((g, i) => ({ g, label: esc(g.title ?? g.name), href: `${groupSlugs[i]}/`, counts: totals(g) })).filter((k) => k.counts.total > 0);
 		const catCrumb = { label: cat.name, counts };
 		// (how it is measured: a page of its own beside the groups', its folder unique among theirs)
-		const how = [...(cat.roblox ? [`Compared with ${cat.roblox}.`] : []), ...(cat.how ?? []), COUNTING];
+		const how = [cat.match, ...(cat.roblox ? [`Compared with ${cat.roblox}.`] : []), ...(cat.how ?? []), ...pcLine(cat), COUNTING];
 		const howDir = slugs([...cat.groups.map((g) => g.name), 'How']).at(-1);
-		const rule = `<span data-prose>${esc(cat.match)}</span> <a href="${howDir}/">How it's measured</a>`;
-		page(`${cat.id}/`, [catCrumb], `<p class="rule">${rule}</p>${rows(groupKids, states)}${reasonsBody(cat, 'notMeasured')}${reasonsBody(cat, 'notApplicable')}${pcLine(cat)}`);
+		page(`${cat.id}/`, [catCrumb], `${rows(groupKids)}${reasonsBody(cat, 'notMeasured')}${reasonsBody(cat, 'notApplicable')}<p class="more"><a href="${howDir}/">How it's measured</a></p>`);
 		page(`${cat.id}/${howDir}/`, [catCrumb, { label: "How it's measured" }], `<div class="how" data-prose>${how.map((p) => `<p>${esc(p)}</p>`).join('')}</div>`);
 
-		for (const [i, { g, counts: groupCounts }] of groupKids.entries()) {
-			const groupDir = `${cat.id}/${groupSlugs[i]}/`;
+		for (const { g, href, counts: groupCounts } of groupKids) {
+			const groupDir = `${cat.id}/${href}`;
 			const groupCrumb = { label: g.title ?? g.name, counts: groupCounts };
 			const anchors = caseAnchors(g);
-			// (a case checked on our own PC is marked where others beside it were not)
-			const pc = fromPc(g).length, mixed = pc > 0 && pc < g.match + g.failing.length;
 			const measured = (c, passing) => {
 				const r = own(own(own(results?.categories, cat.id), g.name), c.name);
 				const figures = r ? { match: r.lines.length - r.differ.length, total: r.lines.length } : { match: c.match, total: c.total };
-				const label = c.installed && mixed ? `${name(c.name)} <span class="where">our PC</span>` : name(c.name);
-				return { ...c, ...figures, r, passing, label, href: r ? `${anchors.get(c)}/` : undefined, anchor: anchors.get(c) };
+				return { ...c, ...figures, r, passing, label: name(c.name), href: r ? `${anchors.get(c)}/` : undefined, anchor: anchors.get(c) };
 			};
 			const apart = (c) => ({ ...c, label: name(c.name), anchor: anchors.get(c) });
 			const kids = {
@@ -471,7 +495,7 @@ export function renderSite(data, results = null) {
 				notMeasured: (g.notMeasured ?? []).map(apart),
 				notApplicable: (g.notApplicable ?? []).map(apart),
 			};
-			page(groupDir, [catCrumb, groupCrumb], `${casesBody(g, kids)}${pcLine(g)}`);
+			page(groupDir, [catCrumb, groupCrumb], casesBody(g, kids));
 
 			for (const kid of [...kids.differs, ...kids.matches].filter((k) => k.r)) {
 				page(`${groupDir}${kid.href}`, [catCrumb, groupCrumb, { label: kid.name, match: kid.match, total: kid.total, close: kid.close }], resultsBody(data, kid, kid.r, 3));
@@ -481,8 +505,8 @@ export function renderSite(data, results = null) {
 	return pages;
 }
 
-// A page: the tabs to the three engines' sites, the breadcrumb (each crumb a link but the last), the current item's
-// own row, then its body. crumbs are the levels below the engine, each { label } with its `counts` (a category or a group) or its
+// A page: the tabs to the three engines' sites, the breadcrumb (each crumb a link but the last; none on the engine's own page), the
+// current item's own row (the engine's is its total), then its body. crumbs are the levels below the engine, each { label } with its `counts` (a category or a group) or its
 // `match` and `total` (a case).
 function shell(data, engine, crumbs, body) {
 	const depth = crumbs.length;
@@ -494,13 +518,11 @@ function shell(data, engine, crumbs, body) {
 	const crumbItems = trail.map((c, k) => (k === depth
 		? `<li aria-current="page">${name(c.label)}</li>`
 		: `<li><a href="${up(depth - k)}">${name(c.label)}</a></li>`)).join('');
-	const current = crumbs.at(-1);
-	const label = current ? name(current.label) : '';
-	const ownRow = !current ? ''
-		: current.counts ? `<div class="own">${row({ label, counts: current.counts, tag: 'h1' }, counted(data))}</div>\n`
+	const current = crumbs.at(-1) ?? { label: engine.key, counts: data.categories.length ? siteTotals(data) : undefined };
+	const label = name(current.label);
+	const ownRow = current.counts ? `<div class="own">${row({ label, counts: current.counts, tag: 'h1' }, COUNTED)}</div>\n`
 		: current.total !== undefined ? `<div class="own case"${countWidth([current])}>${caseRow({ label, match: current.match, total: current.total, close: current.close, tag: 'h1' })}</div>\n`
 		: `<div class="own"><h1 class="name">${label}</h1></div>\n`;
-	const site = depth ? `<a class="site" href="${up(depth)}">Parity with Roblox</a>` : '<h1 class="site">Parity with Roblox</h1>';
 	const title = [...trail].reverse().map((c) => c.label).join(' · ');
 	const repoHref = `https://github.com/${data.repo}`;
 	const version = data.version ? ` v${esc(data.version)}` : '';
@@ -515,10 +537,9 @@ function shell(data, engine, crumbs, body) {
 <script type="module" src="${up(depth)}page.js"></script>
 </head>
 <body>
-<header>${site}<nav class="tabs" aria-label="Engines">${tabs}</nav></header>
-<main${hasClose(data) ? ' class="with-close"' : ''}>
-<nav class="crumbs" aria-label="Breadcrumb"><ol>${crumbItems}</ol></nav>
-${ownRow}${body}
+<header><a class="site" href="${up(depth)}">Parity with Roblox</a><nav class="tabs" aria-label="Engines">${tabs}</nav></header>
+<main>
+${depth ? `<nav class="crumbs" aria-label="Breadcrumb"><ol>${crumbItems}</ol></nav>\n` : ''}${ownRow}${body}
 </main>
 <footer><a href="${esc(repoHref)}">${esc(engine.repo)}</a>${version} · <a href="${esc(`${repoHref}/commit/${data.commit}`)}">${esc(shortSha(data.commit))}</a> · ${esc(date(data.measured))}</footer>
 </body>

@@ -1,5 +1,5 @@
 // The states a case on a parity page is in, and every reason a case may give for the last two. This is the one list:
-// the collectors name a reason by its key, the pages show its sentence, and a key that is not here stops the build. The
+// the collectors name a reason by its key, the pages show its few words, and a key that is not here stops the build. The
 // file is the same in r-engine, r-object and r-interface (shared.json).
 //
 // A close case differs, though too little to tell by eye. It counts in the total and not as a match, so it never raises a share
@@ -26,37 +26,37 @@ export const MEANINGS = {
 };
 
 export const NOT_MEASURED = {
-	'no-recording': 'No Roblox recording yet',
-	'one-recording': 'Only one Roblox recording yet, where two are needed',
-	'textures-unconfirmed': 'No Roblox recording yet that shows its textures had loaded',
-	'recordings-disagree': 'The Roblox recordings disagree with each other',
-	'recording-incomplete': 'The Roblox recording lacks something the comparison needs',
-	'recording-unclear': "The Roblox recordings can't settle whether it matches",
-	'recording-stopped': 'The Roblox recording stopped before the end',
-	'recording-elsewhere': "The Roblox recording isn't in this repository",
-	'old-source': 'The old recording came from a source we no longer accept',
-	'test-changed': 'The test changed after Roblox was recorded',
-	'random-textures': 'No fair comparison yet for textures Roblox places at random',
-	'not-recordable': 'No accepted way to record this in Roblox yet',
-	'needs-roblox': 'The comparison needs a computer with Roblox Studio installed',
-	'needs-font': "The comparison needs a font we don't have",
-	'no-test': 'No test case yet',
+	'no-recording': 'No recording yet',
+	'one-recording': 'Needs a second recording',
+	'textures-unconfirmed': 'Textures not confirmed',
+	'recordings-disagree': 'Recordings disagree',
+	'recording-incomplete': 'Recording incomplete',
+	'recording-unclear': 'Recording unclear',
+	'recording-stopped': 'Recording stopped early',
+	'recording-elsewhere': 'Recording not published',
+	'old-source': 'Recording no longer accepted',
+	'test-changed': 'Test newer than recording',
+	'random-textures': 'Random textures',
+	'not-recordable': "Can't be recorded yet",
+	'needs-roblox': 'Needs Roblox Studio',
+	'needs-font': 'Font missing',
+	'no-test': 'No test yet',
 };
 
 export const NOT_APPLICABLE = {
-	'networking': { engine: 'r-object', text: "This is about networking, which a renderer doesn't do" },
-	'physics': { engine: 'r-object', text: "This is about physics, which a renderer doesn't do" },
-	'input': { engine: 'r-object', text: "This is about input, which a renderer doesn't handle" },
-	'interface': { engine: 'r-object', text: 'This is about interfaces, which r-interface draws' },
-	'editor': { engine: 'r-object', text: "This is about Roblox Studio's editor, not about what a game draws" },
-	'script-value': { engine: 'r-object', text: 'This is about a value scripts read, not about what a game draws' },
-	'localization': { engine: 'r-object', text: "This is about translating text, which a renderer doesn't do" },
-	'performance-advice': { engine: 'r-object', text: 'This is advice on performance, not a rule about the picture' },
-	'page-text': { engine: 'r-object', text: 'This is a sentence about the documentation page itself' },
-	'other-tool': { engine: 'r-interface', text: 'This compares r-interface with r-object, not with Roblox' },
+	'networking': { engine: 'r-object', text: 'Networking' },
+	'physics': { engine: 'r-object', text: 'Physics' },
+	'input': { engine: 'r-object', text: 'Input' },
+	'interface': { engine: 'r-object', text: 'Interface' },
+	'editor': { engine: 'r-object', text: 'Studio editor' },
+	'script-value': { engine: 'r-object', text: 'Script value' },
+	'localization': { engine: 'r-object', text: 'Translation' },
+	'performance-advice': { engine: 'r-object', text: 'Performance advice' },
+	'page-text': { engine: 'r-object', text: 'About the page itself' },
+	'other-tool': { engine: 'r-interface', text: 'Compared with r-object' },
 };
 
-// The sentence of a reason in one of the two states; an unknown key throws, so a new wording can't slip in
+// The words of a reason in one of the two states; an unknown key throws, so a new wording can't slip in
 export function reasonText(state, key) {
 	const text = state === 'notMeasured' && Object.hasOwn(NOT_MEASURED, key) ? NOT_MEASURED[key]
 		: state === 'notApplicable' && Object.hasOwn(NOT_APPLICABLE, key) ? NOT_APPLICABLE[key].text

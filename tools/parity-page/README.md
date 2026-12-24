@@ -78,8 +78,8 @@ commit, the r-engine and r-object pins, Studio's version, the date and a digest 
 pixels, fonts, font measures or lines read in a session. `--list` shows what is current. `installed.mjs` has the format.
 
 - `collect.mjs` counts a case from that file only where the public run could not check it. A case that run checked keeps its result.
-- The page marks each case from that PC ("our PC") and gives their number and the day.
-- A case with no result there isn't measured ("The comparison needs a computer with Roblox Studio installed"): it counts in the total and
+- A category's "How it's measured" says how many of its cases are from that PC, and the day.
+- A case with no result there isn't measured ("Needs Roblox Studio"): it counts in the total and
   not as a match.
 - A group is stale once the r-engine or r-object pin or one of its sources changes: its case file, the test helpers it shares, or a folder of the code its
   cases run through (for a `studio-<area>` group: the area's recordings, the tool that compares them and r-interface's code; for
