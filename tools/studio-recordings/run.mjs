@@ -205,7 +205,9 @@ function drawn(engine, entry, work, pixels, { seconds = RENDER_SECONDS[0], onlin
 	const size = renderSize(data, pixels);
 	const state = join(work, 'state');
 	mkdirSync(state, { recursive: true });
-	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...size, ...(online ? [] : ['--offline']), '--time', String(seconds)], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true, env: { ...env, R_INTERFACE_STATE_DIR: state } });
+	execFileSync(engine, ['render', '--fixture', fixture, '--dir', out, '--project', project, '--viewport', `${w}x${h}`, '--margin', '0', ...size, ...(online ? [] : ['--offline']), '--time', String(seconds)], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000, cwd: work, windowsHide: true,
+		// the r-object inside this build draws the ViewportFrames, whatever r-object the machine has
+		env: { R_INTERFACE_VIEWPORT_WORKER: resolve(engine), ...env, R_INTERFACE_STATE_DIR: state } });
 	return { scene: JSON.parse(readFileSync(join(out, 'scene.json'), 'utf8')), png: join(out, 'render.png') };
 }
 

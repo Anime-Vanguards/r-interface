@@ -2,7 +2,7 @@
 
 `r-interface` renders `ViewportFrame` contents by exporting a content-addressed 3D snapshot (models, camera, lighting, background fill, and place materials) to a persistent 3D worker process, then compositing the resulting PNG through the normal UI image pipeline. `WorldModel` descendants are traversed as containers, and the previous image stays visible while a new snapshot renders.
 
-Without a 3D worker installed, `ViewportFrame`s render only their background fill (matching an empty Studio viewport) and diagnostics explain how to install `r-object`.
+The worker is `r-object`. `r-interface` contains one of its own, so nothing needs installing: an installed `r-object` is used where there is one, and `r-interface viewport-worker` draws otherwise. Only a build without the `desktop` feature needs `r-object` installed; without it, that build renders `ViewportFrame`s as their background fill alone (matching an empty Studio viewport) and its diagnostics explain how to install `r-object`.
 
 The worker reads Roblox's built-in files (`rbxasset://` textures and meshes) from the Studio install `r-interface` reads its own from (`R_INTERFACE_ROBLOX_CONTENT`, else the one it finds), given to it as its `R_OBJECT_ROBLOX_CONTENT`. When `R_OBJECT_ROBLOX_CONTENT` is already set, the worker keeps that folder.
 
@@ -17,16 +17,14 @@ Measured in Studio 0.747 (`fixtures/viewport-probe-fade.luau`, `viewport-probe-l
 - `r-interface` draws `ViewportFrame`s for level 21, the highest, so a render below scale 2 has the outline where a Studio or client at a low level has none. `r-interface compare` draws them for the level that Studio was at ([studio.md](studio.md#graphics-quality-level)), and `r-interface play --quality` for the level it is given.
 - Parts use the place's material generation: its saved `MaterialService.Use2022Materials`, or `use2022Materials` in [r-interface.json](projects.md#additional-r-interfacejson-settings) where the project sets it. Places with neither use the pre-2022 materials.
 
-## Installing `r-object`
+## Using another `r-object`
 
-[r-object](https://github.com/Anime-Vanguards/r-object) (`r-object` 0.5.0+) provides `r-object viewport-worker`, which `r-interface` spawns automatically across CLI renders, release binaries, and the desktop storybook (no Node.js or `r-interface` checkout required).
-
-Install `r-object` using any of:
+[r-object](https://github.com/Anime-Vanguards/r-object) (`r-object` 0.5.0+) provides `r-object viewport-worker`, which `r-interface` spawns automatically across CLI renders, release binaries, and the desktop storybook (no Node.js or `r-interface` checkout required). Install it to draw `ViewportFrame`s with another version than the one inside `r-interface`, using any of:
 - `rokit add --global Anime-Vanguards/r-object r-object` (rokit puts it on your `PATH`);
 - Download a release zip from [r-object Releases](https://github.com/Anime-Vanguards/r-object/releases) and put `r-object` on your `PATH` (or set `R_INTERFACE_VIEWPORT_WORKER` to its path).
 - Build a sibling checkout alongside `r-interface` (`cargo build --release` in `../r-object`).
 
-Lookup order: `R_INTERFACE_VIEWPORT_WORKER` → `../r-object/target/release/r-object` (source builds only) → `r-object` on `PATH`. If an older `r-object` binary lacks `viewport-worker`, diagnostics report its version.
+Lookup order: `R_INTERFACE_VIEWPORT_WORKER` → `../r-object/target/release/r-object` (source builds only) → `r-object` on `PATH` → `r-interface` itself. If an older `r-object` binary lacks `viewport-worker`, diagnostics report its version.
 
 ## Worker JSON protocol
 

@@ -176,6 +176,13 @@ fn worker() {
     }
 }
 
+/// r-object's assets, for what this process has it draw: its caches beside r-interface's, the user's API key and the Studio
+/// content r-interface reads
+#[cfg(feature = "desktop")]
+pub(crate) fn r_object_assets(repo: &std::path::Path, offline: bool) -> r_object::r_object_assets::Assets {
+    draw::assets(repo, offline)
+}
+
 #[cfg(feature = "desktop")]
 mod draw {
     use rbx_dom_weak::{InstanceBuilder, WeakDom, types::Variant};

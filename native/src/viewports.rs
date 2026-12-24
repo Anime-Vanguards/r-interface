@@ -2,7 +2,8 @@
 //! leave the engine as a content-addressed snapshot (`engine/export/viewport.rs`, the image URI
 //! `r-interface-viewport://<slot>/<digest>`); this module starts the worker, asks it for each snapshot's
 //! picture and hands back the PNG, which then takes the ordinary image path. The worker is
-//! r-object's `r-object viewport-worker`; it keeps the GPU and its caches warm between
+//! r-object's `r-object viewport-worker`, or without one this program's own `r-interface viewport-worker`
+//! ([`serve_cli`]), which runs the r-object it is built with; it keeps the GPU and its caches warm between
 //! requests and exits when its stdin closes.
 //!
 //! The same worker answers the model bundle requests of a project that mounts bundles lazily
@@ -39,16 +40,54 @@ const ROKIT_INSTALL: &str =
 /// What r-object's releases page is, for the message that says how to get it
 const R_OBJECT_RELEASES: &str = "https://github.com/Anime-Vanguards/r-object/releases";
 
+/// This program, once its `main` has said that `viewport-worker` is a command of its ([`offer_own`]): a program that embeds
+/// r-interface has no such command
+static OWN: OnceLock<PathBuf> = OnceLock::new();
+
+/// Has ViewportFrames drawn by this program where no other worker is found: for a `main` that hands `viewport-worker` to
+/// [`serve_cli`]
+#[cfg(feature = "desktop")]
+pub fn offer_own() {
+    if let Ok(program) = std::env::current_exe() {
+        let _ = OWN.set(program);
+    }
+}
+
+/// `r-interface viewport-worker [--offline]`: r-object's worker (`r-object viewport-worker`) run by the r-object this program is
+/// built with, on r-object's own caches beside r-interface's
+#[cfg(feature = "desktop")]
+pub fn serve_cli(args: &[String]) -> i32 {
+    let offline = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => false,
+        ["--offline"] => true,
+        ["--help"] => {
+            println!("usage: r-interface viewport-worker [--offline]\nDraws ViewportFrames for r-interface: one JSON request a line on stdin, one JSON reply a line on stdout.");
+            return 0;
+        }
+        _ => {
+            eprintln!("usage: r-interface viewport-worker [--offline]");
+            return 64;
+        }
+    };
+    match r_object::viewport::serve(crate::backdrop::r_object_assets(&crate::engine::default_repo(), offline), &mut ()) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("r-interface viewport-worker: {error:#}");
+            1
+        }
+    }
+}
+
 /// The worker executable: `R_INTERFACE_VIEWPORT_WORKER`, else r-object built in a checkout beside this one (a
-/// checkout build), else `r-object` on the PATH.
+/// checkout build), else `r-object` on the PATH, else this program ([`offer_own`]).
 pub fn executable(repo: &Path) -> Result<PathBuf, String> {
-    find_worker(repo, std::env::var_os("R_INTERFACE_VIEWPORT_WORKER").map(PathBuf::from), std::env::var_os("PATH"))
+    find_worker(repo, std::env::var_os("R_INTERFACE_VIEWPORT_WORKER").map(PathBuf::from), std::env::var_os("PATH"), OWN.get().cloned())
 }
 
 
 /// [`executable`] with its inputs given: the variable's value (a path, or a program's name looked up on
-/// the PATH), the checkout (none in a release build) and the PATH
-fn find_worker(repo: &Path, named: Option<PathBuf>, search: Option<std::ffi::OsString>) -> Result<PathBuf, String> {
+/// the PATH), the checkout (none in a release build), the PATH and this program, when it is a worker itself
+fn find_worker(repo: &Path, named: Option<PathBuf>, search: Option<std::ffi::OsString>, own: Option<PathBuf>) -> Result<PathBuf, String> {
     let on_path = |name: &Path| {
         let names = if cfg!(windows) && name.extension().is_none() { vec![name.with_extension("exe"), name.to_path_buf()] } else { vec![name.to_path_buf()] };
         search.iter().flat_map(std::env::split_paths).flat_map(|folder| names.iter().map(move |name| folder.join(name))).find(|file| file.is_file())
@@ -67,7 +106,7 @@ fn find_worker(repo: &Path, named: Option<PathBuf>, search: Option<std::ffi::OsS
             return Ok(sibling);
         }
     }
-    if let Some(found) = on_path(Path::new(name)) {
+    if let Some(found) = on_path(Path::new(name)).or(own) {
         return Ok(found);
     }
     Err(format!(
@@ -522,8 +561,8 @@ mod tests {
         assert_eq!(parse_uri(&format!("rbxassetid://17/{DIGEST}")), None);
     }
 
-    /// R_INTERFACE_VIEWPORT_WORKER first, then r-object beside a checkout, then the first `r-object` on the PATH;
-    /// without any, the message says how to get r-object
+    /// R_INTERFACE_VIEWPORT_WORKER first, then r-object beside a checkout, then the first `r-object` on the PATH, then this
+    /// program where it is a worker itself; without any, the message says how to get r-object
     #[test]
     fn the_worker_is_named_found_beside_the_checkout_or_on_the_path() {
         let root = folder("find");
@@ -534,20 +573,22 @@ mod tests {
         std::fs::write(second.join(name), "").unwrap();
         let path = std::env::join_paths([root.join("missing"), first.clone(), second.clone()]).unwrap();
         let repo = root.join("r-interface");
-        assert_eq!(find_worker(&repo, Some(PathBuf::from("named")), Some(path.clone())).unwrap(), std::path::absolute("named").unwrap());
+        assert_eq!(find_worker(&repo, Some(PathBuf::from("named")), Some(path.clone()), None).unwrap(), std::path::absolute("named").unwrap());
         // a program's bare name is looked up on the PATH
-        assert_eq!(find_worker(&repo, Some(PathBuf::from("r-object")), Some(path.clone())).unwrap(), second.join(name));
-        assert_eq!(find_worker(&repo, None, Some(path.clone())).unwrap(), second.join(name));
+        assert_eq!(find_worker(&repo, Some(PathBuf::from("r-object")), Some(path.clone()), None).unwrap(), second.join(name));
+        let own = || Some(PathBuf::from("own"));
+        assert_eq!(find_worker(&repo, None, Some(path.clone()), own()).unwrap(), second.join(name));
         let sibling = root.join("r-object/target/release");
         std::fs::create_dir_all(&sibling).unwrap();
         std::fs::write(sibling.join(name), "").unwrap();
-        let beside = find_worker(&repo, None, Some(path)).unwrap();
+        let beside = find_worker(&repo, None, Some(path), own()).unwrap();
         if crate::paths::is_standalone() {
             assert_eq!(beside, second.join(name), "a release build has no checkout to look beside");
         } else {
             assert_eq!(beside, repo.join("..").join("r-object/target/release").join(name));
         }
-        let missing = find_worker(&root.join("nowhere/r-interface"), None, None).unwrap_err();
+        assert_eq!(find_worker(&root.join("nowhere/r-interface"), None, None, own()).unwrap(), PathBuf::from("own"));
+        let missing = find_worker(&root.join("nowhere/r-interface"), None, None, None).unwrap_err();
         assert!(missing.contains(ROKIT_INSTALL) && missing.contains("R_INTERFACE_VIEWPORT_WORKER"), "{missing}");
         std::fs::remove_dir_all(root).unwrap();
     }
