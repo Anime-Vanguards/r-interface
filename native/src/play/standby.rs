@@ -321,10 +321,18 @@ fn run_standby(_options: Options, _original_argv: Vec<String>, _fast_exit: bool)
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many places this thread began to boot parked
+    static PARKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// Boots `options`' place parked for a window to wake: it downloads as a window's does, beside its frames from the wake on
 /// (r-engine readies that before the place's scripts start, so here and not at the wake)
 #[cfg(any(windows, test))]
 fn park(options: &mut Options) -> Result<super::ParkedPlay> {
+    #[cfg(test)]
+    PARKS.with(|parks| parks.set(parks.get() + 1));
     options.fetches = super::fetch_log::window_plan();
     super::Play::open_standby(options)
 }
@@ -1592,16 +1600,15 @@ mod tests {
             standby_app: Some(dir.clone()),
             ..Default::default()
         };
-        let started = Instant::now();
+        let parks = PARKS.with(std::cell::Cell::get);
         let res = run_standby(opts, Vec::new(), false);
-        let elapsed = started.elapsed();
         match prev {
             Some(v) => unsafe { std::env::set_var("R_INTERFACE_STANDBY_MIN_FREE_MB", v) },
             None => unsafe { std::env::remove_var("R_INTERFACE_STANDBY_MIN_FREE_MB") },
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(res.is_ok(), "low-memory standby must exit cleanly: {res:?}");
-        assert!(elapsed < Duration::from_secs(1), "low-memory standby must exit within 1 s, took {elapsed:?}");
+        assert_eq!(PARKS.with(std::cell::Cell::get), parks, "low-memory standby must exit before it boots its place");
     }
 
     #[test]
@@ -1619,16 +1626,15 @@ mod tests {
             standby_app: Some(dir.clone()),
             ..Default::default()
         };
-        let started = Instant::now();
+        let parks = PARKS.with(std::cell::Cell::get);
         let res = run_standby(opts, Vec::new(), false);
-        let elapsed = started.elapsed();
         match prev {
             Some(v) => unsafe { std::env::set_var("R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB", v) },
             None => unsafe { std::env::remove_var("R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB") },
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(res.is_ok(), "low-commit standby must exit cleanly: {res:?}");
-        assert!(elapsed < Duration::from_secs(1), "low-commit standby must exit within 1 s, took {elapsed:?}");
+        assert_eq!(PARKS.with(std::cell::Cell::get), parks, "low-commit standby must exit before it boots its place");
     }
 
     #[cfg(windows)]
