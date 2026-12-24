@@ -157,6 +157,64 @@ fn an_automatic_label_keeps_the_lines_its_automatic_frame_was_sized_for() {
     }
 }
 
+/// What lays a text out again, in Roblox 0.751's numbers at a display scale of 1.5 (recordings automation/client/rui_focus_fits and
+/// rui_features_fits, 2026-12-24, two sessions each). The focus shows a RichText TextBox's tags, as plain text whose height TextFits
+/// leaves out; a TextBox without RichText keeps its layout, and its height counts from its first focus on. OpenTypeFeatures written after
+/// a new Size, which alone lays nothing out, does.
+#[test]
+fn the_focus_and_text_features_lay_text_out_again() {
+    if crate::engine::text::fonts::discover_content_root().is_none() {
+        eprintln!("skipped: no Roblox install");
+        return;
+    }
+    let script = r#"
+        return function(Target)
+            local function Say(What, A)
+                print(string.format("%s %d,%d %s", What, A.TextBounds.X, A.TextBounds.Y, tostring(A.TextFits)))
+            end
+            local function Made(Class, Size, Rich, Text, W, H)
+                local A = Instance.new(Class)
+                A.Font = Enum.Font.SourceSans
+                A.TextSize = Size
+                A.RichText = Rich
+                A.Text = Text
+                A.Size = UDim2.fromOffset(W, H)
+                A.Parent = Target
+                return A
+            end
+            for _, Case in { { true, "<b>Hi</b> you" }, { false, "one two three" } } do
+                for _, H in { 100, 12 } do
+                    local A = Made("TextBox", 20, Case[1], Case[2], 400, H)
+                    A.ClearTextOnFocus = false
+                    Say("made", A)
+                    A:CaptureFocus()
+                    Say("focused", A)
+                    A:ReleaseFocus()
+                    Say("released", A)
+                end
+            end
+            for _, Class in { "TextLabel", "TextBox" } do
+                local A = Made(Class, 60, false, "ffi fi ffl ff fl office ffi fi ffl ff fl", 1600, 200)
+                Say("made", A)
+                A.Size = UDim2.fromOffset(1500, 40)
+                Say("resized", A)
+                A.OpenTypeFeatures = "-liga"
+                Say("without ligatures", A)
+            end
+        end
+    "#;
+    let lines = run(script, 1.5, 0.1);
+    let expected = [
+        "made 45,20 true", "focused 100,20 true", "released 45,20 true",
+        "made 45,20 false", "focused 100,20 true", "released 45,20 false",
+        "made 96,20 true", "focused 96,20 true", "released 96,20 true",
+        "made 96,20 true", "focused 96,20 false", "released 96,20 false",
+        "made 528,60 true", "resized 528,60 false", "without ligatures 530,60 true",
+        "made 528,60 true", "resized 528,60 false", "without ligatures 530,60 true",
+    ];
+    assert_eq!(lines, expected.map(|line| format!("print: {line}")), "{lines:#?}");
+}
+
 /// Moving a non-scroll parent shifts its same-shape subtree via `store` -> `moved(id, false)` ->
 /// `shift_children(id, false)`. Every shifted record must count under `stats.moved`, never
 /// `stats.scroll_moved` or `stats.scroll_passes`, so `desktop_layout_cpu_ms` does not charge
