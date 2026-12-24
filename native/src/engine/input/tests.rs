@@ -5985,7 +5985,7 @@ fn stacked_case_of(data: &Json, name: &str) -> Result<(), String> {
     let device = (case["device"] == "touch").then_some(r_engine::client_profile::DeviceKind::Touch);
     let (lua, engine) = start_with(800.0, 600.0, "play", device);
     // `signals`: the place's Workspace.SignalBehavior, a template's Deferred without it
-    crate::engine::signals::settle(&engine, case["signals"].as_str(), false);
+    crate::engine::signals::settle(&engine, case["signals"].as_str(), crate::engine::signals::Unsaved::Engine);
     // `drop`: one substring (P6d) or several (P6e)
     let drops: Vec<String> = match &case["drop"] {
         Json::String(d) => vec![d.clone()],
@@ -6178,7 +6178,7 @@ fn drags_end_at_the_write_as_in_a_client() {
 fn a_drag_ends_inside_its_own_functions() {
     for signals in ["Deferred", "Immediate"] {
         let (lua, engine) = start_with(800.0, 600.0, "play", None);
-        crate::engine::signals::settle(&engine, Some(signals), false);
+        crate::engine::signals::settle(&engine, Some(signals), crate::engine::signals::Unsaved::Engine);
         run(
             &lua,
             &engine,

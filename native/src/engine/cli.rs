@@ -1580,9 +1580,10 @@ fn loopback_server_with_prefetch(
     // (before the client joins, which brings it the place's materials and signals with the rest of the place)
     let setting = super::materials::setting(&prepared.roots);
     let signals = super::signals::setting(&prepared.roots);
+    let unsaved = super::signals::Unsaved::of(&spec.snapshots, false);
     let settle = move |engine: &Rc<Engine>| {
         super::materials::settle(engine, setting);
-        super::signals::settle(engine, signals.as_deref(), false);
+        super::signals::settle(engine, signals.as_deref(), unsaved);
     };
     match &server {
         LoopbackServer::Here(server) => settle(&server.engine),

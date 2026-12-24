@@ -51,7 +51,7 @@ impl Places {
     }
 
     /// The place the play options `words` name, played until its ViewportFrame is there
-    fn play_words(&self, words: &[String]) -> Host {
+    pub(super) fn play_words(&self, words: &[String]) -> Host {
         let options = Options::parse(&[words, &["--offline".to_string()]].concat()).unwrap();
         let mut args = crate::engine::cli::parse_command(&crate::engine::cli::with_rojo_project(&options.engine).unwrap()).unwrap();
         args.play = true;
@@ -66,7 +66,7 @@ impl Places {
     }
 }
 
-fn opened(place: &Path) -> Vec<String> {
+pub(super) fn opened(place: &Path) -> Vec<String> {
     vec![place.to_string_lossy().into_owned()]
 }
 

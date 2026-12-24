@@ -184,8 +184,7 @@ pub fn mount_project(lua: &Lua, engine: &Rc<Engine>, spec: &ProjectSpec, started
         None => mount::begin_project(lua, engine, &core, started)?,
     };
     let signals = through(template, || super::signals::setting(&spec.roots));
-    let place_file = spec.snapshots.iter().any(|snapshot| super::signals::is_place_file(snapshot));
-    super::signals::settle(engine, signals.as_deref(), engine.options.edit_mode() && !place_file);
+    super::signals::settle(engine, signals.as_deref(), super::signals::Unsaved::of(&spec.snapshots, engine.options.edit_mode()));
 
     let host_env = engine.lua.borrow().shared.clone().ok_or("no shared globals")?;
     let host: LuaTable = lua
