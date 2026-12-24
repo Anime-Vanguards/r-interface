@@ -9,7 +9,8 @@
 //   node tools/studio/launch.mjs --close <pid>      stop that Studio (no save prompt); only one started here, any other is left alone
 //
 // A Studio of the same build, place and scale that this launcher started and that still runs is reused (its pid is
-// printed and nothing starts): keep one per task and close it when the task ends. --new starts another.
+// printed and nothing starts): keep one per task and close it when the task ends. --new starts another. One that another
+// running job of the session queue started is neither reused nor closed.
 // Studio renders on its desktop, and `r-interface compare` captures it through the engine (cli/studio.mjs captureEngine),
 // mounted under StarterGui. --scale 1 starts it at display scale 1 (Qt's per-process scale variables); otherwise
 // it has the primary monitor's scale.
@@ -23,9 +24,10 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { launchedStudios, writeLaunchedStudios, listStudios, STUDIO_DESKTOP } from "../../cli/studio.mjs";
-import { closeLaunched, stillRunning } from "./launched.mjs";
+import { anothers, closeLaunched, stillRunning } from "./launched.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SESSION = null;
 const args = {};
 for (let i = 2; i < process.argv.length; i++) {
 	const key = process.argv[i].replace(/^--/, "");
@@ -63,7 +65,7 @@ if (args.list) {
 }
 if (args.close) {
 	// Ended without the save prompt a closed window would show
-	const { ok, message, studios } = closeLaunched(Number(args.close), launchedStudios());
+	const { ok, message, studios } = closeLaunched(Number(args.close), launchedStudios(), undefined, { session: SESSION });
 	if (ok) writeLaunchedStudios(studios);
 	console[ok ? "log" : "error"](message);
 	process.exit(ok ? 0 : 1);
@@ -79,7 +81,7 @@ const scale = String(args.scale || "") === "1" ? 1 : "monitor";
 const desktop = args["user-desktop"] ? "" : STUDIO_DESKTOP;
 const placeName = path.basename(place);
 
-const same = args.new ? [] : launchedStudios().filter(studio => studio.exe.toLowerCase() === exe.toLowerCase() && studio.place === place && studio.scale === scale && studio.desktop === desktop);
+const same = args.new ? [] : launchedStudios().filter(studio => studio.exe.toLowerCase() === exe.toLowerCase() && studio.place === place && studio.scale === scale && studio.desktop === desktop && !anothers(studio, SESSION));
 const [running] = stillRunning(same);
 if (running) {
 	console.log(`reusing Studio ${running.version}: pid ${running.pid} (started ${running.startedAt}); --studio ${placeName}`);
@@ -103,7 +105,7 @@ if (!pid) {
 const created = /^created=(\S+)/m.exec(output)[1], ran = /^exe=(.+?)\r?$/m.exec(output)[1], started = /^started=(\d+)/m.exec(output)[1];
 const version = fileVersion(ran);
 if (started !== pid[1]) console.error(`Studio ${fileVersion(exe)} (pid ${started}) handed over to Studio ${version} (pid ${pid[1]}) and ended: what runs is ${version}`);
-writeLaunchedStudios([...launchedStudios().filter(studio => studio.pid !== Number(pid[1])), { pid: Number(pid[1]), created, exe: ran, version, place, scale, desktop, startedAt: new Date().toISOString() }]);
+writeLaunchedStudios([...launchedStudios().filter(studio => studio.pid !== Number(pid[1])), { pid: Number(pid[1]), created, exe: ran, version, place, scale, desktop, startedAt: new Date().toISOString(), ...(SESSION ? { session: SESSION } : {}) }]);
 if (desktop) {
 	// Ready when the Studio MCP bridge lists it (skipped when there is no bridge)
 	let ready = false;

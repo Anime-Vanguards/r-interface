@@ -84,12 +84,24 @@ export async function listStudios() {
 	return session(async request => JSON.parse(resultText(await request("tools/call", { name: "list_roblox_studios", arguments: {} }))).studios || []);
 }
 
+// The one of `studios` a query names: an id, else a whole window name, else a part of one. Several with that name: none of them, since the first
+// one can just as well be another job's, and what is run there would be wrong for both.
+export function pickStudio(studios, query) {
+	const open = studios.map(studio => studio.name ?? "(opening)").join(", "); // (a Studio still opening has no name yet)
+	const byId = studios.find(studio => studio.id === query);
+	if (byId) return byId;
+	const named = studios.filter(studio => typeof studio.name === "string" && studio.name.includes(query));
+	const whole = named.filter(studio => studio.name.replace(/\s*\(placeId:.*$/, "").replace(/\s*-\s*Roblox Studio$/, "") === query);
+	const match = whole.length ? whole : named;
+	if (match.length > 1) throw new Error(`${match.length} Studio instances match "${query}": name one by its id (${match.map(studio => `${studio.id} ${studio.name}`).join(", ")})`);
+	if (!match.length) throw new Error(`no Studio instance matches "${query}" (open: ${open})`);
+	return match[0];
+}
+
 async function studioId(request, query) {
 	const studios = JSON.parse(resultText(await request("tools/call", { name: "list_roblox_studios", arguments: {} }))).studios || [];
 	if (!query && studios.length !== 1) throw new Error(`${studios.length ? "several Studio instances are open" : "no Studio is open"} (open: ${studios.map(studio => studio.name ?? "(opening)").join(", ") || "none"}): name one with --studio or R_INTERFACE_STUDIO`);
-	const match = studios.find(studio => studio.id === query) || studios.find(studio => typeof studio.name === "string" && studio.name.includes(query)); // a Studio still opening has no name yet
-	if (!match) throw new Error(`no Studio instance matches "${query}" (open: ${studios.map(studio => studio.name ?? "(opening)").join(", ")})`);
-	return match;
+	return pickStudio(studios, query);
 }
 
 // Runs Luau in Studio (Edit datamodel). Large results: the chunk returns a string, paged in base64.

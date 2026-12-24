@@ -8,7 +8,18 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { killOwn } from "../studio/own-process.mjs";
-import { closeLaunched, stillRunning } from "../studio/launched.mjs";
+import { anothers, closeLaunched, stillRunning } from "../studio/launched.mjs";
+import { pickStudio } from "../../cli/studio.mjs";
+
+// Which of the open Studios a name means: never just the first of several
+{
+	const studios = [{ id: "1", name: "board.rbxl (placeId: 0)" }, { id: "2", name: "my-board.rbxl (placeId: 0)" }, { id: "3" }, { id: "4", name: "touch.rbxl - Roblox Studio" }];
+	const pick = (query, from = studios) => pickStudio(from, query).id;
+	assert.deepEqual([pick("2"), pick("board.rbxl"), pick("my-board"), pick("touch")], ["2", "1", "2", "4"]);
+	assert.throws(() => pick("board"), /2 Studio instances match "board": name one by its id \(1 board.rbxl \(placeId: 0\), 2 /);
+	assert.throws(() => pick("board.rbxl", [studios[0], { ...studios[0], id: "5" }]), /2 Studio instances match/);
+	assert.throws(() => pick("nothing"), /no Studio instance matches "nothing" \(open: .*\(opening\)/);
+}
 
 if (process.platform !== "win32") {
 	console.log("studio-launcher: skipped (Windows only)");
@@ -117,6 +128,23 @@ public static class StandIn { public static void Main() {
 		assert.match(message, why, what);
 		assert.match(message, /left alone/, what);
 		assert.deepEqual([would ?? [], rest, asked], [[], given, asks], what);
+	}
+	// A Studio that belongs to another running job: not closed and not used again by anybody else; its own job does both, and so does
+	// everybody once that job has ended
+	{
+		const file = path.join(directory, "job.lock"), job = `${process.pid}:${file}`, theirs = changed({ session: job });
+		const close = (session, given = theirs) => {
+			let would = null;
+			const { ok, message } = closeLaunched(first.pid, given, targets => (would = killOwn(targets, { record: true })), { session });
+			return [ok, would?.ended.length ?? 0, /another job started it and still runs/.test(message)];
+		};
+		fs.writeFileSync(file, "");
+		assert.deepEqual([close(null), close(`${process.pid}:${file}2`), close(job), close(job, studios)], [[false, 0, true], [false, 0, true], [true, 1, false], [true, 1, false]]);
+		assert.deepEqual([anothers(theirs[0]), anothers(theirs[0], job), anothers(studios[0], job)], [true, false, false]);
+		// through the commands, as a job in the queue runs them
+		fs.rmSync(file);
+		assert.deepEqual([close(null), anothers(theirs[0])], [[true, 1, false], false]);
+		fs.writeFileSync(list, JSON.stringify(studios));
 	}
 	// What counts as still running, for --list and for using one again
 	assert.deepEqual(stillRunning(studios), studios);
