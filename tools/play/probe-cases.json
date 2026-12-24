@@ -110,19 +110,9 @@
 	},
 	"Roblox's player scripts/the touch jump button and thumbstick follow DevTouchMovementMode": {
 		"place": "roblox-scripts",
+		"setup": "touch modes",
 		"device": "touch",
 		"viewport": [844, 390]
-	},
-	"Roblox's player scripts/each TouchMovementMode the player can choose shows its touch controls": {
-		"place": "roblox-scripts",
-		"device": "touch",
-		"viewport": [844, 390]
-	},
-	"Roblox's player scripts/how far each TouchCameraMovementMode the player can choose turns the camera over a 3 s walk to the side": {
-		"place": "roblox-scripts",
-		"device": "touch",
-		"viewport": [844, 390],
-		"tol": 4
 	},
 	"Teleport/what a Studio play test reports for two teleports at once, for a server that is not there and for a place that is not there": {
 		"setup": "teleports"

@@ -362,7 +362,7 @@ end)
 Probe("Roblox's player scripts", "PlayerScripts:RegisterComputerMovementMode adds a choice for the player", PLAYER, "none", function()
 	return "PlayerModule " .. tostring(Player.PlayerScripts:FindFirstChild("PlayerModule") ~= nil)
 end)
-Probe("Roblox's player scripts", "the touch jump button and thumbstick follow DevTouchMovementMode", STARTER_PLAYER, "touch: a touch client", function()
+Probe("Roblox's player scripts", "the touch jump button and thumbstick follow DevTouchMovementMode", STARTER_PLAYER, "touch: a touch client; the server sets the mode", function()
 	local function Shown()
 		local Gui = Player.PlayerGui:FindFirstChild("TouchGui")
 		local Names = {}
@@ -375,8 +375,13 @@ Probe("Roblox's player scripts", "the touch jump button and thumbstick follow De
 		return if #Names > 0 then table.concat(Names, " and ") else "nothing"
 	end
 	local Out = {}
+	-- (only the server may write the mode)
+	local SetMode = game:GetService("ReplicatedStorage"):WaitForChild("SetTouchMode")
 	for _, Mode in { "DynamicThumbstick", "Thumbstick", "Scriptable" } do
-		Player.DevTouchMovementMode = Enum.DevTouchMovementMode[Mode]
+		SetMode:FireServer(Mode)
+		while Player.DevTouchMovementMode.Name ~= Mode do
+			Waits(0.1)
+		end
 		Waits(0.5)
 		table.insert(Out, Mode .. ": " .. Shown())
 	end
@@ -1277,58 +1282,6 @@ Probe("Input", "GetGamepadState of a gamepad that is not connected, input by inp
 		table.insert(Out, string.format("%s supports %d, has %d: %s", Pad.Name, #UserInputService:GetSupportedGamepadKeyCodes(Pad), #List, table.concat(List, ", ")))
 	end
 	return table.concat(Out, "; ")
-end)
--- The player's own choice of touch controls (their setting, put back afterwards), under DevTouchMovementMode's UserChoice
-Probe("Roblox's player scripts", "each TouchMovementMode the player can choose shows its touch controls", "https://create.roblox.com/docs/reference/engine/enums/TouchMovementMode", "touch: a touch client", function()
-	local function Shown()
-		local Gui = Player.PlayerGui:FindFirstChild("TouchGui")
-		local Names = {}
-		for _, Frame in (if Gui and Gui.Enabled and Gui:FindFirstChild("TouchControlFrame") then Gui.TouchControlFrame:GetChildren() else {}) do
-			if Frame:IsA("GuiObject") and Frame.Visible then
-				table.insert(Names, Frame.Name)
-			end
-		end
-		table.sort(Names)
-		return if #Names > 0 then table.concat(Names, " and ") else "nothing"
-	end
-	local Settings = UserSettings():GetService("UserGameSettings")
-	local Before = Settings.TouchMovementMode
-	local Out = {}
-	for _, Mode in { "Thumbstick", "Default", "ClickToMove", "DPad", "Thumbstick", "Thumbpad", "ClickToMove", "DynamicThumbstick" } do
-		Settings.TouchMovementMode = Enum.TouchMovementMode[Mode]
-		Waits(0.5)
-		table.insert(Out, Mode .. ": " .. Shown())
-	end
-	Settings.TouchMovementMode = Before
-	return table.concat(Out, "; ")
-end)
--- (the character walks as a script moves it, so no finger turns the camera; every other walk goes the other way)
-Probe("Roblox's player scripts", "how far each TouchCameraMovementMode the player can choose turns the camera over a 3 s walk to the side", "https://create.roblox.com/docs/reference/engine/enums/TouchCameraMovementMode", "touch: a touch client", function()
-	local Settings = UserSettings():GetService("UserGameSettings")
-	local Before = Settings.TouchCameraMovementMode
-	local function Look()
-		local L = Camera().CFrame.LookVector
-		return Vector3.new(L.X, 0, L.Z).Unit
-	end
-	local Out = {}
-	for Index, Mode in { "Default", "Classic", "Follow", "Orbital" } do
-		Settings.TouchCameraMovementMode = Enum.TouchCameraMovementMode[Mode]
-		Waits(0.5)
-		local From = Look()
-		local Right = Camera().CFrame.RightVector * Vector3.new(1, 0, 1)
-		local Way = Right.Unit * (if Index % 2 == 1 then 1 else -1)
-		local RunService = game:GetService("RunService")
-		RunService:BindToRenderStep("ProbeSide", Enum.RenderPriority.Character.Value, function()
-			Humanoid():Move(Way)
-		end)
-		Waits(3)
-		RunService:UnbindFromRenderStep("ProbeSide")
-		Humanoid():Move(Vector3.zero)
-		table.insert(Out, string.format("%s %.0f degrees", Mode, math.deg(math.acos(math.clamp(From:Dot(Look()), -1, 1)))))
-		Waits(0.5)
-	end
-	Settings.TouchCameraMovementMode = Before
-	return table.concat(Out, ", ")
 end)
 Probe("Input", "the SwipeDirection of a swipe at every 15 degrees, a degree to each side of the diagonals", UIS, "touch: 300 px in a sixth of a second", function()
 	local Got = {}

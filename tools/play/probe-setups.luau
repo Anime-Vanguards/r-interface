@@ -84,6 +84,14 @@ Setups["the other walks"] = function()
 		Body:FindFirstChildOfClass("Humanoid"):MoveTo(Body:FindFirstChild("HumanoidRootPart").Position + Vector3.new(0, 0, 16))
 	end)
 end
+Setups["touch modes"] = function()
+	local SetMode = Instance.new("RemoteEvent")
+	SetMode.Name = "SetTouchMode"
+	SetMode.OnServerEvent:Connect(function(Sender, Mode)
+		Sender.DevTouchMovementMode = Enum.DevTouchMovementMode[Mode]
+	end)
+	SetMode.Parent = game:GetService("ReplicatedStorage")
+end
 Setups["teleports"] = function()
 	local Service = game:GetService("TeleportService")
 	local Said = {}
