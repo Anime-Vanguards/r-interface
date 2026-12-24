@@ -15,13 +15,13 @@ assert.deepEqual(readPlaces(project).map(place => place.name), ["main"]);
 const engine = await ensureEngine();
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-examples-test-"));
 try {
-	const render = (name, controls) => {
+	const render = (name, controls, entry) => {
 		const story = path.join(project, "src", "ReplicatedStorage", "Stories", `${name}.story.luau`);
 		assert.equal(placeOf(project, story), "main");
 		const out = path.join(directory, `${name}${controls ? "-controls" : ""}.json`);
 		const result = spawnSync(engine, [...engineBaseArgs(), "--story", story, "--roots", placeRoots(project, "main").join(";"),
 			"--viewport", "800x400", "--time", "1", "--no-snapshots", ...(controls ? ["--controls", JSON.stringify(controls)] : []),
-			"--out", out], { encoding: "utf8", windowsHide: true });
+			...(entry ? ["--story-entry", entry] : []), "--out", out], { encoding: "utf8", windowsHide: true });
 		assert.equal(result.status, 0, result.stderr);
 		const scene = JSON.parse(fs.readFileSync(out, "utf8"));
 		assert.equal(scene.status, "ok", `${name}: ${scene.failure}`);
@@ -31,6 +31,20 @@ try {
 		const names = render(name).nodes.map(node => String(node.path).split(".").pop());
 		for (const want of expected) assert.ok(names.includes(want), `${name}: no ${want} node in ${names.join(", ")}`);
 	}
+	const label = path.join(project, "src", "ReplicatedStorage", "Stories", "Label.story.luau");
+	const describe = (...extra) => spawnSync(process.execPath, ["cli/controls.mjs", "--project", project, "--story", label, ...extra],
+		{ cwd: root, encoding: "utf8", windowsHide: true });
+	const listed = describe("--story-entry", "Wide");
+	assert.equal(listed.status, 0, listed.stderr);
+	const { entries, controls } = JSON.parse(listed.stdout);
+	assert.deepEqual(entries, ["Compact", "Wide"]);
+	assert.ok(controls.some(control => control.kind === "object" && control.path.join(".") === "Style.Source"));
+	const unknownEntry = describe("--story-entry", "Missing");
+	assert.equal(unknownEntry.status, 1);
+	assert.match(unknownEntry.stderr, /Missing.*Compact, Wide/);
+	assert.ok(render("Label").nodes.some(node => node.name === "Compact"));
+	const wide = render("Label", { "Style.Source": "ReplicatedStorage" }, "Wide").nodes.find(node => node.name === "Wide");
+	assert.equal(wide.props.text, "ReplicatedStorage");
 	// The generic (render) story gets its controls, --controls included, in a group too
 	const badge = scene => scene.nodes.find(node => String(node.path).endsWith(".Badge"));
 	const plain = badge(render("Badge")), changed = badge(render("Badge", { "Label": "Limited time sale", "Style.Wide": true }));

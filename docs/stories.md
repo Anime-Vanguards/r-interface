@@ -37,7 +37,7 @@ A story module can return:
 
 ### Flipbook stories and storybooks
 
-`r-interface` supports Flipbook 2.x stories following Storyteller 1.13 semantics (without its Iris renderer). A story table routes through a Flipbook renderer whenever it specifies `packages`, its `story` is a non-function (React/Roact element or `Instance`), or its owning storybook defines `packages`, `mapStory` or `mapDefinition`:
+`r-interface` supports Flipbook 2.x stories using the [Storyteller 1.19.0 story format](https://github.com/flipbook-labs/storyteller/tree/v1.19.0) (without its Iris renderer). A story table routes through a Flipbook renderer when it has a `stories` group, typed Flipbook controls or `packages`, its `story` is a non-function (React/Roact element or `Instance`), or its owning storybook defines `packages`, `mapStory` or `mapDefinition`:
 
 | `packages` | Mount behavior | On control change |
 |---|---|---|
@@ -47,7 +47,16 @@ A story module can return:
 | `Vide` | `vide.mount` of `story(props)`; controls are Vide sources | Updates the source |
 | `{}` (none) | Calls `story(target, props)` if 2 args, else `story(props)`; parents returned `Instance` | Runs previous cleanup and remounts |
 
-Legacy lowercase keys (`react`, `reactRoblox`, `roact`, `fusion`) are also accepted (so UI Labs React stories mount the same way). A story's own `packages` overrides its storybook's. `props` includes `controls`, `container` (aliased as `target`), `story`, `theme = "Dark"`, `locale = "en-us"`, and the story's own `props` table. Multi-story `stories` tables mount their first entry.
+Legacy lowercase keys (`react`, `reactRoblox`, `roact`, `fusion`) are also accepted (so UI Labs React stories mount the same way). A story's own `packages` overrides its storybook's. `props` includes `controls`, `container` (aliased as `target`), `story`, `theme = "Dark"`, `locale = "en-us"`, and the story's own `props` table. If a Manual cleanup raises an error during an update, the host warns, clears the container and mounts the new version.
+
+A module can return a `stories` dictionary or array. Use `--story-entry Wide` for the exact dictionary key, or `--story-entry 2` for the second array entry. A story's `name` and `id` are separate from its key. With no key, the first entry wins. Arrays use numeric order and dictionaries sort case-insensitively with exact spelling breaking ties. An unknown key fails and lists the available keys. The group's `journeys` dictionary is available to `mapDefinition` and as `props.story.journeys`. An entry can add journeys or replace individual keys. The host passes them through without running them.
+
+```sh
+node cli/controls.mjs --project examples/project --story examples/project/src/ReplicatedStorage/Stories/Label.story.luau
+node cli/r-interface.mjs render --project examples/project --story examples/project/src/ReplicatedStorage/Stories/Label.story.luau --story-entry Wide --controls examples/project/label-controls.json
+```
+
+The first command prints `entries` and the selected entry's `controls`. Add `--story-entry` to inspect another entry. In JavaScript, `describeStory(options)` returns both fields and `storyControls(options)` still returns just the controls.
 
 **Storybooks (`*.storybook.luau` / `.lua`):** Return `{ name, storyRoots = { ... }, packages, mapStory, mapDefinition }`. `r-interface` discovers storybooks inside mounted project roots (skipping Wally `_Index` internals) and assigns each story to the first storybook whose `storyRoots` contain it. A storybook that fails to load is skipped with a warning.
 
@@ -61,9 +70,12 @@ A storybook's `mapDefinition` and `mapStory` run for every story it owns, whatev
 
 ### Controls
 
-Supported control formats include UI Labs controls (plain values, `{ default, ... }` dropdown arrays, `EntryType = "Control"`, `EntryType = "ControlGroup"`) and Flipbook typed controls (`Select`, `Radio`, `Number`, `Slider`, `Boolean`, `String`, `Color`, `MultiSelect`, `Check`).
+Supported control formats include UI Labs controls (plain values, `{ default, ... }` dropdown arrays, `EntryType = "Control"`, `EntryType = "ControlGroup"`) and Flipbook typed controls (`Select`, `Radio`, `Number`, `Slider`, `Boolean`, `String`, `Color`, `Object`, `MultiSelect`, `Check`). Plain booleans, numbers, strings and `Color3` values can sit alongside UI Labs `Color3` and `Object` descriptors.
 
-- Inspect controls: `node cli/controls.mjs`
+- An `Object` value is a Roblox `Instance`. Pass its path from `game` as a JSON string, for example `--controls '{"Style.Source":"ReplicatedStorage.Stories"}`. The optional `game.` prefix is accepted. Each segment names a child in the mounted tree. A missing child fails the update. A path cannot distinguish siblings with the same name or address names containing dots.
+- For `Select` and `Radio`, a one-based index picks the original typed item, including numbers, booleans, colors, enum items, dates and instances. Use a string label to select a numeric item by value. For `Check` and `MultiSelect`, pass an array of choices such as `[1,3]`. A JSON `false` overrides a true default.
+
+- Inspect controls: `node cli/controls.mjs --story <file> [--story-entry <key>]`
 - Override on CLI: `--controls '{"Group.Name": 2}'` (inline JSON or file path). Paths are dot-separated; choices accept 1-based indices or option labels; colors use `[r, g, b]`. Unknown control paths fail the render. `r-interface compare --controls` sets the same values in Studio's mount before the story mounts, so both pictures show the same state (a UI Labs `story` table's controls; a story compared without `--controls` mounts as before).
 
 See [examples/project](../examples/project) for minimal examples of each story type.

@@ -95,21 +95,7 @@ local function DescribeControls(Specs, Prefix, Out)
 			Entry.max = Spec.Max
 			Entry.step = Spec.Step
 			if type(Spec.List) == "table" then
-				local Many = Spec.Type == "Check" or Spec.Type == "MultiSelect"
-				Entry.kind = if Many then "multi" else "choose"
-				Entry.options = {}
-				for _, Option in Spec.List do
-					local _, Described = DescribeValue(Option)
-					table.insert(Entry.options, Described)
-				end
-				if Many then
-					Entry.value = {}
-					for _, Selected in Spec.ControlValue do
-						table.insert(Entry.value, table.find(Spec.List, Selected))
-					end
-				elseif Spec.ControlValue == nil then
-					Entry.value = Entry.options[1]
-				end
+				Host.DescribeList(Entry, Spec)
 			elseif Spec.Type == "Object" then
 				Entry.kind = "object"
 				if Spec.ControlValue == nil then
@@ -149,62 +135,16 @@ local function FindControl(Controls, Specs, Path)
 	return Source, Spec
 end
 
--- Object controls hold Instances. Resolve an absolute path in this run's mounted tree, without yielding.
-local function ObjectValue(Path)
-	if type(Path) ~= "string" then
-		error("Object control needs an instance path", 0)
-	end
-	local Object = game
-	for Index, Name in string.split(Path, ".") do
-		if Index == 1 and Name == "game" then
-			continue
-		end
-		Object = Object:FindFirstChild(Name)
-		if not Object then
-			error("Object control: no instance at " .. Path, 0)
-		end
-	end
-	return Object
-end
-
--- Keep the option itself (an enum, Instance, DateTime, etc.), not its JSON label.
-local function Choice(List, Value)
-	if type(Value) == "number" and List[Value] ~= nil then
-		return List[Value]
-	end
-	for _, Option in List do
-		local _, Described = DescribeValue(Option)
-		if Option == Value or tostring(Described) == Value then
-			return Option
-		end
-		if typeof(Option) == "Color3" and type(Value) == "table" and Option == Color3.new(Value[1], Value[2], Value[3]) then
-			return Option
-		end
-	end
-	return Value
-end
-
+-- Convert a JSON value back to the control's Luau type.
 local function ControlValue(Spec, Value)
 	local Descriptor = type(Spec) == "table" and Spec.EntryType == "Control"
 	local Current = if Descriptor then Spec.ControlValue else Spec
 	local List = if Descriptor then Spec.List elseif type(Spec) == "table" and #Spec > 0 then Spec else nil
-	if (Descriptor and Spec.Type == "Object") or typeof(Current) == "Instance" then
-		if not List then
-			return ObjectValue(Value)
-		end
-	end
 	if type(List) == "table" then
-		if Spec.Type == "Check" or Spec.Type == "MultiSelect" then
-			if type(Value) ~= "table" then
-				error(Spec.Type .. " control needs a list of choices", 0)
-			end
-			local Selected = {}
-			for _, Item in Value do
-				table.insert(Selected, Choice(List, Item))
-			end
-			return Selected
-		end
-		return Choice(List, Value)
+		return Host.ListValue(Spec, List, Value)
+	end
+	if (Descriptor and Spec.Type == "Object") or typeof(Current) == "Instance" then
+		return Host.ObjectValue(Value)
 	end
 	if (typeof(Current) == "Color3" or (Descriptor and (Spec.Type == "Color" or Spec.Type == "Color3"))) and type(Value) == "table" then
 		return Color3.new(Value[1], Value[2], Value[3])
@@ -254,11 +194,11 @@ end
 -- MountStory: mounts a loaded story (or module) into the target. `State.Controls` (decoded
 -- --controls) is applied before the mount; the story's control sources and definitions are
 -- kept in State.StoryControls / State.StoryControlSpecs for live sessions.
+-- An entry of a group always uses its Flipbook renderer.
 function Host.MountStory(Story, Target, IsModule, State)
-	local Key
-	Story, Key = Host.ChooseStory(Story, State)
+	local Selected, Key = Host.SelectEntry(Story, State)
 	if Key ~= nil then
-		Host.MountRendered(Story, Target, State, Key)
+		Host.MountRendered(Selected, Target, State, Key)
 	elseif IsModule and not Host.IsStoryTable(Story) then
 		local Result = if type(Story) == "function" then Story(Target, table.unpack(Host.ModuleArguments(State))) else Story
 		if typeof(Result) == "Instance" and Result.Parent == nil then
@@ -329,6 +269,76 @@ function Host.ClientGuiMount(ModulePath, Require, Warn)
 end
 
 -- (Helpers below MountStory keep its line numbers, which the golden tracebacks record)
+
+function Host.DescribeList(Entry, Spec)
+	local Many = Spec.Type == "Check" or Spec.Type == "MultiSelect"
+	Entry.kind = if Many then "multi" else "choose"
+	Entry.options = {}
+	for _, Option in Spec.List do
+		local _, Described = DescribeValue(Option)
+		table.insert(Entry.options, Described)
+	end
+	if Many then
+		Entry.value = {}
+		for _, Item in Spec.ControlValue do
+			local Index = table.find(Spec.List, Item)
+			if Index then
+				table.insert(Entry.value, Index)
+			end
+		end
+	elseif Spec.ControlValue == nil then
+		Entry.value = Entry.options[1]
+	end
+end
+
+-- Object controls hold Instances. Resolve an absolute path in this run's mounted tree, without yielding.
+function Host.ObjectValue(Path)
+	if type(Path) ~= "string" then
+		error("Object control needs an instance path", 0)
+	end
+	local Object = game
+	for Index, Name in string.split(Path, ".") do
+		if Index == 1 and Name == "game" then
+			continue
+		end
+		Object = Object:FindFirstChild(Name)
+		if not Object then
+			error("Object control: no instance at " .. Path, 0)
+		end
+	end
+	return Object
+end
+
+-- Keep the option itself (an enum, Instance, DateTime, etc.), not its JSON label.
+local function Choice(List, Value)
+	if type(Value) == "number" and List[Value] ~= nil then
+		return List[Value]
+	end
+	for _, Option in List do
+		local _, Described = DescribeValue(Option)
+		if Option == Value or tostring(Described) == Value then
+			return Option
+		end
+		if typeof(Option) == "Color3" and type(Value) == "table" and Option == Color3.new(Value[1], Value[2], Value[3]) then
+			return Option
+		end
+	end
+	return Value
+end
+
+function Host.ListValue(Spec, List, Value)
+	if Spec.Type ~= "Check" and Spec.Type ~= "MultiSelect" then
+		return Choice(List, Value)
+	end
+	if type(Value) ~= "table" then
+		error(Spec.Type .. " control needs a list of choices", 0)
+	end
+	local Selected = {}
+	for _, Item in Value do
+		table.insert(Selected, Choice(List, Item))
+	end
+	return Selected
+end
 
 -- A module / fixture returning a UI Labs story table mounts as a story (with --controls)
 function Host.IsStoryTable(Story)
@@ -648,6 +658,23 @@ local function Middleware(Story, Storybook, State, Key)
 	return Storybook.mapDefinition(LoadedStory(Story, Storybook, State, Key)), MapStory
 end
 
+local function HasFlipbookControls(Controls)
+	if type(Controls) == "table" then
+		for _, Control in Controls do
+			if type(Control) == "table" then
+				if Control.EntryType == "ControlGroup" and HasFlipbookControls(Control.Controls) then
+					return true
+				elseif Control.EntryType == "Control" and Control.Type == "Object" then
+					return true
+				elseif Control.EntryType == nil and type(Control.type) == "string" then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
 -- Whether a story table mounts here (MountRendered) rather than as a UI Labs story: a function story under a storybook
 -- with packages or middleware is a Flipbook story, so it gets a Flipbook renderer (without packages, the Manual one)
 function Host.NeedsRenderer(Story, State)
@@ -657,15 +684,11 @@ function Host.NeedsRenderer(Story, State)
 	if Story.vide ~= nil and type(Story.story) == "function" then
 		return false
 	end
-	if type(Story.story) ~= "function" or LegacyPackages(Story) ~= nil then
+	if type(Story.story) ~= "function" or Story.journeys ~= nil or LegacyPackages(Story) ~= nil then
 		return true
 	end
-	if type(Story.controls) == "table" then
-		for _, Control in Story.controls do
-			if type(Control) == "table" and type(Control.type) == "string" and Control.EntryType == nil then
-				return true
-			end
-		end
+	if HasFlipbookControls(Story.controls) then
+		return true
 	end
 	local Storybook = Host.StorybookOf(State)
 	return LegacyPackages(Storybook) ~= nil or HasMiddleware(Storybook)
@@ -720,12 +743,25 @@ function Host.StoryEntries(Story)
 	if type(Story) ~= "table" or type(Story.stories) ~= "table" or Story.story ~= nil then
 		return Keys
 	end
+	local Count = #Story.stories
 	for Key in Story.stories do
-		table.insert(Keys, tostring(Key))
+		if Count > 0 then
+			if type(Key) ~= "number" or Key < 1 or Key > Count or Key % 1 ~= 0 then
+				error("stories must be an array or a dictionary with string keys", 0)
+			end
+			Keys[Key] = tostring(Key)
+		elseif type(Key) == "string" then
+			table.insert(Keys, Key)
+		else
+			error("stories must be an array or a dictionary with string keys", 0)
+		end
 	end
-	if #Story.stories > 0 then
-		table.sort(Keys, function(A, B) return tonumber(A) < tonumber(B) end)
-	else
+	for Index = 1, Count do
+		if Keys[Index] == nil then
+			error("stories must be a dense array", 0)
+		end
+	end
+	if Count == 0 then
 		table.sort(Keys, function(A, B)
 			local Left, Right = string.lower(A), string.lower(B)
 			return if Left == Right then A < B else Left < Right
@@ -734,7 +770,7 @@ function Host.StoryEntries(Story)
 	return Keys
 end
 
-function Host.ChooseStory(Story, State)
+function Host.SelectEntry(Story, State)
 	local Keys = Host.StoryEntries(Story)
 	local Requested = State and State.StoryEntry
 	if State then
@@ -753,19 +789,14 @@ function Host.ChooseStory(Story, State)
 	local Index = if #Story.stories > 0 then tonumber(Key) else Key
 	local Entry = Story.stories[Index]
 	local Chosen = if type(Entry) == "table" and Entry.story ~= nil then table.clone(Entry) else { story = Entry }
-	for _, Field in { "packages", "controls", "props", "journeys" } do
-		local Defaults = Story[Field]
-		if type(Defaults) == "table" and type(Chosen[Field]) == "table" then
-			local Combined = table.clone(Defaults)
-			for Name, Value in Chosen[Field] do
-				Combined[Name] = Value
-			end
-			Chosen[Field] = Combined
-		elseif Chosen[Field] == nil then
-			Chosen[Field] = Defaults
+	if Story.journeys and Chosen.journeys then
+		local Journeys = table.clone(Story.journeys)
+		for Name, Journey in Chosen.journeys do
+			Journeys[Name] = Journey
 		end
+		Chosen.journeys = Journeys
 	end
-	for _, Field in { "summary", "react", "reactRoblox", "roact", "fusion" } do
+	for _, Field in { "journeys", "packages", "controls", "props", "summary", "react", "reactRoblox", "roact", "fusion" } do
 		if Chosen[Field] == nil then
 			Chosen[Field] = Story[Field]
 		end
@@ -842,7 +873,9 @@ function Host.MountRendered(Story, Target, State, Key)
 		local Fusion, Vide = Packages.Fusion, Packages.Vide
 		local Scope = Fusion and type(Fusion.scoped) == "function" and Fusion.scoped(Fusion)
 		local Sources = {}
-		for Key, Value in Controls do
+		-- An Object with no default starts nil, but still needs a source for its first edit.
+		for Key in Specs or {} do
+			local Value = Controls[Key]
 			Sources[Key] = if Vide then Vide.source(Value) elseif Scope then Scope:Value(Value) else Fusion.Value(Value)
 		end
 		local function Mount()

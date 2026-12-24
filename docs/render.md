@@ -42,7 +42,8 @@ node cli/r-interface.mjs render --story path/to/Button.story.luau --viewport 120
 | `--out <dir>`, `--tag <name>`, `--keep` | Output location (default `out/<name>`, optional `<out>/<name>/` subfolder, or numbered sibling with `--keep`). |
 | `--no-png`, `--offline` | Skip PNG rasterization; disallow HTTP asset downloads. |
 | `--placeholders` | Draw missing images as magenta/black checkerboards labeled with their asset ID (off by default to match Studio). Placeholders stay inside `<out>/assets/` and never enter the shared cache; images remain listed in `missingImages`. |
-| `--controls JSON\|file` | Initial control values (e.g., `'{"Group.Name": 2}'`). List available controls with `node cli/controls.mjs`. |
+| `--story-entry <key>` | Choose a [Flipbook story group (Storyteller 1.19) entry](stories.md#flipbook-stories-and-storybooks) by key or one-based array position. Defaults to the first sorted key. Works with `render` (including `--git-ref`), `sequence`, `diff`, the desktop app and `sweep` (the same key for each module). Studio `compare` and `record` reject it. The standalone `git-ref` command only extracts files. |
+| `--controls JSON\|file` | Initial control values (e.g., `'{"Group.Name": 2}'`). List available controls with `node cli/controls.mjs --story <file>`. |
 | `--actions JSON\|file` | Scripted mouse/keyboard input timeline ([stories.md](stories.md#timed-input---actions)). |
 | `--rotation-clipping enabled\|disabled` | Toggle modern Roblox clipping of rotated descendants (default `enabled`). |
 | `--mode edit\|play`, `--device desktop\|touch\|gamepad`, `--player <name>`, `--place-id <n>`, `--topbar-inset <px>` | Emulated client environment settings. In play mode the top-bar inset is 58 (a client's top bar) unless given, and Roblox's own GUI is drawn over the story's ([Roblox's own GUI](#robloxs-own-gui)); `--topbar-inset 0` shows a client without it. |

@@ -248,6 +248,9 @@ impl Context {
     pub fn new(argv: &[String]) -> Result<(Context, Args), Failure> {
         let (argv, env) = global_options(argv)?;
         let args = Args::parse(&argv);
+        if matches!(args.get("--story-entry"), Some(Opt::Flag)) {
+            return Err(Failure::Usage("--story-entry needs a key".into()));
+        }
         let repo = match args.value("--repo") {
             Some(repo) => resolve(Path::new(""), &repo),
             None => crate::engine::default_repo(),
@@ -499,7 +502,7 @@ impl Context {
             let inline = value.trim().starts_with('{') || value == "1" || value == "0";
             result.extend(["--plugin".to_string(), if inline { value } else { self.resolve(&value).display().to_string() }]);
         }
-        const KEYS: [&str; 20] = [
+        const KEYS: [&str; 21] = [
             "--story-entry",
             "--story", "--module", "--model", "--fixture", "--viewport", "--scale", "--glyph-scale", "--time", "--mode", "--player", "--background", "--place-name",
             "--snapshot-dir", "--actions", "--controls", "--camera", "--place-id", "--rotation-clipping", "--topbar-inset", "--device",

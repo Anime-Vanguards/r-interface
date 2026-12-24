@@ -75,7 +75,7 @@ pub fn grouping_enabled() -> bool {
 
 impl Catalog {
     /// Scans the project for stories on a thread of its own. With `storybooks` (the options a story of the project opens
-    /// with) and a storybook file in the project, the stories are then sorted into their storybooks, a place at a time,
+    /// with), the scan loads each module for its entry keys and sorts the stories into storybooks, a place at a time,
     /// by the rule a story's mount follows (runtime.rs storybook_index).
     pub fn load(project: PathBuf, roots: Option<String>, storybooks: Option<crate::runtime::RuntimeOptions>) -> Self {
         let (sender, receiver) = mpsc::channel();
@@ -419,7 +419,16 @@ impl CatalogView {
             self.searchable = entries.iter().map(|entry| entry.key.to_lowercase()).collect();
             let folders: Vec<String> = entries.iter().map(|entry| entry.category.to_lowercase()).collect();
             self.order = (0..entries.len()).collect();
-            self.order.sort_by(|&a, &b| folders[a].cmp(&folders[b]).then_with(|| self.searchable[a].cmp(&self.searchable[b])));
+            // The host has already ordered a module's entries, including array positions 2 before 10.
+            self.order.sort_by(|&a, &b| {
+                folders[a].cmp(&folders[b]).then_with(|| {
+                    if entries[a].file == entries[b].file {
+                        a.cmp(&b)
+                    } else {
+                        self.searchable[a].cmp(&self.searchable[b])
+                    }
+                })
+            });
         }
         if self.search != search {
             self.collapsed_in_search.clear();
@@ -515,7 +524,7 @@ pub fn scan_within(project: &Path, roots: Option<&str>, budget: Budget, progress
 /// What [`scan_project`] found
 pub struct Scanned {
     pub entries: Vec<StoryEntry>,
-    /// The `*.storybook.luau` / `.lua` files among them (the stories are sorted into storybooks only when there are any)
+    /// The `*.storybook.luau` / `.lua` files among them
     pub storybooks: usize,
 }
 

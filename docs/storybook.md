@@ -49,7 +49,11 @@ In a project with storybooks (UI Labs or Flipbook `*.storybook.luau` modules), t
 
 Click a group's heading to close or open it. Groups stay closed while the storybook runs, also after **Look for stories again**, and the group of a story you open opens. A search shows its matches in closed groups too. A storybook that holds no story is listed with a count of 0; one that fails to load shows **failed**, with its error on hover.
 
-The storybook finds which storybook holds each story by mounting each place's project once in the background, which loads every storybook module the way opening a story does. If that takes longer than two seconds, the stories are listed by folder until it finishes. A project without storybook files lists its stories by folder, as before. Set `R_INTERFACE_STORYBOOK_GROUPS=0` to list them by folder alone in every project.
+A Flipbook module with a `stories` table has one row per key under the module name. Search for a key or open it directly with `--story <file> --story-entry <key>`. The storybook remembers the open entry across reloads and restarts when the same project still lists it and you haven't specified another input.
+
+In **Controls**, edit an `Object` by typing the instance path and pressing Enter or leaving the field. There is no instance picker. Unparented instances can only be supplied by the story itself. Multi-select lists use checkboxes. Standalone dates and other values without a widget are read-only.
+
+The storybook finds which storybook holds each story by mounting each place's project once in the background, which loads storybooks and requires story modules to read their entry keys without mounting the UI. A module that fails or waits keeps its file row. If that takes longer than two seconds, the stories are listed by folder until it finishes. A project without storybook files lists its stories by folder, as before. Set `R_INTERFACE_STORYBOOK_GROUPS=0` to list them by folder alone in every project.
 
 **More** holds the rarer options:
 

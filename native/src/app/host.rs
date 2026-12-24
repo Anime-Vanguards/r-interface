@@ -353,6 +353,8 @@ mod tests {
             json!({ "path": ["Size"], "kind": "number", "value": 1 }),
             json!({ "path": ["Tint"], "kind": "color", "value": [1, 0, 0] }),
             json!({ "path": ["Mode"], "kind": "choose", "options": ["first", "second"], "value": "first" }),
+            json!({ "path": ["Source"], "kind": "object" }),
+            json!({ "path": ["Items"], "kind": "multi", "options": [false, 42] }),
             json!({ "path": ["Data"], "kind": "table", "value": "{...}" }),
         ];
         let check = |path: Value, value: Value| check_control(&controls, &path, &value);
@@ -363,6 +365,8 @@ mod tests {
             (json!(["Tint"]), json!([0, 0.5, 1])),
             (json!(["Mode"]), json!(2)),
             (json!(["Mode"]), json!("second")),
+            (json!(["Source"]), json!("ReplicatedStorage.Stories")),
+            (json!(["Items"]), json!([1, 2])),
         ] {
             assert_eq!(check(path.clone(), value.clone()), Ok(()), "{path} = {value}");
         }
@@ -371,6 +375,8 @@ mod tests {
         assert_eq!(check(json!(["Style", "Wide"]), json!("yes")), Err("control Style.Wide takes true or false".into()));
         assert!(check(json!(["Tint"]), json!([0, 2, 0])).is_err());
         assert!(check(json!(["Mode"]), json!(3)).is_err());
+        assert!(check(json!(["Source"]), json!(2)).is_err());
+        assert!(check(json!(["Items"]), json!([1, 3])).is_err());
         assert!(check(json!(["Mode"]), json!("third")).is_err());
         assert_eq!(check(json!(["Data"]), json!({})), Err("control Data can't be set".into()));
         assert!(check_control(&[], &json!(["Label"]), &json!("x")).is_err(), "a story without controls has none to set");
