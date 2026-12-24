@@ -1,5 +1,5 @@
 {
-	"$comment": "How each probe of studio-probes.luau runs, the same in Studio and in r-interface play (README.md). place: the test place (playground unless named); setup: what the server does first (probe-setups.luau); tol: how far a number in its line may be off, as a scenario step's; sound: it makes a sound; left: why nothing records it yet.",
+	"$comment": "How each probe of studio-probes.luau runs, the same in Studio and in r-interface play (README.md). place: the test place (playground unless named); setup: what the server does first (probe-setups.luau); tol: how far a number in its line may be off, as a scenario step's; sound: it makes a sound; device, viewport and clients: as a scenario's; events: input from outside the probe, as a scenario's, f counted in 1/60 s from the start of the probe's text (its first second is the character standing); character false: the place spawns none, so nothing waits for it; settings: what the player chose in Roblox's menu, which a script can't (the client profile's settings); left: why nothing records it yet.",
 	"Camera/CameraType Fixed while the character walks": {
 		"place": "roblox-scripts",
 		"tol": 0.3
@@ -55,7 +55,8 @@
 	},
 	"Camera/Shift lock: Shift locks the mouse to the centre and turns the character with the camera": {
 		"place": "roblox-scripts",
-		"tol": 0.02
+		"tol": 0.02,
+		"settings": { "controlMode": "MouseLockSwitch" }
 	},
 	"Character/WalkSpeed 16 walks 16 studs a second": {
 		"tol": 0.3
@@ -109,19 +110,47 @@
 	},
 	"Roblox's player scripts/the touch jump button and thumbstick follow DevTouchMovementMode": {
 		"place": "roblox-scripts",
-		"left": "needs a touch screen"
+		"device": "touch",
+		"viewport": [844, 390]
+	},
+	"Roblox's player scripts/each TouchMovementMode the player can choose shows its touch controls": {
+		"place": "roblox-scripts",
+		"device": "touch",
+		"viewport": [844, 390]
+	},
+	"Roblox's player scripts/how far each TouchCameraMovementMode the player can choose turns the camera over a 3 s walk to the side": {
+		"place": "roblox-scripts",
+		"device": "touch",
+		"viewport": [844, 390],
+		"tol": 4
+	},
+	"Teleport/what a Studio play test reports for two teleports at once, for a server that is not there and for a place that is not there": {
+		"setup": "teleports"
 	},
 	"Roblox's player scripts/GuiService.TouchControlsEnabled false hides the touch controls": {
 		"place": "roblox-scripts",
-		"left": "needs a touch screen"
+		"device": "touch",
+		"viewport": [844, 390]
 	},
 	"Roblox's player scripts/the default camera on a gamepad: Thumbstick2 turns it": {
 		"place": "roblox-scripts",
-		"left": "needs a gamepad"
+		"tol": 0.1,
+		"events": [
+			{ "f": 66, "pad": "connect" },
+			{ "f": 80, "stick": 2, "x": 1, "y": 0 },
+			{ "f": 140, "stick": 2, "x": 0, "y": 0 }
+		]
 	},
 	"Roblox's player scripts/the gamepad left stick walks and ButtonA jumps": {
 		"place": "roblox-scripts",
-		"left": "needs a gamepad"
+		"tol": 0.05,
+		"events": [
+			{ "f": 66, "pad": "connect" },
+			{ "f": 80, "stick": 1, "x": 0, "y": 1 },
+			{ "f": 125, "button": "ButtonA", "down": true },
+			{ "f": 129, "button": "ButtonA", "down": false },
+			{ "f": 140, "stick": 1, "x": 0, "y": 0 }
+		]
 	},
 	"Input/Mouse.UnitRay, Mouse.Origin and ViewportPointToRay start at the camera's position, or on its near plane": {
 		"tol": 0.02
@@ -136,7 +165,8 @@
 		"setup": "near the prompt"
 	},
 	"Boot/Players.CharacterAutoLoads false spawns no character": {
-		"left": "needs a place with CharacterAutoLoads false"
+		"place": "no-character",
+		"character": false
 	},
 	"Sound/a playing Sound's TimePosition advances and Ended fires": {
 		"tol": 0.02,
@@ -148,7 +178,7 @@
 	"Sound/PlaybackSpeed 2 halves the time to Ended": {
 		"tol": 0.1,
 		"sound": true,
-		"note": "Studio's five takes read 0.67 to 0.80 s for the 0.72 s sound, a play test's audio timing spread, so 0.1 s, not 0.02"
+		"note": "The probe plays the Sound as it makes it, so its time holds Studio's loading of the file (about 0.33 s) beside half of the sound's 0.72 s: takes of 0.67 to 0.80 s, where r-interface has the file at once. The loaded Sound's case has the speed alone"
 	},
 	"Sound/Pause keeps TimePosition and Resume continues": {
 		"tol": 0.02,
@@ -156,20 +186,22 @@
 	},
 	"Sound/a Sound in a part is quieter far away (RollOffMode Inverse)": {
 		"setup": "speaker",
-		"sound": true,
-		"left": "reads nothing yet"
+		"sound": true
 	},
 	"Teleport/TeleportAsync in a Studio play test fails with TeleportInitFailed": {
 		"setup": "teleport"
 	},
 	"Several players/each client sees the other join and its character": {
-		"left": "needs two clients"
+		"clients": 2
 	},
 	"Several players/PlayerRemoving fires on the other client when one leaves": {
-		"left": "needs two clients"
+		"clients": 2,
+		"setup": "the other leaves"
 	},
 	"Several players/another player's character moves on this client as on its own": {
-		"left": "needs two clients"
+		"clients": 2,
+		"setup": "the other walks",
+		"tol": 0.5
 	},
 	"World input/an equipped Tool's Handle sits by its Grip in the character's hand": {
 		"tol": 0.02,
@@ -205,6 +237,12 @@
 	"Sound/PlayOnRemove plays a Sound when it is destroyed": {
 		"sound": true
 	},
+	"Sound/a loaded Sound plays half its length at PlaybackSpeed 2 and twice its length at 0.5": {
+		"sound": true
+	},
+	"Sound/a PlaybackRegion's TimePosition: where it starts, that it stays inside, and what it reads once ended": {
+		"sound": true
+	},
 	"Sound/PlaybackRegion bounds where a Sound plays": {
 		"tol": 0.02,
 		"sound": true
@@ -213,15 +251,22 @@
 		"sound": true
 	},
 	"GUI/Escape opens the menu (MenuOpened) and Escape again closes it (MenuClosed)": {
-		"left": "VirtualInput refuses Escape"
+		"events": [
+			{ "f": 90, "key": "Escape", "down": true },
+			{ "f": 94, "key": "Escape", "down": false },
+			{ "f": 160, "key": "Escape", "down": true },
+			{ "f": 164, "key": "Escape", "down": false }
+		]
 	},
 	"Input/TouchRotate's rotation for a quarter turn of two fingers, in degrees or radians": {
-		"left": "needs a touch screen"
+		"tol": 0.02
 	},
-	"Input/TouchTapInWorld for a tap on the world and on a button": {
-		"left": "needs a touch screen"
+	"Input/TouchTapInWorld for a tap on the world and on a button": {},
+	"Boot/handlers of an event, a Changed and a ChildAdded in a place that saves no SignalBehavior": {
+		"place": "default-signals"
 	},
+	"Input/the order in which a key, a click and a wheel notch over a button fire bound actions, input events and LastInputTypeChanged": {},
 	"Input/the delay from touch-down to TouchLongPress Begin": {
-		"left": "needs a touch screen"
+		"tol": 0.05
 	}
 }

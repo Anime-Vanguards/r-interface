@@ -17,7 +17,7 @@ everything left for play without counting anything twice.
   `client:walk-forward` and `client:walk-stop` (Humanoid:Move each frame), `client:jump` (Humanoid.Jump) and
   `client:prompt-hold-begin`/`-end` (ProximityPrompt:InputHoldBegin/End), so Studio can record those scenarios with no input) and its `steps` (each at frame `f`: a
   `label`, a `probe` with its `args`, and `tol`, how far each number in its line may be off). `place` (`playground`,
-  `roblox-scripts` or `relay`), `device` (`touch`), `viewport`, `note` (why a step reads what it reads), `clients` and `needs` (`studio`, `r-object`, `sound` or `players`)
+  `roblox-scripts`, `no-character` or `relay`), `device` (`touch`), `viewport`, `note` (why a step reads what it reads), `clients` and `needs` (`studio`, `r-object`, `sound` or `players`)
   are optional.
 - `probes.luau`: what the steps read, the functions of a `Probe` table. Each returns one line and never yields. Both
   sides run this file as it is: the capture's job on the client (`clientJob` in `scenarios.mjs`) and `run.mjs`'s
@@ -30,6 +30,7 @@ everything left for play without counting anything twice.
     ask of it (`PlayServer`), and its own controls (`PlayerModule`): walking, jumping and a camera built on the same
     engine calls as Roblox's.
   - `roblox-scripts.rbxlx` is the same place without the controls, so the client adds Roblox's own player scripts.
+  - `no-character.rbxlx` is `roblox-scripts.rbxlx` with `Players.CharacterAutoLoads` off: nobody spawns on their own.
   - `relay.rbxlx` uses the playground's controls on a small platform. J scores a point in two displays. Only the round
     display resets on spawn. The two buttons in the scrolling list are one window height apart, so a click at the same
     point can reach a different button after scrolling. A separate ticket exchange uses one client and one server.
@@ -57,18 +58,21 @@ once a behaviour case names it (a KeyCode in an `InputBegan` case, a CameraType 
 `studio-probes.luau` holds the behaviours no scenario covers, a case each in their Play group. A probe runs on the client once its
 character has stood for a second and returns one line. It sends its own keys and mouse through the documented
 `UserInputService:CreateVirtualInput()`, so the same text runs in a Studio play test and in r-interface play. `probe-cases.json` says how each
-runs: its place, what the server does first (`probe-setups.luau`), how far a number may be off (`tol`, as a step's), and why nothing
-records it yet (`left`). `data/studio/play/probes.json` holds Studio's lines, each from takes that agree within that tolerance.
+runs: its place, what the server does first (`probe-setups.luau`), how far a number may be off (`tol`, as a step's), its `device`,
+`viewport` and `clients` as a scenario's (the probe runs on the first client), the `events` no VirtualInput sends (a gamepad's, as a
+scenario's, each at frame `f` counted from the start of the probe's text, whose first second is standing), `"character": false` in a
+place that spawns none, what the player chose in Roblox's menu, which no script can choose (`settings`, the client profile's), and why nothing records it yet (`left`). `data/studio/play/probes.json` holds Studio's lines, each from takes that agree within that tolerance.
 `run.mjs` plays every recorded probe (`--probes`: every one that can run), and a probe matches when r-interface play's line reads as
-Studio's. One without a line from Studio isn't measured.
+Studio's. One without a line from Studio isn't measured, nor is one whose takes disagree by more than the tolerance: the file then
+keeps every take's line (`disagree`) and no `line`.
 
 A scenario and a probe run at a 1920x1080 viewport unless the scenario names another: the view the Studio recordings are taken at.
 
 ## Relay checks
 
-Run the four checks offline with a built executable. Each gets a fresh session. The test checks the scripts embedded in
-the place and prints each step. It fails on startup or probe errors, a missing line, a yielding probe or an unfinished
-ticket exchange.
+The four scenarios played in Relay are scored like the others. `npm test` also plays them without Studio's lines: the test checks
+the scripts embedded in the place and prints each step, and fails on startup or probe errors, a missing line, a yielding probe or
+an unfinished ticket exchange. Each gets a fresh session.
 
 ```sh
 node tools/tests/play-relay.mjs native/target/release/r-interface.exe
@@ -83,9 +87,8 @@ node tools/tests/play-relay.mjs native/target/release/r-interface.exe
 - **Scroll and activate** clicks at one point before and after wheel input. The probe reads the canvas offset and
   each button's `Activated` count.
 
-These sequences use the scenario format in `relay.json`. They stay outside `scenarios.json` and the Play score until
-separate Studio runs establish the answers. Keep the existing prompt hold and cancellation check in
-`studio-probes.luau` and the Shift lock check with Roblox's player scripts. Neither runs in Relay.
+The prompt hold and cancellation check is in `studio-probes.luau` and the Shift lock check with Roblox's player scripts. Neither
+runs in Relay.
 
 ## How a step is read
 

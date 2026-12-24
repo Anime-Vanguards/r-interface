@@ -254,6 +254,24 @@
 				"automation/client/play_probe_031/20261218T144129Z"
 			]
 		},
+		"Roblox's player scripts/the default camera on a gamepad: Thumbstick2 turns it": {
+			"line": "turns 240 degrees a second to the right",
+			"source": "studio-automation automation/client/play_probe_034/20261223T160844Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_034/20261223T160844Z",
+				"automation/client/play_probe_034/20261223T161214Z"
+			]
+		},
+		"Roblox's player scripts/the gamepad left stick walks and ButtonA jumps": {
+			"line": "Running, MoveDirection 0.00 0.00 -1.00, jumped true",
+			"source": "studio-automation automation/client/play_probe_035/20261223T142746Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_035/20261223T142746Z",
+				"automation/client/play_probe_035/20261223T154630Z"
+			]
+		},
 		"Input/a desktop client's devices": {
 			"line": "keyboard true mouse true touch false gamepad false, preferred KeyboardAndMouse",
 			"studio": "Roblox Studio 0.751.630.7511057",
@@ -442,6 +460,15 @@
 				"automation/client/play_probe_058/20261218T152433Z"
 			]
 		},
+		"Boot/Players.CharacterAutoLoads false spawns no character": {
+			"line": "character false",
+			"source": "studio-automation automation/client/play_probe_059/20261223T135016Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_059/20261223T135016Z",
+				"automation/client/play_probe_059/20261223T154938Z"
+			]
+		},
 		"Boot/StarterPlayer's character settings are the Humanoid's": {
 			"line": "walk 16.00 jump 50.00 height 7.20 slope 89.00",
 			"source": "studio-automation automation/client/play_probe_060/20261218T123228Z",
@@ -490,6 +517,15 @@
 				"automation/client/play_probe_064/20261218T154318Z"
 			]
 		},
+		"Sound/a Sound in a part is quieter far away (RollOffMode Inverse)": {
+			"line": "Inverse, PlaybackLoudness at 5 studs 594, far away 594",
+			"source": "studio-automation automation/client/play_probe_065/20261223T142812Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_065/20261223T142812Z",
+				"automation/client/play_probe_065/20261223T154938Z"
+			]
+		},
 		"Teleport/TeleportService:GetLocalPlayerTeleportData is nil for a plain join": {
 			"line": "data nil",
 			"source": "studio-automation automation/client/play_probe_066/20261218T125000Z",
@@ -506,6 +542,33 @@
 			"recordings": [
 				"automation/client/play_probe_068/20261218T131749Z",
 				"automation/client/play_probe_068/20261218T160726Z"
+			]
+		},
+		"Several players/each client sees the other join and its character": {
+			"line": "1 other player, 1 with a character",
+			"source": "studio-automation automation/client/play_probe_069/20261223T142748Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_069/20261223T142748Z",
+				"automation/client/play_probe_069/20261223T155308Z"
+			]
+		},
+		"Several players/PlayerRemoving fires on the other client when one leaves": {
+			"line": "PlayerRemoving for the other player, 1 player left",
+			"source": "studio-automation automation/client/play_probe_070/20261223T143022Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_070/20261223T143022Z",
+				"automation/client/play_probe_070/20261223T161244Z"
+			]
+		},
+		"Several players/another player's character moves on this client as on its own": {
+			"line": "the other's root moved 15.3 studs along Z",
+			"source": "studio-automation automation/client/play_probe_071/20261223T143033Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_071/20261223T143033Z",
+				"automation/client/play_probe_071/20261223T155342Z"
 			]
 		},
 		"World input/a new DragDetector's Orientation and Axis, and its Axis after Orientation 0 0 90": {
@@ -602,6 +665,24 @@
 				"parity/play_probe_082/2026-12-18-085945-10109e"
 			]
 		},
+		"Boot/Player.Idled fires after two minutes with no input, then again": {
+			"line": "Idled: idle 120, 30 s later idle 150, 30 s later idle 180",
+			"source": "studio-automation automation/client/play_probe_083/20261223T161215Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_083/20261223T161215Z",
+				"automation/client/play_probe_083/20261223T161556Z"
+			]
+		},
+		"Boot/handlers of an event, a Changed and a ChildAdded in a place that saves no SignalBehavior": {
+			"line": "Event, after Fire, Changed Name, after the write, ChildAdded, after the parent",
+			"source": "studio-automation automation/client/play_probe_084/20261223T163104Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_084/20261223T163104Z",
+				"automation/client/play_probe_084/20261223T163121Z"
+			]
+		},
 		"Boot/Player:GetCameraState on a client": {
 			"line": "GetCameraState errors",
 			"source": "studio-automation automation/client/play_probe_084/20261218T140605Z",
@@ -639,13 +720,27 @@
 			]
 		},
 		"Sound/PlaybackRegion bounds where a Sound plays": {
-			"line": "length 0.720, started at 0.000, ended after 0.052 s",
+			"disagree": [
+				"length 0.720, started at 0.000, ended after 0.052 s",
+				"length 0.720, started at 0.000, ended after 0.058 s",
+				"length 0.720, started at 0.050, ended after 0.078 s",
+				"length 0.720, started at 0.050, ended after 0.086 s",
+				"length 0.720, started at 0.050, ended after 0.084 s",
+				"length 0.720, started at 0.050, ended after 0.045 s",
+				"length 0.720, started at 0.050, ended after 0.054 s",
+				"length 0.720, started at 0.050, ended after 0.047 s"
+			],
 			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
 				"parity/play_probe_088/2026-12-18-193840-612a29",
-				"parity/play_probe_088/2026-12-18-202512-d0df54"
-			],
-			"frame_deltas": [0.013064, 0.006029, 0.006029, 0.007034, 0.006029, 0.006029, 0.005024, 0.007034, 0.008039, 0.008039, 0.007034, 0.004822, 0.018866, 0.005958, 0.007943, 0.006951, 0.005958, 0.011915, 0.006951, 0.004965, 0.004965, 0.003972, 0.005958, 0.009929, 0.007706, 0.004001, 0.005001, 0.005001, 0.006002, 0.005001, 0.005001, 0.005001, 0.011003, 0.021006, 0.008002, 0.005001, 0.014004, 0.007326, 0.005017, 0.007024, 0.005017, 0.00602, 0.011037, 0.008027, 0.005017, 0.007024, 0.011037, 0.011037, 0.005017, 0.00602, 0.005017, 0.004539, 0.006991, 0.005992, 0.003995, 0.004993, 0.004993, 0.006991, 0.005992, 0.003995, 0.006991, 0.005992, 0.004993, 0.005992, 0.005992, 0.003995, 0.005992, 0.005992, 0.005992, 0.004729, 0.005976, 0.006972, 0.009961, 0.00498, 0.005976, 0.00498, 0.00498, 0.006972, 0.00498, 0.006972, 0.009961, 0.00498, 0.010957, 0.009319, 0.004998, 0.006997, 0.004998, 0.004998, 0.006997, 0.02599, 0.006997, 0.005998, 0.006997, 0.004998, 0.007997, 0.007997, 0.007948, 0.005044, 0.008071, 0.006053, 0.008071, 0.006053, 0.021186, 0.005044, 0.004035, 0.007062, 0.005044, 0.005044, 0.007062, 0.013282, 0.012009, 0.004003, 0.012009, 0.010007, 0.010007, 0.009007, 0.003002, 0.007005, 0.007005, 0.005004, 0.009007, 0.006004, 0.006184, 0.00695, 0.004965, 0.005958, 0.009929, 0.005958, 0.00695, 0.009929, 0.010922, 0.005958, 0.004965, 0.004965, 0.005958, 0.004965, 0.004965, 0.005887, 0.006011, 0.006011, 0.004007, 0.010018, 0.007013, 0.007013, 0.003005, 0.008014, 0.004007, 0.008014, 0.005009, 0.007013, 0.008014, 0.006011, 0.006011, 0.004703, 0.004994, 0.006992, 0.005993, 0.00899, 0.007991, 0.00899, 0.005993, 0.004994, 0.006992, 0.006992, 0.005993, 0.003995, 0.006992, 0.004994, 0.002997, 0.007107, 0.005, 0.007, 0.010999, 0.005, 0.006, 0.005, 0.005, 0.004, 0.006, 0.009999, 0.004, 0.006, 0.004, 0.006, 0.004, 0.006, 0.015316, 0.029079, 0.006016, 0.006016, 0.015041, 0.009025, 0.003008, 0.008022, 0.009025, 0.006124, 0.010037]
+				"parity/play_probe_088/2026-12-18-202512-d0df54",
+				"parity/play_probe_089/2026-12-23-201753-04526a",
+				"parity/play_probe_089/2026-12-23-201905-638a25",
+				"parity/play_probe_089/2026-12-23-213051-0401d4",
+				"parity/play_probe_089/2026-12-23-213118-ee1af6",
+				"parity/play_probe_089/2026-12-23-213149-e6e96c",
+				"parity/play_probe_089/2026-12-23-213418-517a3d"
+			]
 		},
 		"Sound/ListenerType after SetListener": {
 			"line": "after CFrame Camera, after ObjectPosition Camera",
@@ -711,11 +806,11 @@
 		},
 		"Input/gamepad getters with no gamepad connected": {
 			"line": "connected 0, GetGamepadState 24, GamepadSupports ButtonA false, GetImageForKeyCode ButtonA rbxasset://textures/ui/Controls/DefaultController/ButtonA (scale 2).png",
-			"source": "studio-automation automation/client/play_probe_096/20261219T104609Z",
+			"source": "studio-automation automation/client/play_probe_096/20261223T160517Z",
 			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
-				"automation/client/play_probe_096/20261219T104609Z",
-				"automation/client/play_probe_096/20261219T104716Z"
+				"automation/client/play_probe_096/20261223T160517Z",
+				"automation/client/play_probe_096/20261223T160935Z"
 			]
 		},
 		"GUI/GuiService.ReducedMotionEnabled and TopbarInset on a default client": {
@@ -725,6 +820,15 @@
 			"recordings": [
 				"automation/client/play_probe_097/20261218T141456Z",
 				"automation/client/play_probe_097/20261218T174518Z"
+			]
+		},
+		"GUI/Escape opens the menu (MenuOpened) and Escape again closes it (MenuClosed)": {
+			"line": "events opened, closed",
+			"source": "studio-automation automation/client/play_probe_098/20261223T143123Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_098/20261223T143123Z",
+				"automation/client/play_probe_098/20261223T155702Z"
 			]
 		},
 		"Input/GuiObject.InputChanged for the mouse wheel over a frame": {
@@ -768,6 +872,87 @@
 			"recordings": [
 				"automation/client/play_probe_106/20261220T101129Z",
 				"automation/client/play_probe_106/20261220T101147Z"
+			]
+		},
+		"Input/the order in which a key, a click and a wheel notch over a button fire bound actions, input events and LastInputTypeChanged": {
+			"line": "R over nothing: LastInputTypeChanged Keyboard, action Begin Keyboard, InputBegan Keyboard, action End Keyboard, InputEnded Keyboard; click: LastInputTypeChanged MouseButton1, MouseButton1Down, button InputBegan MouseButton1, sunk InputBegan MouseButton1, MouseButton1Click, MouseButton1Up, Activated, button InputEnded MouseButton1, sunk InputEnded MouseButton1; R over the button: LastInputTypeChanged Keyboard, button InputBegan Keyboard, action Begin Keyboard, InputBegan Keyboard, button InputEnded Keyboard, action End Keyboard, InputEnded Keyboard; wheel: LastInputTypeChanged MouseWheel, button InputBegan MouseWheel, sunk InputChanged MouseWheel",
+			"source": "studio-automation automation/client/play_probe_110/20261223T162945Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_110/20261223T162945Z",
+				"automation/client/play_probe_110/20261223T162955Z"
+			]
+		},
+		"Teleport/TeleportAsync in a Studio play test fails with TeleportInitFailed": {
+			"line": "nothing in 20 s",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_067/2026-12-23-155057-a5e235",
+				"parity/play_probe_067/2026-12-23-142702-d62066"
+			]
+		},
+		"Input/TouchRotate's rotation for a quarter turn of two fingers, in degrees or radians": {
+			"line": "rotation 1.571, End",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_099/2026-12-23-162523-d5b4fa",
+				"parity/play_probe_099/2026-12-23-142725-679eab"
+			]
+		},
+		"Input/TouchTapInWorld for a tap on the world and on a button": {
+			"line": "TouchTapInWorld processedByUI false, processedByUI true",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_100/2026-12-23-173415-39fc88",
+				"parity/play_probe_100/2026-12-23-142754-a1ca3b"
+			]
+		},
+		"Input/the delay from touch-down to TouchLongPress Begin": {
+			"line": "Begin after 0.50 s",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_101/2026-12-23-181427-278e53",
+				"parity/play_probe_101/2026-12-23-142817-b0368a"
+			]
+		},
+		"Teleport/what a Studio play test reports for two teleports at once, for a server that is not there and for a place that is not there": {
+			"line": "no event in 28 s; the server's calls: first error Invalid placeId., second error Invalid placeId., no such server error Invalid placeId., no such place error Unable to look up the experience of the teleport destination.",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_110/2026-12-23-181709-f33402",
+				"parity/play_probe_110/2026-12-23-142944-c69a80"
+			]
+		},
+		"Input/the SwipeDirection of a swipe at every 15 degrees, a degree to each side of the diagonals": {
+			"line": "0 Right, 15 Right, 30 Right, 44 Right, 46 Up, 60 Up, 75 Up, 90 Up, 105 Up, 120 Up, 134 Up, 136 Left, 150 Left, 165 Left, 180 Left, 195 Left, 210 Left, 224 Left, 226 Down, 240 Down, 255 Down, 270 Down, 285 Down, 300 Down, 314 Down, 316 Right, 330 Right, 345 Right",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_110/2026-12-23-184902-7aaf17"
+			]
+		},
+		"Sound/a loaded Sound plays half its length at PlaybackSpeed 2 and twice its length at 0.5": {
+			"line": "2 plays for 0.5 of its length, 1 plays for 1.0 of its length, 0.5 plays for 2.0 of its length",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_113/2026-12-23-201823-864690",
+				"parity/play_probe_113/2026-12-23-201941-d2cf5d",
+				"parity/play_probe_113/2026-12-23-213440-91b6f8"
+			]
+		},
+		"Character/RotationType CameraRelative turns the character with the camera, whole at once": {
+			"line": "standing 10: 0 off, standing 60: 0 off, standing 170: 0 off, walking aside 60: 0 off, AutoRotate off 90: 90 off, AutoRotate on 0: 0 off, MovementRelative 90: 90 off",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_114/2026-12-23-221811-363858",
+				"parity/play_probe_114/2026-12-23-221839-bf2dc4"
+			]
+		},
+		"Sound/a PlaybackRegion's TimePosition: where it starts, that it stays inside, and what it reads once ended": {
+			"line": "0.05 to 0.1 starts at 0.050, stays inside, ended true at 0.000; 0.2 to 0.5 starts at 0.200, stays inside, ended true at 0.000; 0.4 to 5 starts at 0.400, stays inside, ended true at 0.000",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_115/2026-12-23-223849-ba29b4",
+				"parity/play_probe_115/2026-12-23-223909-b1d34e"
 			]
 		}
 	}

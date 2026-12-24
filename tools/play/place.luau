@@ -10,6 +10,8 @@
 -- which a client then leaves out (as it leaves out RbxCharacterSounds and the character's Animate here: empty ones).
 -- tools/play/places/roblox-scripts.rbxlx: the same without the controls and the empty scripts, so a client (and r-interface
 -- play) adds Roblox's own. Characters spawn without the avatar's appearance; signals are deferred.
+-- tools/play/places/no-character.rbxlx: the playground with Players.CharacterAutoLoads false.
+-- tools/play/places/default-signals.rbxlx: the playground saved without a SignalBehavior.
 -- tools/play/places/relay.rbxlx: a small platform, two score displays, a scrolling list and the ticket exchange.
 local fs = require("@lune/fs")
 local process = require("@lune/process")
@@ -35,12 +37,17 @@ local function Place(Kind)
 	local Relay = Kind == "relay"
 	local game = Instance.new("DataModel")
 	local Workspace = game:GetService("Workspace")
-	Workspace.SignalBehavior = Enum.SignalBehavior.Deferred
+	if Kind ~= "default-signals" then
+		Workspace.SignalBehavior = Enum.SignalBehavior.Deferred
+	end
 	for _, Name in { "Players", "Lighting", "ReplicatedStorage", "ServerScriptService", "StarterGui", "StarterPack", "StarterPlayer", "SoundService", "TextChatService" } do
 		game:GetService(Name)
 	end
 	for _, Class in { "ChatWindowConfiguration", "ChatInputBarConfiguration", "BubbleChatConfiguration", "ChannelTabsConfiguration" } do
 		Make(Class, {}, game:GetService("TextChatService"))
+	end
+	if Kind == "no-character" then
+		game:GetService("Players").CharacterAutoLoads = false
 	end
 	local Camera = Make("Camera", { Name = "Camera" }, Workspace)
 	Workspace.CurrentCamera = Camera
@@ -111,7 +118,7 @@ end
 local Folder, Binary = process.args[1] or (Here .. "places"), process.args[2] == "binary"
 local Extension = if Binary then ".rbxl" else ".rbxlx"
 fs.writeDir(Folder)
-for _, Name in { "playground", "roblox-scripts", "relay" } do
+for _, Name in { "playground", "roblox-scripts", "no-character", "default-signals", "relay" } do
 	fs.writeFile(Folder .. "/" .. Name .. Extension, roblox.serializePlace(Place(Name), not Binary))
 	print("wrote " .. Name .. Extension .. " in " .. Folder)
 end

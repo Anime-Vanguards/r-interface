@@ -9,8 +9,7 @@
 -- until Studio records it and it becomes a scenario with a capture. Nothing here was measured: the docs say what to
 -- look at, Studio says what Roblox does.
 --
--- Probes that need a gamepad or a touch screen need Studio's Controller Emulator or device emulator, which no script
--- drives; the harness says whether it can record them.
+-- Input no VirtualInput sends (a gamepad, Escape) is in probe-cases.json's `events`, which whoever runs the probe sends.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -222,7 +221,8 @@ end)
 Probe("Camera", "DevCameraOcclusionMode Zoom pulls the camera in front of a wall behind it", PLAYER, "server: a wall 6 studs behind the character", function()
 	return string.format("%s, %.2f from the subject", Player.DevCameraOcclusionMode.Name, (Camera().CFrame.Position - Camera().Focus.Position).Magnitude)
 end)
-Probe("Camera", "Shift lock: Shift locks the mouse to the centre and turns the character with the camera", STARTER_PLAYER, "keyboard: Shift, then mouse: move 200 px right", function()
+Probe("Camera", "Shift lock: Shift locks the mouse to the centre and turns the character with the camera", STARTER_PLAYER, "the player: Shift Lock Switch on, in Roblox's menu; keyboard: Shift, then mouse: move 200 px right", function()
+	-- (the player has turned Shift Lock Switch on in Roblox's menu, which a script can't: the case's "settings")
 	Key(Enum.KeyCode.LeftShift)
 	Waits(0.2)
 	local Locked = UserInputService.MouseBehavior.Name
@@ -362,23 +362,62 @@ end)
 Probe("Roblox's player scripts", "PlayerScripts:RegisterComputerMovementMode adds a choice for the player", PLAYER, "none", function()
 	return "PlayerModule " .. tostring(Player.PlayerScripts:FindFirstChild("PlayerModule") ~= nil)
 end)
-Probe("Roblox's player scripts", "the touch jump button and thumbstick follow DevTouchMovementMode", STARTER_PLAYER, "touch", function()
-	Player.DevTouchMovementMode = Enum.DevTouchMovementMode.DPad
-	Waits(0.5)
-	local Gui = Player.PlayerGui:FindFirstChild("TouchGui")
-	return "TouchGui " .. tostring(Gui ~= nil)
+Probe("Roblox's player scripts", "the touch jump button and thumbstick follow DevTouchMovementMode", STARTER_PLAYER, "touch: a touch client", function()
+	local function Shown()
+		local Gui = Player.PlayerGui:FindFirstChild("TouchGui")
+		local Names = {}
+		for _, Frame in (if Gui and Gui.Enabled and Gui:FindFirstChild("TouchControlFrame") then Gui.TouchControlFrame:GetChildren() else {}) do
+			if Frame:IsA("GuiObject") and Frame.Visible then
+				table.insert(Names, Frame.Name)
+			end
+		end
+		table.sort(Names)
+		return if #Names > 0 then table.concat(Names, " and ") else "nothing"
+	end
+	local Out = {}
+	for _, Mode in { "DynamicThumbstick", "Thumbstick", "Scriptable" } do
+		Player.DevTouchMovementMode = Enum.DevTouchMovementMode[Mode]
+		Waits(0.5)
+		table.insert(Out, Mode .. ": " .. Shown())
+	end
+	return table.concat(Out, "; ")
 end)
-Probe("Roblox's player scripts", "GuiService.TouchControlsEnabled false hides the touch controls", "https://create.roblox.com/docs/reference/engine/classes/GuiService", "touch", function()
+Probe("Roblox's player scripts", "GuiService.TouchControlsEnabled false hides the touch controls", "https://create.roblox.com/docs/reference/engine/classes/GuiService", "touch: a touch client", function()
+	local function Shown()
+		local Gui = Player.PlayerGui:FindFirstChild("TouchGui")
+		return "TouchGui shown " .. tostring(Gui ~= nil and Gui.Enabled)
+	end
+	local Before = Shown()
 	game:GetService("GuiService").TouchControlsEnabled = false
 	Waits(0.5)
-	local Gui = Player.PlayerGui:FindFirstChild("TouchGui")
-	return "TouchGui shown " .. tostring(Gui ~= nil and Gui.Enabled)
+	return Before .. ", then " .. Shown()
 end)
 Probe("Roblox's player scripts", "the default camera on a gamepad: Thumbstick2 turns it", CAMERA, "gamepad: Thumbstick2 right 1 s", function()
-	return "look " .. V(Camera().CFrame.LookVector)
+	-- (how far it turns in all depends on the frames the stick is held for: the turn of each frame over its length doesn't)
+	local RunService = game:GetService("RunService")
+	local Rates, Look = {}, Camera().CFrame.LookVector
+	RunService:BindToRenderStep("ProbeTurn", Enum.RenderPriority.Last.Value, function(Delta)
+		local Now = Camera().CFrame.LookVector
+		local Turn = math.deg(math.atan2(Now.Z * Look.X - Now.X * Look.Z, Now.X * Look.X + Now.Z * Look.Z))
+		if math.abs(Turn) > 0.01 then
+			table.insert(Rates, Turn / Delta)
+		end
+		Look = Now
+	end)
+	Waits(2.5)
+	RunService:UnbindFromRenderStep("ProbeTurn")
+	table.sort(Rates)
+	return if #Rates > 0 then string.format("turns %.0f degrees a second to the right", Rates[#Rates // 2 + 1]) else "does not turn"
 end)
 Probe("Roblox's player scripts", "the gamepad left stick walks and ButtonA jumps", HUMANOID, "gamepad: Thumbstick1 up 1 s, ButtonA", function()
-	return string.format("%s, MoveDirection %s", Humanoid():GetState().Name, V(Humanoid().MoveDirection))
+	local Jumped = false
+	Humanoid().StateChanged:Connect(function(_, New)
+		Jumped = Jumped or New == Enum.HumanoidStateType.Jumping
+	end)
+	Waits(0.8)
+	local Walking = string.format("%s, MoveDirection %s", Humanoid():GetState().Name, V(Humanoid().MoveDirection))
+	Waits(1)
+	return string.format("%s, jumped %s", Walking, tostring(Jumped))
 end)
 
 -- Input
@@ -719,8 +758,20 @@ Probe("Sound", "Pause keeps TimePosition and Resume continues", SOUND, "none", f
 	S:Destroy()
 	return string.format("paused moved %.3f, paused past the start %s, resumed playing %s, moved on %s", Held, tostring(At > 0), tostring(Playing), tostring(On))
 end)
-Probe("Sound", "a Sound in a part is quieter far away (RollOffMode Inverse)", SOUND, "server: a part 50 studs away with a playing Sound", function()
-	return "see SoundService's listener"
+Probe("Sound", "a Sound in a part is quieter far away (RollOffMode Inverse)", SOUND, "server: a part 50 studs away with a playing Sound; the client plays the same Sound in a part 5 studs from the camera", function()
+	local Far = workspace:WaitForChild("ProbeSpeaker"):WaitForChild("Sound")
+	local Near = Far:Clone()
+	Near.Parent = Part("ProbeNearSpeaker", Vector3.one, Camera().CFrame * CFrame.new(0, 0, -5))
+	Near:Play()
+	local Loudest = { [Near] = 0, [Far] = 0 }
+	local Until = os.clock() + 4
+	repeat
+		task.wait()
+		for Sound, Peak in Loudest do
+			Loudest[Sound] = math.max(Peak, Sound.PlaybackLoudness)
+		end
+	until os.clock() >= Until
+	return string.format("%s, PlaybackLoudness at 5 studs %.0f, far away %.0f", Far.RollOffMode.Name, Loudest[Near], Loudest[Far])
 end)
 
 -- Teleport
@@ -728,8 +779,15 @@ Probe("Teleport", "TeleportService:GetLocalPlayerTeleportData is nil for a plain
 	return "data " .. tostring(TeleportService:GetLocalPlayerTeleportData())
 end)
 Probe("Teleport", "TeleportAsync in a Studio play test fails with TeleportInitFailed", TELEPORT, "server: TeleportAsync to this place", function()
-	local Result = Player.OnTeleport:Wait()
-	return "state " .. Result.Name
+	local Seen = {}
+	TeleportService.TeleportInitFailed:Connect(function(_, Result)
+		table.insert(Seen, "TeleportInitFailed " .. Result.Name)
+	end)
+	Player.OnTeleport:Connect(function(State)
+		table.insert(Seen, "OnTeleport " .. State.Name)
+	end)
+	Waits(20)
+	return if #Seen > 0 then table.concat(Seen, ", ") else "nothing in 20 s"
 end)
 Probe("Teleport", "TeleportService:SetTeleportGui and GetTeleportGui keep the GUI", TELEPORT, "none", function()
 	local G = Instance.new("ScreenGui")
@@ -739,19 +797,36 @@ end)
 
 -- Several players
 Probe("Several players", "each client sees the other join and its character", PLAYERS, "two clients", function()
-	return string.format("%d players, characters %d", #Players:GetPlayers(), (function()
-		local N = 0
-		for _, P in Players:GetPlayers() do
-			N += if P.Character then 1 else 0
+	Waits(2)
+	local Others, Characters = 0, 0
+	for _, Other in Players:GetPlayers() do
+		if Other ~= Player then
+			Others += 1
+			Characters += if Other.Character and Other.Character:FindFirstChildOfClass("Humanoid") then 1 else 0
 		end
-		return N
-	end)())
+	end
+	return string.format("%d other player, %d with a character", Others, Characters)
 end)
-Probe("Several players", "PlayerRemoving fires on the other client when one leaves", PLAYERS, "two clients: the second leaves", function()
-	return "removed " .. Players.PlayerRemoving:Wait().Name
+Probe("Several players", "PlayerRemoving fires on the other client when one leaves", PLAYERS, "two clients: the server sends the second away", function()
+	local Seen = {}
+	Players.PlayerRemoving:Connect(function(Gone)
+		table.insert(Seen, if Gone == Player then "this player" else "the other player")
+	end)
+	Waits(8)
+	return string.format("PlayerRemoving for %s, %d player left", if #Seen > 0 then table.concat(Seen, ", ") else "nobody", #Players:GetPlayers())
 end)
-Probe("Several players", "another player's character moves on this client as on its own", PLAYERS, "two clients: the second holds W 1 s", function()
-	return "see the other character's root"
+Probe("Several players", "another player's character moves on this client as on its own", PLAYERS, "two clients: the server walks the second's character 16 studs along Z", function()
+	local Other
+	for _, Each in Players:GetPlayers() do
+		Other = if Each ~= Player then Each else Other
+	end
+	local Body = Other.Character:WaitForChild("HumanoidRootPart")
+	local From = Body.Position
+	local Until = os.clock() + 7
+	repeat
+		task.wait()
+	until os.clock() >= Until
+	return string.format("the other's root moved %.1f studs along Z", Body.Position.Z - From.Z)
 end)
 
 -- Batch 4's docs cases left these to Studio: the reference names the behaviour but gives no value a script can check
@@ -876,14 +951,42 @@ end)
 
 -- Boot
 Probe("Boot", "Player.Idled fires after two minutes with no input, then again", PLAYER, "none: 200 s with no input", function()
-	local Times = {}
-	local Start = os.clock()
+	-- (when the first one comes depends on when the client last had input, before the probe: what it says and the time between them don't)
+	local Times, Last = {}, nil
 	local C = Player.Idled:Connect(function(Seconds)
-		table.insert(Times, string.format("%.0f s (idle %.0f)", os.clock() - Start, Seconds))
+		local Now = os.clock()
+		table.insert(Times, string.format("%sidle %.0f", if Last then string.format("%.0f s later ", Now - Last) else "", Seconds))
+		Last = Now
 	end)
 	Waits(200)
 	C:Disconnect()
-	return "Idled at " .. (if #Times > 0 then table.concat(Times, ", ") else "never")
+	return "Idled: " .. (if #Times > 0 then table.concat(Times, ", ") else "never")
+end)
+Probe("Boot", "handlers of an event, a Changed and a ChildAdded in a place that saves no SignalBehavior", "https://create.roblox.com/docs/reference/engine/enums/SignalBehavior", "none", function()
+	local Out = {}
+	local Event = Instance.new("BindableEvent")
+	Event.Event:Connect(function()
+		table.insert(Out, "Event")
+	end)
+	local Folder = Instance.new("Folder")
+	Folder.Changed:Connect(function(Property)
+		table.insert(Out, "Changed " .. Property)
+	end)
+	Folder.ChildAdded:Connect(function()
+		table.insert(Out, "ChildAdded")
+	end)
+	for What, Do in { function()
+		Event:Fire()
+	end, function()
+		Folder.Name = "Other"
+	end, function()
+		Event.Parent = Folder
+	end } do
+		Do()
+		table.insert(Out, "after " .. ({ "Fire", "the write", "the parent" })[What])
+		Waits(0.1)
+	end
+	return table.concat(Out, ", ")
 end)
 Probe("Boot", "Player:GetCameraState on a client", PLAYER, "none", function()
 	return "GetCameraState " .. Try(function()
@@ -1037,18 +1140,38 @@ local GUI_OBJECT = "https://create.roblox.com/docs/reference/engine/classes/GuiO
 local GUI_BUTTON = "https://create.roblox.com/docs/reference/engine/classes/GuiButton"
 Probe("Input", "TouchRotate's rotation for a quarter turn of two fingers, in degrees or radians", UIS, "touch: two fingers turn a quarter turn about their centre", function()
 	local Last = "none"
-	UserInputService.TouchRotate:Connect(function(_, Rotation, Velocity, State)
-		Last = string.format("rotation %.3f, velocity %.3f, %s", Rotation, Velocity, State.Name)
+	UserInputService.TouchRotate:Connect(function(_, Rotation, _, State)
+		Last = string.format("rotation %.3f, %s", Rotation, State.Name)
 	end)
-	Waits(3)
+	local Center = Middle()
+	local function Finger(Id, State, Angle)
+		Input():SendTouch(Id, State, Center + Vector2.new(math.cos(Angle), math.sin(Angle)) * 150)
+	end
+	Finger(1, Enum.UserInputState.Begin, 0)
+	Finger(2, Enum.UserInputState.Begin, math.pi)
+	Waits(0.1)
+	for Step = 1, 18 do
+		Finger(1, Enum.UserInputState.Change, math.rad(Step * 5))
+		Finger(2, Enum.UserInputState.Change, math.pi + math.rad(Step * 5))
+		Waits(0.03)
+	end
+	Finger(1, Enum.UserInputState.End, math.rad(90))
+	Finger(2, Enum.UserInputState.End, math.pi + math.rad(90))
+	Waits(0.5)
 	return Last
 end)
-Probe("Input", "TouchTapInWorld for a tap on the world and on a button", UIS, "touch: tap the floor, then a TextButton", function()
+Probe("Input", "TouchTapInWorld for a tap on the world and on a button", UIS, "touch: tap the world, then a TextButton", function()
 	local Seen = {}
 	UserInputService.TouchTapInWorld:Connect(function(_, ProcessedByUI)
 		table.insert(Seen, "processedByUI " .. tostring(ProcessedByUI))
 	end)
-	Waits(3)
+	local Button = Player.PlayerGui.PlayHud.Button
+	for _, At in { Middle(), Button.AbsolutePosition + Button.AbsoluteSize / 2 + game:GetService("GuiService"):GetGuiInset() } do
+		Input():SendTouch(1, Enum.UserInputState.Begin, At)
+		Waits(0.1)
+		Input():SendTouch(1, Enum.UserInputState.End, At)
+		Waits(1)
+	end
 	return "TouchTapInWorld " .. (if #Seen > 0 then table.concat(Seen, ", ") else "never")
 end)
 Probe("Input", "the delay from touch-down to TouchLongPress Begin", GUI_OBJECT, "touch: hold a finger on the screen 2 s", function()
@@ -1061,7 +1184,10 @@ Probe("Input", "the delay from touch-down to TouchLongPress Begin", GUI_OBJECT, 
 			Began = Began or os.clock()
 		end
 	end)
-	Waits(3)
+	Input():SendTouch(1, Enum.UserInputState.Begin, Middle())
+	Waits(2)
+	Input():SendTouch(1, Enum.UserInputState.End, Middle())
+	Waits(0.5)
 	return if Down and Began then string.format("Begin after %.2f s", Began - Down) else "no long press"
 end)
 Probe("Input", "GuiObject.InputChanged for the mouse wheel over a frame", GUI_OBJECT, "mouse: over the probe's frame, 3 wheel notches", function()
@@ -1149,6 +1275,255 @@ Probe("Input", "GetGamepadState of a gamepad that is not connected, input by inp
 			table.insert(List, string.format("%s%s %s %s", O.KeyCode.Name, if O.UserInputType == Pad then "" else " as " .. O.UserInputType.Name, O.UserInputState.Name, V(O.Position)))
 		end
 		table.insert(Out, string.format("%s supports %d, has %d: %s", Pad.Name, #UserInputService:GetSupportedGamepadKeyCodes(Pad), #List, table.concat(List, ", ")))
+	end
+	return table.concat(Out, "; ")
+end)
+-- The player's own choice of touch controls (their setting, put back afterwards), under DevTouchMovementMode's UserChoice
+Probe("Roblox's player scripts", "each TouchMovementMode the player can choose shows its touch controls", "https://create.roblox.com/docs/reference/engine/enums/TouchMovementMode", "touch: a touch client", function()
+	local function Shown()
+		local Gui = Player.PlayerGui:FindFirstChild("TouchGui")
+		local Names = {}
+		for _, Frame in (if Gui and Gui.Enabled and Gui:FindFirstChild("TouchControlFrame") then Gui.TouchControlFrame:GetChildren() else {}) do
+			if Frame:IsA("GuiObject") and Frame.Visible then
+				table.insert(Names, Frame.Name)
+			end
+		end
+		table.sort(Names)
+		return if #Names > 0 then table.concat(Names, " and ") else "nothing"
+	end
+	local Settings = UserSettings():GetService("UserGameSettings")
+	local Before = Settings.TouchMovementMode
+	local Out = {}
+	for _, Mode in { "Thumbstick", "Default", "ClickToMove", "DPad", "Thumbstick", "Thumbpad", "ClickToMove", "DynamicThumbstick" } do
+		Settings.TouchMovementMode = Enum.TouchMovementMode[Mode]
+		Waits(0.5)
+		table.insert(Out, Mode .. ": " .. Shown())
+	end
+	Settings.TouchMovementMode = Before
+	return table.concat(Out, "; ")
+end)
+-- (the character walks as a script moves it, so no finger turns the camera; every other walk goes the other way)
+Probe("Roblox's player scripts", "how far each TouchCameraMovementMode the player can choose turns the camera over a 3 s walk to the side", "https://create.roblox.com/docs/reference/engine/enums/TouchCameraMovementMode", "touch: a touch client", function()
+	local Settings = UserSettings():GetService("UserGameSettings")
+	local Before = Settings.TouchCameraMovementMode
+	local function Look()
+		local L = Camera().CFrame.LookVector
+		return Vector3.new(L.X, 0, L.Z).Unit
+	end
+	local Out = {}
+	for Index, Mode in { "Default", "Classic", "Follow", "Orbital" } do
+		Settings.TouchCameraMovementMode = Enum.TouchCameraMovementMode[Mode]
+		Waits(0.5)
+		local From = Look()
+		local Right = Camera().CFrame.RightVector * Vector3.new(1, 0, 1)
+		local Way = Right.Unit * (if Index % 2 == 1 then 1 else -1)
+		local RunService = game:GetService("RunService")
+		RunService:BindToRenderStep("ProbeSide", Enum.RenderPriority.Character.Value, function()
+			Humanoid():Move(Way)
+		end)
+		Waits(3)
+		RunService:UnbindFromRenderStep("ProbeSide")
+		Humanoid():Move(Vector3.zero)
+		table.insert(Out, string.format("%s %.0f degrees", Mode, math.deg(math.acos(math.clamp(From:Dot(Look()), -1, 1)))))
+		Waits(0.5)
+	end
+	Settings.TouchCameraMovementMode = Before
+	return table.concat(Out, ", ")
+end)
+Probe("Input", "the SwipeDirection of a swipe at every 15 degrees, a degree to each side of the diagonals", UIS, "touch: 300 px in a sixth of a second", function()
+	local Got = {}
+	UserInputService.TouchSwipe:Connect(function(Direction, Fingers)
+		table.insert(Got, Direction.Name .. (if Fingers == 1 then "" else " of " .. Fingers))
+	end)
+	local Center = Middle()
+	local Out = {}
+	-- (on a diagonal itself the answer hangs on the frames: three Studio takes gave 225 Left, Left, Down and 315 Right, Down, Right)
+	local Angles = {}
+	for Angle = 0, 345, 15 do
+		if Angle % 90 == 45 then
+			table.insert(Angles, Angle - 1)
+			table.insert(Angles, Angle + 1)
+		else
+			table.insert(Angles, Angle)
+		end
+	end
+	for _, Angle in Angles do
+		table.clear(Got)
+		local Way = Vector2.new(math.cos(math.rad(Angle)), -math.sin(math.rad(Angle)))
+		Input():SendTouch(1, Enum.UserInputState.Begin, Center - Way * 150)
+		for Step = 1, 10 do
+			Waits(1 / 60)
+			Input():SendTouch(1, Enum.UserInputState.Change, Center + Way * (Step * 30 - 150))
+		end
+		Input():SendTouch(1, Enum.UserInputState.End, Center + Way * 150)
+		Waits(0.4)
+		table.insert(Out, Angle .. " " .. (if #Got > 0 then table.concat(Got, " then ") else "none fired"))
+	end
+	return table.concat(Out, ", ")
+end)
+Probe("Input", "the order in which a key, a click and a wheel notch over a button fire bound actions, input events and LastInputTypeChanged", UIS, "keyboard: R over nothing and over the button; mouse: a click on the button, a wheel notch", function()
+	local Log, Out = {}, {}
+	local function Take(What)
+		Waits(0.2)
+		table.insert(Out, What .. ": " .. table.concat(Log, ", "))
+		table.clear(Log)
+	end
+	-- (the mouse's moves are left out: a click may start with one)
+	local function Heard(What, Type)
+		if Type ~= Enum.UserInputType.MouseMovement then
+			table.insert(Log, What .. " " .. Type.Name)
+		end
+	end
+	local G = Instance.new("ScreenGui")
+	G.IgnoreGuiInset = true
+	local B = Instance.new("TextButton")
+	B.Position = UDim2.fromOffset(300, 300)
+	B.Size = UDim2.fromOffset(200, 100)
+	B.Parent = G
+	G.Parent = Player:WaitForChild("PlayerGui")
+	for _, Name in { "InputBegan", "InputChanged", "InputEnded" } do
+		B[Name]:Connect(function(Made)
+			Heard("button " .. Name, Made.UserInputType)
+		end)
+	end
+	for _, Name in { "MouseButton1Down", "MouseButton1Up", "MouseButton1Click", "Activated" } do
+		B[Name]:Connect(function()
+			table.insert(Log, Name)
+		end)
+	end
+	local Links = {}
+	for _, Name in { "InputBegan", "InputChanged", "InputEnded" } do
+		table.insert(Links, UserInputService[Name]:Connect(function(Made, Sunk)
+			Heard((if Sunk then "sunk " else "") .. Name, Made.UserInputType)
+		end))
+	end
+	table.insert(Links, UserInputService.LastInputTypeChanged:Connect(function(Type)
+		Heard("LastInputTypeChanged", Type)
+	end))
+	ContextActionService:BindAction("ProbeOrder", function(_, State, Made)
+		Heard("action " .. State.Name, Made.UserInputType)
+		return Enum.ContextActionResult.Pass
+	end, false, Enum.KeyCode.R, Enum.UserInputType.MouseButton1, Enum.UserInputType.MouseWheel)
+	local Over = Vector2.new(400, 350)
+	Click(Vector2.new(900, 400))
+	Waits(0.2)
+	table.clear(Log)
+	Key(Enum.KeyCode.R)
+	Take("R over nothing")
+	Click(Over)
+	Take("click")
+	Key(Enum.KeyCode.R)
+	Take("R over the button")
+	Click(Over)
+	Waits(0.2)
+	table.clear(Log)
+	Wheel(Over, 1)
+	Take("wheel")
+	ContextActionService:UnbindAction("ProbeOrder")
+	for _, Link in Links do
+		Link:Disconnect()
+	end
+	G:Destroy()
+	return table.concat(Out, "; ")
+end)
+Probe("Teleport", "what a Studio play test reports for two teleports at once, for a server that is not there and for a place that is not there", TELEPORT, "server: four TeleportAsync calls", function()
+	local Seen = {}
+	TeleportService.TeleportInitFailed:Connect(function(_, Result, Message)
+		table.insert(Seen, "TeleportInitFailed " .. Result.Name .. " (" .. tostring(Message) .. ")")
+	end)
+	Player.OnTeleport:Connect(function(State)
+		table.insert(Seen, "OnTeleport " .. State.Name)
+	end)
+	Waits(28)
+	local Calls = workspace:GetAttribute("Teleports")
+	return (if #Seen > 0 then table.concat(Seen, ", ") else "no event in 28 s") .. "; the server's calls: " .. tostring(Calls)
+end)
+Probe("Sound", "a loaded Sound plays half its length at PlaybackSpeed 2 and twice its length at 0.5", SOUND, "none", function()
+	local S = Instance.new("Sound")
+	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+	S.Parent = SoundService
+	if not S.IsLoaded then
+		S.Loaded:Wait()
+	end
+	local Out = {}
+	for _, Speed in { 2, 1, 0.5 } do
+		S.PlaybackSpeed = Speed
+		local Start = os.clock()
+		S:Play()
+		S.Ended:Wait()
+		table.insert(Out, string.format("%g plays for %.1f of its length", Speed, (os.clock() - Start) / S.TimeLength))
+	end
+	return table.concat(Out, ", ")
+end)
+Probe("Character", "RotationType CameraRelative turns the character with the camera, whole at once", "https://create.roblox.com/docs/reference/engine/enums/RotationType", "none: the probe turns the camera and walks with Humanoid:Move", function()
+	local RunService = game:GetService("RunService")
+	local Settings = UserSettings():GetService("UserGameSettings")
+	local H, R, C = Humanoid(), Root(), Camera()
+	local Type, Move, Turn = Enum.RotationType.CameraRelative, Vector3.zero, 0
+	C.CameraType = Enum.CameraType.Scriptable
+	RunService:BindToRenderStep("ProbeTurn", Enum.RenderPriority.Last.Value, function()
+		C.CFrame = CFrame.new(R.Position) * CFrame.Angles(0, -math.rad(Turn), 0) * CFrame.Angles(math.rad(-20), 0, 0) * CFrame.new(0, 0, 12)
+		Settings.RotationType = Type
+		H:Move(Move, true)
+	end)
+	Waits(0.5)
+	local Out = {}
+	-- how far the root is off the camera's way at the first simulation after the camera turned
+	local function To(What, By)
+		RunService.RenderStepped:Wait()
+		Turn = (Turn + By) % 360
+		RunService.RenderStepped:Wait()
+		RunService.PreSimulation:Wait()
+		local Look = R.CFrame.LookVector
+		local Off = (math.deg(math.atan2(Look.X, -Look.Z)) - Turn + 540) % 360 - 180
+		table.insert(Out, string.format("%s %g: %.0f off", What, By, math.abs(Off)))
+		Waits(0.4)
+	end
+	for _, By in { 10, 60, 170 } do
+		To("standing", By)
+	end
+	Move = Vector3.new(1, 0, 0)
+	Waits(0.3)
+	To("walking aside", 60)
+	Move = Vector3.zero
+	Waits(0.3)
+	H.AutoRotate = false
+	To("AutoRotate off", 90)
+	H.AutoRotate = true
+	To("AutoRotate on", 0)
+	Type = Enum.RotationType.MovementRelative
+	Waits(0.2)
+	To("MovementRelative", 90)
+	RunService:UnbindFromRenderStep("ProbeTurn")
+	return table.concat(Out, ", ")
+end)
+Probe("Sound", "a PlaybackRegion's TimePosition: where it starts, that it stays inside, and what it reads once ended", SOUND, "none", function()
+	local S = Instance.new("Sound")
+	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+	S.Parent = SoundService
+	if not S.IsLoaded then
+		S.Loaded:Wait()
+	end
+	S.PlaybackRegionsEnabled = true
+	local Out = {}
+	for _, Region in { NumberRange.new(0.05, 0.1), NumberRange.new(0.2, 0.5), NumberRange.new(0.4, 5) } do
+		S.PlaybackRegion = Region
+		local Ended = false
+		local C = S.Ended:Once(function()
+			Ended = true
+		end)
+		S:Play()
+		local First, Outside, Until = S.TimePosition, 0, os.clock() + 3
+		while not Ended and os.clock() < Until do
+			local At = S.TimePosition
+			if S.IsPlaying and (At < Region.Min - 0.001 or At > math.min(Region.Max, S.TimeLength) + 0.001) then
+				Outside += 1
+			end
+			task.wait()
+		end
+		C:Disconnect()
+		table.insert(Out, string.format("%g to %g starts at %.3f, %s, ended %s at %.3f", Region.Min, Region.Max, First, if Outside == 0 then "stays inside" else "leaves it", tostring(Ended), S.TimePosition))
+		Waits(0.2)
 	end
 	return table.concat(Out, "; ")
 end)

@@ -1,0 +1,21 @@
+{
+	"source": "studio-automation automation/client/play_input_round_controls/20261223T121129Z",
+	"studio": "Roblox 0.751.0.7511587 client",
+	"captured": "2026-12-23",
+	"how": "a client our own automation tool ran against Roblox Studio's engine (script identity 2, Roblox's core scripts loaded as a play test loads them), its keys and mouse sent as window input, a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
+	"takes": 2,
+	"recordings": [
+		"automation/client/play_input_round_controls/20261223T121129Z",
+		"automation/client/play_input_round_controls/20261223T142800Z"
+	],
+	"lines": [
+		"hold the bound key: character first, session 1, round 1, releases 0",
+		"release it: character first, session 1, round 1, releases 1",
+		"press and release with the context disabled: character first, session 1, round 1, releases 1",
+		"press and release after enabling it again: character first, session 2, round 2, releases 2"
+	]
+}

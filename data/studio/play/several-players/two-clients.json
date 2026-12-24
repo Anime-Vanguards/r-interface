@@ -1,8 +1,17 @@
 {
-	"studio": "Roblox 0.747.0.7471481 client",
-	"captured": "2026-12-04",
-	"how": "a headless client session with core scripts, on a frame clock, input through VirtualInputManager",
+	"source": "studio-automation automation/client/play_several_players_two_clients/20261223T103326Z",
+	"studio": "Roblox 0.751.0.7511587 client",
+	"captured": "2026-12-23",
+	"how": "2 clients our own automation tool ran against Roblox Studio's engine (script identity 2, Roblox's core scripts loaded as a play test loads them), a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
 	"takes": 2,
+	"recordings": [
+		"automation/client/play_several_players_two_clients/20261223T103326Z",
+		"automation/client/play_several_players_two_clients/20261223T154943Z"
+	],
 	"lines": [
 		"both clients join, each with a character: 2 players, 2 characters"
 	]

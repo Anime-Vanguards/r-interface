@@ -87,16 +87,16 @@
 			]
 		},
 		{
-			"group": "Input", "name": "gamepad", "frames": 40,
+			"group": "Input", "name": "gamepad", "frames": 46,
 			"events": [
 				{ "f": 2, "pad": "connect" },
-				{ "f": 4, "button": "ButtonX", "down": true }, { "f": 6, "button": "ButtonX", "down": false },
-				{ "f": 10, "stick": 1, "x": 0, "y": 1 }, { "f": 30, "stick": 1, "x": 0, "y": 0 }
+				{ "f": 8, "button": "ButtonX", "down": true }, { "f": 10, "button": "ButtonX", "down": false },
+				{ "f": 16, "stick": 1, "x": 0, "y": 1 }, { "f": 36, "stick": 1, "x": 0, "y": 0 }
 			],
 			"steps": [
-				{ "f": 3, "probe": "input", "label": "the gamepad connects" },
-				{ "f": 8, "probe": "log", "args": ["client", "UIS", "CAS"], "label": "ButtonX reaches UserInputService and the action" },
-				{ "f": 25, "probe": "humanoid", "tol": 0.02, "label": "the left stick walks" }
+				{ "f": 7, "probe": "input", "label": "the gamepad connects" },
+				{ "f": 14, "probe": "log", "args": ["client", "UIS", "CAS"], "label": "ButtonX reaches UserInputService and the action" },
+				{ "f": 31, "probe": "humanoid", "tol": 0.02, "label": "the left stick walks" }
 			]
 		},
 		{
@@ -420,6 +420,58 @@
 			"steps": [
 				{ "f": 30, "probe": "tracks", "label": "walking plays the walk animation" },
 				{ "f": 65, "probe": "tracks", "label": "standing plays the idle one" }
+			]
+		},
+		{
+			"group": "Character", "name": "round score after respawn", "place": "relay", "frames": 190,
+			"events": [
+				{ "f": 6, "key": "J", "down": true }, { "f": 12, "key": "J", "down": false },
+				{ "f": 30, "act": "respawn" },
+				{ "f": 163, "key": "J", "down": true }, { "f": 169, "key": "J", "down": false }
+			],
+			"steps": [
+				{ "f": 22, "probe": "scores", "label": "score on the first character" },
+				{ "f": 150, "probe": "scores", "label": "session and round scores on the next character" },
+				{ "f": 185, "probe": "scores", "label": "score again using the surviving controls" }
+			]
+		},
+		{
+			"group": "World input", "name": "claim a ticket", "place": "relay", "frames": 90,
+			"events": [{ "f": 5, "act": "client:request-ticket" }],
+			"steps": [
+				{ "f": 0, "probe": "ticket", "label": "before the request" },
+				{ "f": 85, "probe": "ticket", "label": "the server sends a ticket and handles both claims" }
+			]
+		},
+		{
+			"group": "Input", "name": "round controls", "place": "relay", "frames": 90,
+			"events": [
+				{ "f": 5, "key": "J", "down": true }, { "f": 18, "key": "J", "down": false },
+				{ "f": 30, "act": "client:pause-round" },
+				{ "f": 38, "key": "J", "down": true }, { "f": 46, "key": "J", "down": false },
+				{ "f": 60, "act": "client:resume-round" },
+				{ "f": 68, "key": "J", "down": true }, { "f": 76, "key": "J", "down": false }
+			],
+			"steps": [
+				{ "f": 12, "probe": "scores", "label": "hold the bound key" },
+				{ "f": 25, "probe": "scores", "label": "release it" },
+				{ "f": 54, "probe": "scores", "label": "press and release with the context disabled" },
+				{ "f": 85, "probe": "scores", "label": "press and release after enabling it again" }
+			]
+		},
+		{
+			"group": "GUI", "name": "scroll and activate", "place": "relay", "frames": 110,
+			"events": [
+				{ "f": 4, "mouse": "move", "x": 120, "y": 240 },
+				{ "f": 10, "mouse": "down", "button": 1, "x": 120, "y": 240 }, { "f": 15, "mouse": "up", "button": 1, "x": 120, "y": 240 },
+				{ "f": 25, "wheel": -1, "x": 120, "y": 240 }, { "f": 30, "wheel": -1, "x": 120, "y": 240 },
+				{ "f": 35, "wheel": -1, "x": 120, "y": 240 }, { "f": 40, "wheel": -1, "x": 120, "y": 240 },
+				{ "f": 88, "mouse": "down", "button": 1, "x": 120, "y": 240 }, { "f": 93, "mouse": "up", "button": 1, "x": 120, "y": 240 }
+			],
+			"steps": [
+				{ "f": 21, "probe": "list", "label": "click before scrolling" },
+				{ "f": 80, "probe": "list", "label": "scroll to the end of the list" },
+				{ "f": 105, "probe": "list", "label": "click at the same point after scrolling" }
 			]
 		}
 	]

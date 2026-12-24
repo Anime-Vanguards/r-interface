@@ -22,14 +22,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import { loadProbeCapture, loadProbes, probeId, probeText, setupText } from './probe-cases.mjs';
+import { PROBE_FRAMES, loadProbeCapture, loadProbes, probeId, probeText, setupText } from './probe-cases.mjs';
 import { HERE, NEEDS, PLACES, ROOT, SAME_FRAME, captureFile, id, loadScenarios, rInterfaceEvent, stepLine } from './scenarios.mjs';
 
 const USAGE = 'usage: run.mjs --engine <r-interface> --out <play.json> [--only <group/name>,...] [--roblox-content <dir>] [--r-object <r-object>] [--keep <dir>] [--online] [--probes]';
 const READY_FRAMES = 1800;
 const TIMEOUT_MS = 240_000;
-// The longest a probe may take, in frames at 60 a second (one waits 200 s for Player.Idled)
-const PROBE_FRAMES = 15_000;
 
 // One r-interface play session: send(command) resolves with its reply
 export function session(engine, argv, env) {
@@ -222,7 +220,10 @@ export function recordedProbeDeltas(p) {
 export async function playProbe(p, opts, probes) {
 	if (p.place === 'roblox-scripts' && !opts.robloxContent) return { note: NEEDS.studio };
 	const out = mkdtempSync(join(opts.keep ?? tmpdir(), 'probe-'));
-	const argv = [PLACES[p.place], '--headless', '--session', '--fps', '60', '--viewport', '1920x1080', '--out', out];
+	const argv = [PLACES[p.place], '--headless', '--session', '--fps', '60', '--viewport', (p.viewport ?? [1920, 1080]).join('x'), '--out', out];
+	if (p.clients > 1) argv.push('--client-profile', JSON.stringify(Array.from({ length: p.clients }, () => ({}))));
+	if (p.settings) argv.push('--client-profile', JSON.stringify({ settings: p.settings }));
+	if (p.device === 'touch') argv.push('--device', 'touch');
 	if (!opts.online && p.place !== 'roblox-scripts') argv.push('--offline');
 	const env = { ...process.env };
 	if (opts.robloxContent) env.R_INTERFACE_ROBLOX_CONTENT = opts.robloxContent;
@@ -230,8 +231,10 @@ export async function playProbe(p, opts, probes) {
 	try {
 		const ready = await game.ready;
 		if (ready.type !== 'ready') return { error: short(ready.message ?? JSON.stringify(ready)) };
-		const first = await firstFrame(game, async (call) => evalClient(game, `${probes}\nreturn ${call}`));
-		if (first.error) return { error: first.error };
+		if (p.character !== false) {
+			const first = await firstFrame(game, async (call) => evalClient(game, `${probes}\nreturn ${call}`));
+			if (first.error) return { error: first.error };
+		}
 		const setup = setupText(p);
 		if (setup) {
 			const made = await game.send({ cmd: 'eval', side: 'server', source: setup });
@@ -244,9 +247,16 @@ export async function playProbe(p, opts, probes) {
 		// their mean, each at the display's cadence as a scenario's are; else ten frames of 1/60 s a step)
 		const deltas = recordedProbeDeltas(p);
 		const mean = deltas ? deltas.reduce((a, b) => a + b, 0) / deltas.length : 0;
-		for (let frames = 0, k = 0; result.status === 'yielded'; frames += deltas ? 1 : 10) {
+		// (a probe's events from outside it: each goes in with the step to its frame, counted in 1/60 s from here)
+		const events = [...(p.events ?? [])];
+		let elapsed = 0;
+		for (let frames = 0, k = 0; result.status === 'yielded'; frames += deltas || p.events ? 1 : 10) {
 			if (frames >= (deltas ? PROBE_FRAMES * 4 : PROBE_FRAMES)) return { error: `no line after ${frames} frames` };
-			const reply = await game.send(deltas ? { cmd: 'step', frames: 1, dt: k < deltas.length ? deltas[k++] : mean, display: true } : { cmd: 'step', frames: 10 });
+			const dt = deltas ? (k < deltas.length ? deltas[k++] : mean) : 1 / 60;
+			elapsed += dt;
+			const due = [];
+			while (events.length && events[0].f <= elapsed * 60 + 1e-6) due.push(rInterfaceEvent(events.shift()));
+			const reply = await game.send(deltas ? { cmd: 'step', frames: 1, dt, display: true, events: due } : p.events ? { cmd: 'step', frames: 1, events: due } : { cmd: 'step', frames: 10 });
 			if (reply.type === 'error') return { error: short(reply.message) };
 			result = (reply.evals ?? []).find((e) => e.id === waiting) ?? result;
 		}
@@ -338,7 +348,8 @@ async function main(argv) {
 	if (opts.keep) mkdirSync(opts.keep, { recursive: true });
 	const file = loadScenarios();
 	const probes = readFileSync(join(HERE, 'probes.luau'), 'utf8');
-	const only = opts.only ? new Set(opts.only.split(',')) : null;
+	// (a probe's name may hold a comma)
+	const only = opts.only ? { has: (name) => `,${opts.only},`.includes(`,${name},`) } : null;
 	const record = { schema: 1, scenarios: {}, probes: {} };
 	const built = hasPlay(opts.engine);
 	for (const s of file.scenarios) {

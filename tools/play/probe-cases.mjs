@@ -3,12 +3,14 @@
 // page's collect.mjs compares the two lines; the recording runs the same texts in a Studio play test.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HERE, PLACES, ROOT } from './scenarios.mjs';
+import { DEVICES, HERE, PLACES, ROOT, checkEvents } from './scenarios.mjs';
 
 export const PROBES_FILE = 'tools/play/studio-probes.luau';
 export const PROBES_CAPTURE = 'data/studio/play/probes.json';
 // (note: why the case reads what it reads, for whoever changes it)
-const FIELDS = { place: 'string', setup: 'string', tol: 'number', sound: 'boolean', left: 'string', note: 'string' };
+const FIELDS = { place: 'string', setup: 'string', tol: 'number', sound: 'boolean', left: 'string', note: 'string', device: 'string', viewport: 'object', events: 'object', clients: 'number', character: 'boolean', settings: 'object' };
+// The longest a probe may take, in frames at 60 a second (one waits 200 s for Player.Idled)
+export const PROBE_FRAMES = 15_000;
 
 // One probe per `Probe("<group>", "<name>", ...)` line: [{ n, group, name, line }]
 export function studioProbes(text) {
@@ -34,6 +36,11 @@ export function checkProbeCases(cases, probes, setups) {
 		if (value.place !== undefined && !PLACES[value.place]) problems.push(`probe-cases.json: ${key}: no place ${value.place}`);
 		if (value.setup !== undefined && !setups.has(value.setup)) problems.push(`probe-cases.json: ${key}: no setup ${value.setup}`);
 		if (value.tol !== undefined && !(value.tol >= 0)) problems.push(`probe-cases.json: ${key}: bad tol`);
+		if (value.device !== undefined && !DEVICES.includes(value.device)) problems.push(`probe-cases.json: ${key}: no device ${value.device}`);
+		if (value.viewport !== undefined && !(Array.isArray(value.viewport) && value.viewport.length === 2 && value.viewport.every((n) => Number.isInteger(n) && n > 0))) problems.push(`probe-cases.json: ${key}: bad viewport`);
+		if (value.clients !== undefined && !(Number.isInteger(value.clients) && value.clients >= 1 && value.clients <= 64)) problems.push(`probe-cases.json: ${key}: bad clients`);
+		if (value.settings !== undefined && !Object.values(value.settings).every((v) => typeof v === 'string')) problems.push(`probe-cases.json: ${key}: bad settings`);
+		if (value.events !== undefined) problems.push(...(Array.isArray(value.events) ? checkEvents(value.events, PROBE_FRAMES) : ['bad events']).map((problem) => `probe-cases.json: ${key}: ${problem}`));
 	}
 	return problems;
 }
@@ -61,16 +68,17 @@ export function setupText(p) {
 }
 
 // The client's text for a probe: the probes' file, then `after` with the probe's number known as __Index; `after` reads the
-// probe's line from __Run(), an error as a line of its own. The probe runs once the character has stood for a second.
+// probe's line from __Run(), an error as a line of its own. The probe runs once the character has stood for a second (or a
+// second after the start, in a place that spawns none).
 export function probeText(p, after) {
 	const source = readFileSync(join(ROOT, PROBES_FILE), 'utf8').replace(/\r\n/g, '\n');
 	const end = /\nreturn Probes\s*$/;
 	if (!end.test(source)) throw new Error(`${PROBES_FILE} does not end with return Probes`);
 	return source.replace(end, () => `
 local function __Run()
-	local Character = Player.Character or Player.CharacterAdded:Wait()
+${p.character === false ? '' : `	local Character = Player.Character or Player.CharacterAdded:Wait()
 	Character:WaitForChild("HumanoidRootPart")
-	Waits(1)
+`}	Waits(1)
 	local Ok, Line = pcall(Probes[${p.n}].run)
 	return if Ok then tostring(Line) else "error " .. tostring(Line)
 end

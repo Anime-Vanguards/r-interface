@@ -532,8 +532,8 @@ mod tests {
     }
 
     /// random_scenes_follow_the_client's count of presses the model gets right, of those both captures agree on
-    const MATCHED: usize = 7201;
-    const TOTAL: usize = 7201;
+    const MATCHED: usize = 7207;
+    const TOTAL: usize = 7207;
 
     /// One-candidate sweeps around a 100 x 60 button at (350, 270) (the client's last accepted and first refused
     /// positions, 2 px apart)
@@ -645,8 +645,8 @@ mod tests {
     }
 
     /// random_stick_scenes_follow_the_client's count of pushes the model gets right, of those both captures agree on
-    const STICK_MATCHED: usize = 8951;
-    const STICK_TOTAL: usize = 8951;
+    const STICK_MATCHED: usize = 8952;
+    const STICK_TOTAL: usize = 8952;
 
     /// The side a push is on (`Dir::of_stick`), measured at the exact diagonals whose float32 axes tie
     #[test]

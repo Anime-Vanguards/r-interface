@@ -64,6 +64,47 @@ Setups["respawn"] = function()
 		Player:LoadCharacter()
 	end)
 end
+-- (two clients: the one the probe does not run on)
+local function Other()
+	for _, Each in Players:GetPlayers() do
+		if Each ~= Player then
+			return Each
+		end
+	end
+	return nil
+end
+Setups["the other leaves"] = function()
+	task.delay(4, function()
+		Other():Kick()
+	end)
+end
+Setups["the other walks"] = function()
+	task.delay(4, function()
+		local Body = Other().Character
+		Body:FindFirstChildOfClass("Humanoid"):MoveTo(Body:FindFirstChild("HumanoidRootPart").Position + Vector3.new(0, 0, 16))
+	end)
+end
+Setups["teleports"] = function()
+	local Service = game:GetService("TeleportService")
+	local Said = {}
+	local function Call(Name, PlaceId, Options)
+		local Ok, Why = pcall(function()
+			Service:TeleportAsync(PlaceId, { Player }, Options)
+		end)
+		table.insert(Said, Name .. " " .. (if Ok then "returned" else "error " .. tostring(Why)))
+		workspace:SetAttribute("Teleports", table.concat(Said, ", "))
+	end
+	task.delay(4, function()
+		task.spawn(Call, "first", game.PlaceId)
+		Call("second", game.PlaceId)
+		task.wait(6)
+		local Options = Instance.new("TeleportOptions")
+		Options.ServerInstanceId = "00000000-0000-0000-0000-000000000000"
+		Call("no such server", game.PlaceId, Options)
+		task.wait(6)
+		Call("no such place", 1)
+	end)
+end
 Setups["teleport"] = function()
 	task.delay(4, function()
 		pcall(function()

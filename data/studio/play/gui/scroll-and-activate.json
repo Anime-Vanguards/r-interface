@@ -1,0 +1,20 @@
+{
+	"source": "studio-automation automation/client/play_gui_scroll_and_activate/20261223T142810Z",
+	"studio": "Roblox 0.751.0.7511587 client",
+	"captured": "2026-12-23",
+	"how": "a client our own automation tool ran against Roblox Studio's engine (script identity 2, Roblox's core scripts loaded as a play test loads them), its keys and mouse sent as window input, a frame 1/60 s of elapsed time",
+	"viewport": [
+		1920,
+		1080
+	],
+	"takes": 2,
+	"recordings": [
+		"automation/client/play_gui_scroll_and_activate/20261223T142810Z",
+		"automation/client/play_gui_scroll_and_activate/20261223T143042Z"
+	],
+	"lines": [
+		"click before scrolling: scroll 0.00, first 1, last 0",
+		"scroll to the end of the list: scroll 120.00, first 1, last 0",
+		"click at the same point after scrolling: scroll 120.00, first 1, last 1"
+	]
+}

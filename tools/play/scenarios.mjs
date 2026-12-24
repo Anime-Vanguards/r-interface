@@ -11,6 +11,8 @@ export const HERE = join(ROOT, 'tools', 'play');
 export const PLACES = {
 	playground: 'tools/play/places/playground.rbxlx',
 	'roblox-scripts': 'tools/play/places/roblox-scripts.rbxlx',
+	'no-character': 'tools/play/places/no-character.rbxlx',
+	'default-signals': 'tools/play/places/default-signals.rbxlx',
 	relay: 'tools/play/places/relay.rbxlx',
 };
 // What a scenario may need beyond r-interface play itself: a feature play doesn't have yet, or something public CI lacks
@@ -20,7 +22,7 @@ export const NEEDS = {
 	'r-object': 'needs r-object',
 	studio: 'needs Studio',
 };
-const DEVICES = ['desktop', 'touch'];
+export const DEVICES = ['desktop', 'touch'];
 const EVENT_KINDS = ['key', 'mouse', 'wheel', 'pad', 'button', 'stick', 'touch', 'text', 'act'];
 
 export const id = (s) => `${s.group}/${s.name}`;
@@ -30,6 +32,18 @@ export const captureFile = (s) => join('data', 'studio', 'play', slug(s.group), 
 // The probes probes.luau defines (`function Probe.<name>(`)
 export function probeNames(source = readFileSync(join(HERE, 'probes.luau'), 'utf8')) {
 	return new Set([...source.matchAll(/^function Probe\.(\w+)\(/gm)].map((m) => m[1]));
+}
+
+// Checks a scenario's or a probe's events, each at a frame up to `last`; returns the problems found
+export function checkEvents(events = [], last) {
+	const problems = [];
+	for (const e of events) {
+		// (a mouse button's `button` is its number; a gamepad's is the button's name)
+		const kinds = EVENT_KINDS.filter((k) => e[k] !== undefined && !(k === 'button' && e.mouse !== undefined));
+		if (!Number.isInteger(e.f) || e.f < 1 || e.f > last || kinds.length !== 1) problems.push(`bad event ${JSON.stringify(e)}`);
+	}
+	if (events.some((e, i) => i > 0 && e.f < events[i - 1].f)) problems.push('events out of order');
+	return problems;
 }
 
 // Checks scenarios.json's content; returns the problems found
@@ -51,13 +65,7 @@ export function checkScenarios(file, probes = probeNames()) {
 		if ((s.clients !== undefined || s.needs === 'players') && (!Number.isInteger(s.clients) || s.clients < (s.needs === 'players' ? 2 : 1) || s.clients > 64)) problems.push(`${where}: bad client count`);
 		if (s.viewport !== undefined && !(Array.isArray(s.viewport) && s.viewport.length === 2 && s.viewport.every((n) => Number.isInteger(n) && n > 0))) problems.push(`${where}: bad viewport`);
 		if (!Number.isInteger(s.frames) || s.frames < 1) problems.push(`${where}: bad frames`);
-		for (const e of s.events ?? []) {
-			// (a mouse button's `button` is its number; a gamepad's is the button's name)
-			const kinds = EVENT_KINDS.filter((k) => e[k] !== undefined && !(k === 'button' && e.mouse !== undefined));
-			if (!Number.isInteger(e.f) || e.f < 1 || e.f > s.frames || kinds.length !== 1) problems.push(`${where}: bad event ${JSON.stringify(e)}`);
-		}
-		const frames = (s.events ?? []).map((e) => e.f);
-		if (frames.some((f, i) => i > 0 && f < frames[i - 1])) problems.push(`${where}: events out of order`);
+		problems.push(...checkEvents(s.events, s.frames).map((problem) => `${where}: ${problem}`));
 		if (!Array.isArray(s.steps) || s.steps.length === 0) { problems.push(`${where}: no steps`); continue; }
 		const labels = new Set();
 		for (const step of s.steps) {

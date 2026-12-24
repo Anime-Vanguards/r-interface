@@ -1,9 +1,10 @@
-// Exercise the place and check that all its scripts run. The lines are observations only.
+// Exercise the Relay place and check that all its scripts run: every step is reached and no probe errors. What the steps read
+// is compared with Studio by the Play score.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { play } from "../play/run.mjs";
-import { checkScenarios, HERE, id, loadScenarios, PLACES, ROOT } from "../play/scenarios.mjs";
+import { HERE, id, loadScenarios, PLACES, ROOT } from "../play/scenarios.mjs";
 
 const read = file => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const place = read(join(ROOT, PLACES.relay));
@@ -12,16 +13,13 @@ for (const script of ["Relay.client", "Relay.server", "PlayerModule"]) {
 	assert.ok(place.includes(`<![CDATA[${source}]]>`), `regenerate relay.rbxlx with the current ${script}`);
 }
 
-const scored = loadScenarios();
-const trials = JSON.parse(read(join(HERE, "relay.json")));
+const trials = loadScenarios().scenarios.filter((s) => s.place === "relay");
 assert.ok(trials.length);
-assert.deepEqual(checkScenarios({ groups: scored.groups, scenarios: [...scored.scenarios, ...trials] }), []);
 const probes = read(join(HERE, "probes.luau"));
 const binary = process.platform === "win32" ? "r-interface.exe" : "r-interface";
 const engine = resolve(process.argv[2] ?? process.env.R_INTERFACE_BIN ?? join(ROOT, "native/target/release", binary));
 assert.ok(existsSync(engine), `no r-interface executable at ${engine}`);
 for (const trial of trials) {
-	assert.equal(trial.place, "relay");
 	assert.equal(trial.needs, undefined);
 	const { lines, error, note } = await play(trial, { engine }, probes);
 	assert.ok(lines, `${id(trial)}: ${error ?? note}`);

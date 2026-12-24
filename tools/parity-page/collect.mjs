@@ -469,6 +469,12 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		const where = { path: PROBES_FILE, line: p.line };
 		const key = `${p.group}/${p.name}`;
 		const entry = answers?.probes?.[key];
+		// (takes that disagree settle nothing: all of them stay in the file, and none is picked to compare with)
+		if (entry?.disagree) {
+			if (entry.line !== undefined || entry.disagree.every((l) => sameLine(entry.disagree[0], l, cases[key]?.tol))) throw new Error(`collect: ${PROBES_CAPTURE}'s ${key} says its takes disagree, and they don't`);
+			unmeasured(group, p.name, where, 'recordings-disagree');
+			continue;
+		}
 		const truth = entry?.line;
 		if (truth === undefined) { unmeasured(group, p.name, where, 'no-recording'); continue; }
 		const run = ran[key];

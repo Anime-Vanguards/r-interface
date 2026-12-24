@@ -600,6 +600,11 @@ test('Play: a probe Studio answered is compared as a step is, within its toleran
 	// (a probe's own source that is no allowed one is not measured, whatever the file names)
 	assert.equal(boot('rose 7.31', { own: { source: 'a simulator' } }).away.map((c) => c.reason).join(), 'old-source');
 	assert.throws(() => boot('rose 7.31', { own: { studio: 'somewhere' } }), /names no Roblox Studio build/);
+	// (takes further apart than the tolerance settle nothing, whichever of them r-interface reads as)
+	const apart = boot('rose 7.31', { own: { line: undefined, disagree: ['rose 7.20', 'rose 7.80'] } });
+	assert.deepEqual([apart.passes, apart.failing, apart.away.map((c) => c.reason).join()], [false, undefined, 'recordings-disagree']);
+	assert.throws(() => boot('rose 7.31', { own: { line: undefined, disagree: ['rose 7.20', 'rose 7.30'] } }), /says its takes disagree, and they don't/);
+	assert.throws(() => boot('rose 7.31', { own: { disagree: ['rose 7.20', 'rose 7.80'] } }), /says its takes disagree, and they don't/);
 });
 
 test('the Studio probes name Play groups, each name once, each with a docs source', () => {
