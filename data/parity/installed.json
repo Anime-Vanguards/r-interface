@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -14,7 +14,7 @@
 				"native/src/engine/input/docs/audio.luau": "cd71ec0a8dbb9558e4a324bdcb6862eb5f345fd9fd1b9ca284c16981c2bf5bd9",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
 				"native/src/engine/input/docs_tests.rs": "8f935975cffb93829b733478ba7d8c9d658111bd29c0ef3c788f83633739ee24",
-				"native/src/engine/input": "cce81bf9989606ce5cb0533470617d4e5bacd691d33ab9430fb19bba2da14622",
+				"native/src/engine/input": "59bb0bbad7c910edb42c8d55feb464a185cc560fb18842d8db5936c389de60e2",
 				"native/src/engine/session.rs": "03761a9a72d4018aa8a3b51a7c358ae3102592a80030d32e7ea377355220004a"
 			},
 			"cases": {
@@ -24,7 +24,7 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -47,7 +47,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -87,7 +87,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -98,7 +98,7 @@
 				"native/src/engine/input/docs/modes.luau": "6aea5191a4690f95377ecd8f2b665de25c5cde180e4cce07357a61ee93f844a7",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
 				"native/src/engine/input/docs_tests.rs": "8f935975cffb93829b733478ba7d8c9d658111bd29c0ef3c788f83633739ee24",
-				"native/src/engine/input": "cce81bf9989606ce5cb0533470617d4e5bacd691d33ab9430fb19bba2da14622",
+				"native/src/engine/input": "59bb0bbad7c910edb42c8d55feb464a185cc560fb18842d8db5936c389de60e2",
 				"native/src/engine/session.rs": "03761a9a72d4018aa8a3b51a7c358ae3102592a80030d32e7ea377355220004a",
 				"native/src/play": "612087ed67b794f0709472c74d09cd0d5b7cb37182cdf6395245b376d0e6ec97"
 			},
@@ -196,7 +196,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -204,15 +204,18 @@
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-24",
 			"sources": {
-				"native/src/engine/input/docs/modes_touch.luau": "940e5a82a66a72dc413d9aa0d3fb243d93ded238ba3ef175bb44529f913ecaef",
+				"native/src/engine/input/docs/modes_touch.luau": "8632afbdd47442c0ef1c7572a67c8300b42fcfe9867027d700a3b1f62d367273",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
 				"native/src/engine/input/docs_tests.rs": "8f935975cffb93829b733478ba7d8c9d658111bd29c0ef3c788f83633739ee24",
-				"native/src/engine/input": "cce81bf9989606ce5cb0533470617d4e5bacd691d33ab9430fb19bba2da14622",
+				"native/src/engine/input": "59bb0bbad7c910edb42c8d55feb464a185cc560fb18842d8db5936c389de60e2",
 				"native/src/engine/session.rs": "03761a9a72d4018aa8a3b51a7c358ae3102592a80030d32e7ea377355220004a",
 				"native/src/play": "612087ed67b794f0709472c74d09cd0d5b7cb37182cdf6395245b376d0e6ec97"
 			},
 			"cases": {
 				"TouchCameraMovementMode.Classic: The camera remains at its zoom distance, tracking the player's character as it moves around the world. Players can also pitch the camera view up/down and orbit it around their character": {
+					"result": "pass"
+				},
+				"TouchCameraMovementMode.Default: Default mode used by Roblox core scripts": {
 					"result": "pass"
 				},
 				"TouchCameraMovementMode.Orbital: The camera locks at a certain angle. Once it's set, players can rotate the camera, but it will always maintain a consistent angle to the ground": {
@@ -231,6 +234,9 @@
 					"result": "pass"
 				},
 				"DevTouchCameraMovementMode.UserChoice: The camera will move based on the player's settings": {
+					"result": "pass"
+				},
+				"TouchMovementMode.Default: The default movement controller": {
 					"result": "pass"
 				},
 				"TouchMovementMode.DynamicThumbstick: Change the movement controller to the dynamic thumbstick": {
@@ -260,8 +266,8 @@
 				}
 			}
 		},
-		"play-studio": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+		"docs-virtual_keys": {
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -269,18 +275,40 @@
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-24",
 			"sources": {
-				"tools/play/scenarios.json": "d2f645da1212bd8653ba0b0a90cfee2f72829bc97ad35391d0eaeac854ef7c23",
-				"tools/play/scenarios.mjs": "5d71ffd61cd1ae6dd7d3d71326973c0220376826e3a054fab1ad8c1dce86e041",
-				"tools/play/run.mjs": "9465bc37d3dda761c85f814f9c4c46b8931798601b9850c582a6567c174cf29d",
+				"native/src/engine/input/docs/virtual_keys.luau": "5bf40d5f61dfa9682226c2cf719b30f602c33d88f4fd5e9e8da4c49d835c9f45",
+				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
+				"native/src/engine/input/docs_tests.rs": "8f935975cffb93829b733478ba7d8c9d658111bd29c0ef3c788f83633739ee24",
+				"native/src/engine/input": "59bb0bbad7c910edb42c8d55feb464a185cc560fb18842d8db5936c389de60e2",
+				"native/src/engine/session.rs": "03761a9a72d4018aa8a3b51a7c358ae3102592a80030d32e7ea377355220004a",
+				"native/src/play": "612087ed67b794f0709472c74d09cd0d5b7cb37182cdf6395245b376d0e6ec97"
+			},
+			"cases": {
+				"KeyCode.ButtonR3: Gamepad `R3` button.": {
+					"result": "pass"
+				}
+			}
+		},
+		"play-studio": {
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
+			"pins": {
+				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
+				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
+			},
+			"studio": "0.751.0.7511587",
+			"date": "2026-12-24",
+			"sources": {
+				"tools/play/scenarios.json": "7b26d3c04592fb84a8c01dc8279cf9bcad9154b6a059c6be0ef0aef997fa73aa",
+				"tools/play/scenarios.mjs": "802dc8ba2c26ebd8c78ebb347b2ee45dc13ce5aa5137ad3e2c814bc56ade1db9",
+				"tools/play/run.mjs": "93bd382b43b35113d31fab1c95bad42bc34cde7dc9df39fa8ba27e9cc04cd527",
 				"tools/play/probes.luau": "8d4b0aa5920c09209284de7c91a1c1a8d8cc4cdaee9a1a547a99375f2e6074e6",
-				"tools/play/studio-probes.luau": "577f60aad88a24c7def3c05b3af5dbd49edca45edefd762628874e67829bb764",
-				"tools/play/probe-cases.json": "10579f7eb960f8b34e53b26d1122eefaad3aefa26c594b97c4813d3c2a5eefce",
-				"tools/play/probe-cases.mjs": "fcf72641747ae91ef421cfe8eb84b24788591a94e03f424f4adca92b614d49bf",
-				"tools/play/probe-setups.luau": "b6a482dcbb920b7b48d5819465163983af8a8dd088407cf438d4e2495c62a864",
-				"tools/play/places": "b710b69bb575a7f6df100e2c87ccb27ce36fa99b4790479ec2083ebc3338804b",
-				"data/studio/play": "839d9f7043790a6f77f2b8e5eea18044bc3883d708292883460ea1e1bab42c09",
+				"tools/play/studio-probes.luau": "f95f14d4e99f3ff2ffacb865a065763b20e504790f914f89c60c32b8e3f791f3",
+				"tools/play/probe-cases.json": "fafea393f1b584c0ffe01cb989d0098b71828bec8de7b8d95850af9f29452b31",
+				"tools/play/probe-cases.mjs": "5a299dbbe65f25567aacb2842eb7fe1d8bebf771526f99bdc5773315f2a93c82",
+				"tools/play/probe-setups.luau": "3f946ad0221723b24f17a31f520cb1221a933803622d78e893a5c1c5c2033cf3",
+				"tools/play/places": "95ff9d1fe12fb0a34f4748854d1da403ffb787dcedd1f8e33da38ff46f8ab930",
+				"data/studio/play": "9226d42735a4dc20b05f2f1f781e7bb8dfd12649dfd0b768f80e591968afa1b8",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "7dd9d9208c0ffa17a8b617b5b470a1354009c95552e8f38c30e8f553f5966d29"
+				"native/src": "a2bef65a0862472bbdceaf5f3d8bad4177f60ba28fd3dcea28b8ffaddcf84775"
 			},
 			"cases": {
 				"Character/Humanoid:Move walks relative to the camera when asked": {
@@ -293,6 +321,9 @@
 					"result": "pass"
 				},
 				"Character/Player:Move walks the character": {
+					"result": "pass"
+				},
+				"Character/W and D drive a VehicleSeat's Throttle and Steer": {
 					"result": "pass"
 				},
 				"Camera/CameraType Fixed while the character walks": {
@@ -359,11 +390,17 @@
 				},
 				"Roblox's player scripts/PlayerScripts:RegisterComputerMovementMode adds a choice for the player": {
 					"result": "pass"
+				},
+				"Roblox's player scripts/the default camera on a gamepad: Thumbstick2 turns it": {
+					"result": "pass"
+				},
+				"Roblox's player scripts/the gamepad left stick walks and ButtonA jumps": {
+					"result": "pass"
 				}
 			}
 		},
 		"studio-ui-draw": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -375,7 +412,7 @@
 				"tools/studio-recordings/run.mjs": "761891f08d434bdfd89a56f8da1ecd311bccf47fc6ae94218dddf770a0fd0e91",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "7dd9d9208c0ffa17a8b617b5b470a1354009c95552e8f38c30e8f553f5966d29"
+				"native/src": "a2bef65a0862472bbdceaf5f3d8bad4177f60ba28fd3dcea28b8ffaddcf84775"
 			},
 			"cases": {
 				"background-transparency": {
@@ -653,7 +690,7 @@
 			}
 		},
 		"studio-ui-image": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -665,7 +702,7 @@
 				"tools/studio-recordings/run.mjs": "761891f08d434bdfd89a56f8da1ecd311bccf47fc6ae94218dddf770a0fd0e91",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "7dd9d9208c0ffa17a8b617b5b470a1354009c95552e8f38c30e8f553f5966d29"
+				"native/src": "a2bef65a0862472bbdceaf5f3d8bad4177f60ba28fd3dcea28b8ffaddcf84775"
 			},
 			"cases": {
 				"image-alpha (pixels)": {
@@ -783,7 +820,7 @@
 			}
 		},
 		"studio-ui-layout": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -795,7 +832,7 @@
 				"tools/studio-recordings/run.mjs": "761891f08d434bdfd89a56f8da1ecd311bccf47fc6ae94218dddf770a0fd0e91",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "7dd9d9208c0ffa17a8b617b5b470a1354009c95552e8f38c30e8f553f5966d29"
+				"native/src": "a2bef65a0862472bbdceaf5f3d8bad4177f60ba28fd3dcea28b8ffaddcf84775"
 			},
 			"cases": {
 				"automatic-size": {
@@ -841,7 +878,7 @@
 			}
 		},
 		"studio-ui-richtext": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -853,7 +890,7 @@
 				"tools/studio-recordings/run.mjs": "761891f08d434bdfd89a56f8da1ecd311bccf47fc6ae94218dddf770a0fd0e91",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "7dd9d9208c0ffa17a8b617b5b470a1354009c95552e8f38c30e8f553f5966d29"
+				"native/src": "a2bef65a0862472bbdceaf5f3d8bad4177f60ba28fd3dcea28b8ffaddcf84775"
 			},
 			"cases": {
 				"richtext-layout": {
@@ -995,7 +1032,7 @@
 			}
 		},
 		"studio-ui-style": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -1007,7 +1044,7 @@
 				"tools/studio-recordings/run.mjs": "761891f08d434bdfd89a56f8da1ecd311bccf47fc6ae94218dddf770a0fd0e91",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "7dd9d9208c0ffa17a8b617b5b470a1354009c95552e8f38c30e8f553f5966d29"
+				"native/src": "a2bef65a0862472bbdceaf5f3d8bad4177f60ba28fd3dcea28b8ffaddcf84775"
 			},
 			"cases": {
 				"style-override": {
@@ -1061,7 +1098,7 @@
 			}
 		},
 		"studio-ui-text": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -1069,11 +1106,11 @@
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-24",
 			"sources": {
-				"data/studio/recordings/ui-text": "8cb35297710e0eeddadec57ea52bebf7b5c494a4315146c739ce33f0cd6525f7",
+				"data/studio/recordings/ui-text": "b11b04637481ae927e7621b5604309888c200872df3cf96a0093d913d2364ea7",
 				"tools/studio-recordings/run.mjs": "761891f08d434bdfd89a56f8da1ecd311bccf47fc6ae94218dddf770a0fd0e91",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "7dd9d9208c0ffa17a8b617b5b470a1354009c95552e8f38c30e8f553f5966d29"
+				"native/src": "a2bef65a0862472bbdceaf5f3d8bad4177f60ba28fd3dcea28b8ffaddcf84775"
 			},
 			"cases": {
 				"font-enum-families": {
@@ -1169,6 +1206,30 @@
 					"numbers": {
 						"match": 406,
 						"total": 406,
+						"unit": "values"
+					}
+				},
+				"text-bounds-grid": {
+					"result": "pass",
+					"numbers": {
+						"match": 3570,
+						"total": 3570,
+						"unit": "values"
+					}
+				},
+				"text-bounds-linegap-1x": {
+					"result": "pass",
+					"numbers": {
+						"match": 3060,
+						"total": 3060,
+						"unit": "values"
+					}
+				},
+				"text-bounds-linegap": {
+					"result": "pass",
+					"numbers": {
+						"match": 3060,
+						"total": 3060,
 						"unit": "values"
 					}
 				},
@@ -1399,7 +1460,7 @@
 			}
 		},
 		"studio-ui-world": {
-			"commit": "e7576f1fc7799d68f6d27398dd4f269f5755eea4",
+			"commit": "7012a8f454104c8fe7c3673aee3690cc8e875dbc",
 			"pins": {
 				"r-engine": "daa122833e8e78bb1208d7f14f59bd99fbbd61b5",
 				"r-object": "6d6398befca872d55115abeca03ba1a5a48368a2"
@@ -1411,7 +1472,7 @@
 				"tools/studio-recordings/run.mjs": "761891f08d434bdfd89a56f8da1ecd311bccf47fc6ae94218dddf770a0fd0e91",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "573ee03bcfedd4c6e1d48fce4eeb784253f29e62f3671d779c39c6a9d40ca6c2",
-				"native/src": "7dd9d9208c0ffa17a8b617b5b470a1354009c95552e8f38c30e8f553f5966d29"
+				"native/src": "a2bef65a0862472bbdceaf5f3d8bad4177f60ba28fd3dcea28b8ffaddcf84775"
 			},
 			"cases": {
 				"billboard-offset-axes (pixels)": {
