@@ -49,7 +49,8 @@ desktop = ["native", "dep:eframe", "dep:egui", "dep:egui-wgpu", "dep:egui-winit"
 native = ["dep:tokio", "dep:r-object-assets", "dep:r-object-image", "dep:r-engine-profile-view", "dep:ureq", "dep:flate2", "mlua/luau-jit", "r-engine/jit", "r-engine/bundles", "r-engine/meshes", "wgpu/dx12", "wgpu/vulkan", "wgpu/metal"]
 # The engine and renderer in a browser: WebGL2 through wgpu's GLES backend, single-threaded, files
 # from the page's bundle (src/web.rs)
-web = ["dep:raw-window-handle"]
+# The engine uses model asset metadata for snapshot keys even without a native asset worker.
+web = ["dep:raw-window-handle", "r-engine/bundles"]
 # Live heap bytes by the phase that allocated them (src/memtrace.rs; R_INTERFACE_MEMTRACE=1 reports them)
 memtrace = []
 
