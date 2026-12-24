@@ -574,11 +574,11 @@ test('Play: each Studio probe with no answer is a case of its group, not measure
 
 test('Play: a probe Studio answered is compared as a step is, within its tolerance', () => {
 	const key = 'Boot/loads';
-	const boot = (line, { tol = 0.3, ran = { [key]: { line } }, source = 'studio-public-api x', own = {} } = {}) => {
+	const boot = (line, { tol = 0.3, left, ran = { [key]: { line } }, source = 'studio-public-api x', own = {} } = {}) => {
 		const k = kit({ played: { 'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] }, 'Boot/walks': { lines: [] }, 'Input/studio': { note: 'x' } } });
 		try {
 			writeFileSync(join(k.root, PROBES_FILE), 'Probe("Boot", "loads", "https://x", "none", function()\n');
-			writeFileSync(join(k.root, 'tools/play/probe-cases.json'), JSON.stringify({ [key]: { tol } }));
+			writeFileSync(join(k.root, 'tools/play/probe-cases.json'), JSON.stringify({ [key]: { tol, left } }));
 			writeFileSync(join(k.root, 'data/studio/play/probes.json'), JSON.stringify({ source, studio: 'Roblox Studio 0.751.630.1', probes: { [key]: { line: 'rose 7.20', ...own } } }));
 			const record = JSON.parse(readFileSync(join(k.records, 'play.json'), 'utf8'));
 			writeFileSync(join(k.records, 'play.json'), JSON.stringify({ ...record, probes: ran }));
@@ -610,6 +610,9 @@ test('Play: a probe Studio answered is compared as a step is, within its toleran
 	const apart = boot('rose 7.31', { own: { line: undefined, disagree: ['rose 7.20', 'rose 7.80'] } });
 	assert.deepEqual([apart.passes, apart.failing, apart.away.map((c) => c.reason).join()], [false, undefined, 'recordings-disagree']);
 	assert.throws(() => boot('rose 7.31', { own: { line: undefined, disagree: ['rose 7.20', 'rose 7.30'] } }), /says its takes disagree, and they don't/);
+	// (one nothing can record says why, and may not have a recording after all)
+	assert.deepEqual(boot('', { left: 'Only the player can.', own: { line: undefined } }).away, [{ name: 'loads', reason: 'not-recordable', note: 'Only the player can.', path: PROBES_FILE, line: 1 }]);
+	assert.throws(() => boot('rose 7.20', { left: 'Only the player can.' }), /says why nothing records Boot\/loads, which has a recording/);
 	assert.throws(() => boot('rose 7.31', { own: { disagree: ['rose 7.20', 'rose 7.80'] } }), /says its takes disagree, and they don't/);
 });
 

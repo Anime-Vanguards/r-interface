@@ -1,5 +1,5 @@
 {
-	"$comment": "How each probe of studio-probes.luau runs, the same in Studio and in r-interface play (README.md). place: the test place (playground unless named); setup: what the server does first (probe-setups.luau); tol: how far a number in its line may be off, as a scenario step's; sound: it makes a sound; device, viewport and clients: as a scenario's; events: input from outside the probe, as a scenario's, f counted in 1/60 s from the start of the probe's text (its first second is the character standing); character false: the place spawns none, so nothing waits for it; settings: what the player chose in Roblox's menu, which a script can't (the client profile's settings); left: why nothing records it yet.",
+	"$comment": "How each probe of studio-probes.luau runs, the same in Studio and in r-interface play (README.md). place: the test place (playground unless named); setup: what the server does first (probe-setups.luau); tol: how far a number in its line may be off, as a scenario step's; sound: it makes a sound; device, viewport and clients: as a scenario's; events: input from outside the probe, as a scenario's, f counted in 1/60 s from the start of the probe's text (its first second is the character standing); character false: the place spawns none, so nothing waits for it; settings: what the player chose in Roblox's menu, which a script can't (the client profile's settings); left: why nothing can record it, for the page.",
 	"Camera/CameraType Fixed while the character walks": {
 		"place": "roblox-scripts",
 		"tol": 0.3
@@ -56,7 +56,8 @@
 	"Camera/Shift lock: Shift locks the mouse to the centre and turns the character with the camera": {
 		"place": "roblox-scripts",
 		"tol": 0.02,
-		"settings": { "controlMode": "MouseLockSwitch" }
+		"settings": { "controlMode": "MouseLockSwitch" },
+		"left": "Only the player's own setting in Roblox's menu turns Shift Lock on, and no script may change that setting."
 	},
 	"Character/WalkSpeed 16 walks 16 studs a second": {
 		"tol": 0.3

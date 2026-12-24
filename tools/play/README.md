@@ -61,7 +61,7 @@ character has stood for a second and returns one line. It sends its own keys and
 runs: its place, what the server does first (`probe-setups.luau`), how far a number may be off (`tol`, as a step's), its `device`,
 `viewport` and `clients` as a scenario's (the probe runs on the first client), the `events` no VirtualInput sends (a gamepad's, as a
 scenario's, each at frame `f` counted from the start of the probe's text, whose first second is standing), `"character": false` in a
-place that spawns none, what the player chose in Roblox's menu, which no script can choose (`settings`, the client profile's), and why nothing records it yet (`left`). `data/studio/play/probes.json` holds Studio's lines, each from takes that agree within that tolerance.
+place that spawns none, what the player chose in Roblox's menu, which no script can choose (`settings`, the client profile's), and, for one nothing can record, why (`left`), which the page shows. `data/studio/play/probes.json` holds Studio's lines, each from takes that agree within that tolerance.
 `run.mjs` plays every recorded probe (`--probes`: every one that can run), and a probe matches when r-interface play's line reads as
 Studio's. One without a line from Studio isn't measured, nor is one whose takes disagree by more than the tolerance: the file then
 keeps every take's line (`disagree`) and no `line`.

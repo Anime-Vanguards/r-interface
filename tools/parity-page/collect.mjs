@@ -419,7 +419,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 		group.total--;
 		if (countFromOwnPc(group, { name, key, where, installed, id: PLAY_GROUP })) ownPc++;
 	};
-	const unmeasured = (group, name, where, reason) => (group.notMeasured ??= []).push(notMeasured({ name, ...where }, reason));
+	const unmeasured = (group, name, where, reason, note) => (group.notMeasured ??= []).push(notMeasured({ name, ...where }, reason, note));
 	// (every cause is checked, a failing step or not, so a dead one never waits for its step to fail)
 	const links = new Map(Object.entries(causes).flatMap(([key, steps]) => Object.entries(steps).map(([label, list]) => [`${key}\n${label}`, list.map((c) => causeLink(c, sites))])));
 	const groups = scenarios.groups.map((name) => ({ name, total: 0, match: 0, failing: [], passing: [] }));
@@ -484,7 +484,9 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 			continue;
 		}
 		const truth = entry?.line;
-		if (truth === undefined) { unmeasured(group, p.name, where, 'no-recording'); continue; }
+		const left = cases[key]?.left;
+		if (left && truth !== undefined) throw new Error(`collect: probe-cases.json says why nothing records ${key}, which has a recording`);
+		if (truth === undefined) { unmeasured(group, p.name, where, left ? 'not-recordable' : 'no-recording', left); continue; }
 		const run = ran[key];
 		if (!run) throw new Error(`collect: ${file} has no probe ${key}: run tools/play/run.mjs on every recorded probe`);
 		// (a probe may name a source of its own, as one our own automation tool recorded does; else the file's)
