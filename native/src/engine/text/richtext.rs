@@ -7,8 +7,8 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::fonts::FontRegistry;
-use super::layout::{Glyph, LayoutParams, Prepared, TextLayout, rich_size_for, round_pen, shape_paragraph};
-use super::num::{f32r, lmax, tonumber};
+use super::layout::{Glyph, LayoutParams, Prepared, TextLayout, rich_scaled_pixels, rich_size_for, round_pen, shape_paragraph, size_multiplier};
+use super::num::{clamp, f32r, lmax, tonumber};
 use super::utf8::Codepoint;
 use super::{KeyHasher, TextEngine};
 use crate::engine::cache_counts::{self, Cache};
@@ -507,19 +507,29 @@ pub(crate) fn scaled_run(size: f64, n: f64, reference: f64) -> f64 {
     f32r(f32r(size * n) / reference).round()
 }
 
-/// The pixel size of a `<font size>` run: floor(size x UIScale x DPI), all float32; under rich TextScaled its share of the
-/// size tried (`scaled_run`), drawn as the label's own size is (layout.rs `rich_scaled_pixels`, without the face's size
-/// multiplier, as a run's size always is); clamped to a UITextSizeConstraint's range (`LayoutParams::run_bounds`).
+/// The pixel size of a run in `family`, of its `<font size>` or the label's TextSize: floor(size x UIScale x the family's
+/// factor x DPI), all float32; under rich TextScaled its share of the size tried (`scaled_run`), drawn as the label's own
+/// size is (layout.rs `rich_scaled_pixels`); clamped to a UITextSizeConstraint's range (`LayoutParams::run_bounds`).
+/// The factor is the run's own face's, never the label's: LegacyArial text is 1.5 times its size in a SourceSans label, and
+/// Arimo text its plain size in a LegacyArial one (sim client 0.751, ui-text/rich-legacy-runs: 252 labels, scaled or not,
+/// under a UIScale and a MaxTextSize).
 /// A size of 0 or less, or one its UIScale floors to 0, is 0 px, as a label's is: its glyphs draw nothing. Measured (Studio
 /// 0.751, 1.5x, recording ui-text/text-control-characters): "negative" at sizes 0, -1, -5 and -100 is 2 x 1 px, at size 1 4 x 2.
-fn run_pixels(run_size: f64, params: &LayoutParams, scale: f64) -> f64 {
+fn run_pixels(run_size: Option<f64>, family: &str, params: &LayoutParams, scale: f64) -> f64 {
     let dpi = params.pixel_scale;
-    let px = match params.scaled_from {
-        Some((n, reference)) => lmax(f32r(f32r(f32r(scaled_run(run_size, n, reference) / dpi) * scale) * dpi).floor(), 1.0),
-        None => lmax(f32r(f32r(run_size * scale) * dpi).floor(), 0.0),
+    let factor = size_multiplier(Some(family));
+    let px = match (params.scaled_from, run_size) {
+        (Some((n, reference)), run_size) => {
+            let start = clamp(params.label_size.floor(), 1.0, 100.0);
+            let n = if run_size.is_none() && reference == start { n } else { scaled_run(run_size.unwrap_or(start), n, reference) };
+            lmax(rich_scaled_pixels(n, dpi, Some(family), Some(scale)), 1.0)
+        }
+        (None, Some(run_size)) => lmax(f32r(f32r(run_size * scale) * factor * dpi).floor(), 0.0),
+        (None, None) => rich_size_for(params.text_size, dpi, Some(family), params.scale, params.effective_size).0,
     };
+    let bound = |effective: f64| lmax((effective * factor * dpi + 1e-9).floor(), 1.0);
     match params.run_bounds {
-        Some((low, high)) => px.clamp(low, high),
+        Some((low, high)) => px.clamp(bound(low), bound(high)),
         None => px,
     }
 }
@@ -586,17 +596,26 @@ impl TextEngine {
         hasher.bytes(params.style.as_bytes());
         hasher.bytes(params.text);
         // (sized runs scale with a rich TextScaled size and clamp to a UITextSizeConstraint: `run_pixels`;
-        // text with no `<font size>` run ignores both and shares one cached shape per base size)
-        let run_key = if parsed.largest_size.is_some() {
+        // text with no `<font size>` run, and none whose face has another size factor than the label's, ignores both and shares
+        // one cached shape per base size)
+        let factor = size_multiplier(Some(params.family));
+        let factors = parsed.runs.iter().any(|run| run.style.family.as_deref().is_some_and(|family| size_multiplier(Some(family)) != factor));
+        let run_key = if parsed.largest_size.is_some() || factors {
             let (n, start) = params.scaled_from.map_or((u64::MAX, u64::MAX), |(n, start)| (n.to_bits(), start.to_bits()));
             let (low, high) = params.run_bounds.map_or((u64::MAX, u64::MAX), |(low, high)| (low.to_bits(), high.to_bits()));
-            let run_key = [n, start, low, high];
+            // (an unsized run of another factor is laid out from the label's sizes, not from the base size)
+            let [own, size, effective] = if factors {
+                [params.label_size.to_bits(), params.text_size.to_bits(), params.effective_size.map_or(u64::MAX, f64::to_bits)]
+            } else {
+                [u64::MAX; 3]
+            };
+            let run_key = [n, start, low, high, own, size, effective];
             for value in run_key {
                 hasher.u64(value);
             }
             run_key
         } else {
-            [u64::MAX; 4]
+            [u64::MAX; 7]
         };
         let hash = hasher.finish();
         let key = (base_size.to_bits(), scale.to_bits(), params.pixel_scale.to_bits(), params.weight.to_bits(), run_key);
@@ -670,8 +689,8 @@ impl TextEngine {
             let weight = style.run_weight(params.weight);
             let font_style = style.run_style(params.style);
             let mut size = base_size;
-            if let Some(run_size) = style.size {
-                size = run_pixels(run_size, params, scale);
+            if style.size.is_some() || size_multiplier(Some(family)) != size_multiplier(Some(params.family)) {
+                size = run_pixels(style.size, family, params, scale);
             }
             let face = self.fonts.get_face(family, weight, font_style);
             if index > 0 {
@@ -766,10 +785,10 @@ mod tests {
     #[test]
     fn a_run_of_size_0_or_less_has_no_pixels() {
         let params = LayoutParams::new(b"", "", 400.0, "normal", 24.0, 1.5);
-        assert_eq!([-100.0, -1.0, 0.0, 1.0, 2.0, 24.0].map(|size| run_pixels(size, &params, 1.0)), [0.0, 0.0, 0.0, 1.0, 3.0, 36.0]);
+        assert_eq!([-100.0, -1.0, 0.0, 1.0, 2.0, 24.0].map(|size| run_pixels(Some(size), "", &params, 1.0)), [0.0, 0.0, 0.0, 1.0, 3.0, 36.0]);
         // under TextScaled a run keeps 1 px
         let scaled = LayoutParams { scaled_from: Some((30.0, 24.0)), ..params };
-        assert_eq!([0.0, 24.0].map(|size| run_pixels(size, &scaled, 1.0)), [1.0, 30.0]);
+        assert_eq!([0.0, 24.0].map(|size| run_pixels(Some(size), "", &scaled, 1.0)), [1.0, 30.0]);
     }
 
     #[test]

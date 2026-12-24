@@ -835,9 +835,10 @@ fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::
     let (family, weight, style) = font_parts(ctx, id);
     let scaled = matches!(ctx.get(id, K::TextScaled as NameId), Some(Value::Bool(true)));
     // A run's size in device px before it is floored to the size its glyphs are drawn at (richtext.rs `run_pixels`)
-    let unfloored = |run_size: Option<f64>| match run_size {
-        Some(run_size) => f32r(run_size * info.pixel_scale),
-        None => info.layout.size * info.quad_scale.unwrap_or(1.0),
+    let factor = |family: &str| super::text::layout::size_multiplier(Some(family));
+    let unfloored = |run_size: Option<f64>, run_family: &str| match run_size {
+        Some(run_size) => f32r(run_size * info.pixel_scale * factor(run_family)),
+        None => info.layout.size * info.quad_scale.unwrap_or(1.0) * (factor(run_family) / factor(&family)),
     };
     let mut result = Vec::new();
     for run in runs {
@@ -873,7 +874,7 @@ fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::
             // A mark is as tall as the size before the floor, rounded half up: 14 px at TextSize 9, whose letters are 13 px ones.
             // Measured (Studio 0.751, 1.5x, recording ui-richtext/mark-odd-sizes: 29 marks, TextSize 9 to 99 and <font size>).
             // The size TextScaled picks is a whole one.
-            let tall = unfloored(run_style.size) + 1e-6;
+            let tall = unfloored(run_style.size, run_style.family.as_deref().unwrap_or(&family)) + 1e-6;
             if !scaled && tall.fract() >= 0.5 {
                 map.insert("height".into(), number(tall.ceil()));
             }

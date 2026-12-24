@@ -154,9 +154,11 @@ pub struct LayoutParams<'a> {
     /// Rich TextScaled: the whole unscaled px size N the text is tried or drawn at (`TextEngine::rich_scaled_size`) and the
     /// search's start S0 (floor(TextSize)): its `<font size>` runs scale by N / S0 (richtext.rs `run_pixels`). None otherwise.
     pub scaled_from: Option<(f64, f64)>,
-    /// A UITextSizeConstraint's pixel range (floor(MinTextSize x DPI), floor(MaxTextSize x DPI)), to which rich text's
-    /// `<font size>` runs are clamped (richtext.rs `run_pixels`). None otherwise.
+    /// A UITextSizeConstraint's range (floor(MinTextSize), floor(MaxTextSize)), to which rich text's `<font size>` runs are
+    /// clamped, each with its own face's factor (richtext.rs `run_pixels`). None otherwise.
     pub run_bounds: Option<(f64, f64)>,
+    /// The label's own TextSize, which rich TextScaled scales by N / S0 like a run's (`text_size` may be the size picked)
+    pub label_size: f64,
 }
 
 impl<'a> LayoutParams<'a> {
@@ -180,6 +182,7 @@ impl<'a> LayoutParams<'a> {
             box_wrap: false,
             scaled_from: None,
             run_bounds: None,
+            label_size: text_size,
         }
     }
 }

@@ -163,7 +163,7 @@ impl TextEngine {
         // ui-text/text-scaled-legacy-max)
         let factor = size_multiplier(Some(object.family));
         let drawn_bound = move |effective: f64| lmax((effective * factor * dpi + 1e-9).floor(), 1.0);
-        let run_bounds = min_effective.zip(max_effective).map(|(low, high)| (drawn_bound(low), drawn_bound(lmax(high, low))));
+        let run_bounds = min_effective.zip(max_effective).map(|(low, high)| (low, lmax(high, low)));
         let parsed_rich = if rich { Some(self.cached_parse(object.text)) } else { None };
         let parsed_ref = parsed_rich.as_deref();
         let measure = |engine: &mut TextEngine, size: f64, capped: bool, pixel_size: Option<f64>, effective_size: Option<f64>, scaled_from: Option<(f64, f64)>, unwrapped: bool| {
@@ -186,6 +186,7 @@ impl TextEngine {
                 box_wrap: object.box_wrap,
                 scaled_from,
                 run_bounds,
+                label_size: text_size,
             };
             if let Some(parsed) = parsed_ref { engine.layout_rich_parsed(&params, parsed) } else { engine.layout_plain(&params) }
         };
@@ -439,6 +440,7 @@ impl TextEngine {
                 box_wrap: false,
                 scaled_from: None,
                 run_bounds: None,
+                label_size: 100.0,
             };
             if let Some(parsed) = parsed { engine.layout_rich_parsed(&params, parsed) } else { engine.layout_plain(&params) }
         };
