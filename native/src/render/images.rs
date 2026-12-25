@@ -2,7 +2,7 @@
 //! replacing the measured Roblox mip/filter/quantization rules with hardware texture filtering.
 use super::{
     geometry::{Rect, Transform, apply, device_span, invert},
-    gradients::gradient_mesh,
+    gradients::{gradient_mesh, GradientMesh},
     sampling::*,
 };
 use crate::assets::TextureAsset;
@@ -802,122 +802,13 @@ pub fn corner_mask_region(grid: MaskGrid, radii: [f64; 4], region: [usize; 4], b
         .collect()
 }
 
-/// A UIGradient's canvas-style sampling over `raw` (the gradient line and its keypoints read once;
-/// `at` evaluates each pixel with the same arithmetic as reading them per pixel).
-struct GradientSampler {
-    dx: f64,
-    dy: f64,
-    cx: f64,
-    cy: f64,
-    span: f64,
-    sized: bool,
-    color: Option<Vec<[f64; 4]>>,
-    transparency: Option<Vec<[f64; 2]>>,
-}
-
-impl GradientSampler {
-    fn new(gradient: &Value, raw: [f64; 4]) -> Self {
-        let [x, y, w, h] = raw;
-        let angle = n(&gradient["rotation"], 0.0) * std::f64::consts::PI / 180.0;
-        let (dx, dy) = (super::trig::cos(angle), super::trig::sin(angle));
-        let offset = a(&gradient["offset"], [0.0; 2]);
-        let (cx, cy) = (x + w / 2.0 + offset[0] * w, y + h / 2.0 + offset[1] * h);
-        let span = (if dx.abs() > 1e-9 {
-            w / dx.abs()
-        } else {
-            f64::INFINITY
-        })
-        .min(if dy.abs() > 1e-9 {
-            h / dy.abs()
-        } else {
-            f64::INFINITY
-        });
-        let keys = |name: &str| gradient[name].as_array().filter(|s| !s.is_empty());
-        Self {
-            dx,
-            dy,
-            cx,
-            cy,
-            span,
-            sized: w > 0.0 && h > 0.0,
-            color: keys("color").map(|seq| {
-                seq.iter()
-                    .map(|k| [n(&k[0], 0.0), n(&k[1], 1.0), n(&k[2], 1.0), n(&k[3], 1.0)])
-                    .collect()
-            }),
-            transparency: keys("transparency")
-                .map(|seq| seq.iter().map(|k| [n(&k[0], 0.0), n(&k[1], 0.0)]).collect()),
-        }
-    }
-
-    fn at(&self, px: f64, py: f64) -> [f64; 4] {
-        let t = if self.sized {
-            (((px - self.cx) * self.dx + (py - self.cy) * self.dy) / self.span + 0.5).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        // Keypoint k's time is k[0], its channel c value k[c]
-        fn sample<const N: usize>(seq: &[[f64; N]], t: f64, channel: usize) -> f64 {
-            if t <= seq[0][0] {
-                return seq[0][channel];
-            }
-            for pair in seq.windows(2) {
-                let (ta, tb) = (pair[0][0], pair[1][0]);
-                if t <= tb {
-                    let f = if tb == ta { 0.0 } else { (t - ta) / (tb - ta) };
-                    let va = pair[0][channel];
-                    return va + (pair[1][channel] - va) * f;
-                }
-            }
-            seq[seq.len() - 1][channel]
-        }
-        let colour = |c: usize| self.color.as_deref().map_or(1.0, |s| sample(s, t, c));
-        [
-            colour(1),
-            colour(2),
-            colour(3),
-            1.0 - self.transparency.as_deref().map_or(0.0, |s| sample(s, t, 1)),
-        ]
-    }
-}
-
-/// The UIGradient of an image that is not shaded by the field of its own pixels: one in a CanvasGroup's texture, or a
-/// turned one this module draws (the screen's turned images are records, image_records.rs)
-enum ImageGradient {
-    /// Type Linear at Scale 1, TileMode Clamp
-    Plain(GradientSampler),
-    /// Any other Type, Scale or TileMode: the parameter and colours every other element's gradient has
-    Mesh(super::gradients::GradientMesh),
-}
-
-impl ImageGradient {
-    fn new(gradient: &Value, raw: [f64; 4]) -> Self {
-        // (the export names these three only when they are not the defaults)
-        if ["type", "scale", "tile"].iter().all(|key| gradient.get(*key).is_none()) {
-            return Self::Plain(GradientSampler::new(gradient, raw));
-        }
-        Self::Mesh(gradient_mesh(gradient, raw, [255.0; 3], 1.0, raw))
-    }
-
-    /// The colour and opacity factors at `local` (the place in the space of the rect the gradient spans), for the target
-    /// pixel (`px`, `py`)
-    fn at(&self, local: [f64; 2], px: i64, py: i64) -> [f64; 4] {
-        match self {
-            Self::Plain(sampler) => sampler.at(local[0], local[1]),
-            Self::Mesh(mesh) => {
-                let [r, g, b, alpha] = mesh.at_turned(local, px, py).map(f64::from);
-                [r / 255.0, g / 255.0, b / 255.0, alpha]
-            }
-        }
-    }
-}
-
+/// An image's sample shaded: under a UIGradient by `vertex`, its field at the pixel (GradientMesh, which holds ImageColor3
+/// and ImageTransparency too), on the screen, turned or in a CanvasGroup's texture alike; else by the tint and the fade
 fn shade(
     values: [f32; 4],
     tint: [f64; 3],
     fade: f64,
     coverage: f64,
-    gradient: Option<[f64; 4]>,
     vertex: Option<&[f32]>,
 ) -> [f32; 4] {
     let mut out = [0.0; 4];
@@ -928,19 +819,9 @@ fn shade(
         out[3] = (values[3] as f64 * v[3] as f64 / 255.0 * coverage) as f32;
     } else {
         for c in 0..3 {
-            let base = values[c] as f64 * tint[c];
-            out[c] = (if let Some(g) = gradient {
-                base * g[c]
-            } else {
-                base
-            }) as f32;
+            out[c] = (values[c] as f64 * tint[c]) as f32;
         }
-        let alpha = values[3] as f64 * fade * coverage;
-        out[3] = (if let Some(g) = gradient {
-            alpha * g[3]
-        } else {
-            alpha
-        }) as f32;
+        out[3] = (values[3] as f64 * fade * coverage) as f32;
     }
     out
 }
@@ -1209,8 +1090,9 @@ pub(super) fn plan_image_part(
     let gradient = node.get("gradient").filter(|v| v.is_object());
     let rounded = radius.iter().any(|r| *r > 0.0);
     if !rect.snapped {
+        let mesh = gradient.map(|g| gradient_mesh(g, rect.raw, color.map(|v| v as f64), alpha as f64, rect.raw));
         let result = rotated_image(
-            texture, &levels, &quads, rect.raw, radius, transform, tint, fade, pixelated, gradient,
+            texture, &levels, &quads, radius, transform, pixelated, (tint, fade, mesh.as_ref()),
         )?;
         return Some(PlannedLayer::Ready(cache.store(key, result, texture.rgba.clone(), started)));
     }
@@ -1347,7 +1229,7 @@ pub(super) fn plan_image_part(
                             (_, Some(v)) => Some(&v[(b * stride + i) * 4..(b * stride + i) * 4 + 4]),
                             _ => None,
                         };
-                        let rgba = shade(values[k..k + 4].try_into().unwrap(), tint, fade, coverage, None, vertex);
+                        let rgba = shade(values[k..k + 4].try_into().unwrap(), tint, fade, coverage, vertex);
                         for c in 0..4 {
                             row[dest + c] = gpu8(rgba[c] as f64);
                         }
@@ -1473,15 +1355,11 @@ fn rotated_image(
     texture: &TextureAsset,
     levels: &[MipLevel],
     quads: &[ImageQuad],
-    raw: [f64; 4],
     radius: [f64; 4],
     transform: [f64; 6],
-    tint: [f64; 3],
-    fade: f64,
     pixelated: bool,
-    gradient: Option<&Value>,
+    (tint, fade, mesh): ([f64; 3], f64, Option<&GradientMesh>),
 ) -> Option<ImageLayer> {
-    let sampler = gradient.map(|g| ImageGradient::new(g, raw));
     let inv = invert(transform);
     if !inv.iter().all(|v| v.is_finite()) {
         return None;
@@ -1602,14 +1480,9 @@ fn rotated_image(
                 lods[index]
             };
             let sample = sample_at(levels, u, v, lod, q.wrap, pixelated);
-            out[(j * w + i) * 4..(j * w + i + 1) * 4].copy_from_slice(&shade(
-                sample,
-                tint,
-                fade,
-                coverage,
-                sampler.as_ref().map(|g| g.at([lx, ly], x.floor() as i64, y.floor() as i64)),
-                None,
-            ));
+            let vertex = mesh.map(|mesh| mesh.at_turned([lx, ly], x.floor() as i64, y.floor() as i64));
+            out[(j * w + i) * 4..(j * w + i + 1) * 4]
+                .copy_from_slice(&shade(sample, tint, fade, coverage, vertex.as_ref().map(|v| &v[..])));
         }
     }
     Some(layer(bx as i32, by as i32, w, h, out))
@@ -1668,7 +1541,8 @@ pub fn plan_texture_image(
     x1 = x1.min(space.nw as f64);
     y1 = y1.min(space.nh as f64);
     let (w, h) = dims(x1 - x0, y1 - y0)?;
-    let tint = a(&image["color"], [1.0; 3]).map(|v| quantize(v) as f64 / 255.0);
+    let color = a(&image["color"], [1.0; 3]).map(quantize);
+    let tint = color.map(|v| v as f64 / 255.0);
     let fade = alpha as f64 / 255.0;
     let pixelated = image["resample"] == "Pixelated";
     let gradient = node.get("gradient").filter(|v| v.is_object());
@@ -1746,7 +1620,7 @@ pub fn plan_texture_image(
     if levels.is_empty() {
         return None;
     }
-    let gradient = gradient.map(|g| ImageGradient::new(g, rect.raw));
+    let mesh = gradient.map(|g| gradient_mesh(g, rect.raw, color.map(|v| v as f64), alpha as f64, rect.raw));
     let rounded = radius.iter().any(|r| *r > 0.0);
     let raster = move || {
         let mut taps = TapCache::default();
@@ -1810,22 +1684,16 @@ pub fn plan_texture_image(
                     let coverage = mask.as_ref().map_or(1.0, |m| m[k] as f64);
                     let k = k * 4;
                     let dest = lx as usize * 4;
-                    let shaded = shade(
-                        values[k..k + 4].try_into().unwrap(),
-                        tint,
-                        fade,
-                        coverage,
-                        // The UIGradient at the texel centre's screen point (L + (X + 0.5) / sx,
-                        // T + (Y + 0.5) / sy), over the unsnapped rect like any image gradient
-                        gradient.as_ref().zip(job.at).map(|(g, [tx0, ty0])| {
-                            let place = [
-                                space.l + (tx0 + i as f64 + 0.5) / space.sx,
-                                space.t + (ty0 + j as f64 + 0.5) / space.sy,
-                            ];
-                            g.at(place, tx0 as i64 + i as i64, ty0 as i64 + j as i64)
-                        }),
-                        None,
-                    );
+                    // The UIGradient at the texel centre's screen point (L + (X + 0.5) / sx,
+                    // T + (Y + 0.5) / sy), over the unsnapped rect like any image gradient
+                    let vertex = mesh.as_ref().zip(job.at).map(|(mesh, [tx0, ty0])| {
+                        let place = [
+                            space.l + (tx0 + i as f64 + 0.5) / space.sx,
+                            space.t + (ty0 + j as f64 + 0.5) / space.sy,
+                        ];
+                        mesh.at_turned(place, tx0 as i64 + i as i64, ty0 as i64 + j as i64)
+                    });
+                    let shaded = shade(values[k..k + 4].try_into().unwrap(), tint, fade, coverage, vertex.as_ref().map(|v| &v[..]));
                     row[dest..dest + 4].copy_from_slice(&shaded);
                 }
             };
@@ -2312,38 +2180,38 @@ mod docs_tests {
         assert_eq!(corner(2.), ([10., 20., 26., 36.], [0., 0., 8., 8.]));
     }
 
-    /// UIGradient.Type, Scale and TileMode ("determines how the gradient varies across the parent GuiObject") hold for an
-    /// image drawn into a CanvasGroup's texture as they do on the screen: there every image had a linear gradient at
-    /// Scale 1, clamped
+    /// UIGradient ("determines how the gradient varies across the parent GuiObject") colours an image drawn into a
+    /// CanvasGroup's texture as it does the same image on the screen, whatever its Type, Scale and TileMode: there every
+    /// image had a linear gradient at Scale 1, clamped, and later one whose colours were mixed without squaring (128
+    /// halfway from white to black, not 180)
     #[test]
-    fn a_grouped_image_keeps_its_gradients_type_scale_and_tiling() {
+    fn a_grouped_image_has_the_gradient_it_has_on_the_screen() {
         let texture = TextureAsset { id: crate::assets::AssetId("white".into()), width: 4, height: 4, rgba: vec![255; 64].into(), coverage: false };
-        let gradients = [
-            json!({"type":"Radial","color":[[0,1,0,0],[1,0,0,1]]}),
-            json!({"type":"Conical","color":[[0,1,0,0],[1,0,0,1]]}),
-            json!({"type":"Elliptical","rotation":20,"color":[[0,1,0,0],[1,0,0,1]]}),
-            json!({"scale":0.5,"tile":"Mirror","color":[[0,1,0,0],[1,0,0,1]]}),
-            json!({"scale":0.5,"tile":"Repeat","color":[[0,1,0,0],[1,0,0,1]]}),
-        ];
-        let raw = [0., 0., 80., 60.];
-        for gradient in gradients {
-            let mesh = gradient_mesh(&gradient, raw, [255.; 3], 1., raw);
-            let image = ImageGradient::new(&gradient, raw);
-            for (x, y) in [(1.5, 30.5), (40.5, 30.5), (78.5, 2.5), (20.5, 50.5)] {
-                let expected = mesh.at([x, y]);
-                let found = image.at([x, y], x as i64, y as i64);
-                for c in 0..3 {
-                    assert!((found[c] * 255. - expected[c]).abs() < 1e-9, "{gradient} at {x}, {y}: {found:?} {expected:?}");
-                }
+        let ramp = json!([[0, 1, 1, 1], [1, 0, 0, 0]]);
+        let rect = ImageRect { x: 31., y: 17., w: 80., h: 60., raw: [31.25, 16.75, 80., 60.], snapped: true };
+        let space = ImageSpace { l: 0., t: 0., sx: 1., sy: 1., nw: 120, nh: 90 };
+        for gradient in [
+            json!({"color": ramp}),
+            json!({"color": ramp, "rotation": 35, "offset": [0.1, -0.2]}),
+            json!({"color": [[0, 1, 0, 0], [0.3, 0, 1, 0], [1, 0, 0, 1]], "transparency": [[0, 0], [1, 0.6]]}),
+            json!({"type": "Radial", "color": ramp}),
+            json!({"type": "Conical", "color": ramp}),
+            json!({"type": "Elliptical", "rotation": 20, "color": ramp}),
+            json!({"scale": 0.5, "tile": "Mirror", "color": ramp}),
+            json!({"scale": 0.5, "tile": "Repeat", "color": ramp}),
+        ] {
+            for image in [json!({"color": [1, 1, 1]}), json!({"color": [0.5, 0.8, 1], "transparency": 0.3})] {
+                let node = json!({"image": image, "gradient": gradient});
+                let screen = prepare_image(&node, &texture, rect, [0.; 4], [1., 0., 0., 1., 0., 0.], 1., &mut ImageCache::default()).unwrap();
+                let grouped = prepare_texture_image(&node, &texture, rect, [0.; 4], space, 1., &mut ImageCache::default()).unwrap();
+                assert_eq!((grouped.x, grouped.y, grouped.width, grouped.height), (screen.x, screen.y, screen.width, screen.height));
+                assert!(grouped.rgba[..] == screen.rgba[..], "{node}");
             }
-            // and through the group texture's drawing
-            let node = json!({"image":{"color":[1,1,1],"transparency":0},"gradient":gradient});
-            let rect = ImageRect { x: 0., y: 0., w: 80., h: 60., raw, snapped: true };
-            let space = ImageSpace { l: 0., t: 0., sx: 1., sy: 1., nw: 80, nh: 60 };
-            let grouped = prepare_texture_image(&node, &texture, rect, [0.; 4], space, 1., &mut ImageCache::default()).unwrap();
-            let at = (30 * grouped.width as usize + 40) * 4;
-            let centre = mesh.at([40.5, 30.5]);
-            assert!((grouped.rgba[at] as f64 - centre[0]).abs() <= 1., "{gradient}: {} for {}", grouped.rgba[at], centre[0]);
         }
+        // and halfway from white to black that is 180
+        let node = json!({"image": {"color": [1, 1, 1]}, "gradient": {"color": ramp}});
+        let grouped = prepare_texture_image(&node, &texture, rect, [0.; 4], space, 1., &mut ImageCache::default()).unwrap();
+        let middle = grouped.rgba[(30 * grouped.width as usize + 40) * 4];
+        assert!((178..=182).contains(&middle), "{middle}");
     }
 }
