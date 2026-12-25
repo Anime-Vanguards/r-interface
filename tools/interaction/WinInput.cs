@@ -22,7 +22,7 @@ public static class WinInput
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
 	delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
-	public const uint WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205, WM_MBUTTONDOWN = 0x0207, WM_MBUTTONUP = 0x0208, WM_MOUSEWHEEL = 0x020A, WM_MOUSEHWHEEL = 0x020E, WM_MOUSELEAVE = 0x02A3;
+	public const uint WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205, WM_MBUTTONDOWN = 0x0207, WM_MBUTTONUP = 0x0208, WM_MOUSELEAVE = 0x02A3;
 	public const int MK_LBUTTON = 1, MK_RBUTTON = 2, MK_MBUTTON = 0x10;
 
 	public static void MakeDpiAware()
@@ -85,14 +85,6 @@ public static class WinInput
 		return PostMessage(new IntPtr(hwnd), message, new IntPtr(keys), Point(x, y));
 	}
 
-	// Wheel messages carry screen coordinates; delta in WHEEL_DELTA (120) units.
-	public static bool Wheel(long hwnd, int delta, int x, int y, int keys, bool horizontal)
-	{
-		RECT rect;
-		GetWindowRect(new IntPtr(hwnd), out rect);
-		return PostMessage(new IntPtr(hwnd), horizontal ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL, new IntPtr((delta << 16) | (keys & 0xFFFF)), Point(rect.Left + x, rect.Top + y));
-	}
-
 	public static bool Leave(long hwnd)
 	{
 		return PostMessage(new IntPtr(hwnd), WM_MOUSELEAVE, IntPtr.Zero, IntPtr.Zero);
@@ -100,20 +92,18 @@ public static class WinInput
 
 	// Posts several messages back to back (microseconds apart), so they all sit in Studio's queue before
 	// Qt handles the first one: no WM_MOUSELEAVE (queued by Qt's TrackMouseEvent because the real
-	// cursor is elsewhere) gets between them. data: [op, button, x, y, keys, delta] per message with op
-	// 1 = move, 2 = down, 3 = up, 4 = wheel, 5 = horizontal wheel.
+	// cursor is elsewhere) gets between them. data: [op, button, x, y, keys] per message with op
+	// 1 = move, 2 = down, 3 = up.
 	public static int PostBatch(long hwnd, int[] data)
 	{
 		int posted = 0;
-		for (int i = 0; i + 5 < data.Length; i += 6)
+		for (int i = 0; i + 4 < data.Length; i += 5)
 		{
-			int op = data[i], button = data[i + 1], x = data[i + 2], y = data[i + 3], keys = data[i + 4], delta = data[i + 5];
+			int op = data[i], button = data[i + 1], x = data[i + 2], y = data[i + 3], keys = data[i + 4];
 			bool ok = false;
 			if (op == 1) ok = Move(hwnd, x, y, keys);
 			else if (op == 2) ok = Button(hwnd, button, true, x, y, keys);
 			else if (op == 3) ok = Button(hwnd, button, false, x, y, keys);
-			else if (op == 4) ok = Wheel(hwnd, delta, x, y, keys, false);
-			else if (op == 5) ok = Wheel(hwnd, delta, x, y, keys, true);
 			if (ok) posted++;
 		}
 		return posted;

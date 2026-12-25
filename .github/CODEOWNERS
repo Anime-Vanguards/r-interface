@@ -6,7 +6,6 @@
 /SECURITY.md            @Pyseph
 /AGENTS.md              @Pyseph
 /cli/assets.mjs         @Pyseph
-/cli/native-assets.mjs  @Pyseph
 /cli/client.mjs         @Pyseph
 /cli/studio.mjs         @Pyseph
 /tools/studio-mcp.cjs   @Pyseph

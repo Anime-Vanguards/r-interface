@@ -297,8 +297,7 @@ impl LeftOut {
 mod tests {
     use super::*;
 
-    /// LOAD-1's copy of the 000923 reference exe drew two faces blank at frame 7521: the GPU memory the system gave it ran short
-    /// and two texture transcodes got HTTP 503. Those depend on the moment; a moderation refusal does not
+    /// GPU memory running short and an HTTP 503 depend on the moment; a moderation refusal does not
     #[test]
     fn a_reason_says_whether_it_depends_on_the_moment() {
         let gpu = "SummonScene.Ghoul.Wings.Right.WingEndAttachments.EffAt.BlackMist: r-object-transcode:image@8:rbxassetid://96431959329860: GPU memory nearly full: this scene needs more than this GPU holds; render fewer parts at a time (4721 of 5178 MB in use) (its particles are not drawn)";
@@ -381,9 +380,8 @@ mod tests {
         assert_eq!(LeftOut::new(false).note_image("rbxassetid://11", "HTTP 403", String::new, str::to_string), None);
     }
 
-    /// A frame whose GUI failed on a text whose glyph was stranded (as every such frame did before r-interface eedb11c, and does
-    /// under R_INTERFACE_PLAY_TEXT_SKIP=0) is counted under that reason and said with its count: the window then showed its last
-    /// frame, world included, and the log said only the glyph's key, never that its frames stood still.
+    /// A frame whose GUI failed on a text whose glyph was stranded (as every such frame does under R_INTERFACE_PLAY_TEXT_SKIP=0)
+    /// is counted under that reason and said with its count
     #[test]
     fn a_frame_failed_on_a_stranded_glyph_shows_in_the_counts() {
         let mut scene = crate::scene::SceneStore::default();

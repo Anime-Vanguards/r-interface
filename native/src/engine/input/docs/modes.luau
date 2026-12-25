@@ -112,8 +112,6 @@ local function WalkRight(Seconds)
 	Frames(2)
 end
 
-local STUDIO = "Roblox's own camera script does otherwise here; a Studio recording is asked for (camera_orbital_watch)"
-
 -- Enum.CameraType
 Case("CameraType.Custom", "Default mode used by Roblox core scripts", function()
 	-- (Camera.CameraType's own default is Fixed: the player's camera is Custom because the scripts make it so)
@@ -182,8 +180,7 @@ end)
 -- play test's frames came 1/240 s apart: its lifted root fell 0.003, 0.010, 0.020 ... 0.266 studs over its first 12 frames and its camera
 -- with it, as r-engine's does in frames of 1/240 s, to 0.001 (recording parity/camera_types_rig_2/2026-12-18-102958-65ca30). So these cases
 -- step frames of RECORDED_FRAME after the move, and each number is within 0.01 of both sessions' values)
--- The frame time of the Studio play tests camera_types_rig and camera_types_rig_2 ran at, measured from camera_types_rig_2's falling root
--- (recording parity/camera_types_rig_2/2026-12-18-102958-65ca30). The recordings don't state it; read it from them here once they do.
+-- (the recordings don't state their frame time: read it from them here once they do)
 local RECORDED_FRAME = 1 / 240
 local function StepRecorded(Count)
 	for _ = 1, Count do

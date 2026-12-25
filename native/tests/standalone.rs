@@ -388,20 +388,18 @@ fn write_stand_in_checkout(repo: &Path) {
     std::fs::write(repo.join("cli/r-interface.mjs"), "").unwrap();
 }
 
-/// Puts a copy of `exe` where the Node CLI keeps its build, `<cache>/native-app`, and lists it in
-/// `manifest.json` like the CLI does. Returns the copy. The binary itself no longer reads the
-/// manifest; tests that remove it show the copy does not depend on it.
+/// Puts a copy of `exe` where the Node CLI keeps its build, `<cache>/native-app`. Returns the copy.
 fn install_cached_copy(install: &Installation, exe: &Path) -> std::path::PathBuf {
     let app = install.cache.join("native-app");
     std::fs::create_dir_all(&app).unwrap();
     let cached = app.join(install.exe.file_name().unwrap());
     copy_executable(exe, &cached).unwrap();
-    let manifest = serde_json::json!({
-        "schema": 1,
-        "executable": cached.file_name().unwrap().to_str().unwrap(),
-    });
-    std::fs::write(app.join("manifest.json"), manifest.to_string()).unwrap();
     cached
+}
+
+/// The per-user state folder of an installed binary whose user cache is `cache` ([`installed`]).
+fn user_state(cache: &Path) -> std::path::PathBuf {
+    cache.join(if cfg!(target_os = "macos") { "Library/Caches/r-interface" } else { "r-interface" })
 }
 
 /// The answers a batch run printed, one per job: the lines of stdout that start with the batch marker.
@@ -413,9 +411,8 @@ fn batch_answers(output: &std::process::Output) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Starts `r-interface engine-batch` from `command`, sends one job per line and checks that every
-/// job answered with exit code 0. Release jobs can share the runner when their variables match.
-fn run_batch(mut command: Command, jobs: &[serde_json::Value]) {
+/// Starts `r-interface engine-batch` from `command` and sends one job per line: what it printed once it exited.
+fn batch_output(mut command: Command, jobs: &[serde_json::Value]) -> std::process::Output {
     use std::io::Write;
     let mut child = command
         .arg("engine-batch")
@@ -429,7 +426,13 @@ fn run_batch(mut command: Command, jobs: &[serde_json::Value]) {
         writeln!(stdin, "{job}").unwrap();
     }
     drop(stdin);
-    let output = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// Runs `jobs` ([`batch_output`]) and checks that every job answered with exit code 0. Release jobs can share the runner when
+/// their variables match.
+fn run_batch(command: Command, jobs: &[serde_json::Value]) {
+    let output = batch_output(command, jobs);
     assert!(
         output.status.success(),
         "{}",
@@ -484,13 +487,8 @@ fn installed_batch_jobs_restore_the_user_cache_and_honor_job_overrides() {
         .collect();
     run_batch(install.command(), &jobs);
 
-    let user_cache = if cfg!(target_os = "macos") {
-        install.cache.join("Library/Caches/r-interface")
-    } else {
-        install.cache.join("r-interface")
-    };
     // Each run leaves one editable image in the state directory it used
-    for (state_dir, runs) in [(user_cache, 2), (job_state, 1), (job_cache, 1)] {
+    for (state_dir, runs) in [(user_state(&install.cache), 2), (job_state, 1), (job_cache, 1)] {
         let images: Vec<String> = std::fs::read_dir(state_dir.join("editable-images"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -534,8 +532,6 @@ fn checkout_copies_keep_root_based_assets_and_batch_state_without_startup_cache(
     let story = install.project.join("story.luau");
     std::fs::write(&story, LOCAL_AND_EDITABLE_IMAGE_STORY).unwrap();
     let cached = install_cached_copy(&install, &install.exe);
-    // The copy must not depend on the manifest next to it
-    std::fs::remove_file(cached.parent().unwrap().join("manifest.json")).unwrap();
     let engine_arguments = |out: &Path| -> Vec<String> {
         let text = |path: &Path| path.to_string_lossy().into_owned();
         vec![
@@ -804,10 +800,7 @@ fn installed_sweep_and_diff_run_without_node() {
             .output()
             .is_ok_and(|output| output.status.success())
     };
-    if !git(&["init", "-q"]) {
-        eprintln!("installed_sweep_and_diff_run_without_node: no git, diff --git-ref not checked");
-        return;
-    }
+    assert!(git(&["init", "-q"]));
     assert!(git(&["add", "-A"]) && git(&["commit", "-qm", "base"]));
     std::fs::write(stories.join("First.story.luau"), story("edited")).unwrap();
     let out = install.dir.join("diff");
@@ -882,8 +875,8 @@ const LOADER_DEFAULTS: [(&str, &str); 2] = [
 ];
 
 /// Stands in for r-object's `viewport-worker` (started as `node viewport-worker`, this file under that name in
-/// the working folder): leaves a `used` file beside itself, writes the loader settings it was started with
-/// to `loader.json` (in the order of `LOADER_SETTINGS`) and refuses every picture.
+/// the working folder): writes the loader settings it was started with to `loader.json` beside itself
+/// (in the order of `LOADER_SETTINGS`) and refuses every picture.
 /// `LOADER_SETTINGS_JSON` is replaced by the settings' names.
 const VIEWPORT_WORKER_STUB: &str = r#"
 const fs = require('node:fs');
@@ -891,7 +884,6 @@ const path = require('node:path');
 const loaderSettings = LOADER_SETTINGS_JSON;
 require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
   JSON.parse(line);
-  fs.writeFileSync(path.join(__dirname, 'used'), 'yes');
   fs.writeFileSync(path.join(__dirname, 'loader.json'), JSON.stringify(loaderSettings.map(name => process.env[name] ?? null)));
   console.log(JSON.stringify({ error: 'test refusal' }));
 });
@@ -947,13 +939,11 @@ fn installed_binary_starts_the_viewport_worker_with_the_startup_defaults() {
         let actual: Vec<serde_json::Value> = serde_json::from_slice(&loader).unwrap();
         assert_eq!(actual, expected, "{out_name}");
     }
-    assert!(install.project.join("used").is_file(), "the worker R_INTERFACE_VIEWPORT_WORKER names was not started");
 }
 
 #[test]
 #[ignore = "requires R_INTERFACE_TEST_STANDALONE_BINARY from a marked release build"]
 fn installed_batch_jobs_keep_the_startup_choice() {
-    use std::io::Write;
     let install = Installation::new("batch");
     let checkout = build_checkout();
     let out = install.dir.join("batch.json");
@@ -964,14 +954,6 @@ fn installed_batch_jobs_keep_the_startup_choice() {
             "--story", install.project.join("story.luau"), "--out", out],
         "env": {"R_INTERFACE_CACHE_DIR": install.cache, "R_INTERFACE_ROBLOX_CONTENT": install.cache.join("content")},
     });
-    let mut child = install
-        .command()
-        .arg("engine-batch")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn_locked()
-        .unwrap();
     let bad_arguments = serde_json::json!({"argv": ["--time", "invalid"]});
     let live_session = serde_json::json!({"argv": ["--session", "1"]});
     let mut failing_child = job.clone();
@@ -981,19 +963,16 @@ fn installed_batch_jobs_keep_the_startup_choice() {
     ]);
     // Each kind of bad job answers once with its own exit code and leaves the runner able to
     // accept the next job, which is a good one.
-    let jobs_and_codes = [
+    let (jobs, expected_codes): (Vec<_>, Vec<i64>) = [
         (bad_arguments, 2),
         (failing_child, 1),
         (job.clone(), 0),
         (live_session, 2),
         (job, 0),
-    ];
-    let mut stdin = child.stdin.take().unwrap();
-    for (job, _) in &jobs_and_codes {
-        writeln!(stdin, "{job}").unwrap();
-    }
-    drop(stdin);
-    let output = child.wait_with_output().unwrap();
+    ]
+    .into_iter()
+    .unzip();
+    let output = batch_output(install.command(), &jobs);
     assert!(
         output.status.success(),
         "{}",
@@ -1003,7 +982,6 @@ fn installed_batch_jobs_keep_the_startup_choice() {
         .iter()
         .map(|answer| answer["code"].as_i64().unwrap())
         .collect();
-    let expected_codes: Vec<_> = jobs_and_codes.iter().map(|(_, code)| *code).collect();
     assert_eq!(codes, expected_codes, "{output:?}");
     let scene = serde_json::from_slice(&std::fs::read(out).unwrap()).unwrap();
     assert_story_ran(&scene);
@@ -1136,41 +1114,30 @@ fn free_port() -> u16 {
 
 /// The JSON body of `GET /stories` from the service on `port`, once it is up.
 fn get_stories(port: u16) -> serde_json::Value {
-    use std::io::{Read, Write};
-    use std::net::{SocketAddr, TcpStream};
     use std::time::{Duration, Instant};
-    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let deadline = Instant::now() + Duration::from_secs(10);
-    let ask = |proof: &str| -> (u16, serde_json::Value) {
-        let mut stream = loop {
-            if let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(100)) {
-                break stream;
-            }
-            assert!(Instant::now() < deadline, "service did not start");
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        write!(
-            stream,
-            "GET /stories HTTP/1.1\r\nHost: {address}\r\nX-R-Interface: 1\r\n{proof}Connection: close\r\n\r\n"
-        )
-        .unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        let status = response.split_whitespace().nth(1).unwrap().parse().unwrap();
-        let body = response.split_once("\r\n\r\n").unwrap().1;
-        (status, serde_json::from_str(body).unwrap())
-    };
-    let (status, body) = ask("");
-    let Some(nonce) = named_nonce(status, &body) else { return body };
-    proof_lines(port, &nonce)
-        .iter()
-        .map(|proof| ask(proof))
-        .find(|(status, _)| *status != 403)
-        .map(|(_, body)| body)
-        .unwrap_or(body)
+    while std::net::TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err() {
+        assert!(Instant::now() < deadline, "service did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    service_request(port, "GET", "/stories", &serde_json::Value::Null).1
+}
+
+/// Starts `command` as a service that stops after `idle` seconds without a request and waits until it is up: the service, its
+/// port and its stories.
+fn start_service(command: &mut Command, idle: u32) -> (Service, u16, serde_json::Value) {
+    let port = free_port();
+    let service = Service(
+        command
+            .args(["serve", "--port", &port.to_string(), "--idle", &idle.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn_locked()
+            .unwrap(),
+    );
+    let stories = get_stories(port);
+    (service, port, stories)
 }
 
 #[test]
@@ -1189,22 +1156,13 @@ fn installed_service_stories_use_the_current_or_environment_project() {
     // First the service finds the project in its current directory, then through R_INTERFACE_PROJECT
     // while running from another folder
     for project_from_env in [false, true] {
-        let port = free_port();
         let mut command = install.command();
         if project_from_env {
             command
                 .current_dir(install.exe.parent().unwrap())
                 .env("R_INTERFACE_PROJECT", &install.project);
         }
-        let _service = Service(
-            command
-                .args(["serve", "--port", &port.to_string(), "--idle", "30"])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn_locked()
-                .unwrap(),
-        );
-        let body = get_stories(port);
+        let (_service, _, body) = start_service(&mut command, 30);
         assert_eq!(body["stories"].as_array().unwrap().len(), 1, "{body}");
         assert_eq!(
             body["stories"][0]["key"],
@@ -1259,12 +1217,7 @@ fn installed_copy_uses_user_cache_and_current_project_without_node() {
     assert_story_ran(&scene);
 
     // The state directory is the per-user cache, and nothing else was written
-    let state = if cfg!(target_os = "macos") {
-        install.cache.join("Library/Caches/r-interface")
-    } else {
-        install.cache.join("r-interface")
-    };
-    assert!(state.is_dir());
+    assert!(user_state(&install.cache).is_dir());
     assert!(!install.project.join(".cache").exists());
     assert_eq!(std::fs::read_dir(bin).unwrap().count(), 1);
 }
@@ -1516,13 +1469,8 @@ fn assert_binary_mode(install: &Installation, binary: &Path, mode: &str) {
         ],
     );
     assert_story_ran(&scene);
-    let user_state = if cfg!(target_os = "macos") {
-        cache.join("Library/Caches/r-interface")
-    } else {
-        cache.join("r-interface")
-    };
     let wrote_to_repo = repo.join(".cache/editable-images").is_dir();
-    let wrote_to_user_cache = user_state.join("editable-images").is_dir();
+    let wrote_to_user_cache = user_state(&cache).join("editable-images").is_dir();
     assert_eq!(wrote_to_repo, mode == "checkout", "wrong {mode} mode");
     assert_eq!(wrote_to_user_cache, mode == "installed", "wrong {mode} mode");
 }
@@ -2332,35 +2280,24 @@ fn installed_commands_reject_incomplete_path_flags() {
 #[test]
 #[ignore = "requires R_INTERFACE_TEST_STANDALONE_BINARY from a marked release build"]
 fn installed_batch_rejects_incomplete_path_flags() {
-    use std::io::Write;
     let install = Installation::new("batch-incomplete-paths");
-    let mut command = install.command();
+    let command = install.command();
     // A job whose variables match the runner's runs in the runner; one that asks for another repo
     // runs in a child process. Both must refuse the arguments before any work.
     let runner_environment = command_environment(&command);
     let child_repo = install.dir.join("child-repo");
     let child_environment = serde_json::json!({"R_INTERFACE_REPO": child_repo});
-    let mut child = command
-        .arg("engine-batch")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn_locked()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
     // The flag each job is expected to be refused for, in the order the jobs are sent
-    let mut expected_flags = Vec::new();
+    let (mut jobs, mut expected_flags) = (Vec::new(), Vec::new());
     for flag in path_contract::path_flags() {
         for arguments in incomplete_options(flag) {
             for environment in [&runner_environment, &child_environment] {
-                let job = serde_json::json!({"argv": arguments, "env": environment});
-                writeln!(stdin, "{job}").unwrap();
+                jobs.push(serde_json::json!({"argv": arguments, "env": environment}));
                 expected_flags.push(flag);
             }
         }
     }
-    drop(stdin);
-    let output = child.wait_with_output().unwrap();
+    let output = batch_output(command, &jobs);
     assert!(output.status.success(), "{output:?}");
     let answers = batch_answers(&output);
     assert_eq!(answers.len(), expected_flags.len(), "{output:?}");
@@ -2398,12 +2335,7 @@ fn installed_empty_environment_paths_keep_safe_defaults() {
     let scene = render(command, Path::new("story.luau"), &out, &[]);
     assert_story_ran(&scene);
     assert!(out.join("profile/profile.json").is_file());
-    let cache = if cfg!(target_os = "macos") {
-        install.cache.join("Library/Caches/r-interface")
-    } else {
-        install.cache.join("r-interface")
-    };
-    assert!(cache.is_dir());
+    assert!(user_state(&install.cache).is_dir());
     for name in [
         "r-engine-profile",
         "r-engine-boundary.json",
@@ -2786,18 +2718,7 @@ fn installed_service_rejects_unusable_paths_before_work() {
     let cwd = install.dir.join("cwd");
     let out = install.dir.join("rendering");
     std::fs::create_dir_all(&cwd).unwrap();
-    let port = free_port();
-    let _service = Service(
-        install
-            .command()
-            .current_dir(&cwd)
-            .args(["serve", "--port", &port.to_string(), "--idle", "120"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn_locked()
-            .unwrap(),
-    );
-    get_stories(port);
+    let (_service, port, _) = start_service(install.command().current_dir(&cwd), 120);
 
     for endpoint in ["/render", "/sequence"] {
         let valid = serde_json::json!({
@@ -2888,18 +2809,7 @@ fn installed_service_requests_set_only_their_own_variables() {
         "return function(target) local f=Instance.new('Frame'); f.Name='Is'..game:GetService('Players').LocalPlayer.DisplayName; f.Parent=target end",
     )
     .unwrap();
-    let port = free_port();
-    let _service = Service(
-        install
-            .command()
-            .current_dir(&cwd)
-            .args(["serve", "--port", &port.to_string(), "--idle", "120"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn_locked()
-            .unwrap(),
-    );
-    get_stories(port);
+    let (_service, port, _) = start_service(install.command().current_dir(&cwd), 120);
     let body = |out: &Path, variable: Option<(&str, &Path)>| {
         let mut env = serde_json::json!({"R_INTERFACE_ROBLOX_CONTENT": install.cache.join("content")});
         if let Some((name, value)) = variable {
@@ -3049,27 +2959,13 @@ fn assert_request_uses_its_place(
 fn service_place_requests(name: &str, requests: &[PlaceRequest]) {
     let install = Installation::new(name);
     write_two_places(&install);
-    let port = free_port();
-    let _service = Service(
-        install
-            .command()
-            .args(["serve", "--port", &port.to_string(), "--idle", "60"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn_locked()
-            .unwrap(),
-    );
-    get_stories(port);
+    let (_service, port, _) = start_service(&mut install.command(), 60);
     for (index, request) in requests.iter().enumerate() {
         assert_request_uses_its_place(&install, port, index, request);
         // Let the replacement standby's project load before asking for the other place.
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    let state = if cfg!(target_os = "macos") {
-        install.cache.join("Library/Caches/r-interface")
-    } else {
-        install.cache.join("r-interface")
-    };
+    let state = user_state(&install.cache);
     let log = std::fs::read_to_string(state.join("serve.log")).unwrap();
     assert!(log.contains("standby"), "no standby was exercised: {log}");
 }
@@ -3148,18 +3044,7 @@ fn service_kept_project_changes(name: &str, expression: &str, choices: &[Project
     .unwrap();
     write_project_choice(&install, &choices[0]);
     let state = install.dir.join("state");
-    let port = free_port();
-    let _service = Service(
-        install
-            .command()
-            .env("R_INTERFACE_STATE_DIR", &state)
-            .args(["serve", "--port", &port.to_string(), "--idle", "60"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn_locked()
-            .unwrap(),
-    );
-    get_stories(port);
+    let (_service, port, _) = start_service(install.command().env("R_INTERFACE_STATE_DIR", &state), 60);
     for (index, choice) in choices.iter().enumerate() {
         write_project_choice(&install, choice);
         let out = install.dir.join(format!("request-{index}"));
@@ -3235,7 +3120,6 @@ fn installed_service_standbys_keep_the_selected_place_for_sequence() {
 /// A story is placed by comparing canonical paths, so a link to the project or to the story still
 /// finds the place whose roots hold it. The story sits under `src`, which only the second place
 /// lists: the first place is what a failed match would fall back to.
-#[cfg(any(windows, unix))]
 #[test]
 #[ignore = "requires R_INTERFACE_TEST_STANDALONE_BINARY from a marked release build"]
 fn installed_story_selects_its_place_through_a_project_alias() {
@@ -3432,23 +3316,12 @@ fn installed_batch_child_stops_when_the_runner_is_killed() {
 #[test]
 #[ignore = "requires R_INTERFACE_TEST_STANDALONE_BINARY from a marked release build"]
 fn installed_batch_preserves_child_startup_errors() {
-    use std::{io::Write, process::Stdio};
     let install = Installation::new("batch-startup-error");
     let mut command = install.command();
     for name in ["HOME", "LOCALAPPDATA", "XDG_CACHE_HOME"] {
         command.env_remove(name);
     }
-    let mut runner = command
-        .arg("engine-batch")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn_locked()
-        .unwrap();
-    let mut input = runner.stdin.take().unwrap();
-    writeln!(input, "{}", serde_json::json!({"argv": [], "env": {}})).unwrap();
-    drop(input);
-    let output = runner.wait_with_output().unwrap();
+    let output = batch_output(command, &[serde_json::json!({"argv": [], "env": {}})]);
     let answers = batch_answers(&output);
     assert_eq!(answers.len(), 1, "{output:?}");
     assert_eq!(answers[0]["code"], 1);

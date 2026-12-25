@@ -110,22 +110,9 @@ pub fn bundle_dir(flags: &Path, frame: usize) -> PathBuf {
 
 /// A moment in Unix seconds as its UTC date and time, `yyyymmdd-hhmmss`.
 pub fn utc_stamp(seconds: u64) -> String {
-    let (days, rest) = (seconds / 86_400, seconds % 86_400);
-    let (year, month, day) = civil_from_days(days as i64);
-    format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", rest / 3600, rest / 60 % 60, rest % 60)
-}
-
-/// A day number since 1970-01-01 as (year, month, day) (Howard Hinnant's civil_from_days).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (yoe + era * 400 + i64::from(month <= 2), month, day)
+    let date = super::standby_key::utc_date_from_unix_secs(seconds).replace('-', "");
+    let rest = seconds % 86_400;
+    format!("{date}-{:02}{:02}{:02}", rest / 3600, rest / 60 % 60, rest % 60)
 }
 
 /// The run's options as a bundle keeps them (what [`options_from`] reads back).
@@ -343,11 +330,8 @@ fn options_for_replay(bundle: &Value, options: &Options, out: PathBuf) -> Result
 
 /// `r-interface play --replay <bundle>`: opens the bundle's place or the selected copy with the recorded options, plays
 /// its input log to its moment, and writes the frame there (`replay.png`, and `replay-diff.png` where it differs from
-/// the bundle's screenshot) into `--out` (default `<bundle>/replay`). With `--session` the session goes on from there.
-pub fn replay(options: &Options) -> Result<()> {
-    replay_to(options, (options.out != Path::new("play")).then_some(options.out.as_path()))
-}
-
+/// the bundle's screenshot) into `out`, the run's `--out` (default `<bundle>/replay`). With `--session` the session goes on
+/// from there.
 pub(super) fn replay_to(options: &Options, out: Option<&Path>) -> Result<()> {
     let bundle_dir = options.replay.clone().context("--replay needs a bundle")?;
     let bundle: Value = serde_json::from_slice(&std::fs::read(bundle_dir.join("bundle.json")).with_context(|| format!("{} is no flag bundle", bundle_dir.display()))?)?;
@@ -526,8 +510,8 @@ mod tests {
 
     #[test]
     fn a_bundle_is_named_by_its_utc_moment_and_frame() {
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(20_427), (2025, 12, 5));
+        assert_eq!(utc_stamp(0), "19700101-000000");
+        assert_eq!(utc_stamp(20_427 * 86_400), "20251205-000000");
         let dir = bundle_dir(Path::new("flags"), 42);
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.ends_with("-f42") && name.len() == "20261205-101500-f42".len(), "{name}");

@@ -9,6 +9,7 @@ use super::{
     geometry::*,
     gradients::gradient_mesh,
     images::{ImageRect, ImageSpace, plan_texture_image},
+    node_records::NodePart,
     packet::{BlendMode, DrawBatch, MAX_TEXTURE_SIDE, TextureClass, TextureFormat, TextureId, TextureLevel, TextureUpload},
     scene_draw::{BuildContext, DrawError, DrawPreparer},
 };
@@ -192,7 +193,7 @@ impl DrawPreparer {
         // The group's own UIShadows are drawn on the target outside its texture (not tinted, faded or cut
         // by the group) and before the opacity test: a group whose alpha8(1 - GroupTransparency) is 0 still
         // draws them. Its border UIStrokes surround the composite and are not faded either.
-        self.group_shadows(pass, node, scene, assets)?;
+        self.group_shadows(pass, node)?;
         let opacity = alpha8(1.0 - number(&node["group"]["transparency"], 0.0));
         if opacity == 0 {
             return Ok(());
@@ -226,8 +227,7 @@ impl DrawPreparer {
             self.finish_pass(texture);
             // Under a UIGradient the quad's own edges are not anti-aliased, as a turned Frame's are not
             // (fixtures/group-probe-border.luau Turn..Banded and PlainTurnBanded)
-            let hard = node["gradient"].is_object();
-            self.composite_turned_group(pass, node, target, [space.nw, space.nh], level, radii, opacity, hard);
+            self.composite_turned_group(pass, node, target, [space.nw, space.nh], level, radii, opacity);
             self.group_border(pass, node, physical, radii, opacity)?;
         } else {
             if rect.w <= 0.0 || rect.h <= 0.0 {
@@ -248,8 +248,8 @@ impl DrawPreparer {
             self.composite_group(pass, node, target, physical, radii, opacity, space);
             self.group_border(pass, node, physical, radii, opacity)?;
         }
-        self.group_inset_shadows(pass, node, scene, assets)?;
-        self.group_strokes(pass, node, scene, assets)?;
+        self.group_inset_shadows(pass, node)?;
+        self.group_strokes(pass, node)?;
         Ok(())
     }
 
@@ -383,7 +383,7 @@ impl DrawPreparer {
         scratch: TextureId,
         smooth: bool,
     ) {
-        let start = self.begin(texture, texels, None, SEGMENT);
+        let start = self.begin(texels, None, SEGMENT);
         self.push([space.w as f64, space.h as f64, space.nw as f64, space.nh as f64]);
         self.push([if smooth { 1.0 } else { 0.0 }, at[0] as f64, at[1] as f64, 0.0]);
         self.emit(
@@ -468,7 +468,7 @@ impl DrawPreparer {
                     self.texture_fill(texture, child, space);
                     empty = false;
                 } else if has_part(child, false, false) {
-                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, false, "under"))?;
+                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, false, NodePart::Under))?;
                 }
                 let strokes = array(&child["strokes"]);
                 if has_text(child) {
@@ -489,10 +489,10 @@ impl DrawPreparer {
                         ]
                     });
                     let transform = [sx, 0.0, 0.0, sy, -space.l * sx, -space.t * sy];
-                    self.texture_strokes(texture, child, scene, assets, transform, clip)?;
+                    self.texture_strokes(texture, child, transform, clip)?;
                     empty = false;
                 } else if has_part(child, false, true) {
-                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, false, "over"))?;
+                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, false, NodePart::Over))?;
                 }
             } else if resampled
                 && !in_group
@@ -506,7 +506,7 @@ impl DrawPreparer {
                 // into the texture, as in an unturned group (a 225 px group whose float32 width is 150.00002
                 // logical gets 227 texels: text-probe-groupturned-pos, its second column 2,310 px > 2 -> 0)
                 if has_part(child, false, false) {
-                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, false, "under"))?;
+                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, false, NodePart::Under))?;
                 }
                 self.texture_text(texture, &mut segment, child, scene, assets, space, &mut empty)?;
             } else if resampled
@@ -528,7 +528,7 @@ impl DrawPreparer {
             } else {
                 // Background and shadows precede the direct image, text and border strokes follow it.
                 if has_part(child, in_group, false) {
-                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, in_group, "under"))?;
+                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, in_group, NodePart::Under))?;
                 }
                 self.flush_segment(&mut segment, texture, space, &mut empty, false);
                 // A Pixelated image in a texture on the screen's grid is the screen's quad, drawn on its own
@@ -548,7 +548,7 @@ impl DrawPreparer {
                 }
                 empty = false;
                 if has_part(child, in_group, true) {
-                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, in_group, "over"))?;
+                    self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, in_group, NodePart::Over))?;
                 }
             }
         }
@@ -588,7 +588,7 @@ impl DrawPreparer {
                 *empty = false;
             }
         } else {
-            self.on_screen(segment, texture, space, *empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, false, "over"))?;
+            self.on_screen(segment, texture, space, *empty, |this, screen| this.draw_node_parts(screen, child, scene, assets, false, NodePart::Over))?;
             self.flush_segment(segment, texture, space, empty, true);
         }
         Ok(())
@@ -597,9 +597,9 @@ impl DrawPreparer {
     /// A straight RGBA layer at texel (x, y) of a group texture, blended like an image: colour
     /// round((c A + D (255 - A)) / 255), alpha round(A + D (255 - A) / 255).
     fn texture_layer(&mut self, pass: &mut BuildContext, x: u32, y: u32, w: u32, h: u32, rgba: Vec<u8>) {
-        let target = self.upload(w, h, rgba, TextureFormat::Rgba8);
+        let target = self.upload(w, h, rgba);
         let (x, y) = (x as f64, y as f64);
-        let start = self.begin(pass, [x, y, x + w as f64, y + h as f64], None, LAYER);
+        let start = self.begin([x, y, x + w as f64, y + h as f64], None, LAYER);
         self.push([0.0; 4]); // Texture slot zero; following texel is the disabled selection block.
         self.push([0.0; 4]);
         let mut batch = DrawBatch {
@@ -734,7 +734,7 @@ impl DrawPreparer {
         let tint = color(&inner["group"]["color"], [1.0; 3]).map(quantize);
         let masked = place.mask.is_some();
         let flags = u32::from(tint.iter().any(|v| *v < 255)) | (u32::from(masked) << 1) | 8 | 16;
-        let start = self.begin(pass, [place.x0, place.y0, place.x1, place.y1], None, GROUP);
+        let start = self.begin([place.x0, place.y0, place.x1, place.y1], None, GROUP);
         self.push([place.tx0, place.ty0, place.tx1 - place.tx0, place.ty1 - place.ty0]);
         let info_at = self.packet.texels.len();
         self.push([flags as f64, opacity as f64, 0.0, 0.0]);
@@ -854,7 +854,6 @@ impl DrawPreparer {
         let x = lx as f64;
         let y = ly as f64;
         let start = self.begin(
-            pass,
             [x, y, x + lw as f64, y + lh as f64],
             None,
             LAYER,
@@ -906,7 +905,7 @@ impl DrawPreparer {
             | (u32::from(gradient) << 2)
             | (u32::from(space.nw != space.w) << 3)
             | (u32::from(space.nh != space.h) << 4);
-        let start = self.begin(pass, region, None, GROUP);
+        let start = self.begin(region, None, GROUP);
         self.push([rx, ry, rect.w, rect.h]);
         let info_at = self.packet.texels.len();
         self.push([flags as f64, opacity as f64, 0.0, 0.0]);
@@ -1053,7 +1052,6 @@ impl DrawPreparer {
         level: PhysicalRect,
         radii: [f64; 4],
         opacity: u8,
-        hard: bool,
     ) {
         let tint = color(&node["group"]["color"], [1.0; 3]).map(|v| quantize(v) as f64 / 255.0);
         let raw = level.raw;
@@ -1078,7 +1076,6 @@ impl DrawPreparer {
             tint,
             opacity as f64 / 255.0,
             false,
-            hard,
             level,
             radii,
         );
@@ -1616,7 +1613,7 @@ mod tests {
         let at = packet.passes.last().unwrap().batches.iter().flat_map(|b| b.record_offsets.iter()).map(|at| *at as usize).find(|at| packet.texels[at + 2][0] as u32 == GROUP).unwrap();
         assert_eq!(packet.texels[at + 6][1], 120.0);
         // Its values are those of the whole field there
-        let whole = super::super::coverage::corner_coverage_raw(300, 150, [24.0; 4], 300.0, 150.0);
+        let whole = super::super::coverage::corner_coverage_window(300, 150, [24.0; 4], 300.0, 150.0, [0, 0, 300, 150]);
         let window = super::super::coverage::corner_coverage_window(300, 150, [24.0; 4], 300.0, 150.0, [270, 140, 300, 150]);
         let expected: Vec<f64> = (140..150).flat_map(|y| (270..300).map(move |x| (y, x))).map(|(y, x)| whole[y * 300 + x]).collect();
         assert_eq!(window, expected);

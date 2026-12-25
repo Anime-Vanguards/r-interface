@@ -20,8 +20,7 @@ everything left for play without counting anything twice.
   `roblox-scripts`, `no-character` or `relay`), `device` (`touch`), `inputs` (what else its Roblox client had, as `{ "keyboard": true, "mouse": true }`), `viewport`, `note` (why a step reads what it reads), `clients` and `needs` (`studio`, `r-object`, `sound` or `players`)
   are optional.
 - `probes.luau`: what the steps read, the functions of a `Probe` table. Each returns one line and never yields. Both
-  sides run this file as it is: the capture's job on the client (`clientJob` in `scenarios.mjs`) and `run.mjs`'s
-  `eval` in r-interface play.
+  sides run this file as it is: a capture on the client and `run.mjs`'s `eval` in r-interface play.
 - `place.luau` writes the test places in `places/` from the scripts in `place/` (`lune run tools/play/place.luau`), as
   XML (`lune run tools/play/place.luau <folder> binary` writes binary copies):
   - `playground.rbxlx` has a floor, a SpawnLocation, a wall with a ClickDetector, a ladder, a ProximityPrompt, a

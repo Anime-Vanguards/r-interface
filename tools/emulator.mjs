@@ -28,7 +28,6 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "../cli/entry.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const EMULATOR_URL = "https://github.com/Anime-Vanguards/r-engine";
 const LINK_FILE = path.join(ROOT, ".cargo", "config.toml");
 const MANIFEST = path.join(ROOT, "native", "Cargo.toml");
 const LOCK = path.join(ROOT, "native", "Cargo.lock");
@@ -53,10 +52,11 @@ function withPackage(line, key, name) {
 	return name === key ? bare : bare.replace(/\{\s*/, `{ package = "${name}", `);
 }
 
-// The engine's git URL as native/Cargo.toml names it: EMULATOR_URL, or another URL a fork or
-// mirror of the engine uses. Pins and links follow the manifest, so they keep working if it moves.
+// The engine's git URL as native/Cargo.toml names it. Pins and links follow the manifest, so they keep working if it moves.
 export function emulatorUrl() {
-	return dependency(fs.readFileSync(MANIFEST, "utf8"), ENGINE)?.url ?? EMULATOR_URL;
+	const url = dependency(fs.readFileSync(MANIFEST, "utf8"), ENGINE)?.url;
+	if (!url) throw new Error("native/Cargo.toml names no git URL for r-engine");
+	return url;
 }
 
 // The linked checkout (absolute), or null when r-interface builds the pinned commit: the link file's first path entry,

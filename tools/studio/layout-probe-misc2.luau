@@ -57,14 +57,13 @@ return function(Target)
 	for _, Border in { 1, 3 } do
 		for _, Mode in { "Outline", "Inset" } do
 			for _, Height in { 74, 77, 79, 80, 81 } do
-				local S = New("ScrollingFrame", Holder(120, 100), `need_b{Border}_{Mode}_h{Height}`, {
+				New("ScrollingFrame", Holder(120, 100), `need_b{Border}_{Mode}_h{Height}`, {
 					Size = UDim2.fromOffset(100, 80),
 					BorderSizePixel = Border,
 					BorderMode = Enum.BorderMode[Mode],
 					CanvasSize = UDim2.fromOffset(60, Height),
 					ScrollBarThickness = 8,
 				})
-				local _ = S
 			end
 		end
 	end

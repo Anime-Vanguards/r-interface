@@ -17,14 +17,6 @@ local function Key(Name, Down)
 	Frames()
 end
 
-local function Kinds(List)
-	local Out = {}
-	for _, Entry in List do
-		table.insert(Out, Entry[1].UserInputType.Name .. ":" .. Entry[1].UserInputState.Name)
-	end
-	return table.concat(Out, ",")
-end
-
 -- GuiObject input events
 Case("GuiObject.InputBegan", "This event fires when a user begins interacting with the GuiObject via a Human-Computer Interface device (Mouse button down, touch begin, keyboard button down, etc)", function(Gui)
 	local A = Box(Gui)

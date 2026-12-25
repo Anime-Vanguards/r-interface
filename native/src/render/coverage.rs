@@ -17,19 +17,7 @@ pub fn quadrant_radius(px: f64, py: f64, radii: [f64; 4]) -> f64 {
 
 /// A `w` x `h` px rounded rect's coverage, a value per pixel
 pub fn corner_coverage(w: u32, h: u32, radii: [f64; 4]) -> Vec<f64> {
-    corner_coverage_raw(w, h, radii, w as f64, h as f64)
-}
-
-/// corner_coverage's values in the `pw` x `ph` pixels from (x0, y0) alone
-pub fn corner_coverage_region(w: u32, h: u32, radii: [f64; 4], x0: i32, y0: i32, pw: u32, ph: u32) -> Vec<f64> {
-    let limit = (w as f64 / 2.0).min(h as f64 / 2.0);
-    corner_coverage_region_limited(w, h, radii, limit, x0, y0, pw, ph)
-}
-
-/// corner_coverage_region with the radii clamped to `limit`: half the unsnapped short side of a snapped fill
-#[allow(clippy::too_many_arguments)]
-pub fn corner_coverage_region_limited(w: u32, h: u32, radii: [f64; 4], limit: f64, x0: i32, y0: i32, pw: u32, ph: u32) -> Vec<f64> {
-    corner_coverage_region_on_screen(w, h, radii, limit, x0, y0, pw, ph, None)
+    corner_coverage_window(w, h, radii, w as f64, h as f64, [0, 0, w, h])
 }
 
 /// Whether a fill's corners take their slope per 2 x 2 block of screen pixels ([`corner_values_at`]), as Studio's do.
@@ -45,7 +33,8 @@ pub fn block_place(x: f64, y: f64) -> Option<[i64; 2]> {
     corner_blocks_enabled().then(|| [x, y].map(|v| (v.round() as i64).rem_euclid(2)))
 }
 
-/// corner_coverage_region_limited for a fill whose pixel (0, 0) is the screen's pixel `origin`: each pixel's slope is
+/// corner_coverage's values in the `pw` x `ph` pixels from (x0, y0) alone, the radii clamped to `limit` (half the unsnapped
+/// short side of a snapped fill), for a fill whose pixel (0, 0) is the screen's pixel `origin`: each pixel's slope is
 /// its 2 x 2 block's, as a GPU's coarse derivative takes it ([`corner_values_at`]). None: the exact slope.
 #[allow(clippy::too_many_arguments)]
 pub fn corner_coverage_region_on_screen(w: u32, h: u32, radii: [f64; 4], limit: f64, x0: i32, y0: i32, pw: u32, ph: u32, origin: Option<[i64; 2]>) -> Vec<f64> {
@@ -54,12 +43,8 @@ pub fn corner_coverage_region_on_screen(w: u32, h: u32, radii: [f64; 4], limit: 
     corner_values_at([x0 as i64, y0 as i64], [pw as usize, ph as usize], half, radii, |i, j| [i as f64 + 0.5 - half[0], j as f64 + 0.5 - half[1]], 1.0, origin)
 }
 
-/// A rounded rect of `rw` x `rh` px stretched over `w` x `h` pixels: raw extents keep a CanvasGroup's unsnapped size
-pub fn corner_coverage_raw(w: u32, h: u32, radii: [f64; 4], rw: f64, rh: f64) -> Vec<f64> {
-    corner_coverage_window(w, h, radii, rw, rh, [0, 0, w, h])
-}
-
-/// corner_coverage_raw's values over the columns and rows [x0, x1) x [y0, y1) of the w x h field only (a group
+/// A rounded rect of `rw` x `rh` px stretched over `w` x `h` pixels (raw extents keep a CanvasGroup's unsnapped size):
+/// its values over the columns and rows [x0, x1) x [y0, y1) of the w x h field only (a group
 /// wider or taller than a texture can be keeps the part it draws)
 pub fn corner_coverage_window(w: u32, h: u32, radii: [f64; 4], rw: f64, rh: f64, window: [u32; 4]) -> Vec<f64> {
     let [x0, y0] = [window[0].min(w), window[1].min(h)];
@@ -274,19 +259,22 @@ pub fn stroke_alpha_byte(coverage: f64, a: f64) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A fill's own coverage (corner_coverage_region_on_screen, the exact slope) is corner_coverage's, which the edges'
+    /// tests hold, in every part of it
     #[test]
     fn a_region_holds_the_whole_fields_values() {
         for radii in [[0.0; 4], [3.25, 8.5, 12.0, 1.0], [100.0, 2.0, 20.0, 9.5]] {
             let whole = corner_coverage(57, 43, radii);
             for [x, y, w, h] in [[0, 0, 13, 11], [43, 31, 14, 12], [7, 5, 31, 29], [20, 18, 9, 7]] {
-                let region = corner_coverage_region(57, 43, radii, x, y, w as u32, h as u32);
+                let region = corner_coverage_region_on_screen(57, 43, radii, 21.5, x, y, w as u32, h as u32, None);
+                assert_eq!(region.len(), (w * h) as usize);
                 for (k, value) in region.iter().enumerate() {
                     let (i, j) = (k as i32 % w, k as i32 / w);
                     assert_eq!(*value, whole[((y + j) * 57 + x + i) as usize], "{radii:?} crop {x},{y} pixel {i},{j}");
                 }
             }
         }
-        assert!(corner_coverage_region(57, 43, [3.0; 4], 4, 4, 0, 8).is_empty());
+        assert!(corner_coverage_region_on_screen(57, 43, [3.0; 4], 21.5, 4, 4, 0, 8, None).is_empty());
     }
     #[test]
     fn inner_stroke_has_a_hole() {

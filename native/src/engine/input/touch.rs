@@ -39,8 +39,6 @@
 //!     from, the one that starts it makes the sample before it the takeover point, and its release coasts the frame even
 //!     if its own drag never started.
 //!   - ScrollingEnabled false ends a coast, holds a spring back and stops a drag from following (Drag::paused / held).
-//! Gestures (TouchTap, TouchPinch, TouchRotate, TouchPan, TouchSwipe, TouchLongPress) never fired from injected
-//! touches, with one finger or two, so none is emulated.
 
 use std::{
     cell::{Cell, RefCell},
@@ -59,7 +57,7 @@ use super::{
     textbox, vector2, vector3,
     walk::{self, Holder, Ranks},
 };
-use crate::engine::{InstanceId, NameId, dom::flags, instance as core, lua::instance_value, value::{Str, Value}};
+use crate::engine::{InstanceId, NameId, dom::flags, instance as core, lua::instance_value, scheduler::f32r, value::{Str, Value}};
 
 /// The highest finger number an event may name
 pub const MAX_FINGER: u32 = 9;
@@ -101,11 +99,6 @@ const BAR_FADE: f64 = 0.5;
 /// A touch scroll bar's strength `since` s after the frame's last activity
 fn bar_fade(since: f64) -> f64 {
     if since <= BAR_SHOWN { 1.0 } else { (1.0 - (since - BAR_SHOWN) / BAR_FADE).max(0.0) }
-}
-
-#[inline]
-fn f32r(value: f64) -> f64 {
-    value as f32 as f64
 }
 
 /// The spring that brings an overscrolled canvas back (the wheel's spring with omega = 6 pi)
@@ -1072,7 +1065,7 @@ pub(crate) fn up(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
             }
             if let Some(focus) = text_box.filter(|o| here.contains(o)) {
                 text_box = None;
-                textbox::press(cx, focus, x, y, object)?;
+                textbox::press(cx, focus, x, y, object);
                 textbox::release(cx);
             }
             for &o in &here {

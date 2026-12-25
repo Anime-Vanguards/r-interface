@@ -165,27 +165,10 @@ fn a_shadow_is_its_shape_under_the_filter() {
     }
 }
 
-/// cargo test --release shadow_speed -- --ignored --nocapture
-#[test]
-#[ignore = "a measurement"]
-fn shadow_speed() {
-    for (half, radius, blur) in [([150.0, 100.0], 12.0, 10.0), ([150.0, 100.0], 0.0, 10.0), ([450.0, 300.0], 36.0, 60.0)] {
-        let reach = shadow_reach(blur);
-        let size = [0, 1].map(|axis: usize| 2 * (half[axis] + reach).ceil() as usize);
-        let started = std::time::Instant::now();
-        let mut sum = 0.0;
-        for k in 0..size[0] * size[1] {
-            let p = [(k % size[0]) as f64 + 0.5 - size[0] as f64 / 2.0, (k / size[0]) as f64 + 0.5 - size[1] as f64 / 2.0];
-            sum += shadow_share(p, half, [radius; 4], blur);
-        }
-        println!("{}x{} px, radius {radius}, blur {blur}: {:?} ({sum:.0} px^2)", size[0], size[1], started.elapsed());
-    }
-}
-
 #[test]
 fn a_glow_is_the_shadow_of_a_straight_edge() {
     for blur in BLURS.into_iter().chain([0.0]) {
-        let reach = glow_reach(blur);
+        let reach = shadow_reach(blur);
         let mut last = 1.0;
         for k in -400..=400 {
             let d = k as f64 / 400.0 * (reach + 2.0);

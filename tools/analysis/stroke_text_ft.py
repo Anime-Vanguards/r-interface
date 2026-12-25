@@ -7,13 +7,12 @@ import math
 import os
 import sys
 
-import freetype
 import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "glyphs"))
-from rasterize import FontFace, bitmap_rows, render_stroked  # noqa: E402
+from rasterize import FontFace, render_stroked  # noqa: E402
 from stroke_text import glyph_fields, snap  # noqa: E402
 
 
@@ -22,25 +21,7 @@ def studio_radius(t):
     return math.floor(math.floor(t * 10 + 1e-9) / 10 * 64 + 1e-9) / 64
 
 
-JOINS = {
-    "Round": freetype.FT_STROKER_LINEJOIN_ROUND,
-    "Bevel": freetype.FT_STROKER_LINEJOIN_BEVEL,
-    "Miter": 3,  # FT_STROKER_LINEJOIN_MITER_FIXED
-    "MiterVariable": 2,  # FT_STROKER_LINEJOIN_MITER_VARIABLE
-}
-
-
-def render_stroked_join(face, glyph_id, radius, flags, join, limit):
-    face.load_glyph(glyph_id, flags | freetype.FT_LOAD_NO_BITMAP)
-    glyph = face.glyph.get_glyph()
-    stroker = freetype.Stroker()
-    stroker.set(int(round(radius * 64)), freetype.FT_STROKER_LINECAP_ROUND, JOINS[join], int(limit * 65536))
-    glyph.stroke(stroker, True)
-    blyph = glyph.to_bitmap(freetype.FT_RENDER_MODE_NORMAL, freetype.Vector(0, 0), True)
-    return bitmap_rows(blyph.bitmap), blyph.left, blyph.top
-
-
-def ft_band(scene, node, t, joins="Round", limit=0):
+def ft_band(scene, node, t):
     """FreeType stroker bitmaps per glyph -> list of (x, y, alpha grid) pieces."""
     fonts = scene["fonts"]
     pieces = []
@@ -55,10 +36,7 @@ def ft_band(scene, node, t, joins="Round", limit=0):
                 face = FontFace(font["file"])
                 faces[font_index] = face
             face.set_ppem(ppem)
-            if joins == "Round" and limit == 0:
-                rows, left, top_bm = render_stroked(face.face, glyph_id, round(t * 64) / 64, face.flags)
-            else:
-                rows, left, top_bm = render_stroked_join(face.face, glyph_id, t, face.flags, joins, limit)
+            rows, left, top_bm = render_stroked(face.face, glyph_id, round(t * 64) / 64, face.flags)
             if not rows:
                 continue
             baseline = top + snap(font["ascender"] * ppem / font["unitsPerEm"])

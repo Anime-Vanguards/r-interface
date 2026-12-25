@@ -109,6 +109,7 @@ def check(data, label):
 
 
 def cframe_errors(data, label):
+    """The position, which is lerped; a CFrame's rotation is not checked."""
     for index, name in enumerate(data["Names"]):
         if not name.startswith("CFrame"):
             continue
@@ -118,7 +119,6 @@ def cframe_errors(data, label):
         for row in data["Rows"]:
             alpha = float(row[1])
             value = np.array(parse(row[2 + index]))
-            # position is lerped; rotation compared through the angle to the start rotation
             position = start[:3] + (goal[:3] - start[:3]) * alpha
             worst = max(worst, float(np.max(np.abs(value[:3] - position))))
         print(f"{label} {name}: position max error {worst:.3g}")
@@ -134,8 +134,6 @@ def main():
         ours = json.load(open(ours_path))
         check(ours, "ours")
         cframe_errors(ours, "ours")
-        # CFrame: ours vs Studio at the same alpha is not available row by row (different frame
-        # times); compare the rotation slerp through the rows whose alphas coincide within 1e-6
         errors_s, errors_o = studio.get("Errors", {}), ours.get("Errors", {})
         for name in sorted(set(errors_s) | set(errors_o)):
             same = errors_s.get(name) == errors_o.get(name)

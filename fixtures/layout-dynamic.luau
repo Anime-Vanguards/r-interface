@@ -1,8 +1,7 @@
 -- Incremental layout workout (not a Studio parity fixture): every frame mutates something that
 -- affects layout in a different way (sizes inside nested AutomaticSize lists, text, sort order,
 -- visibility, reparenting, creation/destruction, grid/page/table layouts, scrolling, UIScale,
--- rotation, constraints, padding, flex). Run it frame by frame through a live session:
---   (a live-session workout: the engine golden corpus replays it)
+-- rotation, constraints, padding, flex). The engine's golden check mounts it for 1 s, each Heartbeat a step.
 return function(Target)
 	local RunService = game:GetService("RunService")
 

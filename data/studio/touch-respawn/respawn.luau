@@ -6,10 +6,7 @@ return function(Target)
 		local ok, result = pcall(function()
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
-local GuiService = game:GetService("GuiService")
 local RunService = game:GetService("RunService")
-local CoreGui = game:GetService("CoreGui")
-local LogService = game:GetService("LogService")
 local player = Players.LocalPlayer
 local PlayerGui = player:WaitForChild("PlayerGui")
 local Frame = 0
@@ -58,7 +55,6 @@ end
 -- U16 helpers: the server's remote, instance ids, the touch buttons' state and the character script's log
 local RS = game:GetService("ReplicatedStorage")
 local CAS = game:GetService("ContextActionService")
-local VIM = nil
 local function server(op, ...)
 	return RS:WaitForChild("U16", 30):InvokeServer(op, ...)
 end
@@ -163,15 +159,6 @@ local function waitCharacter(old, limit)
 	return player.Character
 end
 local function waitTouchScript()
-	local t0 = os.clock()
-	while not CoreGui.RobloxGui:FindFirstChild("CoreScripts/ContextActionTouch") and os.clock() - t0 < 30 do
-		frames(1)
-	end
-	log("ContextActionTouch running", CoreGui.RobloxGui:FindFirstChild("CoreScripts/ContextActionTouch") ~= nil, "touch screen",
-		tostring(UIS.TouchScreenEnabled), "preferred", tostring(UIS.PreferredInput))
-end
-
-waitTouchScript = function()
 	log("ContextActionTouch running", "r-interface", "touch", tostring(UIS.TouchEnabled), "preferred", tostring(UIS.PreferredInput))
 end
 -- Touch buttons around a respawn (a touch client running ContextActionTouch from StarterScript): a job's buttons, the

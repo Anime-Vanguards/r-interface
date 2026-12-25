@@ -3,6 +3,7 @@
 //! scene nodes (clip owners from the retained exporter), with Studio's wheel spring
 //! (engine/input/scrolling.rs, notes/interaction.md "Mouse wheel").
 //! Scene geometry is in logical pixels; text/selection geometry is in physical pixels.
+use crate::render::geometry::f32_round;
 use crate::scene::{NodeId, SceneStore, array, layer_pass, node_id};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -11,9 +12,6 @@ use std::sync::{Arc, Weak};
 pub type Position = [f64; 2];
 type Rect = [f64; 4];
 const SPRING_FREQUENCY: f64 = 9.0 * std::f64::consts::PI;
-fn f32_round(value: f64) -> f64 {
-    (value as f32) as f64
-}
 fn number(value: Option<&Value>, fallback: f64) -> f64 {
     value
         .and_then(Value::as_f64)
@@ -266,7 +264,7 @@ pub struct ProjectionMemo {
     pub incremental: u64,
 }
 thread_local! {
-    // Nodes the last project_scroll_scene on this thread gave new values (copied, moved or corrected)
+    // Nodes the last project_scroll_scene_memo on this thread gave new values (copied, moved or corrected)
     static PROJECTED_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 /// The rect / absolute a moved copy holds (move_rect): x and y moved in float32, the rest unchanged
@@ -396,19 +394,14 @@ fn project_node(
 /// Moves the nodes under each predicted scroller by whole-device-pixel offsets, keeping the export's
 /// float32 placement and text pen snapping, and recomputes clips and rotation culling from the moved
 /// owners; the authoritative scene is not modified.
-pub fn project_scroll_scene(
-    scene: &SceneStore,
-    positions: &HashMap<NodeId, Position>,
-) -> Result<SceneStore, String> {
-    project_scroll_scene_memo(scene, positions, &mut ProjectionMemo::default())
-}
-/// project_scroll_scene reusing `memo` (and keeping this projection in it): a projection with the same
+///
+/// It reuses `memo` (and keeps this projection in it): a projection with the same
 /// scale and predicted positions as the last one, whose scene changed in nodes that are not scrollers
 /// and kept their parents and clip owners, recomputes only those nodes and the nodes clipped by those
 /// of them whose projected clip rect changed (project_incremental); any other projects every node,
 /// reusing the memo's projected value of each node whose source node and inputs are unchanged. Either
 /// way an unchanged node keeps its identity (the draw preparer keys its retained records on it), and
-/// the result is the projection of every node, as project_scroll_scene computes it.
+/// the result is the projection of every node, as with an empty memo.
 pub fn project_scroll_scene_memo(
     scene: &SceneStore,
     positions: &HashMap<NodeId, Position>,
@@ -776,13 +769,6 @@ pub struct ScrollState {
     pub constraint_reason: Option<&'static str>,
 }
 
-/// Reuses cached draw-order ranks, extracted scroller metadata and unchanged ack updates
-/// across frames with the same scene revision (off with `R_INTERFACE_PRESENTATION_UPDATE_CACHE=0`).
-fn presentation_update_cache() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_PRESENTATION_UPDATE_CACHE").as_deref() != Ok("0"))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SceneCacheKey {
     revision: u64,
@@ -808,7 +794,6 @@ struct CachedScroller {
 pub struct ScrollPresentation {
     pub states: BTreeMap<NodeId, ScrollState>,
     pub max_prediction: f64,
-    pub spring_frequency: f64,
     pub sequence: u64,
     pub acknowledged: u64,
     pub fallback: Option<String>,
@@ -838,23 +823,14 @@ pub struct ScrollPresentation {
 /// out may not be instantiated in the retained scene yet.
 impl Default for ScrollPresentation {
     fn default() -> Self {
-        Self::new(200.0, SPRING_FREQUENCY)
+        Self::new(200.0)
     }
 }
 impl ScrollPresentation {
-    pub fn new(max_prediction: f64, spring_frequency: f64) -> Self {
-        let frequency = if spring_frequency.is_finite()
-            && (spring_frequency as f32).is_finite()
-            && (spring_frequency as f32) > 0.0
-        {
-            spring_frequency
-        } else {
-            SPRING_FREQUENCY
-        };
+    pub fn new(max_prediction: f64) -> Self {
         Self {
             states: BTreeMap::new(),
             max_prediction,
-            spring_frequency: frequency,
             sequence: 0,
             acknowledged: 0,
             fallback: None,
@@ -876,10 +852,12 @@ impl ScrollPresentation {
         }
     }
     pub fn reset(&mut self) {
-        *self = Self::new(self.max_prediction, self.spring_frequency);
+        *self = Self::new(self.max_prediction);
     }
+    /// Reuses cached draw-order ranks, extracted scroller metadata and unchanged ack updates
+    /// across frames with the same scene revision.
     pub fn update(&mut self, scene: &SceneStore, ack: Option<&Value>) -> bool {
-        self.update_with_cache(scene, ack, presentation_update_cache())
+        self.update_with_cache(scene, ack, true)
     }
     fn update_with_cache(&mut self, scene: &SceneStore, ack: Option<&Value>, use_cache: bool) -> bool {
         let _memory = crate::memtrace::scope(crate::memtrace::Tag::Presentation);
@@ -1199,10 +1177,7 @@ impl ScrollPresentation {
         false
     }
     /// Returns the predicted recipient. Always forward the wheel event to the runtime too.
-    pub fn wheel(&mut self, scene: &SceneStore, x: f64, y: f64, notches: f64) -> Option<NodeId> {
-        self.wheel_with_shift(scene, x, y, notches, false)
-    }
-    /// [`Self::wheel`] with Shift held (`shift`: horizontal-only axis selection, matching Studio 0.747).
+    /// `shift`: Shift held (horizontal-only axis selection, matching Studio 0.747).
     pub fn wheel_with_shift(
         &mut self,
         scene: &SceneStore,
@@ -1352,9 +1327,9 @@ impl ScrollPresentation {
                 // Before any response timing exists, a target beyond the retained content approaches
                 // that boundary conservatively, at omega min(28/s, the spring's).
                 let omega = f32_round(if limited && !paced {
-                    28.0_f64.min(self.spring_frequency)
+                    28.0_f64.min(SPRING_FREQUENCY)
                 } else {
-                    self.spring_frequency
+                    SPRING_FREQUENCY
                 });
                 // The spring itself approaches the reachable target: clamping only its position
                 // accumulated velocity toward unseen content, then jumped to each new buffer edge.
@@ -1447,10 +1422,8 @@ impl ScrollPresentation {
             .last();
         let mode = if constrained {
             "transport-limited"
-        } else if self.spring_frequency == SPRING_FREQUENCY {
-            "studio-model"
         } else {
-            "custom-spring"
+            "studio-model"
         };
         json!({"motionMode":mode,"constraintReason":reason,"sequence":self.sequence,"acknowledged":self.acknowledged,"scrolls":scrolls,"active":active.map(|s|s.id),"presentedScrollY":active.map(|s|offset(s.position,self.scale)[1]),"logicalScrollY":active.map(|s|s.authoritative[1]),"fallback":self.fallback})
     }
@@ -1550,7 +1523,7 @@ mod tests {
                 {"id": 3, "parent": 1, "rect": [0, 0, 100, 100], "clipOwners": [1]},
                 path(4, 3),
             ]}));
-        let projected = project_scroll_scene(&source, &HashMap::from([(1, [0.0, 40.0])])).unwrap();
+        let projected = project_scroll_scene_memo(&source, &HashMap::from([(1, [0.0, 40.0])]), &mut ProjectionMemo::default()).unwrap();
         let rect = |id: u64| projected.node(id).unwrap()["rect"].clone();
         assert_eq!(rect(2), json!([10.0, 20.0, 50.0, 5.0]));
         assert_eq!(rect(3), json!([0.0, -40.0, 100, 100]));
@@ -1587,7 +1560,7 @@ mod tests {
                     "window":[0,0,window[0],window[1]],"canvas":[0,-first["y"].as_f64().unwrap(),canvas[0],canvas[1]],
                     "canvasPosition":[first["x"],first["y"]],"maxRange":range,"scrollingEnabled":true,"direction":"Y"}}]});
             let mut source = scene(&value);
-            let mut motion = ScrollPresentation::new(f64::INFINITY, SPRING_FREQUENCY);
+            let mut motion = ScrollPresentation::new(f64::INFINITY);
             motion.update(&source, None);
             let mut epoch = 0;
             for (index, sample) in test["samples"].as_array().unwrap().iter().enumerate() {
@@ -1607,7 +1580,7 @@ mod tests {
                     .filter(|a| a["frame"].as_u64() == Some((index + 1) as u64))
                 {
                     if let Some(wheel) = action["wheel"].as_f64() {
-                        motion.wheel(&source, 10.0, 10.0, wheel);
+                        motion.wheel_with_shift(&source, 10.0, 10.0, wheel, false);
                     }
                     if action["reset"].as_bool() == Some(true)
                         || action.get("position").is_some()
@@ -1646,11 +1619,11 @@ mod tests {
         let mut source = scroller();
         let mut motion = ScrollPresentation::default();
         motion.update(&source, None);
-        assert_eq!(motion.wheel(&source, 10.0, 10.0, -1.0), Some(1));
+        assert_eq!(motion.wheel_with_shift(&source, 10.0, 10.0, -1.0, false), Some(1));
         motion.advance(&source, 1.0 / 120.0);
         let drawn = motion.inspect();
         motion.advance(&source, 1.0 / 120.0);
-        motion.wheel(&source, 10.0, 10.0, -1.0);
+        motion.wheel_with_shift(&source, 10.0, 10.0, -1.0, false);
         let snapshot = motion.snapshot_at(Some(&drawn));
         assert_eq!(
             snapshot["scrolls"][0]["position"],
@@ -1675,7 +1648,7 @@ mod tests {
         let source = scroller();
         let mut motion = ScrollPresentation::default();
         motion.update(&source, None);
-        motion.wheel(&source, 10.0, 10.0, -20.0);
+        motion.wheel_with_shift(&source, 10.0, 10.0, -20.0, false);
         motion.observe_response(0.07);
         let mut previous = 0.0;
         for _ in 0..240 {
@@ -1708,7 +1681,7 @@ mod tests {
             )]);
             let mut memo = ProjectionMemo::default();
             let mut previous = project_scroll_scene_memo(&source, &positions, &mut memo).unwrap();
-            assert_eq!(previous.to_value(), project_scroll_scene(&source, &positions).unwrap().to_value());
+            assert_eq!(previous.to_value(), project_scroll_scene_memo(&source, &positions, &mut ProjectionMemo::default()).unwrap().to_value());
             let ids: Vec<NodeId> = source
                 .ordered_nodes()
                 .filter(|node| node.get("scroll").is_none())
@@ -1727,7 +1700,7 @@ mod tests {
                 let projected = project_scroll_scene_memo(&source, &positions, &mut memo).unwrap();
                 assert_eq!(
                     projected.to_value(),
-                    project_scroll_scene(&source, &positions).unwrap().to_value(),
+                    project_scroll_scene_memo(&source, &positions, &mut ProjectionMemo::default()).unwrap().to_value(),
                     "{} after changing node {id}",
                     item["name"]
                 );
@@ -1757,12 +1730,13 @@ mod tests {
         for item in cases.as_array().unwrap() {
             let source = scene(&item["initial"]);
             let original = source.to_value();
-            let projected = project_scroll_scene(
+            let projected = project_scroll_scene_memo(
                 &source,
                 &HashMap::from([(
                     node_id(&item["outer"]).unwrap(),
                     [0.0, item["target"].as_f64().unwrap()],
                 )]),
+                &mut ProjectionMemo::default(),
             )
             .unwrap();
             assert_eq!(
@@ -1824,7 +1798,7 @@ mod tests {
         }));
         let mut motion = ScrollPresentation::default();
         motion.update(&x_only, None);
-        assert_eq!(motion.wheel(&x_only, 50.0, 50.0, -1.0), Some(1));
+        assert_eq!(motion.wheel_with_shift(&x_only, 50.0, 50.0, -1.0, false), Some(1));
         assert_eq!(motion.states[&1].target, [100.0, 0.0]);
 
         let both = scene(&json!({
@@ -1907,7 +1881,7 @@ mod tests {
         assert_eq!(cached.inspect(), uncached.inspect());
 
         // Wheel mutation invalidates the fast path until the next settled update
-        assert_eq!(cached.wheel(&source, 10.0, 10.0, -1.0), uncached.wheel(&source, 10.0, 10.0, -1.0));
+        assert_eq!(cached.wheel_with_shift(&source, 10.0, 10.0, -1.0, false), uncached.wheel_with_shift(&source, 10.0, 10.0, -1.0, false));
         let ack3 = json!({"version": 1, "seq": 3, "scrolls": [{"id": 1, "epoch": 0, "position": [0, 0], "target": [0, 0], "velocity": [0, 0], "range": [0, 1700], "enabled": true}]});
         assert_eq!(cached.update_with_cache(&source, Some(&ack3), true), uncached.update_with_cache(&source, Some(&ack3), false));
         assert_eq!(cached.update_hits, 1);

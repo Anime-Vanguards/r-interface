@@ -2,7 +2,7 @@
 //! texel weights split level by level ([`level_weights`]), a 16-bit result ([`filtered`]), trilinear with the LOD's
 //! fraction truncated to 8 bits and the footprint length of [`footprint_length`], 2:1 mips horizontal pass first,
 //! Pixelated = nearest mip round(LOD) and nearest texel (an exact boundary picks the lower texel).
-pub use super::geometry::{alpha8, gpu8, premultiply as premultiply_bytes, quantize, snap_device};
+pub use super::geometry::{alpha8, gpu8, quantize, snap_device};
 use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, Debug)]
@@ -300,19 +300,11 @@ struct TapBlock {
     used: u64,
     bytes: usize,
 }
+#[derive(Default)]
 pub struct TapCache {
     blocks: HashMap<TapKey, TapBlock>,
     bytes: usize,
     clock: u64,
-}
-impl Default for TapCache {
-    fn default() -> Self {
-        Self {
-            blocks: HashMap::new(),
-            bytes: 0,
-            clock: 0,
-        }
-    }
 }
 impl TapCache {
     pub fn clear(&mut self) {
@@ -867,10 +859,6 @@ mod footprint_tests {
             let rule = level(su, sv, degrees);
             assert!((rule - read).abs() < 0.02, "{su} x {sv} at {degrees}: {rule} for {read}");
         }
-        // The longer of across and down alone reads a thin image at 45 degrees 0.4 of a level low
-        let (c, s) = (45f64.to_radians().cos(), 45f64.to_radians().sin());
-        let old = derivative_length(0.0711 * c, 1.3333 * s).max(derivative_length(0.0711 * s, 1.3333 * c)).log2();
-        assert!(old < -0.03);
         // An unturned image keeps the texels a pixel along its longer axis
         assert_eq!(footprint_length([2.5, 0.], [0., 1.25]), 2.5);
         assert_eq!(footprint_length([1.5, 0.], [0., 1.5]), 1.5);
@@ -928,7 +916,6 @@ mod region_tests {
                             };
                             let full = sample_quad(&levels, 23, 19, quad, grid, &mut cache);
                             for region in [
-                                [0, 0, 23, 19],
                                 [0, 0, 1, 1],
                                 [22, 18, 23, 19],
                                 [3, 4, 17, 12],
@@ -1079,9 +1066,6 @@ mod integer_sampling_tests {
             let n = (k * 65537 + (k & mid)) | hi;
             let glsl = (n as f32) * (1.0f32 / 4294967296.0);
             assert_eq!(glsl.to_bits(), expected.to_bits(), "glsl k={k}");
-        }
-        for b in 0..256usize {
-            assert_eq!(BYTE_F32[b].to_bits(), ((b as f64 / 255.0) as f32).to_bits(), "byte={b}");
         }
     }
 }

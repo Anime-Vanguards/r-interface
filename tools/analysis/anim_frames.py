@@ -40,7 +40,6 @@ def frame_rules(log):
     rules["dts are float32"] = all(float(__import__("numpy").float32(dt)) == dt for _, dt in heartbeats + renders)
     # A spring animation controller: ceil(dt * 500) integration steps per Heartbeat
     steps = []
-    index = 0
     for (start, _), (end, _) in zip(renders, renders[1:]):
         steps.append(sum(math.ceil(dt * 1000 / 2) for time, dt in heartbeats if start < time <= end))
     rules["Controller steps per frame (mean)"] = round(statistics.mean(steps), 2) if steps else None
@@ -89,12 +88,9 @@ def frame_rules(log):
         start = names.index(marker)
         found = {}
         heartbeats_seen = 0
-        renders_seen = 0
         for name in names[start + 1:]:
             if name == "Heartbeat":
                 heartbeats_seen += 1
-            if name == "PreRender":
-                renders_seen += 1
             if name in targets and name not in found:
                 found[name] = f"after {heartbeats_seen} HB"
         return found

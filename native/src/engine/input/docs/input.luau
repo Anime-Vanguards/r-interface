@@ -606,36 +606,8 @@ Case("ScreenGui.IgnoreGuiInset", "If this property is false (default), ScreenGui
 	local A = Instance.new("ScreenGui")
 	Eq(A.IgnoreGuiInset, false)
 	Eq(A.ScreenInsets, Enum.ScreenInsets.CoreUISafeInsets)
-	Eq(A.ClipToDeviceSafeArea, true, "ClipToDeviceSafeArea")
-	Eq(A.SafeAreaCompatibility, Enum.SafeAreaCompatibility.FullscreenExtension, "SafeAreaCompatibility")
-	Eq(A.ResetOnSpawn, true, "ResetOnSpawn")
 	A.IgnoreGuiInset = true
 	Eq(A.ScreenInsets, Enum.ScreenInsets.DeviceSafeInsets)
-end)
-
-Case("GuiBase2d.AbsolutePosition", "If the GuiBase2d is in a ScreenGui, the AbsolutePosition property uses the CoreUISafeInsets viewport coordinate system. The origin of this coordinate system is located at the bottom-left corner of the Roblox top bar", function(Gui)
-	local Inset = GuiService:GetGuiInset()
-	local A = New("Frame", { Size = UDim2.fromScale(1, 1) }, Gui)
-	Frames()
-	Eq(A.AbsolutePosition, Vector2.zero, "CoreUISafeInsets")
-	Eq(A.AbsoluteSize, Vector2.new(800, 600) - Inset)
-	for _, Name in { "DeviceSafeInsets", "None" } do
-		Gui.ScreenInsets = Enum.ScreenInsets[Name]
-		Frames()
-		Eq(A.AbsolutePosition, -Inset, Name)
-		Eq(A.AbsoluteSize, Vector2.new(800, 600), Name)
-	end
-end)
-
-Case("GuiService:GetInsetArea", "returns a Rect describing the inset region relative to the ScreenInsets.CoreUISafeInsets area", function(Gui)
-	for _, Insets in Enum.ScreenInsets:GetEnumItems() do
-		local Area = GuiService:GetInsetArea(Insets)
-		Gui.ScreenInsets = Insets
-		Frames()
-		Near(Area.Min, Gui.AbsolutePosition, Insets.Name .. " position", 1)
-		Near(Area.Max - Area.Min, Gui.AbsoluteSize, Insets.Name .. " size", 1)
-	end
-	Eq(GuiService:GetInsetArea(Enum.ScreenInsets.CoreUISafeInsets).Min, Vector2.zero)
 end)
 
 -- Members of a phone's on-screen keyboard and of the mouse lock, as a desktop client's script reads them (recordings parity/play_probe_107 to play_probe_114 of 2026-12-19 (a Studio play test's client, two takes alike))

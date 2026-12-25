@@ -1,4 +1,4 @@
-//! Hit-testing (port of `runtime/input/hit.luau`): the GuiObjects under a screen point, topmost
+//! Hit-testing: the GuiObjects under a screen point, topmost
 //! first, following the scene exporter's draw order: layer collectors by DisplayOrder,
 //! ZIndexBehavior Sibling / Global, rotation matrices, and clipping by ClipsDescendants,
 //! ScrollingFrame windows and CanvasGroups.
@@ -20,9 +20,8 @@
 //! turned; their descendants are not.
 //!
 //! The draw order is cached until a GUI property (other than the visual-only ones) or the
-//! hierarchy changes (the input's PropertyChanged / HierarchyChanged hooks), like the Luau
-//! `Hit.Invalidate`. Entries copy their record's rect at build time: every layout change comes
-//! with such an invalidating change, so the copy equals the Luau entry's record table.
+//! hierarchy changes (the input's PropertyChanged / HierarchyChanged hooks). Entries copy their
+//! record's rect at build time: every layout change comes with such an invalidating change.
 
 use std::rc::Rc;
 
@@ -140,14 +139,13 @@ pub struct Entry {
     pub corners: [f64; 4],
     /// The ScreenGui it is drawn in
     pub root: InstanceId,
-    /// Its instance's serial when the order was taken (an instance given its id later is another object)
+    /// Its instance's serial, which tells whether the instance was made since the last frame ([`Input::hit_order`])
     pub serial: u32,
 }
 
 /// What a ScreenGui's part of the draw order was collected at ([`Input::collect_screen`])
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct RootKey {
-    serial: u32,
     /// The layout's stamp of the last change marked in its tree (r-engine Layout::subtree_stamp)
     stamp: u64,
     /// Its own layout record's version
@@ -623,12 +621,11 @@ impl Input {
         result
     }
 
-    /// Hit.Invalidate(OrderChanged)
     pub(crate) fn invalidate_hit(&self) {
         self.hit_dirty.set(true);
     }
 
-    /// Hit.Invalidate(OrderChanged) for a change at `id`: also marks each ScreenGui above it (and it, if it is one), whose part
+    /// [`Input::invalidate_hit`] for a change at `id`: also marks each ScreenGui above it (and it, if it is one), whose part
     /// of the order is then collected anew while the other ScreenGuis' parts are kept.
     /// Whether there was one.
     pub(crate) fn invalidate_hit_at(&self, state: &State, id: InstanceId) -> bool {
@@ -716,7 +713,6 @@ impl Input {
         for &root in &roots {
             let Some(instance) = state.dom.get(root) else { continue };
             let key = RootKey {
-                serial: instance.serial,
                 stamp: layout.subtree_stamp(root),
                 record: layout.record(root).map(|record| record.version),
                 generation: layout.generation,
@@ -795,7 +791,6 @@ impl Input {
             if fresh.is_empty()
                 && live.iter().zip(drawn.iter()).all(|(l, d)| {
                     (l.serial <= made || l.serial > now)
-                        && l.serial == d.serial
                         && l.area == d.area
                         && l.corners == d.corners
                         && l.root == d.root
@@ -1110,23 +1105,12 @@ impl Input {
     }
 
     /// What `pick` takes of the interactable entries, topmost first.
-    /// Profile: the "hitTesting" bucket (draw order included), hitQueries, hitEntries, and
-    /// hitQueryHits for a repeated query (same draw order and point), which the Luau runtime answers
-    /// from its same-point cache (this port recomputes it; the result is the same).
+    /// Profile: the "hitTesting" bucket (draw order included), hitQueries, hitEntries.
     fn query<R>(&self, engine: &Engine, x: f64, y: f64, pick: impl Fn(&Entry) -> Option<R>) -> Vec<R> {
         crate::engine::profile::enter("hitTesting");
         crate::engine::profile::count("hitQueries", 1);
         let order = self.hit_order(engine);
-        {
-            let mut last = self.hit_last.borrow_mut();
-            let repeated = last.as_ref().is_some_and(|(o, lx, ly)| Rc::ptr_eq(o, &order) && *lx == x && *ly == y);
-            if repeated {
-                crate::engine::profile::count("hitQueryHits", 1);
-            } else {
-                crate::engine::profile::count("hitEntries", order.len() as u64);
-                *last = Some((order.clone(), x, y));
-            }
-        }
+        crate::engine::profile::count("hitEntries", order.len() as u64);
         // (the players' SurfaceGuis under the point, below every ScreenGui and BillboardGui: world.rs `surface_place`)
         let surfaces = self.surface_entries(engine, x, y);
         let state = engine.state.borrow();
@@ -1166,12 +1150,7 @@ fn within(r: &[f64; 4], x: f64, y: f64) -> bool {
 
 /// Hit.Contains: inside the entry's shape (its turned, rounded rect) and its clip.
 pub fn contains(entry: &Entry, x: f64, y: f64) -> bool {
-    contains_rounded(entry, &entry.corners, x, y)
-}
-
-/// [`contains`] with the corners rounded by `corners` instead
-pub fn contains_rounded(entry: &Entry, corners: &[f64; 4], x: f64, y: f64) -> bool {
-    point_in_rect(entry, x, y).is_some_and(|(lx, ly)| in_corners(&entry.rect, corners, lx, ly))
+    point_in_rect(entry, x, y).is_some_and(|(lx, ly)| in_corners(&entry.rect, &entry.corners, lx, ly))
 }
 
 /// If `(x, y)` lies inside `entry`'s unrounded shape and clip, returns its local coordinates `(lx, ly)`

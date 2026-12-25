@@ -558,7 +558,6 @@ end)
 
 -- SoundService's reverb, acoustic simulation and character sounds settings, as a client's script reads and writes them (recordings parity/play_probe_107 to play_probe_114 of 2026-12-19 (a Studio play test's client, two takes alike))
 Case("SoundService.AmbientReverb", "The ambient sound environment preset applied to all Sounds", function()
-	local SoundService = game:GetService("SoundService")
 	Eq(SoundService.AmbientReverb, Enum.ReverbType.NoReverb, "default")
 	for _, Item in Enum.ReverbType:GetEnumItems() do
 		SoundService.AmbientReverb = Item
@@ -568,7 +567,6 @@ Case("SoundService.AmbientReverb", "The ambient sound environment preset applied
 end)
 
 Case("SoundService.AcousticSimulationEnabled", "Determines whether acoustic simulation is enabled globally in the advanced audio system", function()
-	local SoundService = game:GetService("SoundService")
 	Eq(SoundService.AcousticSimulationEnabled, false, "default")
 	SoundService.AcousticSimulationEnabled = true
 	Eq(SoundService.AcousticSimulationEnabled, true, "written true")
@@ -576,7 +574,6 @@ Case("SoundService.AcousticSimulationEnabled", "Determines whether acoustic simu
 end)
 
 Case("SoundService.CharacterSoundsUseNewApi", "Determines whether the default character sounds will use instances in the advanced audio system vs. Sounds", function()
-	local SoundService = game:GetService("SoundService")
 	Eq(SoundService.CharacterSoundsUseNewApi, Enum.RolloutState.Default, "default")
 	local Ok, Err = pcall(function()
 		SoundService.CharacterSoundsUseNewApi = Enum.RolloutState.Enabled

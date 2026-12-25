@@ -13,9 +13,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { PNG } from "pngjs";
 import { bundle, defaultProject } from "./bundle.mjs";
 import { serve } from "./serve.mjs";
 import { launch } from "./browser.mjs";
@@ -63,34 +63,6 @@ function frameCommands(actions, frames) {
 		if (frame < frames) commands[frame].push(event);
 	}
 	return commands;
-}
-
-function pngOf(width, height, rgba) {
-	const crcTable = Array.from({ length: 256 }, (_, n) => {
-		let c = n;
-		for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-		return c >>> 0;
-	});
-	const crc = bytes => {
-		let c = 0xffffffff;
-		for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
-		return (c ^ 0xffffffff) >>> 0;
-	};
-	const chunk = (type, data) => {
-		const length = Buffer.alloc(4);
-		length.writeUInt32BE(data.length);
-		const body = Buffer.concat([Buffer.from(type), data]);
-		const sum = Buffer.alloc(4);
-		sum.writeUInt32BE(crc(body));
-		return Buffer.concat([length, body, sum]);
-	};
-	const header = Buffer.alloc(13);
-	header.writeUInt32BE(width, 0);
-	header.writeUInt32BE(height, 4);
-	header.set([8, 6, 0, 0, 0], 8);
-	const raw = Buffer.alloc((width * 4 + 1) * height);
-	for (let y = 0; y < height; y++) Buffer.from(rgba.buffer, rgba.byteOffset + y * width * 4, width * 4).copy(raw, y * (width * 4 + 1) + 1);
-	return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 
 const percentile = (values, p) => {
@@ -191,7 +163,7 @@ async function main() {
 			};
 			if (result.first) {
 				const png = path.join(args.out, `web-${name}-${String(result.first.index).padStart(5, "0")}.png`);
-				fs.writeFileSync(png, pngOf(result.first.width, result.first.height, new Uint8Array(Buffer.from(result.first.rgba, "base64"))));
+				fs.writeFileSync(png, PNG.sync.write({ width: result.first.width, height: result.first.height, data: Buffer.from(result.first.rgba, "base64") }));
 				summary.firstMismatchPng = png;
 				failed = true;
 			}

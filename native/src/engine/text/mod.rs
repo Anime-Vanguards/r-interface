@@ -1,7 +1,5 @@
-//! Text engine (phase 1 of the native engine, notes/rust-engine.md "Text API"): a bit-exact port of
-//! runtime/text (opentype.luau, fonts.luau, richtext.luau, layout.luau) and of the text
-//! measurement in runtime/layout/init.luau (`LayoutText`: TextScaled, UITextSizeConstraint, automatic
-//! width). Whether it measures as Studio does is tests/text_studio.rs's matter and the harness recordings'.
+//! Text engine (notes/rust-engine.md "Text API"): fonts, shaping, rich text, line layout and text
+//! measurement (TextScaled, UITextSizeConstraint, automatic width). Whether it measures as Studio does is tests/text_studio.rs's matter and the harness recordings'.
 //!
 //! Entry point: [`TextEngine`] (font registry + the Luau caches). One per engine; not thread-safe
 //! (`&mut self`), results are shared `Arc`s: equal inputs return the identical `Arc` while cached, as the
@@ -62,7 +60,7 @@ impl KeyHasher {
     }
 }
 
-/// The measure cache key (`MeasureCache` in layout.luau), borrowed for lookups.
+/// The measure cache key, borrowed for lookups.
 pub(crate) struct MeasureKey<'a> {
     pub family: &'a str,
     pub weight: u64,
@@ -110,7 +108,7 @@ pub(crate) struct RichShapeEntry {
     pub value: Arc<richtext::RichShaped>,
 }
 
-/// The text engine: font registry plus the layout caches of layout.luau / richtext.luau.
+/// The text engine: font registry plus the layout caches.
 pub struct TextEngine {
     pub fonts: FontRegistry,
     measure_cache: FxHashMap<u64, Vec<MeasureEntry>>,
@@ -124,28 +122,11 @@ pub struct TextEngine {
     pub(crate) scratch_codepoints: Vec<utf8::Codepoint>,
 }
 
-/// How this module reads a `R_INTERFACE_*` variable when it is not the process environment's to answer: the
-/// engine's lookup (engine/env.rs, which installs it when a batch job first runs on a thread: such a
-/// job's variables are its own). Unset, the process environment answers.
-pub static VARIABLE: std::sync::OnceLock<fn(&str) -> Option<String>> = std::sync::OnceLock::new();
-
-/// The variable `name` as the run on this thread has it
-pub(crate) fn variable(name: &str) -> Option<String> {
-    match VARIABLE.get() {
-        Some(lookup) => lookup(name),
-        None => std::env::var(name).ok(),
-    }
-}
-
 impl TextEngine {
     /// `Fonts.Preload` plus empty caches.
     pub fn new(paths: FontPaths) -> TextEngine {
-        TextEngine::with_registry(FontRegistry::new(paths))
-    }
-
-    pub fn with_registry(fonts: FontRegistry) -> TextEngine {
         TextEngine {
-            fonts,
+            fonts: FontRegistry::new(paths),
             measure_cache: FxHashMap::default(),
             measure_count: 0,
             shape_cache: FxHashMap::default(),
@@ -192,7 +173,7 @@ impl TextEngine {
     pub(crate) fn measure_insert(&mut self, hash: u64, key: &MeasureKey, value: Arc<TextLayout>) {
         self.measure_count += 1;
         if self.measure_count > 20000 {
-            crate::cache_counts::evicted(crate::cache_counts::Cache::Texts, self.measure_cache.values().map(Vec::len).sum());
+            crate::engine::cache_counts::evicted(crate::engine::cache_counts::Cache::Texts,self.measure_cache.values().map(Vec::len).sum());
             self.measure_cache.clear();
             self.measure_count = 0;
         }

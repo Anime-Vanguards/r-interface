@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { ROOT, isMain, version } from "./version.mjs";
 import { crc32, inspect, packageRelease } from "./package.mjs";
 import { legalFiles, licenses, normalPackages } from "./licenses.mjs";
-import { RENAMED, canaryNotes, notes } from "./notes.mjs";
+import { canaryNotes, notes } from "./notes.mjs";
 import { fileStates, outsideFileStates } from "./file-states.mjs";
 // The choice of the dry run a tag publishes from has tests of its own, run with these
 import "./dry-run.test.mjs";
@@ -34,6 +34,18 @@ function writeManifests(dir) {
 	fs.writeFileSync(path.join(dir, "package-lock.json"), JSON.stringify({ version: "0.1.0", packages: { "": { version: "0.1.0" } } }));
 	fs.writeFileSync(path.join(dir, "native/Cargo.toml"), 'version = "0.1.0"\n');
 	fs.writeFileSync(path.join(dir, "native/Cargo.lock"), 'name = "r-interface"\nversion = "0.1.0"\n');
+}
+
+// A git repository in `dir` with those files in a commit `subject`; returns its git
+function gitRepository(dir, subject) {
+	writeManifests(dir);
+	const git = args => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+	git(["init", "-q"]);
+	git(["config", "user.name", "Release Test"]);
+	git(["config", "user.email", "release-test"]);
+	git(["add", "."]);
+	git(["commit", "-q", "-m", subject]);
+	return git;
 }
 
 // Lists the zip with a reader that is not ours (tar on Windows, unzip elsewhere)
@@ -377,13 +389,7 @@ test("license graph excludes dev and build edges, includes root texts and a stan
 }));
 
 test("release notes use literal public subjects since the previous tag", () => temporary(dir => {
-	writeManifests(dir);
-	const git = args => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
-	git(["init", "-q"]);
-	git(["config", "user.name", "Release Test"]);
-	git(["config", "user.email", "release-test"]);
-	git(["add", "."]);
-	git(["commit", "-q", "-m", "First public change"]);
+	const git = gitRepository(dir, "First public change");
 	assert.match(notes(dir, "v0.1.0"), /First public change/);
 
 	git(["tag", "v0.0.9"]);
@@ -400,13 +406,7 @@ test("release notes use literal public subjects since the previous tag", () => t
 }));
 
 test("canary notes link the commit and the comparison with the latest version release", () => temporary(dir => {
-	writeManifests(dir);
-	const git = args => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-	git(["init", "-q"]);
-	git(["config", "user.name", "Release Test"]);
-	git(["config", "user.email", "release-test"]);
-	git(["add", "."]);
-	git(["commit", "-q", "-m", "Before any release"]);
+	const git = gitRepository(dir, "Before any release");
 	const built = { runId: "123", runDate: "2026-11-15T01:51:09Z" };
 
 	// No version release yet: every commit is listed, with no comparison
@@ -443,47 +443,8 @@ test("canary notes link the commit and the comparison with the latest version re
 	assert.throws(() => canaryNotes(dir, { runId: "123", runDate: "" }), /--run-date/);
 }));
 
-test("the first release after the rename, and the canary until then, open with docs/renamed.md", () => temporary(dir => {
-	writeManifests(dir);
-	const git = args => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-	git(["init", "-q"]);
-	git(["config", "user.name", "Release Test"]);
-	git(["config", "user.email", "release-test"]);
-	git(["add", "."]);
-	git(["commit", "-q", "-m", "Before the rename"]);
-	const built = { runId: "123", runDate: "2026-12-11T01:51:09Z" };
-	fs.mkdirSync(path.join(dir, "docs"));
-	fs.writeFileSync(path.join(dir, RENAMED), "# Renamed: old is new\r\n\r\n| Before | Now |\r\n|---|---|\r\n| `old` | `new` |\r\n");
-	git(["add", "."]);
-	git(["commit", "-q", "-m", "The rename"]);
-	const section = "## Renamed\n\n| Before | Now |\n|---|---|\n| `old` | `new` |\n\n";
-
-	// No release before it: nothing was renamed for a reader of these notes
-	assert.doesNotMatch(notes(dir, "v0.1.0"), /## Renamed/);
-	assert.doesNotMatch(canaryNotes(dir, built), /## Renamed/);
-
-	// The release before is from before the rename: the section comes first, the file's own title left out
-	git(["tag", "v0.0.9", "HEAD^"]);
-	const output = notes(dir, "v0.1.0");
-	assert.ok(output.startsWith(`# r-interface v0.1.0\n\n${section}- The rename\n`), output.slice(0, 200));
-	assert.doesNotMatch(output, /old is new/);
-	assert.ok(canaryNotes(dir, built).includes(`which tested every platform\n\n${section}## Since v0.0.9`));
-
-	// Once a release has the file, the releases and the canary after it leave the section out
-	git(["tag", "v0.0.10"]);
-	git(["commit", "-q", "--allow-empty", "-m", "After the renamed release"]);
-	assert.doesNotMatch(notes(dir, "v0.1.0"), /## Renamed/);
-	assert.doesNotMatch(canaryNotes(dir, built), /## Renamed/);
-}));
-
 test("canary notes list at most 100 subjects and count the rest", () => temporary(dir => {
-	writeManifests(dir);
-	const git = args => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-	git(["init", "-q"]);
-	git(["config", "user.name", "Release Test"]);
-	git(["config", "user.email", "release-test"]);
-	git(["add", "."]);
-	git(["commit", "-q", "-m", "Released"]);
+	const git = gitRepository(dir, "Released");
 	git(["tag", "v0.1.0"]);
 	for (let i = 1; i <= 103; i++) git(["commit", "-q", "--allow-empty", "-m", `Change ${i}`]);
 	const output = canaryNotes(dir, { runId: "1", runDate: "2026-11-15T01:51:09Z" });

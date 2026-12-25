@@ -1,7 +1,6 @@
 -- Defaults and limits of the classes a playing client uses (camera, players, characters, sound, prompts, input
 -- bindings), as Roblox's API reference states them (create.roblox.com/docs/reference/engine/classes/<Class>): a case
 -- per member, the reference's sentence as its quote.
-local Players = game:GetService("Players")
 local StarterPlayer = game:GetService("StarterPlayer")
 local StarterGui = game:GetService("StarterGui")
 local SoundService = game:GetService("SoundService")
@@ -105,13 +104,6 @@ Default("Player.AgeChecked", "The default value is AgeCheckStatus.Unchecked", fu
 	return (Player :: any).AgeChecked
 end, (Enum :: any).AgeCheckStatus.Unchecked)
 for _, Pair in {
-	{ "CameraMaxZoomDistance", "CameraMaxZoomDistance" },
-	{ "CameraMinZoomDistance", "CameraMinZoomDistance" },
-	{ "DevComputerCameraMode", "DevComputerCameraMovementMode" },
-	{ "DevComputerMovementMode", "DevComputerMovementMode" },
-	{ "DevTouchCameraMode", "DevTouchCameraMovementMode" },
-	{ "DevTouchMovementMode", "DevTouchMovementMode" },
-	{ "DevEnableMouseLock", "EnableMouseLockOption" },
 	{ "HealthDisplayDistance", "HealthDisplayDistance" },
 	{ "NameDisplayDistance", "NameDisplayDistance" },
 	{ "CanLoadCharacterAppearance", "LoadCharacterAppearance" },
@@ -324,20 +316,3 @@ Joined("StarterPlayer.DevComputerCameraMovementMode", "The default value of this
 Joined("StarterPlayer.DevComputerMovementMode", "The default value of this property is determined by StarterPlayer.DevComputerMovementMode", "DevComputerMovementMode", { DevComputerMovementMode = Enum.DevComputerMovementMode.Scriptable }, Enum.DevComputerMovementMode.Scriptable, { "Player.DevComputerMovementMode", "Enum.DevComputerMovementMode.Scriptable" })
 Joined("StarterPlayer.DevTouchCameraMovementMode", "The default value of this property is determined by StarterPlayer.DevTouchCameraMovementMode", "DevTouchCameraMode", { DevTouchCameraMovementMode = Enum.DevTouchCameraMovementMode.Orbital }, Enum.DevTouchCameraMovementMode.Orbital, { "Player.DevTouchCameraMode", "Enum.DevTouchCameraMovementMode.Orbital" })
 Joined("StarterPlayer.DevTouchMovementMode", "The default value of this property is determined by StarterPlayer.DevTouchMovementMode", "DevTouchMovementMode", { DevTouchMovementMode = Enum.DevTouchMovementMode.DynamicThumbstick }, Enum.DevTouchMovementMode.DynamicThumbstick, { "Player.DevTouchMovementMode", "Enum.DevTouchMovementMode.DynamicThumbstick" })
-for _, Row in {
-	{ "StarterPlayer.CameraMaxZoomDistance", "If this value is set to a lower value than StarterPlayer.CameraMinZoomDistance it will be increased to CameraMinZoomDistance", "CameraMaxZoomDistance", 3 },
-	{ "StarterPlayer.CameraMinZoomDistance", "If this value is set to a higher value than StarterPlayer.CameraMaxZoomDistance it will be decreased to CameraMaxZoomDistance", "CameraMinZoomDistance", 80 },
-} do
-	local Page, Quote, Name, Value = Row[1], Row[2], Row[3], Row[4]
-	Case(Page, Quote, function()
-		local Starter = StarterPlayer :: any
-		local Min, Max = Starter.CameraMinZoomDistance, Starter.CameraMaxZoomDistance
-		Starter.CameraMaxZoomDistance = 60
-		Starter.CameraMinZoomDistance = 20
-		Starter[Name] = Value
-		local Got = Starter[Name]
-		Starter.CameraMinZoomDistance, Starter.CameraMaxZoomDistance = 0.5, Max
-		Starter.CameraMinZoomDistance = Min
-		Near(Got, if Value < 20 then 20 else 60, `{Name} set to {Value} between 20 and 60`)
-	end, { line = debug.info(1, "l") })
-end

@@ -84,15 +84,9 @@ pub fn joined(place: &Place) -> String {
 mod tests {
     use super::*;
 
-    /// A new folder each call: the tests run on threads of one process, which can read the same clock tick
+    /// A new folder each call
     fn project(config: Option<&str>) -> PathBuf {
-        static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let directory = std::env::temp_dir().join(format!(
-            "r-interface-places-{}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
-            MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let directory = crate::test_dirs::unique("r-interface-places");
         std::fs::create_dir_all(&directory).unwrap();
         if let Some(config) = config {
             std::fs::write(directory.join("r-interface.json"), config).unwrap();

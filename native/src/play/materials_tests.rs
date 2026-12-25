@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value as Json, json};
 
 use super::Options;
+use super::clouds_tests::Places;
 use crate::engine::cli::Host;
 
 /// A LocalScript that shows a Grass part in a ViewportFrame
@@ -24,24 +25,9 @@ frame.Parent = gui
 gui.Parent = game.Players.LocalPlayer:WaitForChild("PlayerGui")
 "#;
 
-/// A folder of places of the test's own, removed with it
-struct Places(PathBuf);
-
-impl Drop for Places {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 impl Places {
-    fn new(name: &str) -> Places {
-        let dir = crate::test_dirs::unique(name);
-        std::fs::create_dir_all(dir.join("repo")).unwrap();
-        Places(dir)
-    }
-
     /// A place of a Grass part, `service` its MaterialService's item, as a .rbxl or a .rbxlx
-    fn place(&self, name: &str, service: &str, binary: bool) -> PathBuf {
+    fn grass_place(&self, name: &str, service: &str, binary: bool) -> PathBuf {
         let item = |class: &str, inside: &str| format!(r#"<Item class="{class}" referent="{class}"><Properties><string name="Name">{class}</string></Properties>{inside}</Item>"#);
         let script = format!(
             r#"<Item class="LocalScript" referent="Script"><Properties><string name="Name">Frame</string><ProtectedString name="Source"><![CDATA[{FRAME}]]></ProtectedString></Properties></Item>"#
@@ -52,14 +38,7 @@ impl Places {
             item("Workspace", part),
             item("StarterPlayer", &item("StarterPlayerScripts", &script))
         );
-        let path = self.0.join(format!("{name}.{}", if binary { "rbxl" } else { "rbxlx" }));
-        if binary {
-            let (dom, _) = crate::engine::project::decode_model(text.as_bytes()).unwrap();
-            rbx_binary::to_writer(std::fs::File::create(&path).unwrap(), &dom, dom.root().children()).unwrap();
-        } else {
-            std::fs::write(&path, text).unwrap();
-        }
-        path
+        self.write(name, &text, binary)
     }
 
     /// The play options of `place` opened in a project whose r-interface.json holds `settings`
@@ -71,14 +50,14 @@ impl Places {
         words.to_vec()
     }
 
-    /// The place played until its ViewportFrame is there
-    fn play(&self, words: &[String]) -> Host {
+    /// The place the play options `words` name, played until its ViewportFrame is there
+    fn play_words(&self, words: &[String]) -> Host {
         let options = Options::parse(&[words, &["--offline".to_string()]].concat()).unwrap();
         let mut args = crate::engine::cli::parse_command(&crate::engine::cli::with_rojo_project(&options.engine).unwrap()).unwrap();
         args.play = true;
         args.engine.repo = Some(self.0.join("repo").to_string_lossy().into_owned());
         args.engine.client_profiles.push(r#"{"playerScripts":false}"#.into());
-        let mut host = Host::start_with(&args, None).unwrap();
+        let mut host = Host::start(&args).unwrap();
         let _ = host.mount(&args).unwrap();
         for _ in 0..5 {
             host.handle(&json!({"cmd": "frame", "dt": 1.0 / 60.0, "events": []})).unwrap();
@@ -125,16 +104,16 @@ fn a_played_places_frames_draw_the_materials_it_saves_or_its_project_sets() {
     let places = Places::new("r-interface-play-frame-materials");
     for (name, service, on) in cases() {
         for binary in [false, true] {
-            let place = places.place(name, &service, binary);
-            assert_eq!(frame_is_2022(&mut places.play(&opened(&place))), on, "{}", place.display());
+            let place = places.grass_place(name, &service, binary);
+            assert_eq!(frame_is_2022(&mut places.play_words(&opened(&place))), on, "{}", place.display());
         }
-        let place = places.place(name, &service, true);
+        let place = places.grass_place(name, &service, true);
         for set in [false, true] {
             let words = places.in_project(&format!("{name}-{set}"), &format!(r#"{{"use2022Materials":{{"src":{set}}}}}"#), &place);
-            assert_eq!(frame_is_2022(&mut places.play(&words)), set, "{name}, r-interface.json use2022Materials {set}");
+            assert_eq!(frame_is_2022(&mut places.play_words(&words)), set, "{name}, r-interface.json use2022Materials {set}");
         }
         let words = places.in_project(&format!("{name}-silent"), "{}", &place);
-        assert_eq!(frame_is_2022(&mut places.play(&words)), on, "{name}, an r-interface.json without the setting");
+        assert_eq!(frame_is_2022(&mut places.play_words(&words)), on, "{name}, an r-interface.json without the setting");
     }
 }
 
@@ -151,20 +130,20 @@ fn world(host: &Host) -> r_object::scene::Scene {
 }
 
 /// The world draws the materials its ViewportFrames do: the generation the place saves, r-interface.json's over it, and the
-/// pre-2022 ones where neither says. It drew the 2022 ones whatever the place said.
+/// pre-2022 ones where neither says.
 #[test]
 fn a_played_places_world_draws_the_materials_its_frames_do() {
     let places = Places::new("r-interface-play-world-materials");
     for (name, service, on) in cases() {
         for binary in [false, true] {
-            let place = places.place(name, &service, binary);
-            let mut host = places.play(&opened(&place));
+            let place = places.grass_place(name, &service, binary);
+            let mut host = places.play_words(&opened(&place));
             assert_eq!((world(&host).materials.use_2022, frame_is_2022(&mut host)), (on, on), "{}", place.display());
         }
-        let place = places.place(name, &service, true);
+        let place = places.grass_place(name, &service, true);
         for set in [false, true] {
             let words = places.in_project(&format!("{name}-{set}"), &format!(r#"{{"use2022Materials":{{"src":{set}}}}}"#), &place);
-            let mut host = places.play(&words);
+            let mut host = places.play_words(&words);
             assert_eq!((world(&host).materials.use_2022, frame_is_2022(&mut host)), (set, set), "{name}, r-interface.json use2022Materials {set}");
         }
     }
@@ -177,7 +156,7 @@ fn a_played_places_material_overrides_reach_its_world_and_frames() {
     let variant = r#"<Item class="MaterialVariant" referent="Variant"><Properties><string name="Name">Meadow</string><token name="BaseMaterial">1280</token><float name="StudsPerTile">3</float></Properties></Item>"#;
     let service = service(Some(false), r#"<string name="GrassName">Meadow</string><string name="BrickName">Brick</string>"#, variant);
     for binary in [false, true] {
-        let mut host = places.play(&opened(&places.place("varied", &service, binary)));
+        let mut host = places.play_words(&opened(&places.grass_place("varied", &service, binary)));
         let materials = world(&host).materials;
         assert_eq!(materials.overrides, [(1280, "Meadow".to_string())], "binary {binary}");
         assert_eq!(materials.variants.iter().map(|variant| (variant.name.as_str(), variant.studs_per_tile)).collect::<Vec<_>>(), [("Meadow", 3.0)]);

@@ -196,8 +196,6 @@ def report(compare_dir, r_interface_dir, render_png, top, grow):
                 extra.append("TextStroke")
             print(f"  {off:6d} off ({bad:5d} >2, max {worst:3d}) of {count:6d}  {node.get('path', node.get('name', '?'))[-60:]:60s} "
                   f"{json.dumps(text[:24])} size {node['text'].get('textSize')} {' '.join(extra)}")
-    report.covered = dc
-    return d
 
 
 def main():

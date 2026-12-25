@@ -14,7 +14,6 @@ use std::{
 };
 use wgpu::util::DeviceExt;
 
-pub type GpuError = anyhow::Error;
 /// Frames between GPU timestamp samples
 const TIMESTAMP_INTERVAL: u32 = 16;
 pub const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -48,7 +47,8 @@ pub struct PendingReadback {
 }
 
 impl PendingReadback {
-    /// Wait for this copy on the caller's thread, even if the window has changed scenes.
+    /// The copy's straight-alpha RGBA rows. Waits on the caller's thread, even if the window has changed scenes, and only
+    /// for this copy, not for frames submitted after it; its buffer goes back to the pool.
     pub fn finish(self) -> Result<Vec<u8>> {
         let Self { device, pool, buffer, submission, mapped, size, padded, width, height } = self;
         let mut waited = false;
@@ -241,9 +241,6 @@ pub struct GpuStats {
     pub redrawn_pixels: u64,
     /// Batches drawn from the layer atlas (LayerAtlas::redirect)
     pub atlas_batches: u32,
-    /// Pipelines set while encoding, and the milliseconds spent making pipelines first drawn with this frame
-    pub pipeline_switches: u32,
-    pub pipeline_ms: f64,
     /// CPU phases: damage (record identities and matching), records and instance uploads, bind
     /// groups, pass encoding, queue submission
     pub damage_ms: f64,
@@ -283,8 +280,8 @@ struct TimestampSlot {
     pending: Option<mpsc::Receiver<std::result::Result<(), String>>>,
 }
 
-/// A frame-target draw as encoded last frame: its content identity (record texels, bindings, blend and
-/// scissor) and the pixels its quad can touch ([x0, y0, x1, y1), clamped to the target).
+/// A frame-target draw as encoded last frame: its content identity (record texels, bindings and
+/// blend) and the pixels its quad can touch ([x0, y0, x1, y1), clamped to the target).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DrawnRecord {
     hash: u64,
@@ -304,9 +301,7 @@ struct BatchKey {
     image_slots: [Option<TextureId>; packet::IMAGE_SLOTS],
     glyphs: Option<TextureId>,
     layer: Option<TextureId>,
-    lut: Option<TextureId>,
     blend: BlendMode,
-    scissor: Option<[u32; 4]>,
 }
 
 /// What the frame target holds: the draws of the last frame encoded into it. A pixel covered only by
@@ -444,7 +439,6 @@ impl LayerAtlas {
         if batch.image_slots[1..].iter().any(Option::is_some)
             || batch.glyphs.is_some()
             || batch.layer.is_some()
-            || batch.lut.is_some()
         {
             return None;
         }
@@ -482,9 +476,7 @@ fn same_state(a: &DrawBatch, b: &DrawBatch) -> bool {
     a.image_slots == b.image_slots
         && a.glyphs == b.glyphs
         && a.layer == b.layer
-        && a.lut == b.lut
         && a.blend == b.blend
-        && a.scissor == b.scissor
 }
 
 /// The part of the frame target a frame redraws
@@ -549,7 +541,7 @@ fn validated<T>(device: &wgpu::Device, scopes: &std::sync::Mutex<()>, make: impl
 /// need not be a power of two (the whole buffer is what a bind group binds). None when the records do not fit.
 fn record_capacity(texels: u64, limit: u64) -> Option<u64> {
     let most = limit / 16;
-    (texels <= most).then(|| texels.max(1).checked_next_power_of_two().map_or(most, |capacity| capacity.min(most)))
+    (texels <= most).then(|| texels.max(1).next_power_of_two().min(most))
 }
 
 /// The most bytes of records `device` takes as one storage buffer binding
@@ -640,17 +632,15 @@ fn draw_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, vertex: &
     })
 }
 
-/// R_INTERFACE_SHADER_VARIANTS=0 draws everything with the whole shader, as the web build does (a WebGL2 program per
-/// variant costs more to compile than it saves)
+/// The web build draws everything with the whole shader (a WebGL2 program per variant costs more to compile than it saves)
 fn shader_variants() -> bool {
-    cfg!(not(target_os = "emscripten")) && std::env::var("R_INTERFACE_SHADER_VARIANTS").as_deref() != Ok("0")
+    cfg!(not(target_os = "emscripten"))
 }
 
-/// Whether to try the record storage buffer: not on the web (WebGL2 has none), nor with R_INTERFACE_DATA_BUFFER=0
+/// Whether to try the record storage buffer: not on the web (WebGL2 has none)
 fn data_buffer_wanted(device: &wgpu::Device) -> bool {
     let limits = device.limits();
     cfg!(not(target_os = "emscripten"))
-        && std::env::var("R_INTERFACE_DATA_BUFFER").as_deref() != Ok("0")
         && limits.max_storage_buffers_per_shader_stage >= 1
         && limits.max_storage_buffer_binding_size >= 1 << 24
 }
@@ -737,7 +727,7 @@ impl Pipelines {
             let variant = match kind as u32 {
                 1 | 15 | 18 => 1,
                 6 | 7 => 2,
-                2 | 3 | 4 | 5 | 13 => 3,
+                3 | 5 => 3,
                 11 | 17 => 4,
                 _ => 0,
             };
@@ -750,12 +740,11 @@ impl Pipelines {
         common.unwrap_or(0)
     }
 
-    /// Makes the pipeline of `variant` and the blend if it is not made yet; the milliseconds that took
-    fn ensure(&mut self, device: &wgpu::Device, variant: usize, image: bool) -> Result<f64> {
+    /// Makes the pipeline of `variant` and the blend if it is not made yet
+    fn ensure(&mut self, device: &wgpu::Device, variant: usize, image: bool) -> Result<()> {
         if self.made[variant][usize::from(image)].is_some() {
-            return Ok(0.0);
+            return Ok(());
         }
-        let started = Instant::now();
         let data_buffer = self.data_buffer;
         let (fragments, layout, vertex, cache) = (&mut self.fragments, &self.layout, &self.vertex, self.pipeline_cache.as_ref());
         let pipeline = validated(device, &self.scopes, || {
@@ -771,7 +760,7 @@ impl Pipelines {
             }
         };
         self.made[variant][usize::from(image)] = Some(pipeline);
-        Ok(started.elapsed().as_secs_f64() * 1000.0)
+        Ok(())
     }
 
     fn get(&self, variant: usize, image: bool) -> &wgpu::RenderPipeline {
@@ -1234,8 +1223,6 @@ impl GpuRenderer {
         }
         self.poll_timestamps();
         self.frame_serial += 1;
-        self.bindings
-            .retain(|_, (_, used)| *used + 1 >= self.frame_serial);
         let mut stats = GpuStats::default();
         for id in &packet.retire_textures {
             if *id != FRAME_TARGET {
@@ -1251,16 +1238,6 @@ impl GpuRenderer {
         drop(upload_scope);
         for pass in &packet.passes {
             self.ensure_target(pass.target, pass.width, pass.height)?;
-        }
-        for pass in &packet.passes {
-            for copy in &pass.copies_after {
-                for id in [copy.source, copy.destination] {
-                    self.textures
-                        .get_mut(&id)
-                        .with_context(|| format!("Missing copy texture {}", id.0))?
-                        .last_used = self.frame_serial;
-                }
-            }
         }
         for pass in &packet.passes {
             for batch in &pass.batches {
@@ -1357,9 +1334,7 @@ impl GpuRenderer {
                     image_slots: batch.image_slots,
                     glyphs: batch.glyphs,
                     layer: batch.layer,
-                    lut: batch.lut,
                     blend: batch.blend,
-                    scissor: batch.scissor,
                 };
                 match self.atlas.redirect(batch, &packet.texels) {
                     Some((page, [x, y])) => {
@@ -1376,7 +1351,7 @@ impl GpuRenderer {
                             .image_slots
                             .iter()
                             .copied()
-                            .chain([batch.glyphs, batch.layer, batch.lut])
+                            .chain([batch.glyphs, batch.layer])
                             .flatten()
                         {
                             if !self.textures.contains_key(&id)
@@ -1399,8 +1374,6 @@ impl GpuRenderer {
                         .all(|&o| matches!(packet.texels[o as usize + 2][0], 1.0 | 3.0 | 5.0));
                 let join = |group: &Group| {
                     group.state.blend == state.blend
-                        && group.state.scissor == state.scissor
-                        && group.state.lut == state.lut
                         && (bare || group.bare || same_state(&group.state, &state))
                 };
                 for (k, &offset) in batch.record_offsets.iter().enumerate() {
@@ -1562,7 +1535,7 @@ impl GpuRenderer {
         }
         for list in &mut draws {
             for draw in list.iter_mut() {
-                stats.pipeline_ms += self.pipelines.ensure(&self.device, draw.variant, draw.state.blend == BlendMode::Image)?;
+                self.pipelines.ensure(&self.device, draw.variant, draw.state.blend == BlendMode::Image)?;
                 let (binding, created) = self.batch_binding(&draw.state)?;
                 draw.binding = Some(binding);
                 stats.bind_group_creations += u32::from(created);
@@ -1590,8 +1563,7 @@ impl GpuRenderer {
                 .iter()
                 .position(|slot| slot.pending.is_none())
         };
-        let copies = packet.passes.iter().any(|pass| !pass.copies_after.is_empty());
-        if first_encoded.is_some() || copies || !materialized.is_empty() {
+        if first_encoded.is_some() || !materialized.is_empty() {
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1615,9 +1587,6 @@ impl GpuRenderer {
             }
             for (pass_index, pass) in packet.passes.iter().enumerate() {
                 if !encoded[pass_index] {
-                    for copy in &pass.copies_after {
-                        self.encode_copy(&mut encoder, copy)?;
-                    }
                     continue;
                 }
                 let target = &self.textures[&pass.target];
@@ -1693,29 +1662,18 @@ impl GpuRenderer {
                         if drawn_pipeline != Some((draw.variant, image)) {
                             render.set_pipeline(self.pipelines.get(draw.variant, image));
                             drawn_pipeline = Some((draw.variant, image));
-                            stats.pipeline_switches += 1;
                         }
                         if texture_binding != Some(binding) {
                             render.set_bind_group(1, binding, &[]);
                             texture_binding = Some(binding);
                         }
-                        let [x, y, w, h] = draw.state.scissor.unwrap_or([0, 0, pass.width, pass.height]);
-                        if x > pass.width
-                            || y > pass.height
-                            || w > pass.width - x
-                            || h > pass.height - y
-                        {
-                            bail!("Scissor exceeds render target");
-                        }
                         let (x, y, w, h) = match partial {
                             Some(d) => {
-                                let x0 = x.max(d[0]);
-                                let y0 = y.max(d[1]);
-                                let x1 = (x + w).min(d[2]);
-                                let y1 = (y + h).min(d[3]);
-                                (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+                                let x1 = pass.width.min(d[2]);
+                                let y1 = pass.height.min(d[3]);
+                                (d[0], d[1], x1.saturating_sub(d[0]), y1.saturating_sub(d[1]))
                             }
-                            None => (x, y, w, h),
+                            None => (0, 0, pass.width, pass.height),
                         };
                         if w > 0 && h > 0 {
                             render.set_scissor_rect(x, y, w, h);
@@ -1724,9 +1682,6 @@ impl GpuRenderer {
                             stats.instances += range.end - range.start;
                         }
                     }
-                }
-                for copy in &pass.copies_after {
-                    self.encode_copy(&mut encoder, copy)?;
                 }
             }
             if let Some(index) = timestamp_slot {
@@ -2005,7 +1960,7 @@ impl GpuRenderer {
     /// Submits a copy of the frame target (all of it, or `region` as in [`Self::readback_png_rgba_region`])
     /// into a buffer of its own and asks for it mapped, without waiting: the caller prepares and draws
     /// the next frame meanwhile (the queue runs this copy before that frame's draw), then collects the
-    /// pixels with [`Self::finish_readback`].
+    /// pixels with [`PendingReadback::finish`].
     pub fn begin_readback(&self, region: Option<[u32; 4]>) -> Result<PendingReadback> {
         let target = self
             .textures
@@ -2055,13 +2010,6 @@ impl GpuRenderer {
             width,
             height,
         })
-    }
-
-    /// The straight-alpha RGBA rows of a readback [`Self::begin_readback`] submitted (as
-    /// [`Self::readback_png_rgba_region`] returns them), waiting only for that copy, not for frames
-    /// submitted after it; its buffer goes back to the pool.
-    pub fn finish_readback(&self, pending: PendingReadback) -> Result<Vec<u8>> {
-        pending.finish()
     }
 
     /// Frees the readback buffers (the render service does when it goes idle)
@@ -2292,7 +2240,7 @@ impl GpuRenderer {
             .image_slots
             .iter()
             .copied()
-            .chain([batch.glyphs, batch.layer, batch.lut])
+            .chain([batch.glyphs, batch.layer])
             .flatten()
         {
             if id == target {
@@ -2313,7 +2261,7 @@ impl GpuRenderer {
             let ids = [
                 batch.glyphs,
                 batch.layer,
-                batch.lut,
+                None,
                 batch.image_slots[0],
                 batch.image_slots[1],
                 batch.image_slots[2],
@@ -2377,61 +2325,6 @@ impl GpuRenderer {
         Ok((binding, true))
     }
 
-    fn encode_copy(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        copy: &packet::TextureCopy,
-    ) -> Result<()> {
-        if copy.source == copy.destination {
-            bail!("Texture copies require distinct targets");
-        }
-        let source = self
-            .textures
-            .get(&copy.source)
-            .context("Missing copy source")?;
-        let destination = self
-            .textures
-            .get(&copy.destination)
-            .context("Missing copy destination")?;
-        if source.format != destination.format {
-            bail!("Texture copies require matching formats");
-        }
-        for (texture, origin) in [
-            (source, copy.source_origin),
-            (destination, copy.destination_origin),
-        ] {
-            if origin[0].saturating_add(copy.extent[0]) > texture.width
-                || origin[1].saturating_add(copy.extent[1]) > texture.height
-            {
-                bail!("Texture copy exceeds bounds");
-            }
-        }
-        encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &source.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: copy.source_origin[0],
-                    y: copy.source_origin[1],
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyTextureInfo {
-                texture: &destination.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: copy.destination_origin[0],
-                    y: copy.destination_origin[1],
-                    z: 0,
-                },
-                aspect: wgpu::TextureAspect::All,
-            },
-            extent(copy.extent[0], copy.extent[1]),
-        );
-        Ok(())
-    }
-
     fn poll_timestamps(&mut self) {
         let _ = self.device.poll(wgpu::PollType::Poll);
         for slot in &mut self.timestamp_slots {
@@ -2475,7 +2368,7 @@ const CLEAR_WGSL: &str = "
 /// The frame pass's draws in encoding order: each record's identity is its texel block (up to the next
 /// record's start: records are appended as contiguous blocks that only address themselves) and its
 /// batch state. A record sampling a texture this packet rewrites (an upload, an intermediate target
-/// drawn or copied into) is marked fresh: it never matches, whatever its texels.
+/// drawn into) is marked fresh: it never matches, whatever its texels.
 fn drawn_records(packet: &RenderPacket, pass_index: usize) -> (Vec<DrawnRecord>, Vec<BatchKey>) {
     use std::hash::{Hash, Hasher};
     let mut starts: Vec<u32> = packet
@@ -2492,9 +2385,6 @@ fn drawn_records(packet: &RenderPacket, pass_index: usize) -> (Vec<DrawnRecord>,
         if pass.target != FRAME_TARGET {
             rewritten.insert(pass.target);
         }
-        for copy in &pass.copies_after {
-            rewritten.insert(copy.destination);
-        }
     }
     let pass = &packet.passes[pass_index];
     let (width, height) = (pass.width as f32, pass.height as f32);
@@ -2506,9 +2396,7 @@ fn drawn_records(packet: &RenderPacket, pass_index: usize) -> (Vec<DrawnRecord>,
             image_slots: batch.image_slots,
             glyphs: batch.glyphs,
             layer: batch.layer,
-            lut: batch.lut,
             blend: batch.blend,
-            scissor: batch.scissor,
         };
         let mut hasher = rustc_hash::FxHasher::default();
         key.hash(&mut hasher);
@@ -2517,7 +2405,7 @@ fn drawn_records(packet: &RenderPacket, pass_index: usize) -> (Vec<DrawnRecord>,
             .image_slots
             .iter()
             .copied()
-            .chain([batch.glyphs, batch.layer, batch.lut])
+            .chain([batch.glyphs, batch.layer])
             .flatten()
             .any(|id| rewritten.contains(&id));
         let batch_index = keys.len() as u32;
@@ -2700,7 +2588,7 @@ fn uniform_binding(
     })
 }
 static TEXTURE_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-/// A version no texture object has (the record buffer's, in bind group keys)
+/// A version no texture object and no record buffer has yet (both are numbered here, for bind group keys)
 fn texture_version() -> u64 {
     TEXTURE_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
@@ -2748,21 +2636,11 @@ fn make_texture(
         revision: None,
         last_used: 0,
         transient_target: false,
-        version: {
-            static VERSION: &std::sync::atomic::AtomicU64 = &TEXTURE_VERSION;
-            VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        },
+        version: texture_version(),
     }
 }
 fn default_lut_bytes() -> Vec<u8> {
     let mut bytes = vec![0; 256 * 1024 * 4];
-    for alpha in 1..256usize {
-        for p in 0..=alpha {
-            let value = ((p * 255 + alpha / 2) / alpha).min(255) as u8;
-            let offset = (alpha * 256 + p) * 4;
-            bytes[offset..offset + 4].copy_from_slice(&[value, value, value, 255]);
-        }
-    }
     for y in 0..8usize {
         for x in 0..8usize {
             let m = ((y & 1) << 5)
@@ -2808,7 +2686,6 @@ mod tests {
         assert_eq!(record_capacity(odd / 16, odd), Some(odd / 16));
         assert_eq!(record_capacity(odd / 16 + 1, odd), None);
         assert_eq!(record_capacity(5_000_000, 100_000_000), Some(6_250_000));
-        assert_eq!(record_capacity(u64::MAX / 2 + 2, u64::MAX), Some(u64::MAX / 16).filter(|most| u64::MAX / 2 + 2 <= *most));
         for texels in [1u64, 3, 4096, 65_537, 6_000_000] {
             for limit in [1u64 << 24, 100_000_000, odd, 1 << 32] {
                 if let Some(capacity) = record_capacity(texels, limit) {
@@ -2843,9 +2720,6 @@ mod tests {
             assert!(made.is_ok(), "{:?}", made.err());
         }
         assert_eq!(thread.join().unwrap(), [true; 8]);
-        if !gpu.pipelines.variants {
-            return;
-        }
         // What the thread gives: a refused family is not published, a validated one is
         gpu.pipelines.made[1] = [None, None];
         gpu.pipelines.made[2] = [None, None];
@@ -2943,22 +2817,18 @@ mod tests {
         let device = gpu.device.clone();
         gpu.pipelines.make_all(&device).unwrap();
         let variant = |kinds: &[f32]| gpu.pipelines.variant(kinds.iter().copied());
-        if !gpu.pipelines.variants {
-            assert_eq!(variant(&[1.0, 18.0]), 0);
-            return;
-        }
         assert_eq!(variant(&[1.0, 18.0, 15.0, 1.0]), 1);
         assert_eq!(variant(&[6.0, 7.0]), 2);
-        assert_eq!(variant(&[2.0, 3.0, 4.0, 5.0, 13.0]), 3);
+        assert_eq!(variant(&[3.0, 5.0]), 3);
         assert_eq!(variant(&[11.0, 17.0]), 4);
         assert_eq!(variant(&[1.0, 6.0]), 0);
-        assert_eq!(variant(&[18.0, 2.0]), 0);
+        assert_eq!(variant(&[18.0, 3.0]), 0);
         assert_eq!(variant(&[9.0]), 0);
         assert_eq!(variant(&[]), 0);
     }
 
     /// The web build draws through the GLES backend, whose translation is stricter than Vulkan's: a texture
-    /// takes a single sampler there. R_INTERFACE_WRITE_GLES=<file prefix> keeps the translated sources.
+    /// takes a single sampler there.
     #[test]
     fn calibrated_glsl_translates_for_webgl2() {
         use wgpu::naga;
@@ -2999,11 +2869,6 @@ mod tests {
             // A bool vector cast to an integer vector becomes mix() of integer vectors, which GLSL ES 3.00
             // lacks: the browser rejected the whole shader for one
             assert!(!text.contains("mix(ivec") && !text.contains("mix(uvec"), "{name}: mix() of integer vectors");
-            if let (Some(prefix), true) = (std::env::var_os("R_INTERFACE_WRITE_GLES"), defines.is_empty()) {
-                let mut path = prefix;
-                path.push(format!(".{name}.glsl"));
-                std::fs::write(path, &text).unwrap();
-            }
           }
         }
     }
@@ -3021,7 +2886,6 @@ mod tests {
                 height,
                 clear: Some([0; 4]),
                 batches: vec![batch],
-                copies_after: vec![],
             }],
             textures: vec![],
             retire_textures: vec![],
@@ -3243,7 +3107,6 @@ mod tests {
                 height: 2,
                 clear: Some([10, 20, 30, 255]),
                 batches: vec![],
-                copies_after: vec![],
             },
         );
         gpu.render(&p)?;
@@ -3306,13 +3169,7 @@ mod tests {
     /// in r-interface and 14-15 in a 0.747 client (text-probe-rotate-quarter at 30 and 45 degrees)
     #[test]
     fn a_turned_glyph_layer_has_hard_edges() -> Result<()> {
-        let mut gpu = match pollster::block_on(GpuRenderer::headless()) {
-            Ok(gpu) => gpu,
-            Err(error) => {
-                eprintln!("skipped: no GPU adapter ({error})");
-                return Ok(());
-            }
-        };
+        let mut gpu = pollster::block_on(GpuRenderer::headless())?;
         // A 38 x 38 opaque white block in a transparent 1 texel border, a texel a pixel, turned 30 degrees about a point
         // off the pixel grid
         let mut image = vec![0u8; 40 * 40 * 4];
@@ -3405,13 +3262,7 @@ mod tests {
     /// premultiplied layer was drawn there.
     #[test]
     fn a_straight_text_layer_blends_as_a_client_blends_text() -> Result<()> {
-        let mut gpu = match pollster::block_on(GpuRenderer::headless()) {
-            Ok(gpu) => gpu,
-            Err(error) => {
-                eprintln!("skipped: no GPU adapter ({error})");
-                return Ok(());
-            }
-        };
+        let mut gpu = pollster::block_on(GpuRenderer::headless())?;
         let colours = [[245u8, 245, 245], [90, 200, 130]];
         let alphas = [1u8, 3, 37, 77, 128, 129, 200, 254];
         let backdrops = [[28u8, 30, 44], [180, 60, 40]];

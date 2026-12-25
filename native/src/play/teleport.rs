@@ -137,11 +137,7 @@ fn lock<T>(cell: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// A reserved server's private server id, from its access code: an id shaped as Roblox's (a GUID), the same for one code
 fn private_server_id(code: &str) -> String {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in code.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
+    let hash = super::profile::fnv(code.as_bytes());
     format!("{:08x}-{:04x}-4{:03x}-8{:03x}-{:012x}", hash >> 32, (hash >> 16) & 0xffff, (hash >> 4) & 0xfff, hash & 0xfff, hash & 0xffff_ffff_ffff)
 }
 
@@ -385,7 +381,7 @@ end)
         args.play = true;
         let teleports = Teleports::new(&options);
         let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
-        let mut host = engine::cli::Host::start_with(&args, Some(install.clone())).unwrap();
+        let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), None).unwrap();
         host.mount(&args).unwrap();
         let mut followed = None;
         for _ in 0..(60 * 4) {

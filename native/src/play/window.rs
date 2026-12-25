@@ -7,8 +7,7 @@
 //! note typed for it), goes to the game too. The pointer over the console, or a press outside the game's frame (the MicroProfiler's panel), is
 //! the window's, and so are the keys while the console's filter is typed in.
 //!
-//! The window draws straight to its swapchain ([`super::direct`]); `R_INTERFACE_PLAY_EFRAME=1`: eframe's window, the frame
-//! painted as two egui images. Both run the same frame ([`PlayApp::frame`]), and egui reads the window's input in both.
+//! The window draws straight to its swapchain ([`super::direct`]), and egui reads its input.
 
 use std::{
     collections::HashMap,
@@ -57,14 +56,6 @@ pub fn run(mut options: Options) -> Result<()> {
     if std::env::var("R_INTERFACE_PLAY_OFFSCREEN").as_deref() == Ok("1") {
         viewport = viewport.with_active(false).with_taskbar(false).with_position([-20000.0, 0.0]);
     }
-    let mut native = eframe::NativeOptions { renderer: eframe::Renderer::Wgpu, viewport, vsync: options.vsync, ..Default::default() };
-    native.wgpu_options.present_mode = if options.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-    native.wgpu_options.wgpu_setup = egui_wgpu::WgpuSetup::Existing(egui_wgpu::WgpuSetupExisting {
-        instance: gpu.instance.clone(),
-        adapter: gpu.adapter.clone(),
-        device: gpu.device.clone(),
-        queue: gpu.queue.clone(),
-    });
     let session = options.session.then(stdio::reader);
     let out = options.out.clone();
     let flags = stdio::flags_dir(&options, &options.out);
@@ -73,9 +64,9 @@ pub fn run(mut options: Options) -> Result<()> {
     let profile_pc = options.play_profile_pc_status.clone();
     let profile_at_launch = options.play_profile;
     let own = own_desktop.is_some();
-    let app = move |gamepads: Gamepads, cached: bool| {
-        let gamepads = if own { Gamepads::None } else { gamepads };
-        let mut app = PlayApp::new(play, session, out, gamepads, cached);
+    let app = move || {
+        let gamepads = if own { Gamepads::None } else { Gamepads::threaded() };
+        let mut app = PlayApp::new(play, session, out, gamepads);
         app.own_desktop = own;
         app.flags = flags;
         app.fullscreen = fullscreen;
@@ -86,24 +77,12 @@ pub fn run(mut options: Options) -> Result<()> {
         }
         app
     };
-    if std::env::var("R_INTERFACE_PLAY_EFRAME").as_deref() != Ok("1") {
-        return super::direct::run(gpu, native.viewport, options.vsync, own_desktop, move || app(if own { Gamepads::None } else { Gamepads::threaded() }, true));
-    }
-    eframe::run_native(
-        "r-interface play",
-        native,
-        Box::new(move |context| {
-            let render_state = context.wgpu_render_state.clone().ok_or_else(|| -> Box<dyn std::error::Error + Send + Sync> { "r-interface play needs a wgpu device".into() })?;
-            let app = app(if own { Gamepads::None } else { Gamepads::polled() }, false);
-            Ok(Box::new(EframeApp { app, render_state, world: None, gui: None }))
-        }),
-    )
-    .map_err(|error| anyhow::anyhow!(error.to_string()))
+    super::direct::run(gpu, viewport, options.vsync, own_desktop, app)
 }
 
 /// Wakes a parked zero-VRAM standby directly into the live window, overlapping Win32 window creation
 /// with `Gpu::on_adapter_with_cache` and `Renderer::new_with_prewarm` + `GpuRenderer::new_with_cache`.
-pub(super) fn run_from_standby(mut parked: super::ParkedPlay, session: Option<mpsc::Receiver<Value>>) -> Result<()> {
+pub(super) fn run_from_standby(mut parked: super::ParkedPlay) -> Result<()> {
     for_window(&mut parked.options);
     let options = parked.options.clone();
     let [width, height] = parked.pixels();
@@ -131,8 +110,8 @@ pub(super) fn run_from_standby(mut parked: super::ParkedPlay, session: Option<mp
     let own = own_desktop.is_some();
     let vsync = options.vsync;
     let pipelined = std::env::var("R_INTERFACE_PLAY_PIPELINE").as_deref() != Ok("0");
-    let predraw = (session.is_none() && !profile_at_launch && pipelined).then(|| super::DrawAssets::Window.effective());
-    let (gpu_rx, tail) = parked.start_wake(predraw).split();
+    let predraw = (!profile_at_launch && pipelined).then(|| super::DrawAssets::Window.effective());
+    let (gpu_rx, tail) = parked.start_wake(predraw);
     super::direct::run_deferred_gpu(gpu_rx, viewport, vsync, own_desktop, move |gpu| {
         let mut play = tail.finish(gpu)?;
         play.draw_assets = super::DrawAssets::Window.effective();
@@ -141,7 +120,7 @@ pub(super) fn run_from_standby(mut parked: super::ParkedPlay, session: Option<mp
             play.keep_server_rate();
         }
         let gamepads = if own { Gamepads::None } else { Gamepads::threaded() };
-        let mut app = PlayApp::new(play, session, out, gamepads, true);
+        let mut app = PlayApp::new(play, None, out, gamepads);
         app.own_desktop = own;
         app.flags = flags;
         app.fullscreen = fullscreen;
@@ -207,8 +186,8 @@ pub(super) struct PlayApp {
     pub(super) shown: egui::Rect,
     /// The modifier keys held (LeftShift, LeftControl, LeftAlt), where the window gives no keys of its own (`window_keys`)
     modifiers: [bool; 3],
-    /// The window's own key events since the last frame (direct.rs sets them each frame); none in eframe's window, whose keys are
-    /// egui's
+    /// The window's own key events since the last frame (direct.rs sets them each frame); none in the second pass egui runs
+    /// of a frame that discarded its first
     pub(super) window_keys: Option<Vec<keys::WindowKey>>,
     /// The keys the game was given down: their releases are the game's wherever they come
     game_keys: Vec<&'static str>,
@@ -221,8 +200,8 @@ pub(super) struct PlayApp {
     gamepads: Gamepads,
     /// Each gamepad's sticks' positions as last sent (left, right), by its number
     sticks: HashMap<usize, [(f32, f32); 2]>,
-    /// UserInputService's mouse state read through a cache ([`MouseCache`]); none: read afresh each frame
-    mouse_cache: Option<MouseCache>,
+    /// UserInputService's mouse state read through a cache ([`MouseCache`])
+    mouse_cache: MouseCache,
     session: Option<mpsc::Receiver<Value>>,
     out: std::path::PathBuf,
     stats: stdio::Stats,
@@ -260,8 +239,7 @@ pub(super) struct PlayApp {
 }
 
 impl PlayApp {
-    /// `cached`: the mouse state read through [`MouseCache`].
-    fn new(play: Play, session: Option<mpsc::Receiver<Value>>, out: std::path::PathBuf, gamepads: Gamepads, cached: bool) -> Self {
+    fn new(play: Play, session: Option<mpsc::Receiver<Value>>, out: std::path::PathBuf, gamepads: Gamepads) -> Self {
         if session.is_some() {
             stdio::reply(&json!({"type": "ready", "viewport": play.viewport(), "scale": play.scale()}));
         }
@@ -277,7 +255,7 @@ impl PlayApp {
             fingers: HashMap::new(),
             gamepads,
             sticks: HashMap::new(),
-            mouse_cache: cached.then(MouseCache::default),
+            mouse_cache: MouseCache::default(),
             session,
             out,
             stats: stdio::Stats::default(),
@@ -371,8 +349,7 @@ impl PlayApp {
         let typing = ctx.wants_keyboard_input();
         let pointer = ctx.input(|input| input.pointer.latest_pos());
         let touch = self.play.engine().profile().device.kind().touch();
-        let own_keys = placed.is_some();
-        if !own_keys {
+        if placed.is_none() {
             for event in keys::modifier_inputs(&mut self.modifiers, modifiers) {
                 self.play.input(event);
             }
@@ -387,12 +364,6 @@ impl PlayApp {
                 continue;
             }
             match event {
-                egui::Event::Key { .. } if own_keys => {}
-                egui::Event::Key { key, physical_key, pressed, .. } => {
-                    if let Some(code) = keys::key_code(physical_key.unwrap_or(key).name()) {
-                        self.game_key(keys::WindowKey { code, down: pressed, at: index, shown: true }, typing);
-                    }
-                }
                 egui::Event::Text(_) | egui::Event::Paste(_) if typing => {}
                 egui::Event::Text(text) => self.play.input(json!({"type": "text", "text": text})),
                 egui::Event::Paste(text) => self.play.input(json!({"type": "paste", "text": text})),
@@ -498,9 +469,8 @@ impl PlayApp {
 
     /// The gamepads' buttons and sticks since the last frame.
     fn gamepad_input(&mut self) {
-        let pads = match &mut self.gamepads {
+        let pads: Vec<Pad> = match &self.gamepads {
             Gamepads::None => return,
-            Gamepads::Polled(gilrs) => polled(gilrs),
             Gamepads::Threaded(pads) => pads.try_iter().collect(),
         };
         if pads.is_empty() {
@@ -670,16 +640,10 @@ impl PlayApp {
     /// it (the moves then come as deltas), MouseIconEnabled false hides it. While the console or the MicroProfiler is
     /// open the mouse is the window's, never locked and the cursor shown, and so it is over a point of the window's.
     fn cursor(&mut self, ctx: &egui::Context) {
-        let (behavior, icon) = match self.mouse_cache.as_mut() {
-            Some(cache) => cache.read(&self.play),
-            None => {
-                let (behavior, icon) = mouse_state(&self.play);
-                (MouseLock::of(&behavior), icon)
-            }
-        };
+        let (behavior, icon) = self.mouse_cache.read(&self.play);
         // (a Modal button on screen frees a mouse locked to the centre: the input layer's `centre_freed`)
         let behavior = if behavior == MouseLock::Center && centre_freed(&self.play) { MouseLock::Free } else { behavior };
-        let free = self.console.open || self.overlay.micro_open();
+        let free = self.console.open || self.overlay.micro;
         let lock = !free && behavior != MouseLock::Free;
         let locking = lock && self.locked.is_none();
         if locking {
@@ -724,18 +688,6 @@ impl PlayApp {
     }
 }
 
-/// Shows a texture of the frame in eframe's window, made an egui texture once and pointed at the new view after.
-fn show(render_state: &egui_wgpu::RenderState, slot: Option<egui::TextureId>, view: &wgpu::TextureView) -> egui::TextureId {
-    let mut renderer = render_state.renderer.write();
-    match slot {
-        Some(id) => {
-            renderer.update_egui_texture_from_wgpu_texture(&render_state.device, view, wgpu::FilterMode::Linear, id);
-            id
-        }
-        None => renderer.register_native_texture(&render_state.device, view, wgpu::FilterMode::Linear),
-    }
-}
-
 /// How the client's MouseBehavior holds the mouse.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MouseLock {
@@ -756,8 +708,9 @@ impl MouseLock {
     }
 }
 
-/// [`mouse_state`]'s reading with UserInputService found once (a service, once made, stays: it is parent-locked), the
-/// two properties' names resolved once, and MouseBehavior's item named again only when it changes.
+/// The client's UserInputService.MouseBehavior and MouseIconEnabled (true until a script turns it off: the input layer's
+/// reading, not reflection's default), with UserInputService found once (a service, once made, stays: it is parent-locked),
+/// the two properties' names resolved once, and MouseBehavior's item named again only when it changes.
 #[derive(Default)]
 struct MouseCache {
     service: Option<crate::engine::InstanceId>,
@@ -799,11 +752,9 @@ impl MouseCache {
     }
 }
 
-/// The window's gamepads: gilrs polled on the window's thread each frame (eframe's window), or read on a thread of their
-/// own and handed over ([`Gamepads::threaded`]).
+/// The window's gamepads, read on a thread of their own and handed over ([`Gamepads::threaded`]).
 pub(super) enum Gamepads {
     None,
-    Polled(Box<gilrs::Gilrs>),
     Threaded(mpsc::Receiver<Pad>),
 }
 
@@ -837,16 +788,6 @@ fn micro(gamepad: gilrs::Gamepad<'_>) -> bool {
 }
 
 impl Gamepads {
-    fn polled() -> Self {
-        match gilrs::Gilrs::new() {
-            Ok(gilrs) => Self::Polled(Box::new(gilrs)),
-            Err(error) => {
-                eprintln!("r-interface play: no gamepads ({error})");
-                Self::None
-            }
-        }
-    }
-
     /// gilrs on a thread of its own (`r-interface-gamepad`), waiting for its events: the window takes them each frame without
     /// polling gilrs.
     fn threaded() -> Self {
@@ -884,15 +825,6 @@ impl Gamepads {
     }
 }
 
-/// The events gilrs holds, each read as the window gives it ([`pad_of`]) once all are taken.
-fn polled(gilrs: &mut gilrs::Gilrs) -> Vec<Pad> {
-    let mut events = Vec::new();
-    while let Some(event) = gilrs.next_event() {
-        events.push(event);
-    }
-    events.into_iter().filter_map(|event| pad_of(gilrs, event)).collect()
-}
-
 /// A gilrs event as the window gives it: a button with a key code, or an axis that moved (its gamepad's sticks now).
 fn pad_of(gilrs: &gilrs::Gilrs, gilrs::Event { id, event, .. }: gilrs::Event) -> Option<Pad> {
     let number = usize::from(id) + 1;
@@ -917,27 +849,6 @@ fn pad_of(gilrs: &gilrs::Gilrs, gilrs::Event { id, event, .. }: gilrs::Event) ->
 fn centre_freed(play: &Play) -> bool {
     let engine = play.engine();
     crate::engine::input::get(engine).is_some_and(|input| input.centre_freed(engine, &engine.state.borrow()))
-}
-
-/// The client's UserInputService.MouseBehavior (its item's name) and MouseIconEnabled (true until a script turns it off:
-/// the input layer's reading, not reflection's default).
-fn mouse_state(play: &Play) -> (String, bool) {
-    let engine = play.engine();
-    let game = engine.world().game;
-    let Some(service) = crate::engine::services::find_service(engine, game, "UserInputService") else { return ("Default".into(), true) };
-    let state = engine.state.borrow();
-    let behavior = engine
-        .reflection
-        .name_id("MouseBehavior")
-        .and_then(|name| state.dom.raw_get(service, name))
-        .and_then(|value| match value {
-            crate::engine::value::Value::EnumItem(item) => Some(engine.reflection.enum_item_info(*item).name.to_string()),
-            _ => None,
-        })
-        .unwrap_or_else(|| "Default".into());
-    drop(state);
-    let icon = crate::engine::input::get(engine).is_none_or(|input| input.mouse_icon_enabled(engine));
-    (behavior, icon)
 }
 
 /// A window's redraw beside the app's frame (direct.rs), in ms: the last redraw's egui (its frame's end and the tessellation),
@@ -1014,7 +925,7 @@ impl PlayApp {
                     stdio::reply(&reply);
                     continue;
                 }
-                let reply = stdio::window_command(&mut self.play, &command, &self.out, &self.stats);
+                let reply = stdio::window_command(&mut self.play, &command, &self.out, &mut self.stats);
                 stdio::reply(&reply);
             }
         }
@@ -1086,54 +997,6 @@ impl PlayApp {
         drop(frame_scope);
         crate::microprofile::frame(self.micro_frames, micro_started, crate::microprofile::now());
         self.micro_frames += 1;
-    }
-}
-
-/// eframe's window (`R_INTERFACE_PLAY_EFRAME=1`): the frame painted as two egui images over a black panel.
-struct EframeApp {
-    app: PlayApp,
-    render_state: egui_wgpu::RenderState,
-    world: Option<egui::TextureId>,
-    gui: Option<(egui::TextureId, u64)>,
-}
-
-impl eframe::App for EframeApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let Self { app, render_state, world, gui } = self;
-        app.frame(ctx, |app, ctx, drawn| {
-            if let Some(drawn) = drawn {
-                let view = drawn.world.create_view(&Default::default());
-                *world = Some(show(render_state, *world, &view));
-                let gui_id = match *gui {
-                    Some((id, kept)) if kept == drawn.generation => show(render_state, Some(id), &drawn.gui),
-                    Some((id, _)) => {
-                        render_state.renderer.write().free_texture(&id);
-                        show(render_state, None, &drawn.gui)
-                    }
-                    None => show(render_state, None, &drawn.gui),
-                };
-                *gui = Some((gui_id, drawn.generation));
-            }
-            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ctx, |ui| {
-                let rect = letterbox(ui.max_rect(), app.play.viewport());
-                app.shown = rect;
-                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                if let Some(world) = *world {
-                    ui.painter().image(world, rect, uv, egui::Color32::WHITE);
-                }
-                if let Some((gui, _)) = *gui {
-                    ui.painter().image(gui, rect, uv, egui::Color32::WHITE);
-                }
-                if let Some(error) = &app.error {
-                    ui.painter().text(rect.left_bottom() + egui::vec2(8.0, -8.0), egui::Align2::LEFT_BOTTOM, error, egui::FontId::monospace(14.0), egui::Color32::LIGHT_RED);
-                }
-            });
-        });
-        ctx.request_repaint();
-    }
-
-    fn on_exit(&mut self) {
-        self.app.exit();
     }
 }
 

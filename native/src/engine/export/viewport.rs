@@ -1,6 +1,5 @@
-//! A content-addressed 3D snapshot. The 3D helper reconstructs its DOM and r-object (r-object)
-//! draws it; the resulting
-//! transparent texture takes the same clipping, tint and compositing path as every other image.
+//! A content-addressed 3D snapshot. The 3D helper reconstructs its DOM and r-object draws it; the
+//! resulting transparent texture takes the same clipping, tint and compositing path as every other image.
 use super::*;
 use rbx_dom_weak::types::Variant;
 use sha2::{Digest, Sha256};
@@ -85,8 +84,6 @@ struct Cached {
 pub(super) struct InstanceCache {
     cached: rustc_hash::FxHashMap<InstanceId, Cached>,
     snapshots: u64,
-    /// Entries made (not reused), counted
-    built: u64,
 }
 
 /// Snapshots or reused entries [`verify_instances`] found different from their instances made anew
@@ -113,7 +110,7 @@ fn verify_instances() -> bool {
 thread_local! {
     /// A test's [`verify_instances`]
     pub(super) static VERIFY_IN_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Entries a retained session made on this thread (InstanceCache::built), for a test
+    /// Entries a retained session made (not reused) on this thread, for a test
     pub(super) static BUILT_IN_TEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -188,7 +185,6 @@ impl SnapshotInstances {
             self.push(&cached.bytes);
             return cached.entry.clone();
         }
-        cache.built += 1;
         #[cfg(test)]
         BUILT_IN_TEST.with(|built| built.set(built.get() + 1));
         let entry = snapshot_object(instance_entry(ctx, current, parent));

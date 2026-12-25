@@ -160,8 +160,6 @@ impl Drop for Scope {
 
 /// Installs `env` as this thread's job environment until the returned scope is dropped.
 pub fn enter(env: Arc<JobEnv>) -> Scope {
-    // (the text module reads its variables through here from now on: it is also built without this one)
-    let _ = super::text::VARIABLE.set(var);
     Scope(CURRENT.with(|current| current.borrow_mut().replace(env)))
 }
 

@@ -8,7 +8,7 @@ use mlua::prelude::*;
 
 use super::{
     Engine,
-    lua::{self as engine_lua, globals::CallOutcome},
+    lua as engine_lua,
     scheduler,
 };
 
@@ -32,18 +32,7 @@ fn start() -> (Lua, Rc<Engine>) {
 /// Runs `source` on a scheduler thread with the shared globals; returns the output lines
 /// ("kind: message") after flushing deferred work.
 fn run(lua: &Lua, engine: &Rc<Engine>, source: &str) -> Vec<String> {
-    // A script environment (script = a detached ModuleScript named Test, require)
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        super::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(lua, engine, script).expect("environment");
-    let function = lua.load(source).set_name("=Test").set_environment(env).into_function().expect("compile");
-    let call = engine_lua::globals::call(lua, engine, function, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("test script failed: {message}");
-    }
+    super::run_script(lua, engine, source, "test script failed", &|_, _| Ok(()));
     lines(engine)
 }
 

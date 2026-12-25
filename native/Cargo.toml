@@ -179,8 +179,6 @@ codegen-units = 256
 [profile.iter]
 inherits = "release"
 lto = "off"
-debug-assertions = false
-overflow-checks = false
 
 [profile.iter.package.r-interface]
 opt-level = 1

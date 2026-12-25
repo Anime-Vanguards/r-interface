@@ -86,8 +86,6 @@ pub struct ImageLayer {
     pub width: u32,
     pub height: u32,
     pub rgba: Arc<[u8]>,
-    /// False for CanvasGroup source-image blending, true for normal screen layers.
-    pub premultiplied: bool,
 }
 
 /// A layer whose pixels come from `job` (run later: DrawPreparer queues a frame's jobs and runs
@@ -97,7 +95,6 @@ pub struct PendingLayer {
     pub y: i32,
     pub width: u32,
     pub height: u32,
-    pub premultiplied: bool,
     pub key: String,
     pub source: Arc<[u8]>,
     pub job: Box<dyn FnOnce() -> Vec<u8> + Send>,
@@ -115,7 +112,6 @@ impl PendingLayer {
             width: self.width,
             height: self.height,
             rgba: rgba.into(),
-            premultiplied: self.premultiplied,
         };
         cache.store_with(self.key, layer, self.source, started, self.probation)
     }
@@ -135,7 +131,7 @@ struct MipEntry {
 struct SampleEntry {
     values: Arc<[f32]>,
     used: u64,
-    _source: Arc<[u8]>,
+    _source: Option<Arc<[u8]>>,
 }
 struct LayerEntry {
     layer: ImageLayer,
@@ -201,7 +197,7 @@ pub struct ImageCache {
 impl ImageCache {
     /// Holds the cache to `bytes` in all from now on: what was used least recently (a layer, a mip chain, a quad's
     /// samples) leaves first. A drawer whose scenes change every frame (the play run's world GUIs) keeps its memory
-    /// bounded; the taps' own small budget stays outside it.
+    /// bounded; the taps, which keep to a small budget of their own, count towards it.
     pub fn limit_to(&mut self, bytes: usize) {
         self.limit = Some(bytes);
         self.trim();
@@ -289,7 +285,7 @@ impl ImageCache {
         }
         let values: Arc<[f32]> =
             sample_quad(levels, width, height, quad, SamplingGrid::pixels(width, height), &mut self.taps).into();
-        self.keep_values(key, values.clone(), source);
+        self.keep_source_values(key, values.clone(), Some(source.rgba.clone()));
         values
     }
     /// The quad's samples (quad_samples) if kept, else what its job needs to sample it (the slot it fills is kept
@@ -312,7 +308,7 @@ impl ImageCache {
             return QuadValues::Ready(entry.values.clone());
         }
         let slot = Arc::new(std::sync::OnceLock::new());
-        self.pending_samples.push((key, source.rgba.clone(), slot.clone()));
+        self.pending_samples.push((key, Some(source.rgba.clone()), slot.clone()));
         QuadValues::Later { levels, quad, slot }
     }
     /// Keeps the samples this frame's image jobs computed (samples_or_later)
@@ -334,10 +330,8 @@ impl ImageCache {
     /// it beside the frame's other layers, not the GUI thread, and it is kept after the frame's jobs ran
     /// (keep_pending_samples). An image whose size animates (a UIScale tween) needs a new mask every frame: ~0.3 ms
     /// each on the GUI thread, 9 ms in a menu's opening frames (FREEZE-1). R_INTERFACE_IMAGE_MASK_LATER=0: made here.
-    #[allow(clippy::too_many_arguments)]
     fn mask_or_later(
         &mut self,
-        source: &TextureAsset,
         w: usize,
         h: usize,
         span: [f64; 2],
@@ -356,18 +350,16 @@ impl ImageCache {
         }
         if later && mask_later_enabled() {
             let slot = Arc::new(std::sync::OnceLock::new());
-            self.pending_samples.push((key, source.rgba.clone(), slot.clone()));
+            self.pending_samples.push((key, None, slot.clone()));
             return QuadMask::Later { w, h, span, radii, block, slot };
         }
         let values: Arc<[f32]> = quad_corner_mask(w, h, span, radii, block).into();
-        self.keep_values(key, values.clone(), source);
+        self.keep_source_values(key, values.clone(), None);
         QuadMask::Ready(values)
     }
-    /// Keeps `values` (a quad's samples or mask) under `key` within the samples' budget, least recently used out first
-    fn keep_values(&mut self, key: String, values: Arc<[f32]>, source: &TextureAsset) {
-        self.keep_source_values(key, values, source.rgba.clone());
-    }
-    fn keep_source_values(&mut self, key: String, values: Arc<[f32]>, source: Arc<[u8]>) {
+    /// Keeps `values` (a quad's samples or mask) under `key` within the samples' budget, least recently used out first.
+    /// `source`: what the samples were taken from, whose address is in their key (a mask has none)
+    fn keep_source_values(&mut self, key: String, values: Arc<[f32]>, source: Option<Arc<[u8]>>) {
         const BUDGET: usize = 64 * 1024 * 1024;
         let bytes = values.len() * 4;
         if bytes <= BUDGET {
@@ -959,9 +951,8 @@ fn layer(
     width: usize,
     height: usize,
     pixels: Vec<f32>,
-    premultiplied: bool,
 ) -> ImageLayer {
-    let mut rgba: Vec<u8> = if rayon::current_thread_index().is_none()
+    let rgba: Vec<u8> = if rayon::current_thread_index().is_none()
         && pixels.len() >= super::sampling::PARALLEL_PIXELS * 4
     {
         use rayon::prelude::*;
@@ -969,16 +960,12 @@ fn layer(
     } else {
         pixels.into_iter().map(|v| gpu8(v as f64)).collect()
     };
-    if premultiplied {
-        premultiply_bytes(&mut rgba);
-    }
     ImageLayer {
         x,
         y,
         width: width as u32,
         height: height as u32,
         rgba: rgba.into(),
-        premultiplied,
     }
 }
 pub(crate) fn dims(w: f64, h: f64) -> Option<(usize, usize)> {
@@ -1011,8 +998,8 @@ pub fn prepare_image(
     })
 }
 
-/// A deferred job's quad samples: their key, the source they pin and the slot the job fills
-type PendingSamples = (String, Arc<[u8]>, Arc<std::sync::OnceLock<Arc<[f32]>>>);
+/// A deferred job's quad samples or mask: their key, the source the samples pin and the slot the job fills
+type PendingSamples = (String, Option<Arc<[u8]>>, Arc<std::sync::OnceLock<Arc<[f32]>>>);
 
 /// A quad's samples (ImageCache::quad_samples), or what a job needs to sample them (ImageCache::samples_or_later)
 enum QuadValues {
@@ -1078,7 +1065,7 @@ fn samples_later_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_IMAGE_SAMPLES_LATER").as_deref() != Ok("0"))
 }
 
-/// R_INTERFACE_IMAGE_MASK_CACHE=0: a gradient image's corner mask is made anew for every miss (ImageCache::quad_mask)
+/// R_INTERFACE_IMAGE_MASK_CACHE=0: a gradient image's corner mask is made anew for every miss (ImageCache::mask_or_later)
 fn mask_cache_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_IMAGE_MASK_CACHE").as_deref() != Ok("0"))
@@ -1090,8 +1077,7 @@ pub fn image_pool_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_IMAGE_POOL").as_deref() != Ok("0"))
 }
 
-/// prepare_image, with a snapped image's miss left to its job (PendingLayer) when `deferred`: its texture
-/// samples are read now (ImageCache::quad_samples), its mask, gradient and shading in the job
+/// prepare_image, with a snapped image's miss left to its job (PendingLayer) when `deferred`
 #[allow(clippy::too_many_arguments)]
 pub fn plan_image(
     node: &Value,
@@ -1160,7 +1146,7 @@ pub(super) fn plan_image_part(
     };
     let key = if translation_invariant {
         // Raw positions may round differently at another magnitude. Key the actual snapped
-        // quad geometry relative to the layer, exactly as the canonical JS image cache does.
+        // quad geometry relative to the layer.
         let placed: Vec<_> = quads
             .iter()
             .map(|q| {
@@ -1231,7 +1217,6 @@ pub(super) fn plan_image_part(
     // The layer: the rect, or its part that shows
     let layer = shown.unwrap_or(Rect::new(rect.x, rect.y, rect.w, rect.h));
     let (w, h) = dims(layer.w, layer.h)?;
-    // Each quad's samples (kept by the cache) are read now; the rest of the shading needs no cache
     let mut work = Vec::with_capacity(quads.len());
     for quad in quads {
         let (x0, y0, x1, y1) = (
@@ -1294,7 +1279,6 @@ pub(super) fn plan_image_part(
                 };
             }
             cache.mask_or_later(
-                texture,
                 qw,
                 qh,
                 quad.mask_span([qw as f64, qh as f64]),
@@ -1390,7 +1374,6 @@ pub(super) fn plan_image_part(
         y: layer.y as i32,
         width: w as u32,
         height: h as u32,
-        premultiplied: false,
         key,
         source: texture.rgba.clone(),
         job: Box::new(shade_all),
@@ -1399,17 +1382,7 @@ pub(super) fn plan_image_part(
     if deferred {
         return Some(PlannedLayer::Pending(pending));
     }
-    // (a synchronous miss is timed from the lookup, as always)
-    let rgba = (pending.job)();
-    let layer = ImageLayer {
-        x: pending.x,
-        y: pending.y,
-        width: pending.width,
-        height: pending.height,
-        rgba: rgba.into(),
-        premultiplied: false,
-    };
-    Some(PlannedLayer::Ready(cache.store_with(pending.key, layer, pending.source, started, probation)))
+    Some(PlannedLayer::Ready(pending.finish(cache)))
 }
 
 /// Coverage of a rotated image quad at local point (px, py) from its centre (half size hw x hh): a plain quad gets a
@@ -1639,9 +1612,10 @@ fn rotated_image(
             ));
         }
     }
-    Some(layer(bx as i32, by as i32, w, h, out, false))
+    Some(layer(bx as i32, by as i32, w, h, out))
 }
 
+/// prepare_texture_image, with a miss's pixels left to its job (PendingLayer)
 pub fn plan_texture_image(
     node: &Value,
     texture: &TextureAsset,
@@ -1743,7 +1717,6 @@ pub fn plan_texture_image(
                 wrap: q.wrap,
                 unrounded: q.unrounded,
                 span: q.mask_span([qw, qh]),
-                origin: [tx0, ty0],
                 // Only a UIGradient reads group texture positions
                 at: gradient.map(|_| [tx0, ty0]),
             })
@@ -1871,14 +1844,13 @@ pub fn plan_texture_image(
                 }
             }
         }
-        layer(0, 0, w, h, out, false).rgba.to_vec()
+        layer(0, 0, w, h, out).rgba.to_vec()
     };
     Some(PlannedLayer::Pending(PendingLayer {
         x: x0 as i32,
         y: y0 as i32,
         width: w as u32,
         height: h as u32,
-        premultiplied: false,
         key,
         source: texture.rgba.clone(),
         job: Box::new(raster),
@@ -1898,13 +1870,11 @@ struct QuadJob {
     uv: [f64; 4],
     wrap: bool,
     unrounded: bool,
-    /// The UICorner mask's rounded rect in device px (ImageQuad::mask_span) and the quad's first texel
+    /// The UICorner mask's rounded rect in device px (ImageQuad::mask_span)
     span: [f64; 2],
-    origin: [f64; 2],
     at: Option<[f64; 2]>,
 }
 
-/// prepare_texture_image, with a miss's pixels left to its job (PendingLayer)
 pub fn prepare_texture_image(
     node: &Value,
     texture: &TextureAsset,
@@ -2006,7 +1976,6 @@ mod texture_mask_tests {
                     panic!("a miss is planned as a job")
                 };
                 assert_eq!((pending.x, pending.y, pending.width, pending.height), (sync.x, sync.y, sync.width, sync.height));
-                assert!(!pending.premultiplied && !sync.premultiplied);
                 assert!(sync.rgba[..] == (pending.job)()[..], "{node} {radii:?}");
             }
         }
@@ -2126,7 +2095,6 @@ mod cache_tests {
             width: 1,
             height: 1,
             rgba: vec![0; 4].into(),
-            premultiplied: true,
         };
         for i in 0..512 {
             assert!(cache.cached(&format!("first:{i}")).is_none());
@@ -2164,7 +2132,7 @@ mod cache_tests {
     fn a_limited_cache_keeps_what_was_used_last_within_its_limit() {
         let mut cache = ImageCache::default();
         cache.limit_to(1024 * 1024);
-        let layer = |fill: u8| ImageLayer { x: 0, y: 0, width: 256, height: 256, rgba: vec![fill; 256 * 256 * 4].into(), premultiplied: true };
+        let layer = |fill: u8| ImageLayer { x: 0, y: 0, width: 256, height: 256, rgba: vec![fill; 256 * 256 * 4].into() };
         let source: Arc<[u8]> = Vec::new().into();
         for i in 0..8u8 {
             cache.store(format!("layer:{i}"), layer(i), source.clone(), Instant::now());
@@ -2184,7 +2152,7 @@ mod cache_tests {
     fn probation_layers_leave_first_unless_hit() {
         let mut cache = ImageCache::default();
         let source: Arc<[u8]> = Vec::new().into();
-        let pixel = ImageLayer { x: 0, y: 0, width: 1, height: 1, rgba: vec![0; 4].into(), premultiplied: true };
+        let pixel = ImageLayer { x: 0, y: 0, width: 1, height: 1, rgba: vec![0; 4].into() };
         for i in 0..100 {
             cache.store(format!("kept:{i}"), pixel.clone(), source.clone(), Instant::now());
         }
@@ -2206,7 +2174,7 @@ mod cache_tests {
     fn probation_is_bounded_by_bytes_and_returning_layers_stay() {
         let mut cache = ImageCache::default();
         let source: Arc<[u8]> = Vec::new().into();
-        let big = |n: u8| ImageLayer { x: 0, y: 0, width: 1024, height: 1024, rgba: vec![n; 1024 * 1024 * 4].into(), premultiplied: true };
+        let big = |n: u8| ImageLayer { x: 0, y: 0, width: 1024, height: 1024, rgba: vec![n; 1024 * 1024 * 4].into() };
         cache.store("kept".into(), big(0), source.clone(), Instant::now());
         for i in 0..20 {
             cache.store_with(format!("frame:{i}"), big(1), source.clone(), Instant::now(), true);

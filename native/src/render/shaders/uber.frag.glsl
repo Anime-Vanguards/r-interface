@@ -8,7 +8,7 @@
 // calibrated arithmetic and its evaluation order as they are.
 #version 450
 // Variants (gpu.rs Pipelines: one pipeline per variant, all from this source). R_INTERFACE_KINDS_CORE keeps the kinds 1, 15
-// and 18 in main, R_INTERFACE_KINDS_IMAGE 6 and 7, R_INTERFACE_KINDS_EFFECTS 2, 3, 5 and 13, R_INTERFACE_KINDS_COMPOSITE 11 and 17; with
+// and 18 in main, R_INTERFACE_KINDS_IMAGE 6 and 7, R_INTERFACE_KINDS_EFFECTS 3 and 5, R_INTERFACE_KINDS_COMPOSITE 11 and 17; with
 // none defined main draws every kind. What a variant leaves out is whole kinds: the arithmetic of the kinds it
 // keeps is the text below, the same in every variant. R_INTERFACE_DATA_BUFFER reads the records from a storage buffer
 // (desktop) in place of the record texture (WebGL2, GLES).
@@ -59,10 +59,9 @@ layout(location=0) out vec4 outColor;
 
 // HLSL (ANGLE/D3D11) rejects discard inside helper functions: helpers flag it and main discards
 bool gDiscard = false;
-// The paint (paintFloat) and image UIGradient factors (imageGradient) at this pixel, evaluated once in main:
+// The paint (paintFloat) at this pixel, evaluated once in main:
 // FXC inlines every call, and a gradient pipeline per call site made the program compile 5x slower
 vec4 gPaint = vec4(0.0);
-vec4 gImageGradient = vec4(1.0);
 #define DISCARD { gDiscard = true; return vec4(0.0); }
 
 vec4 rec(int i) {
@@ -137,38 +136,6 @@ vec4 fromBytes(ivec4 c) {
 	return vec4(c) / 255.0;
 }
 
-// floor(v * 255 + 0.5) of a float32 v evaluated exactly, as float64 gives it (v * 255 never rounds there):
-// the CPU side stores float32 values and quantizes them in float64
-int byteOf(float v) {
-	if (!(v > 0.0)) {
-		return 0;
-	}
-	if (v >= 1.0) {
-		return 255;
-	}
-	uint bits = floatBitsToUint(v);
-	int exponent = int((bits >> 23) & 255u) - 127;
-	if (exponent < -127 + 1) {
-		return 0;
-	}
-	uint mantissa = (bits & 0x7FFFFFu) | 0x800000u;
-	int shift = 23 - exponent;
-	uint product = mantissa * 255u;
-	if (shift > 32) {
-		return 0;
-	}
-	if (shift == 32) {
-		return product >= 0x80000000u ? 1 : 0;
-	}
-	uint q = product >> uint(shift);
-	uint rest = product - (q << uint(shift));
-	return int(q) + (rest >= (1u << uint(shift - 1)) ? 1 : 0);
-}
-
-ivec4 bytesOf(vec4 v) {
-	return ivec4(byteOf(v.r), byteOf(v.g), byteOf(v.b), byteOf(v.a));
-}
-
 // The hardware's float -> unorm8 conversion (truncate to 12 bits, round half down to 8 bits)
 int conv12(float x) {
 	int t = int(floor(clamp(x, 0.0, 1.0) * 4096.0));
@@ -214,20 +181,6 @@ int gpu8Tinted(float q, int t) {
 ivec3 unpackRgb(float packed) {
 	int p = int(packed);
 	return ivec3((p >> 16) & 255, (p >> 8) & 255, p & 255);
-}
-
-// Lookup rows: 0-255 the unpremultiply u(P = x, A = y) = round(P * 255 / A) (gpu.rs default_lut_bytes; the
-// retired browser renderer measured getImageData's table instead); dynamic rows above hold per-value tables
-int lut(int row, int x) {
-	return toByte(texelFetch(sampler2D(uLut, uPointSampler), ivec2(x, row), 0).r);
-}
-
-ivec3 lut3(int row, ivec3 x) {
-	return ivec3(toByte(texelFetch(sampler2D(uLut, uPointSampler), ivec2(x.r, row), 0).r), toByte(texelFetch(sampler2D(uLut, uPointSampler), ivec2(x.g, row), 0).g), toByte(texelFetch(sampler2D(uLut, uPointSampler), ivec2(x.b, row), 0).b));
-}
-
-ivec3 unpremul(ivec3 c, int a) {
-	return ivec3(lut(a, c.r), lut(a, c.g), lut(a, c.b));
 }
 
 // Gradients, as Chrome 153's Skia (Ganesh) shades a canvas linear gradient (GrGradientShader.cpp; the
@@ -317,23 +270,12 @@ vec4 gradientColor(int g, vec2 X, vec2 ditherOrigin) {
 }
 
 // Paint blocks (2 texels, paint.rs Paint::write, which writes modes 0 and 1): mode 0 = solid premultiplied bytes (0, r, g, b),
-// (a8, 0, 0, 0); mode 1 = gradient (1, block offset, 0, 0), (0, dither origin, 0); mode 2 = gradient
-// layer (2, block offset, atlas x, atlas y), (atlas image slot, layer origin, 0): the bytes the gradient
-// left in its layer, rasterized from the layer's origin (GRADIENT_FILL) into the gradient atlas; an
-// atlas x of -1 (no room) evaluates the gradient instead.
-
-ivec4 layerGradientBytes(vec4 p0, vec4 p1, vec2 X) {
-	ivec2 q = ivec2(floor(X - p1.yz)) + ivec2(p0.zw);
-	return toBytes(imageTexel(int(p1.x), q, 0));
-}
+// (a8, 0, 0, 0); mode 1 = gradient (1, block offset, 0, 0), (0, dither origin, 0).
 
 vec4 paintFloat(int p, vec2 X) {
 	vec4 p0 = rec(p), p1 = rec(p + 1);
 	if (p0.x < 0.5) {
 		return vec4(p0.yzw, p1.x) / 255.0;
-	}
-	if (p0.x > 1.5 && p0.z >= 0.0) {
-		return vec4(layerGradientBytes(p0, p1, X)) / 255.0;
 	}
 	return gradientColor(int(p0.y), X, p1.yz);
 }
@@ -414,17 +356,6 @@ vec4 kindRect(ivec2 P, vec2 X) {
 		}
 	}
 	return gPaint;
-}
-
-// ROUNDED: rect (x, y, w, h), radii (tl, tr, br, bl), paint (the layer's)
-vec4 kindRounded(ivec2 P, vec2 X) {
-	vec4 rect = rec(3);
-	int m = int(floor(cornerCoverage(X - rect.xy - rect.zw * 0.5, rect.zw * 0.5, rec(4)) * 255.0 + 0.5));
-	if (m == 0) {
-		DISCARD
-	}
-	ivec4 layer = conv12(gPaint);
-	return fromBytes(mulDiv255(layer, m));
 }
 
 // ROTATED (fillTransformedRect): inverse (a, b, c, d), (e, f, ox, oy) to rect-centred local space,
@@ -657,8 +588,8 @@ float strokeCoverage(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 radii, 
 
 // STROKE (a turned border stroke with a UIGradient; every other one is a layer from coverage.rs border_stroke_alpha,
 // whose geometry this repeats): rect edges (X0, Y0, X1, Y1) in local space, radii, (outward, inward, device px per GUI
-// px, flags: 1 round joins, 2 bevel, 4 inner, 32 exact slope), inverse (a, b, c, d), (e, f, ox, oy) to local space, (0, alpha, rgb,
-// vertex alpha byte alpha8), (gradient?, a square frame's quads: the record's texel where the hole's corners start, then
+// px, flags: 1 round joins, 2 bevel, 4 inner, 32 exact slope), inverse (a, b, c, d), (e, f, ox, oy) to local space, (0, 0, 0,
+// vertex alpha byte alpha8), (1, a square frame's quads: the record's texel where the hole's corners start, then
 // the outer box's, two texels each, 0: none; 0, 0), gradient paint (source-in over the stroke layer)
 vec4 kindStroke(ivec2 P, vec2 X) {
 	vec4 edges = rec(3), radii = rec(4), prm = rec(5), style = rec(8);
@@ -670,12 +601,8 @@ vec4 kindStroke(ivec2 P, vec2 X) {
 	if (a8 <= 0) {
 		DISCARD
 	}
-	if (rec(9).x > 0.5) {
-		ivec4 g = conv12(gPaint);
-		return fromBytes(mulDiv255(g, a8));
-	}
-	ivec3 rgb = unpackRgb(style.z);
-	return fromBytes(ivec4(mulDiv255(ivec4(rgb, 255), a8).rgb, a8));
+	ivec4 g = conv12(gPaint);
+	return fromBytes(mulDiv255(g, a8));
 }
 
 // Correctly rounded float32 division x / y for x >= 0, y > 0 (normal numbers), as the CPU's
@@ -770,11 +697,10 @@ vec4 hardwareTexel(int slot, vec2 uv, float lod) {
 	return vec4(0.0);
 }
 
-vec4 sampleImageQuad(ivec2 P, out bool ok) {
+vec4 sampleImageQuad(ivec2 P) {
 	vec4 quad = rec(3), info = rec(5), taps = rec(6);
 	int slot = int(info.x), l0 = int(info.y), f = int(info.z), flags = int(info.w);
 	ivec2 ij = P - ivec2(quad.xy);
-	ok = true;
 	if ((flags & 1) != 0) {
 		vec4 head = rec(2);
 		if (head.y > 0.0) {
@@ -800,68 +726,11 @@ vec4 sampleImageQuad(ivec2 P, out bool ok) {
 	return filtered(sum);
 }
 
-// UIGradient multipliers for images (images.rs GradientSampler): block (gx, gy, g0, 0), (colour keys,
-// transparency keys, 0, 0) then colour keys (t, r, g, b) and transparency keys (t, v, 0, 0)
-vec4 imageGradient(int g, vec2 X) {
-	vec4 h = rec(g), counts = rec(g + 1);
-	float t = clamp(h.x * X.x + h.y * X.y + h.z, 0.0, 1.0);
-	int nc = int(counts.x), nt = int(counts.y);
-	vec3 color = vec3(1.0);
-	if (nc > 0) {
-		vec4 k0 = rec(g + 2);
-		if (t <= k0.x) {
-			color = k0.yzw;
-		} else {
-			color = rec(g + 1 + nc).yzw;
-			for (int i = 1; i < nc; i++) {
-				vec4 a = rec(g + 1 + i), b = rec(g + 2 + i);
-				if (t <= b.x) {
-					float f = b.x == a.x ? 0.0 : (t - a.x) / (b.x - a.x);
-					color = a.yzw + (b.yzw - a.yzw) * f;
-					break;
-				}
-			}
-		}
-	}
-	float fade = 0.0;
-	if (nt > 0) {
-		int base = g + 2 + nc;
-		vec4 k0 = rec(base);
-		if (t <= k0.x) {
-			fade = k0.y;
-		} else {
-			fade = rec(base + nt - 1).y;
-			for (int i = 1; i < nt; i++) {
-				vec4 a = rec(base + i - 1), b = rec(base + i);
-				if (t <= b.x) {
-					float f = b.x == a.x ? 0.0 : (t - a.x) / (b.x - a.x);
-					fade = a.y + (b.y - a.y) * f;
-					break;
-				}
-			}
-		}
-	}
-	return vec4(color, 1.0 - fade);
-}
-
-// Shade (tint, ImageTransparency, UIGradient, corner coverage): the straight colour and alpha
-vec4 shadeValue(vec4 value, vec2 X, float coverage, int tintAt, int gradientAt) {
-	vec4 tint = rec(tintAt);
-	vec4 c = vec4(value.rgb * tint.rgb, value.a * tint.a * coverage);
-	if (rec(gradientAt).x > 0.5) {
-		c *= gImageGradient;
-	}
-	return c;
-}
-
-// Shaded and converted with gpu8. Without a UIGradient the calibrated model multiplies the float32
+// Shaded (tint, ImageTransparency, corner coverage) and converted with gpu8. The calibrated model multiplies the float32
 // sample v by ImageColor3 / 255 and ImageTransparency's alpha8 / 255 in double and rounds once to float32, so
-// the byte is floor(v * b * 4096 / 255) of v exactly (gpu8Tinted); a corner coverage below 1 or a gradient
+// the byte is floor(v * b * 4096 / 255) of v exactly (gpu8Tinted); a corner coverage below 1
 // multiplies in float
-ivec4 shadeBytes(vec4 value, vec2 X, float coverage, int tintAt, int gradientAt) {
-	if (rec(gradientAt).x > 0.5) {
-		return conv12(shadeValue(value, X, coverage, tintAt, gradientAt));
-	}
+ivec4 shadeBytes(vec4 value, float coverage, int tintAt) {
 	vec4 tint = rec(tintAt);
 	ivec4 b = ivec4(floor(tint * 255.0 + 0.5));
 	int a = coverage >= 1.0 ? gpu8Tinted(value.a, b.a) : conv12(value.a * tint.a * coverage);
@@ -870,8 +739,8 @@ ivec4 shadeBytes(vec4 value, vec2 X, float coverage, int tintAt, int gradientAt)
 
 // Shaded, converted with gpu8: the straight colour and alpha, which the "image" batch blend mixes with the
 // target like Studio, round((c A + D (255 - A)) / 255) with one rounding (notes/images.md: a close button)
-vec4 shadeImage(vec4 value, vec2 X, float coverage, int tintAt, int gradientAt) {
-	ivec4 q = shadeBytes(value, X, coverage, tintAt, gradientAt);
+vec4 shadeImage(vec4 value, float coverage, int tintAt) {
+	ivec4 q = shadeBytes(value, coverage, tintAt);
 	if (q.a <= 0) {
 		DISCARD
 	}
@@ -880,7 +749,7 @@ vec4 shadeImage(vec4 value, vec2 X, float coverage, int tintAt, int gradientAt) 
 
 // IMAGE (snapped quad, image_records.rs snapped_image_records): quad (X0, Y0, W, H), node rect (L, T, R, B),
 // (slot, l0, f, flags: 1 pixelated, 4 corner mask), tap offsets, tint + fade, corner (mask slot, the mask's x and y
-// in the quad, 0), gradient (flag, offset). A resampled CanvasGroup's images are drawn into its texture on the CPU
+// in the quad, 0), (0, 0, 0, 0). A resampled CanvasGroup's images are drawn into its texture on the CPU
 // (images.rs plan_texture_image). The output is the straight colour and alpha
 // converted like the GPU; the "image" batch blend mixes it like Studio (on the screen too)
 vec4 kindImage(ivec2 P, vec2 X) {
@@ -888,20 +757,19 @@ vec4 kindImage(ivec2 P, vec2 X) {
 	if (X.x < nodeRect.x || X.x >= nodeRect.z || X.y < nodeRect.y || X.y >= nodeRect.w) {
 		DISCARD
 	}
-	bool ok;
-	vec4 value = sampleImageQuad(P, ok);
+	vec4 value = sampleImageQuad(P);
 	vec4 quad = rec(3);
 	int flags = int(rec(5).w);
 	float coverage = 1.0;
 	if ((flags & 4) != 0) {
 		coverage = imageTexel(int(rec(8).x), P - ivec2(quad.xy) - ivec2(rec(8).yz), 0).r;
 	}
-	return shadeImage(value, X, coverage, 7, 9);
+	return shadeImage(value, coverage, 7);
 }
 
 // IMAGE_ROTATED: inverse, (e, f, ox, oy) to local space, bounds (x0, y0, x1, y1), screen rect,
-// (slot, quads, flags: 1 pixelated, 2 quarter turn, 4 rounded, 8 premultiplied texture, 16 hard edges, 32 gradient field, levels), tint + fade, radii, gradient
-// (flag, offset), the second triangle's inverse and (e, f, ox, oy), the diagonal (a, b, c: the first triangle
+// (slot, quads, flags: 1 pixelated, 2 quarter turn, 4 rounded, 8 premultiplied texture, 16 hard edges, 32 gradient field, levels), tint + fade, radii,
+// (0, 0, 0, 0), the second triangle's inverse and (e, f, ox, oy), the diagonal (a, b, c: the first triangle
 // where a (x - ox) + b (y - oy) + c >= 0; geometry.rs snapped_quad_maps), then from texel 14 per quad
 // (x0, y0, x1, y1), (u0, v0, u1, v1), (lod, wrap, unrounded, 0)
 // (unrounded: a 9-slice part without texels on an axis, which UICorner leaves square: images.rs ImageQuad::unrounded)
@@ -1103,7 +971,7 @@ vec4 kindImageRotated(ivec2 P, vec2 X) {
 		vec4 f = imageTexel(1, P - ivec2(tr.zw), 0);
 		value *= f;
 	}
-	return shadeImage(value, l, coverage, 8, 10);
+	return shadeImage(value, coverage, 8);
 }
 
 // TextBox selection clip (selected glyphs white over the selection, the rest as usual): (mode, count, 0, 0) then rects from texel at; mode 1
@@ -1130,9 +998,8 @@ bool selectionAllowsAt(int at, vec2 X) {
 // GROUP (groups.rs composite_group, texture_group: an axis-aligned CanvasGroup's shaded texture as a straight
 // layer, output straight for the image blend, which blends it once as Studio does): rect in
 // target pixels (x, y, W, H), (flags: 1 tint, 2 corner, 4 gradient, 8 / 16 resampled x / y, opacity
-// byte, x taps offset, y taps offset), (tint bytes, gradient block offset), (corner mask slot, 0, 0, 0),
-// (0, 0, 0, 0); taps (texel a, texel b, w8, 0) per column / row of the N x N texture (uLayer); gradient
-// block as imageGradient's
+// byte, x taps offset, y taps offset), (tint bytes, the gradient field's image slot), (corner mask slot, the mask's
+// first column and row in the rect, 0), (0, 0, 0, 0); taps (texel a, texel b, w8, 0) per column / row of the N x N texture (uLayer)
 vec4 kindGroup(ivec2 P, vec2 X) {
 	vec4 geo = rec(3), info = rec(4), tint = rec(5);
 	int flags = int(info.x);
@@ -1348,11 +1215,6 @@ vec4 kindLayer(ivec2 P, vec2 X) {
 	return fromBytes(v);
 }
 
-// GRADIENT_FILL (gradient atlas pass): a gradient layer's quad from the target origin, paint at rec(3)
-vec4 kindGradientFill(ivec2 P, vec2 X) {
-	return gPaint;
-}
-
 void main() {
 	vec2 X = gl_FragCoord.xy;
 	ivec2 P = ivec2(X);
@@ -1361,7 +1223,7 @@ void main() {
 		discard;
 	}
 	int kind = int(rec(2).x);
-	// Paints and image gradients of the kinds that use them, once
+	// The paints of the kinds that use them, once
 	int paintAt = 0;
 #ifndef R_INTERFACE_NO_CORE
 	if (kind == 1) {
@@ -1369,32 +1231,15 @@ void main() {
 	}
 #endif
 #ifndef R_INTERFACE_NO_EFFECTS
-	if (kind == 2) {
-		paintAt = 5;
-	} else if (kind == 3) {
+	if (kind == 3) {
 		paintAt = 9;
 	} else if (kind == 5 && rec(9).x > 0.5) {
 		paintAt = 10;
-	} else if (kind == 13) {
-		paintAt = 3;
 	}
 #endif
 	if (paintAt > 0) {
 		gPaint = paintFloat(paintAt, X);
 	}
-#ifndef R_INTERFACE_NO_IMAGE
-	int gradientAt = -1;
-	vec2 gradientX = X;
-	if (kind == 6 && rec(9).x > 0.5) {
-		gradientAt = int(rec(9).y);
-	} else if (kind == 7 && rec(10).x > 0.5) {
-		gradientAt = int(rec(10).y);
-		gradientX = toLocal(rec(3), rec(4), X);
-	}
-	if (gradientAt >= 0) {
-		gImageGradient = imageGradient(gradientAt, gradientX);
-	}
-#endif
 	switch (kind) {
 #ifndef R_INTERFACE_NO_CORE
 		case 1: outColor = kindRect(P, X); break;
@@ -1402,10 +1247,8 @@ void main() {
 		case 18: outColor = kindLayer(P, X); break;
 #endif
 #ifndef R_INTERFACE_NO_EFFECTS
-		case 2: outColor = kindRounded(P, X); break;
 		case 3: outColor = kindRotated(P, X); break;
 		case 5: outColor = kindStroke(P, X); break;
-		case 13: outColor = kindGradientFill(P, X); break;
 #endif
 #ifndef R_INTERFACE_NO_IMAGE
 		case 6: outColor = kindImage(P, X); break;

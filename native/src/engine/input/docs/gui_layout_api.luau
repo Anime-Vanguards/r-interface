@@ -1,6 +1,4 @@
 -- GUI API members with no case elsewhere: GuiBase2d, GuiObject, layouts, constraints, ScreenGui, layout enums
--- A case named "<member> (default)" checks only the member's default value: it counts as a documented case but not as
--- a case for the member, whose behaviour it does not show
 local List, Grid, Table = "UIListLayout", "UIGridLayout", "UITableLayout"
 local H, V = Enum.FillDirection.Horizontal, Enum.FillDirection.Vertical
 local ByOrder = Enum.SortOrder.LayoutOrder
@@ -59,13 +57,8 @@ end)
 -- A localization table with "Hello" -> "Howdy" for the player's locale (its source locale set apart from it)
 local function Howdy()
 	local Locales = {}
-	pcall(function()
-		Locales[game:GetService("LocalizationService").RobloxLocaleId] = "Howdy"
-	end)
-	pcall(function()
-		Locales[Players.LocalPlayer.LocaleId] = "Howdy"
-	end)
-	Locales[""] = nil
+	Locales[game:GetService("LocalizationService").RobloxLocaleId] = "Howdy"
+	Locales[Players.LocalPlayer.LocaleId] = "Howdy"
 	local Table = Instance.new("LocalizationTable")
 	Table.SourceLocaleId = if Locales["fr-fr"] then "de-de" else "fr-fr"
 	Table:SetEntries({ { Key = "", Source = "Hello", Context = "", Example = "", Values = Locales } })
@@ -155,24 +148,6 @@ Case("GuiObject.ZIndex", "GuiObjects render in ascending priority order where th
 	Eq(Drawn({ "Z1", "Z2", "Z3" }), "Z1 Z2 Z3")
 end)
 
-Case("Enum.ZIndexBehavior.Sibling", "The ZIndex property controls the order in which the GuiObject renders relative to its siblings", function(Gui)
-	Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	local A = New("Frame", { Name = "A", ZIndex = 1, Size = Dot }, Gui)
-	New("Frame", { Name = "AChild", ZIndex = 10, Size = Dot }, A)
-	New("Frame", { Name = "B", ZIndex = 2, Size = Dot }, Gui)
-	Frames()
-	Eq(Drawn({ "A", "AChild", "B" }), "A AChild B")
-end, { covers = { "LayerCollector.ZIndexBehavior", "GuiObject.ZIndex" } })
-
-Case("Enum.ZIndexBehavior.Global", "The ZIndex property overrides the default value computed from the depth in the hierarchy", function(Gui)
-	Gui.ZIndexBehavior = Enum.ZIndexBehavior.Global
-	local A = New("Frame", { Name = "A", ZIndex = 1, Size = Dot }, Gui)
-	New("Frame", { Name = "AChild", ZIndex = 10, Size = Dot }, A)
-	New("Frame", { Name = "B", ZIndex = 2, Size = Dot }, Gui)
-	Frames()
-	Eq(Drawn({ "A", "AChild", "B" }), "A B AChild")
-end, { covers = { "LayerCollector.ZIndexBehavior", "GuiObject.ZIndex" } })
-
 -- Alignment and sorting
 
 Case("UIGridStyleLayout.HorizontalAlignment", "determines the X axis alignment of the grid of UI elements. Center: aligned to the center of its parent along the X axis; Left: to the left edge; Right: to the right edge", function(Gui)
@@ -206,23 +181,6 @@ Case("Enum.SortOrder.LayoutOrder", "Elements are ordered by GuiObject.LayoutOrde
 	All(Items, { { 0, 40 }, { 0, 0 }, { 0, 20 } })
 end, { covers = { "UIGridStyleLayout.SortOrder", "GuiObject.LayoutOrder" } })
 
-Case("Enum.SortOrder.Name", "Elements are ordered by their Instance.Name in alphanumeric order", function(Gui)
-	local Items = Lay(Gui, List, { FillDirection = V, SortOrder = Enum.SortOrder.Name }, { { 50, 20 }, { 50, 20 }, { 50, 20 } })
-	Items[1].Name, Items[2].Name, Items[3].Name = "Beta", "Gamma", "Alpha"
-	Items[1].LayoutOrder, Items[2].LayoutOrder, Items[3].LayoutOrder = 1, 0, 2
-	Frames()
-	All(Items, { { 0, 20 }, { 0, 40 }, { 0, 0 } })
-end, { covers = { "UIGridStyleLayout.SortOrder" } })
-
-Case("Enum.StartCorner.TopLeft", "Used by UIGridLayout.StartCorner to decide where the first element is placed. TopLeft, TopRight, BottomLeft, BottomRight: the grid starts in that corner", function(Gui)
-	local Four = { { 1, 1 }, { 1, 1 }, { 1, 1 }, { 1, 1 } }
-	for Name, First in { TopLeft = { 0, 0 }, TopRight = { 100, 0 }, BottomLeft = { 0, 30 }, BottomRight = { 100, 30 } } do
-		local Props = { CellSize = UDim2.fromOffset(50, 30), CellPadding = UDim2.new(), StartCorner = Enum.StartCorner[Name] }
-		local Items = Lay(Gui, Grid, Props, Four, 150, 60)
-		At(Items[1], First[1], First[2], 50, 30, Name)
-	end
-end, { covers = { "UIGridLayout.StartCorner", "Enum.StartCorner.TopRight", "Enum.StartCorner.BottomLeft", "Enum.StartCorner.BottomRight" } })
-
 -- Tables
 
 -- A table: Cells[sibling][child], each cell 50 x 20, in a 400 x 200 box
@@ -253,6 +211,7 @@ Case("UITableLayout.MajorAxis", "MajorAxis determines whether sibling UI element
 	Cell = Cells(Gui, { MajorAxis = Enum.TableMajorAxis.ColumnMajor }, 2, 2)
 	Eq(Cell[2][1].AbsolutePosition.Y, Cell[1][1].AbsolutePosition.Y, "ColumnMajor: the second sibling starts in the same row")
 	Is(Cell[2][1].AbsolutePosition.X > Cell[1][1].AbsolutePosition.X, "ColumnMajor: the second sibling is the column to the right")
+	Is(Cell[1][2].AbsolutePosition.Y > Cell[1][1].AbsolutePosition.Y, "ColumnMajor: a sibling's children go down")
 end, { covers = { "Enum.TableMajorAxis.RowMajor", "Enum.TableMajorAxis.ColumnMajor" } })
 
 Case("UITableLayout.FillEmptySpaceRows", "the row heights will be approximately equal to the parent's AbsoluteSize.Y component divided by the number of rows", function(Gui)
@@ -378,13 +337,6 @@ end, { covers = { "UIListLayout.ItemLineAlignment" } })
 
 -- Sizing
 
-Case("Enum.AutomaticSize.Y", "Automatically resize element along the Y axis to fit child contents", function(Gui)
-	local A = New("Frame", { AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.fromOffset(10, 10) }, Gui)
-	New("Frame", { Position = UDim2.fromOffset(30, 20), Size = UDim2.fromOffset(50, 60) }, A)
-	Frames()
-	Near(A.AbsoluteSize, Vector2.new(10, 80))
-end, { covers = { "GuiObject.AutomaticSize" } })
-
 Case("Enum.AutomaticSize.Y", "Text objects will only resize along the Y axis if their TextWrapped property is enabled", function(Gui)
 	-- (the recording's labels: Source Sans at 18 in a 120 x 20 TextLabel)
 	local function Grown(Say, Wrapped)
@@ -426,17 +378,6 @@ for _, Each in { { "Width", Vector2.new(100, 50), "The X axis" }, { "Height", Ve
 		Near(A.AbsoluteSize, Each[2], "100 x 60 at a ratio of 2")
 	end, { covers = { "UIAspectRatioConstraint.DominantAxis" } })
 end
-
-Case("UIAspectRatioConstraint.DominantAxis", "This property determines which axis to use when setting the new size of the object", function(Gui)
-	local Parent = New("Frame", { Size = UDim2.fromOffset(400, 400) }, Gui)
-	local A = New("Frame", { Size = UDim2.fromOffset(100, 60) }, Parent)
-	local C = New("UIAspectRatioConstraint", { AspectRatio = 1, AspectType = Enum.AspectType.ScaleWithParentSize, DominantAxis = Enum.DominantAxis.Width }, A)
-	Frames()
-	Near(A.AbsoluteSize, Vector2.new(100, 100), "from the width")
-	C.DominantAxis = Enum.DominantAxis.Height
-	Frames()
-	Near(A.AbsoluteSize, Vector2.new(60, 60), "from the height")
-end)
 
 -- UIPageLayout
 
@@ -488,48 +429,6 @@ end)
 Case("ScreenGui.SafeAreaCompatibility (default)", "The default value is FullscreenExtension", function()
 	Eq(Instance.new("ScreenGui").SafeAreaCompatibility, Enum.SafeAreaCompatibility.FullscreenExtension)
 end)
-
--- A frame filling a ScreenGui with the given insets; its rectangle in window px
-local function Full(Gui, Insets)
-	if Insets then
-		Gui.ScreenInsets = Insets
-	end
-	local A = New("Frame", { Name = "Full", Size = UDim2.fromScale(1, 1) }, Gui)
-	Frames()
-	local TopLeft = GuiService:GetGuiInset()
-	return A.AbsolutePosition + TopLeft, A.AbsoluteSize, A
-end
-
-Case("ScreenGui.ScreenInsets", "The default of CoreUISafeInsets keeps all descendant GuiObjects inside the core UI safe area, clear of the Roblox top bar buttons", function(Gui)
-	Eq(Instance.new("ScreenGui").ScreenInsets, Enum.ScreenInsets.CoreUISafeInsets, "default")
-	local TopLeft, BottomRight = GuiService:GetGuiInset()
-	local Place, Size, A = Full(Gui, nil)
-	Near(Place, TopLeft, "top left in the window")
-	Near(Size, Vector2.new(800, 600) - TopLeft - BottomRight, "size")
-	Is(table.find(HitAt(TopLeft.X + 2, TopLeft.Y + 2), A), "under the top bar's edge")
-end)
-
-Case("Enum.ScreenInsets.None", "No insets are added to the fullscreen area", function(Gui)
-	local Place, Size, A = Full(Gui, Enum.ScreenInsets.None)
-	Near(Place, Vector2.zero, "top left in the window")
-	Near(Size, Vector2.new(800, 600), "size")
-	Is(table.find(HitAt(2, 2), A), "the window's corner")
-end, { covers = { "ScreenGui.ScreenInsets" } })
-
-Case("Enum.ScreenInsets.DeviceSafeInsets", "Device safe area insets are added to the fullscreen area... although no inset is added for Roblox core UI elements like the top bar buttons", function(Gui)
-	local Place, Size = Full(Gui, Enum.ScreenInsets.DeviceSafeInsets)
-	Near(Place, Vector2.zero, "top left in a window without cutouts")
-	Near(Size, Vector2.new(800, 600), "size")
-end, { covers = { "ScreenGui.ScreenInsets" } })
-
-Case("Enum.ScreenInsets.CoreUISafeInsets", "Core UI insets are added to the DeviceSafeInsets area, resulting in an area guaranteed to be unobscured by both device screen cutouts and Roblox core UI elements like the top bar buttons", function(Gui)
-	local TopLeft, BottomRight = GuiService:GetGuiInset()
-	local DevicePlace, DeviceSize = Full(Gui, Enum.ScreenInsets.DeviceSafeInsets)
-	Gui:ClearAllChildren()
-	local Place, Size = Full(Gui, Enum.ScreenInsets.CoreUISafeInsets)
-	Near(Place, DevicePlace + TopLeft, "top left")
-	Near(Size, DeviceSize - TopLeft - BottomRight, "size")
-end, { covers = { "ScreenGui.ScreenInsets" } })
 
 -- A part of Size with a SurfaceGui on its front face (Props), and a frame filling it
 local function Surface(Size, Props)

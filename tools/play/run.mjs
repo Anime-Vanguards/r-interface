@@ -8,7 +8,7 @@
 // Each scenario is an `r-interface play <place> --headless --session` of its own at 60 frames a second, offline unless
 // --online. Frame 0 is the first frame after which Probe.ready() holds and the character stands at rest (firstFrame);
 // then each frame's events go in with its step and each step's probe is read after its frame (the session's eval on
-// the client), as the capture's job (scenarios.mjs clientJob) reads them on a client; both logs are marked read after
+// the client), as a capture reads them on a client; both logs are marked read after
 // frame 0's steps.
 // A scenario that needs what this run lacks (Roblox's player scripts without --roblox-content, r-object's video without
 // --r-object, a feature r-interface play does not have yet) gets a note, or its first step says what is missing.
@@ -67,7 +67,6 @@ export function session(engine, argv, env) {
 			await exited;
 			clearTimeout(timer);
 		},
-		stderr: () => stderr,
 	};
 }
 

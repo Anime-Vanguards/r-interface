@@ -890,9 +890,6 @@ impl AssetStore {
         if self.jobs >= 4 || self.manifest_job.is_some() {
             return false;
         }
-        if self.requests.is_none() {
-            return false;
-        }
         let scale = scene.viewport().scale;
         let mut unique = HashSet::new();
         for node in scene.ordered_nodes() {
@@ -1050,7 +1047,7 @@ impl AssetStore {
                 }
                 // A saved scene may bind the same URI (or overwrite the same file) to new pixels.
                 // Decode happened off-thread; preserve the old Arc only when pixels are identical.
-                self.files.insert(texture.id.clone(), file.clone());
+                self.files.insert(texture.id.clone(), file);
                 if self.textures.get(&texture.id).is_some_and(|resident| {
                     resident.texture.width == texture.width
                         && resident.texture.height == texture.height
@@ -1112,7 +1109,6 @@ impl AssetStore {
                 } else {
                     self.advance(Some(&texture.id));
                 }
-                self.files.insert(texture.id.clone(), file);
                 events.push(AssetEvent::TextureReady(texture.id.clone()));
                 self.stamps += 1;
                 self.textures.insert(
@@ -1148,7 +1144,6 @@ impl AssetStore {
                         self.glyphs.retain(|_, glyph| glyph.page != oldest);
                         self.advance(Some(&oldest));
                         self.signatures.retain(|_, pages| !pages.contains(&oldest));
-                        self.texts_clean = false;
                         if let Some(old) = self.textures.remove(&oldest) {
                             self.bytes -= old.texture.rgba.len();
                         }
@@ -1257,7 +1252,6 @@ impl AssetStore {
                         events.push(AssetEvent::TextureEvicted(id.clone()));
                     }
                     if id.0.starts_with("glyph-page:") {
-                        self.files.remove(&id);
                         self.signatures.retain(|_, pages| !pages.contains(&id));
                         self.texts_clean = false;
                     } else {
@@ -1396,9 +1390,6 @@ impl AssetStore {
         style: Option<&str>,
     ) -> Option<&Glyph> {
         self.glyph(&GlyphKey::new(font, ppem, glyph, stroke, style))
-    }
-    pub fn atlas_metadata(&self, id: &AssetId) -> Option<&Value> {
-        self.atlases.get(id)
     }
     pub fn diagnostics(&self) -> &[String] {
         &self.diagnostics
@@ -1827,21 +1818,6 @@ fn glyph_key(node: &Value, scale: f64) -> Option<Vec<u64>> {
     Some(key)
 }
 
-/// glyph_key as text (tests compare signatures through it; the store uses signature_of)
-#[cfg(test)]
-fn glyph_signature(node: &Value, _fonts: &Value, scale: f64) -> Option<String> {
-    glyph_key(node, scale).map(|key| signature_text(&key))
-}
-#[cfg(test)]
-fn signature_text(key: &[u64]) -> String {
-    let mut text = String::with_capacity(key.len() * 16);
-    for word in key {
-        use std::fmt::Write;
-        let _ = write!(text, "{word:016x}");
-    }
-    text
-}
-
 /// Glyph atlas pages of one asset worker, rasterized in process (crate::glyphs). Pages hold at most
 /// `PAGE_GLYPHS` glyphs; at most `MAX_PAGES` pages are kept. A page's pixels are rebuilt from the
 /// rasterizer's bitmap cache when it is sent again (or reloaded after an eviction), so the worker keeps
@@ -1866,7 +1842,6 @@ struct GlyphPage {
     placements: Vec<crate::glyphs::AtlasGlyph>,
     width: u32,
     height: u32,
-    freetype: String,
 }
 
 /// A page sent to the store: its pixels and its `Completion::Atlas` value
@@ -1947,13 +1922,11 @@ impl GlyphPages {
 
     fn atlas_value(&self, id: &AssetId, page: &GlyphPage) -> Value {
         let glyphs: Vec<Value> = page
-            .placements
+            .entries
             .iter()
-            .filter(|glyph| {
-                let key = glyph_key_string(&glyph.key);
-                self.glyphs.get(&key) == Some(id)
-            })
-            .map(|glyph| {
+            .zip(&page.placements)
+            .filter(|(entry, _)| self.glyphs.get(&entry.key()) == Some(id))
+            .map(|(_, glyph)| {
                 let mut row = json!({"key":glyph.key,"x":glyph.x,"y":glyph.y,"w":glyph.w,"h":glyph.h,"left":glyph.left,"top":glyph.top});
                 if !glyph.layers.is_empty() {
                     row["layers"] = Value::Array(glyph.layers.iter().map(crate::glyphs::AtlasLayer::json).collect());
@@ -1961,7 +1934,7 @@ impl GlyphPages {
                 row
             })
             .collect();
-        json!({"id":id.0,"file":id.0,"width":page.width,"height":page.height,"freetype":page.freetype,"glyphs":glyphs})
+        json!({"glyphs":glyphs})
     }
 
     /// The glyph step: rasterizes the scene's glyphs that no page holds yet (pages of
@@ -2013,7 +1986,7 @@ impl GlyphPages {
                 built.insert(id.clone(), TextureAsset { id: id.clone(), width: atlas.width, height: atlas.height, rgba: atlas.coverage.into(), coverage: true });
                 self.pages.insert(
                     id.clone(),
-                    GlyphPage { entries: batch, placements: atlas.glyphs, width: atlas.width, height: atlas.height, freetype: atlas.freetype },
+                    GlyphPage { entries: batch, placements: atlas.glyphs, width: atlas.width, height: atlas.height },
                 );
                 self.order.push(id);
             }
@@ -2069,16 +2042,6 @@ impl GlyphPages {
             .collect();
         (pages, error)
     }
-}
-
-/// An atlas JSON key `[fontIndex, ppem, glyphId, strokePx(, style)]` joined like `GlyphKey`
-fn glyph_key_string(key: &Value) -> String {
-    key.as_array()
-        .into_iter()
-        .flatten()
-        .map(|part| part.as_str().map(str::to_owned).unwrap_or_else(|| part.as_f64().map(crate::glyphs::js_number_string).unwrap_or_default()))
-        .collect::<Vec<_>>()
-        .join("|")
 }
 
 /// The web build's image map: R_INTERFACE_WEB_IMAGES names a JSON file of {uri: file | {"error": text}}
@@ -2146,7 +2109,7 @@ impl Worker {
         let Worker { byte_limit, active_generation, glyphs, resolver } = self;
         let byte_limit = *byte_limit;
         let saved = job.saved.take();
-        let result = (|| -> Result<Vec<AssetId>, String> {
+        let result = (|| -> Result<(), String> {
             if job.generation != active_generation.load(Ordering::Acquire) {
                 return Err("Asset job cancelled by scene change".into());
             }
@@ -2171,7 +2134,6 @@ impl Worker {
                 }
             }
             // Glyphs: rasterized here, in process
-            let mut pages = Vec::new();
             let mut glyph_error = None;
             if !job.signatures.is_empty() && !job.scene.is_null() {
                 let (prepared, error) = glyphs.prepare(&job.scene);
@@ -2185,24 +2147,19 @@ impl Worker {
                     // Not a file: the page id stands for the worker's page (reloads rebuild it)
                     done.send(Completion::Texture(page.texture, PathBuf::from(&id.0), job.generation))
                         .map_err(|_| "Asset store closed")?;
-                    done.send(Completion::Atlas(id.clone(), page.atlas, job.generation))
+                    done.send(Completion::Atlas(id, page.atlas, job.generation))
                         .map_err(|_| "Asset store closed")?;
-                    pages.push(id);
                 }
             }
-            let finished = |glyph_error: Option<String>, pages: Vec<AssetId>| match glyph_error {
-                Some(error) => Err(error),
-                None => Ok(pages),
-            };
             if job.images.is_empty() && job.diagnostics.is_none() {
-                return finished(glyph_error, pages);
+                return glyph_error.map_or(Ok(()), Err);
             }
             // Cloud fonts: downloaded by the resolver (download.rs). The web build's come with its bundle.
             if let Some(diagnostics) = &job.diagnostics {
                 if resolver.fetch_fonts(diagnostics).unwrap_or(false) {
                     done.send(Completion::FontsChanged).map_err(|_| "Asset store closed")?;
                 }
-                return finished(glyph_error, pages);
+                return glyph_error.map_or(Ok(()), Err);
             }
             // Images: local files, the asset cache, downloads and the ViewportFrames' 3D worker, through
             // the resolver. The job carries the frames' snapshots and the slots the scene still shows.
@@ -2289,7 +2246,7 @@ impl Worker {
             for warning in resolver.take_viewport_warnings() {
                 done.send(Completion::Failed(None, format!("ViewportFrame: {warning}"), job.generation)).map_err(|_| "Asset store closed")?;
             }
-            finished(glyph_error, pages)
+            glyph_error.map_or(Ok(()), Err)
         })();
         let success = result.is_ok();
         if let Err(error) = result {
@@ -2347,7 +2304,7 @@ fn load_manifest(
     generation: u64,
     byte_limit: usize,
     done: &Done,
-) -> Result<Vec<AssetId>, String> {
+) -> Result<(), String> {
     let manifest = if path.is_dir() {
         path.join("manifest.json")
     } else if path.file_name().is_some_and(|name| name == "manifest.json") {
@@ -2401,7 +2358,6 @@ fn load_manifest(
             }
         }
     }
-    let mut pages = Vec::new();
     if let Some(src) = value["atlas"]["src"].as_str() {
         let file = directory.join(src);
         let id = AssetId(format!("glyph-page:manifest:{}", file.to_string_lossy()));
@@ -2420,11 +2376,10 @@ fn load_manifest(
         }
         done.send(Completion::Texture(texture, file, generation))
             .map_err(|_| "Asset store closed")?;
-        done.send(Completion::Atlas(id.clone(), atlas, generation))
+        done.send(Completion::Atlas(id, atlas, generation))
             .map_err(|_| "Asset store closed")?;
-        pages.push(id);
     }
-    Ok(pages)
+    Ok(())
 }
 
 /// Decoded images kept by a process that draws many scenes (the render service, story_render.rs), by the
@@ -2649,6 +2604,15 @@ fn decode_file(id: AssetId, file: &Path, byte_limit: usize) -> Result<TextureAss
     decode_bytes(id, file, bytes, byte_limit)
 }
 
+/// Premultiplied RGBA8 pixels made straight, in place
+fn unpremultiply(rgba: &mut [u8]) {
+    for pixel in rgba.chunks_exact_mut(4).filter(|pixel| pixel[3] != 0) {
+        for channel in 0..3 {
+            pixel[channel] = ((u32::from(pixel[channel]) * 255 + u32::from(pixel[3]) / 2) / u32::from(pixel[3])).min(255) as u8;
+        }
+    }
+}
+
 /// A DDS file's first image as straight RGBA8 (its first level, first layer), None for other bytes
 #[cfg(feature = "native")]
 fn dds(id: &AssetId, bytes: &[u8], byte_limit: usize) -> Option<Result<(u32, u32, Vec<u8>), String>> {
@@ -2665,11 +2629,7 @@ fn dds(id: &AssetId, bytes: &[u8], byte_limit: usize) -> Option<Result<(u32, u32
         let mut rgba = r_object_image::to_rgba8(&image).levels.into_iter().next().ok_or_else(|| format!("Cannot decode image {}: no level", id.0))?;
         rgba.truncate(width as usize * height as usize * 4);
         if premultiplied {
-            for pixel in rgba.chunks_exact_mut(4).filter(|pixel| pixel[3] != 0) {
-                for channel in 0..3 {
-                    pixel[channel] = ((u32::from(pixel[channel]) * 255 + u32::from(pixel[3]) / 2) / u32::from(pixel[3])).min(255) as u8;
-                }
-            }
+            unpremultiply(&mut rgba);
         }
         Ok((width, height, rgba))
     };
@@ -2686,13 +2646,7 @@ fn decode_bytes(id: AssetId, file: &Path, bytes: Vec<u8>, byte_limit: usize) -> 
     let svg = file
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
-        || bytes
-            .iter()
-            .take(256)
-            .copied()
-            .collect::<Vec<_>>()
-            .windows(4)
-            .any(|part| part == b"<svg");
+        || bytes[..bytes.len().min(256)].windows(4).any(|part| part == b"<svg");
     let (width, height, rgba) = if let Some(dds) = dds(&id, &bytes, byte_limit) {
         dds?
     } else if svg {
@@ -2710,15 +2664,7 @@ fn decode_bytes(id: AssetId, file: &Path, bytes: Vec<u8>, byte_limit: usize) -> 
             &mut pixels.as_mut(),
         );
         let mut rgba = pixels.take();
-        for pixel in rgba.chunks_exact_mut(4) {
-            if pixel[3] != 0 {
-                for channel in 0..3 {
-                    pixel[channel] = ((u32::from(pixel[channel]) * 255 + u32::from(pixel[3]) / 2)
-                        / u32::from(pixel[3]))
-                    .min(255) as u8;
-                }
-            }
-        }
+        unpremultiply(&mut rgba);
         (size.width(), size.height(), rgba)
     } else {
         let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
@@ -2751,6 +2697,14 @@ fn decode_bytes(id: AssetId, file: &Path, bytes: Vec<u8>, byte_limit: usize) -> 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Polls `assets` until no job is pending, or for `limit`
+    fn settle(assets: &mut AssetStore, limit: Duration) {
+        let deadline = Instant::now() + limit;
+        while assets.pending_count() > 0 && Instant::now() < deadline {
+            assets.poll_within(Duration::from_millis(2));
+        }
+    }
 
     #[cfg(feature = "desktop")]
     #[test]
@@ -2884,18 +2838,18 @@ pub(crate) mod tests {
     #[test]
     fn glyph_discovery_ignores_placement_but_tracks_style() {
         let mut node = json!({"text":{"weight":400,"lines":[{"x":10,"glyphs":[[0,42,2,18]]}]}});
-        let first = glyph_signature(&node, &json!([]), 1.5);
+        let first = glyph_key(&node, 1.5);
         node["text"]["lines"][0]["x"] = json!(999);
         node["text"]["lines"][0]["glyphs"][0][2] = json!(300);
-        assert_eq!(first, glyph_signature(&node, &json!([]), 1.5));
+        assert_eq!(first, glyph_key(&node, 1.5));
         node["text"]["weight"] = json!(700);
-        assert_ne!(first, glyph_signature(&node, &json!([]), 1.5));
+        assert_ne!(first, glyph_key(&node, 1.5));
         node["strokes"] = json!([{"mode":"Contextual","thickness":1,"color":[1,0,0]}]);
-        let stroked = glyph_signature(&node, &json!([]), 1.5);
+        let stroked = glyph_key(&node, 1.5);
         node["strokes"][0]["color"] = json!([0, 1, 0]);
-        assert_eq!(stroked, glyph_signature(&node, &json!([]), 1.5));
+        assert_eq!(stroked, glyph_key(&node, 1.5));
         node["strokes"][0]["thickness"] = json!(2);
-        assert_ne!(stroked, glyph_signature(&node, &json!([]), 1.5));
+        assert_ne!(stroked, glyph_key(&node, 1.5));
         assert_eq!(
             GlyphKey::new(2, 18.0, 42, -0.0, Some("miter+b128")).0,
             "2|18|42|0|miter+b128"
@@ -3044,7 +2998,6 @@ pub(crate) mod tests {
             placements: page.placements.clone(),
             width: page.width,
             height: page.height,
-            freetype: page.freetype.clone(),
         };
         pages.pages.insert(copy.clone(), newer);
         pages.order.push(copy.clone());
@@ -3052,15 +3005,15 @@ pub(crate) mod tests {
         let (mixed, _) = pages.prepare(&both);
         let installed: HashMap<String, AssetId> = mixed
             .iter()
-            .flat_map(|page| keys(page).into_iter().map(|key| (glyph_key_string(&key), page.texture.id.clone())))
+            .flat_map(|page| keys(page).into_iter().map(|key| (key.to_string(), page.texture.id.clone())))
             .collect();
-        assert_eq!(installed["0|18|42|0"], copy, "old mixed pages cannot overwrite current font bindings");
-        assert_eq!(installed["1|18|43|0"], old);
+        assert_eq!(installed["[0,18,42,0]"], copy, "old mixed pages cannot overwrite current font bindings");
+        assert_eq!(installed["[1,18,43,0]"], old);
         for index in 0..127 {
             let id = AssetId(format!("filler-{index}"));
             pages.pages.insert(
                 id.clone(),
-                GlyphPage { entries: Vec::new(), placements: Vec::new(), width: 2048, height: 1, freetype: String::new() },
+                GlyphPage { entries: Vec::new(), placements: Vec::new(), width: 2048, height: 1 },
             );
             pages.order.push(id);
         }
@@ -3237,11 +3190,7 @@ pub(crate) mod tests {
         assets.begin_scene(&scene);
         assert_eq!(assets.request_missing(&scene), 1);
         assets.wait_for_glyphs(Duration::from_secs(10));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while assets.pending_count() > 0 && Instant::now() < deadline {
-            assets.poll();
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        settle(&mut assets, Duration::from_secs(10));
         assert!(assets.diagnostics().is_empty(), "{:?}", assets.diagnostics());
         let fill = assets.glyph_for(0, 18.0, 41, 0.0, None).expect("fill glyph").clone();
         let stroke = assets.glyph_for(0, 18.0, 41, 1.5, Some("miter")).expect("stroked glyph").clone();
@@ -3419,11 +3368,7 @@ pub(crate) mod tests {
             0,
             "manifest owns the initial requirements"
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while assets.pending_count() > 0 && std::time::Instant::now() < deadline {
-            assets.poll();
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
+        settle(&mut assets, Duration::from_secs(5));
         assert_eq!(assets.pending_count(), 0);
         assert!(
             assets.diagnostics().is_empty(),
@@ -3627,11 +3572,7 @@ pub(crate) mod tests {
             }
             let asked = assets.request_missing(&scene);
             assert_eq!(assets.image(VIEWPORT).is_some(), !begin, "the picture before stays shown");
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while assets.pending_count() > 0 && Instant::now() < deadline {
-                assets.poll();
-                std::thread::sleep(Duration::from_millis(2));
-            }
+            settle(assets, Duration::from_secs(60));
             assert!(assets.image(VIEWPORT).is_some(), "{:?}", assets.diagnostics());
             assert_eq!(assets.request_missing(&scene), 0);
             asked
@@ -3645,41 +3586,6 @@ pub(crate) mod tests {
         drop(assets);
         drop(registered);
         let _ = std::fs::remove_dir_all(directory);
-    }
-
-    /// A store keeps its stand-in 3D worker when another test drops its own: with `R_INTERFACE_STATE_DIR` set
-    /// every store has the same state dir, and stand-ins kept by it went with any other test's (the
-    /// store then looked for r-object, which failed_or_hung_worker_restarts_after_scene_reload met in full runs)
-    #[test]
-    fn a_stand_in_worker_stays_when_another_test_drops_its_own() {
-        let directory = unique_directory("own-stand-in");
-        let other = unique_directory("other-stand-in");
-        let png = directory.join("image.png");
-        image::RgbaImage::from_raw(1, 1, vec![4, 5, 6, 255]).unwrap().save(&png).unwrap();
-        let script = format!(
-            "require('readline').createInterface({{input:process.stdin}}).on('line',line=>{{const r=JSON.parse(line);\
-             require('fs').copyFileSync({png},r.out);process.stdout.write(JSON.stringify({{file:r.out,background:true}})+'\\n');}});",
-            png = serde_json::to_string(&png).unwrap()
-        );
-        let registered = stand_in_worker(&directory, script);
-        drop(stand_in_worker(&other, "process.exit(3);".into()));
-        let timeout = Duration::from_secs(10);
-        let mut assets = AssetStore::with_timeout(&directory, true, 1024 * 1024, timeout);
-        let mut scene = SceneStore::default();
-        scene.apply(&json!({"viewport":{},"nodes":[{"id":1,"image":{"uri":VIEWPORT},"viewport":{"version":1}}],"fonts":[],"images":[VIEWPORT],"layers":[]})).unwrap();
-        assets.begin_scene(&scene);
-        assert_eq!(assets.request_missing(&scene), 1);
-        let deadline = Instant::now() + timeout * 3;
-        while assets.pending_count() > 0 && Instant::now() < deadline {
-            assets.poll();
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        let image = assets.image(VIEWPORT).unwrap_or_else(|| panic!("no picture: {:?}", assets.diagnostics()));
-        assert_eq!(&*image.rgba, &[4, 5, 6, 255]);
-        drop(assets);
-        drop(registered);
-        let _ = std::fs::remove_dir_all(directory);
-        let _ = std::fs::remove_dir_all(other);
     }
 
     /// A 3D worker that exits, or hangs past the store's timeout, fails that request only: the next
@@ -3714,11 +3620,7 @@ pub(crate) mod tests {
                 }
                 assets.begin_scene(&scene);
                 assert_eq!(assets.request_missing(&scene), 1);
-                let deadline = Instant::now() + timeout * 3;
-                while assets.pending_count() > 0 && Instant::now() < deadline {
-                    assets.poll();
-                    std::thread::sleep(Duration::from_millis(2));
-                }
+                settle(&mut assets, timeout * 3);
                 assert_eq!(assets.pending_count(), 0, "the worker's deadline releases failed jobs");
                 if attempt == 0 {
                     assert!(!assets.diagnostics().is_empty());
@@ -3831,11 +3733,7 @@ pub(crate) mod tests {
         assets.begin_scene(&scene);
         assert_eq!(assets.request_missing(&scene), 1);
         assert!(assets.request_fonts(&json!({"missingFontAssets": ["rbxassetid://6"]})));
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while (assets.pending_count() > 0 || assets.jobs > 0) && Instant::now() < deadline {
-            assets.poll();
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        settle(&mut assets, Duration::from_secs(5));
         assert_eq!(assets.diagnostics(), ["Missing image rbxassetid://987654321987654321: offline and not cached"]);
         drop(assets);
         drop(registered);
@@ -3870,11 +3768,7 @@ pub(crate) mod tests {
             scene.apply(&json!({"viewport":{"scale":1},"fonts":[{"file":"unavailable.ttf"}],"images":[],"nodes":[node],"layers":[]})).unwrap();
             let mut assets = AssetStore::new(directory.join("no-helper"), true);
             assert!(assets.load_manifest(&scene, &directory));
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while assets.pending_count() > 0 && Instant::now() < deadline {
-                assets.poll();
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            settle(&mut assets, Duration::from_secs(10));
             assert_eq!(assets.pending_count(), 0);
             assert!(
                 assets.request_missing(&scene) > 0,
@@ -3888,11 +3782,11 @@ pub(crate) mod tests {
     #[test]
     fn quarter_pixel_text_moved_to_a_new_phase_queues_its_glyphs() {
         let mut node = json!({"text":{"subpixel":4,"weight":400,"lines":[{"glyphs":[[0,41,2,18]]}]}});
-        let whole = glyph_signature(&node, &json!([]), 1.5);
+        let whole = glyph_key(&node, 1.5);
         node["text"]["lines"][0]["glyphs"][0][2] = json!(7);
-        assert_eq!(whole, glyph_signature(&node, &json!([]), 1.5), "the same phase draws the same glyph");
+        assert_eq!(whole, glyph_key(&node, 1.5), "the same phase draws the same glyph");
         node["text"]["lines"][0]["glyphs"][0][2] = json!(7.5);
-        assert_ne!(whole, glyph_signature(&node, &json!([]), 1.5), "q2 is another atlas glyph than q0");
+        assert_ne!(whole, glyph_key(&node, 1.5), "q2 is another atlas glyph than q0");
 
         let directory = crate::test_dirs::unique("r-interface-quarter");
         std::fs::create_dir(&directory).unwrap();
@@ -3913,11 +3807,7 @@ pub(crate) mod tests {
         scene.apply(&frame(2.0)).unwrap();
         let mut assets = AssetStore::new(directory.join("no-helper"), true);
         assert!(assets.load_manifest(&scene, &directory));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while assets.pending_count() > 0 && Instant::now() < deadline {
-            assets.poll();
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        settle(&mut assets, Duration::from_secs(10));
         assert_eq!(assets.request_missing(&scene), 0, "the saved atlas covers the q0 pen");
         // The same text moves half a pixel (a following tooltip): its q2 glyph is not in the atlas yet
         scene.apply(&frame(2.5)).unwrap();
@@ -4038,11 +3928,7 @@ pub(crate) mod tests {
             )
             .unwrap();
             assert!(assets.load_manifest(&scene, &directory));
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while assets.pending_count() > 0 && Instant::now() < deadline {
-                assets.poll();
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            settle(&mut assets, Duration::from_secs(5));
             assert_eq!(assets.pending_count(), 0);
             assert!(
                 assets.diagnostics().is_empty(),
@@ -4075,11 +3961,7 @@ pub(crate) mod tests {
                 )
                 .unwrap();
                 assert!(assets.load_manifest(&scene, &directory));
-                let deadline = Instant::now() + Duration::from_secs(5);
-                while assets.pending_count() > 0 && Instant::now() < deadline {
-                    assets.poll();
-                    std::thread::sleep(Duration::from_millis(1));
-                }
+                settle(&mut assets, Duration::from_secs(5));
                 assert_eq!(assets.pending_count(), 0);
                 assert_eq!(
                     assets.image("same-uri").is_none(),

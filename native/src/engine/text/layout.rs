@@ -1,11 +1,10 @@
-//! Port of runtime/text/layout.luau: text measurement and line layout in physical pixels,
+//! Text measurement and line layout in physical pixels,
 //! reproducing Roblox's measured behaviour:
 //!   size S = floor(floor(TextSize) * pixelScale);
 //!   font ppem = (S + 1) * unitsPerEm / (ascender - descender + lineGap); a face with a line gap gets
 //!   its ascender - descender requested at that share of S + 1 px, cut to 26.6 (`scales`)
 //!   glyph advance = FT_MulFix(nominal, 16.16 scale) + floor(GPOS adjustment at the HarfBuzz scale), in
 //!   26.6; the pen adds the exact advances and is rounded half up to a whole pixel (`round_pen`).
-//! Every measured rule keeps the comment of the Luau reference (and its measurement).
 //! All arithmetic is f64 like Luau numbers; float32 steps go through `f32r`.
 
 use std::sync::Arc;
@@ -15,7 +14,7 @@ use super::num::{clamp, f32r, idiv, lmax};
 use super::opentype::{Font, combining};
 use super::utf8::{Codepoint, codepoints_into};
 use super::{KeyHasher, TextEngine};
-use crate::cache_counts::{self, Cache};
+use crate::engine::cache_counts::{self, Cache};
 
 /// A positioned glyph (`TextLayout.Glyph`). `x` is the pen offset in whole px from the line start,
 /// `size` the pixel size it is laid out at (rich `<font size>` runs differ from the label's size),
@@ -78,8 +77,7 @@ impl Line {
 pub struct TextLayout {
     pub lines: Vec<Line>,
     pub fits: bool,
-    pub natural_width: f64,
-    /// The width TextScaled fits to the box: `natural_width` with the whitespace each paragraph ends with hanging.
+    /// The width TextScaled fits to the box: the widest line's, with the whitespace each paragraph ends with hanging.
     pub fit_width: f64,
     pub broken: bool,
     /// TextBounds.X in physical px.
@@ -194,22 +192,6 @@ fn is_cjk(code: u32) -> bool {
         || (0xF900..=0xFAFF).contains(&code)
         || (0xFF00..=0xFFEF).contains(&code)
         || (0x20000..=0x2FFFF).contains(&code)
-}
-
-/// Luau `tostring` of a number, for diagnostics.
-pub fn luau_number(value: f64) -> String {
-    // Luau's tostring: "nan" / "inf" / "-inf" (Rust writes NaN / inf)
-    if value.is_nan() {
-        return "nan".into();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "inf".into() } else { "-inf".into() };
-    }
-    if value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{}", value as i64)
-    } else {
-        format!("{value}")
-    }
 }
 
 /// Whole device pixel a position rounds to (a LineHeight line's top). Measured (fixtures/layout-textpen.luau 192/192,
@@ -371,12 +353,6 @@ pub fn height_units(font: &Font) -> f64 {
 #[inline]
 pub fn ppem(font: &Font, size: f64) -> f64 {
     (size + 1.0) * font.units_per_em / height_units(font)
-}
-
-/// `TextLayout.PixelAdvance`.
-pub fn pixel_advance(units: f64, scale: f64) -> f64 {
-    let fixed = (units * scale * 64.0 + 0.5).floor() / 64.0;
-    (fixed + 0.5).floor()
 }
 
 /// `TextLayout.Scales`: the FreeType 16.16 x scale for a line height of S + 1 px and the HarfBuzz font
@@ -570,9 +546,8 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                 // RobotoMono; in every place, alignment, TextBox, rich run (<font size>) and TextScaled label, wherever the tab is
                 // in its line. The whole-px space: Studio 0.751 at device scale 1.5 (recording ui-text/tabs), where SourceSans's
                 // 3.5 px space at 21 px makes a 16 px tab and its 11.375 px one at 70 px a 44 px tab (12 of 12 tab widths in
-                // SourceSans at 14, 24 and 47, FredokaOne and RobotoMono; four exact spaces miss all 12). r-interface took the
-                // font's own glyph for U+0009 (SourceSansPro 13, FredokaOne 10).
-                let space = font.cmap.get(&32).unwrap_or(info.glyph);
+                // SourceSans at 14, 24 and 47, FredokaOne and RobotoMono; four exact spaces miss all 12).
+                let space = font.cmap.lookup(32).unwrap_or(info.glyph);
                 out.push(Glyph {
                     glyph: space,
                     face: run_face,
@@ -594,7 +569,7 @@ pub fn shape_paragraph(fonts: &mut FontRegistry, codepoints: &[Codepoint], face:
                 // HarfBuzz's hidden default ignorable: the space glyph, no advance (Studio: "A\u{FE0F}B" and
                 // "A\u{200B}B" measure as "AB", "🏜\u{FE0F}" as "🏜"; Twemoji gives U+FE0F a full em)
                 out.push(Glyph {
-                    glyph: font.cmap.get(&32).unwrap_or(info.glyph),
+                    glyph: font.cmap.lookup(32).unwrap_or(info.glyph),
                     face: run_face,
                     x: 0.0,
                     x_offset: 0.0,
@@ -1203,7 +1178,7 @@ fn truncate_wrapped(line: &Line, source: Option<&[Glyph]>, max_width: f64, ellip
     }
     if width + ellipsis_width <= max_width + 1e-6 {
         // Measured (a 0.747 client, SourceSans 16, boxes 10 .. 160 px one and two lines tall: 1493/1530
-        // TextBounds, was 1457; layout-probe-autotrunc's wrapped AtEnd label under a MaxSize): AtEnd cuts the
+        // TextBounds; layout-probe-autotrunc's wrapped AtEnd label under a MaxSize): AtEnd cuts the
         // line with the rest of its paragraph as an unwrapped line, so it can go into the word that wrapped
         // to the next line: "A somewhat longer label text" in 61 px one line tall is "A some…" (the part
         // "some" is wider than "A "), not "A…"
@@ -1294,7 +1269,7 @@ fn fitting_lines(lines: &[Line], owners: &[usize], empty: impl Fn(usize) -> bool
 ///
 /// Measured (probes/tm5-why: the long word "Thisisaverylongword…" after "A ", "Relax " and "Relax. ", "A somewhat",
 /// "Hi. there", "Relax. somewhat" at 16 and 20, two lines tall, 1x and 1.5x, read glyph by glyph: 738 of 741 labels with
-/// tm5-slack, was 502): where those glyphs leave no room for the ellipsis, they stand only while the line above
+/// tm5-slack): where those glyphs leave no room for the ellipsis, they stand only while the line above
 /// (`above`, its last) is narrower than the ellipsis. From one as wide or wider the client keeps the glyphs that fit
 /// beside the ellipsis instead: "Hi. there friend" in 28 px is "Hi." / "th…" where "Hi there friend" is "Hi" / "the"
 /// ("Hi." 15 px, "Hi" 12, the ellipsis 13); "Relax. Thisisaverylongword…" in 130 px at 20 is "Thisisaverylong…".
@@ -1439,12 +1414,12 @@ fn cut_inside_word(line: &Line, count: usize, max_width: f64, ellipsis: &[Glyph]
 /// (fixtures/text-probe-richwrap-trunc.luau and its five texts in boxes two lines tall, 560 labels at 1.5x read glyph by
 /// glyph; held out: styled runs, fixtures/text-probe-richwrap-trunc-styled.luau, a UIScale of 1.3, 1x and 3x). The box
 /// counts up to its next whole pixel, as for an unwrapped rich line (`truncate_rich_drawn`). AtEnd appends the ellipsis
-/// to the line when both fit and otherwise draws the line as it is, a line broken inside a word too ("Guil" in 37.5 px,
-/// where r-interface drew "G…"): 280 of 280. SplitWord cuts the line and the rest of its paragraph as one line: the longest
-/// character prefix that fits beside the ellipsis, without the whitespace it ends with ("A…" in 33 px and 37.5 px, where
-/// r-interface kept the whole line "A " and drew "A" and "A …"), and the line as it is when no character fits: 240 of 280. Open
-/// (RICH-SPLITWORD-BAND): the others keep one character more with the ellipsis past the box ("A somewh…" in 100.5 px),
-/// or a prefix without it ("Supercali" in 96 px). The ellipsis takes the run of the glyph before it.
+/// to the line when both fit and otherwise draws the line as it is, a line broken inside a word too ("Guil" in 37.5 px):
+/// 280 of 280. SplitWord cuts the line and the rest of its paragraph as one line: the longest character prefix that fits
+/// beside the ellipsis, without the whitespace it ends with ("A…" in 33 px and 37.5 px), and the line as it is when no
+/// character fits: 240 of 280. Open (RICH-SPLITWORD-BAND): the others keep one character more with the ellipsis past the
+/// box ("A somewh…" in 100.5 px), or a prefix without it ("Supercali" in 96 px). The ellipsis takes the run of the glyph
+/// before it.
 fn truncate_wrapped_rich(line: &Line, rest: &[Glyph], max_width: f64, mode: Truncate, ellipses: &mut impl RichEllipsisLookup) -> Option<Line> {
     let box_width = (max_width - 1e-6).ceil();
     let line_len = line.glyphs.len();
@@ -1713,7 +1688,7 @@ impl TextEngine {
         };
 
         let mut lines: Vec<Line> = Vec::new();
-        // Paragraph index of each line from the wrap (the Luau Line.Source), None for synthetic lines.
+        // Paragraph index of each line from the wrap, None for synthetic lines.
         let mut sources: Vec<Option<usize>> = Vec::new();
         // The paragraph of each line (sources leave out a paragraph's leading empty line)
         let mut owners: Vec<usize> = Vec::new();
@@ -1787,11 +1762,9 @@ impl TextEngine {
         // Measured (fixtures/text-probe-trailspace.luau, 0.747 client): a wrapped paragraph's trailing whitespace hangs when
         // TextScaled tries a size ("one two three four " fits a box as wide as its words at that size; unwrapped text is
         // not measured and keeps it)
-        let mut natural_width: f64 = 0.0;
         let mut fit_width: f64 = 0.0;
         let mut broken = false;
         for line in &lines {
-            natural_width = lmax(natural_width, line.width);
             fit_width = lmax(fit_width, if line.paragraph_end && max_width.is_some() { line.width - trailing_space(line).min(line.width) } else { line.width });
             if line.split {
                 broken = true;
@@ -1927,7 +1900,6 @@ impl TextEngine {
         let result = Arc::new(TextLayout {
             lines,
             fits,
-            natural_width,
             fit_width,
             broken,
             width,
@@ -1995,17 +1967,17 @@ mod truncation_tests {
         let line = make_line(&source, 0, 2, true, false);
         let dots = ellipsis(20.0, faces[0]);
         // The part of "somewhat" that fits beside the ellipsis ("som", 30 px) is wider than "A " (20 px): the cut
-        // goes into it, as on an unwrapped line, where it used to be "A…"
+        // goes into it, as on an unwrapped line
         let cut = truncate_wrapped(&line, Some(&source), 71.0, &dots.0, dots.1, Truncate::AtEnd, true, &[]).unwrap();
         assert_eq!(shown(&cut), "A som\u{2026}");
         // "s" (10 px) is not: the line keeps its word and the ellipsis
         let cut = truncate_wrapped(&line, Some(&source), 51.0, &dots.0, dots.1, Truncate::AtEnd, true, &[]).unwrap();
         assert_eq!(shown(&cut), "A\u{2026}");
-        // SplitWord keeps filling characters, as before
+        // SplitWord keeps filling characters
         let cut = truncate_wrapped(&line, Some(&source), 71.0, &dots.0, dots.1, Truncate::SplitWord, true, &[]).unwrap();
         assert_eq!(shown(&cut), "A som\u{2026}");
         // A box narrower than the ellipsis shows nothing of a first line broken inside a word, nor of a later
-        // paragraph's (a 0.747 client draws "A" over nothing for "A\nsomewhat" in 10 px, where r-interface drew "s"), and
+        // paragraph's (a 0.747 client draws "A" over nothing for "A\nsomewhat" in 10 px), and
         // leaves a whole first word as it is
         let word = glyphs("Super", 10.0, 0..0, faces);
         let split = Line { split: true, ..make_line(&word, 0, 1, true, false) };
@@ -2092,7 +2064,7 @@ mod truncation_tests {
         let faces: [FaceId; 2] = [1, 2];
         let dots = ellipsis(13.0, faces[0]);
         // "A\nsomewhat" (EMPTY-LINE-FIT, 1x): the second paragraph's "so" / "me…" in 22 px is "s…" (SplitWord) and "…"
-        // (AtEnd: "s" goes beside "o", no wider than the ellipsis), where r-interface drew "s" alone and "…"
+        // (AtEnd: "s" goes beside "o", no wider than the ellipsis)
         let source = pens("somewhat", &[6.0, 7.0, 11.0, 7.0, 10.0, 7.0, 7.0, 5.0], faces);
         let mut lines = Vec::new();
         wrap_paragraph(&source, Some(22.0), false, false, &mut lines);
@@ -2310,7 +2282,7 @@ mod line_pen_tests {
         assert_eq!(right(459.0, 411.0, 210.0, true, 3.0), 660.0);
         assert_eq!(center(906.0, 369.0, 185.0, true, 3.0), 1000.0);
         assert_eq!(center(906.0, 369.0, 185.0, false, 3.0), 999.0);
-        // 1.5x: width - 1 and floor((width - 1) / 2) for widths that are not a multiple of 3 px, as before
+        // 1.5x: width - 1 and floor((width - 1) / 2) for widths that are not a multiple of 3 px
         for width in [100.0, 101.0, 102.0] {
             let exact = width % 3.0 == 0.0;
             assert_eq!(right(0.0, 300.0, width, true, 1.5), 300.0 - if exact { width } else { width - 1.0 });

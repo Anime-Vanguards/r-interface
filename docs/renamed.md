@@ -73,7 +73,6 @@ Two lose a `NATIVE` that only meant the Rust binary:
 | its health name `rur-serve` | `r-interface-serve` |
 | the download user agent `rur/0.1` | `r-interface/0.1` |
 | the URI schemes `rur-viewport://`, `rur-sky://` | `r-interface-viewport://`, `r-interface-sky://` |
-| the cost report schema `rur-cost/1` | `r-interface-cost/1` |
 | the stdout protocol lines `@@RUR`, `@@RUR#<id>`, `@@RUR-BATCH`, `@@RUR-SCENE` | `@@R-INTERFACE`, `@@R-INTERFACE#<id>`, `@@R-INTERFACE-BATCH`, `@@R-INTERFACE-SCENE` |
 | the story's ScreenGui `RURStory` (in CoreGui or PlayerGui) | `RInterfaceStory` |
 | fixtures' folder `ReplicatedStorage.RURFixtures` | `ReplicatedStorage.RInterfaceFixtures` |

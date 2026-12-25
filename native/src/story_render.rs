@@ -553,16 +553,8 @@ fn pixels_summary(scene: &Value, images: &Map<String, Value>) -> Value {
     let missing_images: Vec<String> = images
         .iter()
         .filter_map(|(uri, entry)| {
-            let error = entry.get("error")?;
-            // JavaScript's truthiness, as cli/r-interface.mjs filters the entries
-            let truthy = match error {
-                Value::Null => false,
-                Value::Bool(flag) => *flag,
-                Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-                Value::String(text) => !text.is_empty(),
-                _ => true,
-            };
-            truthy.then(|| format!("{uri}: {}", error.as_str().map(str::to_string).unwrap_or_else(|| error.to_string())))
+            let error = entry.get("error")?.as_str()?;
+            (!error.is_empty()).then(|| format!("{uri}: {error}"))
         })
         .collect();
     let diagnostics = &scene["diagnostics"];
@@ -629,26 +621,11 @@ fn wait_assets(assets: &mut AssetStore) -> Result<()> {
     }
 }
 
-/// The PNG row filter of `write_png`: R_INTERFACE_PNG_FILTER names another (none, sub, up, avg, paeth, adaptive) for the
-/// encode measurements
-fn png_filter() -> image::codecs::png::FilterType {
-    use image::codecs::png::FilterType;
-    static FILTER: std::sync::OnceLock<FilterType> = std::sync::OnceLock::new();
-    *FILTER.get_or_init(|| match std::env::var("R_INTERFACE_PNG_FILTER").as_deref() {
-        Ok("none") => FilterType::NoFilter,
-        Ok("sub") => FilterType::Sub,
-        Ok("up") => FilterType::Up,
-        Ok("avg") => FilterType::Avg,
-        Ok("paeth") => FilterType::Paeth,
-        _ => FilterType::Adaptive,
-    })
-}
-
 /// An RGBA PNG, fast compression (the pixels are what matter; `render.png` was never byte-stable)
 pub fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<()> {
     use image::ImageEncoder;
     let file = std::io::BufWriter::new(std::fs::File::create(path).with_context(|| format!("Writing {}", path.display()))?);
-    image::codecs::png::PngEncoder::new_with_quality(file, image::codecs::png::CompressionType::Fast, png_filter())
+    image::codecs::png::PngEncoder::new_with_quality(file, image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::Adaptive)
         .write_image(rgba, width, height, image::ExtendedColorType::Rgba8)
         .with_context(|| format!("Writing {}", path.display()))
 }

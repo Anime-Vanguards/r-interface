@@ -69,8 +69,6 @@ Served("Player:Kick", "Calling this method on a Player with no arguments disconn
 
 Served("Player:Kick", "When using this method from a LocalScript, only the local user's client can be kicked", {
 	Client = function()
-		local Other = Instance.new("Part")
-		Other:Destroy()
 		Players.LocalPlayer:Kick()
 	end,
 	Server = function()
@@ -161,10 +159,9 @@ Served("Player.CharacterRemoving", "This event fires right before a player's Cha
 		Place()
 		local Player = Joined()
 		local Old = Spawned(Player)
-		local Inside, Given
+		local Given
 		Player.CharacterRemoving:Connect(function(Character)
 			Given = Character
-			Inside = Player.Character
 		end)
 		Player:LoadCharacterAsync()
 		Until(function()
@@ -342,11 +339,9 @@ Served("Players:GetBanHistoryAsync", "This function call will only succeed on pr
 	end,
 	Server = function()
 		-- (a Studio play test's server: the recording docs_input_play_4)
-		if game:GetService("RunService"):IsStudio() then
-			local Ok, Message = pcall(Players.GetBanHistoryAsync, Players, 41)
-			Eq(Ok, false, "whether a Studio server's call succeeds")
-			Eq(Message, "HTTP 403 (Forbidden)", "the error")
-		end
+		local Ok, Message = pcall(Players.GetBanHistoryAsync, Players, 41)
+		Eq(Ok, false, "whether a Studio server's call succeeds")
+		Eq(Message, "HTTP 403 (Forbidden)", "the error")
 	end,
 })
 

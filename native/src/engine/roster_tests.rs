@@ -157,7 +157,6 @@ fn a_click_finds_the_node_in_its_own_clients_layout() {
     at(&lines, "server print: server heard 93 Go");
     // (the first client's view: its own viewport)
     assert_eq!(output.scene["viewport"]["width"].as_f64(), Some(800.0), "{}", output.scene["viewport"]);
-    let _ = setup;
 }
 
 /// A press held on one client goes on while another client clicks: each client has input of its own. Actions at the same
@@ -177,7 +176,6 @@ fn a_held_press_lasts_through_another_clients_click() {
     assert!(down_a < down_b && down_b < up_b && up_b < up_a, "41's press holds across 93's click: {lines:#?}");
     let time: f64 = lines[up_a].rsplit('@').next().unwrap().parse().unwrap();
     assert!((time - 0.4).abs() < 0.02, "41's release at its hold's end: {}", lines[up_a]);
-    let _ = setup;
 }
 
 /// The session's timeline runs only what is due by the render's `--time` (0.6 s): a click held past it is pressed but not

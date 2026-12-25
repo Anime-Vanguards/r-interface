@@ -414,16 +414,13 @@ jobs:
         include:
           # os and arch are the words in the zip's name (r-interface-<version>-<os>-<arch>.zip)
           # The oldest Ubuntu runner, for the lowest glibc the binary asks for
-          - { runner: ubuntu-22.04, os: linux, arch: x86_64, target: x86_64-unknown-linux-gnu, suffix: '' }
-          - { runner: macos-15, os: macos, arch: aarch64, target: aarch64-apple-darwin, suffix: '' }
+          - { runner: ubuntu-22.04, os: linux, arch: x86_64, target: x86_64-unknown-linux-gnu }
+          - { runner: macos-15, os: macos, arch: aarch64, target: aarch64-apple-darwin }
     env:
       VERSION: ${{ needs.version.outputs.version }}
       RELEASE_OS: ${{ matrix.os }}
       RELEASE_ARCH: ${{ matrix.arch }}
       RELEASE_TARGET: ${{ matrix.target }}
-      EXE_SUFFIX: ${{ matrix.suffix }}
-      # Set but empty, as these platforms have always built: only Windows adds a compiler flag
-      RUSTFLAGS: ''
       # Where `node tools/native-app/build.mjs --prepare` puts the downloaded FreeType source
       R_INTERFACE_FREETYPE_SRC: ${{ github.workspace }}/.cache/native-app/source/freetype-2.14.2
     steps:
@@ -437,9 +434,6 @@ jobs:
       # The build cache, as in windows-build: one per platform, holding the dependencies of both
       # builds below, the marked binary (dist profile), then the unmarked one with the test program
       # (release profile)
-      # The runner image, which the cache key names: the C and C++ objects in a cache (the engine's
-      # Luau VM, mimalloc, zstd) were compiled by its compilers, and the build links them with its C
-      # runtime. A cache from another image is never restored, so a build mixes no two toolchains.
       - name: Name the runner image for the build cache
         id: image
         if: ${{ github.ref == 'refs/heads/main' && vars.RELEASE_BUILD_CACHE != 'off' && !inputs.clean-build }}
@@ -496,8 +490,6 @@ jobs:
         with:
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
           path: ~/apt-archives
-      - name: Install npm packages
-        run: npm ci
       - name: Download and verify FreeType
         run: node tools/native-app/build.mjs --prepare
       - name: Build public default features
@@ -516,7 +508,7 @@ jobs:
         run: |
           set -euo pipefail
           node tools/release/licenses.mjs --target "$RELEASE_TARGET" --out release/THIRD_PARTY_LICENSES.txt --freetype "$R_INTERFACE_FREETYPE_SRC"
-          node tools/release/package.mjs --binary "native/target/$RELEASE_TARGET/dist/r-interface$EXE_SUFFIX" --os "$RELEASE_OS" --arch "$RELEASE_ARCH" --licenses release/THIRD_PARTY_LICENSES.txt --out release --commit "$GITHUB_SHA"
+          node tools/release/package.mjs --binary "native/target/$RELEASE_TARGET/dist/r-interface" --os "$RELEASE_OS" --arch "$RELEASE_ARCH" --licenses release/THIRD_PARTY_LICENSES.txt --out release --commit "$GITHUB_SHA"
       # The installed tests run against the binary in the zip that smoke tests and publish ships,
       # as on Windows. unzip keeps the Unix mode the package step stored.
       - name: Extract the binary from the zip that will be published
@@ -524,7 +516,7 @@ jobs:
         run: |
           set -euo pipefail
           unzip -q "release/r-interface-$VERSION-$RELEASE_OS-$RELEASE_ARCH.zip" -d installed
-          test -x "installed/r-interface$EXE_SUFFIX"
+          test -x installed/r-interface
       # The `installed_*` tests in native/tests/standalone.rs are ignored in ordinary `cargo test`
       # runs because they need a binary built with R_INTERFACE_RELEASE_BUILD=1. This is where they run:
       # against the marked binary from the zip.
@@ -532,7 +524,7 @@ jobs:
         working-directory: native
         shell: bash
         env:
-          R_INTERFACE_TEST_STANDALONE_BINARY: ${{ github.workspace }}/installed/r-interface${{ matrix.suffix }}
+          R_INTERFACE_TEST_STANDALONE_BINARY: ${{ github.workspace }}/installed/r-interface
         run: |
           set -euo pipefail
           # The project comparison tests also run a checkout binary, which cargo builds for the tests.

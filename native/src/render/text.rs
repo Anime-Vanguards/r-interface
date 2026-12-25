@@ -250,7 +250,6 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
             let face = info
                 .map(|r| n(&r["face"], "weight", n(font, "weight", 400.0)))
                 .unwrap_or(n(font, "weight", 400.0));
-            // cli/r-interface.mjs textSyntheticItalic
             let italic_requested =
                 info.is_some_and(|r| r["italic"] == true) || text["style"] == "italic";
             let face_italic = info
@@ -341,11 +340,6 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
     (out, lines)
 }
 
-/// The text's UIGradient over the node's rect: the fill's gradient (gradients::GradientMesh), multiplying the
-/// text's colour and opacity
-fn triangles(gradient: &Value, rect: [f64; 4], bounds: [f64; 4], color: [f64; 3], alpha: f64) -> Shade {
-    super::gradients::gradient_mesh(gradient, rect, color, alpha, bounds)
-}
 fn shading(q: &Quad, x: f64, y: f64, coverage: f64) -> [f64; 4] {
     if let Some(shade) = &q.shade {
         // The gradient at the place the texel is drawn, dithered by that place's pixel
@@ -533,7 +527,7 @@ fn glyph_draws<'a>(
 /// Each row is one required glyph variant, with acceptable atlas keys in lookup order.
 /// The optional second key is precisely the renderer's pre-synthetic-bold atlas fallback.
 /// This examines exported layout only; it never copies coverage or rasterizes a glyph.
-/// As in cli/r-interface.mjs atlasEntries, intrinsic requirements ignore opacity and visibility.
+/// Intrinsic requirements ignore opacity and visibility.
 pub fn glyph_requirements(node: &Value, fonts: &Value, scale: f64) -> Vec<Vec<GlyphKey>> {
     let (placements, _) = placements(&node["text"], fonts, node["matrix"].is_array(), scale);
     let mut seen = std::collections::HashSet::new();
@@ -595,11 +589,11 @@ fn page_coverage(page: &crate::assets::TextureAsset, x: u32, y: u32, w: u32, h: 
     }
     Ok(coverage.into())
 }
+/// A glyph lookup's inputs: font, ppem bits, glyph, stroke bits, bold, italic, join, quarter
+type GlyphLookup = (u32, u64, u32, u64, u32, bool, u8, Option<u8>);
 /// Glyph bitmaps by their lookup inputs, valid while the glyph atlases are (TextLayerCache::begin_frame
 /// clears it when they change): a glyph is looked up and copied out of its page once. Each bitmap notes whether a
 /// fallback key gave it (a later glyph may then give another); `fallback` notes that one was used since it was reset.
-/// A glyph lookup's inputs: font, ppem bits, glyph, stroke bits, bold, italic, join, quarter
-type GlyphLookup = (u32, u64, u32, u64, u32, bool, u8, Option<u8>);
 #[derive(Default)]
 struct GlyphMemo {
     bitmaps: rustc_hash::FxHashMap<GlyphLookup, (Option<GlyphBitmap>, bool)>,
@@ -692,20 +686,18 @@ fn glyph_quad(
 ) -> Result<(), TextError> {
     let bitmap = match memo {
         Some(memo) => {
+            // (GlyphDraw::join: miter, bevel or none)
             let join_code = match join {
                 None => 0,
                 Some("miter") => 1,
-                Some("bevel") => 2,
-                Some(_) => 3,
+                Some(_) => 2,
             };
             let key = (p.font, p.ppem.to_bits(), p.glyph, stroke.to_bits(), p.bold, p.italic, join_code, p.quarter);
             let (bitmap, fallback) = match memo.bitmaps.get(&key) {
-                Some(found) if join_code != 3 => found.clone(),
-                _ => {
+                Some(found) => found.clone(),
+                None => {
                     let found = glyph_bitmap_found(&glyph_keys(p, stroke, join), assets)?;
-                    if join_code != 3 {
-                        memo.bitmaps.insert(key, found.clone());
-                    }
+                    memo.bitmaps.insert(key, found.clone());
                     found
                 }
             };
@@ -819,7 +811,7 @@ fn placed_quad(
         color,
         alpha,
         shade: if gradient.is_object() {
-            Some(triangles(gradient, rect, bounds, color, alpha))
+            Some(super::gradients::gradient_mesh(gradient, rect, color, alpha, bounds))
         } else {
             None
         },
@@ -848,7 +840,7 @@ fn rect_quad(
         color,
         alpha,
         shade: if gradient.is_object() {
-            Some(triangles(gradient, rect, bounds, color, alpha))
+            Some(super::gradients::gradient_mesh(gradient, rect, color, alpha, bounds))
         } else {
             None
         },
@@ -1227,79 +1219,26 @@ fn rotated_shaded(q: &Quad, m: [f64; 6]) -> Option<TextQuad> {
     out.translation_only = true;
     Some(out)
 }
-/// Rotated text's quads as images drawn under the node's transform; with the node's device matrix, gradient
-/// quads become device-space layers shaded per pixel (rotated_shaded).
-fn rotated(quads: &[Quad], matrix: Option<[f64; 6]>) -> Vec<TextQuad> {
+/// Rotated text's quads as images drawn under the node's transform; gradient quads become device-space
+/// layers shaded per pixel under the node's device matrix `m` (rotated_shaded).
+fn rotated(quads: &[Quad], m: [f64; 6]) -> Vec<TextQuad> {
     quads
         .iter()
         .filter(|q| q.w > 0 && q.h > 0)
         .filter_map(|q| {
-            if let (Some(m), true) = (matrix, q.shade.is_some()) {
+            if q.shade.is_some() {
                 return rotated_shaded(q, m);
-            }
-            if q.skew != 0.0 && matrix.is_none() {
-                // Synthetic italic without a matrix to skew: the skewed coverage resampled over its cover box
-                let cover = q.cover();
-                let width = (cover[2] - cover[0]) as usize;
-                let height = (cover[3] - cover[1]) as usize;
-                let box_w = (q.bounds[2] - q.bounds[0]) as usize;
-                let mut rgba = vec![0; width * height * 4];
-                for j in 0..height {
-                    for i in 0..width {
-                        let coverage = coverage_at(q, i, j, box_w, height);
-                        if coverage <= 0.0 {
-                            continue;
-                        }
-                        let p = if q.shade.is_some() {
-                            shading(q, cover[0] + i as f64 + 0.5, cover[1] + j as f64 + 0.5, coverage)
-                        } else {
-                            [q.color[0], q.color[1], q.color[2], coverage]
-                        };
-                        let k = (j * width + i) * 4;
-                        let a = snap(p[3]).clamp(0.0, 255.0);
-                        rgba[k + 3] = a as u8;
-                        for c in 0..3 {
-                            rgba[k + c] = premul(p[c], a);
-                        }
-                    }
-                }
-                return Some(image(
-                    cover[0],
-                    cover[1],
-                    cover[2] - cover[0],
-                    cover[3] - cover[1],
-                    width,
-                    height,
-                    rgba,
-                    if q.shade.is_some() { 1.0 } else { q.alpha / 255.0 },
-                ));
             }
             let width = q.w + 2;
             let height = q.h + 2;
-            // Where texel (i, j) lands: on a scaled quad its centre stretched over the box, so the
-            // gradient is evaluated where the texel is drawn
-            let (sx, sy) = if q.scaled {
-                (
-                    (q.bounds[2] - q.bounds[0]) / width as f64,
-                    (q.bounds[3] - q.bounds[1]) / height as f64,
-                )
-            } else {
-                (1.0, 1.0)
-            };
-            let (ox, oy) = if q.scaled { (q.bounds[0], q.bounds[1]) } else { (q.x - 1.0, q.y - 1.0) };
             let mut rgba = vec![0; width * height * 4];
             for j in 0..q.h {
                 for i in 0..q.w {
-                    let coverage = q.coverage[j * q.w + i] as f64;
-                    let p = if q.shade.is_some() {
-                        shading(q, ox + (i as f64 + 1.5) * sx, oy + (j as f64 + 1.5) * sy, coverage)
-                    } else {
-                        [q.color[0], q.color[1], q.color[2], coverage]
-                    };
+                    let coverage = q.coverage[j * q.w + i];
                     let k = ((j + 1) * width + i + 1) * 4;
-                    rgba[k + 3] = p[3] as u8;
+                    rgba[k + 3] = coverage;
                     for c in 0..3 {
-                        rgba[k + c] = premul(p[c], p[3]);
+                        rgba[k + c] = premul(q.color[c], coverage as f64);
                     }
                 }
             }
@@ -1321,11 +1260,7 @@ fn rotated(quads: &[Quad], matrix: Option<[f64; 6]>) -> Vec<TextQuad> {
                 width,
                 height,
                 rgba,
-                if q.shade.is_some() {
-                    1.0
-                } else {
-                    q.alpha / 255.0
-                },
+                q.alpha / 255.0,
             );
             // Synthetic italic under a rotation: the upright bitmap drawn under the skew and the rotation, resampled
             // once. Measured (sim client 0.747, 1.5x, fixtures/text-probe-synth-rotated.luau at -13 to 45 degrees):
@@ -1494,8 +1429,6 @@ pub struct TextLayerCache {
     layers: rustc_hash::FxHashMap<u64, Vec<LayerEntry>>,
     nodes: rustc_hash::FxHashMap<u64, Vec<NodeEntry>>,
     glyphs: GlyphMemo,
-    /// The device scale node entries were made at
-    node_scale: u64,
     /// The fonts, text revision and glyph arrivals (AssetStore::text_revision, glyph_arrivals) node entries and glyph
     /// bitmaps were made under
     inputs: Option<(Value, u64, u64)>,
@@ -1885,11 +1818,6 @@ fn quads_key(quads: &[Quad]) -> (u64, Vec<u64>, [f64; 2], bool) {
     }
     (hasher.finish(), key, [ox, oy], relative)
 }
-/// Keeps text node entries across differing device scales (off with `R_INTERFACE_TEXT_NODE_MULTI_SCALE=0`).
-fn multi_scale_nodes() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_TEXT_NODE_MULTI_SCALE").as_deref() != Ok("0"))
-}
 
 impl TextLayerCache {
     pub fn clear(&mut self) {
@@ -2040,27 +1968,15 @@ impl TextLayerCache {
         assets: &AssetStore,
         scale: f64,
     ) -> Result<TextPlan, TextError> {
-        self.plan_with(node, fonts, assets, scale, multi_scale_nodes(), exact_memo_enabled())
+        self.plan_with(node, fonts, assets, scale, exact_memo_enabled())
     }
-    #[cfg(test)]
-    fn plan_with_multi_scale(
-        &mut self,
-        node: &Value,
-        fonts: &Value,
-        assets: &AssetStore,
-        scale: f64,
-        keep_scales: bool,
-    ) -> Result<TextPlan, TextError> {
-        self.plan_with(node, fonts, assets, scale, keep_scales, true)
-    }
-    /// plan(); `keep_scales`: node entries kept across device scales, `exact`: the exact node memo (exact_key)
+    /// plan(); `exact`: the exact node memo (exact_key)
     fn plan_with(
         &mut self,
         node: &Value,
         fonts: &Value,
         assets: &AssetStore,
         scale: f64,
-        keep_scales: bool,
         exact: bool,
     ) -> Result<TextPlan, TextError> {
         if !scale.is_finite() || scale <= 0.0 {
@@ -2076,10 +1992,6 @@ impl TextLayerCache {
             return Ok(TextPlan::Layers(prep_text(node, fonts, assets, scale)?));
         }
         let scale_bits = scale.to_bits();
-        if !keep_scales && scale_bits != self.node_scale {
-            self.drop_nodes();
-            self.node_scale = scale_bits;
-        }
         self.clock += 1;
         let clock = self.clock;
         let node_key = node_key(node, scale);
@@ -2235,8 +2147,6 @@ impl TextLayerCache {
     }
 }
 
-/// Prepare ordered premultiplied layers, already laid out in device coordinates.
-/// Glyph atlas misses are explicit errors; callers can retry after loading the requested atlas.
 /// A glyph field's quad (device px, [x0, y0, x1, y1]): the field bitmap at pen `x` and `baseline`, `k` device px a
 /// texel. Its corners are rounded to whole device pixels and the field is stretched over that quad.
 /// A rotated label's stays exact (`exact`), as its glyphs' do.
@@ -2623,12 +2533,7 @@ pub fn text_shadow(
     // (the decorations from the label's own runs: the shadow's copy has no marks)
     let decor = decorations(&node["text"], fonts, &lines, scale);
     // (a turned label's device matrix, as prep_text draws its glyphs under)
-    let matrix = node["matrix"].is_array().then(|| {
-        let mut m: [f64; 6] = std::array::from_fn(|i| num(&node["matrix"][i], [1.0, 0.0, 0.0, 1.0, 0.0, 0.0][i]));
-        m[4] *= scale;
-        m[5] *= scale;
-        m
-    });
+    let matrix = node["matrix"].is_array().then(|| super::geometry::node_transform(node, [0.0; 2], scale));
     if let Some(quads) = field_glow(&placed, &plain["text"], fonts, assets, (rgb, opacity, width), &decor, matrix)? {
         return Ok(quads);
     }
@@ -2653,7 +2558,7 @@ pub fn text_shadow(
     let Some(layout) = composite_layout(&glyphs)? else {
         return Ok(Vec::new());
     };
-    let pad = super::shadows::glow_reach(width).ceil() as usize + 1;
+    let pad = super::shadows::shadow_reach(width).ceil() as usize + 1;
     let (lw, lh) = (layout.width as usize + 2 * pad, layout.height as usize + 2 * pad);
     if lw.checked_mul(lh).filter(|p| *p <= 64 * 1024 * 1024).is_none() {
         return Err(TextError("text shadow exceeds allocation limit".into()));
@@ -2718,6 +2623,7 @@ pub fn text_shadow(
         1.0,
     )])
 }
+/// Glyph atlas misses are explicit errors; callers can retry after loading the requested atlas.
 pub fn prep_text(
     node: &Value,
     fonts: &Value,
@@ -2730,10 +2636,7 @@ pub fn prep_text(
     let prepare = |node: &Value| -> Result<Vec<TextQuad>, TextError> {
         let q = quads(node, fonts, assets, scale)?;
         if node["matrix"].is_array() {
-            let mut m: [f64; 6] = std::array::from_fn(|i| num(&node["matrix"][i], [1.0, 0.0, 0.0, 1.0, 0.0, 0.0][i]));
-            m[4] *= scale;
-            m[5] *= scale;
-            Ok(rotated(&q, Some(m)))
+            Ok(rotated(&q, super::geometry::node_transform(node, [0.0; 2], scale)))
         } else {
             composite(&q)
         }
@@ -2882,12 +2785,9 @@ mod tests {
         let lean = super::TEXT_ITALIC_SKEW * 9.0;
         assert!((turned.bounds[0] - (100.0 - lean)).abs() < 1e-9 && (turned.x - (101.0 - lean)).abs() < 1e-9, "{:?}", turned.bounds);
         let m = [0.9, 0.4, -0.4, 0.9, 3.0, 7.0];
-        let images = super::rotated(&[turned.clone()], Some(m));
+        let images = super::rotated(&[turned.clone()], m);
         assert_eq!((images[0].width, images[0].height), (12, 20), "the padded bitmap, not a skewed cover box");
         assert_eq!(images[0].shear, Some([super::TEXT_ITALIC_SKEW, turned.bounds[3]]));
-        // without a matrix to skew, the skewed coverage resampled over its cover box (12 px + ceil(skew x 20))
-        let images = super::rotated(&[turned], None);
-        assert_eq!((images[0].width, images[0].height, images[0].shear), (17, 20, None));
     }
 
     /// An unrotated line's top lands on a whole device pixel as an alignment anchor does: up from 0.001 GUI px below
@@ -2953,6 +2853,7 @@ mod tests {
     }
 
     use super::*;
+    use super::super::gradients::gradient_mesh;
 
     /// A glyph over 100 logical px is rasterized at 100 logical px and drawn on a quad scaled up to its size
     /// (glyphs.rs raster_ppem; LegacyArial, Arimo at 1.5 x the TextSize, at TextSize 68: 102 logical px), its line
@@ -3070,78 +2971,75 @@ mod tests {
     }
     #[test]
     fn layers_match_javascript_reference_bytes() {
-        // The renderer's own composited text layers (premultiplied like putImageData): overlapping alpha,
-        // gradients, and rounded scaled glyph boxes. First frozen from the retired JS reference renderer;
-        // re-recorded when gradients took Studio 0.747's shading (notes/gradients.md).
+        // The renderer's own composited text layers (straight bytes): overlapping alpha,
+        // gradients, and rounded scaled glyph boxes.
         let expected = [
-            1932277669u32,
-            2151987651,
-            3865013693,
-            107218451,
-            36224343,
-            3596900980,
-            3831697897,
-            745336558,
-            2346253978,
-            2407493611,
-            2971524314,
-            484022522,
-            4081710380,
-            3510380532,
-            3983779230,
-            1881406681,
-            1012277439,
-            1317866715,
-            3383924190,
-            4141522597,
-            2497448911,
-            938811360,
-            1539427742,
-            293323101,
-            4217771824,
-            3216222403,
-            290088886,
-            1799847425,
-            3347736062,
-            9123480,
-            1367455976,
-            431923343,
+            3540187555u32,
+            1686336195,
+            2584040746,
+            4239301921,
+            4089947358,
+            3350713229,
+            1439544505,
+            3926609882,
+            2456637299,
+            1341123402,
+            548585641,
+            3157245810,
+            1686193123,
+            743681256,
+            4220084398,
+            3578497376,
+            2292260897,
+            1098533761,
+            133235473,
+            2266961693,
+            2428589838,
+            2497739566,
+            809889900,
+            2888292708,
+            2989487535,
+            681597948,
+            4277663811,
+            3626217335,
+            1539326692,
+            3922569545,
+            1258605491,
+            2655298064,
         ];
-        // Scaled + shaded cases (seed + z = 0 mod 6) re-recorded when shadedGlyph started evaluating the
-        // gradient where a scaled quad's texel is drawn (in the retired JS reference renderer)
         let rotated_expected = [
-            2394459263u32,
-            3845739527,
-            2348228749,
-            2794967889,
-            743280629,
-            1625943942,
-            1181634440,
-            1353965785,
-            1912614205,
-            2840578386,
-            1610427896,
-            3524184730,
-            1806629210,
-            2539997954,
-            145893460,
-            3304151603,
-            494620619,
-            1505683533,
-            4025088656,
-            2305794818,
-            2680432833,
-            4019654550,
-            2334939259,
-            3272199215,
-            2904627692,
-            1488435707,
-            4118134363,
-            1021702607,
-            3772958744,
-            3139266782,
-            2297257170,
-            3906520739,
+            1671117313u32,
+            1320291715,
+            2840080190,
+            4221556593,
+            354281374,
+            24627940,
+            3851352901,
+            2574320196,
+            2602682535,
+            1768721184,
+            1742406586,
+            2734577665,
+            3184852310,
+            2288137896,
+            3428783455,
+            565701593,
+            180701099,
+            2019494605,
+            3508295478,
+            1537056121,
+            998832505,
+            1180096446,
+            270639166,
+            2263122573,
+            3377668034,
+            2345265526,
+            3554614404,
+            3878634937,
+            1984883363,
+            707951648,
+            4252896473,
+            729767932,
         ];
         for seed in 0..32usize {
             let gradient = serde_json::json!({"rotation":(seed*29)%360,"offset":[(seed as i32%3-1) as f64*0.13,(seed as i32%5-2) as f64*0.07],"color":[[0,0.1000,0.5020,1],[0.35,1,0.25,0],[0.8,0,0.7,1],[1,0.8,0,0.3]],"transparency":[[0,0.1],[0.6,0.7],[1,0]]});
@@ -3164,12 +3062,12 @@ mod tests {
                 ];
                 let alpha = ((seed * 19 + z * 59) % 256) as f64;
                 let shade = if (seed + z) % 2 == 0 {
-                    Some(triangles(
+                    Some(gradient_mesh(
                         &gradient,
                         [0.3, 0.7, 12.25, 9.5],
-                        bounds,
                         color,
                         alpha,
+                        bounds,
                     ))
                 } else {
                     None
@@ -3193,30 +3091,16 @@ mod tests {
                     margin: f64::INFINITY,
                 });
             }
-            // The JS renderer stored the double-precision layer as putImageData stores it (premultiplied, the
-            // straight colour rounded twice); the layer itself is composite_layer's, stored straight since U08
-            let layout = composite_layout(&quads).unwrap().unwrap();
-            let layer = composite_layer(&quads, layout);
-            let mut stored = vec![0u8; layer.len()];
-            for k in (0..stored.len()).step_by(4) {
-                let a = snap(layer[k + 3]).clamp(0.0, 255.0);
-                stored[k + 3] = a as u8;
-                if a > 0.0 {
-                    for c in 0..3 {
-                        stored[k + c] = premul(snap(snap(layer[k + c]).min(a) * 255.0 / a).min(255.0), a);
-                    }
-                }
-            }
-            let hash = stored.iter().fold(2166136261u32, |hash, b| {
-                (hash ^ (*b as u32)).wrapping_mul(16777619)
-            });
-            assert_eq!(hash, expected[seed], "JS reference mismatch, case {seed}");
             let straight = composite(&quads).unwrap();
             assert!(straight[0].straight);
-            for k in (3..stored.len()).step_by(4) {
-                assert_eq!(straight[0].rgba[k], stored[k], "the same alpha, case {seed}");
-            }
-            let images = rotated(&quads, None);
+            let hash = straight[0].rgba.iter().fold(2166136261u32, |hash, b| {
+                (hash ^ (*b as u32)).wrapping_mul(16777619)
+            });
+            assert_eq!(hash, expected[seed], "composited layer mismatch, case {seed}");
+            // (a shaded quad is rotated_shaded's: rotated_gradient_quads_match_javascript_pixels)
+            quads.retain(|q| q.shade.is_none());
+            let images = rotated(&quads, [0.9, 0.4, -0.4, 0.9, 3.0, 7.0]);
+            assert_eq!(images.len(), quads.len());
             let hash = images
                 .iter()
                 .flat_map(|q| q.rgba.iter())
@@ -3225,26 +3109,17 @@ mod tests {
                 });
             assert_eq!(
                 hash, rotated_expected[seed],
-                "JS rotated quad mismatch, case {seed}"
+                "rotated quad mismatch, case {seed}"
             );
             for (q, image) in quads.iter().zip(images.iter()) {
-                assert_eq!(
-                    image.opacity,
-                    if q.shade.is_some() {
-                        1.0
-                    } else {
-                        q.alpha / 255.0
-                    }
-                );
+                assert_eq!(image.opacity, q.alpha / 255.0);
             }
         }
     }
     #[test]
     fn rotated_gradient_quads_match_javascript_pixels() {
         // The renderer's own pixels (straight bytes premultiplied like premul, with the layer's device
-        // x, y, w, h), rotation 0.3 rad plus a translation; scaled and skewed quads included. First frozen
-        // from the retired JS reference; re-recorded when gradients took Studio 0.747's shading
-        // (notes/gradients.md).
+        // x, y, w, h), rotation 0.3 rad plus a translation; scaled and skewed quads included.
         let expected: [u32; 32] = [586838623, 1011659745, 1958216108, 1335915821, 485531434, 1261274220, 3249525594, 1159370069, 2313921354, 3430172423, 190058411, 4224135584, 3446523647, 1319520680, 1378494408, 2524234903, 967837526, 3049370069, 1356555190, 1611016131, 2168049967, 2746809398, 3050758267, 2817750039, 1680019585, 1070852938, 3542117968, 2246948006, 899939119, 1561029642, 3006450711, 2244093526];
         let (cos, sin) = (0.3f64.cos(), 0.3f64.sin());
         let m = [cos, sin, -sin, cos, 7.25, -3.5];
@@ -3282,7 +3157,7 @@ mod tests {
                     pivot: 0.0,
                     color,
                     alpha,
-                    shade: Some(triangles(&gradient, [0.3, 0.7, 12.25, 9.5], bounds, color, alpha)),
+                    shade: Some(gradient_mesh(&gradient, [0.3, 0.7, 12.25, 9.5], color, alpha, bounds)),
                     margin: f64::INFINITY,
                 };
                 let Some(layer) = rotated_shaded(&q, m) else { continue };
@@ -3331,8 +3206,6 @@ mod tests {
         let one = composite(&[Quad { coverage: vec![77].into(), ..q }]).unwrap();
         assert_eq!(&one[0].rgba[16..20], &[100, 200, 50, gpu8(77.0 / 255.0 * 128.0 / 255.0) as u8]);
     }
-    /// Distances to a bitmap's edge: half a pixel from the centre of a full edge pixel, less where the
-    /// edge pixel is partly covered
     /// A glyph's glow quad lies on whole device pixels with its field stretched over it; a rotated label's stays
     /// exact (fixtures/shadow-probe-glow-pens.luau: SourceSans "I", whose field is 56 x 82 texels from (-22, 56))
     #[test]
@@ -3423,12 +3296,12 @@ mod tests {
     #[test]
     fn text_takes_the_gradient_at_its_pixel() {
         let g = serde_json::json!({"color":[[0,1,0,0],[0.5,0,1,0],[1,0,0,1]],"transparency":[[0,0],[1,0]]});
-        let shade = triangles(
+        let shade = gradient_mesh(
             &g,
-            [0.0, 0.0, 10.0, 10.0],
             [0.0, 0.0, 10.0, 10.0],
             [255.0; 3],
             255.0,
+            [0.0, 0.0, 10.0, 10.0],
         );
         let q = Quad {
             x: 0.0,
@@ -3446,6 +3319,20 @@ mod tests {
             margin: f64::INFINITY,
         };
         assert_eq!(shading(&q, 5.0, 5.0, 255.0), [0.0, 255.0, 0.0, 255.0]);
+    }
+    /// A plan's layers as a frame draws them, a composite's pixels made and stored
+    fn drawn_layers(cache: &mut TextLayerCache, plan: TextPlan) -> Vec<TextQuad> {
+        match plan {
+            TextPlan::Layers(layers) => layers,
+            TextPlan::Composite { layout, pixels, store } => {
+                let rgba: Arc<[u8]> = (pixels.job())().into();
+                cache.store(store, &pixels, rgba.clone());
+                vec![layer_quad(layout, rgba)]
+            }
+        }
+    }
+    fn layer_bits(layers: &[TextQuad]) -> Vec<(u64, u64, u32, u32, Vec<u8>)> {
+        layers.iter().map(|l| (l.x.to_bits(), l.y.to_bits(), l.width, l.height, l.rgba.to_vec())).collect()
     }
     /// A text whose pens lie between whole px (quarter px pens) is laid out once: moved by whole px it comes from the node
     /// cache, its layer moved; at another fraction of a px it is laid out anew. Each equals a fresh layout.
@@ -3470,15 +3357,8 @@ mod tests {
             })
         };
         let render = |cache: &mut TextLayerCache, node: &serde_json::Value| {
-            let layers = match cache.plan_with_multi_scale(node, &fonts, &assets, 1.0, true).unwrap() {
-                TextPlan::Layers(layers) => layers,
-                TextPlan::Composite { layout, pixels, store } => {
-                    let rgba: Arc<[u8]> = (pixels.job())().into();
-                    cache.store(store, &pixels, rgba.clone());
-                    vec![layer_quad(layout, rgba)]
-                }
-            };
-            layers.iter().map(|l| (l.x.to_bits(), l.y.to_bits(), l.width, l.height, l.rgba.to_vec())).collect::<Vec<_>>()
+            let plan = cache.plan_with(node, &fonts, &assets, 1.0, true).unwrap();
+            layer_bits(&drawn_layers(cache, plan))
         };
         let mut cache = TextLayerCache::default();
         let first = render(&mut cache, &node_at(10.25));
@@ -3515,15 +3395,8 @@ mod tests {
             })
         };
         let render = |cache: &mut TextLayerCache, node: &serde_json::Value, exact: bool| {
-            let layers = match cache.plan_with(node, &fonts, &assets, 1.5, true, exact).unwrap() {
-                TextPlan::Layers(layers) => layers,
-                TextPlan::Composite { layout, pixels, store } => {
-                    let rgba: Arc<[u8]> = (pixels.job())().into();
-                    cache.store(store, &pixels, rgba.clone());
-                    vec![layer_quad(layout, rgba)]
-                }
-            };
-            layers.iter().map(|l| (l.x.to_bits(), l.y.to_bits(), l.width, l.height, l.rgba.to_vec())).collect::<Vec<_>>()
+            let plan = cache.plan_with(node, &fonts, &assets, 1.5, exact).unwrap();
+            layer_bits(&drawn_layers(cache, plan))
         };
         let gradient = serde_json::json!({"color": [[0, 1, 0, 0], [1, 0, 0, 1]], "transparency": [[0, 0], [1, 0]], "rotation": 0, "offset": [0, 0]});
         let cases = [node_at(10.0, gradient.clone()), node_at(10.3, serde_json::Value::Null)];
@@ -3565,7 +3438,7 @@ mod tests {
         // Another device scale misses; the switch off (`exact = false`) finds nothing
         let _ = render(&mut cache, &cases[1], true);
         assert_eq!(cache.node_hits, hits + 1);
-        let _ = cache.plan_with(&cases[1], &fonts, &assets, 2.0, true, true).unwrap();
+        let _ = cache.plan_with(&cases[1], &fonts, &assets, 2.0, true).unwrap();
         assert_eq!(cache.node_hits, hits + 1, "another device scale misses");
         let mut off = TextLayerCache::default();
         let _ = render(&mut off, &cases[0], false);
@@ -3599,15 +3472,8 @@ mod tests {
         let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-text-fallback"), true);
         assets.deliver_glyph_page("glyph-page:0:1", serde_json::json!([row(&bold_keys[1], 2), row(&keys(&plain)[0], 3)]));
         let render = |cache: &mut TextLayerCache, assets: &AssetStore, n: &serde_json::Value| {
-            let layers = match cache.plan_with(n, &fonts, assets, 1.0, true, true).unwrap() {
-                TextPlan::Layers(layers) => layers,
-                TextPlan::Composite { layout, pixels, store } => {
-                    let rgba: Arc<[u8]> = (pixels.job())().into();
-                    cache.store(store, &pixels, rgba.clone());
-                    vec![layer_quad(layout, rgba)]
-                }
-            };
-            layers.iter().map(|l| (l.x.to_bits(), l.y.to_bits(), l.width, l.height, l.rgba.to_vec())).collect::<Vec<_>>()
+            let plan = cache.plan_with(n, &fonts, assets, 1.0, true).unwrap();
+            layer_bits(&drawn_layers(cache, plan))
         };
         let mut cache = TextLayerCache::default();
         let frame = |cache: &mut TextLayerCache, assets: &AssetStore| {
@@ -3655,25 +3521,19 @@ mod tests {
                 }]
             }
         });
-        let render = |cache: &mut TextLayerCache, scale: f64, keep_scales: bool| {
-            match cache.plan_with_multi_scale(&node, &fonts, &assets, scale, keep_scales).unwrap() {
-                TextPlan::Layers(layers) => layers,
-                TextPlan::Composite { layout, pixels, store } => {
-                    let rgba: Arc<[u8]> = (pixels.job())().into();
-                    cache.store(store, &pixels, rgba.clone());
-                    vec![layer_quad(layout, rgba)]
-                }
-            }
+        let render = |cache: &mut TextLayerCache, scale: f64| {
+            let plan = cache.plan_with(&node, &fonts, &assets, scale, true).unwrap();
+            drawn_layers(cache, plan)
         };
         // Alternating between two device scales keeps distinct node cache entries for both scales
         let mut multi = TextLayerCache::default();
-        let a1 = render(&mut multi, 1.5, true);
-        let b1 = render(&mut multi, 1.4511719, true);
+        let a1 = render(&mut multi, 1.5);
+        let b1 = render(&mut multi, 1.4511719);
         assert!(!a1.is_empty() && !b1.is_empty());
         assert_eq!(multi.node_hits, 0);
         assert_eq!(multi.nodes.values().flatten().count(), 2);
-        let a2 = render(&mut multi, 1.5, true);
-        let b2 = render(&mut multi, 1.4511719, true);
+        let a2 = render(&mut multi, 1.5);
+        let b2 = render(&mut multi, 1.4511719);
         assert_eq!(multi.node_hits, 2);
         assert_eq!(
             (a1[0].x, a1[0].y, a1[0].width, a1[0].height, &*a1[0].rgba),
@@ -3682,17 +3542,6 @@ mod tests {
         assert_eq!(
             (b1[0].x, b1[0].y, b1[0].width, b1[0].height, &*b1[0].rgba),
             (b2[0].x, b2[0].y, b2[0].width, b2[0].height, &*b2[0].rgba)
-        );
-
-        // Kill switch (`keep_scales = false`) restores dropping node entries on scale switches
-        let mut single = TextLayerCache::default();
-        let _ = render(&mut single, 1.5, false);
-        let _ = render(&mut single, 1.4511719, false);
-        let a3 = render(&mut single, 1.5, false);
-        assert_eq!(single.node_hits, 0);
-        assert_eq!(
-            (a1[0].x, a1[0].y, a1[0].width, a1[0].height, &*a1[0].rgba),
-            (a3[0].x, a3[0].y, a3[0].width, a3[0].height, &*a3[0].rgba)
         );
     }
 }

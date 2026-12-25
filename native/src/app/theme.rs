@@ -165,9 +165,7 @@ fn style(style: &mut egui::Style) {
     visuals.hyperlink_color = ACCENT;
     visuals.warn_fg_color = TEXT;
     visuals.error_fg_color = ERROR;
-    visuals.override_text_color = None;
     visuals.indent_has_left_vline = false;
-    visuals.collapsing_header_frame = false;
     visuals.slider_trailing_fill = true;
     visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
     visuals.selection.bg_fill = ACCENT_FILL;
@@ -246,11 +244,6 @@ pub fn glide(ctx: &egui::Context, id: Id, target: f32, snap: bool) -> f32 {
     value
 }
 
-/// `top` laid over `bottom` (premultiplied colours)
-pub fn over(top: Color32, bottom: Color32) -> Color32 {
-    bottom.blend(top)
-}
-
 /// A button that stays down while `on` (a toggle), in the accent while it is
 pub fn toggle(ui: &mut Ui, on: bool, text: impl Into<String>) -> Response {
     let text = text.into();
@@ -279,16 +272,15 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, on: bool) -> Response {
     let color = if enabled { TEXT_WEAK.lerp_to_gamma(TEXT, hover).lerp_to_gamma(ACCENT_TEXT, lit) } else { TEXT_WEAK.gamma_multiply(0.45) };
     // (held, the icon sinks a little)
     let size = ICON * (1.0 - 0.12 * press);
-    icons::paint(ui.painter(), egui::Rect::from_center_size(rect.center(), Vec2::splat(size)), icon, color, over(fill, PANEL));
+    icons::paint(ui.painter(), egui::Rect::from_center_size(rect.center(), Vec2::splat(size)), icon, color, PANEL.blend(fill));
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, name));
     response
 }
 
-/// A button with an icon and a label, and a chevron when it opens a popover (turned over while `open`): lit under the
-/// pointer
-pub fn icon_label_button(ui: &mut Ui, icon: Icon, label: &str, chevron: bool, open: bool) -> Response {
+/// A button with an icon, a label and a chevron that opens a popover (turned over while `open`): lit under the pointer
+pub fn icon_label_button(ui: &mut Ui, icon: Icon, label: &str, open: bool) -> Response {
     let galley = egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button);
-    let width = 8.0 + ICON + 7.0 + galley.size().x + if chevron { 6.0 + 12.0 + 6.0 } else { 10.0 };
+    let width = 8.0 + ICON + 7.0 + galley.size().x + (6.0 + 12.0 + 6.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, ROW), Sense::click());
     let hover = ease(ui, response.id.with("hover"), response.hovered() || open, QUICK);
     let press = ease(ui, response.id.with("press"), response.is_pointer_button_down_on(), QUICK);
@@ -300,14 +292,12 @@ pub fn icon_label_button(ui: &mut Ui, icon: Icon, label: &str, chevron: bool, op
     icons::paint(painter, egui::Rect::from_center_size(icon_center, Vec2::splat(size)), icon, TEXT, fill);
     let x = rect.left() + 8.0 + ICON + 7.0;
     painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, TEXT);
-    if chevron {
-        // (a V that turns over while its popover is open)
-        let turn = ease(ui, response.id.with("chevron"), open, MOVE);
-        let center = egui::pos2(rect.right() - 12.0, rect.center().y);
-        let (wing, tip) = (egui::lerp(-1.75..=1.75, turn), egui::lerp(1.75..=-1.75, turn));
-        let points = vec![center + Vec2::new(-3.5, wing), center + Vec2::new(0.0, tip), center + Vec2::new(3.5, wing)];
-        painter.add(egui::Shape::line(points, Stroke::new(1.6_f32, TEXT_WEAK.lerp_to_gamma(TEXT, hover))));
-    }
+    // (a V that turns over while its popover is open)
+    let turn = ease(ui, response.id.with("chevron"), open, MOVE);
+    let center = egui::pos2(rect.right() - 12.0, rect.center().y);
+    let (wing, tip) = (egui::lerp(-1.75..=1.75, turn), egui::lerp(1.75..=-1.75, turn));
+    let points = vec![center + Vec2::new(-3.5, wing), center + Vec2::new(0.0, tip), center + Vec2::new(3.5, wing)];
+    painter.add(egui::Shape::line(points, Stroke::new(1.6_f32, TEXT_WEAK.lerp_to_gamma(TEXT, hover))));
     response
 }
 
@@ -323,7 +313,7 @@ pub fn accent_label_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
     ui.painter().rect_filled(rect, RADIUS, fill);
     let color = ACCENT_TEXT.gamma_multiply(shown);
     let size = ICON * (1.0 - 0.12 * press);
-    icons::paint(ui.painter(), egui::Rect::from_center_size(egui::pos2(rect.left() + 8.0 + ICON / 2.0, rect.center().y), Vec2::splat(size)), icon, color, over(fill, PANEL));
+    icons::paint(ui.painter(), egui::Rect::from_center_size(egui::pos2(rect.left() + 8.0 + ICON / 2.0, rect.center().y), Vec2::splat(size)), icon, color, PANEL.blend(fill));
     ui.painter().galley(egui::pos2(rect.left() + 8.0 + ICON + 7.0, rect.center().y - galley.size().y / 2.0), galley, color);
     response
 }
@@ -366,12 +356,12 @@ pub fn menu_row(ui: &mut Ui, icon: Option<Icon>, label: &str, detail: Option<&st
     let (text, faint) = if enabled { (TEXT, TEXT_WEAK.lerp_to_gamma(TEXT, hover)) } else { (TEXT_WEAK.gamma_multiply(0.6), TEXT_WEAK.gamma_multiply(0.45)) };
     let mut x = rect.left() + MENU_INSET;
     if let Some(icon) = icon {
-        icons::paint(ui.painter(), egui::Rect::from_min_size(egui::pos2(x, rect.center().y - ICON / 2.0), Vec2::splat(ICON)), icon, faint, over(fill, PANEL));
+        icons::paint(ui.painter(), egui::Rect::from_min_size(egui::pos2(x, rect.center().y - ICON / 2.0), Vec2::splat(ICON)), icon, faint, PANEL.blend(fill));
         x += ICON + 10.0;
     }
     let mut right = rect.right() - MENU_INSET;
     if checked {
-        icons::paint(ui.painter(), egui::Rect::from_min_size(egui::pos2(right - ICON, rect.center().y - ICON / 2.0), Vec2::splat(ICON)), Icon::Check, ACCENT, over(fill, PANEL));
+        icons::paint(ui.painter(), egui::Rect::from_min_size(egui::pos2(right - ICON, rect.center().y - ICON / 2.0), Vec2::splat(ICON)), Icon::Check, ACCENT, PANEL.blend(fill));
         right -= ICON + 8.0;
     }
     if let Some(detail) = detail {
@@ -445,7 +435,7 @@ pub fn segmented_icons<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options
         let left = cell.center().x - (icon_width + galley.size().x) / 2.0;
         if let Some(icon) = icon {
             let at = egui::Rect::from_min_size(egui::pos2(left, cell.center().y - ICON / 2.0), Vec2::splat(ICON));
-            icons::paint(ui.painter(), at, *icon, color, if chosen { RAISED_HOVER } else { over(RAISED.gamma_multiply(hover), CANVAS) });
+            icons::paint(ui.painter(), at, *icon, color, if chosen { RAISED_HOVER } else { CANVAS.blend(RAISED.gamma_multiply(hover)) });
         }
         ui.painter().galley(egui::pos2(left + icon_width, cell.center().y - galley.size().y / 2.0), galley, color);
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, chosen, *label));

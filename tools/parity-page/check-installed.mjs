@@ -26,7 +26,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { INSTALLED_FILE, SCHEMA, installedGroup, installedProblems, loadInstalled, readInstalled, sourceDigests } from './installed.mjs';
 import { loadPublished, robloxFonts, runScenes } from '../studio-recordings/run.mjs';
 import { playCategory } from './collect.mjs';
-import { reasonText } from './states.mjs';
 import { hasPlay, play, playProbe } from '../play/run.mjs';
 import { loadProbeCapture, loadProbes, probeId } from '../play/probe-cases.mjs';
 import { id as scenarioId, loadScenarios } from '../play/scenarios.mjs';
@@ -104,7 +103,6 @@ export function playCases(category, ids) {
 			if (!want.has(key(c))) continue;
 			cases[key(c)] = Number.isInteger(c.total) ? { result: 'fail', numbers: { match: c.match, total: c.total, unit: c.unit } } : { result: 'fail', note: c.note };
 		}
-		for (const c of g.notMeasured ?? []) if (want.has(key(c)) && c.reason === 'needs-roblox') cases[key(c)] = { result: 'not run', note: reasonText('notMeasured', c.reason) };
 	}
 	return cases;
 }

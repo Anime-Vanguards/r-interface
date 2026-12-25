@@ -102,36 +102,6 @@ fn tile_hash(tile: &[u8; TILE_BYTES]) -> u64 {
     hasher.finish()
 }
 
-/// Diagnostics (R_INTERFACE_DEBUG_TILES=1): of the layer's tiles, how many there are, how many are one colour, and how
-/// many distinct ones are not
-pub fn census(width: u32, height: u32, rgba: &[u8]) -> [u32; 3] {
-    let (w, h) = (width as usize, height as usize);
-    if w == 0 || h == 0 || rgba.len() != w * h * 4 {
-        return [0; 3];
-    }
-    let mut seen: std::collections::HashSet<Vec<u8>> = Default::default();
-    let (mut count, mut uniform) = (0, 0);
-    for ty in (0..h).step_by(TILE) {
-        for tx in (0..w).step_by(TILE) {
-            count += 1;
-            let first = &rgba[(ty * w + tx) * 4..(ty * w + tx) * 4 + 4];
-            let mut tile = Vec::with_capacity(TILE_BYTES);
-            let mut same = true;
-            for y in ty..(ty + TILE).min(h) {
-                let row = &rgba[(y * w + tx) * 4..(y * w + (tx + TILE).min(w)) * 4];
-                same &= row.chunks_exact(4).all(|pixel| pixel == first);
-                tile.extend_from_slice(row);
-            }
-            if same {
-                uniform += 1;
-            } else {
-                seen.insert(tile);
-            }
-        }
-    }
-    [count, uniform, seen.len() as u32]
-}
-
 /// Tests: an upload's layer as painted (width, height, bytes), read out of its tiles as the shader reads them
 #[cfg(test)]
 pub(crate) fn whole(upload: &super::packet::TextureUpload) -> (u32, u32, Vec<u8>) {

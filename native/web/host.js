@@ -39,11 +39,8 @@
 	}
 
 	const inflate = async (response, url) => {
-		const gz = url.endsWith(".gz.wasm") || url.endsWith(".gz");
-		if (!gz) return new Uint8Array(await response.arrayBuffer());
 		if (typeof DecompressionStream !== "function") throw new Error("this browser cannot inflate gzip (DecompressionStream)");
-		let bytes = new Uint8Array(await response.arrayBuffer());
-		if (url.endsWith(".gz.wasm")) bytes = unwrap(bytes, url);
+		const bytes = unwrap(new Uint8Array(await response.arrayBuffer()), url);
 		return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 	};
 
@@ -190,7 +187,7 @@
 			// files still download
 			const partsLoaded = Promise.all(index.parts.map(name => fetchBytes(url(name), onBytes)));
 			partsLoaded.catch(() => {});
-			const wasmBinary = await fetchBytes(url(index.module || "r-interface-web.gz.wasm"), onBytes);
+			const wasmBinary = await fetchBytes(url(index.module), onBytes);
 			const module = await global.createRInterfaceWeb({
 				canvas,
 				// The module from the bytes fetched above (the loader would fetch r_interface_web.wasm itself)

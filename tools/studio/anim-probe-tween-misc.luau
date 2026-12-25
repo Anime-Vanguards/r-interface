@@ -80,7 +80,6 @@ return function(Target)
 	local CaptureTween = TweenService:Create(Capture, TweenInfo.new(0.2, Linear), { Value = 1 })
 
 	-- (b/c) Step order: three tweens played A, B, C; Changed and Completed handler order
-	local Order = {}
 	local OrderTweens = {}
 	for _, Label in { "A", "B", "C" } do
 		local Value = Instance.new("NumberValue")
@@ -91,7 +90,6 @@ return function(Target)
 		table.insert(Connections, Tween.Completed:Connect(function()
 			Add(`Completed{Label}`)
 		end))
-		Order[Label] = Value
 		table.insert(OrderTweens, Tween)
 	end
 

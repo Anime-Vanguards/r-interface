@@ -17,9 +17,8 @@
 //                                                       asked for where the project mounts it; exits 2 when Studio's
 //                                                       side fails (no report), 64 for a story outside the project
 //   r-interface doctor [--fix] [--gpu]                          check the toolchain and optionally the graphics adapter (--fix: remove build leftovers)
-//   r-interface clean [--older-than <days>] [--dry-run]         shrink the output root: copied images to hard links,
-//                                                       retired files out; --older-than: stale frames/ and
-//                                                       traces too (cli/clean.mjs)
+//   r-interface clean [--older-than <days>] [--dry-run]         shrink the output root: copied images to hard links;
+//                                                       --older-than: stale frames/ and traces too (cli/clean.mjs)
 //   r-interface assets warm [--refresh]                         cache every image an open Studio's place uses: downloads,
 //                                                       and private ones read from Studio (docs/assets.md)
 //   r-interface selftest                                        run offline assertion checks
@@ -50,8 +49,7 @@
 // alloc, heap, timeline, cpu, phases, time, boundary or all: r-engine's docs/cli.md "Profiles and
 // caches"), with the layout's and text's caches among the caches, written to <out>/profile: summary.txt (printed on
 // stderr), profile.json, report.html, folded stacks. A profiled render or sequence runs in a process of its own.
-// `r-interface doctor --fix` removes build leftovers from the state dir (superseded engine binaries, retired
-// Python / FreeType installs).
+// `r-interface doctor --fix` removes build leftovers from the state dir (superseded engine binaries).
 // Common options: --project <dir> (R_INTERFACE_PROJECT; default examples/project; its places come from its r-interface.json,
 // cli/places.mjs), --roots "<dir>;<dir>", --place <name> (default: the place whose roots hold the story, else the
 // first), --offline (no network), --placeholders (render: draw a labelled checkerboard for each missing image;
@@ -339,15 +337,11 @@ export function profileArgs(args) {
 	return result;
 }
 
-// One `node cli/r-interface.mjs render` output directory in a process of its own (the binary's `r-interface render`,
-// native/src/story_render.rs):
-// the run, scene.json, dependencies.json, the glyph atlas, the images, manifest.json and (unless
-// `png` is false) render.png. Resolves with its result ({ status, nodes, phases, renderErrors }).
-export async function renderNative(argv, outDir, { png = true, offline = false, placeholders = false, executable } = {}) {
-	executable ||= await ensureEngine();
-	const renderArgs = ["render", "--dir", outDir, ...(png ? [] : ["--no-png"]), ...(offline ? ["--offline"] : []), ...(placeholders ? ["--placeholders"] : []), ...argv];
+// The engine run with `argv`, its stderr passed on: what `accept(code, stdout)` makes of the run, or, where that is
+// undefined, an error with the end of its stderr that names the run `what`
+function runEngine(executable, argv, what, accept) {
 	return new Promise((resolve, reject) => {
-		const child = spawn(executable, renderArgs, { cwd: ROOT, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(executable, argv, { cwd: ROOT, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
 		child.stdout.on("data", chunk => {
@@ -359,15 +353,31 @@ export async function renderNative(argv, outDir, { png = true, offline = false, 
 		});
 		child.on("error", reject);
 		child.on("close", code => {
-			const line = stdout.trim().split(/\r?\n/).pop();
-			try {
-				if (code === 0) return resolve(JSON.parse(line));
-			} catch {
-				// reported below
-			}
-			reject(new Error(`runtime failed (exit ${code})${stderr ? `\n${stderr.slice(-4000)}` : ""}`));
+			const result = accept(code, stdout);
+			if (result !== undefined) return resolve(result);
+			reject(new Error(`${what} failed (exit ${code})${stderr ? `\n${stderr.slice(-4000)}` : ""}`));
 		});
 	});
+}
+
+// The JSON on the last stdout line of a run that ended with exit 0
+function lastLineResult(code, stdout) {
+	try {
+		if (code === 0) return JSON.parse(stdout.trim().split(/\r?\n/).pop());
+	} catch {
+		// not JSON: the run failed
+	}
+	return undefined;
+}
+
+// One `node cli/r-interface.mjs render` output directory in a process of its own (the binary's `r-interface render`,
+// native/src/story_render.rs):
+// the run, scene.json, dependencies.json, the glyph atlas, the images, manifest.json and (unless
+// `png` is false) render.png. Resolves with its result ({ status, nodes, phases, renderErrors }).
+export async function renderNative(argv, outDir, { png = true, offline = false, placeholders = false, executable } = {}) {
+	executable ||= await ensureEngine();
+	const renderArgs = ["render", "--dir", outDir, ...(png ? [] : ["--no-png"]), ...(offline ? ["--offline"] : []), ...(placeholders ? ["--placeholders"] : []), ...argv];
+	return runEngine(executable, renderArgs, "runtime", lastLineResult);
 }
 
 // `r-interface record`: a harness script (returning function(Context)) run against the project in play mode,
@@ -396,24 +406,7 @@ export async function record(args) {
 	if (args.verbose) argv.push("--verbose");
 	argv.push(...profileArgs(args));
 	const executable = await ensureEngine();
-	return new Promise((resolve, reject) => {
-		const child = spawn(executable, argv, { cwd: ROOT, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-		let stdout = "";
-		let stderr = "";
-		child.stdout.on("data", chunk => {
-			stdout += chunk;
-		});
-		child.stderr.on("data", chunk => {
-			stderr += chunk;
-			process.stderr.write(chunk);
-		});
-		child.on("error", reject);
-		child.on("close", code => {
-			const summary = recordSummary(code, stdout);
-			if (summary) return resolve(summary);
-			reject(new Error(`record failed (exit ${code})${stderr ? `\n${stderr.slice(-4000)}` : ""}`));
-		});
-	});
+	return runEngine(executable, argv, "record", (code, stdout) => recordSummary(code, stdout) || undefined);
 }
 
 // The summary `r-interface record` printed (its last stdout line) when its run ended: exit 0, or exit 1 with status
@@ -562,28 +555,7 @@ export async function sequenceNative(argv, outDir, options, { offline = false, e
 	if (options.scenes) flags.push("--scenes");
 	if (options.cursor) flags.push("--cursor");
 	if (offline) flags.push("--offline");
-	return new Promise((resolve, reject) => {
-		const child = spawn(executable, ["sequence", "--dir", outDir, ...flags, ...argv], { cwd: ROOT, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-		let stdout = "";
-		let stderr = "";
-		child.stdout.on("data", chunk => {
-			stdout += chunk;
-		});
-		child.stderr.on("data", chunk => {
-			stderr += chunk;
-			process.stderr.write(chunk);
-		});
-		child.on("error", reject);
-		child.on("close", code => {
-			const line = stdout.trim().split(/\r?\n/).pop();
-			try {
-				if (code === 0) return resolve(JSON.parse(line));
-			} catch {
-				// reported below
-			}
-			reject(new Error(`sequence failed (exit ${code})${stderr ? `\n${stderr.slice(-4000)}` : ""}`));
-		});
-	});
+	return runEngine(executable, ["sequence", "--dir", outDir, ...flags, ...argv], "sequence", lastLineResult);
 }
 
 // `r-interface sequence`: the story run once and captured frame by frame, every frame at an exact moment
@@ -698,30 +670,15 @@ function listStories(args) {
 	return results.filter(file => !filters.length || filters.some(filter => storyKey(project, file).toLowerCase().includes(filter) || (path.isAbsolute(filter) && whole(file).startsWith(filter)))).sort();
 }
 
-// Every story of the project with the place whose roots mount it (a story under a root two places share
-// is listed by both and runs with the first).
+// Every story file of the project once, in the order of its key (a story under a root two places share is
+// listed by both).
 export function storyEntries(args) {
 	const project = path.resolve(args.project && args.project !== true ? String(args.project) : DEFAULT_PROJECT);
 	const requested = args.place && args.place !== true ? String(args.place) : "all";
 	const names = readPlaces(project).map(place => place.name);
 	const places = args.roots ? [requested === "all" ? names[0] : requested] : requested === "all" ? names : [requested];
-	const seen = new Map();
-	for (const place of places) {
-		for (const file of listStories({ ...args, place })) {
-			if (!seen.has(file)) seen.set(file, place);
-		}
-	}
-	return [...seen].map(([file, place]) => {
-		const key = storyKey(project, file);
-		// Short, readable output directory names (Windows paths stay well under MAX_PATH)
-		const slug = key
-			.replace(/^[A-Za-z]:/, "")
-			.replace(/\.story\.luau?$/, "")
-			.split("/")
-			.filter(Boolean)
-			.join(".");
-		return { file, place, key, slug };
-	}).sort((a, b) => a.key.localeCompare(b.key));
+	const seen = new Set(places.flatMap(place => listStories({ ...args, place })));
+	return [...seen].sort((a, b) => storyKey(project, a).localeCompare(storyKey(project, b)));
 }
 
 // Keep the checkout's field names. Older engines have the strings alone, so never guess from their wording.
@@ -910,7 +867,7 @@ async function main() {
 		process.exitCode = result.status ?? 1;
 	} else if (command === "stories") {
 		if (args.place === "all") {
-			for (const entry of storyEntries(args)) console.log(entry.file);
+			for (const file of storyEntries(args)) console.log(file);
 		} else {
 			for (const file of listStories(args)) console.log(file);
 		}
@@ -928,10 +885,9 @@ async function main() {
 			dryRun: Boolean(args["dry-run"]),
 			linkedImages: line(result.linked),
 			linkedFrames: line(result.frames),
-			retiredFiles: line(result.retired),
 			expired: days === undefined ? "not asked (--older-than <days>)" : line(result.expired),
 			frameStore: line(result.store),
-			freed: megabytes(result.linked.bytes + result.frames.bytes + result.retired.bytes + result.expired.bytes + result.store.bytes),
+			freed: megabytes(result.linked.bytes + result.frames.bytes + result.expired.bytes + result.store.bytes),
 			failed: result.failed.slice(0, 20),
 		}, null, 2));
 	} else if (command === "assets") {

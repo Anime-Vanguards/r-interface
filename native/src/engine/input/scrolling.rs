@@ -22,16 +22,12 @@ use crate::engine::{
     dom::flags,
     export::number,
     layout::Layout,
+    scheduler::f32r,
     value::Value,
 };
 
 const NOTCH_PIXELS: f64 = 100.0;
 const SNAP_DISTANCE: f64 = 1.0;
-
-#[inline]
-fn f32r(value: f64) -> f64 {
-    value as f32 as f64
-}
 
 fn omega() -> f64 {
     f32r(9.0 * std::f64::consts::PI)
@@ -79,13 +75,6 @@ pub struct Grab {
     ratio: f64,
 }
 
-/// Caches `PresentationSnapshot` across unchanged frames and skips settling empty no-op packets
-/// (off with `R_INTERFACE_SCROLL_SNAPSHOT_CACHE=0`).
-fn scroll_snapshot_cache() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_SCROLL_SNAPSHOT_CACHE").as_deref() != Ok("0"))
-}
-
 struct CachedSnapshot {
     game: Option<InstanceId>,
     hierarchy_version: u64,
@@ -116,7 +105,7 @@ pub struct Scroll {
     /// Presented frames by creation id
     ids: RefCell<FxHashMap<u32, InstanceId>>,
     /// The ScrollingFrames in the DataModel, in slot order, at a hierarchy version (`snapshot`)
-    listed: RefCell<Option<(bool, u64, Vec<InstanceId>)>>,
+    listed: RefCell<Option<(u64, Vec<InstanceId>)>>,
     /// Bumped on any mutation to scroll state or scroll-relevant DOM properties
     snapshot_version: Cell<u64>,
     /// Bumped on hierarchy edits that may add, remove or reparent a ScrollingFrame
@@ -126,17 +115,9 @@ pub struct Scroll {
     #[cfg(test)]
     snapshot_hits: Cell<u64>,
     pub(crate) grabbed: RefCell<Option<Grab>>,
-    initialized: Cell<bool>,
 }
 
 impl Scroll {
-    fn init(&self) {
-        if !self.initialized.get() {
-            self.initialized.set(true);
-            self.sequence.set(-1.0);
-        }
-    }
-
     #[inline]
     pub(crate) fn bump_snapshot(&self) {
         self.snapshot_version.set(self.snapshot_version.get().wrapping_add(1));
@@ -216,11 +197,6 @@ impl Scroll {
     pub(crate) fn snapshot_hits(&self) -> u64 {
         self.snapshot_hits.get()
     }
-
-    /// Scrolling.Animating
-    pub fn animating(&self, id: InstanceId) -> bool {
-        self.motion(id).is_some()
-    }
 }
 
 /// Reads for the scrolling rules (state + layout records), usable inside hooks.
@@ -257,11 +233,6 @@ impl View<'_> {
         }
     }
 
-    /// The direction's name ("X", "Y", "XY"; "" when the property holds no enum item)
-    fn direction_name(&self, direction: Option<u32>) -> &str {
-        direction_name(self.engine, direction)
-    }
-
     fn scrolling_disabled(&self, id: InstanceId) -> bool {
         matches!(self.get(id, self.i.n.ScrollingEnabled), Some(Value::Bool(false)))
     }
@@ -274,7 +245,7 @@ impl View<'_> {
     fn range(&self, id: InstanceId) -> (f64, f64) {
         let Some(record) = self.layout.and_then(|l| l.record(id)) else { return (0.0, 0.0) };
         let Some(bars) = record.scroll_bars else { return (0.0, 0.0) };
-        let direction = self.direction_name(self.direction(id));
+        let direction = direction_name(self.engine, self.direction(id));
         let canvas = self.vector(id, self.i.n.AbsoluteCanvasSize);
         let window = self.vector(id, self.i.n.AbsoluteWindowSize);
         let (canvas_x, canvas_y) = (canvas.0 as f64, canvas.1 as f64);
@@ -300,15 +271,13 @@ impl View<'_> {
     }
 }
 
+/// The direction's name ("X", "Y", "XY"; "" when the property holds no enum item)
 fn direction_name(engine: &Engine, direction: Option<u32>) -> &str {
     direction.map_or("", |item| &engine.reflection.enum_item_info(item).name)
 }
 
 fn with_view<R>(engine: &Engine, input: &Input, f: impl FnOnce(&View) -> R) -> R {
-    let state = engine.state.borrow();
-    let guard = engine.layout().try_borrow().ok();
-    let layout = guard.as_ref().and_then(|g| g.as_ref());
-    f(&View { engine, i: input, state: &state, layout })
+    with_view_in(engine, input, &engine.state.borrow(), f)
 }
 
 fn with_view_in<R>(engine: &Engine, input: &Input, state: &State, f: impl FnOnce(&View) -> R) -> R {
@@ -449,7 +418,6 @@ pub(crate) fn property_changed(engine: &Engine, input: &Input, state: &mut State
 
 pub(crate) fn enable_presentation(input: &Input, engine: &Engine, enabled: bool) {
     let scroll = &input.scroll;
-    scroll.init();
     if scroll.enabled.get() == enabled {
         return;
     }
@@ -498,10 +466,6 @@ fn alive(engine: &Engine, id: InstanceId) -> bool {
     engine.state.borrow().dom.get(id).is_some()
 }
 
-fn ensure(engine: &Engine, id: InstanceId) {
-    crate::engine::layout::ensure(engine, id);
-}
-
 /// Invalidates cached ScrollingFrame listings when a ScrollingFrame or any non-leaf subtree changes parent.
 pub(crate) fn hierarchy_changed(state: &State, input: &Input, id: InstanceId) {
     let affects = state.dom.get(id).is_none_or(|instance| {
@@ -516,7 +480,6 @@ pub(crate) fn hierarchy_changed(state: &State, input: &Input, id: InstanceId) {
 /// at least one ScrollingFrame's `CanvasPosition` was written or an owned scroller was released.
 fn apply_presentation(cx: &Cx, packet: &Json, wheel_only: bool, commit_queued: bool) -> LuaResult<(bool, bool)> {
     let scroll = &cx.i.scroll;
-    scroll.init();
     if !scroll.enabled.get() {
         return Ok((false, false));
     }
@@ -526,7 +489,7 @@ fn apply_presentation(cx: &Cx, packet: &Json, wheel_only: bool, commit_queued: b
         && sequence(packet.get("seq")).is_some()
         && matches!(packet.get("scrolls"), Some(Json::Array(_) | Json::Object(_)))
         && samples(packet).len() <= 256;
-    if !valid || matches!(packet.get("scrolls"), Some(Json::Array(items)) if items.len() > 256) {
+    if !valid {
         let owned: Vec<InstanceId> = scroll.presented.borrow().iter().filter(|(_, p)| p.owned).map(|(id, _)| *id).collect();
         let mut released = false;
         for id in owned {
@@ -563,13 +526,10 @@ fn apply_presentation(cx: &Cx, packet: &Json, wheel_only: bool, commit_queued: b
         for id in ids {
             let Some(current) = scroll.presented(id) else { continue };
             let serial = engine.state.borrow().dom.get(id).map(|i| i.serial as u64);
-            if !(current.owned && serial.is_none_or(|s| !included.contains(&s))) {
+            if !(current.owned && serial.is_some_and(|s| !included.contains(&s))) {
                 continue;
             }
-            if serial.is_none() {
-                continue;
-            }
-            ensure(engine, id);
+            crate::engine::layout::ensure(engine, id);
             refresh_presentation(engine, cx.i, &engine.state.borrow(), id, false);
             let Some(current) = scroll.presented(id) else { continue };
             if !current.owned {
@@ -592,7 +552,7 @@ fn apply_presentation(cx: &Cx, packet: &Json, wheel_only: bool, commit_queued: b
             .filter(|&id| alive(engine, id));
         let Some(id) = proxy else { continue };
         presentation_state(engine, cx.i, &engine.state.borrow(), id);
-        ensure(engine, id);
+        crate::engine::layout::ensure(engine, id);
         refresh_presentation(engine, cx.i, &engine.state.borrow(), id, false);
         let (epoch, position, velocity, target) =
             match (sequence(sample.get("epoch")), pair(sample.get("position")), pair(sample.get("velocity")), pair(sample.get("target"))) {
@@ -638,10 +598,8 @@ fn apply_presentation(cx: &Cx, packet: &Json, wheel_only: bool, commit_queued: b
     Ok((applied || empty_samples, applied || released))
 }
 
-/// Scrolling.ApplyPresentation(packet, phase)
 pub(crate) fn apply_presentation_phase(cx: &Cx, packet: &Json, phase: &str) -> LuaResult<bool> {
     let scroll = &cx.i.scroll;
-    scroll.init();
     match phase {
         "frame" => {
             if !scroll.enabled.get() {
@@ -668,15 +626,11 @@ pub(crate) fn apply_presentation_phase(cx: &Cx, packet: &Json, phase: &str) -> L
     }
 }
 
-/// Scrolling.FlushPresentation
 pub(crate) fn flush_presentation(cx: &Cx) -> LuaResult<bool> {
     let packet = cx.i.scroll.pending.borrow_mut().take();
     match packet {
         None => Ok(false),
-        Some(packet) => {
-            let (accepted, mutated) = apply_presentation(cx, &packet, false, true)?;
-            Ok(if scroll_snapshot_cache() { mutated } else { accepted })
-        }
+        Some(packet) => Ok(apply_presentation(cx, &packet, false, true)?.1),
     }
 }
 
@@ -692,14 +646,12 @@ fn in_data_model(state: &State, id: InstanceId, game: Option<InstanceId>) -> boo
     Some(current) == game
 }
 
-/// Scrolling.PresentationSnapshot
 pub(crate) fn snapshot(cx: &Cx) -> Option<Json> {
-    snapshot_with_cache(cx, scroll_snapshot_cache())
+    snapshot_with_cache(cx, true)
 }
 
 pub(crate) fn snapshot_with_cache(cx: &Cx, use_cache: bool) -> Option<Json> {
     let scroll = &cx.i.scroll;
-    scroll.init();
     if !scroll.enabled.get() {
         return None;
     }
@@ -710,27 +662,25 @@ pub(crate) fn snapshot_with_cache(cx: &Cx, use_cache: bool) -> Option<Json> {
         let guard = engine.layout().borrow();
         let layout = guard.as_ref()?;
         let game = state.collection.game;
-        if game.is_some() {
-            let hierarchy_version = scroll.hierarchy_version.get();
-            let scroll_version = scroll.snapshot_version.get();
-            if let Some(cached) = scroll.snapshot_cache.borrow().as_ref()
-                && cached.game == game
-                && cached.hierarchy_version == hierarchy_version
-                && cached.layout_generation == layout.generation
-                && cached.scroll_version == scroll_version
-                && cached.frames.iter().all(|&(id, version)| {
-                    state.dom.get(id).is_some_and(|i| !i.has(flags::DESTROYED))
-                        && layout.record(id).map(|r| r.version) == version
-                })
-            {
-                #[cfg(test)]
-                scroll.snapshot_hits.set(scroll.snapshot_hits.get() + 1);
-                let mut result = Map::with_capacity(3);
-                result.insert("version".into(), json!(1));
-                result.insert("seq".into(), number(scroll.sequence.get()));
-                result.insert("scrolls".into(), Json::Array(cached.scrolls.clone()));
-                return Some(Json::Object(result));
-            }
+        let hierarchy_version = scroll.hierarchy_version.get();
+        let scroll_version = scroll.snapshot_version.get();
+        if let Some(cached) = scroll.snapshot_cache.borrow().as_ref()
+            && cached.game == game
+            && cached.hierarchy_version == hierarchy_version
+            && cached.layout_generation == layout.generation
+            && cached.scroll_version == scroll_version
+            && cached.frames.iter().all(|&(id, version)| {
+                state.dom.get(id).is_some_and(|i| !i.has(flags::DESTROYED))
+                    && layout.record(id).map(|r| r.version) == version
+            })
+        {
+            #[cfg(test)]
+            scroll.snapshot_hits.set(scroll.snapshot_hits.get() + 1);
+            let mut result = Map::with_capacity(3);
+            result.insert("version".into(), json!(1));
+            result.insert("seq".into(), number(scroll.sequence.get()));
+            result.insert("scrolls".into(), Json::Array(cached.scrolls.clone()));
+            return Some(Json::Object(result));
         }
     }
     // (the ScrollingFrames in slot order, from the dom's class index rather than a walk over
@@ -745,19 +695,18 @@ pub(crate) fn snapshot_with_cache(cx: &Cx, use_cache: bool) -> Option<Json> {
         let guard = engine.layout().borrow();
         let layout = guard.as_ref()?;
         let game = state.collection.game;
-        let has_game = game.is_some();
-        let version = if has_game && use_cache {
+        let version = if use_cache {
             scroll.hierarchy_version.get()
         } else {
             state.dom.structure_version
         };
         let mut listed = scroll.listed.borrow_mut();
-        if !has_game || listed.as_ref().map(|(g, at, _)| (*g, *at)) != Some((has_game, version)) {
+        if listed.as_ref().map(|(at, _)| *at) != Some(version) {
             let mut frames = cx.i.c.ScrollingFrame.map(|class| state.dom.instances_of_class(class)).unwrap_or_default();
             frames.retain(|&id| !state.dom.at(id).has(flags::DESTROYED) && in_data_model(&state, id, game));
-            *listed = Some((has_game, version, frames));
+            *listed = Some((version, frames));
         }
-        let listed_frames = &listed.as_ref()?.2;
+        let listed_frames = &listed.as_ref()?.1;
         let mut tracked = Vec::with_capacity(listed_frames.len());
         let mut frames = Vec::with_capacity(listed_frames.len());
         for &id in listed_frames {
@@ -801,7 +750,7 @@ pub(crate) fn snapshot_with_cache(cx: &Cx, use_cache: bool) -> Option<Json> {
     }
     scrolls.sort_by_key(|(serial, _)| *serial);
     let rows: Vec<Json> = scrolls.into_iter().map(|(_, row)| row).collect();
-    if use_cache && game.is_some() && scroll.motions.borrow().is_empty() {
+    if use_cache && scroll.motions.borrow().is_empty() {
         *scroll.snapshot_cache.borrow_mut() = Some(CachedSnapshot {
             game,
             hierarchy_version,
@@ -850,7 +799,6 @@ fn is_ancestor(engine: &Engine, ancestor: InstanceId, descendant: InstanceId) ->
     false
 }
 
-/// Whether `id` has any ancestor ScrollingFrame (even if ScrollingEnabled = false).
 /// Whether `id` has any ancestor ScrollingFrame that can scroll vertically (`ScrollingDirection != X`
 /// and `max_y > 0`, even if `ScrollingEnabled = false` or already at its top/bottom; measured in
 /// Studio 0.747.0.7471481). When true, an unshifted vertical wheel over a horizontal-only inner
@@ -899,7 +847,6 @@ fn wheel_axis(cx: &Cx, id: InstanceId, max_x: f64, max_y: f64, shift: bool) -> O
 /// around them (they fire a MouseWheel event of their own, measured), and the last frame tried.
 pub(crate) fn route(cx: &Cx, list: &[InstanceId], notches: f64, shift: bool, taker: Option<&Json>) -> (Option<InstanceId>, Vec<InstanceId>, Option<InstanceId>) {
     let scroll = &cx.i.scroll;
-    scroll.init();
     let mut preferred = None;
     if scroll.enabled.get() {
         if let Some(taker) = sequence(taker) {
@@ -1040,7 +987,6 @@ pub(crate) fn step(cx: &Cx, dt: f64) -> LuaResult<()> {
     Ok(())
 }
 
-/// Scrolling.Stop
 pub(crate) fn stop(cx: &Cx, id: InstanceId) {
     let scroll = &cx.i.scroll;
     scroll.remove_motion(id);
@@ -1234,7 +1180,6 @@ pub(crate) fn drag(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
     cx.assign(grab.target, "CanvasPosition", value)
 }
 
-/// Scrolling.Release
 pub(crate) fn release(cx: &Cx) {
     *cx.i.scroll.grabbed.borrow_mut() = None;
 }

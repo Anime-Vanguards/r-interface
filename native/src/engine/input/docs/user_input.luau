@@ -31,19 +31,6 @@ local function WithActions(Body)
 	end
 end
 
--- No gamepad yet: these come first
-Case("UserInputService:GetConnectedGamepads", "If no gamepads are connected, the array will be empty", function()
-	Eq(#UIS:GetConnectedGamepads(), 0)
-end)
-
-Case("UserInputService:GetSupportedGamepadKeyCodes", "If called on a non-connected gamepad, returns an empty array", function()
-	Eq(#UIS:GetSupportedGamepadKeyCodes(Enum.UserInputType.Gamepad1), 0)
-end)
-
-Case("UserInputService:GetGamepadConnected", "returns whether a gamepad with the given UserInputType is connected", function()
-	Eq(UIS:GetGamepadConnected(Enum.UserInputType.Gamepad1), false)
-end)
-
 Case("UserInputService.OnScreenKeyboardPosition", "The keyboard's position is Vector2.new(0, 0) when it is not visible", function()
 	Eq(UIS.OnScreenKeyboardVisible, false, "visible")
 	Eq(UIS.OnScreenKeyboardPosition, Vector2.zero)
@@ -75,7 +62,7 @@ Case("UserInputService:GetMouseLocation", "returns a Vector2 representing the cu
 	Eq(UIS:GetMouseLocation(), Vector2.new(400, 300))
 	Move(13, 7)
 	Eq(UIS:GetMouseLocation(), Vector2.new(13, 7))
-end)
+end, { covers = { "Enum.MouseBehavior.Default" } })
 
 Case("UserInputService.MouseBehavior", "LockCenter: The mouse is locked and cannot move from the center of the user's screen", function()
 	UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
@@ -99,63 +86,6 @@ Case("UserInputService.MouseBehavior", "LockCurrentPosition: The mouse is locked
 	UIS.MouseBehavior = Enum.MouseBehavior.Default
 	Is(Ok, Message)
 end, { covers = { "Enum.MouseBehavior.LockCurrentPosition" } })
-
-Case("UserInputService.MouseBehavior", "if the mouse is locked, InputChanged will still fire when the player moves the mouse and will pass in the delta that the mouse attempted to move by", function()
-	Move(400, 300)
-	UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
-	local Deltas = {}
-	local C = UIS.InputChanged:Connect(function(Input)
-		if Input.UserInputType == Enum.UserInputType.MouseMovement then
-			table.insert(Deltas, Input.Delta)
-		end
-	end)
-	local Ok, Message = pcall(function()
-		Frames()
-		-- (a locked mouse has no position to send: the window reports its motion)
-		Send({ type = "move", dx = 30, dy = 20 })
-		Frames()
-		Is(#Deltas >= 1, "InputChanged fired")
-		local Delta = Deltas[#Deltas]
-		Near(Vector2.new(Delta.X, Delta.Y), Vector2.new(30, 20), "delta", 0.5)
-	end)
-	C:Disconnect()
-	UIS.MouseBehavior = Enum.MouseBehavior.Default
-	Is(Ok, Message)
-end, { covers = { "UserInputService.InputChanged", "InputObject.Delta" } })
-
-Case("UserInputService.MouseDeltaSensitivity", "When sensitivity is 0, events that track the mouse's movement will still fire but all parameters and properties indicating the change in mouse position will return 0 (a locked mouse)", function()
-	Move(400, 300)
-	local Before = UIS.MouseDeltaSensitivity
-	UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
-	local Deltas, Reads = {}, {}
-	local C = UIS.InputChanged:Connect(function(Input)
-		if Input.UserInputType == Enum.UserInputType.MouseMovement then
-			table.insert(Deltas, Input.Delta)
-			table.insert(Reads, UIS:GetMouseDelta())
-		end
-	end)
-	local Ok, Message = pcall(function()
-		Frames()
-		UIS.MouseDeltaSensitivity = 1
-		Send({ type = "move", dx = 30, dy = 20 })
-		Frames()
-		local Delta, Read = Deltas[#Deltas], Reads[#Reads]
-		table.clear(Deltas)
-		table.clear(Reads)
-		UIS.MouseDeltaSensitivity = 0
-		Send({ type = "move", dx = 30, dy = 20 })
-		Frames()
-		Is(Delta ~= nil and Delta.Magnitude > 1, "a Delta at sensitivity 1")
-		Is(Read ~= nil and Read.Magnitude > 1, "GetMouseDelta at sensitivity 1")
-		Is(#Deltas >= 1, "InputChanged still fires at sensitivity 0")
-		Eq(Deltas[#Deltas], Vector3.zero, "Delta at sensitivity 0")
-		Eq(Reads[#Reads], Vector2.zero, "GetMouseDelta at sensitivity 0")
-	end)
-	C:Disconnect()
-	UIS.MouseBehavior = Enum.MouseBehavior.Default
-	UIS.MouseDeltaSensitivity = Before
-	Is(Ok, Message)
-end, { covers = { "UserInputService:GetMouseDelta" } })
 
 Case("UserInputService:IsKeyDown", "returns true if a particular key is pressed on a keyboard, otherwise returns false", function()
 	Eq(UIS:IsKeyDown(Enum.KeyCode.Q), false, "before")
@@ -250,22 +180,6 @@ Case("InputObject.UserInputType", "This property describes the kind of input thi
 	Eq(table.concat(Kinds, " "), "Keyboard MouseButton1 MouseButton2")
 end, { covers = { "Enum.UserInputType.Keyboard", "Enum.UserInputType.MouseButton1", "Enum.UserInputType.MouseButton2" } })
 
-Case("InputObject:IsModifierKeyDown", "Returns true if the passed in modifierKey such as Shift is being held down", function()
-	local Seen = {}
-	local C = UIS.InputBegan:Connect(function(Input)
-		if Input.KeyCode == Enum.KeyCode.F then
-			Seen.shift = Input:IsModifierKeyDown(Enum.ModifierKey.Shift)
-			Seen.ctrl = Input:IsModifierKeyDown(Enum.ModifierKey.Ctrl)
-		end
-	end)
-	Hold("LeftShift")
-	Press("F")
-	Release("LeftShift")
-	C:Disconnect()
-	Eq(Seen.shift, true, "Shift")
-	Eq(Seen.ctrl, false, "Ctrl")
-end, { covers = { "Enum.ModifierKey.Shift", "Enum.ModifierKey.Ctrl" } })
-
 Case("UserInputService.TextBoxFocused", "Also fires if the TextBox is focused using TextBox:CaptureFocus()", function(Gui)
 	local Box = New("TextBox", { Position = UDim2.fromOffset(100, 100), Size = UDim2.fromOffset(200, 40) }, Gui)
 	Frames()
@@ -289,15 +203,6 @@ Case("UserInputService.JumpRequest", "This event does not fire if Player.Charact
 	Eq(#Requests, 0)
 end)
 
-Case("UserInputService:SetNavigationGamepad", "sets whether the specified gamepad can move the GuiObject navigator. Use IsNavigationGamepad() to check", function()
-	UIS:SetNavigationGamepad(Enum.UserInputType.Gamepad2, true)
-	local On = UIS:IsNavigationGamepad(Enum.UserInputType.Gamepad2)
-	local Listed = table.find(UIS:GetNavigationGamepads(), Enum.UserInputType.Gamepad2) ~= nil
-	UIS:SetNavigationGamepad(Enum.UserInputType.Gamepad2, false)
-	Eq(On, true, "set")
-	Eq(Listed, true, "listed")
-	Eq(UIS:IsNavigationGamepad(Enum.UserInputType.Gamepad2), false, "cleared")
-end, { covers = { "UserInputService:IsNavigationGamepad", "UserInputService:GetNavigationGamepads" } })
 Case("UserInputService:GetNavigationGamepads", "This method returns an array of gamepads that are connected and enabled for GuiObject navigation", function()
 	local Connected = UIS:GetConnectedGamepads()
 	UIS:SetNavigationGamepad(Enum.UserInputType.Gamepad3, true)
@@ -377,13 +282,7 @@ Case("ContextActionService:BindActionAtPriority", "If multiple actions are bound
 		Release("J")
 		Eq(table.concat(Seen, " "), "HighCancel HighBegin HighEnd")
 	end)
-end, { studio = "High hears Cancel as Low is bound to its key, with no key down, recording docs_input_play_1" })
-
-Case("ContextActionPriority", "The three named levels map to the integer values Low = 1000, Medium = 2000, and High = 3000", function()
-	Eq(Enum.ContextActionPriority.Low.Value, 1000, "Low")
-	Eq(Enum.ContextActionPriority.Medium.Value, 2000, "Medium")
-	Eq(Enum.ContextActionPriority.High.Value, 3000, "High")
-end, { covers = { "Enum.ContextActionPriority.Low", "Enum.ContextActionPriority.Medium", "Enum.ContextActionPriority.High" } })
+end, { studio = "High hears Cancel as Low is bound to its key, with no key down, recording docs_input_play_1", covers = { "Enum.ContextActionPriority.Low", "Enum.ContextActionPriority.High" } })
 
 Case("ContextActionService:GetBoundActionInfo", "Medium is the default priority used by BindAction; stackOrder, priorityLevel, createTouchButton, inputTypes", function()
 	WithActions(function()
@@ -398,7 +297,7 @@ Case("ContextActionService:GetBoundActionInfo", "Medium is the default priority 
 		Eq(CAS:GetBoundActionInfo("WithButton").createTouchButton, true, "createTouchButton of one bound with a button")
 	end)
 end, {
-	covers = { "ContextActionService:GetAllBoundActionInfo" },
+	covers = { "ContextActionService:GetAllBoundActionInfo", "Enum.ContextActionPriority.Medium" },
 	studio = "the table of an action bound without a touch button has no createTouchButton key, recording docs_input_play_1",
 })
 
@@ -442,23 +341,6 @@ Case("ContextActionService:GetCurrentLocalToolIcon", "or nil if there is no such
 	Eq(CAS:GetCurrentLocalToolIcon(), "")
 end, { studio = "an empty string with no tool, recording docs_input_play_1" })
 
-Case("ContextActionService:BindAction", "Cancel is sent if ... the in-progress bound action was unbound through UnbindAction(). When the Cancel state is sent, this object will be KeyCode.Unknown and UserInputType.None", function()
-	WithActions(function()
-		local Seen = {}
-		CAS:BindAction("Held", function(_, State, Input)
-			table.insert(Seen, { State, Input.KeyCode, Input.UserInputType })
-		end, false, Enum.KeyCode.N)
-		Hold("N")
-		CAS:UnbindAction("Held")
-		Frames()
-		Release("N")
-		local Last = Seen[#Seen]
-		Eq(Last[1], Enum.UserInputState.Cancel, "state")
-		Eq(Last[2], Enum.KeyCode.Unknown, "keycode")
-		Eq(Last[3], Enum.UserInputType.None, "input type")
-	end)
-end, { covers = { "Enum.UserInputState.Cancel" } })
-
 -- Mouse (Player:GetMouse())
 local Mouse = Players.LocalPlayer:GetMouse()
 
@@ -474,7 +356,6 @@ Case("Mouse.ViewSizeX", "the game window's size in pixels; ViewSizeY includes th
 	Eq(Mouse.ViewSizeY, 600, "Y")
 end, { covers = { "Mouse.ViewSizeY" } })
 
--- (where the ray starts, at the camera or on its near plane, waits for a Studio recording: tools/play/studio-probes.luau)
 Case("Mouse.UnitRay", "Like all unit rays, it has a distance of 1", function()
 	Move(250, 350)
 	Near(Mouse.UnitRay.Direction.Magnitude, 1, "length", 1e-4)

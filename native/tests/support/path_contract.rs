@@ -220,7 +220,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/main.rs",
         "fn main()",
-        0x91590a1a234cbf81,
+        0x28463f7758c5c563,
     ),
     // `r-interface play` and `r-interface play-standby`: their one positional is the place (a Rojo project file, a folder
     // with a default.project.json, or a place file), read and never written, which startup checks
@@ -230,14 +230,13 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
     // (the app directory a standby serves, read) and `--snapshot` (a file, or a place's `<place>=<file>`, read),
     // `--play-profile-dir` (a folder profiles are written into, made if missing) and `--play-profile-pc-status` (a JSON
     // file, read) are in PATH_OPTIONS; `--quality`, `--warm-assets`, `--warm-frames`, `--boot-frames`,
-    // `--boot-max-frames`, `--play-profile`, `--no-standby`, `--standby-boot-key`, `--standby-stop`, `--stop` are
-    // non-path flags/keys/counts. `r-interface profile replay`'s `--exe` (another build, run) is in PATH_OPTIONS too;
+    // `--boot-max-frames`, `--play-profile`, `--no-standby` are non-path flags/keys/counts. `r-interface profile replay`'s `--exe` (another build, run) is in PATH_OPTIONS too;
     // its `--out` is the shared one
     (
         Crate::Native,
         "src/play/mod.rs",
         "pub fn parse(",
-        0x6fefe969f93c2973,
+        0x19d11846c749a895,
     ),
     // `r-interface assets`: its positionals are content URIs, read and never written; it writes only into
     // the state directory, and its one path option, `--repo`, is in PATH_OPTIONS
@@ -270,7 +269,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/engine/cli.rs",
         "pub fn dispatch()",
-        0xc011ea1be27c56d1,
+        0xf90ac591e2f90e6b,
     ),
     (
         Crate::Native,
@@ -282,7 +281,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/serve.rs",
         "pub fn cli(",
-        0x155e273cffe9c452,
+        0x90f6738418c3e7b0,
     ),
     // `r-interface render --worker` (a flag) reads its renders from stdin, each the words of a render's command
     // line: story_render.rs `worker` checks them with `validate_arguments` before any of it runs, as startup
@@ -324,7 +323,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/sweep.rs",
         "pub fn cli(",
-        0xdc980f41b01b28da,
+        0x479a189131d984e6,
     ),
     (
         Crate::Native,
@@ -342,7 +341,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/profile_cli.rs",
         "pub fn diff(",
-        0xd849a02dfc4e257c,
+        0xa04e2145f163600d,
     ),
     (
         Crate::Native,
@@ -354,7 +353,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/profile_cli.rs",
         "fn report_arguments(",
-        0xafbf9141c2b7d5bb,
+        0x6fb1646b54a3a493,
     ),
     (
         Crate::Engine,
@@ -748,11 +747,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--show-toplevel",
     "--size",
     "--source",
-    // (`play-standby`: opaque SHA-256 boot-key string and stop flags)
-    "--standby-boot-key",
-    "--standby-stop",
     "--stdin",
-    "--stop",
     "--story-entry",
     "--streaming",
     "--strict-assets",
@@ -985,10 +980,6 @@ fn source_inventory_ignores_line_endings() {
             assert_eq!(read_positional_paths(&profile), expected_paths);
         }
         let service = SERVICE.replace('\n', ending);
-        assert_eq!(
-            flags(&without_tests(&service)),
-            flags(&without_tests(SERVICE))
-        );
         assert_eq!(service_endpoints(&service), service_endpoints(SERVICE));
         assert_eq!(
             parser_fingerprint(parser_body(&service, "fn dispatch()")),

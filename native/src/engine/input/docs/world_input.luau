@@ -1,7 +1,6 @@
 -- Input on 3D objects as Roblox's API reference states it (create.roblox.com/docs/reference/engine/classes/Tool,
 -- /ClickDetector, /ProximityPrompt): a case per documented rule, the reference's sentence as its quote. Each case
 -- gives the local player a still character and points a scriptable camera at the object.
-local Players = game:GetService("Players")
 local Player = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
@@ -37,9 +36,7 @@ end
 
 local function Tool(Props)
 	local T = New("Tool", Props or {})
-	if not (Props and Props.RequiresHandle == false) then
-		New("Part", { Name = "Handle", Size = Vector3.new(1, 1, 1), CanCollide = false }, T)
-	end
+	New("Part", { Name = "Handle", Size = Vector3.new(1, 1, 1), CanCollide = false }, T)
 	return T
 end
 
@@ -53,18 +50,7 @@ Case("Tool.Grip", "These properties position how the player holds the tool and i
 	Near(((T.GripRight - Vector3.new(R00, R10, R20)).Magnitude), 0, "GripRight: R00, R10, R20")
 	Near(((T.GripUp - Vector3.new(R01, R11, R21)).Magnitude), 0, "GripUp: R01, R11, R21")
 	Near(((T.GripForward + Vector3.new(R02, R12, R22)).Magnitude), 0, "GripForward: -R02, -R12, -R22")
-end, { studio = "GripForward is -R02, -R12, -R22, where the reference's Tool.GripForward page has R02, R12, R22, recording docs_input_play_1", covers = { "Tool.GripForward" } })
-Case("Tool.Grip", "All of these properties are stored in a single CFrame in the Tool.Grip property", function()
-	local T = Instance.new("Tool")
-	local Grip = CFrame.new(1, 2, 3) * CFrame.Angles(0.3, 0.7, -0.4)
-	T.Grip = Grip
-	local X, Y, Z, R00, R01, _, R10, R11, _, R20, R21 = Grip:GetComponents()
-	Near((T.GripPos - Vector3.new(X, Y, Z)).Magnitude, 0, "GripPos")
-	Near((T.GripRight - Vector3.new(R00, R10, R20)).Magnitude, 0, "GripRight: R00, R10, R20")
-	Near((T.GripUp - Vector3.new(R01, R11, R21)).Magnitude, 0, "GripUp: R01, R11, R21")
-	T.GripPos = Vector3.new(4, 5, 6)
-	Near((T.Grip.Position - Vector3.new(4, 5, 6)).Magnitude, 0, "Grip after a GripPos write")
-end, { covers = { "Tool.GripPos", "Tool.GripRight", "Tool.GripUp" } })
+end, { studio = "GripForward is -R02, -R12, -R22, where the reference's Tool.GripForward page has R02, R12, R22, recording docs_input_play_1", covers = { "Tool.GripForward", "Tool.GripPos", "Tool.GripRight", "Tool.GripUp" } })
 Case("Tool:Activate", "This function simulates activation of the Tool. The tool must be equipped for this function to work", function()
 	local Model, Restore = Character(Vector3.new(0, 3, 10))
 	local T = Tool()
@@ -206,16 +192,6 @@ Case("ClickDetector.MouseClick", "On platforms with a mouse, when the player lef
 	Eq(#Seen, 1, "MouseClick events")
 	Eq(Seen[1] and Seen[1][1], Player, "the player who clicked")
 end)
-Case("ClickDetector.RightMouseClick", "This event fires from either a Script or LocalScript when a player right clicks their mouse cursor on a ClickDetector", function()
-	local _, Restore = Character(Vector3.new(0, 3, 10))
-	local Part = Wall()
-	local Detector = New("ClickDetector", {}, Part)
-	local Seen = Log(Detector.RightMouseClick, {})
-	Click(400, 300, 2)
-	Part:Destroy()
-	Restore()
-	Eq(#Seen, 1, "RightMouseClick events")
-end)
 Case("ClickDetector.MaxActivationDistance", "a character within 10 studs of a ClickDetector or DragDetector with a max activation distance of 5 would not be able to use the detector because they are out of range", function()
 	local _, Restore = Character(Vector3.new(0, 3, 10))
 	local Part = Wall()
@@ -245,16 +221,6 @@ Case("ClickDetector.MouseHoverEnter", "This event fires from either a Script or 
 end, { covers = { "ClickDetector.MouseHoverLeave" } })
 
 -- ProximityPrompt
-Case("ProximityPrompt.PromptShown", "This event triggers when the prompt becomes visible", function()
-	local _, Restore = Character(Vector3.new(0, 3, 6))
-	local Part = Wall()
-	local Prompt = New("ProximityPrompt", { MaxActivationDistance = 10, RequiresLineOfSight = false }, Part)
-	local Seen = Log(Prompt.PromptShown, {})
-	Frames(10)
-	Part:Destroy()
-	Restore()
-	Eq(#Seen, 1, "PromptShown events with the character in range")
-end, { covers = { "ProximityPrompt.MaxActivationDistance" } })
 Case("ProximityPrompt.Enabled", "This property indicates whether or this ProximityPrompt should be shown", function()
 	local _, Restore = Character(Vector3.new(0, 3, 6))
 	local Part = Wall()

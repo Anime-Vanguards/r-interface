@@ -1,6 +1,7 @@
--- Engine oracle for tools/tests/rotation_projection.mjs (run by tools/tests/engine-oracle.mjs with
--- `r-interface engine --test-hooks 1` in each rotation-clipping mode): retained presentation and
--- canonical exports around a scroll, for the browser's scroll projection to reproduce.
+-- Engine oracle: retained presentation and canonical exports around a scroll, for the browser's scroll projection to
+-- reproduce, printed as `@@ROTATION <json>` in each rotation-clipping mode by
+--   r-interface engine --test-hooks 1 --roots tools/tests/oracle-root --fixture tools/tests/rotation_projection.luau
+--     --viewport 600x500 --scale 1 --time 0 --no-snapshots --rotation-clipping enabled
 return function()
 local I, D = Instance, { UDim2 = UDim2, Color3 = Color3, Vector2 = Vector2 }
 local Root = I.new("ScreenGui", game:GetService("CoreGui"))

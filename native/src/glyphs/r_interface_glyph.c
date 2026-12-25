@@ -1,19 +1,16 @@
-/* In-process glyph rasterizer: a C port of tools/glyphs/rasterize.py on the FreeType 2.14.2 build.rs compiles. Same size request, hinting mode,
- * synthetic bold / italic and stroker settings as the Python tools, so the coverage bitmaps are
- * byte-identical to theirs. Shared with the web build (r-interface-wasm's native/web/r_interface_glyph.c is the origin).
+/* In-process glyph rasterizer: a C port of tools/glyphs/rasterize.py on the FreeType 2.14.2 build.rs compiles. Same size request, hinting mode
+ * and stroker settings as the Python tools, so the coverage bitmaps are byte-identical to theirs; synthetic
+ * bold is only here.
  *
  * FreeType objects are not thread-safe: every RInterfaceContext owns its FT_Library, and its faces are used
  * by one thread at a time (src/glyphs.rs keeps a context and its faces in one Rasterizer).
  *
  *   r_interface_glyph_context_new() / r_interface_glyph_context_free(context)   (free the faces first)
- *   r_interface_glyph_face_open(context, bytes, length) -> face or NULL  (copies the font bytes)
- *   r_interface_glyph_face_close(face)
- *   r_interface_glyph_render(face, ppem, glyph, stroke_px, join, bold, italic, &out) -> 0 on success; out holds a
+ *   r_interface_glyph_render(face, ppem, glyph, stroke_px, join, bold, light, shift, &out) -> 0 on success; out holds a
  *       malloc'd width * rows coverage buffer (tightly packed), left and top; r_interface_glyph_free(buffer)
  *   r_interface_glyph_layers(face, glyph, maximum, glyphs, rgba, foreground) -> the glyph's COLR layer count (0: not
  *       a colour glyph), the first `maximum` written: layer glyph, straight RGBA from palette 0, and whether
  *       the layer takes the text colour (palette index 0xFFFF)
- *   r_interface_glyph_version(context, &major, &minor, &patch)
  */
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -46,8 +43,6 @@ typedef struct {
 typedef struct {
     RInterfaceContext *context;
     FT_Face face;
-    unsigned char *bytes;
-    int own_bytes;
     FT_Int32 flags;
     long height_units;
     /* ascender - descender, the dimension FreeType's size request scales (height_units less the line gap) */
@@ -113,23 +108,12 @@ static void unmapped_glyphs_to_fallback_style(FT_Library library, FT_Face face) 
     free(mapped);
 }
 
-static RInterfaceFace *face_open_inner(RInterfaceContext *context, const unsigned char *bytes, size_t length, int own_bytes) {
+/* Borrows caller-owned font bytes (must remain immutable & pinned until r_interface_glyph_face_close). */
+RInterfaceFace *r_interface_glyph_face_open_borrowed(RInterfaceContext *context, const unsigned char *bytes, size_t length) {
     if (!context || !bytes || length == 0) return NULL;
     RInterfaceFace *face = calloc(1, sizeof(RInterfaceFace));
     if (!face) return NULL;
-    const unsigned char *buffer = bytes;
-    if (own_bytes) {
-        face->bytes = malloc(length);
-        if (!face->bytes) {
-            free(face);
-            return NULL;
-        }
-        memcpy(face->bytes, bytes, length);
-        buffer = face->bytes;
-    }
-    face->own_bytes = own_bytes;
-    if (FT_New_Memory_Face(context->library, buffer, (FT_Long)length, 0, &face->face) != 0) {
-        if (own_bytes) free(face->bytes);
+    if (FT_New_Memory_Face(context->library, bytes, (FT_Long)length, 0, &face->face) != 0) {
         free(face);
         return NULL;
     }
@@ -146,23 +130,13 @@ static RInterfaceFace *face_open_inner(RInterfaceContext *context, const unsigne
     face->height_units = face->real_units + (hhea ? hhea->Line_Gap : 0);
     face->upm = ft->units_per_EM;
     if (face->flags & FT_LOAD_FORCE_AUTOHINT) unmapped_glyphs_to_fallback_style(context->library, ft);
-    /* FreeType 2.14 separates dotted Latin letters natively: rasterize.py's i/j backport is off */
+    /* FreeType 2.14 separates dotted Latin letters (i, j) natively: no outline adjustment here */
     return face;
-}
-
-RInterfaceFace *r_interface_glyph_face_open(RInterfaceContext *context, const unsigned char *bytes, size_t length) {
-    return face_open_inner(context, bytes, length, 1);
-}
-
-/* Borrows caller-owned font bytes (must remain immutable & pinned until r_interface_glyph_face_close). */
-RInterfaceFace *r_interface_glyph_face_open_borrowed(RInterfaceContext *context, const unsigned char *bytes, size_t length) {
-    return face_open_inner(context, bytes, length, 0);
 }
 
 void r_interface_glyph_face_close(RInterfaceFace *face) {
     if (!face) return;
     FT_Done_Face(face->face);
-    if (face->own_bytes) free(face->bytes);
     free(face);
 }
 
@@ -196,8 +170,6 @@ static int set_ppem(RInterfaceFace *face, double ppem) {
     return err;
 }
 
-static const FT_Matrix OBLIQUE = {0x10000, 0x0366A, 0, 0x10000};
-
 static int copy_bitmap(const FT_Bitmap *bitmap, int left, int top, RInterfaceGlyph *out) {
     out->left = left;
     out->top = top;
@@ -220,8 +192,8 @@ static int copy_bitmap(const FT_Bitmap *bitmap, int left, int top, RInterfaceGly
 
 /* join: 0 round, 1 miter (MITER_VARIABLE, limit 2.0), 2 bevel. bold: strength in 26.6 units (0: none).
  * light: 0 the face's own hinting, 1 light hinting (quarter-pixel text), 2 unhinted.
- * A glyph FreeType cannot load or stroke is empty (rasterize.py's FT_Exception), not an error. */
-int r_interface_glyph_render(RInterfaceFace *face, double ppem, unsigned glyph, double stroke_px, int join, long bold, int italic,
+ * A glyph FreeType cannot load or stroke is empty, not an error. */
+int r_interface_glyph_render(RInterfaceFace *face, double ppem, unsigned glyph, double stroke_px, int join, long bold,
                      int light, long shift, RInterfaceGlyph *out) {
     memset(out, 0, sizeof(*out));
     if (!face) return -1;
@@ -234,7 +206,6 @@ int r_interface_glyph_render(RInterfaceFace *face, double ppem, unsigned glyph, 
         if (FT_Load_Glyph(ft, glyph, flags | FT_LOAD_NO_BITMAP) != 0) return 0;
         if (shift && ft->glyph->format == FT_GLYPH_FORMAT_OUTLINE) FT_Outline_Translate(&ft->glyph->outline, shift, 0);
         if (bold) FT_Outline_EmboldenXY(&ft->glyph->outline, bold, bold);
-        if (italic) FT_Outline_Transform(&ft->glyph->outline, &OBLIQUE);
         FT_Glyph copy;
         if (FT_Get_Glyph(ft->glyph, &copy) != 0) return 0;
         RInterfaceContext *ctx = face->context;
@@ -267,10 +238,9 @@ int r_interface_glyph_render(RInterfaceFace *face, double ppem, unsigned glyph, 
         FT_Done_Glyph(copy);
         return result;
     }
-    if (FT_Load_Glyph(ft, glyph, flags | ((bold || italic) ? FT_LOAD_NO_BITMAP : 0)) != 0) return 0;
+    if (FT_Load_Glyph(ft, glyph, flags | (bold ? FT_LOAD_NO_BITMAP : 0)) != 0) return 0;
     if (shift && ft->glyph->format == FT_GLYPH_FORMAT_OUTLINE) FT_Outline_Translate(&ft->glyph->outline, shift, 0);
     if (bold) FT_Outline_EmboldenXY(&ft->glyph->outline, bold, bold);
-    if (italic) FT_Outline_Transform(&ft->glyph->outline, &OBLIQUE);
     if (FT_Render_Glyph(ft->glyph, FT_RENDER_MODE_NORMAL) != 0) return 0;
     return copy_bitmap(&ft->glyph->bitmap, ft->glyph->bitmap_left, ft->glyph->bitmap_top, out);
 }

@@ -252,11 +252,9 @@
 	"Input/TouchRotate's rotation for a quarter turn of two fingers, in degrees or radians": {
 		"tol": 0.02
 	},
-	"Input/TouchTapInWorld for a tap on the world and on a button": {},
 	"Boot/handlers of an event, a Changed and a ChildAdded in a place that saves no SignalBehavior": {
 		"place": "default-signals"
 	},
-	"Input/the order in which a key, a click and a wheel notch over a button fire bound actions, input events and LastInputTypeChanged": {},
 	"Input/the delay from touch-down to TouchLongPress Begin": {
 		"tol": 0.05
 	},

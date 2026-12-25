@@ -513,51 +513,13 @@ test("makeLiveTracker lists a session's scenes by the engine's digests of them a
 test("runLive never discards a first live-session digest mismatch when full-scene rerun happens to match", async () => {
 	const goodScene = { version: 1, nodes: [{ id: 1, text: "ok" }], diagnostics: { output: [] } };
 	const badScene = { version: 1, nodes: [{ id: 1, text: "bad" }], diagnostics: { output: [] } };
-	const goodDigest = digest(normalizeScene(structuredClone(goodScene)));
-	const badDigest = digest(normalizeScene(structuredClone(badScene)));
-	const expectedResult = {
-		status: "live",
-		ready: normalizeValue({ type: "ready" }),
-		frames: [normalizeValue({ type: "frame", frame: 1 })],
-		scenes: [goodDigest],
-		lastScene: normalizeScene(structuredClone(goodScene)),
-		output: [],
-	};
-	const expectedDigest = digest(expectedResult);
-	const entry = {
-		corpus: "live",
-		name: "flaky-session",
-		kind: "fixture",
-		file: "fixtures/test.luau",
-		roots: [],
-		snapshots: null,
-		options: { viewport: "400x300" },
-		env: {},
-		live: true,
-		frames: 1,
-		dt: 1 / 60,
-		events: [],
-	};
+	const expectedDigest = recordedLive(goodScene);
+	const entry = liveEntry("flaky-session");
 
 	// Case 1: first digested pass returns a mismatched scene digest, second full-scene pass returns expected
-	let calls = 0;
-	const workerMismatch = {
-		sessionDigests: true,
-		async run(_argv, _env, { digest: askDigest, onLine }) {
-			calls++;
-			onLine(`@@R-INTERFACE ${JSON.stringify({ type: "ready" })}`);
-			onLine(`@@R-INTERFACE ${JSON.stringify({ type: "frame", frame: 1 })}`);
-			if (askDigest) {
-				onLine(`@@R-INTERFACE ${JSON.stringify({ type: "scene", digest: badDigest })}`);
-				onLine(`@@R-INTERFACE ${JSON.stringify({ type: "scene", last: true, scene: badScene })}`);
-			} else {
-				onLine(`@@R-INTERFACE ${JSON.stringify({ type: "scene", scene: goodScene })}`);
-			}
-			return { code: 0, stderr: "" };
-		},
-	};
+	const workerMismatch = liveWorker(() => [workerMismatch.asks.at(-1) ? badScene : goodScene]);
 	const res1 = await runLive(entry, workerMismatch, expectedDigest);
-	assert.equal(calls, 2, "must run diagnostic full-scene rerun after first mismatch");
+	assert.equal(workerMismatch.asks.length, 2, "must run diagnostic full-scene rerun after first mismatch");
 	assert.notEqual(digestOf(res1), expectedDigest, "first mismatch digest must be preserved, never overwritten by rerun");
 	const meta1 = LIVE_MISMATCH.get(res1);
 	assert.ok(meta1, "first mismatch must be flagged in LIVE_MISMATCH");
@@ -565,24 +527,9 @@ test("runLive never discards a first live-session digest mismatch when full-scen
 	assert.equal(meta1.firstDigest, digestOf(res1));
 
 	// Case 2: first digested pass has last-scene disagreement (tracker.disagreed() === true) even if rerun matches
-	calls = 0;
-	const workerDisagreed = {
-		sessionDigests: true,
-		async run(_argv, _env, { digest: askDigest, onLine }) {
-			calls++;
-			onLine(`@@R-INTERFACE ${JSON.stringify({ type: "ready" })}`);
-			onLine(`@@R-INTERFACE ${JSON.stringify({ type: "frame", frame: 1 })}`);
-			if (askDigest) {
-				onLine(`@@R-INTERFACE ${JSON.stringify({ type: "scene", digest: goodDigest })}`);
-				onLine(`@@R-INTERFACE ${JSON.stringify({ type: "scene", last: true, scene: badScene })}`);
-			} else {
-				onLine(`@@R-INTERFACE ${JSON.stringify({ type: "scene", scene: goodScene })}`);
-			}
-			return { code: 0, stderr: "" };
-		},
-	};
+	const workerDisagreed = liveWorker(() => [workerDisagreed.asks.at(-1) ? badScene : goodScene], () => digest(normalizeScene(structuredClone(goodScene))));
 	const res2 = await runLive(entry, workerDisagreed, expectedDigest);
-	assert.equal(calls, 2);
+	assert.equal(workerDisagreed.asks.length, 2);
 	const meta2 = LIVE_MISMATCH.get(res2);
 	assert.ok(meta2, "disagreed live pass must be flagged in LIVE_MISMATCH");
 	assert.equal(meta2.disagreed, true);

@@ -183,20 +183,6 @@ export async function ensureWholeViewport({ studio = DEFAULT_STUDIO, minimum = n
 	return size;
 }
 
-// Focus: r-interface never takes the keyboard focus. Studio renders at 60 fps in the background and 240 in front, but
-// captures come out identical once the viewport is whole (three animated stories 100% unfocused, 2026-09-30), and
-// a Studio window brought to the front pulls the user out of what they are doing. focusStudio / restoreFocus are
-// kept for callers (--focus) and do nothing.
-export function focusStudio() {
-	if (process.env.R_INTERFACE_FOCUS === "1" && !focusStudio.warned) {
-		focusStudio.warned = true;
-		process.stderr.write("r-interface: --focus / R_INTERFACE_FOCUS is ignored: captures never bring Studio to the front (they render the same unfocused)\n");
-	}
-	return null;
-}
-
-export function restoreFocus() {}
-
 // Which Studio guardStudioFocus watches, of those with the given name in their title: the only one, since the user named it. Of several, the one
 // the launcher started that provably still runs; if that leaves none or several, none: a capture that comes to the front is less bad
 // than moving the window somebody works in. Returns { pid } or { pid: null, why }.

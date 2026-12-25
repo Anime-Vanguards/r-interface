@@ -1,7 +1,6 @@
 //! Device geometry and byte rules shared by native draw preparation.
 //! The arithmetic order (float32 steps, rounding points) is calibrated against Studio captures: keep it.
 use serde_json::Value;
-use std::sync::Arc;
 
 pub type Transform = [f64; 6];
 pub const IDENTITY: Transform = [1., 0., 0., 1., 0., 0.];
@@ -28,16 +27,6 @@ impl Rect {
             ..self
         }
     }
-}
-
-/// Ordered premultiplied RGBA8 layer in node-local device coordinates. The draw builder applies
-/// the node transform and ancestor clip. Pixel dimensions may differ from the destination quad.
-#[derive(Clone, Debug)]
-pub struct RasterQuad {
-    pub rect: Rect,
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Arc<[u8]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -128,13 +117,6 @@ pub fn css_alpha_byte(alpha: f64) -> u8 {
     let a = alpha.clamp(0., 1.);
     if a < 1e-6 {
         return 0;
-    }
-    // Blink's one-decimal lookup differs from multiplication at 0.7.
-    const TENTHS: [u8; 10] = [0, 26, 51, 77, 102, 128, 153, 179, 204, 230];
-    for (i, byte) in TENTHS.iter().enumerate() {
-        if a == i as f64 / 10. {
-            return *byte;
-        }
     }
     let text = a.to_string();
     let Some((whole, decimals)) = text.split_once('.') else {

@@ -285,7 +285,7 @@ pub(crate) fn compute_boot_key(app_dir: &Path, engine_path: &Path, args: &[Strin
             i += 1;
             continue;
         }
-        if a == "--standby-app" || a == "--standby-boot-key" {
+        if a == "--standby-app" {
             i += 2;
             continue;
         }
@@ -396,35 +396,28 @@ mod tests {
         standby_args.push("--session".to_string());
         assert_eq!(compute_boot_key(&dir, &engine, &standby_args, "2026-12-13"), k0);
 
-        // 1. UTC date rollover changes boot_key (Ruling 4)
         assert_ne!(compute_boot_key(&dir, &engine, &args, "2026-12-14"), k0);
 
-        // 2. 1-byte edit in options.txt changes boot_key
         std::fs::write(dir.join("options.txt"), b"--quality 10\n").unwrap();
         assert_ne!(compute_boot_key(&dir, &engine, &args, "2026-12-13"), k0);
         std::fs::write(dir.join("options.txt"), b"# default\n").unwrap();
         assert_eq!(compute_boot_key(&dir, &engine, &args, "2026-12-13"), k0);
 
-        // 3. 1-byte edit in engine binary changes boot_key
         std::fs::write(&engine, b"exe-v2!").unwrap();
         assert_ne!(compute_boot_key(&dir, &engine, &args, "2026-12-13"), k0);
         std::fs::write(&engine, b"exe-v1").unwrap();
 
-        // 4. 1-byte edit in .game-commit changes boot_key
         std::fs::write(proj.join(".game-commit"), b"1111112\n").unwrap();
         assert_ne!(compute_boot_key(&dir, &engine, &args, "2026-12-13"), k0);
         std::fs::write(proj.join(".game-commit"), b"1111111\n").unwrap();
 
-        // 5. 1-byte edit in boot pack header changes boot_key
         std::fs::write(&pack, b"RINTBOOT-header-v2").unwrap();
         assert_ne!(compute_boot_key(&dir, &engine, &args, "2026-12-13"), k0);
 
-        // 6. 1-byte edit in snapshot changes boot_key
         std::fs::write(&pack, b"RINTBOOT-header-v1").unwrap();
         std::fs::write(&snap, b"rbxl-v2!").unwrap();
         assert_ne!(compute_boot_key(&dir, &engine, &args, "2026-12-13"), k0);
 
-        // 7. Extra CLI flag changes boot_key
         let mut args_q = args.clone();
         args_q.push("--fullscreen".to_string());
         std::fs::write(&snap, b"rbxl-v1").unwrap();

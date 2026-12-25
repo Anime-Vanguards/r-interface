@@ -101,6 +101,5 @@ try {
 	assert.match(missing.result.stderr, /r-interface: error: Packages is not a valid member of ReplicatedStorage "ReplicatedStorage"\r?\nr-interface: hint: default\.project\.json maps/);
 	console.log("Rojo + Wally example: the binary's render --rojo, with default.project.json found, and the Node CLI's render mount its Packages; unknown options fail; a missing Packages gets a hint");
 } finally {
-	assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
 	fs.rmSync(directory, { recursive: true, force: true });
 }

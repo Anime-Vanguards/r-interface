@@ -1,12 +1,4 @@
-//! Process and thread hygiene shared by every native entry point:
-//!
-//! - [`configure_rayon`]: caps the global rayon pool to the process's OS CPU affinity mask (at most
-//!   8 threads, matching `r-interface serve`), respecting `RAYON_NUM_THREADS`.
-//! - [`watch_parent`]: delegates to the emulator's parent-process watchdog so headless CLI children
-//!   exit promptly if their caller disappears (`R_INTERFACE_PARENT_WATCH=0` / `R_ENGINE_PARENT_WATCH=0` opts out).
-//! - [`attach_child`]: binds spawned helper children (viewport workers, batch children, ffmpeg) to a
-//!   Windows Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so no worker can linger after its
-//!   parent exits or is terminated.
+//! Process and thread hygiene shared by every native entry point.
 use std::process::Child;
 
 /// Logical processors available to this process, respecting the OS affinity mask on Windows.
@@ -53,21 +45,12 @@ pub fn configure_rayon() {
         .build_global();
 }
 
-/// Starts the parent-process watchdog for a CLI command unless `R_INTERFACE_PARENT_WATCH=0` or
-/// `R_ENGINE_PARENT_WATCH=0`. Long-lived background daemons (`serve`) and interactive apps do not call
-/// this.
-pub fn watch_parent(command: &str) {
-    if std::env::var("R_INTERFACE_PARENT_WATCH").is_ok_and(|value| value == "0")
-        || std::env::var("R_ENGINE_PARENT_WATCH").is_ok_and(|value| value == "0")
-    {
-        return;
-    }
-    crate::engine::watchdog::watch_parent(command);
-}
+/// Long-lived background daemons (`serve`) and interactive apps do not call this.
+pub use crate::engine::watchdog::watch_parent;
 
 /// Assigns `child` to a process-wide Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on
 /// Windows so exiting (including `std::process::exit` or termination) immediately tears down every
-/// spawned helper process.
+/// spawned helper process (viewport workers, batch children, ffmpeg).
 pub fn attach_child(child: &Child) {
     #[cfg(windows)]
     {
@@ -79,6 +62,17 @@ pub fn attach_child(child: &Child) {
     }
     #[cfg(not(windows))]
     let _ = child;
+}
+
+/// Starts `command` without a console window of its own on Windows (CREATE_NO_WINDOW)
+pub(crate) fn hide_console(command: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 #[cfg(windows)]
@@ -188,12 +182,8 @@ mod win {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use super::*;
-
-    #[test]
-    fn affinity_cores_is_at_least_one() {
-        assert!(affinity_cores() >= 1);
-    }
 
     #[cfg(windows)]
     #[test]

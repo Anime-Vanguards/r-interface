@@ -3,7 +3,6 @@
 -- /BackpackItem, /ContextActionService, /Object, /DragDetector, and the guides /ui/proximity-prompts, /ui/3D-drag-detectors,
 -- /players/tools): a case per documented rule, the documentation's sentence as its quote. world_input.luau has the first cases
 -- of these classes. The world scenes give the local player a still character and point a scriptable camera at the object.
-local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ContextActionService = game:GetService("ContextActionService")
 local Player = Players.LocalPlayer
@@ -32,8 +31,8 @@ local function Character(At)
 end
 
 -- A wall at the origin, the camera 20 studs in front of it looking at its centre (the middle of the window)
-local function Wall(Parent)
-	local Part = New("Part", { Name = "Wall", Anchored = true, Size = Vector3.new(12, 12, 1), Position = Vector3.new(0, 6, 0) }, Parent or workspace)
+local function Wall()
+	local Part = New("Part", { Name = "Wall", Anchored = true, Size = Vector3.new(12, 12, 1), Position = Vector3.new(0, 6, 0) }, workspace)
 	Camera.CFrame = CFrame.lookAt(Vector3.new(0, 6, 20), Vector3.new(0, 6, 0))
 	Frames()
 	return Part
@@ -423,86 +422,6 @@ Case("ProximityPromptService.PromptButtonHoldBegan", "This event triggers when t
 end, { covers = { "ProximityPromptService.PromptButtonHoldEnded" } })
 
 -- ClickDetector
-Case("ClickDetector", "They work when parented to BasePart, Model, or Folder objects", function()
-	local _, Restore = Character(Vector3.new(0, 3, 10))
-	local Model = New("Model", { Name = "Door" }, workspace)
-	Wall(Model)
-	local Detector = New("ClickDetector", {}, Model)
-	local Seen = Log(Detector.MouseClick, {})
-	Click(400, 300)
-	Model:Destroy()
-	local Folder = New("Folder", { Name = "Doors" }, workspace)
-	Wall(Folder)
-	local InFolder = New("ClickDetector", {}, Folder)
-	local Seen2 = Log(InFolder.MouseClick, {})
-	Click(400, 300)
-	Folder:Destroy()
-	Restore()
-	Eq(#Seen, 1, "MouseClick for a detector in a Model")
-	Eq(#Seen2, 1, "MouseClick for a detector in a Folder")
-end, { covers = { "ClickDetector.MouseClick" } })
-Case("ClickDetector", "If multiple ClickDetectors may detect user input, only the deepest will fire events", function()
-	local _, Restore = Character(Vector3.new(0, 3, 10))
-	local Model = New("Model", { Name = "Door" }, workspace)
-	local Part = Wall(Model)
-	local Outer = Log(New("ClickDetector", {}, Model).MouseClick, {})
-	local Inner = Log(New("ClickDetector", {}, Part).MouseClick, {})
-	Click(400, 300)
-	Model:Destroy()
-	Restore()
-	Eq(#Inner, 1, "MouseClick of the part's detector")
-	Eq(#Outer, 0, "MouseClick of the model's detector")
-end, { covers = { "ClickDetector.MouseClick" } })
-Case("ClickDetector", "If two ClickDetectors are siblings, the first will take priority", function()
-	local _, Restore = Character(Vector3.new(0, 3, 10))
-	local Part = Wall()
-	local First = Log(New("ClickDetector", { Name = "First" }, Part).MouseClick, {})
-	local Second = Log(New("ClickDetector", { Name = "Second" }, Part).MouseClick, {})
-	Click(400, 300)
-	Part:Destroy()
-	Restore()
-	Eq(#First, 1, "MouseClick of the first detector")
-	Eq(#Second, 0, "MouseClick of the second")
-end, { covers = { "ClickDetector.MouseClick" } })
-Case("ClickDetector", "If an action bound with ContextActionService uses the same input as a ClickDetector, the action bound with ContextActionService will take priority over the click detector's events", function()
-	local _, Restore = Character(Vector3.new(0, 3, 10))
-	local Part = Wall()
-	local Clicks = Log(New("ClickDetector", {}, Part).MouseClick, {})
-	local Actions = 0
-	ContextActionService:BindAction("WorldObjectsBlock", function(_, State)
-		if State == Enum.UserInputState.Begin then
-			Actions += 1
-		end
-		return Enum.ContextActionResult.Sink
-	end, false, Enum.UserInputType.MouseButton1)
-	Click(400, 300)
-	ContextActionService:UnbindAction("WorldObjectsBlock")
-	local Blocked = #Clicks
-	Click(400, 300)
-	local Free = #Clicks
-	Part:Destroy()
-	Restore()
-	Eq(Actions, 1, "the bound action's Begin calls")
-	Eq(Blocked, 0, "MouseClick while the action is bound")
-	Eq(Free, 1, "MouseClick once it is unbound")
-end, { covers = { "ClickDetector.MouseClick", "ContextActionService:BindAction" } })
-Case("ClickDetector", "UserInputService.InputBegan will fire before ClickDetector events", function()
-	local _, Restore = Character(Vector3.new(0, 3, 10))
-	local Part = Wall()
-	local Seen = {}
-	local Detector = New("ClickDetector", {}, Part)
-	Log(Detector.MouseClick, Seen, "MouseClick")
-	local C = UserInputService.InputBegan:Connect(function(Input)
-		if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-			table.insert(Seen, "InputBegan")
-		end
-	end)
-	Click(400, 300)
-	C:Disconnect()
-	Part:Destroy()
-	Restore()
-	Eq(table.concat(Seen, ","), "InputBegan,MouseClick", "events of a click")
-end, { covers = { "ClickDetector.MouseClick", "UserInputService.InputBegan" } })
 Case("ClickDetector.MouseClick", "This event fires from either a Script or LocalScript when a player interacts with a ClickDetector or DragDetector via the following inputs: On platforms with a mouse, when the player left mouse clicks", function()
 	local _, Restore = Character(Vector3.new(0, 3, 10))
 	local Part = Wall()

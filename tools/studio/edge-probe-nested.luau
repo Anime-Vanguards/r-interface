@@ -1,7 +1,3 @@
---
---
---
---
 -- compare: --viewport 1200x900 --time 0.5 --background 0,0,0
 return function(Target)
 	local Scale = 1.5
@@ -45,10 +41,8 @@ return function(Target)
 			Index += 1
 			local Px, Py = math.floor((25 + Column * 49) * Scale) + 0.5, math.floor((25 + Row * 50) * Scale) + 0.5
 			local Half = 15 * Scale
-			--
 			local Sx = (Px + (Half + J / 2048) * Nx + 5.3 * -Ny) / Scale
 			local Sy = (Py + (Half + J / 2048) * Ny + 5.3 * Nx) / Scale
-			--
 			local Lx, Ly = Sx, Sy
 			for Level = 1, #Chain - 1 do
 				local A = -math.rad(Chain[Level])

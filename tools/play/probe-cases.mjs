@@ -67,8 +67,8 @@ export function setupText(p) {
 	return `${readFileSync(join(HERE, 'probe-setups.luau'), 'utf8').replace(/\r\n/g, '\n')}\nSetups[${JSON.stringify(p.setup)}]()\nreturn ${JSON.stringify(p.setup)}\n`;
 }
 
-// The client's text for a probe: the probes' file, then `after` with the probe's number known as __Index; `after` reads the
-// probe's line from __Run(), an error as a line of its own. The probe runs once the character has stood for a second (or a
+// The client's text for a probe: the probes' file, then `after`, which reads the probe's line from __Run(), an error as a
+// line of its own. The probe runs once the character has stood for a second (or a
 // second after the start, in a place that spawns none).
 export function probeText(p, after) {
 	const source = readFileSync(join(ROOT, PROBES_FILE), 'utf8').replace(/\r\n/g, '\n');

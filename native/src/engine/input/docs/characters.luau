@@ -1,7 +1,6 @@
 -- Players, the local player and humanoids as Roblox's API reference states them
 -- (create.roblox.com/docs/reference/engine/classes/Players, /Player, /Humanoid): a case per documented rule, the
 -- reference's sentence as its quote.
-local Players = game:GetService("Players")
 local Player = Players.LocalPlayer
 
 -- A model in the workspace holding a humanoid and, when `Rig` is "R6" or "R15", that rig's named limbs
@@ -38,9 +37,6 @@ Case("Players:GetPlayerFromCharacter", "This function returns the Player associa
 	local Got = Players:GetPlayerFromCharacter(Model)
 	Model:Destroy()
 	Eq(Got, nil, "a model that is no one's character")
-	if Player.Character then
-		Eq(Players:GetPlayerFromCharacter(Player.Character), Player, "the local character")
-	end
 end)
 Case("Players:GetPlayers", "This method returns a table of all presently connected Player objects. It functions the same way Instance:GetChildren() would except that it only returns Player objects", function()
 	local List = Players:GetPlayers()

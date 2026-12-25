@@ -2,16 +2,13 @@
 // mounts GUI into CoreGui and captures it must run exclusively; parallel agents queue here.
 
 // Studio is one per machine, so the lock is too: R_INTERFACE_STUDIO_LOCK, else <temp>/r-interface/studio.lock, shared by
-// every renderer checkout and state dir and written into none of them. A holder of the lock file
-// older versions kept in the checkout (.cache/studio.lock) is waited for as well (read only).
+// every renderer checkout and state dir and written into none of them.
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_STATE_DIR } from "./paths.mjs";
 
 export const LOCK_FILE = path.resolve(process.env.R_INTERFACE_STUDIO_LOCK || path.join(os.tmpdir(), "r-interface", "studio.lock"));
-const LEGACY_LOCK_FILE = path.join(DEFAULT_STATE_DIR, "studio.lock");
 const STALE_MS = 10 * 60 * 1000;
 const WAIT_MS = 45 * 60 * 1000;
 
@@ -38,15 +35,11 @@ const live = holder => !!holder && processAlive(holder.pid) && Date.now() - hold
 
 // { file, pid, owner, since } of whoever holds the Studio lock, or null (r-interface doctor)
 export function studioLockHolder() {
-	for (const file of [LOCK_FILE, LEGACY_LOCK_FILE]) {
-		const holder = readHolder(file);
-		if (live(holder)) return { file, ...holder };
-	}
-	return null;
+	const holder = readHolder(LOCK_FILE);
+	return live(holder) ? { file: LOCK_FILE, ...holder } : null;
 }
 
 function tryAcquire(owner) {
-	if (path.resolve(LEGACY_LOCK_FILE) !== LOCK_FILE && live(readHolder(LEGACY_LOCK_FILE))) return false;
 	fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true });
 	try {
 		const handle = fs.openSync(LOCK_FILE, "wx");

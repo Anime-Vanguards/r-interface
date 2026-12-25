@@ -1,6 +1,4 @@
 -- A touch device: ScrollingFrame members and enums with no case elsewhere (elastic scrolling is a touch behaviour)
--- A case named "<member> (default)" checks only the member's default value: it counts as a documented case but not as
--- a case for the member, whose behaviour it does not show
 local Scroll = "ScrollingFrame"
 
 -- A 200 x 100 ScrollingFrame at (100, 100) with 10 px bars and a 10 x 10 frame at its canvas's top left
@@ -63,7 +61,11 @@ Case("ScrollingFrame:GetScrollVelocity", "Returns a Vector2 representing the cur
 	Is(A:GetScrollVelocity().Magnitude > 0, "coasting after the finger lifts")
 	Frames(300)
 	Eq(A:GetScrollVelocity(), Vector2.zero, "once it stops")
-end)
+	Lift(Drag(A, 0, -40))
+	Is(A:GetScrollVelocity().Magnitude > 0, "coasting again")
+	A:ResetScrollVelocity()
+	Eq(A:GetScrollVelocity(), Vector2.zero, "after ResetScrollVelocity")
+end, { covers = { "ScrollingFrame:ResetScrollVelocity" } })
 
 -- The canvas position while a finger drags a 500 x 300 canvas up and to the left by (ByX, ByY)
 local function Dragged(Gui, Direction, ByX, ByY)

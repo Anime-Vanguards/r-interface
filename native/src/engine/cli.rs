@@ -37,8 +37,7 @@
 //! process (batch.rs: tools/engine/golden.mjs sends its entries so).
 //!
 //! Mounts the project, mounts the story, runs virtual time, lays out and exports (story.rs holds
-//! the mounting both paths share; this was the Luau runtime's main.luau until the engine replaced
-//! it). `--session 1` keeps the story running and answers session commands on stdin (session.rs).
+//! the mounting both paths share). `--session 1` keeps the story running and answers session commands on stdin (session.rs).
 //! [`Host`] is the same mount for the native app's in-process session (runtime.rs drives it and
 //! applies its replies). Every VM of every host runs its Luau as a playing client and the emulator's
 //! `record` do ([`interpret`]): interpreted, in safe script environments, its work charged on the work
@@ -154,7 +153,7 @@ pub fn dispatch() -> Option<i32> {
             return Some(0);
         }
         let frozen = options.iter().any(|arg| arg == "--frozen");
-        let Some(at) = options.iter().position(|arg| arg == "--threads") else { return Some(batch_with_options(frozen)) };
+        let Some(at) = options.iter().position(|arg| arg == "--threads") else { return Some(batch(frozen)) };
         return Some(match options.get(at + 1).and_then(|count| count.parse::<usize>().ok()).filter(|count| (1..=256).contains(count)) {
             Some(threads) => super::batch::run(frozen, threads),
             None => {
@@ -345,22 +344,6 @@ pub const BATCH_SCENE: &str = "@@R-INTERFACE-SCENE ";
 /// arguments>` runs one job and answers it like [`batch`] does.
 pub const BATCH_JOB_COMMAND: &str = "engine-batch-job";
 
-/// `r-interface engine-batch`: engine runs one after another in this process, each exactly as a
-/// `r-interface engine <arguments>` process of its own would make it (the golden check sends its scene
-/// entries so: a process start, its exit and the reflection load were most of a small run). A job is a
-/// line on stdin, `{"argv": [engine arguments], "env": {"R_INTERFACE_…": value}, "id"?: n}`; its variables replace every
-/// R_INTERFACE_* variable of the job before. Each run has an engine and a VM of its own, freed after it; what
-/// the next run reads unchanged is kept, as in the render service: module sources and their bytecode,
-/// mounted model files and the project's listings. Its answer is a line on stdout, `@@R-INTERFACE-BATCH {"code": exit code, "error":
-/// message, "id"?: n}`, after whatever the run itself printed; a run that panics answers code 101 and the next
-/// job runs. Live sessions (`--session`) are not batched unless sent via `commands`. Internal golden-only
-/// flag `--frozen` marks mounted project and script files as immutable for the life of the worker, skipping
-/// per-file stat checks between jobs (never pass `--frozen` when files can change on disk). A release build
-/// shares this process only with jobs whose environment matches its own; other jobs use `batch_job_process`.
-pub fn batch() -> i32 {
-    batch_with_options(false)
-}
-
 /// What a batch keeps across its jobs while this lives (module sources and their bytecode, the module
 /// store's writes held back and flushed in pieces; with `frozen`, files taken as unchanging), put back
 /// and flushed when it is dropped.
@@ -409,7 +392,19 @@ pub(super) fn after_job(jobs: u64, ceiling: u64) {
     let _ = (jobs, ceiling);
 }
 
-fn batch_with_options(frozen: bool) -> i32 {
+/// `r-interface engine-batch`: engine runs one after another in this process, each exactly as a
+/// `r-interface engine <arguments>` process of its own would make it (the golden check sends its scene
+/// entries so: a process start, its exit and the reflection load were most of a small run). A job is a
+/// line on stdin, `{"argv": [engine arguments], "env": {"R_INTERFACE_…": value}, "id"?: n}`; its variables replace every
+/// R_INTERFACE_* variable of the job before. Each run has an engine and a VM of its own, freed after it; what
+/// the next run reads unchanged is kept, as in the render service: module sources and their bytecode,
+/// mounted model files and the project's listings. Its answer is a line on stdout, `@@R-INTERFACE-BATCH {"code": exit code, "error":
+/// message, "id"?: n}`, after whatever the run itself printed; a run that panics answers code 101 and the next
+/// job runs. Live sessions (`--session`) are not batched unless sent via `commands`. Internal golden-only
+/// flag `--frozen` marks mounted project and script files as immutable for the life of the worker, skipping
+/// per-file stat checks between jobs (never pass `--frozen` when files can change on disk). A release build
+/// shares this process only with jobs whose environment matches its own; other jobs use `batch_job_process`.
+pub fn batch(frozen: bool) -> i32 {
     use std::io::{BufRead, Write};
     let _caches = SharedCaches::keep(frozen);
     let mut jobs: u64 = 0;
@@ -483,10 +478,8 @@ fn batch_job(job: &Json) -> Json {
         for name in names {
             std::env::remove_var(name);
         }
-        for (name, value) in job["env"].as_object().into_iter().flatten() {
-            if let Some(value) = value.as_str().filter(|_| name.starts_with("R_INTERFACE_")) {
-                std::env::set_var(name, value);
-            }
+        for (name, value) in job_variables(job) {
+            std::env::set_var(name, value);
         }
     }
     attach_job_id(run_batch_job(&argv, inline, commands, dedup_scenes, job_id, job.get("digest")), job_id)
@@ -727,7 +720,7 @@ fn run_with_mode(args: Args, free: bool, mode: BatchMode<'_>) -> Result<i32, Str
     }
     let prepared = prepare(&args)?;
     let spec = project_spec(&args, &prepared)?;
-    let server = loopback_server(&args, &prepared, &spec)?;
+    let server = loopback_server_with_prefetch(&args, &prepared, &spec, None)?;
     let engine = story_engine(&prepared, &server)?;
     // R_INTERFACE_LUAU_PROFILE=<file>: folded Luau stacks (startup, then frames after the first reply)
     let _profile = crate::luau_profile::begin();
@@ -737,7 +730,7 @@ fn run_with_mode(args: Args, free: bool, mode: BatchMode<'_>) -> Result<i32, Str
     interpret(&lua, &engine);
     crate::luau_profile::install(&lua);
     let result = (|| {
-        let project = mount_story_project(&lua, &engine, &args, &spec, started, server)?;
+        let project = mount_story_project_with(&lua, &engine, &args, &spec, started, server, None)?;
         if args.test_hooks {
             install_test_hooks(&lua, &engine).map_err(|e| e.to_string())?;
         }
@@ -753,16 +746,14 @@ fn run_with_mode(args: Args, free: bool, mode: BatchMode<'_>) -> Result<i32, Str
 }
 
 /// `--test-hooks 1`: a global `rInterface` table for engine-oracle test scripts (tools/tests/*.luau run as
-/// fixtures by their .mjs drivers): `rInterface.processId` (release builds only: this process's id, which shows
+/// fixtures): `rInterface.processId` (release builds only: this process's id, which shows
 /// whether a batch job ran in the runner or in a child), `rInterface.layout()` (a layout pass),
 /// `rInterface.scene(roots, presentation)`
 /// (the scene a fresh retained export cache builds, as Scene.Build with a new cache: clipped-node
-/// culling, or presentation fields when `presentation`), `rInterface.id(instance)` (the node id),
-/// `rInterface.flush()` (deferred events), `rInterface.input.dispatch(event)` / `snapshot()` /
-/// `applyPresentation(packet, phase)` / `enablePresentation(on)`, and `rInterface.emit(prefix, value)`
-/// (prints `<prefix> <json>` on stdout).
+/// culling, or presentation fields when `presentation`), `rInterface.id(instance)` (the node id), and
+/// `rInterface.emit(prefix, value)` (prints `<prefix> <json>` on stdout).
 fn install_test_hooks(lua: &Lua, engine: &Rc<Engine>) -> LuaResult<()> {
-    use super::{input, layout, scheduler};
+    use super::layout;
     let shared = engine.lua.borrow().shared_globals().ok_or_else(|| LuaError::runtime("engine not started"))?;
     let r_interface = lua.create_table()?;
     let e = engine.clone();
@@ -793,41 +784,6 @@ fn install_test_hooks(lua: &Lua, engine: &Rc<Engine>) -> LuaResult<()> {
         let id = super::lua::instance_id(&value).ok_or_else(|| LuaError::runtime("rInterface.id: not an Instance"))?;
         Ok(e.state.borrow().dom.at(id).serial)
     })?)?;
-    let e = engine.clone();
-    r_interface.set("flush", lua.create_function(move |lua, ()| scheduler::flush_deferred(lua, &e))?)?;
-    let hooks = lua.create_table()?;
-    let e = engine.clone();
-    hooks.set("dispatch", lua.create_function(move |lua, event: LuaValue| {
-        let event: Json = lua.from_value(event)?;
-        match input::get(&e) {
-            Some(handler) => handler.dispatch(lua, &e, &event),
-            None => Ok(()),
-        }
-    })?)?;
-    let e = engine.clone();
-    hooks.set("snapshot", lua.create_function(move |lua, ()| {
-        let snapshot = input::get(&e).and_then(|handler| handler.presentation_snapshot(lua, &e));
-        match snapshot {
-            Some(snapshot) => lua.to_value(&snapshot),
-            None => Ok(LuaValue::Nil),
-        }
-    })?)?;
-    let e = engine.clone();
-    hooks.set("applyPresentation", lua.create_function(move |lua, (packet, phase): (LuaValue, String)| {
-        let packet: Json = lua.from_value(packet)?;
-        match input::get(&e) {
-            Some(handler) => handler.apply_presentation(lua, &e, &packet, &phase),
-            None => Ok(false),
-        }
-    })?)?;
-    let e = engine.clone();
-    hooks.set("enablePresentation", lua.create_function(move |_, enabled: bool| {
-        if let Some(handler) = input::get(&e) {
-            handler.enable_presentation(&e, enabled);
-        }
-        Ok(())
-    })?)?;
-    r_interface.set("input", hooks)?;
     r_interface.set("emit", lua.create_function(|lua, (prefix, value): (String, LuaValue)| {
         let value: Json = lua.from_value(value)?;
         println!("{prefix} {}", serde_json::to_string(&value).map_err(LuaError::external)?);
@@ -995,10 +951,10 @@ fn mount_and_run(
     let frame_loop = match (&project.roster, &args.actions) {
         // (a session of several clients: one timeline by the server's clock from the join, each action to its client)
         (Some(session), Some(spec)) => story::read_actions(spec).map_err(LuaError::runtime).and_then(|actions| session.run(lua, engine, actions, run_time, asked)),
-        (Some(session), None) => session.run_until(lua, engine, run_time),
+        (Some(session), None) => session.step_to(lua, engine, run_time),
         (None, Some(spec)) => story::load_actions(lua, spec)
             .map_err(LuaError::runtime)
-            .and_then(|actions| story::run_timeline(lua, engine, &actions, run_time, asked, &mut story::input_dispatch)),
+            .and_then(|actions| story::run_timeline(lua, engine, &actions, run_time, asked)),
         (None, None) => super::scheduler::run_until(lua, engine, run_time),
     };
     mounted.protected(engine, "frame loop", frame_loop);
@@ -1050,17 +1006,13 @@ impl Drop for Host {
 impl Host {
     /// Engine.Start and the project mount of `args` (no story yet).
     pub fn start(args: &Args) -> Result<Host, String> {
-        Host::start_with(args, None)
+        Host::start_with_prefetch(args, None, None)
     }
 
     /// [`Host::start`], `setup` called with a loopback pair's server (its VM and engine) once it is linked, before its scripts
-    /// start: a play run's request handler goes in there (play/teleport.rs)
-    pub fn start_with(args: &Args, setup: Option<ServerSetup>) -> Result<Host, String> {
-        Host::start_with_prefetch(args, setup, None)
-    }
-
-    /// [`Host::start_with`], also attaching a module [`super::lua::modules::Prefetch`] handle to the server and client
-    /// engines so cold boot reads and compiles overlap startup across background threads.
+    /// start: a play run's request handler goes in there (play/teleport.rs). `prefetch`, a module
+    /// [`super::lua::modules::Prefetch`] handle, is attached to the server and client engines so cold boot reads and compiles
+    /// overlap startup across background threads.
     pub fn start_with_prefetch(args: &Args, setup: Option<ServerSetup>, prefetch: Option<std::sync::Arc<super::lua::modules::Prefetch>>) -> Result<Host, String> {
         let _memory = crate::memtrace::scope(crate::memtrace::Tag::Project);
         let started = Instant::now();
@@ -1516,13 +1468,13 @@ fn run_once_with(args: &Args, ready: impl FnOnce(&Engine)) -> Result<SceneOutput
     let prepared = prepare(args)?;
     let spec = project_spec(args, &prepared)?;
     let target = prepared.target;
-    let server = loopback_server(args, &prepared, &spec)?;
+    let server = loopback_server_with_prefetch(args, &prepared, &spec, None)?;
     let engine = story_engine(&prepared, &server)?;
     ready(&engine);
     let lua = Lua::new();
     interpret(&lua, &engine);
     let result = (|| {
-        let project = mount_story_project(&lua, &engine, args, &spec, started, server)?;
+        let project = mount_story_project_with(&lua, &engine, args, &spec, started, server, None)?;
         // A profile of the run (`r-interface render --profile`, the emulator's profiler) hooks the VM once the project
         // is mounted, as `r-engine record` does, and reads it after the last frame and the export; nothing without one
         super::luau_profile::install(&lua);
@@ -1570,10 +1522,6 @@ enum LoopbackServer {
 /// `--run-context loopback`'s server (the emulator's "Loopback run context"): started before its client, the story's
 /// engine, with the project mounted as a server run mounts it; none for any other run. `--server-harness` needs a
 /// loopback run, and `--render-client` and the actions' `client` a loopback client (checked before anything boots).
-fn loopback_server(args: &Args, prepared: &Prepared, spec: &story::ProjectSpec) -> Result<Option<Loopback>, String> {
-    loopback_server_with_prefetch(args, prepared, spec, None)
-}
-
 fn loopback_server_with_prefetch(
     args: &Args,
     prepared: &Prepared,
@@ -1625,7 +1573,7 @@ fn loopback_server_with_prefetch(
     } else {
         let server = super::loopback::start_server(&super::new_engine, &prepared.options, &core, &setup)?;
         if answers {
-            answer_teleports_as_studio(&server)?;
+            answer_teleports_on(&server.lua)?;
         }
         LoopbackServer::Here(server)
     };
@@ -1652,17 +1600,12 @@ fn loopback_server_with_prefetch(
 /// teleport screen; refused, its call raises at once. The place's data store, memory store and messaging requests go
 /// through as before. r-interface play's own handler
 /// (play/teleport.rs) takes its place and falls back on it for a teleport it does not follow.
-fn answer_teleports_as_studio(server: &super::Emulator) -> Result<(), String> {
-    answer_teleports_on(&server.lua)
-}
-
-/// [`answer_teleports_as_studio`] in the server's VM `lua`
 fn answer_teleports_on(lua: &Lua) -> Result<(), String> {
     let Some(on_request) = super::lua::stubs::on_request(lua) else { return Ok(()) };
     on_request.call::<()>(studio_teleports(lua)?).map_err(|error| error.to_string())
 }
 
-/// The handler [`answer_teleports_as_studio`] installs, made in `lua` (a server's VM): a Studio play test's answer to a
+/// The handler [`answer_teleports_on`] installs, made in `lua` (a server's VM): a Studio play test's answer to a
 /// teleport request, nil for any other request
 pub fn studio_teleports(lua: &Lua) -> Result<LuaFunction, String> {
     const HANDLER: &str = r#"
@@ -1719,18 +1662,14 @@ fn story_engine(prepared: &Prepared, server: &Option<Loopback>) -> Result<Rc<Eng
     Ok(engine)
 }
 
-/// The project of `spec` mounted in the story's VM. A loopback pair's client mounts none (its DataModel comes from the
-/// server at the join): it starts the engine alone, links with `server`, whose part of `--server-harness` starts (none:
-/// the place's own server scripts), and its player joins before the story mounts. With a roster of several clients the
-/// others start and link too, and each client's part of the harness starts after the join (roster.rs).
-fn mount_story_project(lua: &Lua, engine: &Rc<Engine>, args: &Args, spec: &story::ProjectSpec, started: Instant, server: Option<Loopback>) -> Result<story::Project, String> {
-    mount_story_project_with(lua, engine, args, spec, started, server, None)
-}
-
-/// What a host does with a loopback pair's server before its scripts start ([`Host::start_with`])
+/// What a host does with a loopback pair's server before its scripts start ([`Host::start_with_prefetch`])
 pub type ServerSetup = std::sync::Arc<dyn Fn(&Lua, &Rc<Engine>) -> Result<(), String> + Send + Sync>;
 
-/// [`mount_story_project`], `setup` given the server once it is linked
+/// The project of `spec` mounted in the story's VM. A loopback pair's client mounts none (its DataModel comes from the
+/// server at the join): it starts the engine alone, links with `server`, which `setup` is given then and whose part of
+/// `--server-harness` starts (none: the place's own server scripts), and its player joins before the story mounts. With a
+/// roster of several clients the others start and link too, and each client's part of the harness starts after the join
+/// (roster.rs).
 fn mount_story_project_with(
     lua: &Lua,
     engine: &Rc<Engine>,
@@ -1884,11 +1823,11 @@ impl Preloaded {
         let prepared = prepare(args)?;
         let spec = project_spec(args, &prepared)?;
         let target = prepared.target;
-        let server = loopback_server(args, &prepared, &spec)?;
+        let server = loopback_server_with_prefetch(args, &prepared, &spec, None)?;
         let engine = story_engine(&prepared, &server)?;
         let lua = Lua::new();
         interpret(&lua, &engine);
-        let project = match mount_story_project(&lua, &engine, args, &spec, started, server) {
+        let project = match mount_story_project_with(&lua, &engine, args, &spec, started, server, None) {
             Ok(project) => project,
             Err(error) => {
                 drop(lua);
@@ -1904,14 +1843,9 @@ impl Preloaded {
 
     /// The run of `args` (whose startup part must equal the loaded one's): as [`run_once`] would.
     pub fn run(mut self, args: &Args) -> Result<SceneOutput, String> {
-        let (Some(project), Some(lua)) = (self.project.as_mut(), self.lua.as_ref()) else {
-            return Err("the preloaded VM was released".into());
-        };
+        let (project, lua) = (self.project.as_mut().expect("loaded"), self.lua.as_ref().expect("loaded"));
         // The reported total is the run's own work: the project load plus what follows
         project.started = Instant::now().checked_sub(std::time::Duration::from_secs_f64(project.mount_time)).unwrap_or(project.started);
-        if let Some(spec) = &args.actions {
-            story::read_actions(spec)?;
-        }
         check_clients(args, None)?;
         run_scene(lua, &self.engine, args, project, self.target, true)
     }
@@ -1919,10 +1853,7 @@ impl Preloaded {
     /// The sequence of `args` (whose startup part must equal the loaded one's) in this VM: its frames
     /// and end go to `sink` ([`run_sequence`])
     pub fn sequence(mut self, args: &Args, spec: &SequenceSpec, sink: &mut dyn FnMut(SequenceMessage) -> bool) {
-        let (Some(project), Some(lua)) = (self.project.take(), self.lua.as_ref()) else {
-            sink(SequenceMessage::End(Err("the preloaded VM was released".into())));
-            return;
-        };
+        let (project, lua) = (self.project.take().expect("loaded"), self.lua.as_ref().expect("loaded"));
         if project.roster.is_some() {
             sink(SequenceMessage::End(Err(ROSTER_ONE_MOMENT.into())));
             return;
@@ -1935,12 +1866,7 @@ impl Preloaded {
             }
             sink(message)
         };
-        let result = match &args.actions {
-            Some(actions) => story::read_actions(actions).map(|_| ()),
-            None => Ok(()),
-        }
-        .and_then(|()| check_clients(args, None))
-        .and_then(|()| run_sequence(lua, &self.engine, project, args, self.target, spec, &mut ending));
+        let result = check_clients(args, None).and_then(|()| run_sequence(lua, &self.engine, project, args, self.target, spec, &mut ending));
         if let Err(error) = result {
             ending(SequenceMessage::End(Err(error)));
         }
@@ -1950,17 +1876,12 @@ impl Preloaded {
     /// [`Kept::refusal`] says when going on from it would not be a run from the start; the render
     /// service lets such a run go at once.
     pub fn run_kept(mut self, args: &Args) -> Result<(SceneOutput, Kept), String> {
-        let (Some(project), Some(lua)) = (self.project.as_mut(), self.lua.as_ref()) else {
-            return Err("the preloaded VM was released".into());
-        };
+        let (project, lua) = (self.project.as_mut().expect("loaded"), self.lua.as_ref().expect("loaded"));
         if project.roster.is_some() {
             return Err(ROSTER_ONE_MOMENT.into());
         }
         // The reported total is the run's own work: the project load plus what follows
         project.started = Instant::now().checked_sub(std::time::Duration::from_secs_f64(project.mount_time)).unwrap_or(project.started);
-        if let Some(spec) = &args.actions {
-            story::read_actions(spec)?;
-        }
         check_clients(args, None)?;
         let given = given_files(args);
         let source = source_of(args);
@@ -2098,9 +2019,7 @@ impl Kept {
         if let Some(why) = changed {
             return Resumed::Refused(why);
         }
-        let (Some(project), Some(lua)) = (self.loaded.project.as_mut(), self.loaded.lua.as_ref()) else {
-            return Resumed::Refused("the VM was released".into());
-        };
+        let (project, lua) = (self.loaded.project.as_mut().expect("loaded"), self.loaded.lua.as_ref().expect("loaded"));
         let actions = match args.actions.as_ref().map(|spec| story::load_actions(lua, spec)) {
             None => None,
             Some(Ok(actions)) => Some(actions),
@@ -2211,7 +2130,7 @@ fn run_on(
         Some(Err(error)) => Err(LuaError::runtime(error)),
         Some(Ok(actions)) => {
             let mut timeline = story::Timeline::new(actions);
-            let advanced = timeline.advance(lua, engine, reached, asked, &mut story::input_dispatch, &mut |lua, engine, at| super::scheduler::run_until(lua, engine, at));
+            let advanced = timeline.advance(lua, engine, reached, asked, &mut |lua, engine, at| super::scheduler::run_until(lua, engine, at));
             if timeline.clamped() {
                 refusal.get_or_insert_with(|| "an action ran at the capture instead of at its own later time".into());
             }
@@ -2335,7 +2254,7 @@ fn run_sequence(
     };
     let mut timeline = story::Timeline::new(actions);
     let mut whole_frames = |lua: &Lua, engine: &Rc<Engine>, at: f64| super::scheduler::run_until(lua, engine, at);
-    let start = timeline.advance(lua, engine, moment(0), spec.from, &mut story::input_dispatch, &mut whole_frames);
+    let start = timeline.advance(lua, engine, moment(0), spec.from, &mut whole_frames);
     mounted.protected(engine, "frame loop", start);
     mounted.settle(lua, engine).map_err(lua_error)?;
     story::add_plugin_widgets(&project, &mut mounted);
@@ -2372,7 +2291,7 @@ fn run_sequence(
         let until = moment(index);
         let steps_before = engine.state.borrow().sched.frame;
         let result = if whole {
-            timeline.advance(lua, engine, until, until, &mut story::input_dispatch, &mut whole_frames)
+            timeline.advance(lua, engine, until, until, &mut whole_frames)
         } else {
             // One render step from the previous frame's moment to this one's, however many actions fall
             // between them (they run at this frame)
@@ -2383,7 +2302,7 @@ fn run_sequence(
                 }
                 Ok(())
             };
-            timeline.advance(lua, engine, until, until, &mut story::input_dispatch, &mut display)
+            timeline.advance(lua, engine, until, until, &mut display)
         };
         session.story.protected(engine, "frame loop", result);
         if args.all_layers {
@@ -2534,9 +2453,8 @@ fn scene_output_core(
     let run_time = args.time.unwrap_or(1.0);
     let background = args.background.unwrap_or([0.18, 0.18, 0.18]);
 
-    // main.luau: Layout.Invalidate() then Layout.UpdateAll(Game) (a full pass) before the export
     super::layout::invalidate(engine);
-    let records = story::layout(engine, roots);
+    super::layout::update_all(engine);
     let exec_time = exec_start.elapsed().as_secs_f64();
 
     let mut extra = Map::new();
@@ -2571,7 +2489,7 @@ fn scene_output_core(
         "diagnostics".into(),
         story::diagnostics_fields(engine, hierarchy, mount_time, story_time, started, exec_time, order, status, failure, wait_cause, story_source, sources),
     );
-    let mut scene = export::build(engine, roots, &records, extra);
+    let mut scene = export::build(engine, roots, extra);
     if let Some(timings) = scene.pointer_mut("/diagnostics/timings").and_then(Json::as_object_mut) {
         timings.insert("export".into(), export::number(export_start.elapsed().as_secs_f64()));
     }
@@ -2731,20 +2649,25 @@ mod lifetime_tests {
     }
 }
 
+/// The argument list of a test's run of `fixture`, `extra` last
+#[cfg(test)]
+fn test_argv(roots: &std::path::Path, fixture: &std::path::Path, viewport: &str, extra: &[&str]) -> Vec<String> {
+    let mut argv: Vec<String> = vec![
+        "--repo".into(), crate::engine::default_repo().to_string_lossy().into_owned(),
+        "--roots".into(), roots.to_string_lossy().into_owned(),
+        "--fixture".into(), fixture.to_string_lossy().into_owned(),
+        "--viewport".into(), viewport.into(), "--no-snapshots".into(),
+    ];
+    argv.extend(extra.iter().map(|arg| arg.to_string()));
+    argv
+}
+
 #[cfg(test)]
 mod kept_tests {
     use super::*;
 
     fn args(fixture: &std::path::Path, roots: &std::path::Path, extra: &[&str]) -> Args {
-        let repo = crate::engine::default_repo();
-        let mut argv: Vec<String> = vec![
-            "--repo".into(), repo.to_string_lossy().into_owned(),
-            "--roots".into(), roots.to_string_lossy().into_owned(),
-            "--fixture".into(), fixture.to_string_lossy().into_owned(),
-            "--viewport".into(), "800x520".into(), "--no-snapshots".into(),
-        ];
-        argv.extend(extra.iter().map(|arg| arg.to_string()));
-        parse(&argv).unwrap()
+        parse(&test_argv(roots, fixture, "800x520", extra)).unwrap()
     }
 
     fn fixture(name: &str) -> std::path::PathBuf {
@@ -2943,17 +2866,7 @@ mod work_clock_tests {
         std::fs::write(root.join("ReplicatedStorage").join("Native.luau"), format!("--!native\n{LOOP}")).unwrap();
         let fixture = directory.join("clock.luau");
         std::fs::write(&fixture, FIXTURE).unwrap();
-        let repo = crate::engine::default_repo();
-        let argv = |extra: &[&str]| -> Args {
-            let mut list: Vec<String> = vec![
-                "--repo".into(), repo.to_string_lossy().into_owned(),
-                "--roots".into(), root.to_string_lossy().into_owned(),
-                "--fixture".into(), fixture.to_string_lossy().into_owned(),
-                "--viewport".into(), "400x300".into(), "--time".into(), "0.1".into(), "--no-snapshots".into(),
-            ];
-            list.extend(extra.iter().map(|arg| arg.to_string()));
-            parse(&list).unwrap()
-        };
+        let argv = |extra: &[&str]| parse(&test_argv(&root, &fixture, "400x300", &[&["--time", "0.1"][..], extra].concat())).unwrap();
         let output = |scene: &Json| scene["diagnostics"]["output"].as_array().cloned().unwrap_or_default();
 
         let once = timed(&output(&run_once(&argv(&[])).unwrap().scene));
@@ -2987,14 +2900,8 @@ mod device_tests {
 
     fn probe(extra: &[&str]) -> Result<String, String> {
         let repo = crate::engine::default_repo();
-        let mut list: Vec<String> = vec![
-            "--repo".into(), repo.to_string_lossy().into_owned(),
-            "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
-            "--fixture".into(), repo.join("fixtures/device-probe.luau").to_string_lossy().into_owned(),
-            "--viewport".into(), "400x300".into(), "--time".into(), "0".into(), "--no-snapshots".into(),
-        ];
-        list.extend(extra.iter().map(|arg| arg.to_string()));
-        let args = parse(&list)?;
+        let (roots, fixture) = (repo.join("tools/tests/oracle-root"), repo.join("fixtures/device-probe.luau"));
+        let args = parse(&test_argv(&roots, &fixture, "400x300", &[&["--time", "0"][..], extra].concat()))?;
         Ok(run_once(&args)?.text)
     }
 
@@ -3023,13 +2930,8 @@ mod device_tests {
 
     fn flow(device: &str) -> String {
         let repo = crate::engine::default_repo();
-        let list: Vec<String> = vec![
-            "--repo".into(), repo.to_string_lossy().into_owned(),
-            "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
-            "--fixture".into(), repo.join("fixtures/input-device-flow.luau").to_string_lossy().into_owned(),
-            "--viewport".into(), "400x300".into(), "--time".into(), "0.2".into(), "--no-snapshots".into(),
-            "--device".into(), device.into(),
-        ];
+        let (roots, fixture) = (repo.join("tools/tests/oracle-root"), repo.join("fixtures/input-device-flow.luau"));
+        let list = test_argv(&roots, &fixture, "400x300", &["--time", "0.2", "--device", device]);
         run_once(&parse(&list).unwrap()).unwrap().text
     }
 
@@ -3082,16 +2984,8 @@ mod background_tests {
     #[test]
     fn a_transparent_background_exports_none() {
         let repo = crate::engine::default_repo();
-        let args = |background: &str| {
-            parse(&[
-                "--repo".into(), repo.to_string_lossy().into_owned(),
-                "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
-                "--fixture".into(), repo.join("fixtures/corners.luau").to_string_lossy().into_owned(),
-                "--viewport".into(), "400x300".into(), "--time".into(), "0".into(), "--no-snapshots".into(),
-                "--background".into(), background.into(),
-            ])
-            .unwrap()
-        };
+        let (roots, fixture) = (repo.join("tools/tests/oracle-root"), repo.join("fixtures/corners.luau"));
+        let args = |background: &str| parse(&test_argv(&roots, &fixture, "400x300", &["--time", "0", "--background", background])).unwrap();
         let transparent = args("transparent");
         assert!(transparent.transparent && transparent.background.is_none());
         assert_eq!(run_once(&transparent).unwrap().scene["background"], Json::Null);
@@ -3108,16 +3002,8 @@ mod background_tests {
     #[test]
     fn a_sky_background_carries_the_place_s_lighting() {
         let repo = crate::engine::default_repo();
-        let args = |extra: &[&str]| {
-            let mut argv: Vec<String> = vec![
-                "--repo".into(), repo.to_string_lossy().into_owned(),
-                "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
-                "--fixture".into(), repo.join("fixtures/corners.luau").to_string_lossy().into_owned(),
-                "--viewport".into(), "400x300".into(), "--time".into(), "0".into(), "--no-snapshots".into(),
-            ];
-            argv.extend(extra.iter().map(|arg| arg.to_string()));
-            parse(&argv).unwrap()
-        };
+        let (roots, fixture) = (repo.join("tools/tests/oracle-root"), repo.join("fixtures/corners.luau"));
+        let args = |extra: &[&str]| parse(&test_argv(&roots, &fixture, "400x300", &[&["--time", "0"][..], extra].concat())).unwrap();
         let sky = args(&["--background", "sky", "--instance", "Lighting/Sky=Sky"]);
         assert!(sky.sky && !sky.transparent);
         let scene = run_once(&sky).unwrap().scene;
@@ -3154,15 +3040,8 @@ mod layer_tests {
     use super::*;
 
     fn args(fixture: &std::path::Path, extra: &[&str]) -> Args {
-        let repo = crate::engine::default_repo();
-        let mut argv: Vec<String> = vec![
-            "--repo".into(), repo.to_string_lossy().into_owned(),
-            "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
-            "--fixture".into(), fixture.to_string_lossy().into_owned(),
-            "--viewport".into(), "300x240".into(), "--time".into(), "0".into(), "--no-snapshots".into(),
-        ];
-        argv.extend(extra.iter().map(|s| s.to_string()));
-        parse(&argv).unwrap()
+        let roots = crate::engine::default_repo().join("tools/tests/oracle-root");
+        parse(&test_argv(&roots, fixture, "300x240", &[&["--time", "0"][..], extra].concat())).unwrap()
     }
 
     /// The exported layers in draw order (the renderer's: pass, then DisplayOrder, stable) by root name.
@@ -3196,8 +3075,7 @@ mod layer_tests {
 
     /// A live `--all-layers` session finds the screen's layers again each frame that changed: a ScreenGui parented into the
     /// PlayerGui after the mount and one enabled after it are exported and drawn, as a client draws them (`r-interface play` draws a
-    /// client's PlayerGui as it comes: StarterGui's copies at the spawn, a game's HUD built later). Before, the layers were
-    /// the mount's for the whole session.
+    /// client's PlayerGui as it comes: StarterGui's copies at the spawn, a game's HUD built later).
     #[test]
     fn a_session_draws_screen_guis_that_come_after_the_mount() {
         const FIXTURE: &str = r#"return function(_Target)
@@ -3254,7 +3132,7 @@ end
         // a glyph's exact advance and a tab, at a device px size
         let advance = |code: u32, px: f64| {
             let (x_scale, hb_scale) = scales(&font, px);
-            glyph_advance(font.advance(font.cmap.get(&code).unwrap()) as f64, 0.0, x_scale, hb_scale, font.units_per_em)
+            glyph_advance(font.advance(font.cmap.lookup(code).unwrap()) as f64, 0.0, x_scale, hb_scale, font.units_per_em)
         };
         let round = |x: f64| (x + 0.5).floor();
         let tab = |px: f64| 4.0 * round(advance(32, px));
@@ -3493,15 +3371,7 @@ mod loopback_tests {
         std::fs::write(&fixture, FIXTURE).unwrap();
         let repo = crate::engine::default_repo();
         let argv = |time: &str, extra: &[&str]| -> Args {
-            let mut list: Vec<String> = vec![
-                "--repo".into(), repo.to_string_lossy().into_owned(),
-                "--roots".into(), root.to_string_lossy().into_owned(),
-                "--fixture".into(), fixture.to_string_lossy().into_owned(),
-                "--viewport".into(), "400x200".into(), "--time".into(), time.into(), "--no-snapshots".into(),
-                "--mode".into(), "play".into(),
-            ];
-            list.extend(extra.iter().map(|arg| arg.to_string()));
-            parse(&list).unwrap()
+            parse(&test_argv(&root, &fixture, "400x200", &[&["--time", time, "--mode", "play"][..], extra].concat())).unwrap()
         };
         let server_path = server.to_string_lossy().into_owned();
         let fonts = own_fonts(&directory, &repo);
@@ -3810,18 +3680,38 @@ end
 mod rojo_tests {
     use super::*;
 
+    /// An empty temp folder for a test's project, and what writes a file into it
+    fn project_folder(name: &str) -> (std::path::PathBuf, impl Fn(&str, &str)) {
+        let dir = std::env::temp_dir().join(format!("r-interface-rojo-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.clone();
+        let write = move |file: &str, text: &str| {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        (dir, write)
+    }
+
+    fn rojo_args(dir: &std::path::Path, extra: &[String]) -> Args {
+        let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+        let repo = crate::engine::default_repo();
+        let mut argv = vec![
+            "--repo".to_string(), text(repo.clone()),
+            "--rojo".into(), text(dir.join("default.project.json")),
+            "--fixture".into(), text(repo.join("fixtures/canvasgroup.luau")),
+            "--viewport".into(), "400x300".into(), "--time".into(), "0".into(), "--no-snapshots".into(),
+        ];
+        argv.extend_from_slice(extra);
+        parse_command(&with_rojo_project(&argv).unwrap()).unwrap()
+    }
+
     /// A `--rojo` run mounts the project's tree as the engine reads it: what the project's globIgnorePaths match makes
     /// nothing (a folder's init file, which Rojo opens by path, stays), and the project's mounts come before the command
     /// line's `--mount`s, as rojo build 7.6.1 and `r-engine run --rojo` leave them out
     #[test]
     fn a_rojo_runs_glob_ignore_paths_leave_out_what_they_match() {
-        let dir = std::env::temp_dir().join(format!("r-interface-rojo-globs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let write = |file: &str, text: &str| {
-            let path = dir.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        };
+        let (dir, write) = project_folder("globs");
         write(
             "default.project.json",
             r#"{"name":"g","globIgnorePaths":["**/*.spec.luau","src/tests","src/Deep/init.luau"],"tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"src"}}}}"#,
@@ -3829,16 +3719,7 @@ mod rojo_tests {
         for file in ["src/Card.luau", "src/Card.spec.luau", "src/tests/Run.luau", "src/Deep/init.luau", "src/Deep/Inner.spec.luau", "src/Deep/Kept.luau", "extra/Extra.spec.luau"] {
             write(file, "return {}");
         }
-        let repo = crate::engine::default_repo();
-        let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
-        let argv = vec![
-            "--repo".to_string(), text(repo.clone()),
-            "--rojo".into(), text(dir.join("default.project.json")),
-            "--mount".into(), format!("ReplicatedStorage/Extra={}", text(dir.join("extra"))),
-            "--fixture".into(), text(repo.join("fixtures/canvasgroup.luau")),
-            "--viewport".into(), "400x300".into(), "--time".into(), "0".into(), "--no-snapshots".into(),
-        ];
-        let args = parse_command(&with_rojo_project(&argv).unwrap()).unwrap();
+        let args = rojo_args(&dir, &["--mount".into(), format!("ReplicatedStorage/Extra={}", dir.join("extra").to_string_lossy())]);
         let prepared = prepare(&args).unwrap();
         let order: Vec<String> = prepared.mounts.iter().map(|mount| mount.segments.join("/")).collect();
         assert_eq!(order, ["ReplicatedStorage/Shared", "ReplicatedStorage/Extra"]);
@@ -3866,13 +3747,7 @@ mod rojo_tests {
     /// inside it (a Script of RunContext Legacy and a LocalScript)
     #[test]
     fn a_rojo_runs_emit_legacy_scripts_decides_its_script_classes() {
-        let dir = std::env::temp_dir().join(format!("r-interface-rojo-emit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let write = |file: &str, text: &str| {
-            let path = dir.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        };
+        let (dir, write) = project_folder("emit");
         write(
             "default.project.json",
             r#"{"name":"e","emitLegacyScripts":false,"tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"src"}}}}"#,
@@ -3882,16 +3757,7 @@ mod rojo_tests {
         write("src/Kit/default.project.json", r#"{"name":"Kit","tree":{"$path":"lib"}}"#);
         write("src/Kit/lib/Inner.client.luau", "return nil");
         write("src/Kit/lib/Boot.server.luau", "return nil");
-        let repo = crate::engine::default_repo();
-        let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
-        let argv = vec![
-            "--repo".to_string(), text(repo.clone()),
-            "--rojo".into(), text(dir.join("default.project.json")),
-            "--fixture".into(), text(repo.join("fixtures/canvasgroup.luau")),
-            "--viewport".into(), "400x300".into(), "--time".into(), "0".into(), "--no-snapshots".into(),
-        ];
-        let args = parse_command(&with_rojo_project(&argv).unwrap()).unwrap();
-        let preloaded = Preloaded::load(&args).unwrap();
+        let preloaded = Preloaded::load(&rojo_args(&dir, &[])).unwrap();
         let lines: Vec<String> = {
             let state = preloaded.engine.state.borrow();
             let reflection = &preloaded.engine.reflection;
@@ -3924,25 +3790,13 @@ mod rojo_tests {
     /// engine's rojo::Tree::read_with carries them to its mounts)
     #[test]
     fn a_rojo_runs_properties_and_attributes_apply() {
-        let dir = std::env::temp_dir().join(format!("r-interface-rojo-values-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(dir.join("src/Card.luau"), "return {}").unwrap();
-        std::fs::write(
-            dir.join("default.project.json"),
+        let (dir, write) = project_folder("values");
+        write("src/Card.luau", "return {}");
+        write(
+            "default.project.json",
             r#"{"name":"v","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"src","$attributes":{"Tier":3}},"Label":{"$className":"StringValue","$properties":{"Value":"kept"}}}}}"#,
-        )
-        .unwrap();
-        let repo = crate::engine::default_repo();
-        let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
-        let argv = vec![
-            "--repo".to_string(), text(repo.clone()),
-            "--rojo".into(), text(dir.join("default.project.json")),
-            "--fixture".into(), text(repo.join("fixtures/canvasgroup.luau")),
-            "--viewport".into(), "400x300".into(), "--time".into(), "0".into(), "--no-snapshots".into(),
-        ];
-        let args = parse_command(&with_rojo_project(&argv).unwrap()).unwrap();
-        let preloaded = Preloaded::load(&args).unwrap();
+        );
+        let preloaded = Preloaded::load(&rojo_args(&dir, &[])).unwrap();
         {
             let state = preloaded.engine.state.borrow();
             let reflection = &preloaded.engine.reflection;

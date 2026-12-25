@@ -276,13 +276,9 @@ fn ray_hit(ox: f64, oy: f64, ux: f64, uy: f64, b: &Rect) -> Option<f64> {
 }
 
 impl Cx<'_> {
-    fn rect(&self, id: InstanceId) -> Option<Rect> {
-        self.record(id, |r| Rect::new(r.x, r.y, r.w, r.h))
-    }
-
     /// The object's unturned rect as the layout last placed it
     pub fn rect_of(&self, id: InstanceId) -> Option<Rect> {
-        self.rect(id)
+        self.record(id, |r| Rect::new(r.x, r.y, r.w, r.h))
     }
 
     fn screen(&self) -> (f64, f64) {
@@ -328,7 +324,7 @@ impl Cx<'_> {
         if !self.record(id, |r| r.visible).unwrap_or(false) || !self.i.interactable(&self.engine.state.borrow(), id) {
             return None;
         }
-        let rect = self.rect(id)?;
+        let rect = self.rect_of(id)?;
         let (w, h) = self.screen();
         if rect.cx < 0.0 || rect.cy < 0.0 || rect.cx > w || rect.cy > h {
             return None;
@@ -411,7 +407,7 @@ impl Cx<'_> {
                 }
             }
         }
-        let a = self.rect(from)?;
+        let a = self.rect_of(from)?;
         let others: Vec<(InstanceId, Rect)> = candidates.into_iter().filter(|(id, _)| *id != from).collect();
         let (group, behavior) = match (self.engine.reflection.name_id("SelectionGroup"), self.engine.reflection.name_id(&format!("SelectionBehavior{}", dir.item()))) {
             (Some(group), Some(behavior)) => (group, behavior),
@@ -531,6 +527,24 @@ mod tests {
         InstanceId { index: k, generation: 0 }
     }
 
+    /// The buttons' names in the datasets of random scenes, in order
+    const CODES: &str = "123456789abcdefghijklmnopqrstuvwxyz";
+
+    /// A dataset's line: the scene's name, its buttons moved by `offset`, and the results
+    fn scene_line(line: &serde_json::Value, offset: (f64, f64)) -> (&str, Vec<(InstanceId, Rect)>, &str) {
+        let (head, results) = line.as_str().expect("line").split_once(" | ").expect("results");
+        let (scene, rects) = head.split_once(' ').expect("rects");
+        let candidates = rects
+            .split(';')
+            .enumerate()
+            .map(|(k, rect)| {
+                let v: Vec<f64> = rect.split(',').map(|n| n.parse().expect("number")).collect();
+                (id(k as u32), r(v[0] + offset.0, v[1] + offset.1, v[2], v[3]))
+            })
+            .collect();
+        (scene, candidates, results)
+    }
+
     /// random_scenes_follow_the_client's count of presses the model gets right, of those both captures agree on
     const MATCHED: usize = 7207;
     const TOTAL: usize = 7207;
@@ -604,21 +618,10 @@ mod tests {
     #[test]
     fn random_scenes_follow_the_client() {
         const DATA: &str = "data/studio/navigation-random-scenes.json";
-        const CODES: &str = "123456789abcdefghijklmnopqrstuvwxyz";
         let data: serde_json::Value = serde_json::from_str(include_str!("../../../../data/studio/navigation-random-scenes.json")).expect("dataset");
         let (mut matched, mut total, mut misses) = (0, 0, Vec::new());
         for line in data["scenes"].as_array().expect("scenes") {
-            let line = line.as_str().expect("line");
-            let (head, results) = line.split_once(" | ").expect("results");
-            let (scene, rects) = head.split_once(' ').expect("rects");
-            let candidates: Vec<(InstanceId, Rect)> = rects
-                .split(';')
-                .enumerate()
-                .map(|(k, rect)| {
-                    let v: Vec<f64> = rect.split(',').map(|n| n.parse().expect("number")).collect();
-                    (id(k as u32), r(v[0], v[1], v[2], v[3]))
-                })
-                .collect();
+            let (scene, candidates, results) = scene_line(line, (0.0, 0.0));
             for cell in results.split(' ') {
                 let (from, picks) = cell.split_once(':').expect("cell");
                 let from = CODES.find(from).expect("button");
@@ -719,21 +722,10 @@ mod tests {
     /// The client's picks in a dataset of random scenes, 12 pushes from each button ("?" marks a push two captures disagreed
     /// on), on a screen of `screen` with every scene moved by `offset`: (matched, total, misses)
     fn stick_scenes(data: &str, screen: (f64, f64), offset: (f64, f64)) -> (usize, usize, Vec<String>) {
-        const CODES: &str = "123456789abcdefghijklmnopqrstuvwxyz";
         let data: serde_json::Value = serde_json::from_str(data).expect("dataset");
         let (mut matched, mut total, mut misses) = (0, 0, Vec::new());
         for line in data["scenes"].as_array().expect("scenes") {
-            let line = line.as_str().expect("line");
-            let (head, results) = line.split_once(" | ").expect("results");
-            let (scene, rects) = head.split_once(' ').expect("rects");
-            let candidates: Vec<(InstanceId, Rect)> = rects
-                .split(';')
-                .enumerate()
-                .map(|(k, rect)| {
-                    let v: Vec<f64> = rect.split(',').map(|n| n.parse().expect("number")).collect();
-                    (id(k as u32), r(v[0] + offset.0, v[1] + offset.1, v[2], v[3]))
-                })
-                .collect();
+            let (scene, candidates, results) = scene_line(line, offset);
             for cell in results.split(' ') {
                 let (from, pushes) = cell.split_once(':').expect("cell");
                 let from = CODES.find(from).expect("button");

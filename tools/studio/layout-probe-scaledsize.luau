@@ -4,7 +4,6 @@ return function(Target)
 	local Results = {}
 	local Labels = {}
 	local SSP = Font.new("rbxasset://fonts/families/SourceSansPro.json")
-	local Count = 0
 	for _, Scale in { 1, 0.885, 1.3 } do
 		local Holder = Instance.new("Frame")
 		Holder.Size = UDim2.fromOffset(1000, 1000)
@@ -17,7 +16,6 @@ return function(Target)
 		end
 		for Step = 0, 40 do
 			local Height = 20 + Step * 0.35
-			Count += 1
 			local Label = Instance.new("TextLabel")
 			Label.Size = UDim2.new(0, 300, Height / 1000, 0)
 			Label.FontFace = SSP

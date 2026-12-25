@@ -1,5 +1,5 @@
 -- Hover-only: which positions does VirtualInput accept? No GUI of ours; then a non-Active Frame,
--- an Active Frame and a TextButton each under a separate point.
+-- an Active Frame and TextButtons (Active and not) each under a separate point.
 local UIS = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 local HttpService = game:GetService("HttpService")
@@ -36,6 +36,7 @@ Make("Frame", 100, false)
 Make("Frame", 300, true)
 Make("TextButton", 500, true)
 Make("TextLabel", 700, true)
+Make("TextButton", 900, false)
 Gui.Parent = CoreGui
 task.wait(0.05)
 
@@ -43,6 +44,7 @@ Try("inactive frame", 150, 150)
 Try("active frame", 350, 150)
 Try("text button", 550, 150)
 Try("active label", 750, 150)
+Try("inactive text button", 950, 150)
 Gui.Enabled = false
 task.wait(0.05)
 Try("disabled gui over button", 550, 150)

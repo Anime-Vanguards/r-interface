@@ -705,12 +705,6 @@ Case("AudioPlayer:GetWaveformAsync", "Returns a sampling of the waveform data fo
 	Is(not Ok, "one out of a DataModel refuses")
 	Eq(tostring(Err), "GetWaveformAsync cannot be called on AudioPlayers that are not in a DataModel", "its error")
 	local P = Player()
-	for _ = 1, 30 do
-		if P.IsReady then
-			break
-		end
-		Frames()
-	end
 	Is(P.IsReady, "loaded")
 	local Length = P.TimeLength
 	local function Shape(From, To, Count)

@@ -92,10 +92,6 @@ pub fn diff(argv: &[String]) -> i32 {
         return profiler::diff::cli(argv);
     }
     let mut argv = crate::engine::launch::split_equals(argv);
-    if let Err(error) = paths::validate_arguments(&argv) {
-        eprintln!("r-interface profile diff: {error}");
-        return 2;
-    }
     if !argv.iter().any(|arg| arg == "--out") {
         let default_out = paths::standalone_output("profile-diff");
         argv.extend(["--out".into(), default_out.to_string_lossy().into_owned()]);
@@ -129,7 +125,6 @@ pub fn report(argv: &[String]) -> i32 {
 /// The profile to report on and the directory for its page, from the arguments after
 /// `profile report`. The first argument that is not `--out` or its value is the profile.
 fn report_arguments(argv: &[String]) -> Result<(PathBuf, PathBuf), String> {
-    paths::validate_arguments(argv)?;
     let mut input = None;
     let mut out = paths::standalone_output("profile-report");
     let mut index = 0;

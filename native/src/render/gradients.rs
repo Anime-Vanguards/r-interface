@@ -143,12 +143,6 @@ pub fn exact_difference(v: f64, origin: f64) -> Option<f64> {
     (s.is_finite() && error == 0.0).then_some(s)
 }
 
-/// A field varying along one axis (GradientMesh::profile): RGBA per pixel of its one row or column
-pub enum Profile {
-    Row(Vec<f32>),
-    Column(Vec<f32>),
-}
-
 /// The gradient relative to a whole-pixel origin (GradientMesh::local)
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LocalMesh<'a> {
@@ -325,37 +319,31 @@ impl GradientMesh {
         if w == 0 || h == 0 {
             return field;
         }
-        if repeated_rows_enabled()
-            && self.form.kind == Kind::Linear
-            && self.form.centre.is_some()
-            && bounds.iter().all(|v| v.fract() == 0. && v.abs() < i32::MAX as f64)
-        {
-            // A horizontal field repeats every four rows, including its dither.
-            // Keep the four source rows unmasked: a later row has its own mask.
-            if let Some(strip) = self.repeated_rows(bounds) {
-                for (i, pixel) in field.chunks_exact_mut(4).enumerate() {
-                    if keep(i) {
-                        let j = (i % (4 * w)) * 4;
+        // A horizontal field repeats every four rows, including its dither.
+        // Keep the four source rows unmasked: a later row has its own mask.
+        if let Some(strip) = self.repeated_rows(bounds) {
+            for (i, pixel) in field.chunks_exact_mut(4).enumerate() {
+                if keep(i) {
+                    let j = (i % (4 * w)) * 4;
+                    pixel.copy_from_slice(&strip[j..j + 4]);
+                }
+            }
+            return field;
+        }
+        if self.vertical_rows(bounds) {
+            for (y, row) in field.chunks_exact_mut(w * 4).enumerate() {
+                let Some(strip) = self.row_period(bounds, y) else {
+                    self.field_rows(row, [x0, y0 + y as f64], w, y * w, &keep);
+                    continue;
+                };
+                for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                    if keep(y * w + x) {
+                        let j = (x % 4) * 4;
                         pixel.copy_from_slice(&strip[j..j + 4]);
                     }
                 }
-                return field;
             }
-            if self.vertical_rows(bounds) {
-                for (y, row) in field.chunks_exact_mut(w * 4).enumerate() {
-                    let Some(strip) = self.row_period(bounds, y) else {
-                        self.field_rows(row, [x0, y0 + y as f64], w, y * w, &keep);
-                        continue;
-                    };
-                    for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
-                        if keep(y * w + x) {
-                            let j = (x % 4) * 4;
-                            pixel.copy_from_slice(&strip[j..j + 4]);
-                        }
-                    }
-                }
-                return field;
-            }
+            return field;
         }
         let palette = (w * h >= PALETTE_PIXELS && palette_enabled()).then(|| Palette::new(&self.form)).flatten();
         let shade_rows = |rows: &mut [f32], top: usize| match &palette {
@@ -457,11 +445,6 @@ impl GradientMesh {
         };
         let levels: [f64; 3] = std::array::from_fn(|c| first[c].max(0.).sqrt() * form.colour[c]);
         (all && levels.iter().all(|v| v.fract() < 1. / 16. && (0. ..=255.).contains(v))).then(|| levels.map(|v| v.floor() as f32))
-    }
-    /// A field varying along one axis as its one row or column. The dither varies along both, so no field is
-    /// one row or column repeated: always None.
-    pub fn profile(&self, _bounds: [f64; 4]) -> Option<Profile> {
-        None
     }
     /// field_where() over rows from the pixel `start` into `field` (`w` pixels a row, the first `offset` in
     /// the whole)
@@ -1089,7 +1072,6 @@ mod tests {
             let quad = [100., 40., 435., 138.];
             let mesh = gradient_mesh(&g, [100.25, 40.5, 333.75, 97.3], [255., 200., 100.], 230., quad);
             let each = mesh.field(quad);
-            assert!(mesh.profile(quad).is_none());
             let some = mesh.field_where(quad, |k| k % 3 == 0);
             for (k, (a, b)) in some.chunks_exact(4).zip(each.chunks_exact(4)).enumerate() {
                 assert_eq!(a, if k % 3 == 0 { b } else { &[0.; 4][..] });
@@ -1286,30 +1268,5 @@ mod palette_tests {
         for v in (0..=255).map(|v| v as f32).chain([0.5, 12.25, 254.999, 255.5, -1., -0., 300., f32::NAN]) {
             assert_eq!(levels.byte(v), super::super::geometry::gpu8(v as f64 / 255.), "{v}");
         }
-    }
-
-    /// FREEZE-1 G2's timing of a turned panel's field with and without its palette (cargo test --release-strict --
-    /// --ignored turned_field_speed --nocapture)
-    #[test]
-    #[ignore]
-    fn turned_field_speed() {
-        let g = serde_json::json!({"color": [[0, 0.1, 0.1, 0.2], [0.5, 0.3, 0.2, 0.5], [1, 0.1, 0.1, 0.2]], "rotation": 25});
-        let mesh = gradient_mesh(&g, [0., 0., 1280., 450.], [255.; 3], 255., [0., 0., 1280., 450.]);
-        let mut rows = vec![0f32; 1280 * 450 * 4];
-        let mut best = [f64::MAX; 2];
-        for _ in 0..10 {
-            for (arm, best) in best.iter_mut().enumerate() {
-                let started = std::time::Instant::now();
-                if arm == 0 {
-                    mesh.field_rows(&mut rows, [0., 0.], 1280, 0, &|_| true);
-                } else {
-                    let palette = Palette::new(&mesh.form).unwrap();
-                    mesh.palette_rows(&palette, &mut rows, [0., 0.], 1280, 0, &|_| true);
-                }
-                std::hint::black_box(&rows);
-                *best = best.min(started.elapsed().as_secs_f64() * 1e9 / (1280. * 450.));
-            }
-        }
-        println!("turned field, one thread: each pixel's own {:.2} ns/px, palette {:.2} ns/px", best[0], best[1]);
     }
 }

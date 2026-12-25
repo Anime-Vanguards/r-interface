@@ -16,7 +16,6 @@ import numpy as np
 from PIL import Image
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-F32 = np.float32
 
 
 def snap(v):
@@ -126,10 +125,8 @@ MODELS = {
 }
 
 
-def texture_size(Q, rule):
-	if rule == "logical":
-		return math.ceil(math.ceil(Q / DPI - 1e-9) * DPI - 1e-9)
-	return Q
+def texture_size(Q):
+	return math.ceil(math.ceil(Q / DPI - 1e-9) * DPI - 1e-9)
 
 
 def model_profile(p0, size, bars, pixels, content, sampling, N):
@@ -163,7 +160,7 @@ def main():
 				print(f"{gname:6} {axis} p0 {p0:8.2f} size {size:7.2f} quad {L}..{R} ({R - L})  k {k:.5f}  c {c:+.3f}  (N/Q: {(R - L + 1) / (R - L):.5f})  max err {err * 255:.1f}")
 			if "--model" in sys.argv and gname not in ("Clear", "Faded"):
 				Q = R - L
-				N = texture_size(Q, "logical")
+				N = texture_size(Q)
 				inside = (pixels >= L) & (pixels < R)
 				line = f"{gname:6} {axis} Q {Q} N {N}:"
 				for model, make in MODELS.items():

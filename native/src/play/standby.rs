@@ -14,9 +14,6 @@
 //!
 //! Kill switches:
 //!   - `R_INTERFACE_PLAY_STANDBY=0` or `--no-standby`: disables standby completely.
-//!   - `R_INTERFACE_STANDBY_MIN_FREE_MB=<N>`: low-RAM exit threshold in MiB (default 6144).
-//!   - `R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB=<N>`: low system commit exit threshold in MiB (default 8192).
-//!   - `R_INTERFACE_STANDBY_TTL_SECS=<N>`: max parked age before auto-reboot (default 3600).
 //!   - `R_INTERFACE_STANDBY_NO_REPLENISH=1`: suppresses spawning a fresh standby on window exit.
 //!
 //! A start that may have an Open Cloud API key has no standby either (`standby_key::may_have_api_key`): a parked process is
@@ -35,10 +32,12 @@ use super::{Options, ParkedPlay};
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
 /// Default minimum available physical RAM (MiB) required to keep a standby resident.
+#[cfg(any(windows, test))]
 const DEFAULT_MIN_FREE_MB: u64 = 6144;
 
 /// Default minimum available system commit (MiB, `ullAvailPageFile`) required to keep a standby resident.
 /// Prevents standby from contributing to commit exhaustion (Windows OS error 1455) even when physical RAM is free.
+#[cfg(any(windows, test))]
 const DEFAULT_MIN_COMMIT_FREE_MB: u64 = 8192;
 
 /// Parked wait heartbeat interval (ms) for checking physical RAM, system commit, TTL, and UTC date
@@ -47,6 +46,7 @@ const DEFAULT_MIN_COMMIT_FREE_MB: u64 = 8192;
 const MEMORY_POLL_MS: u32 = 1_000;
 
 /// Default maximum parked lifetime (seconds) before refreshing standby clocks (60 min).
+#[cfg(windows)]
 const DEFAULT_TTL_SECS: u64 = 3600;
 
 /// Whether the play standby host is enabled: not with `R_INTERFACE_PLAY_STANDBY=0`, nor when this process started with what may
@@ -55,28 +55,10 @@ pub fn enabled() -> bool {
     std::env::var("R_INTERFACE_PLAY_STANDBY").as_deref() != Ok("0") && !standby_key::may_have_api_key(&crate::download::variable_at_start)
 }
 
-/// Minimum free physical memory (MiB) below which standby exits cleanly.
-pub fn min_free_mb() -> u64 {
-    std::env::var("R_INTERFACE_STANDBY_MIN_FREE_MB")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(DEFAULT_MIN_FREE_MB)
-}
-
-/// Minimum free system commit (MiB) below which standby refuses to start or exits cleanly.
-pub fn min_commit_free_mb() -> u64 {
-    std::env::var("R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(DEFAULT_MIN_COMMIT_FREE_MB)
-}
-
-/// Maximum parked lifetime (seconds) before standby refreshes itself.
-pub fn ttl_secs() -> u64 {
-    std::env::var("R_INTERFACE_STANDBY_TTL_SECS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(DEFAULT_TTL_SECS)
+/// The number in the environment variable `name`, or `default`
+#[cfg(any(windows, test))]
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(default)
 }
 
 /// Whether post-close auto-replenish is suppressed (`R_INTERFACE_STANDBY_NO_REPLENISH=1`).
@@ -87,7 +69,6 @@ pub fn replenish_suppressed() -> bool {
 /// Whether a wake request JSON line is valid and what command it asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PipeCommand {
-    Ping,
     Stop,
     Wake(WakeRequest),
 }
@@ -97,12 +78,6 @@ pub(crate) struct WakeRequest {
     pub boot_key: String,
     pub qpc: Option<i64>,
     pub log: Option<PathBuf>,
-    pub session: bool,
-    pub headless: bool,
-    pub out: Option<PathBuf>,
-    pub flags: Option<PathBuf>,
-    pub fullscreen: Option<bool>,
-    pub play_profile: Option<bool>,
 }
 
 /// Parses one JSON command line received over the standby Named Pipe.
@@ -115,7 +90,6 @@ pub(crate) fn parse_pipe_command(line: &str) -> Result<PipeCommand> {
     let obj = value.as_object().context("request must be a JSON object")?;
     let cmd = obj.get("cmd").and_then(Value::as_str).context("missing cmd")?;
     match cmd {
-        "ping" => Ok(PipeCommand::Ping),
         "stop" => Ok(PipeCommand::Stop),
         "wake" => {
             let boot_key = obj
@@ -126,22 +100,10 @@ pub(crate) fn parse_pipe_command(line: &str) -> Result<PipeCommand> {
                 .to_string();
             let qpc = obj.get("qpc").and_then(Value::as_i64);
             let log = obj.get("log").and_then(Value::as_str).filter(|s| !s.is_empty()).map(PathBuf::from);
-            let session = obj.get("session").and_then(Value::as_bool).unwrap_or(false);
-            let headless = obj.get("headless").and_then(Value::as_bool).unwrap_or(false);
-            let out = obj.get("out").and_then(Value::as_str).filter(|s| !s.is_empty()).map(PathBuf::from);
-            let flags = obj.get("flags").and_then(Value::as_str).filter(|s| !s.is_empty()).map(PathBuf::from);
-            let fullscreen = obj.get("fullscreen").and_then(Value::as_bool);
-            let play_profile = obj.get("play_profile").and_then(Value::as_bool);
             Ok(PipeCommand::Wake(WakeRequest {
                 boot_key,
                 qpc,
                 log,
-                session,
-                headless,
-                out,
-                flags,
-                fullscreen,
-                play_profile,
             }))
         }
         other => bail!("unknown standby command {other:?}"),
@@ -220,7 +182,7 @@ pub fn maybe_replenish(options: &Options, original_argv: &[String]) {
         if arg == "--session" || arg == "--headless" || arg == "--no-standby" {
             continue;
         }
-        if arg == "--standby-app" || arg == "--standby-boot-key" {
+        if arg == "--standby-app" {
             skip_next = true;
             continue;
         }
@@ -251,29 +213,8 @@ fn spawn_detached_standby(exe: &Path, cwd: &Path, args: &[String]) {
 #[cfg(not(windows))]
 fn spawn_detached_standby(_exe: &Path, _cwd: &Path, _args: &[String]) {}
 
-/// `r-interface play-standby [play options] [--standby-app <dir>] [--standby-stop]` entry point.
+/// `r-interface play-standby [play options] [--standby-app <dir>]` entry point.
 pub fn cli(argv: &[String]) -> i32 {
-    if argv.iter().any(|a| a == "--standby-stop" || a == "--stop") {
-        let app_dir = argv
-            .windows(2)
-            .find(|w| w[0] == "--standby-app")
-            .map(|w| PathBuf::from(&w[1]))
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        match send_stop(&app_dir) {
-            Ok(true) => {
-                eprintln!("r-interface play-standby: stopped standby for {}", app_dir.display());
-                return 0;
-            }
-            Ok(false) => {
-                eprintln!("r-interface play-standby: no standby running for {}", app_dir.display());
-                return 0;
-            }
-            Err(err) => {
-                eprintln!("r-interface play-standby: stop failed: {err:#}");
-                return 1;
-            }
-        }
-    }
     let options = match Options::parse(argv) {
         Ok(options) => options,
         Err(error) => {
@@ -284,10 +225,8 @@ pub fn cli(argv: &[String]) -> i32 {
     if !enabled() || options.no_standby {
         return 0;
     }
-    if super::play_stat_cache_enabled() {
-        crate::engine::lua::modules::share_compiled_modules();
-    }
-    match run_standby(options, argv.to_vec(), true) {
+    crate::engine::lua::modules::share_compiled_modules();
+    match run_standby(options, argv.to_vec()) {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("r-interface play-standby: {error:#}");
@@ -301,23 +240,9 @@ fn mutex_name(app_dir: &Path) -> String {
     format!(r"Local\r-interface-play-standby-{}", standby_key::app_hash16(app_dir))
 }
 
-/// Sends `{"cmd":"stop"}` to any running standby for `app_dir`. Returns `Ok(true)` if one answered.
-pub fn send_stop(app_dir: &Path) -> Result<bool> {
-    #[cfg(windows)]
-    {
-        let pipe = standby_key::pipe_name(app_dir);
-        win::send_stop_pipe(&pipe)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = app_dir;
-        Ok(false)
-    }
-}
-
 /// Runs the standby daemon lifecycle on Windows (no-op exit on non-Windows).
 #[cfg(not(windows))]
-fn run_standby(_options: Options, _original_argv: Vec<String>, _fast_exit: bool) -> Result<()> {
+fn run_standby(_options: Options, _original_argv: Vec<String>) -> Result<()> {
     Ok(())
 }
 
@@ -338,11 +263,11 @@ fn park(options: &mut Options) -> Result<super::ParkedPlay> {
 }
 
 #[cfg(windows)]
-fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool) -> Result<()> {
+fn run_standby(mut options: Options, original_argv: Vec<String>) -> Result<()> {
     let app_dir = resolve_app_dir(&options);
-    let min_free = min_free_mb();
-    let min_commit = min_commit_free_mb();
-    if let Some((avail, avail_commit)) = win::available_memory_mb()
+    let min_free = env_u64("R_INTERFACE_STANDBY_MIN_FREE_MB", DEFAULT_MIN_FREE_MB);
+    let min_commit = env_u64("R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB", DEFAULT_MIN_COMMIT_FREE_MB);
+    if let Some((avail, avail_commit)) = available_memory_mb()
         && (avail < min_free || avail_commit < min_commit)
     {
         if super::boot_timings_enabled() {
@@ -359,12 +284,10 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
 
     let exe_path = std::env::current_exe().unwrap_or_else(|_| app_dir.join("bin").join("r-interface.exe"));
     let boot_utc_date = standby_key::utc_date_ymd();
-    let boot_key = options.standby_boot_key.clone().unwrap_or_else(|| {
-        let mut full_args = Vec::with_capacity(original_argv.len() + 1);
-        full_args.push("play-standby".to_string());
-        full_args.extend(original_argv.iter().cloned());
-        standby_key::compute_boot_key(&app_dir, &exe_path, &full_args, &boot_utc_date)
-    });
+    let mut full_args = Vec::with_capacity(original_argv.len() + 1);
+    full_args.push("play-standby".to_string());
+    full_args.extend(original_argv.iter().cloned());
+    let boot_key = standby_key::compute_boot_key(&app_dir, &exe_path, &full_args, &boot_utc_date);
 
     // Drop CPU + I/O priority while warming in the background so the owner never feels it.
     let bg_io = win::enter_background_warmup();
@@ -393,7 +316,7 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
         );
     }
     let warm_ms = t_warm.elapsed().as_secs_f64() * 1000.0;
-    let mem_now = win::available_memory_mb();
+    let mem_now = available_memory_mb();
     if super::boot_timings_enabled() {
         let (avail_mb, avail_commit_mb) = mem_now.unwrap_or((0, 0));
         eprintln!(
@@ -412,19 +335,19 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
 
     // Start zero-CPU directory watchers (project tree + app dir) and low-memory notification.
     let project_root = super::boot_pack_project_root(&options.engine);
-    let mut project_watch = project_root.as_deref().and_then(|p| win::DirWatcher::new(p, true).ok());
-    let mut app_watch = win::DirWatcher::new(&app_dir, true).ok();
+    let mut project_watch = project_root.as_deref().and_then(|p| win::DirWatcher::new(p).ok());
+    let mut app_watch = win::DirWatcher::new(&app_dir).ok();
     let low_mem = win::LowMemoryHandle::new().ok();
 
     let pipe_name = standby_key::pipe_name(&app_dir);
     let security = win::SecurityDescriptor::for_current_user()?;
-    let ttl = Duration::from_secs(ttl_secs());
+    let ttl = Duration::from_secs(env_u64("R_INTERFACE_STANDBY_TTL_SECS", DEFAULT_TTL_SECS));
     let parked_at = Instant::now();
 
-    let mut pipe = Some(win::PipeServer::create(&pipe_name, &security)?);
+    let pipe = win::PipeServer::create(&pipe_name, &security)?;
     let wake_decision = loop {
         // Check TTL / UTC date rollover / free RAM & system commit headroom before blocking again.
-        if let Some((avail, avail_commit)) = win::available_memory_mb()
+        if let Some((avail, avail_commit)) = available_memory_mb()
             && (avail < min_free || avail_commit < min_commit)
         {
             if super::boot_timings_enabled() {
@@ -451,7 +374,7 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
             break WaitOutcome::Exit;
         }
 
-        let pipe_ref = pipe.as_ref().expect("standby pipe live");
+        let pipe_ref = &pipe;
         let mut connect_evt = pipe_ref.begin_connect()?;
         let mut handles: Vec<win::Handle> = Vec::with_capacity(4);
         handles.push(connect_evt.raw());
@@ -482,7 +405,7 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
             if sig != win::WAIT_TIMEOUT {
                 break PollStop::Signaled(sig);
             }
-            if let Some((avail, avail_commit)) = win::available_memory_mb()
+            if let Some((avail, avail_commit)) = available_memory_mb()
                 && (avail < min_free || avail_commit < min_commit)
             {
                 if super::boot_timings_enabled() {
@@ -511,7 +434,7 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
         if low_idx.is_some_and(|i| signaled == i) {
             connect_evt.cancel(pipe_ref);
             if super::boot_timings_enabled() {
-                let (avail_mb, avail_commit_mb) = win::available_memory_mb().unwrap_or((0, 0));
+                let (avail_mb, avail_commit_mb) = available_memory_mb().unwrap_or((0, 0));
                 eprintln!(
                     "[boot] {{\"phase\":\"standby_exit\",\"reason\":\"low_mem_os\",\"avail_mb\":{avail_mb},\"avail_commit_mb\":{avail_commit_mb}}}"
                 );
@@ -546,7 +469,6 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
             break WaitOutcome::Exit;
         }
 
-        // Pipe client connected!
         connect_evt.finish_connect(pipe_ref)?;
         let line = match pipe_ref.read_line_bounded(MAX_REQUEST_BYTES, 500) {
             Ok(line) => line,
@@ -558,16 +480,6 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
         match parse_pipe_command(&line) {
             Err(err) => {
                 let msg = json!({"status": "error", "message": format!("{err:#}")});
-                let _ = pipe_ref.write_line(&msg.to_string());
-                pipe_ref.disconnect();
-            }
-            Ok(PipeCommand::Ping) => {
-                let msg = json!({
-                    "status": "ready",
-                    "pid": std::process::id(),
-                    "boot_key": boot_key,
-                    "age_s": parked_at.elapsed().as_secs(),
-                });
                 let _ = pipe_ref.write_line(&msg.to_string());
                 pipe_ref.disconnect();
             }
@@ -588,22 +500,16 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
                     pipe_ref.disconnect();
                     break WaitOutcome::Exit;
                 }
-                // Match! Elevate priority immediately before replying.
                 win::elevate_normal_priority();
                 let msg = json!({"status": "awake", "pid": std::process::id()});
                 let _ = pipe_ref.write_line(&msg.to_string());
-                if req.session {
-                    let duplex = pipe.take().expect("standby pipe live").into_duplex()?;
-                    break WaitOutcome::Wake(req, Some(duplex));
-                } else {
-                    pipe_ref.disconnect();
-                    break WaitOutcome::Wake(req, None);
-                }
+                pipe_ref.disconnect();
+                break WaitOutcome::Wake(req);
             }
         }
     };
 
-    // Close pipe (unless moved into session duplex), watchers, low-memory handle, and mutex before proceeding.
+    // Close pipe, watchers, low-memory handle, and mutex before proceeding.
     drop(pipe);
     drop(project_watch);
     drop(app_watch);
@@ -611,46 +517,27 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
     drop(mutex_guard);
 
     match wake_decision {
-        WaitOutcome::Exit => {
-            if fast_exit {
-                // Kernel handles (pipe, watchers, mutex) are closed above; exit directly so the OS
-                // reclaims trimmed standby pages in < 5 ms without faulting them back in during teardown.
-                use std::io::Write as _;
-                let _ = std::io::stdout().flush();
-                let _ = std::io::stderr().flush();
-                std::process::exit(0);
+        stop @ (WaitOutcome::Exit | WaitOutcome::Refresh) => {
+            if matches!(stop, WaitOutcome::Refresh) {
+                // Re-boot fresh standby at background priority to keep clocks within the 60-min window.
+                maybe_replenish(&options, &original_argv);
             }
-            Ok(())
+            // Kernel handles (pipe, watchers, mutex) are closed above; exit directly so the OS
+            // reclaims trimmed standby pages in < 5 ms without faulting them back in during teardown.
+            use std::io::Write as _;
+            let _ = std::io::stdout().flush();
+            let _ = std::io::stderr().flush();
+            std::process::exit(0);
         }
-        WaitOutcome::Refresh => {
-            // Re-boot fresh standby at background priority to keep clocks within the 60-min window.
-            maybe_replenish(&options, &original_argv);
-            if fast_exit {
-                use std::io::Write as _;
-                let _ = std::io::stdout().flush();
-                let _ = std::io::stderr().flush();
-                std::process::exit(0);
-            }
-            Ok(())
-        }
-        WaitOutcome::Wake(req, duplex) => {
+        WaitOutcome::Wake(req) => {
             // Keep log file alive for the duration of the woken play session if redirected.
-            let _log_guard = if !req.session {
-                req.log.as_deref().and_then(|p| win::redirect_stdio_to_log(p).ok())
-            } else {
-                None
-            };
+            let _log_guard = req.log.as_deref().and_then(|p| win::redirect_stdio_to_log(p).ok());
             if let Some(qpc) = req.qpc {
                 super::log_launch_to_main_qpc(qpc);
             }
-            apply_wake_overrides(&mut parked, &req);
-            let run_result = if req.headless {
-                run_woken_headless(parked, duplex)
-            } else {
-                run_woken_window(parked, duplex, &original_argv)
-            };
-            super::stdio::set_reply_writer(None);
-            run_result
+            // (a wake opens the player's own window, whatever `play-standby`'s command line said: its key ignores both)
+            (parked.options.session, parked.options.headless) = (false, false);
+            run_woken_window(parked, &original_argv)
         }
     }
 }
@@ -659,52 +546,27 @@ fn run_standby(mut options: Options, original_argv: Vec<String>, fast_exit: bool
 enum WaitOutcome {
     Exit,
     Refresh,
-    Wake(WakeRequest, Option<win::PipeDuplex>),
+    Wake(WakeRequest),
+}
+
+/// Returns `(available_physical_mb, available_commit_mb)` via `GlobalMemoryStatusEx`.
+#[cfg(windows)]
+pub(super) fn available_memory_mb() -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: MEMORYSTATUSEX is plain data; zeroing and setting dwLength is required by Win32.
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: status has valid dwLength and valid mutable pointer.
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        return None;
+    }
+    Some((status.ullAvailPhys / (1024 * 1024), status.ullAvailPageFile / (1024 * 1024)))
 }
 
 #[cfg(windows)]
-fn apply_wake_overrides(parked: &mut ParkedPlay, req: &WakeRequest) {
-    if let Some(out) = &req.out {
-        parked.options.out = out.clone();
-    }
-    if let Some(flags) = &req.flags {
-        parked.options.flags = Some(flags.clone());
-    }
-    if let Some(fs) = req.fullscreen {
-        parked.options.fullscreen = fs;
-    }
-    if let Some(pp) = req.play_profile {
-        parked.options.play_profile = pp;
-    }
-    parked.options.session = req.session;
-    parked.options.headless = req.headless;
-}
-
-#[cfg(windows)]
-fn run_woken_headless(parked: ParkedPlay, duplex: Option<win::PipeDuplex>) -> Result<()> {
+fn run_woken_window(parked: ParkedPlay, original_argv: &[String]) -> Result<()> {
     let options = parked.options.clone();
-    let mut play = parked.wake_headless()?;
-    match duplex {
-        Some((reader, writer)) => {
-            super::stdio::set_reply_writer(Some(Box::new(writer)));
-            let commands = super::stdio::reader_from(reader);
-            super::stdio::serve_with_reader(&mut play, &options, None, commands)
-        }
-        None => super::stdio::serve(&mut play, &options, None),
-    }
-}
-
-#[cfg(windows)]
-fn run_woken_window(parked: ParkedPlay, duplex: Option<win::PipeDuplex>, original_argv: &[String]) -> Result<()> {
-    let options = parked.options.clone();
-    let session = match duplex {
-        Some((reader, writer)) => {
-            super::stdio::set_reply_writer(Some(Box::new(writer)));
-            Some(super::stdio::reader_from(reader))
-        }
-        None => options.session.then(super::stdio::reader),
-    };
-    let result = super::window::run_from_standby(parked, session);
+    let result = super::window::run_from_standby(parked);
     if result.is_ok() {
         maybe_replenish(&options, original_argv);
     }
@@ -714,15 +576,14 @@ fn run_woken_window(parked: ParkedPlay, duplex: Option<win::PipeDuplex>, origina
 #[cfg(windows)]
 mod win {
     use std::ffi::c_void;
-    use std::io::{self, Read, Write};
     use std::path::Path;
     use std::ptr;
 
     use anyhow::{Context, Result, bail};
     use windows_sys::Win32::{
         Foundation::{
-            CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY,
-            ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT as WAIT_TIMEOUT_RAW,
+            CloseHandle, ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+            WAIT_OBJECT_0, WAIT_TIMEOUT as WAIT_TIMEOUT_RAW,
         },
         Security::SECURITY_ATTRIBUTES,
         Storage::FileSystem::{
@@ -732,7 +593,6 @@ mod win {
         },
         System::{
             IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
-            SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
             Threading::{
                 BELOW_NORMAL_PRIORITY_CLASS, CreateEventW, CreateMutexW, GetCurrentProcess, GetPriorityClass, IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_MODE_BACKGROUND_BEGIN,
                 PROCESS_MODE_BACKGROUND_END, ResetEvent, SetPriorityClass, SetProcessWorkingSetSize, WaitForMultipleObjects, WaitForSingleObject,
@@ -780,6 +640,7 @@ mod win {
         ) -> Handle;
         fn ConnectNamedPipe(pipe: Handle, overlapped: *mut OVERLAPPED) -> i32;
         fn DisconnectNamedPipe(pipe: Handle) -> i32;
+        #[cfg(test)]
         fn WaitNamedPipeW(name: *const u16, timeout: u32) -> i32;
         fn SetStdHandle(std_handle: u32, handle: Handle) -> i32;
         fn GetStdHandle(std_handle: u32) -> Handle;
@@ -823,11 +684,9 @@ mod win {
 
     impl Drop for OwnedHandle {
         fn drop(&mut self) {
-            if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
-                // SAFETY: owned kernel handle created by Win32 API and not yet closed.
-                unsafe {
-                    CloseHandle(self.0);
-                }
+            // SAFETY: owned kernel handle created by Win32 API and not yet closed.
+            unsafe {
+                CloseHandle(self.0);
             }
         }
     }
@@ -837,11 +696,9 @@ mod win {
 
     impl Drop for LocalPtr {
         fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: pointer returned by ConvertSidToStringSidW / ConvertStringSecurityDescriptorToSecurityDescriptorW.
-                unsafe {
-                    LocalFree(self.0);
-                }
+            // SAFETY: pointer returned by ConvertSidToStringSidW / ConvertStringSecurityDescriptorToSecurityDescriptorW.
+            unsafe {
+                LocalFree(self.0);
             }
         }
     }
@@ -956,18 +813,6 @@ mod win {
         }
     }
 
-    /// Returns `(available_physical_mb, available_commit_mb)` via `GlobalMemoryStatusEx`.
-    pub(super) fn available_memory_mb() -> Option<(u64, u64)> {
-        // SAFETY: MEMORYSTATUSEX is plain data; zeroing and setting dwLength is required by Win32.
-        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-        status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
-        // SAFETY: status has valid dwLength and valid mutable pointer.
-        if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
-            return None;
-        }
-        Some((status.ullAvailPhys / (1024 * 1024), status.ullAvailPageFile / (1024 * 1024)))
-    }
-
     pub(super) fn acquire_single_instance_mutex(name: &str) -> Result<Option<OwnedHandle>> {
         let wide = to_wide(name);
         // SAFETY: wide is NUL-terminated UTF-16; null security attributes uses default process DACL.
@@ -998,9 +843,6 @@ mod win {
     }
 
     pub(super) fn wait_for_multiple(handles: &[Handle], timeout_ms: u32) -> usize {
-        if handles.is_empty() {
-            return WAIT_TIMEOUT;
-        }
         // SAFETY: handles slice holds `handles.len()` live waitable kernel handles.
         let res = unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, timeout_ms) };
         if res == WAIT_TIMEOUT_RAW {
@@ -1020,12 +862,11 @@ mod win {
         event: OwnedHandle,
         overlapped: Box<OVERLAPPED>,
         buf: Box<[u8; 16384]>,
-        subtree: bool,
         armed: bool,
     }
 
     impl DirWatcher {
-        pub(super) fn new(path: &Path, subtree: bool) -> Result<Self> {
+        pub(super) fn new(path: &Path) -> Result<Self> {
             let wide = to_wide(&path.to_string_lossy());
             // SAFETY: opens directory handle for ReadDirectoryChangesW only.
             let raw_dir = unsafe {
@@ -1049,7 +890,6 @@ mod win {
                 event,
                 overlapped,
                 buf: Box::new([0u8; 16384]),
-                subtree,
                 armed: false,
             };
             watcher.arm()?;
@@ -1069,7 +909,7 @@ mod win {
                     self.dir.raw(),
                     self.buf.as_mut_ptr().cast(),
                     self.buf.len() as u32,
-                    i32::from(self.subtree),
+                    1,
                     filter,
                     ptr::null_mut(),
                     self.overlapped.as_mut(),
@@ -1198,85 +1038,6 @@ mod win {
 
     pub(super) struct PipeServer {
         handle: OwnedHandle,
-    }
-
-    pub(super) type PipeDuplex = (PipeReader, PipeWriter);
-
-    pub(super) struct PipeReader {
-        handle: OwnedHandle,
-        event: OwnedHandle,
-    }
-
-    pub(super) struct PipeWriter {
-        handle: OwnedHandle,
-        event: OwnedHandle,
-    }
-
-    impl Read for PipeReader {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            if buf.is_empty() {
-                return Ok(0);
-            }
-            // SAFETY: overlapped ReadFile on live duplex pipe handle, waited synchronously before returning.
-            unsafe {
-                ResetEvent(self.event.raw());
-                let mut ov = zeroed_overlapped(self.event.raw());
-                let mut got = 0u32;
-                let ok = ReadFile(self.handle.raw(), buf.as_mut_ptr(), buf.len().min(u32::MAX as usize) as u32, &mut got, &mut ov);
-                if ok != 0 {
-                    return Ok(got as usize);
-                }
-                let err = GetLastError();
-                if err == ERROR_BROKEN_PIPE || err == ERROR_NO_DATA {
-                    return Ok(0);
-                }
-                if err != ERROR_IO_PENDING {
-                    return Err(io::Error::from_raw_os_error(err as i32));
-                }
-                if GetOverlappedResult(self.handle.raw(), &ov, &mut got, 1) == 0 {
-                    let err2 = GetLastError();
-                    if err2 == ERROR_BROKEN_PIPE || err2 == ERROR_NO_DATA {
-                        return Ok(0);
-                    }
-                    return Err(io::Error::from_raw_os_error(err2 as i32));
-                }
-                Ok(got as usize)
-            }
-        }
-    }
-
-    impl Write for PipeWriter {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            if buf.is_empty() {
-                return Ok(0);
-            }
-            // SAFETY: overlapped WriteFile on live duplex pipe handle, waited synchronously before returning.
-            unsafe {
-                ResetEvent(self.event.raw());
-                let mut ov = zeroed_overlapped(self.event.raw());
-                let mut put = 0u32;
-                let ok = WriteFile(self.handle.raw(), buf.as_ptr(), buf.len().min(u32::MAX as usize) as u32, &mut put, &mut ov);
-                if ok != 0 {
-                    return Ok(put as usize);
-                }
-                let err = GetLastError();
-                if err != ERROR_IO_PENDING {
-                    return Err(io::Error::from_raw_os_error(err as i32));
-                }
-                if GetOverlappedResult(self.handle.raw(), &ov, &mut put, 1) == 0 {
-                    return Err(io::Error::from_raw_os_error(GetLastError() as i32));
-                }
-                Ok(put as usize)
-            }
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            // SAFETY: live pipe handle.
-            unsafe {
-                FlushFileBuffers(self.handle.raw());
-            }
-            Ok(())
-        }
     }
 
     impl PipeServer {
@@ -1411,26 +1172,13 @@ mod win {
                 DisconnectNamedPipe(self.handle.raw());
             }
         }
-
-        pub(super) fn into_duplex(self) -> Result<PipeDuplex> {
-            let proc = unsafe { GetCurrentProcess() };
-            let mut dup_raw: Handle = ptr::null_mut();
-            // SAFETY: duplicates our live pipe handle so reader and writer own independent handles.
-            if unsafe { DuplicateHandle(proc, self.handle.raw(), proc, &mut dup_raw, 0, 0, DUPLICATE_SAME_ACCESS) } == 0 {
-                bail!("DuplicateHandle(pipe) failed ({})", unsafe { GetLastError() });
-            }
-            let write_handle = OwnedHandle::new(dup_raw).context("DuplicateHandle returned null")?;
-            let read_evt = OwnedHandle::new(unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) }).context("CreateEventW(r)")?;
-            let write_evt = OwnedHandle::new(unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) }).context("CreateEventW(w)")?;
-            Ok((
-                PipeReader { handle: self.handle, event: read_evt },
-                PipeWriter { handle: write_handle, event: write_evt },
-            ))
-        }
     }
 
     /// Sends a single JSON request line to a running standby pipe and returns its reply line (or None if no server).
+    #[cfg(test)]
     pub(super) fn client_request(pipe_name: &str, request_line: &str, timeout_ms: u32) -> Result<Option<String>> {
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE};
+
         let wide = to_wide(pipe_name);
         let mut handle_raw = INVALID_HANDLE_VALUE;
         for attempt in 0..2 {
@@ -1489,10 +1237,6 @@ mod win {
         }
         let end = out.iter().position(|&b| b == b'\n').unwrap_or(out.len());
         Ok(Some(String::from_utf8_lossy(&out[..end]).into_owned()))
-    }
-
-    pub(super) fn send_stop_pipe(pipe_name: &str) -> Result<bool> {
-        Ok(client_request(pipe_name, "{\"cmd\":\"stop\"}", 50)?.is_some())
     }
 
     /// Redirects Win32 `STD_OUTPUT_HANDLE` and `STD_ERROR_HANDLE` to append to `log_path`, restoring on drop.
@@ -1588,20 +1332,19 @@ mod tests {
     #[test]
     fn standby_exits_cleanly_under_low_memory() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // Verify low-memory threshold parsing and immediate exit when threshold exceeds system RAM.
         let prev = std::env::var_os("R_INTERFACE_STANDBY_MIN_FREE_MB");
         // SAFETY: serialized via ENV_LOCK; restores env var immediately.
         unsafe {
             std::env::set_var("R_INTERFACE_STANDBY_MIN_FREE_MB", "99999999");
         }
-        assert_eq!(min_free_mb(), 99_999_999);
+        assert_eq!(env_u64("R_INTERFACE_STANDBY_MIN_FREE_MB", DEFAULT_MIN_FREE_MB), 99_999_999);
         let dir = crate::test_dirs::unique("standby-lowmem");
         let opts = Options {
             standby_app: Some(dir.clone()),
             ..Default::default()
         };
         let parks = PARKS.with(std::cell::Cell::get);
-        let res = run_standby(opts, Vec::new(), false);
+        let res = run_standby(opts, Vec::new());
         match prev {
             Some(v) => unsafe { std::env::set_var("R_INTERFACE_STANDBY_MIN_FREE_MB", v) },
             None => unsafe { std::env::remove_var("R_INTERFACE_STANDBY_MIN_FREE_MB") },
@@ -1614,20 +1357,19 @@ mod tests {
     #[test]
     fn standby_exits_cleanly_under_low_commit() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // Verify commit-headroom threshold parsing and immediate clean exit when ullAvailPageFile < threshold.
         let prev = std::env::var_os("R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB");
         // SAFETY: serialized via ENV_LOCK; restores env var immediately.
         unsafe {
             std::env::set_var("R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB", "99999999");
         }
-        assert_eq!(min_commit_free_mb(), 99_999_999);
+        assert_eq!(env_u64("R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB", DEFAULT_MIN_COMMIT_FREE_MB), 99_999_999);
         let dir = crate::test_dirs::unique("standby-lowcommit");
         let opts = Options {
             standby_app: Some(dir.clone()),
             ..Default::default()
         };
         let parks = PARKS.with(std::cell::Cell::get);
-        let res = run_standby(opts, Vec::new(), false);
+        let res = run_standby(opts, Vec::new());
         match prev {
             Some(v) => unsafe { std::env::set_var("R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB", v) },
             None => unsafe { std::env::remove_var("R_INTERFACE_STANDBY_MIN_COMMIT_FREE_MB") },
@@ -1652,7 +1394,7 @@ mod tests {
         assert!(parse_pipe_command("{\"cmd\":\"wake\"}").is_err());
         assert!(parse_pipe_command("{\"cmd\":\"drop_tables\"}").is_err());
 
-        // 3. Round-trip over a real DACL-protected Named Pipe: malformed JSON -> error reply, ping -> ready, stop -> stopping.
+        // 3. Round-trip over a real DACL-protected Named Pipe: malformed JSON -> error reply, stop -> stopping.
         let dir = crate::test_dirs::unique("standby-pipe-dacl");
         let pipe_name = standby_key::pipe_name(&dir);
         let pipe_for_thread = pipe_name.clone();
@@ -1661,14 +1403,13 @@ mod tests {
             let sd = win::SecurityDescriptor::for_current_user()?;
             let srv = win::PipeServer::create(&pipe_for_thread, &sd)?;
             let _ = ready_tx.send(());
-            for _ in 0..3 {
+            for _ in 0..2 {
                 let mut evt = srv.begin_connect()?;
                 assert_eq!(win::wait_for_multiple(&[evt.raw()], 5000), 0);
                 evt.finish_connect(&srv)?;
                 let line = srv.read_line_bounded(MAX_REQUEST_BYTES, 1000)?;
                 let reply = match parse_pipe_command(&line) {
                     Err(e) => json!({"status": "error", "message": format!("{e:#}")}),
-                    Ok(PipeCommand::Ping) => json!({"status": "ready", "boot_key": "k1"}),
                     Ok(PipeCommand::Stop) => json!({"status": "stopping"}),
                     Ok(PipeCommand::Wake(_)) => json!({"status": "stale"}),
                 };
@@ -1682,10 +1423,6 @@ mod tests {
         let bad = win::client_request(&pipe_name, "{broken json", 1000).unwrap().expect("error reply");
         let bad_v: Value = serde_json::from_str(&bad).unwrap();
         assert_eq!(bad_v["status"], "error");
-
-        let ping = win::client_request(&pipe_name, "{\"cmd\":\"ping\"}", 1000).unwrap().expect("ping reply");
-        let ping_v: Value = serde_json::from_str(&ping).unwrap();
-        assert_eq!(ping_v["status"], "ready");
 
         let stop = win::client_request(&pipe_name, "{\"cmd\":\"stop\"}", 1000).unwrap().expect("stop reply");
         let stop_v: Value = serde_json::from_str(&stop).unwrap();

@@ -193,11 +193,10 @@ local MOVES = {
 	end,
 	DynamicThumbstick = function(Scene)
 		local From = Scene.Root.Position
-		local Forward = Flat(Scene.Camera.CFrame.LookVector).Unit
 		-- (the upper part of the screen has no thumbstick)
 		Drag(150, 150, 0, -60, 30)
 		Near(Flat(Scene.Root.Position - From).Magnitude, 0, "how far a drag on the upper part walked the player", 0.3)
-		Forward = Flat(Scene.Camera.CFrame.LookVector).Unit
+		local Forward = Flat(Scene.Camera.CFrame.LookVector).Unit
 		-- (wherever the finger comes down on the lower part)
 		for _, At in { Vector2.new(120, 480), Vector2.new(300, 420) } do
 			local Before = Scene.Root.Position

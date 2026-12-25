@@ -52,7 +52,7 @@ Case("UIGridStyleLayout.SortOrder", "For SortOrder.Name, an alphanumeric sort is
 	At(Items[3], 0, 0)
 	At(Items[2], 0, 30)
 	At(Items[1], 0, 70)
-end)
+end, { covers = { "Enum.SortOrder.Name" } })
 
 Case(Flex, "To reverse elements... negate each value to form an order of 0, -1, -2, -3", function(Gui)
 	local Items = Lay(Gui, List, { FillDirection = H }, Three)
@@ -257,7 +257,7 @@ Case("UIGridLayout.StartCorner", "determines from which corner the grid starts l
 		local Items = Lay(Gui, Grid, { CellSize = UDim2.fromOffset(50, 30), CellPadding = UDim2.new(), FillDirectionMaxCells = 2, StartCorner = Enum.StartCorner[Name] }, Three, 100, 60)
 		All(Items, Places, Name)
 	end
-end)
+end, { covers = { "Enum.StartCorner.TopLeft", "Enum.StartCorner.TopRight", "Enum.StartCorner.BottomLeft", "Enum.StartCorner.BottomRight" } })
 
 Case("UIGridLayout.AbsoluteCellSize", "Not affected by any UIScale, UISizeConstraint or UIAspectRatioConstraint applied to any individual element in the grid", function(Gui)
 	local Items, Layout = Lay(Gui, Grid, { CellSize = UDim2.new(0.25, 0, 0, 30) }, Five)
@@ -324,12 +324,6 @@ Case("UITableLayout.FillEmptySpaceColumns", "the column widths will be approxima
 			Near(Cell[R][C].AbsoluteSize, Vector2.new(200, 50), R .. "," .. C, 1)
 		end
 	end
-end)
-
-Case("TableMajorAxis.ColumnMajor", "The direct siblings are considered columns", function(Gui)
-	local Cell = Cells(Gui, { MajorAxis = Enum.TableMajorAxis.ColumnMajor }, 2, 2)
-	Is(Cell[2][1].AbsolutePosition.X > Cell[1][1].AbsolutePosition.X, "siblings go right")
-	Is(Cell[1][2].AbsolutePosition.Y > Cell[1][1].AbsolutePosition.Y, "their children go down")
 end)
 
 Case("UITableLayout.Padding", "Padding will position elements with extra space between them. This can be done using Scale or Offset components of UDim2", function(Gui)

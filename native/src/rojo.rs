@@ -44,19 +44,8 @@ pub fn text_mount(mount: &crate::engine::project::Mount) -> Mount {
 /// `--rojo-at Service/Name` (for a tree that is not a DataModel). A non-optional `$path` that is missing is skipped
 /// and reported in `warnings`, with `r-interface: ` in front.
 pub fn mounts(project_file: &Path, at: Option<&str>, warnings: &mut Vec<String>) -> Result<Vec<Mount>, String> {
-    mounts_with(project_file, at, warnings, &mut |path| Ok(path))
-}
-
-/// [`mounts`], each `$path` first handed to `source`, which can stand another file or folder in for it (`--git-ref`:
-/// the path as it is at a commit, extracted there; gitref.rs)
-pub fn mounts_with(
-    project_file: &Path,
-    at: Option<&str>,
-    warnings: &mut Vec<String>,
-    source: &mut dyn FnMut(PathBuf) -> Result<PathBuf, String>,
-) -> Result<Vec<Mount>, String> {
     let mut missing = Vec::new();
-    let mounts = r_engine::rojo::mounts_with(project_file, at, &mut missing, source)?;
+    let mounts = r_engine::rojo::mounts(project_file, at, &mut missing)?;
     warnings.extend(missing.into_iter().map(|warning| format!("r-interface: {warning}")));
     Ok(mounts)
 }
@@ -365,8 +354,7 @@ mod tests {
         let file = dir.join("game.project.json");
         let mut warnings = Vec::new();
         assert!(mounts(&file, None, &mut warnings).unwrap().is_empty());
-        mounts_with(&file, None, &mut warnings, &mut |path| Ok(path)).unwrap();
-        assert_eq!(warnings, ["r-interface: game.project.json maps ReplicatedStorage.Packages to Packages, which doesn't exist"; 2]);
+        assert_eq!(warnings, ["r-interface: game.project.json maps ReplicatedStorage.Packages to Packages, which doesn't exist"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

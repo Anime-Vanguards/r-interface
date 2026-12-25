@@ -32,8 +32,6 @@ return {
 				end
 				player.Character = nil
 				return true
-			elseif op == "ping" then
-				return "pong"
 			end
 			return false
 		end

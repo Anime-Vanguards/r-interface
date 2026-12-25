@@ -1,5 +1,4 @@
-//! Port of `LayoutText` / `RichScaledSize` / `LargestFitting` in runtime/layout/init.luau: lays out a
-//! text object's text for a content box (TextWrapped, TextScaled, UITextSizeConstraint, TextTruncate,
+//! Lays out a text object's text for a content box (TextWrapped, TextScaled, UITextSizeConstraint, TextTruncate,
 //! automatic width) and converts TextBounds to logical and local px. Pure: the layout port reads the
 //! instance's properties into a [`TextObject`] and calls [`TextEngine::layout_text`].
 
@@ -80,10 +79,8 @@ pub struct TextMeasure {
     /// the box.
     pub fit_x: f64,
     pub fit_y: f64,
-    /// An unwrapped rich line its truncation cut to no glyph: TextBounds.Y is not the layout's height (E x UIScale)
-    pub cut_to_nothing: bool,
-    /// The size such a line's lone ellipsis is drawn at, in logical px: E x UIScale, the TextBounds.Y above before the
-    /// rounding (export.rs `lone_ellipsis`)
+    /// Of an unwrapped rich line its truncation cut to no glyph (None: any other text): the size its lone ellipsis is
+    /// drawn at, in logical px: E x UIScale, the TextBounds.Y above before the rounding (export.rs `lone_ellipsis`)
     pub cut_size: Option<f64>,
     pub weight: f64,
     pub style: String,
@@ -361,7 +358,6 @@ impl TextEngine {
             bounds_y: local_bounds(absolute_y),
             fit_x: if rejected { 0.0 } else { local_bounds(exact_x) },
             fit_y: local_bounds(exact_y),
-            cut_to_nothing,
             cut_size,
             weight: object.weight,
             style: object.style.to_string(),
@@ -390,7 +386,6 @@ impl TextEngine {
                 absolute_y: y,
                 bounds_x: local_bounds(x),
                 bounds_y: local_bounds(y),
-                cut_to_nothing: false,
                 cut_size: None,
                 quad_scale: None,
                 layout,
@@ -469,7 +464,7 @@ impl TextEngine {
         Some((fitting, lmin(1.0, 0.99 * fit)))
     }
 
-    /// Rich TextScaled's size search (runtime/layout/init.luau RichScaledSize; round 4,
+    /// Rich TextScaled's size search (round 4,
     /// tools/studio/layout-probe-richscaled2 .. 15, 50 000+ Studio labels). Studio does not take the
     /// largest size that fits: it bisects between the label's own TextSize and an estimate, over
     /// unscaled logical sizes, and whole sizes with no tried size in them are skipped:
@@ -595,7 +590,7 @@ mod last_run_tests {
     }
 
     fn layout(lines: Vec<Line>) -> TextLayout {
-        TextLayout { lines, fits: true, natural_width: 0.0, fit_width: 0.0, broken: false, width: 0.0, height: 16.0, line_height: 16.0, size: 16.0, face: None, runs: None, rich: false, dropped: 0 }
+        TextLayout { lines, fits: true, fit_width: 0.0, broken: false, width: 0.0, height: 16.0, line_height: 16.0, size: 16.0, face: None, runs: None, rich: false, dropped: 0 }
     }
 
     #[test]

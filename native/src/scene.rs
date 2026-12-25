@@ -52,7 +52,6 @@ impl Default for Viewport {
 #[derive(Clone, Debug, Default)]
 pub struct ApplyOutcome {
     pub changed: bool,
-    pub reset: bool,
     pub changed_nodes: Vec<NodeId>,
     pub removed_nodes: Vec<NodeId>,
     pub metadata_changed: bool,
@@ -106,7 +105,7 @@ fn retire(values: Vec<Value>) {
     }
 }
 
-/// A runtime/session.luau NodePatch rather than a whole node
+/// A patch of a node's changed keys (engine/export/retained.rs) rather than a whole node
 fn is_patch(node: &Value) -> bool {
     node.get("patch").and_then(Value::as_bool) == Some(true)
 }
@@ -254,7 +253,7 @@ impl SceneStore {
         // Values replaced by patches (moved text glyph runs, rects): freed off the calling thread
         let mut retired = Vec::new();
         for (id, node) in changed {
-            // runtime/session.luau NodePatch: the changed keys of a node the store already holds (checked
+            // A patch (engine/export/retained.rs): the changed keys of a node the store already holds (checked
             // above), and `unset`, the keys it no longer has. A changed node is always a new Arc: draw
             // records and presentation caches key on node identity, so it is never merged in place.
             if is_patch(&node) {
@@ -429,7 +428,6 @@ impl SceneStore {
         next.revision = self.revision + 1;
         let outcome = ApplyOutcome {
             changed: true,
-            reset: true,
             changed_nodes: next.order.as_ref().clone(),
             removed_nodes: self
                 .order

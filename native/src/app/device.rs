@@ -69,7 +69,7 @@ impl NativeApp {
         let id = egui::Id::new("device-popover");
         let open = egui::Popup::is_id_open(ui.ctx(), id);
         let (icon, label) = self.device_label();
-        let response = theme::tip(theme::icon_label_button(ui, icon, &label, true, open), "Device", None, "The screen the story runs on, its input, and in Play Roblox's top bar and the backdrop behind the GUI");
+        let response = theme::tip(theme::icon_label_button(ui, icon, &label, open), "Device", None, "The screen the story runs on, its input, and in Play Roblox's top bar and the backdrop behind the GUI");
         egui::Popup::from_toggle_button_response(&response)
             .id(id)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -103,9 +103,7 @@ impl NativeApp {
                         row.response.on_hover_text("Behind the GUI: the storybook's grey, or the sky a client shows (the place's Lighting and Sky, Roblox's default sky without one)");
                     });
                 }
-                if device != self.options.device {
-                    self.options.device = device;
-                }
+                self.options.device = device;
                 ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 theme::menu_heading(ui, "Screen");

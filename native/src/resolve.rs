@@ -22,7 +22,6 @@ use serde_json::Value;
 pub type Resolution = Result<PathBuf, String>;
 
 pub struct Resolver {
-    repo: PathBuf,
     assets: PathBuf,
     offline: bool,
     content_roots: Option<Vec<PathBuf>>,
@@ -55,7 +54,6 @@ impl Resolver {
             downloads: crate::download::Downloader::new(&repo),
             #[cfg(feature = "native")]
             worker: crate::viewports::ViewportWorker::new(&repo, offline),
-            repo,
             assets,
             offline,
             content_roots: None,
@@ -287,9 +285,6 @@ impl Resolver {
         if lower.starts_with("rbxthumb://") {
             let key = ThumbnailQuery::parse(&trimmed["rbxthumb://".len()..]).key();
             return match cached_file(&self.assets, &key) {
-                // A cache entry holding the UnapprovedImage icon (a Blocked thumbnail cached before the placeholder
-                // rule) is left to the downloader, which draws Studio's placeholder (download.rs fetch_thumbnail)
-                Some(file) if unapproved_icon(&file) => None,
                 Some(file) if !file.to_string_lossy().ends_with(".bin") => Some(Ok(file)),
                 Some(_) => None,
                 None if self.offline => Some(Err("offline and not cached".into())),
@@ -308,9 +303,9 @@ impl Resolver {
         let Some(file) = cached_file(&self.assets, &asset.key()) else {
             return self.offline.then(|| Err("offline and not cached".into()));
         };
-        // A pre-unwrap .bin entry is migrated by the downloader; a font is recorded in the font index there
+        // A font is recorded in the font index by the downloader
         let name = file.to_string_lossy().to_ascii_lowercase();
-        if name.ends_with(".bin") || [".ttf", ".otf", ".ttc"].iter().any(|ext| name.ends_with(ext)) {
+        if [".ttf", ".otf", ".ttc"].iter().any(|ext| name.ends_with(ext)) {
             return None;
         }
         let bytes = std::fs::read(&file).ok()?;
@@ -331,7 +326,7 @@ impl Resolver {
         Some(Ok(file))
     }
 
-    /// cli/assets.mjs resolveRbxasset: content/, ExtraContent/, PlatformContent/pc/ of the newest
+    /// A `rbxasset://` file: in content/, ExtraContent/, PlatformContent/pc/ of the newest
     /// Studio install (R_INTERFACE_ROBLOX_CONTENT's parent first)
     fn rbxasset(&mut self, relative: &str) -> Option<PathBuf> {
         let roots = self.content_roots.get_or_insert_with(content_roots);
@@ -431,7 +426,7 @@ pub(crate) fn thumbnail_due(file: &Path, max_age: std::time::Duration) -> bool {
     }
 }
 
-/// cli/assets.mjs filePathFromUri: a `file://` URI's path (`file:///C:/x` and `file://C:/x`, `%xx`
+/// A `file://` URI's path (`file:///C:/x` and `file://C:/x`, `%xx`
 /// escapes decoded)
 fn file_path(uri: &str) -> PathBuf {
     let rest = &uri["file://".len()..];
@@ -650,19 +645,6 @@ fn version_integer(text: &str) -> Option<i64> {
     i64::from_str_radix(&format!("{sign}{digits}"), radix).ok()
 }
 
-/// The UnapprovedImage icon's bytes (4,085, sha256 below): what the thumbnail service served for a Blocked
-/// thumbnail before r-interface drew Studio's placeholder in its place
-fn unapproved_icon(file: &Path) -> bool {
-    use sha2::{Digest, Sha256};
-    const SHA256: &str = "6eb7d741e290870a88e2cbbe6aaa55c0e6ff638de4daa01244dc2863ddfacbbf";
-    if std::fs::metadata(file).map(|m| m.len()).ok() != Some(4085) {
-        return false;
-    }
-    std::fs::read(file).is_ok_and(|bytes| {
-        Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>() == SHA256
-    })
-}
-
 /// An `rbxthumb://` query (URLSearchParams rules: `&`-separated, `+` and `%xx` decoded, the first value
 /// of a name counts): `type` (default Asset), `id`, `w` and `h` (default 150)
 pub(crate) struct ThumbnailQuery {
@@ -693,7 +675,7 @@ impl ThumbnailQuery {
     }
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let hex = |byte: u8| (byte as char).to_digit(16);
     let mut out = Vec::with_capacity(bytes.len());
@@ -712,7 +694,7 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// What a file's bytes are (cli/assets.mjs sniff): its cache extension, kind and MIME type
+/// What a file's bytes are: its cache extension, kind and MIME type
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sniffed {
     pub ext: &'static str,
@@ -772,7 +754,7 @@ pub(crate) fn model_text(bytes: &[u8]) -> Result<String, String> {
     Ok(scene.iter().map(|&byte| byte as char).collect())
 }
 
-/// cli/assets.mjs resolveModelTexture: /(?:rbxassetid:\/\/|[?&]id=)(\d+)/i, the latest version of the id (a
+/// The texture a model's text names: /(?:rbxassetid:\/\/|[?&]id=)(\d+)/i, the latest version of the id (a
 /// decal model's texture is Roblox's `http://www.roblox.com/asset/?id=N`, which pins none)
 pub(crate) fn model_texture(text: &str) -> Option<AssetRef> {
     let lower = text.to_ascii_lowercase();
@@ -796,11 +778,7 @@ pub(crate) fn model_texture(text: &str) -> Option<AssetRef> {
 
 /// cli/assets.mjs studioContentRoots
 fn content_roots() -> Vec<PathBuf> {
-    content_roots_from(crate::engine::env::var_os("R_INTERFACE_ROBLOX_CONTENT").map(PathBuf::from))
-}
-
-/// [`content_roots_with`] this machine's installs, `content` first
-fn content_roots_from(content: Option<PathBuf>) -> Vec<PathBuf> {
+    let content = crate::engine::env::var_os("R_INTERFACE_ROBLOX_CONTENT").map(PathBuf::from);
     let installs = crate::studio::installs(&crate::studio::Machine::this(), &|_| true).into_iter().map(|install| install.root).collect();
     content_roots_with(content, || crate::studio::locate().map(|found| found.content), installs, crate::paths::is_standalone())
 }
@@ -850,7 +828,6 @@ pub(crate) mod tests {
     pub(crate) fn resolver_with(assets: &Path, offline: bool, transport: std::sync::Arc<dyn crate::download::Transport>) -> Resolver {
         Resolver {
             downloads: crate::download::Downloader::for_tests(assets, transport),
-            repo: assets.to_path_buf(),
             assets: assets.to_path_buf(),
             worker: crate::viewports::ViewportWorker::new(assets, offline),
             offline,
@@ -944,7 +921,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sniff_follows_cli_assets() {
+    fn sniff_tells_each_kind() {
         let kinds = |bytes: &[u8]| (sniff(bytes).ext, sniff(bytes).kind);
         assert_eq!(kinds(&[0x89, b'P', b'N', b'G', 13, 10, 26, 10]), (".png", "image"));
         assert_eq!(kinds(&[0x89, b'P', b'N', b'G']), (".bin", "unknown"), "a PNG needs its 8-byte signature");

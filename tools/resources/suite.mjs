@@ -67,10 +67,10 @@ function checkCopy(context) {
 	return copy;
 }
 
-// The fewest entries golden's fast corpus can have in `copy`: one per fixture and per probe (created-trace.luau is a
-// script, not a probe), and the three live sessions; actions and quarter-pixel text runs only add to it
+// The fewest entries golden's fast corpus can have in `copy`: one per fixture and per probe, and the three live
+// sessions; actions and quarter-pixel text runs only add to it
 function fastFloor(copy) {
-	const luau = dir => fs.readdirSync(path.join(copy, dir)).filter(name => name.endsWith(".luau") && name !== "created-trace.luau").length;
+	const luau = dir => fs.readdirSync(path.join(copy, dir)).filter(name => name.endsWith(".luau")).length;
 	return luau("fixtures") + luau(path.join("tools", "engine", "probes")) + 3;
 }
 

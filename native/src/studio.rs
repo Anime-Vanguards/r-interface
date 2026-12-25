@@ -153,7 +153,7 @@ pub(crate) fn locate() -> Option<Found> {
 /// The Studio content folder r-interface reads Roblox's files from, and where it came from: the folder
 /// `R_INTERFACE_ROBLOX_CONTENT` names when it is one (a batch job's own value on its thread), else [`installed`]'s.
 pub fn content_folder() -> Option<Found> {
-    let named = crate::engine::text::variable("R_INTERFACE_ROBLOX_CONTENT").map(PathBuf::from);
+    let named = crate::engine::env::var("R_INTERFACE_ROBLOX_CONTENT").map(PathBuf::from);
     content_folder_with(named, HANDED.get(), installed)
 }
 

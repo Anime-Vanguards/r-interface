@@ -1,4 +1,4 @@
-//! Mounting what `runtime/main.luau` mounts, shared by the one-shot CLI (cli.rs) and live
+//! Mounting what a run asks for, shared by the one-shot CLI (cli.rs) and live
 //! sessions (session.rs): the project (the emulator's mount: engine start, Studio snapshots, Rojo
 //! roots, data roots, package stand-ins, the local player, the Studio hierarchy; with r-interface's story
 //! host, `--plugin` and r-interface.json `clientGui` in between), then a story
@@ -33,55 +33,32 @@ const PLUGIN: &str = include_str!("story/plugin.luau");
 const FIXTURE_FOLDER: &str = "local Folder = Instance.new('Folder') Folder.Name = 'RInterfaceFixtures' Folder.Parent = game:GetService('ReplicatedStorage') return Folder";
 const ACTIONS_SORT: &str = "local List = ... table.sort(List, function(A, B) return (A.t or 0) < (B.t or 0) end) return List";
 
+/// The bytecode of one of the chunks above, for the static that keeps it
+fn compiled(source: &str, what: &str) -> Box<[u8]> {
+    super::alloc::long_lived(|| engine_lua::modules::compiler().compile(source).expect(what).into_boxed_slice())
+}
+
 fn host_bytecode() -> &'static [u8] {
     static BYTECODE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
-    BYTECODE.get_or_init(|| {
-        super::alloc::long_lived(|| {
-            engine_lua::modules::compiler()
-                .compile(HOST)
-                .expect("story host bytecode")
-                .into_boxed_slice()
-        })
-    })
+    BYTECODE.get_or_init(|| compiled(HOST, "story host bytecode"))
 }
 
 fn plugin_bytecode() -> &'static [u8] {
     static BYTECODE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
-    BYTECODE.get_or_init(|| {
-        super::alloc::long_lived(|| {
-            engine_lua::modules::compiler()
-                .compile(PLUGIN)
-                .expect("story plugin bytecode")
-                .into_boxed_slice()
-        })
-    })
+    BYTECODE.get_or_init(|| compiled(PLUGIN, "story plugin bytecode"))
 }
 
 fn fixture_folder_bytecode() -> &'static [u8] {
     static BYTECODE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
-    BYTECODE.get_or_init(|| {
-        super::alloc::long_lived(|| {
-            engine_lua::modules::compiler()
-                .compile(FIXTURE_FOLDER)
-                .expect("fixture folder bytecode")
-                .into_boxed_slice()
-        })
-    })
+    BYTECODE.get_or_init(|| compiled(FIXTURE_FOLDER, "fixture folder bytecode"))
 }
 
 fn actions_sort_bytecode() -> &'static [u8] {
     static BYTECODE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
-    BYTECODE.get_or_init(|| {
-        super::alloc::long_lived(|| {
-            engine_lua::modules::compiler()
-                .compile(ACTIONS_SORT)
-                .expect("actions sort bytecode")
-                .into_boxed_slice()
-        })
-    })
+    BYTECODE.get_or_init(|| compiled(ACTIONS_SORT, "actions sort bytecode"))
 }
 
-/// What to mount (main.luau --story / --module / --fixture / --model).
+/// What to mount (--story / --module / --fixture / --model).
 #[derive(Clone, Debug, PartialEq)]
 pub enum SourceKind {
     Story,
@@ -100,7 +77,7 @@ pub struct Source {
 
 /// The mounted project.
 pub struct Project {
-    /// The story-mounting half of main.luau (story/host.luau), run with the shared globals
+    /// The story host (story/host.luau), run with the shared globals
     pub host: LuaTable,
     /// Studio hierarchy snapshot in use (diagnostics.studioOnly.hierarchy)
     pub hierarchy: Option<String>,
@@ -135,6 +112,7 @@ fn lua_error(error: LuaError) -> String {
     error.to_string()
 }
 
+type Templates = Vec<(String, std::sync::Arc<mount::DomTemplate>)>;
 /// The projects a batch on unchanging files mounts (`engine-batch --frozen`: cli.rs `SharedCaches`), each as the
 /// emulator's template of it ([`mount::DomTemplate`]), the one mounted last first. A job's mount takes the
 /// project's listings, its JSON files, its meta files and the other small files that become instances from the
@@ -146,8 +124,6 @@ fn lua_error(error: LuaError) -> String {
 /// worker and a batch whose files may change between jobs read the project as it is when they mount it (the
 /// emulator's own listings, which it stamps and watches). A template is the project as its first mount found it,
 /// so it is only right while the files are promised not to change, and it goes when that promise ends.
-/// Mount templates by name
-type Templates = Vec<(String, std::sync::Arc<mount::DomTemplate>)>;
 static TEMPLATES: std::sync::Mutex<Option<Templates>> = std::sync::Mutex::new(None);
 
 /// No more templates than this are kept, the ones mounted last: each holds a copy of its project's listings
@@ -317,7 +293,7 @@ pub struct Story {
     pub status: String,
     pub failure: Option<String>,
     pending: Vec<Pending>,
-    /// main.luau's mount state: RequireYielded, and StoryControls / StoryControlSpecs (the UI
+    /// The mount's state: RequireYielded, and StoryControls / StoryControlSpecs (the UI
     /// Labs control sources and definitions, for live sessions)
     pub state: LuaTable,
     /// Seconds spent in the story require + mount
@@ -330,8 +306,6 @@ pub struct Story {
     pub waiting_at: Option<String>,
     /// What a yielding mount is waiting on (parsed from warnings or the suspended script line), for `hints::waiting_hint`
     pub wait_cause: Option<crate::hints::WaitCause>,
-    /// Whether a yielding mount suspended at a wait call inside an inline loop (`while`/`for`/`repeat`)
-    pub wait_in_loop: bool,
 }
 
 impl Story {
@@ -349,7 +323,6 @@ impl Story {
             source: None,
             waiting_at: None,
             wait_cause: None,
-            wait_in_loop: false,
         })
     }
 
@@ -369,7 +342,7 @@ impl Story {
         )
     }
 
-    /// main.luau Report: a failed (not merely yielding) call is the scene's failure.
+    /// A failed (not merely yielding) call is the scene's failure.
     fn report(&mut self, engine: &Rc<Engine>, call: engine_lua::globals::Call) -> LuaResult<()> {
         match call.outcome()? {
             CallOutcome::Finished(_) => {}
@@ -409,10 +382,9 @@ impl Story {
                             first_frame.map_or_else(|| "the story's require".to_string(), |frame| crate::hints::story_frame(frame, source.as_deref()))
                         });
                         if self.wait_cause.is_none()
-                            && let Some((line, in_loop)) = first_frame.and_then(|frame| lookup_script_yield_context(engine, frame, source.as_deref()))
+                            && let Some(line) = first_frame.and_then(|frame| lookup_script_yield_context(engine, frame, source.as_deref()))
                         {
                             self.wait_cause = crate::hints::parse_wait_cause(&[], Some(&line));
-                            self.wait_in_loop = in_loop;
                         }
                         engine.output("warn", "story mount is still yielding (waiting on something that never arrives offline)", trace);
                     }
@@ -430,8 +402,7 @@ impl Story {
         Ok(())
     }
 
-    /// Renderer-side phases must not take the run down (main.luau Protected): a failure is the
-    /// scene's failure, reported with its message.
+    /// Renderer-side phases must not take the run down: a failure is the scene's, reported with its message.
     pub fn protected(&mut self, engine: &Rc<Engine>, phase: &str, result: LuaResult<()>) -> bool {
         match result {
             Ok(()) => true,
@@ -446,9 +417,8 @@ impl Story {
     }
 }
 
-/// Reads the 1-based source line referenced by a Luau traceback frame (`<DataModelPath>:<line> ...`)
-/// and checks whether that line is a wait call inside an enclosing loop block.
-fn lookup_script_yield_context(engine: &Engine, frame: &str, story_source: Option<&Path>) -> Option<(String, bool)> {
+/// Reads the 1-based source line referenced by a Luau traceback frame (`<DataModelPath>:<line> ...`).
+fn lookup_script_yield_context(engine: &Engine, frame: &str, story_source: Option<&Path>) -> Option<String> {
     let location = frame.split(' ').next().unwrap_or(frame).trim();
     let (chunk, line_str) = location.rsplit_once(':')?;
     let line_no: usize = line_str.parse().ok()?;
@@ -491,91 +461,7 @@ fn lookup_script_yield_context(engine: &Engine, frame: &str, story_source: Optio
     } else {
         story_source.and_then(|p| std::fs::read(p).ok())
     }?;
-    let text = std::str::from_utf8(&bytes).ok()?;
-    let line = text.lines().nth(line_no - 1)?.trim().to_string();
-    let in_loop = line_is_loop_yield(text, line_no);
-    Some((line, in_loop))
-}
-
-fn strip_luau_comment_and_strings(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    let mut in_quote: Option<char> = None;
-    while let Some(c) = chars.next() {
-        if let Some(q) = in_quote {
-            if c == '\\' {
-                let _ = chars.next();
-            } else if c == q {
-                in_quote = None;
-            }
-            out.push(' ');
-            continue;
-        }
-        if c == '-' && chars.peek() == Some(&'-') {
-            break;
-        }
-        if c == '"' || c == '\'' {
-            in_quote = Some(c);
-            out.push(' ');
-            continue;
-        }
-        out.push(c);
-    }
-    out
-}
-
-fn line_is_loop_yield(text: &str, line_no: usize) -> bool {
-    let lines: Vec<&str> = text.lines().collect();
-    let Some(cur_raw) = lines.get(line_no.saturating_sub(1)) else {
-        return false;
-    };
-    let cur = strip_luau_comment_and_strings(cur_raw);
-    if cur.contains("InvokeServer") || cur.contains("WaitForChild") {
-        return false;
-    }
-    let looks_like_loop_wait =
-        cur.contains("task.wait") || cur.contains("wait(") || cur.contains(":Wait(");
-    if !looks_like_loop_wait {
-        return false;
-    }
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Block {
-        Loop,
-        Fn,
-        Other,
-    }
-    let mut stack: Vec<Block> = Vec::new();
-    for raw in lines.iter().take(line_no) {
-        let code = strip_luau_comment_and_strings(raw);
-        let tokens: Vec<&str> = code
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .filter(|t| !t.is_empty())
-            .collect();
-        for (i, &tok) in tokens.iter().enumerate() {
-            match tok {
-                "while" | "for" | "repeat" => stack.push(Block::Loop),
-                "function" => stack.push(Block::Fn),
-                "if" => {
-                    let is_expr = tokens[i + 1..].contains(&"else") && !tokens[i + 1..].contains(&"end");
-                    if !is_expr {
-                        stack.push(Block::Other);
-                    }
-                }
-                "do" => {
-                    let after_loop_head = tokens[..i].iter().rev().any(|&t| t == "while" || t == "for");
-                    if !after_loop_head {
-                        stack.push(Block::Other);
-                    }
-                }
-                "end" | "until" => {
-                    stack.pop();
-                }
-                _ => {}
-            }
-        }
-    }
-    let fn_start = stack.iter().rposition(|&b| b == Block::Fn).map_or(0, |p| p + 1);
-    stack[fn_start..].contains(&Block::Loop)
+    Some(std::str::from_utf8(&bytes).ok()?.lines().nth(line_no - 1)?.trim().to_string())
 }
 
 /// Where the story gui goes. Play mode: the local player's PlayerGui, where a client's own code puts its GUI (a client
@@ -688,7 +574,7 @@ pub fn load_models(engine: &Rc<Engine>, specs: &[String]) -> Result<(), String> 
     Ok(())
 }
 
-/// Mounts `source` into a fresh story gui (main.luau after the project mount). `controls` are
+/// Mounts `source` into a fresh story gui, after the project mount. `controls` are
 /// the decoded `--controls` ({"Path.To.Control": value}); `margin` / `target` size the story
 /// target like --margin / --viewport.
 pub fn mount(
@@ -702,18 +588,8 @@ pub fn mount(
 ) -> Result<Story, String> {
     let story_start = Instant::now();
     let mut story = Story {
-        roots: Vec::new(),
-        layers: None,
-        status: "ok".into(),
-        failure: None,
-        pending: Vec::new(),
-        state: lua.create_table().map_err(lua_error)?,
-        story_time: 0.0,
-        order: None,
         source: source.filter(|source| matches!(source.kind, SourceKind::Story | SourceKind::Module)).map(|source| std::path::PathBuf::from(&source.path)),
-        waiting_at: None,
-        wait_cause: None,
-        wait_in_loop: false,
+        ..Story::empty(lua).map_err(lua_error)?
     };
     if let Some(controls) = controls {
         let options = LuaSerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false).set_array_metatable(false);
@@ -741,7 +617,7 @@ pub fn mount(
             format!("{} is not part of the mounted roots", source.path)
         })?)
     };
-    // (the module must exist before the story gui is made, as in main.luau)
+    // (the module must exist before the story gui is made)
     let (_gui, target_frame, gui_id, target_id) = make_story_gui(lua, engine, project, margin, target)?;
     story.roots.push(gui_id);
 
@@ -902,10 +778,8 @@ fn storybook_dirs(project: &Project) -> StorybookDirs {
 }
 
 /// The storybook ModuleScripts (`*.storybook.luau` / `.lua`) among the files of the run's roots and mounted folders,
-/// by path; Wally's `_Index`, `node_modules` and dot folders are skipped. Walking the already-mounted DOM finds the
-/// exact same ModuleScripts without walking the filesystem or loading any instance the project imports lazily, while
-/// verifying parent directories of matched storybooks are not symlinks/junctions and sorting by exact on-disk segment
-/// case.
+/// by path in its exact case on disk; Wally's `_Index`, `node_modules`, dot folders and linked folders (symlinks,
+/// junctions) are skipped. The walk is over the mounted DOM: it loads no instance the project imports lazily.
 fn storybook_ids(engine: &Engine, dirs: &StorybookDirs) -> Vec<InstanceId> {
     let candidates: Vec<(String, InstanceId)> = {
         let state = engine.state.borrow();
@@ -954,7 +828,6 @@ fn storybook_ids(engine: &Engine, dirs: &StorybookDirs) -> Vec<InstanceId> {
             }
             in_dir.push((segments, *id));
         }
-        // Match `find_storybooks` DFS sorted by exact on-disk `file_name()` case.
         in_dir.sort_by(|a, b| a.0.cmp(&b.0));
         for (_, id) in in_dir {
             if ids.len() >= 256 {
@@ -1090,11 +963,7 @@ pub fn storybook_index(lua: &Lua, engine: &Rc<Engine>, project: &Project, storie
     Ok(StorybookIndex { storybooks, owners, entries })
 }
 
-/// An input event handler (runtime/input Dispatch): the input port installs one; without it
-/// events are ignored, as the Luau session does without runtime/input.
-pub type Dispatch<'a> = &'a mut dyn FnMut(&Lua, &Rc<Engine>, &Json) -> LuaResult<()>;
-
-/// runtime/input Dispatch as a timeline's dispatch callback (engine::input, phase 5).
+/// Gives an input event to the engine's input (engine::input); without one the event is ignored.
 pub fn input_dispatch(lua: &Lua, engine: &Rc<Engine>, event: &Json) -> LuaResult<()> {
     match super::input::get(engine) {
         Some(input) => input.dispatch(lua, engine, event),
@@ -1153,16 +1022,16 @@ pub fn load_actions(lua: &Lua, spec: &str) -> Result<Vec<Json>, String> {
     Ok(result)
 }
 
-/// Session.RunTimeline: runs virtual time to `until`, dispatching each action when the clock
+/// Runs virtual time to `until`, dispatching each action when the clock
 /// reaches its time. A click / drag / wheel at a node (input/actions.rs) is located against the
 /// layout of that moment and becomes timed move / down / up / wheel events, dispatched as the
 /// clock reaches them (before a later action of the same time); one whose node is not found is
 /// skipped, and the run fails at the end with every such error. `asked`: the moment the caller
 /// asked for (`--time`), whose nearest engine frame `until` may lie before it: what is due by
 /// either runs ([`Timeline::advance`]), and nothing later.
-pub fn run_timeline(lua: &Lua, engine: &Rc<Engine>, actions: &[Json], until: f64, asked: f64, dispatch: Dispatch) -> LuaResult<()> {
+pub fn run_timeline(lua: &Lua, engine: &Rc<Engine>, actions: &[Json], until: f64, asked: f64) -> LuaResult<()> {
     let mut timeline = Timeline::new(actions.to_vec());
-    timeline.advance(lua, engine, until, asked, dispatch, &mut |lua, engine, at| scheduler::run_until(lua, engine, at))?;
+    timeline.advance(lua, engine, until, asked, &mut |lua, engine, at| scheduler::run_until(lua, engine, at))?;
     timeline.finish()
 }
 
@@ -1205,7 +1074,7 @@ impl Timeline {
         !self.queue.is_empty()
     }
 
-    fn drain(&mut self, lua: &Lua, engine: &Rc<Engine>, to: f64, until: f64, dispatch: Dispatch, step_to: StepTo) -> LuaResult<()> {
+    fn drain(&mut self, lua: &Lua, engine: &Rc<Engine>, to: f64, until: f64, step_to: StepTo) -> LuaResult<()> {
         while self.queue.front().is_some_and(|(time, _)| *time <= to) {
             let (time, event) = self.queue.pop_front().unwrap();
             self.clamped |= time > until + 1e-9;
@@ -1213,7 +1082,7 @@ impl Timeline {
             if at > engine.state.borrow().sched.now {
                 step_to(lua, engine, at)?;
             }
-            dispatch(lua, engine, &event)?;
+            input_dispatch(lua, engine, &event)?;
         }
         Ok(())
     }
@@ -1223,7 +1092,7 @@ impl Timeline {
     /// caller asked for, when `until` is the engine frame nearest it: what falls after that frame
     /// but by `asked` runs at `until`. Later actions and events wait for a later advance; a capture
     /// that ends here shows them not yet happened.
-    pub fn advance(&mut self, lua: &Lua, engine: &Rc<Engine>, until: f64, asked: f64, dispatch: Dispatch, step_to: StepTo) -> LuaResult<()> {
+    pub fn advance(&mut self, lua: &Lua, engine: &Rc<Engine>, until: f64, asked: f64, step_to: StepTo) -> LuaResult<()> {
         let due = until.max(asked) + 1e-9;
         while let Some(action) = self.actions.get(self.next) {
             let time = action.get("t").and_then(Json::as_f64).unwrap_or(0.0);
@@ -1234,12 +1103,12 @@ impl Timeline {
             self.next += 1;
             self.clamped |= time > until + 1e-9;
             let at = time.min(until);
-            self.drain(lua, engine, at, until, &mut *dispatch, &mut *step_to)?;
+            self.drain(lua, engine, at, until, &mut *step_to)?;
             if at > engine.state.borrow().sched.now {
                 step_to(lua, engine, at)?;
             }
             if !super::input::actions::is_compound(&action) {
-                dispatch(lua, engine, &action)?;
+                input_dispatch(lua, engine, &action)?;
                 continue;
             }
             let now = engine.state.borrow().sched.now;
@@ -1249,7 +1118,7 @@ impl Timeline {
                         let position = self.queue.iter().position(|(queued, _)| *queued > time).unwrap_or(self.queue.len());
                         self.queue.insert(position, (time, event));
                     }
-                    self.drain(lua, engine, now, until, &mut *dispatch, &mut *step_to)?;
+                    self.drain(lua, engine, now, until, &mut *step_to)?;
                 }
                 Err(error) => {
                     let index = action.get("_index").and_then(Json::as_u64).map(|i| format!("[{i}]")).unwrap_or_default();
@@ -1258,7 +1127,7 @@ impl Timeline {
                 }
             }
         }
-        self.drain(lua, engine, due, until, &mut *dispatch, &mut *step_to)?;
+        self.drain(lua, engine, due, until, &mut *step_to)?;
         step_to(lua, engine, until)
     }
 
@@ -1290,9 +1159,8 @@ pub fn apply_order(lua: &Lua, engine: &Rc<Engine>, story: &mut Story) {
     }
 }
 
-/// The scene's `diagnostics` (main.luau SceneOptions): output, unemulated members, Studio-only
-/// use, the order replay and timings (seconds: project load, story require + mount, frame loop
-/// + layout, total).
+/// The scene's `diagnostics`: output, unemulated members, Studio-only use, the order replay and
+/// timings (seconds: project load, story require + mount, frame loop + layout, total).
 pub fn diagnostics(engine: &Rc<Engine>, project: &Project, story: &Story, run_time: f64) -> Json {
     diagnostics_fields(
         engine,
@@ -1454,19 +1322,10 @@ pub fn style_link_problems(engine: &Rc<Engine>) -> Vec<String> {
     lines
 }
 
-/// Layout.UpdateAll: the geometry records the export reads (kept in `engine.layout`; the returned
-/// marker only sequences the calls). The one place the CLI and live sessions lay out.
-pub fn layout(engine: &Rc<Engine>, roots: &[InstanceId]) -> export::Records {
-    let _ = roots;
-    super::layout::update_all(engine);
-    export::Records::default()
-}
-
-/// Layout + one-shot export of `roots` (Layout.UpdateAll + Scene.Build): the scene JSON plus the
-/// `extra` top-level fields.
+/// Layout + one-shot export of `roots`: the scene JSON plus the `extra` top-level fields.
 pub fn build_scene(engine: &Rc<Engine>, roots: &[InstanceId], extra: Map<String, Json>) -> Json {
-    let records = layout(engine, roots);
-    export::build(engine, roots, &records, extra)
+    super::layout::update_all(engine);
+    export::build(engine, roots, extra)
 }
 
 #[cfg(test)]

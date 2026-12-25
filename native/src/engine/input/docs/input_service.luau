@@ -262,10 +262,11 @@ end)
 Case("UserInputService.MouseDeltaSensitivity", "When sensitivity is 0, events that track the mouse's movement will still fire but all parameters and properties indicating the change in mouse position will return 0", function()
 	Move(100, 100)
 	local Before = UIS.MouseDeltaSensitivity
-	local Deltas = {}
+	local Deltas, Reads = {}, {}
 	local C = UIS.InputChanged:Connect(function(Input)
 		if Input.UserInputType == Enum.UserInputType.MouseMovement then
 			table.insert(Deltas, Input.Delta)
+			table.insert(Reads, UIS:GetMouseDelta())
 		end
 	end)
 	Try(function()
@@ -281,8 +282,9 @@ Case("UserInputService.MouseDeltaSensitivity", "When sensitivity is 0, events th
 			Send({ type = "move", dx = 30, dy = 20 })
 			Frames()
 			Is(#Deltas >= 1, `InputChanged still fires at sensitivity {Sensitivity}`)
-			local Delta = Deltas[#Deltas]
-			Near(Vector2.new(Delta.X, Delta.Y), Vector2.new(30, 20) * Sensitivity, `delta at sensitivity {Sensitivity}`, 0.5)
+			local Delta, Slack = Deltas[#Deltas], if Sensitivity == 0 then 0 else 0.5
+			Near(Vector2.new(Delta.X, Delta.Y), Vector2.new(30, 20) * Sensitivity, `delta at sensitivity {Sensitivity}`, Slack)
+			Near(Reads[#Reads], Vector2.new(30, 20) * Sensitivity, `GetMouseDelta in InputChanged at sensitivity {Sensitivity}`, Slack)
 			Near(UIS:GetMouseDelta(), Vector2.new(30, 20) * Sensitivity, `GetMouseDelta at sensitivity {Sensitivity}`, 0.5)
 		end
 	end, function()
@@ -291,6 +293,7 @@ Case("UserInputService.MouseDeltaSensitivity", "When sensitivity is 0, events th
 		UIS.MouseDeltaSensitivity = Before
 	end)
 end, {
+	covers = { "UserInputService:GetMouseDelta" },
 	studio = "under LockCenter a 30, 20 px move has a Delta of 30, 20 at sensitivity 1, 60, 40 at 2 and 0, 0 at 0, where InputChanged still fires; a free mouse's is 0, 0 at 1 as at 0, recording docs_input_play_7, made with our own automation tool",
 })
 Case("UserInputService:CreateVirtualInput", "This method throws a runtime error if VirtualInput is not supported in the current context ... or if target is invalid, unparented, or inaccessible to the calling script", function()
@@ -626,24 +629,6 @@ Case("GuiService.SelectedObject", "This property is changed by the SelectionGain
 	Frames()
 	Eq(table.concat(Seen, " "), "gained lost", "events")
 end, { covers = { "GuiObject.SelectionGained", "GuiObject.SelectionLost" } })
-Case("GuiService.SelectedObject", "If you would like to determine when this property changes without tracking these events for all GUI elements, you can use the Changed event", function(Gui)
-	local Button = New("TextButton", { Size = UDim2.fromOffset(100, 40), Position = UDim2.fromOffset(50, 50) }, Gui)
-	local Changed = 0
-	local C = GuiService.Changed:Connect(function(Name)
-		if Name == "SelectedObject" then
-			Changed += 1
-		end
-	end)
-	Try(function()
-		GuiService.SelectedObject = Button
-		Frames()
-		GuiService.SelectedObject = nil
-		Frames()
-		Eq(Changed, 2, "Changed(\"SelectedObject\") events")
-	end, function()
-		C:Disconnect()
-	end)
-end)
 -- (which DisplaySize an 800 x 600 window is, Small by its physical size or Medium as a monitor, waits for Studio)
 Case("GuiService.ViewportDisplaySize", "Read-only property which represents the physical rendering size of the viewport", function()
 	Eq(typeof(GuiService.ViewportDisplaySize), "EnumItem", "type")

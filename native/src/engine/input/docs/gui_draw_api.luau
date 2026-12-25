@@ -2,8 +2,6 @@
 -- (create.roblox.com/docs/reference/engine/classes/<Class>, /enums/<Enum>): a case per documented value, default,
 -- clamp or method result, the reference's sentence as its quote. What the reference only shows as a picture has no
 -- case here.
--- A case named "<member> (default)" checks only the member's default value: it counts as a documented case but not as
--- a case for the member, whose behaviour it does not show
 
 -- A number property, read back as a 32-bit float
 local function Float(Got, Want, What)

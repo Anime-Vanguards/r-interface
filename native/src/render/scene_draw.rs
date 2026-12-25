@@ -1,6 +1,6 @@
 //! Ordered native scene preparation; all raster operations are uber-shader records (packet.rs).
 use super::paint::Paint;
-use super::{geometry::*, packet::*};
+use super::{geometry::*, node_records::NodePart, packet::*};
 use crate::{assets::AssetStore, scene::{SceneStore, layer_pass}};
 use serde_json::Value;
 use rustc_hash::FxHashMap;
@@ -9,8 +9,8 @@ use std::hash::{Hash, Hasher};
 pub type DrawError = anyhow::Error;
 /// What a raster job queued this frame computes, stored once it ran
 type Queued<T> = std::sync::Arc<std::sync::OnceLock<std::sync::Arc<T>>>;
-/// A raster for the image cache: key, layer placement, premultiplied, source, on probation (ImageCache::store_with)
-type CachedImage = (String, i32, i32, bool, std::sync::Arc<[u8]>, bool);
+/// A raster for the image cache: key, layer placement, source, on probation (ImageCache::store_with)
+type CachedImage = (String, i32, i32, std::sync::Arc<[u8]>, bool);
 
 /// A text layer's texture drawn as a quad through a transform ([`DrawPreparer::text_quad`])
 struct TextLayerQuad<'a> {
@@ -265,6 +265,9 @@ mod tests {
             assert_eq!(touch_thumb(thumb, 12., window, pos, canvas - window), client, "{window} {canvas} {pos}");
         }
     }
+    fn test_assets() -> AssetStore {
+        AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true)
+    }
     /// The packet of a scene of `nodes` (all drawn, in order) in a `viewport` at scale 1
     fn prepared(viewport: [u32; 2], nodes: serde_json::Value) -> RenderPacket {
         let draw: Vec<u64> = nodes.as_array().unwrap().iter().map(|node| node["id"].as_u64().unwrap()).collect();
@@ -418,9 +421,7 @@ mod tests {
             assert!(uploads_fit_a_texture(&packet), "{what}: {:?}", packet.textures.iter().map(|t| (t.levels[0].width, t.levels[0].height)).collect::<Vec<_>>());
         }
     }
-    /// A text whose glyphs were missing with none on the way failed the whole frame, and play's
-    /// window then showed its last frame, GUI and world, for as long as that text stayed on screen. Play's preparer draws
-    /// the frame without that text and counts it; a render's still fails.
+    /// Play's preparer draws the frame without a text whose glyphs are missing and counts it; a render's still fails.
     #[test]
     fn a_text_missing_its_glyphs_skips_itself_not_the_frame() {
         let mut scene = SceneStore::default();
@@ -443,12 +444,7 @@ mod tests {
     fn gradient_border_outer_half_pixel_ties_round_down() {
         let mut scene = SceneStore::default();
         scene.apply(&json!({"viewport":{"width":300,"height":200,"scale":1.5},"nodes":[{"id":1,"rect":[0,0,240,120],"bg":{"color":[1,1,1]},"border":{"size":1,"color":[0,0,0]},"gradient":{"color":[[0,1,0,0],[1,0,1,0]]}}],"layers":[{"draw":[1]}],"fonts":[],"images":[]})).unwrap();
-        let assets = AssetStore::new(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap(),
-            true,
-        );
+        let assets = test_assets();
         let packet = DrawPreparer::new().prepare(&scene, &assets).unwrap();
         assert_eq!(packet.texels[64], [-2., -2., 361., 181.]);
     }
@@ -460,12 +456,7 @@ mod tests {
         let draw = |node: serde_json::Value| {
             let mut scene = SceneStore::default();
             scene.apply(&json!({"viewport":{"width":1200,"height":900,"scale":1.5},"nodes":[node],"layers":[{"draw":[1]}],"fonts":[],"images":[]})).unwrap();
-            let assets = AssetStore::new(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .parent()
-                    .unwrap(),
-                true,
-            );
+            let assets = test_assets();
             DrawPreparer::new().prepare(&scene, &assets).unwrap().texels[64]
         };
         let turned = draw(json!({"id":1,"rect":[611,491,70,30],"matrix":[1,0,0,1,18,-140],"bg":{"color":[1,1,1]}}));
@@ -478,13 +469,7 @@ mod tests {
     /// 0.747, fixtures/rotation-probe-whole.luau at 1.5x: a frame at 184.5 px starts at 184, an unturned one at 185)
     #[test]
     fn a_whole_turn_is_drawn_as_a_turned_quad() -> anyhow::Result<()> {
-        let mut gpu = match pollster::block_on(super::super::gpu::GpuRenderer::headless()) {
-            Ok(gpu) => gpu,
-            Err(error) => {
-                eprintln!("skipped: no GPU adapter ({error})");
-                return Ok(());
-            }
-        };
+        let mut gpu = pollster::block_on(super::super::gpu::GpuRenderer::headless())?;
         let assets = AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
         // 5 + 10 GUI px at 1.5x: device 7.5 to 22.5 across, 4.5 to 13.5 down
         let mut lit = |turned: bool| -> anyhow::Result<[[bool; 2]; 2]> {
@@ -513,12 +498,7 @@ mod tests {
         // 255 / 16, not 1), without a fringe
         let mut scene = SceneStore::default();
         scene.apply(&json!({"viewport":{"width":200,"height":40,"scale":1},"nodes":[{"id":1,"rect":[10,10,100,10],"matrix":[-1,0,0,-1,120,30],"bg":{"color":[1,1,1]},"gradient":{"color":[[0,0,0,0],[1,1,1,1]]}}],"layers":[{"draw":[1]}],"fonts":[],"images":[]})).unwrap();
-        let assets = AssetStore::new(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap(),
-            true,
-        );
+        let assets = test_assets();
         let packet = DrawPreparer::new().prepare(&scene, &assets).unwrap();
         let pixels = &packet.textures[0].levels[0].bytes;
         assert_eq!(pixels.len(), 100 * 10 * 4);
@@ -637,12 +617,7 @@ mod tests {
     fn square_gradient_does_not_apply_a_corner_mask() {
         let mut scene = SceneStore::default();
         scene.apply(&json!({"viewport":{"width":8,"height":8,"scale":1},"nodes":[{"id":1,"rect":[0,0,5,5],"bg":{"color":[1,1,1]},"gradient":{"color":[[0,1,0,0],[1,0,1,0]]}}],"layers":[{"draw":[1]}],"fonts":[],"images":[]})).unwrap();
-        let assets = AssetStore::new(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap(),
-            true,
-        );
+        let assets = test_assets();
         let packet = DrawPreparer::new().prepare(&scene, &assets).unwrap();
         let pixels = &packet.textures[0].levels[0].bytes;
         assert_eq!(pixels.len(), 100);
@@ -652,12 +627,7 @@ mod tests {
     fn retained_nodes_reuse_records_and_reset_never_aliases_textures() {
         let mut scene = SceneStore::default();
         scene.apply(&json!({"viewport":{"width":32,"height":24,"scale":1},"background":[0,0,0],"nodes":[{"id":1,"rect":[2,3,15,12],"bg":{"color":[1,0.5,0.25]},"corner":4}],"layers":[{"draw":[1]}],"fonts":[],"images":[]})).unwrap();
-        let assets = AssetStore::new(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap(),
-            true,
-        );
+        let assets = test_assets();
         let mut draw = DrawPreparer::new();
         let first = draw.prepare(&scene, &assets).unwrap();
         let cold = draw.last_stats().clone();
@@ -697,12 +667,7 @@ mod tests {
     fn culled_leaf_preserves_separate_visible_child_and_layer_order() {
         let mut scene = SceneStore::default();
         scene.apply(&json!({"viewport":{"width":32,"height":24,"scale":1},"nodes":[{"id":1,"rect":[0,0,10,10],"culled":true,"bg":{"color":[1,0,0]}},{"id":2,"rect":[4,5,6,7],"bg":{"color":[0,1,0]}}],"layers":[{"displayOrder":1,"draw":[1]},{"displayOrder":0,"draw":[2]}],"fonts":[],"images":[]})).unwrap();
-        let assets = AssetStore::new(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap(),
-            true,
-        );
+        let assets = test_assets();
         let packet = DrawPreparer::new().prepare(&scene, &assets).unwrap();
         assert_eq!(
             packet.passes[0]
@@ -759,7 +724,6 @@ struct CachedTexture {
     last: u64,
     width: u32,
     height: u32,
-    format: TextureFormat,
     class: TextureClass,
     /// The revision last uploaded (a tiled layer uploaded whole again takes the next)
     revision: u64,
@@ -936,21 +900,10 @@ fn verify_layer_hit(key: &str, cached: &[u8], raster: Box<dyn FnOnce() -> Vec<u8
         }
     }
 }
-/// R_INTERFACE_POOL_TARGETS=0 gives every intermediate target its own texture (the comparison arm)
-fn pool_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_POOL_TARGETS").as_deref() != Ok("0"))
-}
-/// R_INTERFACE_TILE_LAYERS=0 uploads every layer whole (the comparison arm of the upload measurements)
-fn tiles_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_TILE_LAYERS").as_deref() != Ok("0"))
-}
 pub(crate) struct PendingRaster {
     id: TextureId,
     width: u32,
     height: u32,
-    format: TextureFormat,
     class: TextureClass,
     work: RasterWork,
     /// Stored in the image cache once rasterized
@@ -1318,7 +1271,7 @@ impl DrawPreparer {
                     .image_slots
                     .iter()
                     .copied()
-                    .chain([batch.glyphs, batch.layer, batch.lut])
+                    .chain([batch.glyphs, batch.layer])
                     .flatten()
                 {
                     if let Some(key) = self.texture_keys.get(&id) {
@@ -1396,9 +1349,7 @@ impl DrawPreparer {
         self.stats.text_cache_bytes = self.text_cache.bytes();
         self.last_scene = Some((scene.clone(), assets.render_revision()));
         super::drop_later(previous_scene);
-        if pool_enabled() {
-            self.stats.targets = self.packet.pool_targets();
-        }
+        self.stats.targets = self.packet.pool_targets();
         self.stats.finalize_ms = finalize_started.elapsed().as_secs_f64() * 1000.;
         self.stats.total_ms = prepare_started.elapsed().as_secs_f64() * 1000.;
         self.stats.other_ms = (self.stats.total_ms - self.stats.category_ms()).max(0.);
@@ -1423,10 +1374,9 @@ impl DrawPreparer {
                     id,
                     width: pending.width,
                     height: pending.height,
-                    format: TextureFormat::Rgba8,
                     class,
                     work: RasterWork::Queued(pending.job),
-                    image: Some((pending.key, pending.x, pending.y, pending.premultiplied, pending.source, pending.probation)),
+                    image: Some((pending.key, pending.x, pending.y, pending.source, pending.probation)),
                     text: None,
                 });
                 (placed.0, placed.1, placed.2, placed.3, id)
@@ -1438,7 +1388,7 @@ impl DrawPreparer {
     pub(crate) fn planned_image_layer(&mut self, planned: super::images::PlannedLayer) -> (i32, i32, u32, u32, TextureId) {
         match planned {
             super::images::PlannedLayer::Ready(layer) => {
-                let id = self.upload(layer.width, layer.height, layer.rgba.to_vec(), TextureFormat::Rgba8);
+                let id = self.upload(layer.width, layer.height, layer.rgba.to_vec());
                 (layer.x, layer.y, layer.width, layer.height, id)
             }
             pending => self.upload_image_layer(pending, TextureClass::ImageLayer),
@@ -1487,7 +1437,6 @@ impl DrawPreparer {
                 y,
                 width,
                 height,
-                premultiplied: true,
                 key,
                 source: NO_SOURCE.with(|s| s.clone()),
                 job: raster,
@@ -1512,7 +1461,7 @@ impl DrawPreparer {
                 return id;
             }
         }
-        let id = self.upload_arc(width, height, rgba.clone(), TextureFormat::Rgba8, class);
+        let id = self.upload_arc(width, height, rgba.clone(), class);
         self.layer_textures.insert(address, (rgba.clone(), id));
         id
     }
@@ -1563,12 +1512,9 @@ impl DrawPreparer {
                     .image_slots
                     .iter()
                     .copied()
-                    .chain([batch.glyphs, batch.layer, batch.lut])
+                    .chain([batch.glyphs, batch.layer])
                     .flatten(),
             );
-        }
-        for copy in self.packet.passes.iter().flat_map(|p| p.copies_after.iter()) {
-            used.extend([copy.source, copy.destination]);
         }
         let before = self.pending.len();
         let mut ahead = self.rasters_ahead.take();
@@ -1607,7 +1553,7 @@ impl DrawPreparer {
                 RasterWork::Queued(job) => rasterize(kind, p.width, p.height, job),
                 RasterWork::Started(_) => unreachable!("a layer started ahead is taken from its list"),
             };
-            (p.id, p.width, p.height, p.format, p.class, p.image, p.text, done)
+            (p.id, p.width, p.height, p.class, p.image, p.text, done)
         };
         let pending = std::mem::take(&mut self.pending);
         let done: Vec<_> = if let Some(mut ahead) = ahead {
@@ -1616,7 +1562,7 @@ impl DrawPreparer {
                 .map(|p| match p.work {
                     RasterWork::Started(index) => {
                         let done = ahead.take(index, super::sampling::PARALLEL_PIXELS as u64);
-                        (p.id, p.width, p.height, p.format, p.class, p.image, p.text, done)
+                        (p.id, p.width, p.height, p.class, p.image, p.text, done)
                     }
                     RasterWork::Queued(_) => raster(p),
                 })
@@ -1634,7 +1580,7 @@ impl DrawPreparer {
         } else {
             largest_first(pending, raster_cost, raster)
         };
-        for (id, width, height, format, class, image, text, Rastered { bytes, key, elapsed }) in done {
+        for (id, width, height, class, image, text, Rastered { bytes, key, elapsed }) in done {
             self.stats.pixel_bytes_processed += bytes.len() as u64;
             // One allocation for the caches that keep these pixels and the upload
             let bytes: std::sync::Arc<[u8]> = match bytes {
@@ -1645,14 +1591,13 @@ impl DrawPreparer {
                 self.text_cache.store(store, &pixels, bytes.clone());
                 self.layer_textures.insert(bytes.as_ptr() as usize, (bytes.clone(), id));
             }
-            if let Some((cache_key, x, y, premultiplied, source, probation)) = image {
+            if let Some((cache_key, x, y, source, probation)) = image {
                 let layer = super::images::ImageLayer {
                     x,
                     y,
                     width,
                     height,
                     rgba: bytes.clone(),
-                    premultiplied,
                 };
                 let at = Instant::now().checked_sub(elapsed).unwrap_or_else(Instant::now);
                 let stored = self.image_cache.store_with(cache_key, layer, source, at, probation);
@@ -1662,7 +1607,7 @@ impl DrawPreparer {
             self.packet.textures.push(TextureUpload {
                 id,
                 revision: 1,
-                format,
+                format: TextureFormat::Rgba8,
                 class,
                 tiled: None,
                 levels: vec![TextureLevel {
@@ -1678,7 +1623,6 @@ impl DrawPreparer {
                 last: self.frame,
                 width,
                 height,
-                format,
                 class,
                 revision: 1,
                 data: bytes,
@@ -1708,66 +1652,45 @@ impl DrawPreparer {
                             whole.insert(*id);
                         }
                     }
-                    whole.extend([batch.glyphs, batch.layer, batch.lut].into_iter().flatten());
-                }
-                for copy in &pass.copies_after {
-                    whole.extend([copy.source, copy.destination]);
+                    whole.extend([batch.glyphs, batch.layer].into_iter().flatten());
                 }
             }
         }
-        if std::env::var("R_INTERFACE_DEBUG_TILES").as_deref() == Ok("1") {
-            for upload in &self.packet.textures {
-                if upload.format == TextureFormat::Rgba8 && upload.levels.len() == 1 && self.texture_keys.contains_key(&upload.id) {
-                    let level = &upload.levels[0];
-                    eprintln!(
-                        "tiles: {:?} {}x{} whole={} tiled={:?} census={:?}",
-                        upload.class,
-                        level.width,
-                        level.height,
-                        whole.contains(&upload.id),
-                        super::tiles::tile(level.width, level.height, &level.bytes).map(|(_, w, h, _)| (w, h)),
-                        super::tiles::census(level.width, level.height, &level.bytes)
-                    );
-                }
+        let texture_keys = &self.texture_keys;
+        let mut candidates: Vec<&mut TextureUpload> = self
+            .packet
+            .textures
+            .iter_mut()
+            .filter(|upload| {
+                upload.format == TextureFormat::Rgba8
+                    && upload.levels.len() == 1
+                    && upload.tiled.is_none()
+                    && texture_keys.contains_key(&upload.id)
+                    && !whole.contains(&upload.id)
+            })
+            .collect();
+        let tile_one = |upload: &mut &mut TextureUpload| {
+            let level = &upload.levels[0];
+            if let Some((tiled, width, height, bytes)) = super::tiles::tile(level.width, level.height, &level.bytes) {
+                upload.levels[0] = TextureLevel {
+                    width,
+                    height,
+                    bytes: bytes.into(),
+                };
+                upload.tiled = Some(tiled);
             }
+        };
+        let bytes: usize = candidates.iter().map(|upload| upload.levels[0].bytes.len()).sum();
+        if candidates.len() > 1 && bytes >= 256 * 1024 {
+            use rayon::prelude::*;
+            candidates.par_iter_mut().for_each(tile_one);
+        } else {
+            candidates.iter_mut().for_each(tile_one);
         }
-        if tiles_enabled() {
-            let texture_keys = &self.texture_keys;
-            let mut candidates: Vec<&mut TextureUpload> = self
-                .packet
-                .textures
-                .iter_mut()
-                .filter(|upload| {
-                    upload.format == TextureFormat::Rgba8
-                        && upload.levels.len() == 1
-                        && upload.tiled.is_none()
-                        && texture_keys.contains_key(&upload.id)
-                        && !whole.contains(&upload.id)
-                })
-                .collect();
-            let tile_one = |upload: &mut &mut TextureUpload| {
-                let level = &upload.levels[0];
-                if let Some((tiled, width, height, bytes)) = super::tiles::tile(level.width, level.height, &level.bytes) {
-                    upload.levels[0] = TextureLevel {
-                        width,
-                        height,
-                        bytes: bytes.into(),
-                    };
-                    upload.tiled = Some(tiled);
-                }
-            };
-            let bytes: usize = candidates.iter().map(|upload| upload.levels[0].bytes.len()).sum();
-            if candidates.len() > 1 && bytes >= 256 * 1024 {
-                use rayon::prelude::*;
-                candidates.par_iter_mut().for_each(tile_one);
-            } else {
-                candidates.iter_mut().for_each(tile_one);
-            }
-            for upload in &self.packet.textures {
-                if let Some(tiled) = upload.tiled {
-                    self.tiled.insert(upload.id, tiled);
-                    self.stats.tiled_layers += 1;
-                }
+        for upload in &self.packet.textures {
+            if let Some(tiled) = upload.tiled {
+                self.tiled.insert(upload.id, tiled);
+                self.stats.tiled_layers += 1;
             }
         }
         if !self.tiled.is_empty() {
@@ -1784,7 +1707,7 @@ impl DrawPreparer {
                 self.packet.textures.push(TextureUpload {
                     id,
                     revision: texture.revision,
-                    format: texture.format,
+                    format: TextureFormat::Rgba8,
                     class: texture.class,
                     tiled: None,
                     levels: vec![TextureLevel {
@@ -1892,7 +1815,6 @@ impl DrawPreparer {
             id,
             width: layout.width,
             height: layout.height,
-            format: TextureFormat::Rgba8,
             class: TextureClass::Text,
             work: RasterWork::Queued(pixels.job()),
             image: None,
@@ -1911,11 +1833,10 @@ impl DrawPreparer {
         width: u32,
         height: u32,
         bytes: Vec<u8>,
-        format: TextureFormat,
     ) -> TextureId {
-        match self.upload_hit(width, height, &bytes, format) {
+        match self.upload_hit(width, height, &bytes) {
             Ok(id) => id,
-            Err(key) => self.upload_miss(width, height, bytes.into(), format, key, TextureClass::ImageLayer),
+            Err(key) => self.upload_miss(width, height, bytes.into(), key, TextureClass::ImageLayer),
         }
     }
     /// upload() of bytes already in a shared allocation (kept, not copied)
@@ -1924,23 +1845,22 @@ impl DrawPreparer {
         width: u32,
         height: u32,
         bytes: std::sync::Arc<[u8]>,
-        format: TextureFormat,
         class: TextureClass,
     ) -> TextureId {
-        match self.upload_hit(width, height, &bytes, format) {
+        match self.upload_hit(width, height, &bytes) {
             Ok(id) => id,
-            Err(key) => self.upload_miss(width, height, bytes, format, key, class),
+            Err(key) => self.upload_miss(width, height, bytes, key, class),
         }
     }
     /// The resident texture with exactly these bytes, marked used this frame; else their content key
-    fn upload_hit(&mut self, width: u32, height: u32, bytes: &[u8], format: TextureFormat) -> Result<TextureId, u64> {
+    fn upload_hit(&mut self, width: u32, height: u32, bytes: &[u8]) -> Result<TextureId, u64> {
         let upload_started = Instant::now();
         let _upload_scope = crate::microprofile::scope_detail("Upload (hash)", bytes.len() as u64);
         self.stats.pixel_bytes_processed += bytes.len() as u64;
         let key = content_hash(width, height, bytes);
         if let Some(item) = self.textures.get_mut(&key).and_then(|items| {
             items.iter_mut().find(|v| {
-                v.width == width && v.height == height && v.format == format && *v.data == *bytes
+                v.width == width && v.height == height && *v.data == *bytes
             })
         }) {
             item.last = self.frame;
@@ -1951,14 +1871,14 @@ impl DrawPreparer {
         self.stats.upload_ms += upload_started.elapsed().as_secs_f64() * 1000.;
         Err(key)
     }
-    fn upload_miss(&mut self, width: u32, height: u32, bytes: std::sync::Arc<[u8]>, format: TextureFormat, key: u64, class: TextureClass) -> TextureId {
+    fn upload_miss(&mut self, width: u32, height: u32, bytes: std::sync::Arc<[u8]>, key: u64, class: TextureClass) -> TextureId {
         let upload_started = Instant::now();
         let id = self.texture_id();
         self.texture_keys.insert(id, key);
         self.packet.textures.push(TextureUpload {
             id,
             revision: 1,
-            format,
+            format: TextureFormat::Rgba8,
             class,
             tiled: None,
             levels: vec![TextureLevel {
@@ -1974,7 +1894,6 @@ impl DrawPreparer {
             last: self.frame,
             width,
             height,
-            format,
             class,
             revision: 1,
             data: bytes,
@@ -1984,7 +1903,6 @@ impl DrawPreparer {
     }
     pub(crate) fn begin(
         &mut self,
-        _ctx: &BuildContext,
         bounds: [f64; 4],
         clip: Option<[f64; 4]>,
         kind: u32,
@@ -2041,9 +1959,7 @@ impl DrawPreparer {
             && last.image_slots == bindings.image_slots
             && last.glyphs == bindings.glyphs
             && last.layer == bindings.layer
-            && last.lut == bindings.lut
             && last.blend == bindings.blend
-            && last.scissor == bindings.scissor
         {
             last.record_offsets.push(start as u32);
             return;
@@ -2058,7 +1974,6 @@ impl DrawPreparer {
             height: ctx.height,
             clear: ctx.clear,
             batches: ctx.batches,
-            copies_after: vec![],
         });
     }
     pub(crate) fn draw_entries(
@@ -2083,9 +1998,7 @@ impl DrawPreparer {
                     scale: self.scale,
                     text_scale: self.text_scale,
                     in_group: skip_group == Some(id as u64),
-                    opaque: false,
-                    part: super::node_records::NodePart::All,
-                    space: None,
+                    part: NodePart::All,
                     shadows: 0,
                 };
                 if let Some(index) = self.drawn_id_hit(id as u64, &context, assets) {
@@ -2116,7 +2029,7 @@ impl DrawPreparer {
                 self.draw_post(ctx, node, assets)?
             } else {
                 let owned_started = Instant::now();
-                self.draw_owned(ctx, (id as u64, owner), scene, assets, skip_group == Some(id as u64), "all")?;
+                self.draw_owned(ctx, (id as u64, owner), scene, assets, skip_group == Some(id as u64), NodePart::All)?;
                 self.stats.draw_node_ms += owned_started.elapsed().as_secs_f64() * 1000.;
             }
         }
@@ -2130,7 +2043,7 @@ impl DrawPreparer {
         assets: &AssetStore,
         in_group: bool,
     ) -> Result<(), DrawError> {
-        self.draw_node_parts(ctx, node, scene, assets, in_group, "all")
+        self.draw_node_parts(ctx, node, scene, assets, in_group, NodePart::All)
     }
     pub(crate) fn draw_node_parts(
         &mut self,
@@ -2139,14 +2052,14 @@ impl DrawPreparer {
         scene: &SceneStore,
         assets: &AssetStore,
         in_group: bool,
-        parts: &str,
+        part: NodePart,
     ) -> Result<(), DrawError> {
         let id = node["id"].as_u64().unwrap_or(0);
         let owner = scene.node_arc(id).filter(|arc| std::ptr::eq(arc.as_ref(), node));
         let Some(owner) = owner else {
-            return self.draw_node_uncached(ctx, node, scene, assets, in_group, parts);
+            return self.draw_node_uncached(ctx, node, scene, assets, in_group, part);
         };
-        self.draw_owned(ctx, (id, owner), scene, assets, in_group, parts)
+        self.draw_owned(ctx, (id, owner), scene, assets, in_group, part)
     }
     /// draw_node_parts for a node the scene holds (`owner`, by its `id`), through the node record cache
     fn draw_owned(
@@ -2156,29 +2069,24 @@ impl DrawPreparer {
         scene: &SceneStore,
         assets: &AssetStore,
         in_group: bool,
-        parts: &str,
+        part: NodePart,
     ) -> Result<(), DrawError> {
-        use super::node_records::{NodePart, RecordContext, RecordedNode};
+        use super::node_records::{RecordContext, RecordedNode};
         let node = owner.as_ref();
-        let Some(part) = NodePart::from_str(parts) else {
-            return self.draw_node_uncached(ctx, node, scene, assets, in_group, parts);
-        };
         let context = RecordContext {
             origin: ctx.origin,
             target_size: [ctx.width, ctx.height],
             scale: self.scale,
             text_scale: self.text_scale,
             in_group,
-            opaque: false,
             part,
-            space: None,
             shadows: if ctx.target == FRAME_TARGET && !in_group { self.exact_shadows_hash(node) } else { 0 },
         };
         let cache_started = Instant::now();
         let _cache_scope = crate::microprofile::scope("Draw node");
         // A node wholly outside its clip (a scrolled-out row) draws nothing: its records are empty, found
         // without a cache lookup or insert (a scroll moves hundreds of such rows every frame)
-        if parts == "all"
+        if part == NodePart::All
             && !in_group
             && ctx.target == FRAME_TARGET
             && ctx.origin == [0., 0.]
@@ -2246,28 +2154,16 @@ impl DrawPreparer {
         self.stats.node_cache_ms += cache_started.elapsed().as_secs_f64() * 1000.;
         let base = self.packet.texels.len();
         let mut scratch = BuildContext::new(ctx.target, ctx.width, ctx.height, ctx.origin);
-        let mut errored = false;
-        let mut fallback = false;
         let uncached_started = Instant::now();
-        // A node wholly outside its clip (a scrolled-out row) draws nothing: its records are empty
-        if parts == "all"
-            && !in_group
-            && ctx.target == FRAME_TARGET
-            && ctx.origin == [0., 0.]
-            && node_offscreen(node, self.scale, ctx.width, ctx.height)
-        {
-            self.stats.offscreen_nodes += 1;
-        } else {
-            // (a group's children are drawn within: their own records note their own text errors)
-            let outer = std::mem::replace(&mut self.text_errored, false);
-            let outer_fallback = std::mem::replace(&mut self.text_fallback, false);
-            let drawn = self.draw_node_uncached(&mut scratch, node, scene, assets, in_group, parts);
-            errored = std::mem::replace(&mut self.text_errored, outer);
-            self.text_errored |= errored;
-            fallback = std::mem::replace(&mut self.text_fallback, outer_fallback);
-            self.text_fallback |= fallback;
-            drawn?;
-        }
+        // (a group's children are drawn within: their own records note their own text errors)
+        let outer = std::mem::replace(&mut self.text_errored, false);
+        let outer_fallback = std::mem::replace(&mut self.text_fallback, false);
+        let drawn = self.draw_node_uncached(&mut scratch, node, scene, assets, in_group, part);
+        let errored = std::mem::replace(&mut self.text_errored, outer);
+        self.text_errored |= errored;
+        let fallback = std::mem::replace(&mut self.text_fallback, outer_fallback);
+        self.text_fallback |= fallback;
+        drawn?;
         self.stats.prepared_node_ms += uncached_started.elapsed().as_secs_f64() * 1000.;
         let capture_started = Instant::now();
         let mut records =
@@ -2362,11 +2258,11 @@ impl DrawPreparer {
         scene: &SceneStore,
         assets: &AssetStore,
         in_group: bool,
-        parts: &str,
+        part: NodePart,
     ) -> Result<(), DrawError> {
         let previous = std::mem::replace(&mut self.layer_node, node["id"].as_u64().unwrap_or(0));
         self.group_cache.fringe = node["fringe"] == true;
-        let result = self.draw_node_body(ctx, node, scene, assets, in_group, parts);
+        let result = self.draw_node_body(ctx, node, scene, assets, in_group, part);
         self.group_cache.fringe = false;
         self.layer_node = previous;
         result
@@ -2397,7 +2293,7 @@ impl DrawPreparer {
         scene: &SceneStore,
         assets: &AssetStore,
         in_group: bool,
-        parts: &str,
+        part: NodePart,
     ) -> Result<(), DrawError> {
         if node["culled"] == true {
             return Ok(());
@@ -2405,14 +2301,14 @@ impl DrawPreparer {
         self.stats.nodes_prepared += 1;
         if node["path2d"].is_object() {
             // (a Path2D's node holds its stroke only)
-            if parts == "all" || parts == "over" {
+            if part == NodePart::All || part == NodePart::Over {
                 self.path2d(ctx, node);
             }
             return Ok(());
         }
         if node["particles2d"].is_object() {
             // (a ParticleEmitter2D's node holds its particles only)
-            if parts == "all" || parts == "over" {
+            if part == NodePart::All || part == NodePart::Over {
                 self.particles2d(ctx, node, assets);
             }
             return Ok(());
@@ -2432,9 +2328,9 @@ impl DrawPreparer {
         } else {
             super::images::translated_image_node(node)
         };
-        if parts == "all" || parts == "under" {
+        if part == NodePart::All || part == NodePart::Under {
             if !in_group {
-                self.group_shadows(ctx, node, scene, assets)?;
+                self.group_shadows(ctx, node)?;
             }
             // A ViewportFrame's picture holds its fill (viewport_layer); its border is drawn over it ("over")
             if !viewport_layer(node, assets) {
@@ -2446,7 +2342,7 @@ impl DrawPreparer {
                 }
             }
         }
-        if parts == "all" || parts == "image" {
+        if part == NodePart::All {
             let image_started = Instant::now();
             let _image_scope = crate::microprofile::scope("Image");
             if node["image"].is_object() {
@@ -2496,11 +2392,7 @@ impl DrawPreparer {
                         shown,
                     ) {
                         let (layer_x, layer_y, layer_w, layer_h, id) = self.planned_image_layer(planned);
-                        let (tx, ty) = if physical.snapped {
-                            (-ctx.origin[0], -ctx.origin[1])
-                        } else {
-                            (0., 0.)
-                        };
+                        let (tx, ty) = (-ctx.origin[0], -ctx.origin[1]);
                         self.image_layer(
                             ctx,
                             Rect::new(
@@ -2517,7 +2409,7 @@ impl DrawPreparer {
             }
             self.stats.images_ms += image_started.elapsed().as_secs_f64() * 1000.;
         }
-        if parts == "all" || parts == "over" {
+        if part == NodePart::All || part == NodePart::Over {
             // A ViewportFrame's border lies over its picture: an Inset border is not covered by it (Studio
             // 0.747, fixtures/viewport-probe-layer.luau)
             if viewport_layer(node, assets) {
@@ -2548,8 +2440,8 @@ impl DrawPreparer {
                 self.stats.text_ms += text_started.elapsed().as_secs_f64() * 1000.;
             }
             if !in_group {
-                self.group_inset_shadows(ctx, node, scene, assets)?;
-                self.group_strokes(ctx, node, scene, assets)?;
+                self.group_inset_shadows(ctx, node)?;
+                self.group_strokes(ctx, node)?;
             }
         }
         Ok(())
@@ -2563,9 +2455,7 @@ impl DrawPreparer {
         let mesh = stroke.mesh(scale);
         let Some([x0, y0, x1, y1]) = super::path2d::Stroke::extent(&mesh) else { return };
         let clip = clip_rect(node, ctx.origin, scale);
-        // A box wider or taller than a texture can be keeps the part that shows: a straight path 3,000 logical px
-        // long at 3x (9,003 px) failed the draw ("Invalid texture extent 9003x77") where a client draws the line
-        // across the screen
+        // A box wider or taller than a texture can be keeps the part that shows
         let whole = Rect::new(x0 as f64, y0 as f64, (x1 - x0) as f64, (y1 - y0) as f64);
         let [x0, y0, width, height] = if over_texture_limit(whole) {
             let shown = visible_part(ctx, whole, [-ctx.origin[0], -ctx.origin[1]], clip);
@@ -2686,7 +2576,7 @@ impl DrawPreparer {
         if r.w <= 0. || r.h <= 0. {
             return;
         }
-        let start = self.begin(ctx, r.bounds(), clip, 18);
+        let start = self.begin(r.bounds(), clip, 18);
         self.push([0.; 4]);
         self.selection(mode, selection);
         let mut b = DrawBatch {
@@ -2715,7 +2605,7 @@ impl DrawPreparer {
             hard_edges,
             straight,
         } = quad;
-        let start = self.begin(ctx, transformed_bounds(m, r, 1.), clip, 15);
+        let start = self.begin(transformed_bounds(m, r, 1.), clip, 15);
         self.push([4., 0., 0., 0.]);
         self.push([0., opacity * 255., if hard_edges { 1. } else { 0. }, if straight { 1. } else { 0. }]);
         self.selection(mode, selection);
@@ -2751,7 +2641,7 @@ impl DrawPreparer {
         if r.w <= 0. || r.h <= 0. {
             return;
         }
-        let start = self.begin(ctx, r.bounds(), clip, 1);
+        let start = self.begin(r.bounds(), clip, 1);
         self.packet.texels[start + 2][1] = if hole.is_some() { 1. } else { 0. };
         self.push(hole.map_or([0.; 4], Rect::bounds));
         paint.append(&mut self.packet.texels, start);
@@ -2776,7 +2666,7 @@ impl DrawPreparer {
         if r.w <= 0. || r.h <= 0. {
             return;
         }
-        let start = self.begin(ctx, r.bounds(), clip, 1);
+        let start = self.begin(r.bounds(), clip, 1);
         self.packet.texels[start + 2][1] = if hole.is_some() { 1. } else { 0. };
         self.push(hole.map_or([0.; 4], Rect::bounds));
         self.solid(paint);
@@ -2884,7 +2774,7 @@ impl DrawPreparer {
         }
         let bounds = transformed_bounds(m, r, 2.);
         let extent = transformed_extent(m, r);
-        let start = self.begin(ctx, bounds, clip, 3);
+        let start = self.begin(bounds, clip, 3);
         for t in local_texels(
             invert(m),
             [bounds[0], bounds[1]],
@@ -3270,7 +3160,6 @@ impl DrawPreparer {
         }
         if gradient.is_object() || radii.iter().any(|v| *v > 0.) {
             // A rect wider or taller than a texture can be is always cropped to the part that shows
-            // (a 9255 x 5 px rounded bar: "Invalid texture extent 9255x5", and no picture)
             let oversized = over_texture_limit(r);
             let crop = if (m[4].fract() == 0. && m[5].fract() == 0.) || oversized {
                 visible_part(ctx, r, [m[4], m[5]], clip)
@@ -3285,7 +3174,7 @@ impl DrawPreparer {
             if Self::culled(ctx, crop.translated(m[4], m[5]).bounds(), clip) {
                 return Ok(());
             }
-            // A solid fill's pixel depends on its place in the rect only (corner_coverage_region_limited):
+            // A solid fill's pixel depends on its place in the rect only (corner_coverage_region_on_screen):
             // the whole rect's layer, drawn under the same clip, draws the crop's pixels, and is one layer
             // for every crop of it (a row scrolling across the clip edge, equal rows) unless far larger, or
             // larger than a texture can be (a 9255 x 5 px rect is under 65536 px)
@@ -3321,8 +3210,6 @@ impl DrawPreparer {
                     r.bounds(),
                 )
             });
-            // The layer's pixels depend on exactly these inputs; misses are rasterized with the
-            // frame's other queued layers
             // Without a gradient the pixels depend on the rect's size and the crop within it only; with one, also on the gradient mesh relative to the rect (GradientMesh::local), so a
             // scrolled gradient row is rasterized once, not at every offset
             let local_mesh = mesh.as_ref().and_then(|mesh| mesh.local([r.x, r.y]));
@@ -3364,7 +3251,7 @@ impl DrawPreparer {
             };
             let raster = move || {
                 if gradient.is_none() {
-                    // Corner radii clamp to half the unsnapped short side (coverage::corner_coverage_region_limited)
+                    // Corner radii clamp to half the unsnapped short side (coverage::corner_coverage_region_on_screen)
                     let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
                     return solid_fill_pixels(
                         [r.w as u32, r.h as u32],
@@ -3377,39 +3264,12 @@ impl DrawPreparer {
                     );
                 }
                 let (wu, hu) = (w as usize, h as usize);
-                // A square-cornered fill of a gradient varying along one axis: its pixels are the shaded row
-                // (column) of the field repeated
-                if !radii.iter().any(|v| *v > 0.)
-                    && let Some(profile) = mesh.as_ref().and_then(|mesh| mesh.profile(crop.bounds()))
-                {
-                    let texel = |value: &[f32]| {
-                        [0, 1, 2, 3].map(|c| gpu8(value[c] as f64 / 255.))
-                    };
-                    let mut bytes = vec![0; wu * hu * 4];
-                    match profile {
-                        super::gradients::Profile::Row(row) => {
-                            let shaded: Vec<u8> = row.chunks_exact(4).flat_map(texel).collect();
-                            for out in bytes.chunks_exact_mut(wu * 4) {
-                                out.copy_from_slice(&shaded);
-                            }
-                        }
-                        super::gradients::Profile::Column(column) => {
-                            for (out, value) in bytes.chunks_exact_mut(wu * 4).zip(column.chunks_exact(4)) {
-                                let pixel = texel(value);
-                                for target in out.chunks_exact_mut(4) {
-                                    target.copy_from_slice(&pixel);
-                                }
-                            }
-                        }
-                    }
-                    return bytes;
-                }
                 // A horizontal or vertical gradient: its repeated rows or periods, coverage only in the corner bands
                 if fill_bands_enabled()
                     && let Some(rows) = mesh.as_ref().and_then(|mesh| mesh.field_by_rows(crop.bounds()))
                 {
                     let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
-                    let mut bytes = gradient_fill_bands(
+                    return gradient_fill_bands(
                         &rows,
                         [r.w as u32, r.h as u32],
                         radii,
@@ -3418,14 +3278,10 @@ impl DrawPreparer {
                         [w, h],
                         screen,
                     );
-                    if !straight {
-                        premultiply(&mut bytes);
-                    }
-                    return bytes;
                 }
                 let field = mesh.as_ref().map(|mesh| mesh.field(crop.bounds()));
                 let coverage = if radii.iter().any(|v| *v > 0.) {
-                    // Corner radii clamp to half the unsnapped short side (coverage::corner_coverage_region_limited)
+                    // Corner radii clamp to half the unsnapped short side (coverage::corner_coverage_region_on_screen)
                     let limit = (raw[2].min(raw[3]) / 2.0).max(0.0);
                     fill_coverage(
                         [r.w as u32, r.h as u32],
@@ -3482,10 +3338,7 @@ impl DrawPreparer {
                 }
                 // A gradient fill stays straight and is blended like an image (round 9, a history list's
                 // stacked fades: Studio rounds once, in float; premultiplied bytes drifted a level per faint
-                // layer); a solid rounded fill keeps the premultiplied layer
-                if !straight {
-                    premultiply(&mut bytes);
-                }
+                // layer)
                 bytes
             };
             let (.., id) = self.cached_layer(key, crop.x as i32, crop.y as i32, w, h, Box::new(raster));
@@ -3526,13 +3379,11 @@ impl DrawPreparer {
         &mut self,
         ctx: &mut BuildContext,
         node: &Value,
-        scene: &SceneStore,
-        assets: &AssetStore,
     ) -> Result<(), DrawError> {
         let start = Instant::now();
         let _scope = crate::microprofile::scope("Shadows");
         self.stats.shadows += array(&node["shadows"]).len() as u64;
-        let result = self.group_shadows_inner(ctx, node, scene, assets, false);
+        let result = self.group_shadows_inner(ctx, node, false);
         self.stats.shadows_ms += start.elapsed().as_secs_f64() * 1000.;
         result
     }
@@ -3615,11 +3466,6 @@ impl DrawPreparer {
                 && at.x.fract() == 0.
                 && at.y.fract() == 0.
             {
-                let selection: Vec<_> = q
-                    .selection_rects
-                    .iter()
-                    .map(|r| [r[0] + m[4], r[1] + m[5], r[2] + m[4], r[3] + m[5]])
-                    .collect();
                 // (a composite text layer holds straight colour and blends as Studio blends text: TextQuad::straight)
                 let blend = if q.straight { BlendMode::Image } else { BlendMode::Premultiplied };
                 self.layer_blend(ctx, at, id, clip, q.selection_mode, &selection, blend);
@@ -3705,15 +3551,13 @@ impl DrawPreparer {
         &mut self,
         ctx: &mut BuildContext,
         node: &Value,
-        scene: &SceneStore,
-        assets: &AssetStore,
     ) -> Result<(), DrawError> {
         if !array(&node["shadows"]).iter().any(inset_shadow) {
             return Ok(());
         }
         let start = Instant::now();
         let _scope = crate::microprofile::scope("Shadows");
-        let result = self.group_shadows_inner(ctx, node, scene, assets, true);
+        let result = self.group_shadows_inner(ctx, node, true);
         self.stats.shadows_ms += start.elapsed().as_secs_f64() * 1000.;
         result
     }
@@ -3721,8 +3565,6 @@ impl DrawPreparer {
         &mut self,
         ctx: &mut BuildContext,
         node: &Value,
-        _scene: &SceneStore,
-        _assets: &AssetStore,
         inset: bool,
     ) -> Result<(), DrawError> {
         let p = physical_rect(node, self.scale);
@@ -3788,8 +3630,6 @@ impl DrawPreparer {
                 (x, y, width, height)
             };
             let rgb = color(&shadow["color"], [0.; 3]).map(stop_byte);
-            // The layer's pixels depend on exactly these inputs; misses are rasterized with the
-            // frame's other queued layers
             // lx = (x + px + 0.5) - cx is exact when cx is on a 1/1024 grid (every operand a small
             // multiple of 2^-10), and then equals (px + 0.5) - (cx - x): the layer is keyed and
             // rasterized relative to (x, y) and reused wherever the shadow moves by whole pixels
@@ -3848,7 +3688,7 @@ impl DrawPreparer {
                     let straight_raster = raster_for(true);
                     let (.., straight_id) = self.cached_layer(straight_key, x as i32, y as i32, width, height, Box::new(straight_raster));
                     let (.., id) = self.cached_layer(key, x as i32, y as i32, width, height, Box::new(raster_for(false)));
-                    let c = clip.unwrap_or(NO_CLIP_RECT);
+                    let c = clip.unwrap_or(NO_CLIP);
                     let parts = [
                         (e, true),
                         ([l[0], l[1], l[2], e[1]], false),
@@ -3998,8 +3838,6 @@ impl DrawPreparer {
         &mut self,
         ctx: &mut BuildContext,
         node: &Value,
-        scene: &SceneStore,
-        assets: &AssetStore,
     ) -> Result<(), DrawError> {
         let start = Instant::now();
         let _scope = crate::microprofile::scope("Strokes");
@@ -4007,7 +3845,7 @@ impl DrawPreparer {
             .iter()
             .filter(|s| s["mode"] != "Contextual" || !node["text"].is_object())
             .count() as u64;
-        let result = self.group_strokes_inner(ctx, node, scene, assets, None);
+        let result = self.group_strokes_inner(ctx, node, None);
         self.stats.strokes_ms += start.elapsed().as_secs_f64() * 1000.;
         result
     }
@@ -4017,8 +3855,6 @@ impl DrawPreparer {
         &mut self,
         ctx: &mut BuildContext,
         node: &Value,
-        scene: &SceneStore,
-        assets: &AssetStore,
         transform: Transform,
         clip: Option<[f64; 4]>,
     ) -> Result<(), DrawError> {
@@ -4028,7 +3864,7 @@ impl DrawPreparer {
             .iter()
             .filter(|s| s["mode"] != "Contextual" || !node["text"].is_object())
             .count() as u64;
-        let result = self.group_strokes_inner(ctx, node, scene, assets, Some((transform, clip)));
+        let result = self.group_strokes_inner(ctx, node, Some((transform, clip)));
         self.stats.strokes_ms += start.elapsed().as_secs_f64() * 1000.;
         result
     }
@@ -4036,8 +3872,6 @@ impl DrawPreparer {
         &mut self,
         ctx: &mut BuildContext,
         node: &Value,
-        _scene: &SceneStore,
-        _assets: &AssetStore,
         space: Option<(Transform, Option<[f64; 4]>)>,
     ) -> Result<(), DrawError> {
         let node_clip = match space {
@@ -4147,7 +3981,6 @@ impl DrawPreparer {
                 };
                 let radii = radii.map(|r| r.max(0.).min(rect.w / 2.).min(rect.h / 2.));
                 let start = self.begin(
-                    ctx,
                     [x, y, x + w as f64, y + h as f64],
                     node_clip,
                     5,
@@ -4166,15 +3999,8 @@ impl DrawPreparer {
                 for texel in local_texels(invert(m), [x, y], [0., 0.]) {
                     self.push(texel)
                 }
-                let rgb = color(&stroke["color"], [1.; 3]).map(quantize);
-                self.push([
-                    0.,
-                    alpha,
-                    (u32::from(rgb[0]) * 65536 + u32::from(rgb[1]) * 256 + u32::from(rgb[2]))
-                        as f64,
-                    // The vertex alpha byte
-                    alpha8(alpha) as f64,
-                ]);
+                // The vertex alpha byte
+                self.push([0., 0., 0., alpha8(alpha) as f64]);
                 let quads_at = self.packet.texels.len();
                 self.push([1., 0., 0., 0.]);
                 let outer = Rect::new(
@@ -4258,8 +4084,6 @@ impl DrawPreparer {
                 Some(_) => None,
                 None => Some(None),
             };
-            // The layer's pixels depend on exactly these inputs; misses are rasterized with the
-            // frame's other queued layers
             // The pixels depend on the transparency through its vertex alpha byte only
             let a8 = alpha8(alpha);
             let key = if let (true, Some(local_mesh)) = (relative, &local_mesh) {
@@ -4595,9 +4419,6 @@ impl DrawPreparer {
                 let Some(uri) = scroll[key].as_str() else {
                     continue;
                 };
-                if length <= 0. {
-                    continue;
-                }
                 // Horizontal parts: the vertical artwork on a quad turned a quarter turn counter-clockwise
                 // about its centre (artwork top -> left), drawn like a rotated ImageLabel: the unsnapped quad,
                 // pixel centres on its left / top edge in and on its right / bottom edge out (ties round down: a
@@ -4683,9 +4504,6 @@ impl DrawPreparer {
     }
 }
 
-/// No clip (the shaders' NO_CLIP rect)
-const NO_CLIP_RECT: [f64; 4] = [-1e9, -1e9, 1e9, 1e9];
-
 /// A text node with a glow (a UIShadow of Mode = Text that shows) and rich-text marks: the node with only its marks
 /// (fills, strokes, underlines and strikethroughs clear) and the node without them, drawn under and over the glow.
 /// None for any other node, which draws its marks with its glyphs.
@@ -4737,7 +4555,7 @@ pub(crate) fn visible_part(ctx: &BuildContext, r: Rect, t: [f64; 2], clip: Optio
 }
 
 /// A solid (rounded) fill's premultiplied layer: pixels [x0, x0 + w) x [y0, y0 + h) of a `size` rect whose
-/// coverage is corner_coverage_region_limited's (1 without radii), each pixel (colour, gpu8(a / 255 x
+/// coverage is corner_coverage_region_on_screen's (1 without radii), each pixel (colour, gpu8(a / 255 x
 /// coverage)) premultiplied, `fill` being (colour, a). Coverage is exactly 1 far inside every edge
 /// (corner_band_regions): those pixels are one repeated value, and the coverage is computed along the edges only.
 fn solid_fill_pixels(
@@ -4785,9 +4603,8 @@ fn solid_fill_pixels(
     bytes
 }
 
-/// corner_coverage_region_limited over a fill's crop (`extent` pixels at `at` in a `size` rect): 1 but in the corners'
-/// bands (corner_band_regions), computed there alone, the same values (test fill_coverage_is_the_whole_regions):
-/// a large gradient panel's was computed for every pixel, one after another, before its rows were shaded in parallel.
+/// corner_coverage_region_on_screen over a fill's crop (`extent` pixels at `at` in a `size` rect): 1 but in the corners'
+/// bands (corner_band_regions), computed there alone, the same values (test fill_coverage_is_the_whole_regions).
 /// R_INTERFACE_FILL_BANDS=0: the whole region.
 fn fill_coverage(size: [u32; 2], radii: [f64; 4], limit: f64, at: [i32; 2], extent: [u32; 2], screen: [i64; 2]) -> Vec<f64> {
     let region = |l: i32, t: i32, w: u32, h: u32| {
@@ -4854,7 +4671,6 @@ fn raster_cost(p: &PendingRaster) -> u64 {
     let kind = match (&p.text, p.image.as_ref().map(|image| image.0.split(':').next().unwrap_or(""))) {
         (Some(_), _) => 6,
         (_, Some("stroke" | "stroke-local" | "fill" | "fill-local" | "fill-straight" | "fill-straight-local" | "shadow" | "straight-shadow")) => 1,
-        (_, Some("gradborder-straight" | "gradborder-local")) => 4,
         _ => 4,
     };
     pixels * kind
@@ -4897,7 +4713,7 @@ fn largest_first_enabled() -> bool {
 /// The parts of a `size` rect's crop (`extent` pixels from `at`, in the rect's pixels) where a rounded fill's coverage
 /// may be below 1, as [left, top, right, bottom] in the rect's pixels: the rows within `band` of its top and bottom and
 /// the columns within `band` of its sides between them, `band` the largest radius rounded up plus 3. Elsewhere
-/// corner_coverage_region_limited is 1 (no corner reaches; a straight edge's pixel is fully covered).
+/// corner_coverage_region_on_screen is 1 (no corner reaches; a straight edge's pixel is fully covered).
 fn corner_band_regions(size: [u32; 2], radii: [f64; 4], at: [i32; 2], extent: [u32; 2]) -> Vec<[i32; 4]> {
     let [rw, rh] = size.map(|v| v as i32);
     let band = radii.iter().fold(0f64, |m, r| m.max(*r)).ceil().min(1e6) as i32 + 3;
@@ -4976,7 +4792,7 @@ fn fill_bands_enabled() -> bool {
 /// A gradient fill (straight bytes): the pixels the whole field and coverage shade to, made from the field's repeated
 /// parts (`rows`, GradientMesh::field_by_rows: a horizontal field's four rows, a vertical one's row periods), shaded
 /// once each, with the coverage computed only where it may be below 1 (corner_band_regions). `size`, `radii`,
-/// `limit`, `at` and `extent` as corner_coverage_region_limited takes them.
+/// `limit`, `at` and `extent` as corner_coverage_region_on_screen takes them.
 fn gradient_fill_bands(
     rows: &super::gradients::FieldRows,
     size: [u32; 2],
@@ -5307,7 +5123,7 @@ mod raster_schedule_tests {
             assert_eq!(*alpha, if inside { 255 } else { 0 }, "at {x}, {y}");
         }
     }
-    /// fill_coverage (the corners' bands alone) is corner_coverage_region_limited over the whole crop, bit for bit:
+    /// fill_coverage (the corners' bands alone) is corner_coverage_region_on_screen over the whole crop, bit for bit:
     /// radii equal, mixed, past half the size, crops inside and at the edges
     #[test]
     fn fill_coverage_is_the_whole_regions() {

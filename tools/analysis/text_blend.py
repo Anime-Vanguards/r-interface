@@ -6,7 +6,6 @@ usage: python tools/analysis/text_blend.py <out/compare/name> [--r-interface dir
 """
 
 import json
-import math
 import os
 import sys
 
@@ -14,17 +13,8 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from text_subpixel import node_pieces  # noqa: E402
-
-
-def arg(name, default=None):
-    if name in sys.argv:
-        return sys.argv[sys.argv.index(name) + 1]
-    return default
-
-
-def quantize(c):
-    return min(255, math.floor(c * 256))
+from text_gradient import gpu8, quantize  # noqa: E402
+from text_subpixel import arg, node_pieces  # noqa: E402
 
 
 def samples(compare, r_interface):
@@ -75,13 +65,6 @@ def out_round(x):
     return np.floor(x + 0.5)
 
 
-def out_gpu(x):
-    """Float output -> 8 bits the way this GPU converts it (measured by the GPU agent on Chrome's
-    output): 12-bit truncation, then round half down."""
-    t = np.floor(np.clip(x, 0, 1) * 4096)
-    return np.floor((t * 255 + 2047) / 4096)
-
-
 def main():
     compare = sys.argv[1]
     r_interface = arg("--r-interface", os.path.join(compare, "r-interface"))
@@ -98,16 +81,16 @@ def main():
     models["round f32"] = out_round(f32(c) * af + f32(d) * (f32(1) - af))
     # 8-bit alpha (various quantizers), then blend
     for qname, q in {"round": lambda x: np.floor(x * 255 + 0.5), "floor": lambda x: np.floor(x * 255 + 1e-9),
-                     "gpu": lambda x: out_gpu(x)}.items():
+                     "gpu": lambda x: gpu8(x)}.items():
         A = q(a)
         models[f"a8={qname}; round(c A + d (255-A))/255"] = out_round((c * A + d * (255 - A)) / 255)
-        models[f"a8={qname}; gpu out"] = out_gpu((c * A + d * (255 - A)) / 255 / 255)
+        models[f"a8={qname}; gpu out"] = gpu8((c * A + d * (255 - A)) / 255 / 255)
         # premultiplied source quantized first (Chrome-like)
-        for sname, sq in {"round": lambda x: np.floor(x + 0.5), "gpu": lambda x: out_gpu(x / 255)}.items():
+        for sname, sq in {"round": lambda x: np.floor(x + 0.5), "gpu": lambda x: gpu8(x / 255)}.items():
             S = sq(c * a) if True else None
             models[f"a8={qname}; s8={sname}(c a); round(s8 + d (255-A)/255)"] = out_round(S + d * (255 - A) / 255)
-            models[f"a8={qname}; s8={sname}(c a); gpu(s8 + d (255-A)/255)"] = out_gpu((S + d * (255 - A) / 255) / 255)
-    models["gpu(c a + d (1-a))"] = out_gpu((c * a + d * (1 - a)) / 255)
+            models[f"a8={qname}; s8={sname}(c a); gpu(s8 + d (255-A)/255)"] = gpu8((S + d * (255 - A) / 255) / 255)
+    models["gpu(c a + d (1-a))"] = gpu8((c * a + d * (1 - a)) / 255)
     models["floor(c a + d (1-a))"] = np.floor((c * a + d * (1 - a)) + 1e-9)
     for name, value in sorted(models.items(), key=lambda kv: -(kv[1] == s).mean()):
         e = value - s

@@ -16,24 +16,21 @@ import { ensureEngine } from "../../cli/engine.mjs";
 
 export const defaultJobs = () => Math.max(1, Number(process.env.R_INTERFACE_JOBS) || Math.min(4, Math.max(1, Math.floor(os.availableParallelism() / 4))));
 
-export async function renderScenes(targets, { jobs = defaultJobs(), executable, work = path.join(ROOT, "out", "native-batch"), log = null } = {}) {
+export async function renderScenes(targets, { jobs = defaultJobs(), executable } = {}) {
 	if (!targets.length) return [];
 	executable ||= await ensureEngine();
 	const count = Math.max(1, Math.min(jobs, targets.length));
 	const slices = Array.from({ length: count }, (_, k) => targets.slice(Math.floor(k * targets.length / count), Math.floor((k + 1) * targets.length / count)));
 	const stamp = `${process.pid}-${Date.now()}`;
 	const runSlice = (slice, k) => new Promise((resolve, reject) => {
-		const dir = path.join(work, `${stamp}-${k}`);
+		const dir = path.join(ROOT, "out", "native-batch", `${stamp}-${k}`);
 		fs.mkdirSync(dir, { recursive: true });
 		const batch = path.join(dir, "captures.json");
 		fs.writeFileSync(batch, JSON.stringify(slice.map(target => ({ scene: path.resolve(target.scene), out: path.resolve(target.out) }))));
 		const child = spawn(executable, ["--repo", ROOT, "--batch", batch, "--out", dir, "--offline"], { cwd: ROOT, windowsHide: true });
 		let output = "";
 		child.stdout.on("data", chunk => { output += chunk; });
-		child.stderr.on("data", chunk => {
-			output += chunk;
-			if (log) log(String(chunk));
-		});
+		child.stderr.on("data", chunk => { output += chunk; });
 		child.on("error", reject);
 		child.on("close", status => {
 			const report = path.join(dir, "batch.json");

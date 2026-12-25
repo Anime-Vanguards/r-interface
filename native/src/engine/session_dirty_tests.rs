@@ -5,7 +5,6 @@
 use mlua::prelude::*;
 
 use super::session::{DirtyRule, Session};
-use super::story;
 
 /// A story whose world moves every frame while its GUI changes now and then: a label's text, a hidden frame's spinning
 /// image, a ViewportFrame whose camera lives in Workspace and moves, and instances moved between the world and the GUI;
@@ -139,16 +138,7 @@ end
 "#;
 
 fn mount(fixture: &std::path::Path, rule: DirtyRule) -> (Lua, Session) {
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
-    let mut session = Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, _, mut session) = super::session_tests::mount_fixture(fixture, None);
     session.rule = rule;
     (lua, session)
 }

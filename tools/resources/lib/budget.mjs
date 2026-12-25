@@ -24,16 +24,6 @@ export function readBaseline(file) {
 	return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-// The figures `run` (a measure.mjs result) holds for workload `id`, in the shape a baseline holds them
-export function figures(result) {
-	const out = {};
-	for (const metric of METRICS) {
-		const value = result.metrics[metric.key];
-		if (value != null && !Number.isNaN(value)) out[metric.key] = value;
-	}
-	return out;
-}
-
 // One row per metric: { key, baseline, value, budget, verdict } with verdict one of
 // "over" (fails), "ok", "better" (under the baseline by more than its tolerance), "report" (never gated), "new" (no
 // baseline), "missing" (this platform cannot measure it)
@@ -43,7 +33,7 @@ export function check(result, base, overrides = {}) {
 		const value = result.metrics[metric.key];
 		const baseline = base?.metrics?.[metric.key];
 		const limits = tolerance(metric.key, { ...overrides, ...(base?.tolerances || {}) });
-		const row = { key: metric.key, value, baseline, gate: limits.gate, ratio: limits.ratio, slack: limits.slack, spread: base?.spread?.[metric.key] };
+		const row = { key: metric.key, value, baseline };
 		if (value == null || Number.isNaN(value)) row.verdict = "missing";
 		else if (baseline == null) row.verdict = "new";
 		else {
@@ -68,7 +58,7 @@ export function verdict(rows, result) {
 	return "ok";
 }
 
-function median(values) {
+export function median(values) {
 	const sorted = [...values].sort((a, b) => a - b);
 	const mid = Math.floor(sorted.length / 2);
 	return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;

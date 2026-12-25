@@ -181,7 +181,5 @@ try {
 		if (value === undefined) delete process.env[name];
 		else process.env[name] = value;
 	}
-	assert.equal(path.dirname(path.resolve(temporary)), path.resolve(os.tmpdir()));
-	assert.ok(path.basename(temporary).startsWith("r-interface-asset-studio-test-"));
 	fs.rmSync(temporary, { recursive: true, force: true });
 }

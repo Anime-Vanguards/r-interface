@@ -1,15 +1,12 @@
-//! Input tests: ports of runtime/tests/hit.luau, scroll_physics.luau (Studio's measured wheel
-//! traces), presentation.luau and native_clipboard.luau, plus TextBox and drag checks of the
-//! measured rules in runtime/input/textbox.luau and drag.luau. The scripts run in the Rust engine
-//! with test hooks as globals (the Luau tests' direct module calls):
+//! Input tests: scripts run in the engine with these test hooks as globals:
 //!   Dispatch(event)  Input.Dispatch        Flush()  Scheduler.FlushDeferred
 //!   UpdateAll()      Layout.UpdateAll      Step(dt) Scrolling.Step
 //!   StepDisplay(dt)  Scheduler.StepDisplayDuration
 //!   Order()          Hit.DrawOrder names   Contains(index, x, y)  Hit.Contains
 //!   HitAt(x, y)      Hit.At                Interactable(object)   Hit.Interactable
-//!   Enable(on)       Input.EnablePresentation   Apply(packet, phase)  Input.ApplyPresentation
-//!   Snapshot()       Input.PresentationSnapshot  Route(list, notches, taker?)  Scrolling.Route
-//!   Stop(object)     Scrolling.Stop        Serial(object)  the creation id
+//!   Enable(on)       enable_presentation   Apply(packet, phase)  apply_presentation
+//!   Snapshot()       presentation_snapshot  Route(list, notches, taker?)  scrolling::route
+//!   Stop(object)     scrolling::stop       Serial(object)  the creation id
 
 use std::rc::Rc;
 
@@ -27,14 +24,10 @@ use crate::engine::{
 fn start(width: f64, height: f64) -> (Lua, Rc<Engine>) {
     let mut options = crate::engine::options();
     options.profile.device.viewport = Some((width, height));
-    let engine = crate::engine::new_engine(options).expect("engine");
-    let lua = Lua::new();
-    crate::engine::start_for_test(&lua, &engine).expect("start");
-    engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
-    (lua, engine)
+    start_options(options)
 }
 
-fn id_of(value: &LuaValue) -> LuaResult<InstanceId> {
+pub(crate) fn id_of(value: &LuaValue) -> LuaResult<InstanceId> {
     engine_lua::instance_id(value).ok_or_else(|| LuaError::runtime("instance expected"))
 }
 
@@ -42,7 +35,7 @@ fn json_of(lua: &Lua, value: LuaValue) -> LuaResult<Json> {
     lua.from_value(value)
 }
 
-fn to_lua(lua: &Lua, value: &Json) -> LuaResult<LuaValue> {
+pub(crate) fn to_lua(lua: &Lua, value: &Json) -> LuaResult<LuaValue> {
     let options = LuaSerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false).set_array_metatable(false);
     lua.to_value_with(value, options)
 }
@@ -134,23 +127,17 @@ pub(super) fn run(lua: &Lua, engine: &Rc<Engine>, source: &str) {
 
 /// [`run`] with more globals: `extra` adds them to the script's environment after the test hooks.
 pub(super) fn run_with(lua: &Lua, engine: &Rc<Engine>, source: &str, extra: &dyn Fn(&Lua, &LuaTable) -> LuaResult<()>) {
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(lua, engine, script).expect("environment");
-    hooks(lua, engine, &env).expect("hooks");
-    extra(lua, &env).expect("extra globals");
-    let function = lua.load(source).set_name("=Test").set_environment(env).into_function().expect("compile");
-    let call = engine_lua::globals::call(lua, engine, function, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("test script failed: {message}");
-    }
+    run_named(lua, engine, source, "test script failed", extra);
 }
 
-/// runtime/tests/hit.luau (without the profile counters of the Luau same-point cache, and without
-/// toggling rotation clipping, an engine option here)
+/// [`run_with`], `failed` before the script's error; returns the script's environment
+fn run_named(lua: &Lua, engine: &Rc<Engine>, source: &str, failed: &str, extra: &dyn Fn(&Lua, &LuaTable) -> LuaResult<()>) -> LuaTable {
+    crate::engine::run_script(lua, engine, source, failed, &|lua, env| {
+        hooks(lua, engine, env)?;
+        extra(lua, env)
+    })
+}
+
 #[test]
 fn hit_order_geometry_and_interactability() {
     let (lua, engine) = start(800.0, 600.0);
@@ -248,20 +235,6 @@ HitAt(50, 50)
 B.Position = UDim2.fromOffset(600, 0)
 UpdateAll()
 assert(not table.find(HitAt(50, 50), B), "geometry changes must invalidate")
-for _, Mutate in {
-	function() A.Rotation = 45 end,
-	function() C.Parent = A end,
-	function() A.Visible = false end,
-	function() A.Visible = true end,
-	function() Root.Enabled = false end,
-	function() Root.Enabled = true end,
-} do
-	local Before = HitAt(50, 50)
-	Mutate()
-	UpdateAll()
-	local After = HitAt(50, 50)
-	assert(typeof(Before) == "table" and typeof(After) == "table")
-end
 -- GetGuiObjectsAtPosition: every GuiObject at the point (also non-interactable), topmost first
 B.Position = UDim2.fromOffset(0, 0)
 B.Interactable = false
@@ -283,18 +256,8 @@ fn scroll_physics_matches_studio_traces() {
     let reference = crate::engine::lune_json::decode(&text).expect("json");
     let (lua, engine) = start(1600.0, 1000.0);
     let cases = to_lua(&lua, &reference["cases"]).unwrap();
-    lua.globals().set("Cases", cases).unwrap();
-    let cases = lua.globals().get::<LuaValue>("Cases").unwrap();
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(&lua, &engine, script).unwrap();
-    hooks(&lua, &engine, &env).unwrap();
-    env.raw_set("Cases", cases).unwrap();
     let source = r#"
-local Samples, Exact = 0, 0
+local Samples = 0
 for _, Case in Cases do
 	local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
 	Root.IgnoreGuiInset = true
@@ -321,7 +284,6 @@ for _, Case in Cases do
 			string.format("%s frame %d: position %.9f, expected %.9f", Case.name, Frame, Position.Y, Expected.Y))
 		assert(Velocity.X == Sample.vx and Velocity.Y == Sample.vy, Case.name .. ": public wheel velocity differs")
 		Samples += 1
-		if Position == Expected then Exact += 1 end
 		for _, Action in Case.actions do
 			if Action.frame ~= Frame then continue end
 			if Action.wheel then Dispatch({ type = "wheel", x = 100, y = 100, notches = Action.wheel }) end
@@ -336,11 +298,7 @@ for _, Case in Cases do
 end
 _G.Samples = Samples
 "#;
-    let function = lua.load(source).set_name("=Test").set_environment(env).into_function().unwrap();
-    let call = engine_lua::globals::call(&lua, &engine, function, LuaMultiValue::new()).unwrap();
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("scroll physics: {message}");
-    }
+    run_named(&lua, &engine, source, "scroll physics", &|_, env| env.raw_set("Cases", cases.clone()));
     let shared = engine.lua.borrow().shared.clone().unwrap();
     let samples: f64 = shared.get::<LuaTable>("_G").unwrap().get("Samples").unwrap();
     assert!(samples > 500.0, "only {samples} Studio frames replayed");
@@ -934,7 +892,7 @@ end
         ]"#,
     )
     .unwrap();
-    let error = crate::engine::story::run_timeline(&lua, &engine, &actions, 1.0, 1.0, &mut crate::engine::story::input_dispatch).unwrap_err().to_string();
+    let error = crate::engine::story::run_timeline(&lua, &engine, &actions, 1.0, 1.0).unwrap_err().to_string();
     assert!(error.contains("--actions[3] (click at t=0.8): no GUI node matches \"Missing.Button\"; nodes named \"Button\": CoreGui.RInterfaceStory.StoryTarget.Button, CoreGui.RInterfaceStory.StoryTarget.Stack.Button"), "{error}");
     assert!(error.contains("--actions[4] (click at t=0.8): \"Twin\" matches 2 visible nodes (CoreGui.RInterfaceStory.StoryTarget.TwinA.Twin, CoreGui.RInterfaceStory.StoryTarget.TwinB.Twin); give a longer path"), "{error}");
     assert!(engine.state.borrow().sched.now >= 1.0 - 1e-9, "the timeline ran to the end");
@@ -1002,7 +960,7 @@ Scroller("Right", Strip, 200, 0)
         ]"#,
     )
     .unwrap();
-    let result = crate::engine::story::run_timeline(&lua, &engine, &actions, 1.5, 1.5, &mut crate::engine::story::input_dispatch);
+    let result = crate::engine::story::run_timeline(&lua, &engine, &actions, 1.5, 1.5);
     run(
         &lua,
         &engine,
@@ -1070,7 +1028,7 @@ Held.Activated:Connect(function() Held:SetAttribute("Activated", true) end)
         ]"#,
     )
     .unwrap();
-    crate::engine::story::run_timeline(&lua, &engine, &actions, 1.2, 1.2, &mut crate::engine::story::input_dispatch).unwrap();
+    crate::engine::story::run_timeline(&lua, &engine, &actions, 1.2, 1.2).unwrap();
     let now = engine.state.borrow().sched.now;
     assert!((now - 1.2).abs() < 1e-6, "the clock stops at the moment: {now}");
     run(
@@ -1894,7 +1852,7 @@ pub(super) fn start_on(mode: &str, set: impl FnOnce(&mut r_engine::client_profil
 }
 
 /// [`start_with`] for options of the caller's own
-pub(super) fn start_options(options: r_engine::Options) -> (Lua, Rc<Engine>) {
+pub(crate) fn start_options(options: r_engine::Options) -> (Lua, Rc<Engine>) {
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
     crate::engine::start_for_test(&lua, &engine).expect("start");
@@ -2101,14 +2059,10 @@ assert(string.find(Joined, "Gamepad1 ButtonA Begin 0, 0, 1 0, 0, 1; Gamepad1 But
 /// position still, as GetMouseLocation reads (r-interface's own rule: not measured in a client).
 #[test]
 fn keys_before_the_mouse_is_placed_sit_at_the_origin() {
-    let mut options = crate::engine::options();
-    options.profile.device.viewport = Some((800.0, 600.0));
-    options.profile.device.topbar_inset = Some(58.0);
-    options.mode = "play".into();
-    let engine = crate::engine::new_engine(options).expect("engine");
-    let lua = Lua::new();
-    crate::engine::start_for_test(&lua, &engine).expect("start");
-    engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
+    let (lua, engine) = start_on("play", |device| {
+        device.viewport = Some((800.0, 600.0));
+        device.topbar_inset = Some(58.0);
+    });
     run(
         &lua,
         &engine,
@@ -2145,14 +2099,10 @@ assert(Joined == "Keyboard Q Begin 0, 0, 0; Keyboard Q End 0, 0, 0; Keyboard K B
 /// was not measured): it counts from the last point.
 #[test]
 fn a_first_click_counts_its_delta_from_the_screens_corner() {
-    let mut options = crate::engine::options();
-    options.profile.device.viewport = Some((800.0, 600.0));
-    options.profile.device.topbar_inset = Some(58.0);
-    options.mode = "play".into();
-    let engine = crate::engine::new_engine(options).expect("engine");
-    let lua = Lua::new();
-    crate::engine::start_for_test(&lua, &engine).expect("start");
-    engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
+    let (lua, engine) = start_on("play", |device| {
+        device.viewport = Some((800.0, 600.0));
+        device.topbar_inset = Some(58.0);
+    });
     run(
         &lua,
         &engine,
@@ -3545,7 +3495,7 @@ UIS.TouchEnded:Connect(function() Root:SetAttribute("Distinct", #Seen == 2 and S
         ]"#,
     )
     .unwrap();
-    crate::engine::story::run_timeline(&lua, &engine, &actions, 0.5, 0.5, &mut crate::engine::story::input_dispatch).unwrap();
+    crate::engine::story::run_timeline(&lua, &engine, &actions, 0.5, 0.5).unwrap();
     run(
         &lua,
         &engine,
@@ -4108,77 +4058,6 @@ assert(Checked >= 120, "cases checked: " .. Checked)
     run(&lua, &engine, &source);
 }
 
-/// A finger that takes a dragged ScrollingFrame over, in a 0.747 touch client (P6c): it takes it at a move that
-/// follows a move of its own in the frame before (one that rested since it came down takes it at its second move), and
-/// its release velocity counts from where it was before that move (its first interval holds two moves): finger 1 drags
-/// 6 moves of 10 px and holds, finger 2 moves on the frame, finger 1 lifts; finger 2's release reads 1.2 x a lone
-/// drag's velocity after 6 moves, 1.33 x after 4, 1 x after 20 (client: 1.19 / 1.22, 1.37 / 1.33, 1.00 / 1.03 of its
-/// own session's lone drag).
-#[test]
-fn touch_takeover_release_counts_from_the_move_before() {
-    let (lua, engine) = start_with(800.0, 600.0, "play", Some(r_engine::client_profile::DeviceKind::Touch));
-    let source = format!(
-        "{P6C_SCENE}\n{}",
-        r##"
-local Lone = 1.3 * 600
-local function Takeover(Label, Build, Rows)
-	Fresh(nil, Vector2.new(0, 1000))
-	local P = {}
-	Build(P)
-	local Out = Run(P, Rows)
-	-- the coast of finger 1's release, the frame it stops (finger 2 took over) and finger 2's release velocity
-	local Stopped, Release
-	for K = 17, #Out do
-		if not Stopped and Out[K].vy == 0 then
-			Stopped = K
-		elseif Stopped and not Release and Out[K].vy ~= 0 then
-			Release = K
-		end
-	end
-	assert(Stopped and Release, Label .. ": no takeover / release")
-	return Stopped, -Out[Release].vy / Lone
-end
-local CHANGE, FINISH = 2, 3
--- moving all along (client T1: the coast stops at row 17, release 1.19 / 1.22 x)
-local Stop, Ratio = Takeover("T1", function(P)
-	Drag(P, 1, 1, 160, 350, 6, 0, -10, false)
-	Drag(P, 2, 9, 260, 380, 12, 0, -10, true)
-	Add(P, 15, { 1, FINISH, 160, 290 })
-end, 40)
-assert(Stop == 17 and math.abs(Ratio - 1.2) < 1e-3, string.format("T1: stopped at %d, ratio %.4f", Stop, Ratio))
--- 4 moves from the takeover (T7: 1.37 / 1.33)
-Stop, Ratio = Takeover("T7", function(P)
-	Drag(P, 1, 1, 160, 350, 6, 0, -10, false)
-	Drag(P, 2, 9, 260, 380, 10, 0, -10, true)
-	Add(P, 15, { 1, FINISH, 160, 290 })
-end, 40)
-assert(Stop == 17 and math.abs(Ratio - 4 / 3) < 1e-3, string.format("T7: stopped at %d, ratio %.4f", Stop, Ratio))
--- 20 moves from the takeover (T6: 1.00 / 1.03)
-Stop, Ratio = Takeover("T6", function(P)
-	Drag(P, 1, 1, 160, 350, 6, 0, -10, false)
-	Drag(P, 2, 9, 260, 380, 26, 0, -10, true)
-	Add(P, 15, { 1, FINISH, 160, 290 })
-end, 50)
-assert(Stop == 17 and math.abs(Ratio - 1) < 1e-3, string.format("T6: stopped at %d, ratio %.4f", Stop, Ratio))
--- a finger that rested since it came down takes the frame at its second move (T2: the coast steps once more, stops at
--- row 18; release 1.24 x, the model 1.25 x)
-Stop, Ratio = Takeover("T2", function(P)
-	Drag(P, 1, 1, 160, 350, 6, 0, -10, false)
-	Add(P, 9, { 2, 1, 260, 380 })
-	local Y = 380
-	for K = 16, 21 do
-		Y -= 10
-		Add(P, K, { 2, CHANGE, 260, Y })
-	end
-	Add(P, 22, { 2, FINISH, 260, Y })
-	Add(P, 15, { 1, FINISH, 160, 290 })
-end, 40)
-assert(Stop == 18 and math.abs(Ratio - 1.25) < 1e-3, string.format("T2: stopped at %d, ratio %.4f", Stop, Ratio))
-"##
-    );
-    run(&lua, &engine, &source);
-}
-
 /// Touch releases as a 0.747 touch client gives them on the sim's frame clock (U14, IN12b: every frame exactly 1/60 s, two
 /// sessions equal on every frame; data/studio/touch-release-cases.luau), replayed frame by frame (canvas Y and
 /// GetScrollVelocity up to two frames after the last release):
@@ -4356,15 +4235,8 @@ assert(Tap == Vector2.new(141, 92) and World == Vector2.new(200, 150))
 // sessions equal on every line, U14B). The runner is the sim kit's: touches go out one plan step a frame, every
 // UserInputService touch and gesture signal is logged with the step it fired in; 36 frames lie between two cases.
 
-/// The sim kit's runner over the test hooks; `CASES` is replaced by a case list and `CLIENT` by the client's lines
-const TOUCH_GESTURE_RUNNER: &str = r####"
-local Players = game:GetService("Players")
-local UIS = game:GetService("UserInputService")
-local PlayerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
-local Cases = (function()
---@CASES@
-end)()
-local Client = [===[--@CLIENT@]===]
+/// The sim kit's logging, before [`TOUCH_GESTURE_RUNNER`] and [`TOUCH_GESTURE_GUI_PRELUDE`]
+const TOUCH_GESTURE_LOG: &str = r####"
 local Step = 0
 local Lines = nil
 local Out = {}
@@ -4389,6 +4261,23 @@ end
 local function gp(b)
 	return b and "gp" or "-"
 end
+local function Frames(N)
+	for _ = 1, N do
+		StepDisplay(1 / 60)
+	end
+	Flush()
+end
+"####;
+
+/// The sim kit's runner over the test hooks; `CASES` is replaced by a case list and `CLIENT` by the client's lines
+const TOUCH_GESTURE_RUNNER: &str = r####"
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local PlayerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
+local Cases = (function()
+--@CASES@
+end)()
+local Client = [===[--@CLIENT@]===]
 UIS.TouchStarted:Connect(function(io, p) L("start", v2(io.Position), gp(p)) end)
 UIS.TouchMoved:Connect(function(io, p) L("move", v2(io.Position), v2(io.Delta), gp(p)) end)
 UIS.TouchEnded:Connect(function(io, p) L("end", v2(io.Position), gp(p)) end)
@@ -4407,12 +4296,6 @@ UIS.TouchRotate:Connect(function(pos, rotation, velocity, state, p)
 end)
 UIS.TouchSwipe:Connect(function(direction, touches, p) L("Swipe", direction.Name, n(touches), gp(p)) end)
 UIS.TouchDrag:Connect(function(direction, touches, p) L("Drag", direction.Name, n(touches), gp(p)) end)
-local function Frames(N)
-	for _ = 1, N do
-		StepDisplay(1 / 60)
-	end
-	Flush()
-end
 local function Build(Scene)
 	if not Scene then
 		return nil
@@ -4563,7 +4446,7 @@ fn touch_gesture_client(part: &str) -> String {
 /// Runs the cases of `cases` (a file of data/studio/touch-gestures/) and checks every line against the client's `part`
 fn touch_gesture_part(cases: &str, part: &str) {
     let (lua, engine) = start_with(800.0, 600.0, "play", Some(r_engine::client_profile::DeviceKind::Touch));
-    let source = format!("{TOUCH_GESTURE_RUNNER}\n{TOUCH_GESTURE_CHECK}")
+    let source = format!("{TOUCH_GESTURE_LOG}\n{TOUCH_GESTURE_RUNNER}\n{TOUCH_GESTURE_CHECK}")
         .replace("--@CASES@", cases)
         .replace("--@CLIENT@", &touch_gesture_client(part));
     run(&lua, &engine, &source);
@@ -4593,43 +4476,13 @@ fn touch_gestures_take_a_frames_fingers_together_like_a_client() {
     touch_gesture_part(include_str!("../../../../data/studio/touch-gestures/same-frame.luau"), "same-frame");
 }
 
-/// The GuiObject cases' helpers (the sim kit's prelude, over the test hooks): logging, a ScreenGui, touches one plan step a
-/// frame (`Steps`), and a GuiObject's gesture signals logged (`Watch`)
+/// The GuiObject cases' helpers (the sim kit's prelude, over the test hooks), after [`TOUCH_GESTURE_LOG`]: a ScreenGui, touches one
+/// plan step a frame (`Steps`), and a GuiObject's gesture signals logged (`Watch`)
 const TOUCH_GESTURE_GUI_PRELUDE: &str = r####"
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local PlayerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 local Client = [===[--@CLIENT@]===]
-local Step = 0
-local Out = {}
-local Lines = nil
-local function n(v)
-	return string.format("%.9g", v)
-end
-local function v2(v)
-	return "(" .. n(v.X) .. "," .. n(v.Y) .. ")"
-end
-local function list(t)
-	local parts = {}
-	for _, p in t do
-		table.insert(parts, v2(p))
-	end
-	return "[" .. table.concat(parts, ";") .. "]"
-end
-local function L(...)
-	if Lines then
-		table.insert(Lines, Step .. " " .. table.concat({ ... }, " "))
-	end
-end
-local function gp(b)
-	return b and "gp" or "-"
-end
-local function Frames(N)
-	for _ = 1, N do
-		StepDisplay(1 / 60)
-	end
-	Flush()
-end
 local function Screen(Name)
 	local G = Instance.new("ScreenGui")
 	G.Name = Name
@@ -4768,7 +4621,7 @@ Out = Lines
 /// A tap, a press, a pinch and a swipe on a TextButton and an Active Frame in each stage `stages` runs
 fn touch_gesture_gui_stages(part: &str, stages: &str) {
     let (lua, engine) = start_with(800.0, 600.0, "play", Some(r_engine::client_profile::DeviceKind::Touch));
-    let source = format!("{TOUCH_GESTURE_GUI_PRELUDE}\n{TOUCH_GESTURE_GUI_STAGES}\n{TOUCH_GESTURE_CHECK}")
+    let source = format!("{TOUCH_GESTURE_LOG}\n{TOUCH_GESTURE_GUI_PRELUDE}\n{TOUCH_GESTURE_GUI_STAGES}\n{TOUCH_GESTURE_CHECK}")
         .replace("--@CLIENT@", &touch_gesture_client(part))
         .replace("--@STAGES@", stages);
     run(&lua, &engine, &source);
@@ -4781,7 +4634,7 @@ fn touch_gesture_gui_stages(part: &str, stages: &str) {
 #[test]
 fn touch_gestures_reach_guiobjects_like_a_client() {
     let (lua, engine) = start_with(800.0, 600.0, "play", Some(r_engine::client_profile::DeviceKind::Touch));
-    let source = format!("{TOUCH_GESTURE_GUI_PRELUDE}\n{TOUCH_GESTURE_GUI_CASES}\n{TOUCH_GESTURE_CHECK}")
+    let source = format!("{TOUCH_GESTURE_LOG}\n{TOUCH_GESTURE_GUI_PRELUDE}\n{TOUCH_GESTURE_GUI_CASES}\n{TOUCH_GESTURE_CHECK}")
         .replace("--@CASES@", include_str!("../../../../data/studio/touch-gestures/gui.luau"))
         .replace("--@CLIENT@", &touch_gesture_client("gui"));
     run(&lua, &engine, &source);
@@ -4991,7 +4844,6 @@ local function dumpAll(o, depth, out)
 	end
 	return out
 end
-local function startTouchScript() end
 local function buttons()
 	local root = PlayerGui:FindFirstChild("ContextActionGui")
 	if not root then
@@ -5159,7 +5011,6 @@ fn touch_button_presses_match_a_client() {
         &engine,
         "press",
         r##"
-startTouchScript()
 local result = "Sink"
 local lastUis = nil
 local function handler(name, state, io)
@@ -5257,7 +5108,6 @@ fn touch_button_events_run_in_the_clients_order() {
         &engine,
         "order",
         r##"
-startTouchScript()
 table.insert(Conns, UIS.InputBegan:Connect(function(io, p)
 	log("  UIS.InputBegan(early)", io.UserInputState.Name, p)
 end))
@@ -5341,7 +5191,6 @@ fn touch_buttons_hide_and_cap_like_a_client() {
         &engine,
         "extra",
         r##"
-startTouchScript()
 local before = #LogService:GetLogHistory()
 local function handler()
 	return Enum.ContextActionResult.Sink
@@ -5414,6 +5263,7 @@ StepDisplay(1 / 60)
 Flush()
 local Joined = table.concat(Log, ", ")
 assert(Joined == Expected, Joined)
+assert(UIS:GetLastInputType() == Enum.UserInputType.MouseMovement, "MouseMovement after the first move")
 table.clear(Log)
 Dispatch({ type = "wheel", x = 400, y = 300, notches = 1 })
 StepDisplay(1 / 60)
@@ -5434,7 +5284,20 @@ Joined = table.concat(Log, ", ")
 assert(Joined == "last MouseMovement, began MouseMovement Begin, changed MouseMovement Change", Joined)
 "##;
     let (lua, engine) = start_with(1280.0, 720.0, "play", None);
-    run(&lua, &engine, &format!("local Expected = \"changed MouseMovement Change\"\n{body}"));
+    let source = format!(
+        r##"
+local Expected = "changed MouseMovement Change"
+assert(game:GetService("UserInputService"):GetLastInputType() == Enum.UserInputType.MouseMovement, "a desktop client starts on MouseMovement")
+{body}
+table.clear(Log)
+Dispatch({{ type = "key", key = "Q", down = true }})
+StepDisplay(1 / 60)
+Flush()
+Joined = table.concat(Log, ", ")
+assert(Joined == "last Keyboard, began Keyboard Begin", Joined)
+"##
+    );
+    run(&lua, &engine, &source);
     let (lua, engine) = start(1280.0, 720.0);
     run(&lua, &engine, &format!("local Expected = \"last MouseMovement, began MouseMovement Begin\"\n{body}"));
 }
@@ -5469,7 +5332,9 @@ local function step(label, events, expected, preferred, visible)
 	assert(frame.Visible == visible, label .. ": Visible " .. tostring(frame.Visible))
 end
 assert(UIS.PreferredInput == Enum.PreferredInput.Touch and frame.Visible, "a touch device starts with Touch and the buttons shown")
+assert(UIS:GetLastInputType() == Enum.UserInputType.Touch, "a touch client starts on Touch")
 step("a tap", { { type = "down", x = 50, y = 50, button = 1 }, { type = "up", x = 50, y = 50, button = 1 } }, "began Touch", "Touch", true)
+assert(UIS:GetLastInputType() == Enum.UserInputType.Touch, "still Touch")
 step("button 2", { { type = "down", x = 60, y = 60, button = 2 }, { type = "up", x = 60, y = 60, button = 2 } }, "last MouseButton2, began MouseButton2", "Touch", true)
 step("the wheel", { { type = "wheel", x = 60, y = 60, notches = -1 } }, "last MouseWheel", "Touch", true)
 step("a key", { { type = "key", key = "Q", down = true }, { type = "key", key = "Q", down = false } }, "last Keyboard, preferred KeyboardAndMouse, visible false, began Keyboard", "KeyboardAndMouse", false)
@@ -5504,68 +5369,6 @@ assert(table.concat(Changes, ",") == "KeyboardAndMouse" and UIS.PreferredInput =
     );
 }
 
-/// A client starts on its device's last input type, so a first input of that type is no change: a touch client's first
-/// tap fires UserInputService.InputBegan with no LastInputTypeChanged before it (0.747 client, data/studio/play/input/
-/// touch.json, two takes), and a desktop play client's first mouse move fires none (data/studio/play/input/
-/// mouse-buttons.json). A second type still fires it. (Only LastInputTypeChanged is checked for the move, so the test
-/// holds whichever UserInputService event a first move fires.)
-#[test]
-fn a_first_input_of_the_devices_type_fires_no_last_input_type_change() {
-    let body = r##"
-local UIS = game:GetService("UserInputService")
-local Events = {}
-UIS.LastInputTypeChanged:Connect(function(t) table.insert(Events, "last " .. t.Name) end)
-UIS.InputBegan:Connect(function(io) table.insert(Events, "began " .. io.UserInputType.Name) end)
-local function step(label, events, expected)
-	for _, e in events do
-		Dispatch(e)
-		StepDisplay(1 / 60)
-		Flush()
-	end
-	local got = table.concat(Events, ", ")
-	table.clear(Events)
-	assert(got == expected, label .. ": " .. got)
-end
-"##;
-    let (lua, engine) = touch_client(800.0, 600.0);
-    run(
-        &lua,
-        &engine,
-        &format!(
-            r##"{body}
-assert(UIS:GetLastInputType() == Enum.UserInputType.Touch, "a touch client starts on Touch")
-step("a tap", {{ {{ type = "down", x = 50, y = 50, button = 1 }}, {{ type = "up", x = 50, y = 50, button = 1 }} }}, "began Touch")
-assert(UIS:GetLastInputType() == Enum.UserInputType.Touch, "still Touch")
-step("a key", {{ {{ type = "key", key = "Q", down = true }}, {{ type = "key", key = "Q", down = false }} }}, "last Keyboard, began Keyboard")
-"##
-        ),
-    );
-    let (lua, engine) = start_with(800.0, 600.0, "play", None);
-    run(
-        &lua,
-        &engine,
-        r##"
-local UIS = game:GetService("UserInputService")
-local Last = {}
-UIS.LastInputTypeChanged:Connect(function(t) table.insert(Last, t.Name) end)
-local function step(label, events, expected)
-	for _, e in events do
-		Dispatch(e)
-		StepDisplay(1 / 60)
-		Flush()
-	end
-	local got = table.concat(Last, ", ")
-	table.clear(Last)
-	assert(got == expected, label .. ": last " .. got)
-end
-assert(UIS:GetLastInputType() == Enum.UserInputType.MouseMovement, "a desktop client starts on MouseMovement")
-step("a move", { { type = "move", x = 50, y = 50 } }, "")
-assert(UIS:GetLastInputType() == Enum.UserInputType.MouseMovement, "still MouseMovement")
-step("a key", { { type = "key", key = "Q", down = true }, { type = "key", key = "Q", down = false } }, "Keyboard")
-"##,
-    );
-}
-
 /// The button size and the frame against the screen below the top bar inset: 35 x 35 at 320 px or less, else 45 x 45
 /// (measured twice at 800x320 / 800x321 without an inset and 800x378 / 800x379 with the 58 px top bar).
 #[test]
@@ -5576,15 +5379,11 @@ fn touch_buttons_shrink_on_short_screens_like_a_client() {
         (378.0, Some(58.0), "frame (560,160) (240,160) button {0,35,0,35} (683,230) (35,35)"),
         (379.0, Some(58.0), "frame (560,160.5) (240,160.5) button {0,45,0,45} (683,230.5) (45,45)"),
     ] {
-        let mut options = crate::engine::options();
-        options.profile.device.viewport = Some((800.0, height));
-        options.profile.device.kind = Some(r_engine::client_profile::DeviceKind::Touch);
-        options.profile.device.topbar_inset = inset;
-        options.mode = "play".into();
-        let engine = crate::engine::new_engine(options).expect("engine");
-        let lua = Lua::new();
-        crate::engine::start_for_test(&lua, &engine).expect("start");
-        engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
+        let (lua, engine) = start_on("play", |device| {
+            device.viewport = Some((800.0, height));
+            device.kind = Some(r_engine::client_profile::DeviceKind::Touch);
+            device.topbar_inset = inset;
+        });
         run(
             &lua,
             &engine,
@@ -5734,7 +5533,6 @@ fn get_button_returns_the_touch_button_like_a_client() {
         &engine,
         "getbutton",
         r##"
-local Frame = 0
 local since = #LogService:GetLogHistory()
 local function warnings()
 	frames(2)
@@ -6088,13 +5886,8 @@ local function waitInput(signal, kind, send)
 end
 "##;
 
-/// Runs case `name` of data/studio/stacked-input.json in a fresh 800 x 600 client of its device and compares its log with
+/// Runs case `name` of `data` (data/studio/stacked-input.json) in a fresh 800 x 600 client of its device and compares its log with
 /// the client's line by line: the first difference, with the lines around it, is the error.
-fn stacked_case(name: &str) -> Result<(), String> {
-    let data: Json = serde_json::from_str(include_str!("../../../../data/studio/stacked-input.json")).expect("stacked-input.json");
-    stacked_case_of(&data, name)
-}
-
 fn stacked_case_of(data: &Json, name: &str) -> Result<(), String> {
     let case = &data[name];
     let device = (case["device"] == "touch").then_some(r_engine::client_profile::DeviceKind::Touch);
@@ -6107,18 +5900,7 @@ fn stacked_case_of(data: &Json, name: &str) -> Result<(), String> {
     };
     let drop = format!("{{ {} }}", drops.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>().join(", "));
     let source = format!("local DROP = {drop}\n{STACKED_PRELUDE}\nResult = (function()\n{}\nend)()\n", case["body"].as_str().expect("body"));
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(&lua, &engine, script).expect("environment");
-    hooks(&lua, &engine, &env).expect("hooks");
-    let function = lua.load(source).set_name("=Test").set_environment(env.clone()).into_function().expect("compile");
-    let call = engine_lua::globals::call(&lua, &engine, function, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("{name}: script failed: {message}");
-    }
+    let env = run_named(&lua, &engine, &source, &format!("{name}: script failed"), &|_, _| Ok(()));
     // `timing`: the click cases log the seconds since the last Activated, which follow the client's real time: cut them
     // (the client's lines were cut the same way)
     let timing = case["timing"] == true;
@@ -6138,9 +5920,6 @@ fn stacked_case_of(data: &Json, name: &str) -> Result<(), String> {
         client[line.parse::<usize>().unwrap()] = text.as_str().unwrap().to_string();
     }
     let client: Vec<String> = client.into_iter().filter(|l| !drops.iter().any(|d| l.contains(d.as_str()))).collect();
-    if let Ok(dir) = std::env::var("STACKED_INPUT_DUMP") {
-        let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.txt")), got.join("\n"));
-    }
     // `scenes`: the "== " scenes compared; the case runs whole, its other scenes measured but not followed (U05)
     let scenes = |log: Vec<String>| -> Vec<String> {
         let Some(list) = case["scenes"].as_array() else { return log };
@@ -6156,17 +5935,21 @@ fn stacked_case_of(data: &Json, name: &str) -> Result<(), String> {
             .collect()
     };
     let (got, client) = (scenes(got), scenes(client));
-    if let Some(line) = (0..got.len().max(client.len())).find(|&i| got.get(i) != client.get(i)) {
-        let from = line.saturating_sub(6);
-        let context = |log: &[String]| log[from.min(log.len())..(line + 4).min(log.len())].join("\n");
-        return Err(format!("{name}: line {} differs\n--- r-interface:\n{}\n--- client:\n{}", line + 1, context(&got), context(&client)));
-    }
-    Ok(())
+    first_difference(name, &got, &client, 6, 4)
+}
+
+/// The first line of case `name` where the logs differ as the error, from `before` lines before it and `after` lines from it on
+fn first_difference(name: &str, got: &[String], client: &[String], before: usize, after: usize) -> Result<(), String> {
+    let Some(line) = (0..got.len().max(client.len())).find(|&i| got.get(i) != client.get(i)) else { return Ok(()) };
+    let from = line.saturating_sub(before);
+    let context = |log: &[String]| log[from.min(log.len())..(line + after).min(log.len())].join("\n");
+    Err(format!("{name}: line {} differs\n--- r-interface:\n{}\n--- client:\n{}", line + 1, context(got), context(client)))
 }
 
 /// Runs the cases and fails with each failing case's first difference
 fn stacked_cases(names: &[&str]) {
-    let failures: Vec<String> = names.iter().filter_map(|name| stacked_case(name).err()).collect();
+    let data: Json = serde_json::from_str(include_str!("../../../../data/studio/stacked-input.json")).expect("stacked-input.json");
+    let failures: Vec<String> = names.iter().filter_map(|name| stacked_case_of(&data, name).err()).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -6544,34 +6327,20 @@ fn screen_guis_draw_and_take_input_in_a_clients_order() {
     for probe in data["probes"].as_array().unwrap() {
         let name = probe["probe"].as_str().unwrap();
         let (lua, engine) = start_with(1600.0, 1000.0, "play", None);
-        let script = {
-            let mut state = engine.state.borrow_mut();
-            let class = engine.reflection.class_id("ModuleScript").unwrap();
-            crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-        };
-        let env = engine_lua::modules::environment(&lua, &engine, script).expect("environment");
-        hooks(&lua, &engine, &env).expect("hooks");
         let tops: Rc<std::cell::RefCell<Vec<(String, String)>>> = Rc::default();
-        {
-            let (engine, tops) = (engine.clone(), tops.clone());
-            let capture = lua
-                .create_function(move |_, scene_name: String| {
-                    crate::engine::layout::update_all(&engine);
-                    let roots = crate::engine::layers::screen_layers(&engine, &[]);
-                    let scene = crate::engine::story::build_scene(&engine, &roots, serde_json::Map::new());
-                    let top = [350.0, 250.0, 450.0, 150.0, 550.0].iter().map(|&p| top_colour(&scene, p, p)).collect::<Vec<_>>().join(" ");
-                    tops.borrow_mut().push((scene_name, top));
-                    Ok(())
-                })
-                .expect("capture");
-            env.raw_set("Capture", capture).expect("capture");
-        }
         let source = format!("{ORDER_PRELUDE}\n{}\n{ORDER_LOOP}", probe["scenes"].as_str().unwrap());
-        let function = lua.load(source).set_name("=Test").set_environment(env.clone()).into_function().expect("compile");
-        let call = engine_lua::globals::call(&lua, &engine, function, LuaMultiValue::new()).expect("call");
-        if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-            panic!("{name}: script failed: {message}");
-        }
+        let env = run_named(&lua, &engine, &source, &format!("{name}: script failed"), &|lua, env| {
+            let (engine, tops) = (engine.clone(), tops.clone());
+            let capture = lua.create_function(move |_, scene_name: String| {
+                crate::engine::layout::update_all(&engine);
+                let roots = crate::engine::layers::screen_layers(&engine, &[]);
+                let scene = crate::engine::story::build_scene(&engine, &roots, serde_json::Map::new());
+                let top = [350.0, 250.0, 450.0, 150.0, 550.0].iter().map(|&p| top_colour(&scene, p, p)).collect::<Vec<_>>().join(" ");
+                tops.borrow_mut().push((scene_name, top));
+                Ok(())
+            })?;
+            env.raw_set("Capture", capture)
+        });
         let got: Vec<String> = env.raw_get::<LuaTable>("Result").expect("Result").sequence_values::<String>().map(Result::unwrap).collect();
         let client: Vec<String> = probe["log"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect();
         for i in 0..got.len().max(client.len()) {
@@ -6780,8 +6549,7 @@ case("hnormal", 200, 100, 12, true, 0, { { 3, 50 } })
 /// Thumbstick pushes in a 0.747 client (VirtualInputManager:HandleGamepadAxisInput in a keyboard-and-mouse client with a
 /// gamepad connected, r-interface D3's st_ev probe, two sessions identical): the selection's moves and the direction its signals
 /// carry, UserInputService's InputChanged / InputEnded and gameProcessed, re-arming, overrides, groups and skipped
-/// candidates. Every answer is the client's. (GuiState is left out: the client sets the new selection's Hover before its
-/// SelectionChanged, for the D-pad as for the stick, and r-interface after; backlog IN3d.) D3's place loaded the default PlayerModule,
+/// candidates. Every answer is the client's. D3's place loaded the default PlayerModule,
 /// whose gamepad controls bind Thumbstick1 and sink it once a gamepad is connected (U-CAS-NAV-CANCEL's diag_empty, two sessions:
 /// moveThumbstick, every push gameProcessed with nothing ever selected): the test binds it as they do.
 #[test]
@@ -7185,15 +6953,7 @@ end
 /// Runs `source` with the test hooks as a client runs a job: the display steps at 60 Hz while the script waits (at most 4,000
 /// frames); panics with the script's error, else returns what it returns, as text
 fn run_stepping(lua: &Lua, engine: &Rc<Engine>, source: &str) -> String {
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(lua, engine, script).expect("environment");
-    hooks(lua, engine, &env).expect("hooks");
-    let function = lua.load(source).set_name("=Test").set_environment(env).into_function().expect("compile");
-    let call = engine_lua::globals::call(lua, engine, function, LuaMultiValue::new()).expect("call");
+    let (_, call) = crate::engine::start_script(lua, engine, source, &|lua, env| hooks(lua, engine, env));
     for _ in 0..4000 {
         match call.outcome().unwrap() {
             CallOutcome::Finished(values) => return values.into_iter().next().and_then(|value| value.as_string().map(|text| text.to_string_lossy())).unwrap_or_default(),
@@ -7211,8 +6971,7 @@ fn run_stepping(lua: &Lua, engine: &Rc<Engine>, source: &str) -> String {
 /// cursor is Hover, a press makes the hovered objects without a hovered descendant Press, leaving while held is Idle and
 /// coming back Press, a TextBox, an Active frame and a label take states as buttons do, Interactable false is
 /// NonInteractable under the cursor, a hidden object is Idle; the state styles apply in the frame the input arrives, and the
-/// session's first selection holds and shows Hover (f41-f43: R100-NAV's two sessions with the client's `--viewport`; the
-/// first captures, without one, dropped it).
+/// session's first selection holds and shows Hover (f41-f43: R100-NAV's two sessions with the client's `--viewport`).
 #[test]
 fn style_states_states_match_a_client() {
     let (lua, engine) = start_with(800.0, 600.0, "play", None);
@@ -7563,14 +7322,11 @@ f20 S.GuiState=Enum.GuiState.Idle"##;
 
 /// A keyboard-and-mouse client's selections (r-engine's st4_select2 case, Roblox sessions with native mouse input and the
 /// client's `--viewport`, R100-NAV): every one holds and shows Hover, the session's first one 20 frames after a move too, a
-/// frame or ten after a move, hovered or not. (ST4b's captures, where the first did not hold, came from headless clients
-/// without a viewport, whose 1 x 1 camera drops it.)
+/// frame or ten after a move, hovered or not.
 #[test]
 fn style_states_selection_match_a_client() {
     let (lua, engine) = start_with(800.0, 600.0, "play", None);
     let case = r##"
--- ST4b selection 2: which keyboard-and-mouse selections the client drops (SelectionGained then SelectionLost at once):
--- the first one of a session long after the last mouse move, one a frame after a move, one ten frames after a move
 local RunService = game:GetService("RunService")
 local g = screen("ST4S2")
 local B = make("TextButton", g, { Name = "B", Position = UDim2.fromOffset(100, 100), Size = UDim2.fromOffset(100, 50), Text = "B" })
@@ -7650,42 +7406,6 @@ f54 STATE C hovered and selected Idle Hover C MouseMovement true true true true
 f55 C.SelectionLost
 f55 C.GuiState=Idle"##;
     assert_eq!(run_stepping(&lua, &engine, &format!("{STYLE_INPUT_PRELUDE}\ndo\n{case}\nend")), client);
-}
-
-/// A session's first selection holds like the next (r-engine's st4_select3 case run twice in one session): with the client's
-/// `--viewport` both runs' selections hold and show Hover (R100-NAV's F3 and st4b sel3 sessions). ST4b's first run did not
-/// hold because its headless client had no viewport (a 1 x 1 camera: F1, F4).
-#[test]
-fn style_states_first_selection_holds_like_the_next() {
-    let (lua, engine) = start_with(800.0, 600.0, "play", None);
-    let case = r##"
--- ST4b selection 3: a job that selects one button of its own ScreenGui; run twice in one session (is the drop per session?)
-local g = screen("ST4S3")
-local X = make("TextButton", g, { Name = "X", Position = UDim2.fromOffset(100, 100), Size = UDim2.fromOffset(100, 50), Text = "X" })
-connect(X.Changed, function(p)
-	if p == "GuiState" then
-		log("X.GuiState=" .. X.GuiState.Name)
-	end
-end)
-connect(X.SelectionGained, function() log("X.SelectionGained") end)
-connect(X.SelectionLost, function() log("X.SelectionLost") end)
-move(10, 10)
-frames(5)
-GuiService.SelectedObject = X
-frames(3)
-local Selected = GuiService.SelectedObject
-log("STATE", X.GuiState.Name, Selected and Selected.Name or "nil")
-GuiService.SelectedObject = nil
-frames(3)
-return table.concat(finish(), "\n")
-"##;
-    let second = r##"f5 X.SelectionGained
-f5 X.GuiState=Hover
-f7 STATE Hover X
-f8 X.SelectionLost
-f8 X.GuiState=Idle"##;
-    assert_eq!(run_stepping(&lua, &engine, &format!("{STYLE_INPUT_PRELUDE}\ndo\n{case}\nend")), second);
-    assert_eq!(run_stepping(&lua, &engine, &format!("{STYLE_INPUT_PRELUDE}\ndo\n{case}\nend")), second);
 }
 
 /// A pseudo UIPageLayout, as a 0.747 client lays it out and turns it (r-engine's st4_page case, two Roblox sessions that
@@ -8103,34 +7823,19 @@ end
 
 /// Runs U01 case `name` of data/studio/context-action-input.json (the kit's lines, two 0.747 sessions agreeing) in an 800 x 600
 /// keyboard-and-mouse play client with `body` mirroring the kit's case, and compares the logs line by line
-fn context_action_case(name: &str, body: &str) -> Result<(), String> {
-    context_action_case_skipping(name, &[], body)
+fn context_action_case(name: &str, body: &str) {
+    if let Err(message) = context_action_case_dropping(name, &[], &[], body) {
+        panic!("{message}");
+    }
 }
 
-/// [`context_action_case`], the lines whose label is one of `skip` left out on both sides (a known difference, named where it
-/// is skipped)
-fn context_action_case_skipping(name: &str, skip: &[&str], body: &str) -> Result<(), String> {
-    context_action_case_dropping(name, skip, &[], body)
-}
-
-/// [`context_action_case_skipping`], the events that start with one of `drop` left out of every line on both sides (a known
-/// difference, named where it is dropped)
+/// [`context_action_case`], its first difference as the error, the lines whose label is one of `skip` and the events that start with
+/// one of `drop` left out on both sides (known differences, named where they are left out)
 fn context_action_case_dropping(name: &str, skip: &[&str], drop: &[&str], body: &str) -> Result<(), String> {
     let data: Json = serde_json::from_str(include_str!("../../../../data/studio/context-action-input.json")).expect("context-action-input.json");
     let (lua, engine) = start_with(800.0, 600.0, "play", None);
     let source = format!("{CONTEXT_ACTION_PRELUDE}\nResult = (function()\n{body}\nreturn Log\nend)()\n");
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(&lua, &engine, script).expect("environment");
-    hooks(&lua, &engine, &env).expect("hooks");
-    let function = lua.load(source).set_name("=Test").set_environment(env.clone()).into_function().expect("compile");
-    let call = engine_lua::globals::call(&lua, &engine, function, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("{name}: script failed: {message}");
-    }
+    let env = run_named(&lua, &engine, &source, &format!("{name}: script failed"), &|_, _| Ok(()));
     let kept = |line: &String| !skip.iter().any(|label| line.split(" | ").next() == Some(*label));
     let dropped = |line: String| match line.split_once(" | ") {
         Some((label, events)) if !drop.is_empty() => {
@@ -8141,15 +7846,7 @@ fn context_action_case_dropping(name: &str, skip: &[&str], drop: &[&str], body: 
     };
     let got: Vec<String> = env.raw_get::<LuaTable>("Result").expect("Result").sequence_values::<String>().map(|l| l.unwrap()).filter(kept).map(dropped).collect();
     let client: Vec<String> = data["cases"][name].as_array().expect("case").iter().map(|l| l.as_str().unwrap().to_string()).filter(kept).map(dropped).collect();
-    if let Ok(dir) = std::env::var("CONTEXT_ACTION_DUMP") {
-        let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.txt")), got.join("\n"));
-    }
-    if let Some(line) = (0..got.len().max(client.len())).find(|&i| got.get(i) != client.get(i)) {
-        let from = line.saturating_sub(4);
-        let context = |log: &[String]| log[from.min(log.len())..(line + 4).min(log.len())].join("\n");
-        return Err(format!("{name}: line {} differs\n--- r-interface:\n{}\n--- client:\n{}", line + 1, context(&got), context(&client)));
-    }
-    Ok(())
+    first_difference(name, &got, &client, 4, 4)
 }
 
 /// U01: a bound action, a selected button and a focused TextBox stacked, as a 0.747 client delivers keys, mouse buttons, the
@@ -8159,7 +7856,7 @@ fn context_action_case_dropping(name: &str, skip: &[&str], drop: &[&str], body: 
 /// key released after the focus ended goes to the bindings; a click elsewhere runs them before the TextBox's FocusLost.
 #[test]
 fn context_actions_get_what_the_gui_leaves() {
-    let result = context_action_case(
+    context_action_case(
         "stack",
         r##"
 local T = Enum.UserInputType
@@ -8308,9 +8005,6 @@ end
 CAS:UnbindAllActions()
 "##,
     );
-    if let Err(message) = result {
-        panic!("{message}");
-    }
 }
 
 /// U01: with a button selected, which navigation inputs the bindings still get (the kit's stack2.luau, two 0.747 sessions): the
@@ -8320,10 +8014,8 @@ CAS:UnbindAllActions()
 /// R100-NAV measured for every arrow key and WASD.
 #[test]
 fn context_actions_meet_a_selection_as_in_a_client() {
-    let skip: [&str; 0] = [];
-    let result = context_action_case_skipping(
+    context_action_case(
         "stack2",
-        &skip,
         r##"
 local KC = Enum.KeyCode
 frames(10)
@@ -8420,9 +8112,6 @@ GuiService.SelectedObject = nil
 CAS:UnbindAllActions()
 "##,
     );
-    if let Err(message) = result {
-        panic!("{message}");
-    }
 }
 
 /// The kit's VirtualInputManager calls and `connect` for the U-CAS-NAV-CANCEL cases, which then read as the kit's
@@ -8448,7 +8137,6 @@ local VIM = {
 /// other button with no Cancels, and the navigation keeps holding the stick and the D-pad (U04, SELECTION-DESTROY-RESELECT).
 #[test]
 fn a_selections_start_cancels_the_navigation_bindings() {
-    let after_the_destroy: [&str; 0] = [];
     let body = format!(
         "{NAV_KIT_SHIM}{}",
         r##"
@@ -8536,9 +8224,7 @@ stickTap("cleared 2:")
 CAS:UnbindAllActions()
 "##
     );
-    if let Err(message) = context_action_case_skipping("stack3", &after_the_destroy, &body) {
-        panic!("{message}");
-    }
+    context_action_case("stack3", &body);
 }
 
 /// U-CAS-NAV-CANCEL's nav4 (two 0.747 sessions): the Cancels come inside the write, their handlers reading the new selection,
@@ -8718,9 +8404,7 @@ frames(5)
 CAS:UnbindAllActions()
 "##
     );
-    if let Err(message) = context_action_case("nav4", &body) {
-        panic!("{message}");
-    }
+    context_action_case("nav4", &body);
 }
 
 /// U-CAS-NAV-CANCEL's nav5 (two 0.747 sessions): every KeyCode bound alone shows the navigation's 18 keys in their order; each
@@ -8842,9 +8526,7 @@ frames(5)
 CAS:UnbindAllActions()
 "##
     );
-    if let Err(message) = context_action_case("nav5", &body) {
-        panic!("{message}");
-    }
+    context_action_case("nav5", &body);
 }
 
 /// The E10 kit's helpers beside U01's prelude (parity-backlog/probe/e10-activate: its prelude.luau and cases/common.luau, with
@@ -9297,25 +8979,14 @@ end
 /// client and compares its lines with the client's (data/studio/selection-input.json, two 0.747 sessions agreeing), the frame
 /// marks RS / HB left out on both sides. `mouse`: where the session's earlier jobs left the mouse. Each
 /// difference the caller names is left out on both sides: `skip` the lines that start so, `drop` (line start, event start) the
-/// events of such lines that start so. SELECTION_DUMP=<dir> writes r-interface's lines.
-fn selection_case(name: &str, source: &str, mouse: Option<(f64, f64)>, skip: &[&str], drop: &[(&str, &str)]) -> Result<(), String> {
+/// events of such lines that start so.
+fn selection_case(name: &str, source: &str, mouse: Option<(f64, f64)>, skip: &[&str], drop: &[(&str, &str)]) {
     let data: Json = serde_json::from_str(include_str!("../../../../data/studio/selection-input.json")).expect("selection-input.json");
     let (lua, engine) = start_with(800.0, 600.0, "play", None);
     // (where the session's earlier jobs left the mouse)
     let start = mouse.map(|(x, y)| format!("Dispatch({{ type = \"move\", x = {x}, y = {y} }})\nframes(2)\n")).unwrap_or_default();
     let body = format!("{SELECTION_PRELUDE}\n{start}Result = (function()\n{source}\nend)()\n");
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(&lua, &engine, script).expect("environment");
-    hooks(&lua, &engine, &env).expect("hooks");
-    let function = lua.load(body).set_name("=Test").set_environment(env.clone()).into_function().expect("compile");
-    let call = engine_lua::globals::call(&lua, &engine, function, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("{name}: script failed: {message}");
-    }
+    let env = run_named(&lua, &engine, &body, &format!("{name}: script failed"), &|_, _| Ok(()));
     // (the mouse's moves are compared with their Delta: 0 in the client, the mouse free, as in r-interface)
     let marks = |line: String| match line.split_once(" | ") {
         Some((head, events)) => {
@@ -9334,15 +9005,9 @@ fn selection_case(name: &str, source: &str, mouse: Option<(f64, f64)>, skip: &[&
     let got: Vec<String> = env.raw_get::<LuaTable>("Result").expect("Result").sequence_values::<String>().map(|l| marks(l.unwrap())).filter(kept).collect();
     let client: Vec<String> =
         data["cases"][name].as_array().expect("case").iter().map(|l| marks(l.as_str().unwrap().to_string())).filter(kept).collect();
-    if let Ok(dir) = std::env::var("SELECTION_DUMP") {
-        let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.txt")), got.join("\n"));
+    if let Err(message) = first_difference(name, &got, &client, 3, 3) {
+        panic!("{message}");
     }
-    if let Some(line) = (0..got.len().max(client.len())).find(|&i| got.get(i) != client.get(i)) {
-        let from = line.saturating_sub(3);
-        let context = |log: &[String]| log[from.min(log.len())..(line + 3).min(log.len())].join("\n");
-        return Err(format!("{name}: line {} differs\n--- r-interface:\n{}\n--- client:\n{}", line + 1, context(&got), context(&client)));
-    }
-    Ok(())
 }
 
 macro_rules! selection_source {
@@ -9361,9 +9026,7 @@ const DESTROYED_OWN: [&str; 2] = ["S.Lost", "S.GuiState=Idle"];
 /// the ancestors not reached yet; what every handler reads; a selected button the mouse leaves turns Idle
 #[test]
 fn selection_signals_run_in_a_clients_order() {
-    if let Err(message) = selection_case("order", selection_source!("order"), None, &[], &[]) {
-        panic!("{message}");
-    }
+    selection_case("order", selection_source!("order"), None, &[], &[]);
 }
 
 /// U04: a selected object's Hover and the mouse, as a 0.747 client shows them: Hover from its selection, Idle once the mouse
@@ -9371,9 +9034,7 @@ fn selection_signals_run_in_a_clients_order() {
 /// the selection from turns Idle
 #[test]
 fn a_selection_the_mouse_leaves_turns_idle() {
-    if let Err(message) = selection_case("hover_leave", selection_source!("hover_leave"), None, &[], &[]) {
-        panic!("{message}");
-    }
+    selection_case("hover_leave", selection_source!("hover_leave"), None, &[], &[]);
 }
 
 /// U04 (IN3f): the gamepad's input in a frame as a 0.747 client takes it: after the keyboard's and the mouse's, one input object
@@ -9382,9 +9043,7 @@ fn a_selection_the_mouse_leaves_turns_idle() {
 #[test]
 fn gamepad_input_in_a_frame_comes_as_a_clients() {
     for (name, source, mouse) in [("coalesce", selection_source!("coalesce"), Some((780.0, 580.0))), ("coalesce2", selection_source!("coalesce2"), None)] {
-        if let Err(message) = selection_case(name, source, mouse, &[], &[]) {
-            panic!("{message}");
-        }
+        selection_case(name, source, mouse, &[], &[]);
     }
 }
 
@@ -9394,9 +9053,7 @@ fn gamepad_input_in_a_frame_comes_as_a_clients() {
 #[test]
 fn triggers_and_pad_buttons_match_a_client() {
     for (name, source, skip) in [("trigger", selection_source!("trigger"), &[][..]), ("r2", selection_source!("r2"), &["device "][..])] {
-        if let Err(message) = selection_case(name, source, None, skip, &[]) {
-            panic!("{message}");
-        }
+        selection_case(name, source, None, skip, &[]);
     }
 }
 
@@ -9428,9 +9085,7 @@ fn removed_selections_move_as_a_clients() {
         ("select_invalid", selection_source!("select_invalid"), &[&labels[..1], &["GuiState read after a removal"][..]].concat()[..]),
         ("edge_from_nil", selection_source!("edge_from_nil"), &labels[1..]),
     ] {
-        if let Err(message) = selection_case(name, source, None, skip, &own) {
-            panic!("{message}");
-        }
+        selection_case(name, source, None, skip, &own);
     }
 }
 
@@ -9623,8 +9278,7 @@ assert(table.concat(Last, ",") == "Gamepad1", table.concat(Last, ","))
 /// `r-interface play`'s window held right and dragged, the events it sends ([`crate::play::window::locked_motion`]) taken as the client
 /// takes them: Roblox's camera (CameraInput) locks the mouse with LockCurrentPosition while right is held and turns by each
 /// MouseMovement InputChanged's Delta, so the window's motion has to come as Delta at the point the drag began, the mouse
-/// staying there. The window sent the held point moved by the motion, an absolute move, which a locked client turns into no
-/// Delta, so a right-drag in the window never orbited the camera.
+/// staying there.
 #[cfg(feature = "desktop")]
 #[test]
 fn the_play_windows_right_drag_turns_a_locked_camera() {

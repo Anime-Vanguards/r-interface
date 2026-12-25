@@ -2,7 +2,6 @@
 -- The top bar and the insets it gives a ScreenGui, in a playing client of 800 x 600 whose top bar is 58 px high (the inset the docs of
 -- GuiService:GetInsetArea show). From create.roblox.com/docs/reference/engine.
 
-local GuiService = game:GetService("GuiService")
 local StarterGui = game:GetService("StarterGui")
 local BAR = 58
 
@@ -60,7 +59,7 @@ Case("ScreenGui.IgnoreGuiInset", "ScreenInsets is set to CoreUISafeInsets, effec
 	Near(Place, Vector2.zero, "top left with the inset ignored")
 	Near(Size, Vector2.new(800, 600), "size with the inset ignored")
 	Is(table.find(HitAt(400, BAR - 2), A), "over the bar")
-end, { covers = { "ScreenGui.ScreenInsets" } })
+end, { covers = { "ScreenGui.ScreenInsets", "GuiBase2d.AbsolutePosition" } })
 
 Case("GuiService:GetGuiInset", "Note that the inset values supplied by this method only take effect on ScreenGuis that have their IgnoreGuiInset property set to false", function(Gui)
 	local TopLeft, BottomRight = GuiService:GetGuiInset()

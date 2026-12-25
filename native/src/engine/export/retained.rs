@@ -225,7 +225,7 @@ impl Versions {
 
     /// InvalidateAutomaticContent: the memo of `id` and its ancestors; their ScrollingFrames
     /// re-export (their zeroSensitive may change).
-    fn invalidate_automatic_content(&mut self, reflection: &Reflection, state: &State, id: InstanceId) {
+    fn invalidate_automatic_content(&mut self, state: &State, id: InstanceId) {
         if self.automatic.is_empty() {
             return;
         }
@@ -238,7 +238,6 @@ impl Versions {
             }
             node = instance.parent;
         }
-        let _ = reflection;
     }
 
     /// InvalidateTree: every export of the subtree (paths, parents).
@@ -283,7 +282,7 @@ impl Versions {
         let geometry = name.is_some_and(|n| self.names.geometry.contains(&n));
         self.bump(state, id, !geometry);
         if name == Some(self.names.automatic_size) {
-            self.invalidate_automatic_content(reflection, state, id);
+            self.invalidate_automatic_content(state, id);
         }
         if name == Some(self.names.name) || (name.is_some() && name == self.names.safe_area) {
             self.invalidate_tree(state, id);
@@ -319,7 +318,7 @@ impl Versions {
             self.lighting_sky_changed(state);
         }
         for parent in [old, new].into_iter().flatten() {
-            self.invalidate_automatic_content(reflection, state, parent);
+            self.invalidate_automatic_content(state, parent);
         }
         for parent in [old, new].into_iter().flatten() {
             self.touch(reflection, state, parent, None);
@@ -388,7 +387,7 @@ impl Retained {
     /// What changed since the last build under `ids` that the export draws, at most `limit` instances ([`changed_under`]
     /// marks): a change inside a hidden GuiObject ([`hidden`]) is left out, the export never visits its descendants, and
     /// a change of the object itself counts. A session leaves its screen GUI clean when there is none (session.rs
-    /// `screen_changed`); its `R_INTERFACE_SESSION_BUILT_WHY=1` line names them.
+    /// `screen_changed`).
     ///
     /// [`changed_under`]: Retained::changed_under
     pub fn shown_changes(&self, engine: &Engine, ids: &[InstanceId], limit: usize) -> Vec<InstanceId> {

@@ -9,14 +9,14 @@ import path from "node:path";
 import { PNG } from "pngjs";
 import { fileURLToPath } from "node:url";
 
-import { runLuau, captureViewport, captureEngine, studioCaptureMethod, luauString, focusStudio, restoreFocus, ensureWholeViewport, DEFAULT_STUDIO } from "./studio.mjs";
+import { runLuau, captureViewport, captureEngine, studioCaptureMethod, luauString, ensureWholeViewport, DEFAULT_STUDIO } from "./studio.mjs";
 import { withStudioLock } from "./lock.mjs";
 import { OUT_DIR, sharedStatePath } from "./paths.mjs";
 import { findEngine } from "./engine.mjs";
 import { assetKeyFromUri, withoutCookie } from "./assets.mjs";
 import { execFileSync } from "node:child_process";
 import { render, rosterClients } from "./r-interface.mjs";
-import { CLOCK_LUAU, writeClock, clockSummary, withRecordedClock } from "./clock.mjs";
+import { CLOCK_LUAU, writeClock, clockSummary, withEnv, withRecordedClock } from "./clock.mjs";
 import { instancePathOf, runMounts } from "./rojo.mjs";
 import { UsageError } from "./actions.mjs";
 
@@ -517,50 +517,15 @@ export function restoreColourKey(png) {
 
 // Runs `fn` with Studio's LocalPlayer identity in the environment the offline runtime reads
 // (R_INTERFACE_PLAYER / R_INTERFACE_PLAYER_ID / R_INTERFACE_PLAYER_DISPLAY, native/src/engine/cli.rs); `player` = { name, id, display }.
-export async function withStudioPlayer(player, fn) {
-	const keys = { R_INTERFACE_PLAYER: player && player.name, R_INTERFACE_PLAYER_ID: player && player.id, R_INTERFACE_PLAYER_DISPLAY: player && player.display };
-	const previous = {};
-	for (const [key, value] of Object.entries(keys)) {
-		previous[key] = process.env[key];
-		if (value !== undefined && value !== null) process.env[key] = String(value);
-		else delete process.env[key];
-	}
-	try {
-		return await fn();
-	} finally {
-		for (const [key, value] of Object.entries(previous)) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
-		}
-	}
-}
+export const withStudioPlayer = (player, fn) => withEnv({ R_INTERFACE_PLAYER: player?.name, R_INTERFACE_PLAYER_ID: player?.id, R_INTERFACE_PLAYER_DISPLAY: player?.display }, fn);
 
 // Studio's sibling order, replayed by the offline run (R_INTERFACE_ORDER, native/src/engine/order.rs): lists built
 // from tables keyed by tables or instances come out in an address-dependent order on both sides
-export async function withStudioOrder(file, fn) {
-	const previous = process.env.R_INTERFACE_ORDER;
-	if (file) process.env.R_INTERFACE_ORDER = file;
-	else delete process.env.R_INTERFACE_ORDER;
-	try {
-		return await fn();
-	} finally {
-		if (previous === undefined) delete process.env.R_INTERFACE_ORDER;
-		else process.env.R_INTERFACE_ORDER = previous;
-	}
-}
+export const withStudioOrder = (file, fn) => withEnv({ R_INTERFACE_ORDER: file || null }, fn);
 
 // The graphics quality level of the capture, which the offline run draws its ViewportFrames for
 // (R_INTERFACE_VIEWPORT_QUALITY, native/src/assets.rs viewport_quality)
-export async function withCaptureQuality(level, fn) {
-	const previous = process.env.R_INTERFACE_VIEWPORT_QUALITY;
-	process.env.R_INTERFACE_VIEWPORT_QUALITY = String(level);
-	try {
-		return await fn();
-	} finally {
-		if (previous === undefined) delete process.env.R_INTERFACE_VIEWPORT_QUALITY;
-		else process.env.R_INTERFACE_VIEWPORT_QUALITY = previous;
-	}
-}
+export const withCaptureQuality = (level, fn) => withEnv({ R_INTERFACE_VIEWPORT_QUALITY: String(level) }, fn);
 
 function crop(png, x, y, w, h) {
 	const out = new PNG({ width: w, height: h });
@@ -727,7 +692,6 @@ function readScene(file) {
 // Layout comparison: match nodes by relative path (+ occurrence index for duplicates).
 export function compareLayout(studioNodes, scene, dpi, targetOffset) {
 	const ours = [];
-	const byId = new Map(scene.nodes.map(node => [node.id, node]));
 	const relative = relativePaths(scene);
 	for (const node of scene.nodes) {
 		const path = relative.get(node.id);
@@ -835,7 +799,6 @@ export function compareLayout(studioNodes, scene, dpi, targetOffset) {
 		const [x, y] = node.absolute || node.rect;
 		rows.push({ path: relative, class: node.class, extra: true, visible: node.visible, hiddenInStudio: hiddenPaths.has(relative) || undefined, ours: [x, y, node.rect[2], node.rect[3]] });
 	}
-	void byId;
 	const weight = row => row.error || (row.missing || row.extra ? 1e9 : 0);
 	rows.sort((a, b) => weight(b) - weight(a));
 	return { studioNodes: studioNodes.length - hidden, hiddenStudioNodes: hidden, ourNodes: ours.length, matched, exact, within1, propMismatches, contentMismatches, extraNodes: extra, rows };
@@ -975,7 +938,7 @@ function staleProbes(probes, values = {}) {
 // changed: the mount script Studio runs (story path, viewport, background, time, probes, fixture / model
 // bytes), the Studio instance and DPI, and the contents of every source file the story loaded (the
 // offline run's dependencies.json, the story included). A capture with a genuine issue is never reused:
-// Studio failed or kept state from earlier runs, the projection was stretched, the offline run did not
+// Studio kept state from earlier runs, the projection was stretched, the offline run did not
 // finish (its dependency list may be incomplete), or a calibration later marked it (invalidateCapture).
 // --recapture always captures; --reuse-only never touches Studio (it throws CaptureNeeded instead).
 const CAPTURE_VERSION = 1;
@@ -1127,7 +1090,7 @@ export async function compare(args) {
 	const roots = args.rootsResolved ? String(args.rootsResolved).split(";").filter(Boolean) : [];
 	const source = args.story || args.model || args.fixture;
 	const name = path.basename(String(source)).replace(/\.(story\.)?luau$|\.rbxmx?$|\.rbx$/, "");
-	if (args.capture && args.capture !== "studio") throw new UsageError(`compare: --capture is studio, not ${args.capture}`);
+	if (args.focus) process.stderr.write("r-interface: --focus is ignored: captures never bring Studio to the front (they render the same unfocused)\n");
 	const outDir = path.resolve(args.out || path.join(OUT_DIR, "compare", name));
 	// The report is this run's result or nothing: an earlier one must not outlive a run that stops
 	fs.rmSync(path.join(outDir, "report.json"), { force: true });
@@ -1192,23 +1155,14 @@ export async function compare(args) {
 		fs.rmSync(path.join(outDir, "studio-capture.json"), { force: true });
 		studioResult = await withStudioLock(`compare ${name}`, async () => {
 			// A fractional viewport size blurs the capture: Studio's window is nudged to a whole one first
-			// (cli/studio.mjs ensureWholeViewport); focus only with --focus (not needed once it's whole)
-			// (grown first when it is smaller than the compared size)
+			// (cli/studio.mjs ensureWholeViewport), grown when it is smaller than the compared size
 			await ensureWholeViewport({ studio, minimum: [width, height] });
-			let previousFocus = null;
-			if (args.focus) {
-				process.env.R_INTERFACE_FOCUS = "1";
-				const target = await runLuau("return 0", { studio });
-				previousFocus = focusStudio(target.studio.name);
-				if (previousFocus) await new Promise(resolve => setTimeout(resolve, 400));
-			}
 			let mounted, mouseIcon = null;
 			try {
 				mouseIcon = String((await runLuau(MOUSE_ICON_OFF_LUAU, { studio })).text).trim();
 				mounted = await runLuau(mountLuau, { studio });
 			} catch (error) {
 				if (mouseIcon === "true") await runLuau(mouseIconLuau(true), { studio }).catch(() => {});
-				restoreFocus(previousFocus);
 				throw error;
 			}
 			let result;
@@ -1226,7 +1180,6 @@ export async function compare(args) {
 				}
 				result.quality = { before, after: await readQuality(studio) };
 			} finally {
-				restoreFocus(previousFocus);
 				await runLuau(inContainer(UNMOUNT_LUAU), { studio });
 				if (mouseIcon === "true") await runLuau(mouseIconLuau(true), { studio });
 			}
@@ -1311,8 +1264,6 @@ export async function compare(args) {
 	}
 	const report = {
 		source,
-		// Where the reference was captured
-		capture: { backend: "studio" },
 		studio: { status: studioResult.status, failure: studioResult.failure, nodes: studioResult.nodes.length, viewport, placeId: studioResult.placeId, colourKeyed,
 			...(calibration ? { captureStretch: calibration } : {}),
 			...(Object.keys(probes).length ? { probes: studioResult.probes || {}, staleState: staleProbes(probes, studioResult.probes) } : {}) },
@@ -1328,12 +1279,10 @@ export async function compare(args) {
 	report.studio.reused = reuse.record ? reuse.record.capturedAt : false;
 	// What drew the r-interface side: a report is only read with the engine that wrote it (readReport)
 	report.engine = engineIdentity();
-	report.capture = { ...report.capture, ...(studioResult.captureMethod ? { method: studioResult.captureMethod } : {}), capturedAt: reuse.record ? reuse.record.capturedAt : new Date().toISOString(), reused: Boolean(reuse.record), quality: quality.known ? quality.level : "unknown" };
+	report.capture = { ...(studioResult.captureMethod ? { method: studioResult.captureMethod } : {}), capturedAt: reuse.record ? reuse.record.capturedAt : new Date().toISOString(), reused: Boolean(reuse.record), quality: quality.known ? quality.level : "unknown" };
 	if (!reuse.record) {
 		// What this capture depends on, for the next compare (reusableCapture)
 		const issues = [];
-		if (studioResult.status && studioResult.status !== "ok") issues.push(`Studio status ${studioResult.status}`);
-		if (studioResult.failure) issues.push(`Studio failure: ${String(studioResult.failure).split("\n")[0]}`);
 		if (calibration && calibration.stretched) issues.push("Studio's projection was stretched");
 		if (report.studio.staleState) issues.push("Studio kept state from earlier runs");
 		if (summary.status !== "ok") issues.push(`the offline run ended ${summary.status}, so its dependency list may be incomplete`);

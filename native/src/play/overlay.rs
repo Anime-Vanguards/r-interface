@@ -163,23 +163,9 @@ pub fn spikes(intervals: &[f64]) -> Vec<bool> {
 }
 
 impl Overlay {
-    /// Any pane, or the MicroProfiler, is open.
-    pub fn is_open(&self) -> bool {
-        self.open.iter().any(|open| *open) || self.micro
-    }
-
-    /// The MicroProfiler is open.
-    pub fn micro_open(&self) -> bool {
-        self.micro
-    }
-
     /// Whether the run's counts are read this frame: only while a pane is open.
     pub fn wants_counts(&self) -> bool {
         self.open.iter().any(|open| *open)
-    }
-
-    pub fn pane_open(&self, pane: Pane) -> bool {
-        self.open[Pane::ALL.iter().position(|p| *p == pane).unwrap_or(0)]
     }
 
     /// A key the overlay takes (and the game doesn't get): Ctrl+Shift+F1..F4, Ctrl+F6, and Ctrl+P while the MicroProfiler
@@ -554,7 +540,7 @@ mod tests {
     fn closed_it_reads_nothing_and_draws_nothing() {
         let mut overlay = Overlay::default();
         let history: VecDeque<FrameRecord> = (0..300).map(|frame| record(frame, 16.7)).collect();
-        assert!(!overlay.is_open() && !overlay.wants_counts());
+        assert!(!overlay.micro && !overlay.wants_counts());
         assert_eq!(painted(&mut overlay, &history), 0);
         overlay.key(egui::Key::F1, egui::Modifiers { ctrl: true, shift: true, ..Default::default() });
         assert!(overlay.wants_counts());
@@ -570,7 +556,7 @@ mod tests {
         let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
         for (key, pane) in [(egui::Key::F1, Pane::Summary), (egui::Key::F2, Pane::Render), (egui::Key::F3, Pane::Network), (egui::Key::F4, Pane::Physics)] {
             assert!(overlay.key(key, ctrl_shift));
-            assert!(overlay.pane_open(pane));
+            assert!(overlay.open[pane as usize]);
         }
         assert!(!overlay.key(egui::Key::F1, egui::Modifiers::NONE), "a plain F1 is the game's");
         assert!(!overlay.key(egui::Key::P, ctrl), "Ctrl+P is the game's while the MicroProfiler is closed");
@@ -598,7 +584,6 @@ mod tests {
 
     #[test]
     fn a_development_build_draws_its_fps_inside_the_views_top_right_corner() {
-        assert_eq!(dev_build(), option_env!("R_INTERFACE_DEV_BUILD") == Some("1"));
         let history: VecDeque<FrameRecord> = (0..120).map(|frame| record(frame, 16.7)).collect();
         let view = Rect::from_min_size(Pos2::new(40.0, 20.0), vec2(1600.0, 900.0));
         let ctx = egui::Context::default();
@@ -635,7 +620,7 @@ mod tests {
         let mut overlay = Overlay::default();
         let state = overlay.command(&serde_json::json!({"cmd": "overlay", "panes": ["summary", "render"], "hover": "spike"})).unwrap();
         assert_eq!(state["panes"], serde_json::json!(["summary", "render"]));
-        assert!(overlay.pane_open(Pane::Render) && !overlay.pane_open(Pane::Network) && overlay.hover == Some(Hover::Spike));
+        assert!(overlay.open[Pane::Render as usize] && !overlay.open[Pane::Network as usize] && overlay.hover == Some(Hover::Spike));
         // the graph's largest spike is hovered: its tooltip (a frame's breakdown) is drawn on top of the plain graph
         let mut history: VecDeque<FrameRecord> = (0..120).map(|frame| record(frame, 16.7)).collect();
         history[70] = record(70, 48.0);

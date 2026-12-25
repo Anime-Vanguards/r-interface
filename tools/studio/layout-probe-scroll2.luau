@@ -54,11 +54,7 @@ return function(Target)
 
 	-- Fractional frame positions (physical half pixels) and CanvasPosition rounding
 	for _, FrameX in { 11, 12 } do
-		local Parent = Holder(140, 105)
-		local Row = Instance.new("Frame")
-		Row.BackgroundTransparency = 1
-		Row.Size = UDim2.fromScale(1, 1)
-		Row.Parent = Parent
+		Holder(140, 105) -- (empty: it keeps the cases after it at their recorded places in the grid)
 		for Index, Value in { 0.2, 0.4, 0.5, 1, 1.5, 2, 3, 0.9 } do
 			local Holder2 = Holder(140, 105)
 			Scroller(`Frac{FrameX}_{Value}`, {}, UDim2.fromOffset(300, 300), Vector2.new(Value, Value), Holder2, UDim2.fromOffset(FrameX - 10 + Index % 2, FrameX - 10))

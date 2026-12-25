@@ -124,20 +124,13 @@ pub enum SkiaGradient {
     },
 }
 
+/// `stops` as [`gradient_stops`] gives them: at least two, the first at 0 and the last at 1
 fn skia_stops(stops: &[[f64; 5]]) -> (Vec<f64>, Vec<Color>) {
-    let mut pos: Vec<f64> = stops.iter().map(|s| f(s[0])).collect();
-    let mut colors: Vec<Color> = stops
+    let pos: Vec<f64> = stops.iter().map(|s| f(s[0])).collect();
+    let colors: Vec<Color> = stops
         .iter()
         .map(|s| std::array::from_fn(|c| f(s[c + 1] / 255.0)))
         .collect();
-    if pos[0] > 0.0 {
-        pos.insert(0, 0.0);
-        colors.insert(0, colors[0]);
-    }
-    if *pos.last().unwrap() < 1.0 {
-        pos.push(1.0);
-        colors.push(*colors.last().unwrap());
-    }
     let mut positions = vec![0.0];
     let mut prev = 0.0;
     let mut uniform = true;
@@ -258,12 +251,6 @@ pub fn skia_linear_gradient(
     y1: f64,
     stops: &[[f64; 5]],
 ) -> SkiaGradient {
-    if stops.is_empty() {
-        return SkiaGradient::Empty;
-    }
-    if stops.len() == 1 {
-        return SkiaGradient::Solid(std::array::from_fn(|k| stops[0][k + 1] as u8));
-    }
     let (p0x, p0y, p1x, p1y) = (f(x0), f(y0), f(x1), f(y1));
     if p0x == p1x && p0y == p1y {
         return SkiaGradient::Empty;

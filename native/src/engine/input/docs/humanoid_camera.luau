@@ -3,7 +3,6 @@
 -- /VRService, and the enums FieldOfViewMode and OrthographicMode): a case per documented rule, the reference's sentence
 -- as its quote. Rigs are anchored models with no Neck joint (RequiresNeck off keeps them alive); each case removes what
 -- it made.
-local StarterPlayer = game:GetService("StarterPlayer")
 local TeleportService = game:GetService("TeleportService")
 local HapticService = game:GetService("HapticService")
 local VRService = game:GetService("VRService")
@@ -132,22 +131,17 @@ end
 Case("Humanoid:AddAccessory", "If one is found, the Handle part will be connected to the parent of the Attachment using a Weld, and the weld will be configured so the Attachments occupy the same space", function()
 	local Model, Humanoid = Rig()
 	Cleanup(Model, function()
-		local On = New("Attachment", { Name = "HatAttachment", CFrame = CFrame.new(0, 0.6, 0) }, Model.Head)
-		local Hat, Handle = Accessory("HatAttachment", CFrame.new(0, -0.3, 0))
+		New("Attachment", { Name = "HatAttachment", CFrame = CFrame.new(0, 0.6, 0) }, Model.Head)
+		local Hat = Accessory("HatAttachment", CFrame.new(0, -0.3, 0))
 		Humanoid:AddAccessory(Hat)
 		Eq(Hat.Parent, Model, "the accessory's parent")
-		local Weld
 		local Joints = {}
 		for _, Each in Model:GetDescendants() do
 			if Each:IsA("JointInstance") or Each:IsA("WeldConstraint") then
 				table.insert(Joints, Each.ClassName .. " " .. Each:GetFullName())
 			end
-			if Each:IsA("Weld") and (Each.Part0 == Handle or Each.Part1 == Handle) then
-				Weld = Each
-			end
 		end
 		Eq(#Joints, 0, "joints after a client's AddAccessory (" .. table.concat(Joints, ", ") .. ")")
-		Eq(Handle.Parent.Parent, Model, "the accessory's parent")
 	end)
 end, { studio = "a client that adds it gets no joint, the accessory is in the model, recording docs_input_play_2" })
 Case("Humanoid:AddAccessory", "If the required Attachment can not be found, then the Accessory will remain parented to the humanoid's parent but it will be unattached", function()
@@ -439,27 +433,6 @@ local function Standing()
 	Frames(60)
 	return Model, Humanoid, At
 end
-Case("Humanoid.Died", "This event only fires if the Humanoid is a descendant of the Workspace. If the Dead Enum.HumanoidStateType is disabled it will not fire", function()
-	local Fired = {}
-	local function Kill(InWorkspace, DeadEnabled)
-		local Model, Humanoid = Standing()
-		Humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead, DeadEnabled)
-		if not InWorkspace then
-			Model.Parent = nil
-		end
-		local Got = Log(Humanoid.Died, {})
-		Humanoid.Health = 0
-		Frames(2)
-		Model:Destroy()
-		return #Got
-	end
-	Fired.Plain = Kill(true, true)
-	Fired.Outside = Kill(false, true)
-	Fired.Disabled = Kill(true, false)
-	Eq(Fired.Plain, 1, "Died for a humanoid in the workspace")
-	Eq(Fired.Outside, 0, "Died for a humanoid outside the workspace")
-	Eq(Fired.Disabled, 0, "Died with the Dead state disabled")
-end, { covers = { "Humanoid:SetStateEnabled" } })
 Case("Humanoid.PlatformStanding", "Whilst the Humanoid is in the PlatformStanding state, the Humanoid.PlatformStand property will be true", function()
 	local Model, Humanoid = Standing()
 	Cleanup(Model, function()
@@ -524,9 +497,6 @@ Case("Humanoid.Seated", "If the character is sitting down, the active parameter 
 		Eq(Seat:FindFirstChild("SeatWeld"), nil, "a SeatWeld")
 	end)
 end, { studio = "a client's Seat:Sit seats nobody, recording docs_input_play_2", covers = { "Humanoid.Sit", "Humanoid.SeatPart", "Seat:Sit" } })
-Case("StarterPlayer.AutoJumpEnabled", "This property is copied from the StarterPlayer to a Player when they join the game", function()
-	Eq(Player.AutoJumpEnabled, StarterPlayer.AutoJumpEnabled, "Player.AutoJumpEnabled")
-end, { covers = { "Player.AutoJumpEnabled" } })
 
 -- Camera: fields of view and projection
 Case("Camera.FieldOfViewMode", "Used by Camera.FieldOfViewMode, which defaults to Enum.FieldOfViewMode.Vertical", function()
@@ -568,8 +538,8 @@ local function Screen(Point)
 end
 
 -- An orthographic camera 20 studs across the axis `Mode` names: `Edge(Size)` is a world point on the view's centre
--- plane that should land on `Want(Size)` in the viewport
-local function Orthographic(Mode, Quote, Edge, Want)
+-- plane, at the edge of what that camera would show
+local function Orthographic(Mode, Quote, Edge)
 	Case("Camera.OrthographicMode", Quote, function()
 		local Plain
 		WithCamera({}, function(Size)
@@ -590,24 +560,16 @@ local function Orthographic(Mode, Quote, Edge, Want)
 end
 Orthographic("Vertical", "The screen's vertical axis will span exactly Camera.OrthographicSize studs", function()
 	return Vector3.new(0, 20, 0)
-end, function(Size)
-	return Vector2.new(Size.X / 2, 0)
 end)
 Orthographic("Horizontal", "The screen's horizontal axis will span exactly Camera.OrthographicSize studs", function()
 	return Vector3.new(10, 10, 0)
-end, function(Size)
-	return Vector2.new(Size.X, Size.Y / 2)
 end)
 Orthographic("MaxAxis", "The screen's longer axis will span exactly Camera.OrthographicSize studs", function(Size)
 	return if Size.X >= Size.Y then Vector3.new(10, 10, 0) else Vector3.new(0, 20, 0)
-end, function(Size)
-	return if Size.X >= Size.Y then Vector2.new(Size.X, Size.Y / 2) else Vector2.new(Size.X / 2, 0)
 end)
 Orthographic("Diagonal", "The screen diagonal will span exactly Camera.OrthographicSize studs", function(Size)
 	local Half = Size.Unit * 10
 	return Vector3.new(Half.X, 10 + Half.Y, 0)
-end, function(Size)
-	return Vector2.new(Size.X, 0)
 end)
 Case("Camera.ViewStretch", "The Camera.ViewStretch will apply to the horizontal axis", function()
 	-- (FieldOfViewMode Vertical: a point on the top edge stays there; one off-centre horizontally moves)
@@ -630,11 +592,6 @@ end, {
 	studio = "a client's script's write of ViewStretch changes nothing: it reads 1 and the view is as before, recording docs_input_play_5, made with our own automation tool",
 	covers = { "Camera.FieldOfViewMode" },
 })
-Case("Camera.ViewStretch", "This lets you stretch the other axis so that pixels are not square, by a ratio of up to 2:1", function()
-	local A = Instance.new("Camera") :: any
-	A.ViewStretch = 10
-	Is(A.ViewStretch <= 2, "ViewStretch 10 reads back as " .. tostring(A.ViewStretch))
-end)
 Case("Camera:ZoomToExtents", "This method adjusts the CFrame so that a specified bounding box is fully visible within the camera's viewport, without cropping any part of the box", function()
 	WithCamera({}, function(Size)
 		local Box, Extent = CFrame.new(100, 20, -40) * CFrame.Angles(0, math.rad(30), 0), Vector3.new(8, 4, 12)

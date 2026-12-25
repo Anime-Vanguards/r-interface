@@ -1,14 +1,10 @@
-//! Offline text measurement against frozen Studio datasets (data/studio/*.json), ported from the Luau
-//! reference tests runtime/tests/text_truncate.luau, text_bounds.luau and text_wrap.luau. Needs the
-//! installed Roblox Studio fonts, like the Luau tests, and text_wrap the cloud CJK fallback and the line gap
+//! Offline text measurement against frozen Studio datasets (data/studio/*.json). Needs the
+//! installed Roblox Studio fonts, and text_wrap the cloud CJK fallback and the line gap
 //! sets their cloud faces, downloaded when the asset cache lacks them.
 //!
-//! text_bounds / text_wrap only reported hit rates in Luau; here the hit counts (and the known misses)
-//! are pinned. The datasets were re-measured in Studio 0.746 (2026-11-09) with the same probes
-//! (tools/studio/measure-text.luau, measure-sweep.luau, measure-wrap.luau, layout-probe-ellipsis3.luau):
-//! text-bounds-1.5x.json 3570/3570, sweep-1.5x.json 4785/4785, wrap-1.5x.json 538/540. The faces with a line
-//! gap were measured on 2026-11-10 (tools/studio/measure-linegap.luau): text-bounds-linegap-1.5x.json
-//! 3059/3060 and text-bounds-linegap-1x.json 3047/3060.
+//! The datasets were re-measured in Studio 0.746 (2026-11-09) with the same probes
+//! (tools/studio/measure-text.luau, measure-sweep.luau, measure-wrap.luau, layout-probe-ellipsis3.luau). The faces
+//! with a line gap were measured on 2026-11-10 (tools/studio/measure-linegap.luau).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -67,12 +63,7 @@ fn family(name: &str) -> String {
     format!("rbxasset://fonts/families/{name}.json")
 }
 
-/// Luau `math.round` (half away from zero).
-fn round(value: f64) -> f64 {
-    value.round()
-}
-
-/// runtime/tests/text_truncate.luau: frozen Studio measurements, including sizes where
+/// Frozen Studio measurements, including sizes where
 /// ceil(unhinted advance) errs in both directions.
 #[test]
 fn text_truncate() {
@@ -84,17 +75,10 @@ fn text_truncate() {
     println!("text truncation: {count} Studio samples passed");
 }
 
-/// Every sample of a layout-probe-ellipsis3 dataset: "Ab", the ellipsis and "Ab…" as ordinary text, and
-/// the truncated label's width. Returns the sample count.
+/// Every sample of a layout-probe-ellipsis3 dataset (taken at device scale 1.5, its widths device pixels) is laid out as the
+/// client did: "Ab", the ellipsis and "Ab…" as ordinary text, the truncated label's width and that it is truncated. Returns the
+/// sample count.
 fn truncate_samples(engine: &mut TextEngine, file: &str) -> usize {
-    let (hits, total, misses) = truncate_samples_at(engine, file, 1.5);
-    assert_eq!(hits, total, "{file} misses: {misses:#?}");
-    total
-}
-
-/// The samples of an ellipsis dataset taken at device scale `scale` (its widths are device pixels) that r-interface
-/// lays out as the client did, all four widths and the truncation: (hits, total, first 25 misses).
-fn truncate_samples_at(engine: &mut TextEngine, file: &str, scale: f64) -> (usize, usize, Vec<String>) {
     let data = read_json(file);
     let faces: BTreeMap<&str, (&str, f64)> =
         [("SSP", ("SourceSansPro", 400.0)), ("MB", ("Montserrat", 700.0)), ("Fre", ("FredokaOne", 400.0))].into_iter().collect();
@@ -104,16 +88,14 @@ fn truncate_samples_at(engine: &mut TextEngine, file: &str, scale: f64) -> (usiz
         let (name, size) = key.split_once('_').unwrap();
         let (face_name, weight) = faces[name];
         let size: f64 = size.parse().unwrap();
-        // (the client's widths are logical pixels in single precision: times the scale they are a whole pixel but for that)
         let expected: Vec<f64> = expected.as_array().unwrap().iter().map(|value| value.as_f64().unwrap()).collect();
-        let expected: Vec<f64> = expected.iter().enumerate().map(|(index, &value)| if index < 4 { round(value) } else { value }).collect();
         let family = family(face_name);
         let mut ours = Vec::new();
         for text in ["Ab", "\u{2026}", "Ab\u{2026}"] {
-            let params = LayoutParams::new(text.as_bytes(), &family, weight, "normal", size, scale);
+            let params = LayoutParams::new(text.as_bytes(), &family, weight, "normal", size, 1.5);
             ours.push(engine.layout(&params, false).width);
         }
-        let mut params = LayoutParams::new(b"Ab Cdefghijklmnopqrstuvw", &family, weight, "normal", size, scale);
+        let mut params = LayoutParams::new(b"Ab Cdefghijklmnopqrstuvw", &family, weight, "normal", size, 1.5);
         params.max_width = Some(expected[4]);
         params.truncate = Truncate::AtEnd;
         let result = engine.layout(&params, false);
@@ -122,32 +104,35 @@ fn truncate_samples_at(engine: &mut TextEngine, file: &str, scale: f64) -> (usiz
         if ours[..] == expected[..4] && !result.fits && result.lines[0].truncated {
             hits += 1;
         } else if misses.len() < 25 {
-            misses.push(format!("{key} at {scale}x: client {:?}, ours {ours:?} (truncated {})", &expected[..4], result.lines[0].truncated));
+            misses.push(format!("{key}: client {:?}, ours {ours:?} (truncated {})", &expected[..4], result.lines[0].truncated));
         }
     }
-    (hits, total, misses)
+    assert_eq!(hits, total, "{file} misses: {misses:#?}");
+    total
 }
 
-/// runtime/tests/text_bounds.luau over one dataset: (hits, total, per-font hits/total, first 25 misses).
+/// Text widths over one dataset: (hits, total, per-font hits/total, first 25 misses).
 fn text_bounds(engine: &mut TextEngine, file: &str) -> (usize, usize, BTreeMap<String, (usize, usize)>, Vec<String>) {
     text_bounds_at(engine, file, 1.5)
 }
 
+fn weight(name: &str) -> f64 {
+    match name {
+        "Thin" => 100.0,
+        "ExtraLight" => 200.0,
+        "Light" => 300.0,
+        "Regular" => 400.0,
+        "Medium" => 500.0,
+        "SemiBold" => 600.0,
+        "Bold" => 700.0,
+        "ExtraBold" => 800.0,
+        "Heavy" => 900.0,
+        _ => panic!("weight {name}"),
+    }
+}
+
 /// A measure-text.luau dataset taken at Studio's DPI `scale` (a row may name its `family`, a cloud one).
 fn text_bounds_at(engine: &mut TextEngine, file: &str, scale: f64) -> (usize, usize, BTreeMap<String, (usize, usize)>, Vec<String>) {
-    let weights: BTreeMap<&str, f64> = [
-        ("Thin", 100.0),
-        ("ExtraLight", 200.0),
-        ("Light", 300.0),
-        ("Regular", 400.0),
-        ("Medium", 500.0),
-        ("SemiBold", 600.0),
-        ("Bold", 700.0),
-        ("ExtraBold", 800.0),
-        ("Heavy", 900.0),
-    ]
-    .into_iter()
-    .collect();
     let data = read_json(file);
     let strings = data["strings"].as_array().unwrap();
     let (mut hits, mut total) = (0, 0);
@@ -155,7 +140,7 @@ fn text_bounds_at(engine: &mut TextEngine, file: &str, scale: f64) -> (usize, us
     let mut misses = Vec::new();
     for row in data["rows"].as_array().unwrap() {
         let weight_name = row.get("weight").and_then(Value::as_str).unwrap_or("Regular");
-        let weight = weights[weight_name];
+        let weight = weight(weight_name);
         let font = row["font"].as_str().unwrap();
         let studio_size = row.get("S").and_then(Value::as_f64);
         let text_size = match studio_size {
@@ -167,7 +152,7 @@ fn text_bounds_at(engine: &mut TextEngine, file: &str, scale: f64) -> (usize, us
         for (index, text) in strings.iter().enumerate() {
             let text = text.as_str().unwrap();
             let width = widths[index].as_f64().unwrap();
-            let target = if studio_size.is_some() { width } else { round(width * scale) };
+            let target = if studio_size.is_some() { width } else { (width * scale).round() };
             let params = LayoutParams::new(text.as_bytes(), &family, weight, "normal", text_size, scale);
             let result = engine.layout(&params, false);
             let key = format!("{font}-{weight_name}");
@@ -208,17 +193,13 @@ fn text_bounds_dataset() {
 #[test]
 fn line_gap_faces() {
     let mut engine = line_gap_engine();
-    // Known miss: one Permanent Marker string at DPI 1.5 (1 px). (The 1x file's 13 Guru "Hello  " values that Studio
-    // measured narrower were a first TextBounds read after a Text change, re-measured with two reads.)
-    for (file, scale, known) in [
-        ("data/studio/text-bounds-linegap-1.5x.json", 1.5, ("PermanentMarker-Regular", 255)),
-        ("data/studio/text-bounds-linegap-1x.json", 1.0, ("", 255)),
-    ] {
+    // (The 1x file's 13 Guru "Hello  " values that Studio measured narrower were a first TextBounds read after a Text
+    // change, re-measured with two reads.)
+    for (file, scale) in [("data/studio/text-bounds-linegap-1.5x.json", 1.5), ("data/studio/text-bounds-linegap-1x.json", 1.0)] {
         let (_, total, per_font, misses) = text_bounds_at(&mut engine, file, scale);
         assert_eq!((per_font.len(), total), (12, 3060), "{file}");
         for (key, &(hit, count)) in &per_font {
-            let expected = if key == known.0 { known.1 } else { 255 };
-            assert_eq!((hit, count), (expected, 255), "{file} {key}: {misses:#?}");
+            assert_eq!((hit, count), (255, 255), "{file} {key}: {misses:#?}");
         }
     }
 }
@@ -227,16 +208,10 @@ fn line_gap_faces() {
 /// row names). Without them a layout falls back to another face.
 fn line_gap_engine() -> TextEngine {
     let rows = read_json("data/studio/text-bounds-linegap-1x.json");
-    let weight = |name: &Value| match name.as_str().unwrap() {
-        "Regular" => 400.0,
-        "Medium" => 500.0,
-        "SemiBold" => 600.0,
-        _ => 700.0,
-    };
     engine_with(|engine| {
         for row in rows["rows"].as_array().unwrap() {
             let family = row.get("family").and_then(Value::as_str).map_or_else(|| family(row["font"].as_str().unwrap()), str::to_string);
-            engine.layout(&LayoutParams::new(b"a", &family, weight(&row["weight"]), "normal", 20.0, 1.5), false);
+            engine.layout(&LayoutParams::new(b"a", &family, weight(row["weight"].as_str().unwrap()), "normal", 20.0, 1.5), false);
         }
     })
 }
@@ -253,7 +228,7 @@ fn text_bounds_sweep() {
     assert_eq!(per_font, expected);
 }
 
-/// runtime/tests/text_wrap.luau: wrapped layout against data/studio/wrap-1.5x.json.
+/// Wrapped layout against data/studio/wrap-1.5x.json.
 #[test]
 fn text_wrap() {
     // (measured again in a Roblox 0.747 client, quarter-pixel text, 2026-11-26: Studio 0.746 wrapped "a  b   c    d"
@@ -262,13 +237,9 @@ fn text_wrap() {
     assert_eq!((hits, total), (540, 540), "wrap-1.5x.json misses: {misses:#?}");
 }
 
-/// The wrapped layouts of a wrap dataset that have Studio's TextBounds, and the first misses.
+/// The wrapped layouts of a wrap dataset (taken at device scale 1.5) that have Studio's TextBounds, and the first misses.
 fn wrap_hits(file: &str) -> (usize, usize, Vec<String>) {
-    wrap_hits_at(file, 1.5)
-}
-
-/// wrap_hits for a dataset taken at device scale `scale`.
-fn wrap_hits_at(file: &str, scale: f64) -> (usize, usize, Vec<String>) {
+    let scale = 1.5;
     let data = read_json(file);
     let texts = data["texts"].as_array().unwrap();
     let mut engine = engine_with_cloud_fonts(texts);
@@ -284,8 +255,8 @@ fn wrap_hits_at(file: &str, scale: f64) -> (usize, usize, Vec<String>) {
         params.max_width = Some(number("w") * scale);
         params.max_height = Some(500.0 * scale);
         let result = engine.layout(&params, false);
-        let studio_x = round(number("bx") * scale * 100.0) / 100.0;
-        let studio_y = round(number("by") * scale * 100.0) / 100.0;
+        let studio_x = (number("bx") * scale * 100.0).round() / 100.0;
+        let studio_y = (number("by") * scale * 100.0).round() / 100.0;
         total += 1;
         if result.width == studio_x && result.height == studio_y {
             hits += 1;

@@ -1,5 +1,4 @@
-//! Dragging GuiObjects with the mouse (port of `runtime/input/drag.luau`): legacy
-//! GuiObject.Draggable and UIDragDetector.
+//! Dragging GuiObjects with the mouse: legacy GuiObject.Draggable and UIDragDetector.
 //!
 //! Measured (tools/interaction/experiments/drag.mjs, drag2.mjs, drag3.mjs):
 //!   - Draggable (Active = true, Draggable = true): pressing it fires DragBegin(Position) before

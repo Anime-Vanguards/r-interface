@@ -48,6 +48,11 @@ impl Places {
             item("ServerScriptService", &server),
             item("StarterPlayer", &item("StarterPlayerScripts", &script))
         );
+        self.write(name, &text, binary)
+    }
+
+    /// The place of `text`, as a .rbxl or a .rbxlx
+    pub(super) fn write(&self, name: &str, text: &str, binary: bool) -> PathBuf {
         let path = self.0.join(format!("{name}.{}", if binary { "rbxl" } else { "rbxlx" }));
         if binary {
             let (dom, _) = crate::engine::project::decode_model(text.as_bytes()).unwrap();
@@ -65,7 +70,7 @@ impl Places {
         args.play = true;
         args.engine.repo = Some(self.0.join("repo").to_string_lossy().into_owned());
         args.engine.client_profiles.push(r#"{"playerScripts":false}"#.into());
-        let mut host = Host::start_with(&args, None).unwrap();
+        let mut host = Host::start(&args).unwrap();
         let _ = host.mount(&args).unwrap();
         host
     }

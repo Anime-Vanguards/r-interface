@@ -120,7 +120,7 @@ _G.Public, _G.Private = Track("rbxassetid://4201"), Track("rbxassetid://4202")
         args.play = true;
         args.engine.repo = Some(repo.to_string_lossy().into_owned());
         args.engine.client_profiles.push(r#"{"playerScripts":false}"#.into());
-        let mut host = super::super::cli::Host::start_with(&args, None).unwrap();
+        let mut host = super::super::cli::Host::start(&args).unwrap();
         host.mount(&args).unwrap();
         for _ in 0..60 {
             host.handle(&json!({"cmd": "frame", "dt": 1.0 / 60.0, "events": []})).unwrap();

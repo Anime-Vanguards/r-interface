@@ -27,7 +27,7 @@ Case("UserInputService.DeviceAccelerationChanged", "acceleration: An InputObject
 	Eq(#Got, 1, "DeviceAccelerationChanged count")
 	Eq(Got[1][1].UserInputType, Enum.UserInputType.Accelerometer, "UserInputType")
 	Eq(Got[1][1].Position, Vector3.new(0.5, -1, 0.25), "Position")
-end, { covers = { "UserInputService.AccelerometerEnabled" } })
+end, { covers = { "UserInputService.AccelerometerEnabled", "Enum.UserInputType.Accelerometer" } })
 Case("UserInputService:GetDeviceAcceleration", "An InputObject describing the device's current acceleration, with Position representing the acceleration force on each local device axis", function()
 	Sense("acceleration", 0.25, 0.5, -0.75)
 	Eq(UIS:GetDeviceAcceleration().Position, Vector3.new(0.25, 0.5, -0.75), "Position")

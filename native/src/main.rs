@@ -12,27 +12,16 @@ struct Allocator;
 
 #[cfg(not(feature = "memtrace"))]
 mod heap {
-    use std::ffi::c_void;
-
     pub use libmimalloc_sys::{
         mi_collect, mi_free, mi_heap_malloc_aligned, mi_heap_realloc_aligned, mi_heap_zalloc_aligned,
-        mi_malloc, mi_malloc_aligned, mi_option_set, mi_option_set_default,
-        mi_option_set_enabled_default, mi_realloc, mi_realloc_aligned, mi_zalloc,
-        mi_zalloc_aligned,
+        mi_malloc, mi_malloc_aligned, mi_option_set, mi_option_set_default, mi_realloc,
+        mi_realloc_aligned, mi_zalloc, mi_zalloc_aligned,
     };
 
-    /// `libmimalloc-sys` 0.1.49 omits `mi_option_eager_commit` (3) and `mi_option_purge_delay` (15)
-    /// from its `extended.rs` bindings, though both occupy the same enum positions in mimalloc v2
-    /// and v3 (`mimalloc.h`): right after `mi_option_verbose` (2) and right before
-    /// `mi_option_use_numa_nodes` (16). Anchor them to the crate's named constants so an upstream
-    /// enum shift fails compilation.
-    const _: () = {
-        assert!(libmimalloc_sys::mi_option_verbose == 2);
-        assert!(libmimalloc_sys::mi_option_large_os_pages == 6);
-        assert!(libmimalloc_sys::mi_option_use_numa_nodes == 16);
-    };
-    pub const MI_OPTION_EAGER_COMMIT: libmimalloc_sys::mi_option_t =
-        libmimalloc_sys::mi_option_verbose + 1;
+    /// `libmimalloc-sys` 0.1.49 omits `mi_option_purge_delay` (15) from its `extended.rs` bindings: it
+    /// is right before `mi_option_use_numa_nodes` (16) in `mimalloc.h`. Anchor it to the crate's named
+    /// constant so an upstream enum shift fails compilation.
+    const _: () = assert!(libmimalloc_sys::mi_option_use_numa_nodes == 16);
     pub const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t =
         libmimalloc_sys::mi_option_use_numa_nodes - 1;
 
@@ -64,9 +53,6 @@ mod heap {
     pub fn plain(size: usize, align: usize) -> bool {
         align <= 16 && align <= size
     }
-
-    #[allow(dead_code)]
-    const _KEEP_VOID: *mut c_void = std::ptr::null_mut();
 }
 
 #[cfg(not(feature = "memtrace"))]
@@ -124,8 +110,6 @@ unsafe impl std::alloc::GlobalAlloc for Allocator {
 #[global_allocator]
 static GLOBAL: r_interface::memtrace::Tracing = r_interface::memtrace::Tracing(mimalloc::MiMalloc);
 
-extern crate mimalloc;
-
 /// A release batch runner reads its child's answer from stdout, so a child that cannot start (no
 /// usable state directory, say) answers its job with the error and exits. Any other process
 /// returns the error for `main` to report.
@@ -145,14 +129,12 @@ unsafe extern "C" {
 }
 
 fn main() -> anyhow::Result<()> {
-    // Ensure MSVC C++ operator new/delete overrides are linked and eager_commit = false is set
-    // synchronously before any threads start.
+    // Ensure MSVC C++ operator new/delete overrides are linked.
     #[cfg(all(windows, target_env = "msvc"))]
     unsafe {
         r_interface_mimalloc_cpp_new_init();
     }
-    // Commit mimalloc segments page by page instead of 32 MiB at once and retain freed pages briefly
-    // between runs (MIMALLOC_EAGER_COMMIT / MIMALLOC_PURGE_DELAY still override these defaults). A batch
+    // Retain freed pages briefly between runs (MIMALLOC_PURGE_DELAY still overrides this default). A batch
     // runner (`engine-batch`: the golden check's) keeps them 5 s: its next job, an engine and a VM of
     // the same size as the last, starts at once and takes the same pages again, where the short delay
     // had every job fault them in anew. Measured on the whole golden check in one threaded runner
@@ -167,7 +149,6 @@ fn main() -> anyhow::Result<()> {
     #[cfg(not(feature = "memtrace"))]
     unsafe {
         let batch_runner = std::env::args().nth(1).as_deref() == Some("engine-batch");
-        heap::mi_option_set_enabled_default(heap::MI_OPTION_EAGER_COMMIT, false);
         heap::mi_option_set_default(heap::MI_OPTION_PURGE_DELAY, if batch_runner { 5000 } else { 100 });
     }
     #[cfg(not(feature = "memtrace"))]

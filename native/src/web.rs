@@ -224,7 +224,7 @@ impl Story {
     fn frame(&mut self, shared: &mut Shared, dt: f64, events: Value, force: bool) -> Result<Value> {
         let started = Instant::now();
         let mut command = json!({"cmd": "frame", "dt": dt, "cadence": "display", "events": events});
-        prepare_command(&mut command, &self.scene, &mut self.presentation, self.last_drawn.as_ref());
+        self.presentation.prepare_command(&mut command, &self.scene, self.last_drawn.as_ref());
         let engine_at = Instant::now();
         let mut reply = self.host.handle(&command).context("session closed")?;
         let engine_ms = ms(engine_at);
@@ -274,12 +274,6 @@ impl Story {
         self.drawn += 1;
         Ok((frame.width, frame.height))
     }
-}
-
-/// headless.rs prepare_command: wheel events take their scroll owner from the presentation, every event
-/// carries the presentation state it was aimed at
-fn prepare_command(command: &mut Value, scene: &SceneStore, presentation: &mut ScrollPresentation, drawn: Option<&Value>) {
-    presentation.prepare_command(command, scene, drawn);
 }
 
 /// The canvas: a WebGL2 surface (Emscripten's EGL on `Module.canvas`) and a blit of the renderer's

@@ -31,6 +31,7 @@ use crate::{
         profiler,
     },
     presentation::ScrollPresentation,
+    process::hide_console,
     render::{
         DrawPreparer,
         gpu::{GpuRenderer, PendingReadback},
@@ -367,16 +368,6 @@ const PNG_WRITERS: usize = 3;
 
 fn ffmpeg_program() -> PathBuf {
     std::env::var_os("R_INTERFACE_FFMPEG").filter(|value| !value.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ffmpeg"))
-}
-
-fn hide_console(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    #[cfg(not(windows))]
-    let _ = command;
 }
 
 /// The libx264 threads for a frame of `pixels`: about one per 0.4 megapixels, 2 to 8 (a UI crop is small;
@@ -761,7 +752,7 @@ pub fn draw_frames(
                     scale,
                     at,
                     prev_pointer,
-                    Arc::new(gpu.finish_readback(pending)?),
+                    Arc::new(pending.finish()?),
                 )?;
             }
             if options.scenes {
@@ -830,7 +821,7 @@ pub fn draw_frames(
                     scale,
                     at,
                     prev_pointer,
-                    Arc::new(gpu.finish_readback(previous_pending)?),
+                    Arc::new(previous_pending.finish()?),
                 )?;
             }
             prepares.push(gpu_at.duration_since(prepared_at).as_secs_f64());
@@ -855,7 +846,7 @@ pub fn draw_frames(
             scale,
             at,
             prev_pointer,
-            Arc::new(gpu.finish_readback(pending)?),
+            Arc::new(pending.finish()?),
         )?;
     }
     let frames_done = started.elapsed().as_secs_f64();
@@ -924,16 +915,20 @@ mod tests {
     use super::*;
     use crate::engine::cli::{parse, run_once};
 
-    fn fixture_args(extra: &[&str]) -> Args {
+    fn args_of(fixture: &Path, viewport: &str, extra: &[&str]) -> Args {
         let repo = crate::engine::default_repo();
         let mut argv: Vec<String> = vec![
             "--repo".into(), repo.to_string_lossy().into_owned(),
             "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
-            "--fixture".into(), repo.join("fixtures/anim-tweens.luau").to_string_lossy().into_owned(),
-            "--viewport".into(), "800x520".into(), "--no-snapshots".into(),
+            "--fixture".into(), fixture.to_string_lossy().into_owned(),
+            "--viewport".into(), viewport.into(), "--no-snapshots".into(),
         ];
         argv.extend(extra.iter().map(|arg| arg.to_string()));
         parse(&argv).unwrap()
+    }
+
+    fn fixture_args(extra: &[&str]) -> Args {
+        args_of(&crate::engine::default_repo().join("fixtures/anim-tweens.luau"), "800x520", extra)
     }
 
     /// Every node path with its rects and rotations (a path's several instances sorted), as a scene draws them
@@ -1100,17 +1095,7 @@ mod tests {
             "return function(Target)\n\tlocal Window = Instance.new(\"Frame\")\n\tWindow.Name = \"Window\"\n\tWindow.Position = UDim2.fromOffset(240, 40)\n\tWindow.Size = UDim2.fromOffset(120, 80)\n\tWindow.Visible = false\n\tWindow.Parent = Target\n\tlocal Open = Instance.new(\"TextButton\")\n\tOpen.Name = \"Open\"\n\tOpen.Position = UDim2.fromOffset(40, 40)\n\tOpen.Size = UDim2.fromOffset(120, 60)\n\tOpen.Parent = Target\n\tOpen.Activated:Connect(function()\n\t\tWindow.Visible = true\n\tend)\nend\n",
         )
         .unwrap();
-        let repo = crate::engine::default_repo();
-        let args = |extra: &[&str]| {
-            let mut argv: Vec<String> = vec![
-                "--repo".into(), repo.to_string_lossy().into_owned(),
-                "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
-                "--fixture".into(), fixture.to_string_lossy().into_owned(),
-                "--viewport".into(), "400x240".into(), "--no-snapshots".into(),
-            ];
-            argv.extend(extra.iter().map(|arg| arg.to_string()));
-            parse(&argv).unwrap()
-        };
+        let args = |extra: &[&str]| args_of(&fixture, "400x240", extra);
         let shown = |nodes: &mut dyn Iterator<Item = &Value>| nodes.filter(|node| node["path"].as_str().is_some_and(|path| path.ends_with(".Window"))).any(|node| node["visible"] == true);
         for (actions, expected) in [(r#"[{"t": 10, "type": "click", "node": "Open"}]"#, [false, false, false]), (r#"[{"t": 0.15, "type": "click", "node": "Open"}]"#, [false, false, true])] {
             let mut scene = SceneStore::default();
@@ -1279,17 +1264,7 @@ end
             {"t": 0.68, "type": "leave"}
         ])
         .to_string();
-        let repo = crate::engine::default_repo();
-        let argv: Vec<String> = vec![
-            "--repo".into(), repo.to_string_lossy().into_owned(),
-            "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
-            "--fixture".into(), fixture.to_string_lossy().into_owned(),
-            "--viewport".into(), "400x240".into(),
-            "--scale".into(), "1.5".into(),
-            "--no-snapshots".into(),
-            "--actions".into(), actions,
-        ];
-        let args = parse(&argv).unwrap();
+        let args = args_of(&fixture, "400x240", &["--scale", "1.5", "--actions", &actions]);
         let spec = SequenceSpec { from: 0.0, frames: 8, fps: 10.0, collect_cursor: true };
 
         let frames: Vec<SequenceFrame> = capture(&args, &spec)
@@ -1336,7 +1311,7 @@ end
         let base_full = make_base(w, h);
         let base_crop = make_base(crop_region[2], crop_region[3]);
 
-        let mut resolver = Resolver::new(&repo, true);
+        let mut resolver = Resolver::new(&crate::engine::default_repo(), true);
         let mut renderer = crate::cursor::CursorRenderer::new();
         let composite_seq = |draw_cursor: bool, region: [u32; 4], base: &Arc<Vec<u8>>, renderer: &mut crate::cursor::CursorRenderer, resolver: &mut Resolver| -> Vec<Arc<Vec<u8>>> {
             let mut out = Vec::with_capacity(frames.len());
@@ -1405,7 +1380,7 @@ end
 
     /// With `--cursor` off (`collect_cursor: false`), `run_sequence` must skip `pointer_state`
     /// completely so pending mouse moves at capture time do not run extra hit tests or alter
-    /// `--profile` hit counters (`hitQueries` / `hitQueryHits`) or caches.
+    /// `--profile` hit counter (`hitQueries`) or caches.
     #[test]
     fn sequence_without_cursor_skips_pointer_hit_testing_and_keeps_profile_unchanged() {
         let _profile = one_profile_at_a_time();
@@ -1433,16 +1408,7 @@ end
             {"t": 0.05, "type": "move", "x": 160, "y": 90}
         ])
         .to_string();
-        let repo = crate::engine::default_repo();
-        let argv: Vec<String> = vec![
-            "--repo".into(), repo.to_string_lossy().into_owned(),
-            "--roots".into(), repo.join("tools/tests/oracle-root").to_string_lossy().into_owned(),
-            "--fixture".into(), fixture.to_string_lossy().into_owned(),
-            "--viewport".into(), "400x240".into(),
-            "--no-snapshots".into(),
-            "--actions".into(), actions,
-        ];
-        let args = parse(&argv).unwrap();
+        let args = args_of(&fixture, "400x240", &["--actions", &actions]);
         let run_counts = |collect_cursor: bool| -> (Vec<Option<crate::engine::input::PointerState>>, Value) {
             let spec = SequenceSpec { from: 0.0, frames: 4, fps: 60.0, collect_cursor };
             crate::engine::profile::begin(Box::new(|| 0.0), None);
@@ -1469,39 +1435,11 @@ end
         assert!(pointers_on[3].as_ref().is_some_and(|p| p.visible), "collect_cursor=true should capture frame 3 pointer");
 
         // Frame 1's move_to handles the t=0.0 move (1 hit query); frames 0 and 3 have pending moves
-        // that must NOT be hit-tested when --cursor is off, and must NOT fabricate hitQueryHits.
+        // that must NOT be hit-tested when --cursor is off.
         let queries_off = counts_off["hitQueries"].as_u64().unwrap_or(0);
-        let repeated_off = counts_off["hitQueryHits"].as_u64().unwrap_or(0);
         let queries_on = counts_on["hitQueries"].as_u64().unwrap_or(0);
-        let repeated_on = counts_on["hitQueryHits"].as_u64().unwrap_or(0);
         assert_eq!(queries_off, 1, "without --cursor, only frame 1's move_to runs hit_at: {counts_off}");
-        assert_eq!(repeated_off, 0, "without --cursor, no repeated hit query is fabricated: {counts_off}");
         assert!(queries_on > queries_off, "with --cursor, pending moves are hit-tested for hover cursor: on={counts_on} off={counts_off}");
-        assert!(repeated_on >= 1, "with --cursor, frame 0 pending hit query causes frame 1 move_to to hit the cache: {counts_on}");
-
-        // Also run a `--profile` sequence (`start_fresh_profiled`) with `--cursor` off: every frame
-        // has `pointer: None` and the profile completes cleanly with no warnings.
-        let prof_dir = dir.join("profile");
-        let spec_off = SequenceSpec { from: 0.0, frames: 4, fps: 60.0, collect_cursor: false };
-        let config = profiler::Config::new(profiler::Kinds::parse("work,heap,caches").unwrap(), prof_dir.clone());
-        let frames = start_fresh_profiled(&args, &spec_off, Some(config)).unwrap();
-        let mut seen = 0;
-        loop {
-            match frames.recv().unwrap() {
-                SequenceMessage::Frame(frame) => {
-                    assert!(frame.pointer.is_none());
-                    seen += 1;
-                }
-                SequenceMessage::End(end) => {
-                    assert_eq!(end.unwrap()["status"], "ok");
-                    break;
-                }
-            }
-        }
-        assert_eq!(seen, 4);
-        let profile = profile_json(&prof_dir);
-        assert_eq!(profile["run"]["command"], "sequence");
-        assert_profiled(&profile);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

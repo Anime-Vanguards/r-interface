@@ -27,6 +27,14 @@ fn float_hash(values: &[f32]) -> String {
             .collect::<Vec<_>>(),
     )
 }
+/// Adds `line` to the file the environment variable `variable` names; false when it names none
+fn list(variable: &str, line: impl FnOnce() -> String) -> bool {
+    use std::io::Write;
+    let Some(out) = std::env::var_os(variable) else { return false };
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
+    writeln!(file, "{}", line()).unwrap();
+    true
+}
 fn check_layer(actual: Option<ImageLayer>, expected: &Value, index: usize, mode: &str) {
     if expected.is_null() {
         assert!(actual.is_none(), "{mode} case {index}: unexpected layer");
@@ -48,10 +56,7 @@ fn check_layer(actual: Option<ImageLayer>, expected: &Value, index: usize, mode:
         ],
         "{mode} geometry {index}"
     );
-    if let Some(out) = std::env::var_os("R_INTERFACE_IMAGE_GOLDEN_FIELDS") {
-        use std::io::Write;
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
-        writeln!(file, "{mode} {index} 0 {} {}", expected["hash"].as_str().unwrap_or("none"), hash(&actual.rgba)).unwrap();
+    if list("R_INTERFACE_IMAGE_GOLDEN_FIELDS", || format!("{mode} {index} 0 {} {}", expected["hash"].as_str().unwrap_or("none"), hash(&actual.rgba))) {
         return;
     }
     // (a rounded image's pixels have no recorded hash)
@@ -85,10 +90,7 @@ fn canonical_js_image_goldens() {
         for (j, l) in levels.iter().enumerate() {
             // R_INTERFACE_RECORD_GOLDEN_FIELDS=<file> lists the mip hashes as they are now ("m<case>/<level> hash"), for
             // re-recording them after the mip rule changed
-            if let Some(out) = std::env::var_os("R_INTERFACE_RECORD_GOLDEN_FIELDS") {
-                use std::io::Write;
-                let mut file = std::fs::OpenOptions::new().create(true).append(true).open(out).unwrap();
-                writeln!(file, "m{i}/{j} {}", hash(&l.data)).unwrap();
+            if list("R_INTERFACE_RECORD_GOLDEN_FIELDS", || format!("m{i}/{j} {}", hash(&l.data))) {
                 continue;
             }
             assert_eq!(
@@ -122,10 +124,7 @@ fn canonical_js_image_goldens() {
                 // R_INTERFACE_IMAGE_GOLDEN_FIELDS=<file> lists the hashes of the gradient fields and of the drawn
                 // pixels as they are now (kind, case, quad, old, new per line) instead of comparing: for
                 // re-recording them after the gradient's shading changed
-                if let Some(out) = std::env::var_os("R_INTERFACE_IMAGE_GOLDEN_FIELDS") {
-                    use std::io::Write;
-                    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
-                    writeln!(file, "vertex {i} {j} {} {}", recorded.as_str().unwrap_or("none"), float_hash(&vertices)).unwrap();
+                if list("R_INTERFACE_IMAGE_GOLDEN_FIELDS", || format!("vertex {i} {j} {} {}", recorded.as_str().unwrap_or("none"), float_hash(&vertices))) {
                     continue;
                 }
                 assert_eq!(
@@ -137,19 +136,15 @@ fn canonical_js_image_goldens() {
         }
         let actual = serde_json::to_value(quads).unwrap();
         // (R_INTERFACE_IMAGE_GOLDEN_FIELDS lists a case's quads too, when they are not the recorded ones)
-        let listed = std::env::var_os("R_INTERFACE_IMAGE_GOLDEN_FIELDS");
-        if let Some(out) = &listed {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
-            writeln!(file, "quads {i} {}", serde_json::to_string(&actual).unwrap()).unwrap();
-        } else {
+        let listed = list("R_INTERFACE_IMAGE_GOLDEN_FIELDS", || format!("quads {i} {}", serde_json::to_string(&actual).unwrap()));
+        if !listed {
             assert_eq!(
                 actual.as_array().unwrap().len(),
                 c["quads"].as_array().unwrap().len(),
                 "quad count {i}"
             );
         }
-        for (j, q) in actual.as_array().unwrap().iter().enumerate().filter(|_| listed.is_none()) {
+        for (j, q) in actual.as_array().unwrap().iter().enumerate().filter(|_| !listed) {
             for field in ["x0", "y0", "x1", "y1", "u0", "v0", "u1", "v1"] {
                 assert_eq!(
                     f(&q[field]),
@@ -176,11 +171,7 @@ fn canonical_js_image_goldens() {
             SamplingGrid::pixels(9, 7),
             &mut cache.taps,
         );
-        if let Some(out) = std::env::var_os("R_INTERFACE_RECORD_GOLDEN_FIELDS") {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(out).unwrap();
-            writeln!(file, "q{i} \"{}\"", float_hash(&samples)).unwrap();
-        } else {
+        if !list("R_INTERFACE_RECORD_GOLDEN_FIELDS", || format!("q{i} \"{}\"", float_hash(&samples))) {
             assert_eq!(
                 float_hash(&samples),
                 c["sampleHash"].as_str().unwrap(),

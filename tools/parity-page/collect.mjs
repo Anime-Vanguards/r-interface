@@ -339,8 +339,7 @@ export async function siblingSites(source) {
 }
 
 // A cause ({ engine, category, group, case? }) as a link into its site: { site, href, label, failing }, `failing` while it doesn't
-// match, measured or not. A cause whose category, group or case the site doesn't have is a dead link and throws. The three sites
-// publish on their own, so a sibling's data may still be the format before this one (schema 1), which had these fields too.
+// match, measured or not. A cause whose category, group or case the site doesn't have is a dead link and throws.
 export function causeLink(cause, sites) {
 	const dead = (what) => new Error(`collect: dead link in tools/play/causes.json: ${cause.engine} has no ${what} (${JSON.stringify(cause)})`);
 	const data = sites[cause.engine];
@@ -356,11 +355,6 @@ export function causeLink(cause, sites) {
 	if (!at) throw dead(`case ${cause.case} in ${cat.id} / ${group.name}`);
 	return { site: cause.engine, href: `${href}#${anchor}`, label: `${label} › ${cause.case}`, failing: !(group.passing ?? []).includes(at) };
 }
-
-// The Studio probes for Play behaviours no scenario covers (tools/play/studio-probes.luau), a case each. One that Studio has
-// answered (data/studio/play/probes.json) matches when r-interface play's line reads as Studio's, as a scenario's step does;
-// every other one isn't measured.
-export { PROBES_FILE, studioProbes };
 
 // What the tools write of a scene they have nothing to compare for, each as the page's reason and, where it helps a reader, an
 // explanation. A text no line here knows stops the collect: add its line, with a reason from states.mjs.
@@ -607,7 +601,7 @@ export function studioCategory(records, { published = loadPublished(), installed
 	};
 }
 
-export async function collect(records, { repo, commit, measured = new Date().toISOString(), siblings, sites } = {}) {
+export async function collect(records, { repo, commit, measured = new Date().toISOString(), siblings } = {}) {
 	const version = readJson(join(ROOT, 'package.json')).version ?? null;
 	// (the cases that need a Studio install, as a PC with one found them: installed.mjs)
 	// (a checkout that cannot tell what it publishes of its files hashes them as they are: a group with such a file is stale there)
@@ -620,11 +614,8 @@ export async function collect(records, { repo, commit, measured = new Date().toI
 	const categories = recordedCategories(records, { installed });
 	const scenarios = loadScenarios();
 	const causes = loadCauses(scenarios);
-	if (!sites) {
-		if (!siblings && Object.keys(causes).length) throw new Error('collect: --siblings (or GITHUB_REPOSITORY_OWNER in CI) is needed to check tools/play/causes.json');
-		sites = siblings ? await siblingSites(siblings) : {};
-	}
-	sites = { ...sites, "r-interface": { categories } };
+	if (!siblings && Object.keys(causes).length) throw new Error('collect: --siblings (or GITHUB_REPOSITORY_OWNER in CI) is needed to check tools/play/causes.json');
+	const sites = { ...(siblings ? await siblingSites(siblings) : {}), "r-interface": { categories } };
 	const play = playCategory(records, sites, { scenarios, causes, installed });
 	categories.push(play.category);
 	const studio = studioCategory(records, { installed });

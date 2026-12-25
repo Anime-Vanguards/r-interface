@@ -225,12 +225,8 @@ impl Output {
         self.open.then_some(json!(true))
     }
 
-    /// The story opens again: no lines, nothing dropped or selected (the panel stays open or closed, its chips as they were)
-    pub fn reset(&mut self) {
-        self.clear();
-    }
-
-    /// Clear: every line so far goes
+    /// Clear, or the story opens again: every line so far goes, nothing dropped or selected (the panel stays open or closed,
+    /// its chips as they were)
     pub fn clear(&mut self) {
         self.first += self.lines.len() as u64;
         self.lines.clear();
@@ -559,7 +555,7 @@ mod tests {
         output.begin(&json!([line("print", "first run")]));
         output.receive(&json!({ "output": { "lines": [line("error", "boom")], "skipped": 0 } }));
         output.selection = Some((0, 1));
-        output.reset();
+        output.clear();
         assert_eq!(output.lines().count(), 0);
         assert!(output.rows.is_empty() && output.selection.is_none() && output.dropped == 0);
         assert!(output.open, "it stays open");
@@ -602,7 +598,7 @@ mod tests {
         };
         let mut panel = Output { open: true, ..Default::default() };
         let open = |panel: &mut Output, worker: &RuntimeWorker| {
-            panel.reset();
+            panel.clear();
             let ready = reply(worker);
             assert_eq!(ready["type"], "ready", "{ready}");
             panel.receive(&ready);

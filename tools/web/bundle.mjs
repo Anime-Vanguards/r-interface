@@ -11,8 +11,7 @@
 // engine mounts the whole tree as instances and reads a script only when it is required, so another
 // tab's module that was never required stays empty: the bundle covers what the story requires when it
 // mounts and runs for --time, plus every file the scan below finds). Eagerly read files (.meta.json,
-// models, project files, snapshots, data/) are included whole. Fonts: the cloud fonts the scenes use and
-// the cloud fallback.
+// models, project files, snapshots, data/) are included whole. Fonts: the cloud fonts the scenes use.
 // Images: the scenes', plus every rbxassetid literal of the required sources (what other
 // tabs and states show), resolved offline as the native app resolves them (`r-interface assets fetch
 // --offline`, cli/assets.mjs resolveAll), recorded in an image map the module reads (R_INTERFACE_WEB_IMAGES).
@@ -43,8 +42,6 @@ import { placeOf, placeRoots, readPlaces } from "../../cli/places.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
 const PART_BYTES = 12 * 1024 * 1024;
-// engine/text/fonts.rs CLOUD_FALLBACK_FILES (the registry loads the whole chain)
-const CLOUD_FALLBACK_IDS = ["123924484074402"];
 
 const sha256 = data => crypto.createHash("sha256").update(data).digest("hex");
 
@@ -101,7 +98,6 @@ function parseArgs(argv) {
 		else if (key === "--margin") args.margin = Number(value());
 		else if (key === "--controls") args.controls = JSON.parse(value());
 		else if (key === "--no-snapshots") args.snapshots = false;
-		else if (key === "--cloud-fallback") args.cloudFallback = true;
 		else if (key === "--explore") {
 			const text = value();
 			args.explore = JSON.parse(text.trim().startsWith("{") ? text : fs.readFileSync(text, "utf8"));
@@ -121,7 +117,7 @@ function parseArgs(argv) {
 // `explore`: {<story index> | "*": [{actions: [...], time}]}: extra native runs whose required modules
 // and scene images join the bundle (e.g. a click on every tab), since a module another tab requires
 // later would otherwise be an empty file in the page.
-export async function bundle({ stories, project = defaultProject(), out, place, viewport = "1200x900", scale = 1.5, time = 1, margin = 0, controls = {}, snapshots = true, explore = {}, cloudFallback = false, engine, web, log = message => console.error(message) }) {
+export async function bundle({ stories, project = defaultProject(), out, place, viewport = "1200x900", scale = 1.5, time = 1, margin = 0, controls = {}, snapshots = true, explore = {}, engine, web, log = message => console.error(message) }) {
 	const { stateDir } = await import(pathToFileURL(path.join(REPO, "cli", "paths.mjs")).href);
 	const { resolveAll } = await import(pathToFileURL(path.join(REPO, "cli", "assets.mjs")).href);
 	const { findNativeApp } = await import(pathToFileURL(path.join(REPO, "tools", "native-app", "config.mjs")).href);
@@ -248,7 +244,7 @@ export async function bundle({ stories, project = defaultProject(), out, place, 
 	if (snapshotDir) listTree(snapshotDir, () => true);
 	listTree(path.join(REPO, "data"), () => true);
 
-	// 3. Fonts: the cloud fonts the scenes use, the cloud fallback and the cloud font index
+	// 3. Fonts: the cloud fonts the scenes use and the cloud font index
 	const cloudFonts = new Set();
 	for (const scene of scenes) {
 		for (const font of list(scene.fonts)) {
@@ -261,8 +257,8 @@ export async function bundle({ stories, project = defaultProject(), out, place, 
 		if (!/\.(ttf|otf|ttc)$/i.test(entry) && entry !== "fonts.json") continue;
 		const full = path.join(assetDir, entry);
 		listed.add(full);
-		// The cloud fallback (a 16 MB CJK face) only when a scene draws with it or `cloudFallback`
-		if (entry === "fonts.json" || cloudFonts.has(full) || cloudFallback && CLOUD_FALLBACK_IDS.some(id => entry.startsWith(`${id}.`))) include(full);
+		// (the cloud fallback, a 16 MB CJK face, only when a scene draws with it)
+		if (entry === "fonts.json" || cloudFonts.has(full)) include(full);
 	}
 
 	// 4. Images: the scenes', then every literal of the required sources (other tabs and states)

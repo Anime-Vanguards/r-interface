@@ -136,18 +136,7 @@ pub struct DrawBatch {
     pub image_slots: [Option<TextureId>; IMAGE_SLOTS],
     pub glyphs: Option<TextureId>,
     pub layer: Option<TextureId>,
-    pub lut: Option<TextureId>,
     pub blend: BlendMode,
-    pub scissor: Option<[u32; 4]>,
-}
-
-#[derive(Clone, Debug)]
-pub struct TextureCopy {
-    pub source: TextureId,
-    pub destination: TextureId,
-    pub source_origin: [u32; 2],
-    pub destination_origin: [u32; 2],
-    pub extent: [u32; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -158,7 +147,6 @@ pub struct RenderPass {
     /// None preserves target contents; values are already premultiplied bytes.
     pub clear: Option<[u8; 4]>,
     pub batches: Vec<DrawBatch>,
-    pub copies_after: Vec<TextureCopy>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -199,8 +187,8 @@ impl RenderPacket {
     /// drawn into: a CanvasGroup's scratch is free once its texture pass has read it, a nested group's texture once
     /// the outer group's pass has. Passes are drawn in order and a pass that clears its target draws the same into
     /// any texture of that size, so the later target takes the earlier one's id (in its pass, and in every batch
-    /// that reads it). A target read before the packet draws into it, first drawn into without a clear, or named
-    /// by a copy keeps its own texture.
+    /// that reads it). A target read before the packet draws into it, or first drawn into without a clear, keeps
+    /// its own texture.
     pub fn pool_targets(&mut self) -> PooledTargets {
         struct Life {
             id: TextureId,
@@ -218,7 +206,7 @@ impl RenderPacket {
         }
         let mut pinned: rustc_hash::FxHashSet<TextureId> = Default::default();
         for (at, pass) in self.passes.iter().enumerate() {
-            for id in pass.batches.iter().flat_map(|batch| batch.image_slots.iter().copied().chain([batch.glyphs, batch.layer, batch.lut]).flatten()) {
+            for id in pass.batches.iter().flat_map(|batch| batch.image_slots.iter().copied().chain([batch.glyphs, batch.layer]).flatten()) {
                 if !targets.contains(&id) {
                     continue;
                 }
@@ -241,9 +229,6 @@ impl RenderPacket {
                         lives.push(Life { id: pass.target, size: [pass.width, pass.height], first: at, last: at, pinned: pass.clear.is_none() });
                     }
                 }
-            }
-            for copy in &pass.copies_after {
-                pinned.extend([copy.source, copy.destination]);
             }
         }
         for life in &mut lives {
@@ -285,7 +270,7 @@ impl RenderPacket {
             rename(&mut pass.target);
             for batch in &mut pass.batches {
                 batch.image_slots.iter_mut().flatten().for_each(rename);
-                [&mut batch.glyphs, &mut batch.layer, &mut batch.lut].into_iter().flatten().for_each(rename);
+                [&mut batch.glyphs, &mut batch.layer].into_iter().flatten().for_each(rename);
             }
         }
         stats
@@ -305,7 +290,7 @@ mod pool_tests {
                 batch
             })
             .collect();
-        RenderPass { target: TextureId(target), width: size[0], height: size[1], clear: Some([0; 4]), batches, copies_after: vec![] }
+        RenderPass { target: TextureId(target), width: size[0], height: size[1], clear: Some([0; 4]), batches }
     }
 
     fn shape(packet: &RenderPacket) -> Vec<(u64, Vec<u64>)> {
@@ -365,7 +350,7 @@ mod pool_tests {
         assert_eq!(shape(&packet), [(2, vec![]), (3, vec![2]), (2, vec![3]), (3, vec![]), (6, vec![3]), (0, vec![2, 6])]);
         assert_eq!(sources(&packet), before);
 
-        // Read before it is drawn into (an earlier packet's pixels), drawn into without a clear, or copied: not shared
+        // Read before it is drawn into (an earlier packet's pixels), or drawn into without a clear: not shared
         let mut kept = RenderPacket { passes: vec![pass(2, [8, 8], &[]), pass(3, [8, 8], &[2, 9]), pass(9, [8, 8], &[]), pass(0, [50, 50], &[3, 9])], ..Default::default() };
         kept.pool_targets();
         assert_eq!(shape(&kept), [(2, vec![]), (3, vec![2, 9]), (9, vec![]), (0, vec![3, 9])]);
@@ -373,10 +358,6 @@ mod pool_tests {
         unclear.passes[2].clear = None;
         unclear.pool_targets();
         assert_eq!(shape(&unclear)[2].0, 4);
-        let mut copied = RenderPacket { passes: vec![pass(2, [8, 8], &[]), pass(3, [8, 8], &[2]), pass(4, [8, 8], &[]), pass(0, [50, 50], &[3, 4])], ..Default::default() };
-        copied.passes[1].copies_after.push(TextureCopy { source: TextureId(2), destination: TextureId(40), source_origin: [0; 2], destination_origin: [0; 2], extent: [8, 8] });
-        copied.pool_targets();
-        assert_eq!(shape(&copied)[2].0, 4);
     }
 
     #[test]

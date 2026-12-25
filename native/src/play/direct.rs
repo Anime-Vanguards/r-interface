@@ -1,4 +1,4 @@
-//! `r-interface play`'s window drawn straight to its swapchain (window.rs's default; `R_INTERFACE_PLAY_EFRAME=1`: eframe's window):
+//! `r-interface play`'s window drawn straight to its swapchain:
 //! winit's window, a wgpu surface on the device r-object and r-interface draw with, and one render pass that copies the world and then
 //! the GUI into the frame's rect as eframe's painter drew them as egui images (egui-wgpu's `egui.wgsl`: each texture's
 //! values written as they are, dithered to 8 bits, premultiplied blending), with nothing made or bound again while the

@@ -1,4 +1,4 @@
-//! TextService and ContentText through the text port (port of `runtime/engine/textservice.luau`),
+//! TextService and ContentText through the text engine (engine::text),
 //! installed by the GUI layer (engine/mod.rs GuiLayer).
 //! Measured in Studio: the results are logical pixels of text laid out at the device pixel scale
 //! (like TextBounds), wrap at the frame width, keep only the lines that fit the frame height, and

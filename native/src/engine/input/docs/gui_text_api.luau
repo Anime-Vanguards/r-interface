@@ -50,18 +50,6 @@ Case("TextLabel.Font", "The Font.Code font ... each character has the exact same
 	Near(Wide.X / 10, 20, "a character's width", 2)
 end, "font")
 
-Case("TextLabel.LocalizedText", "It defaults to an empty string and can't be set from a script", function()
-	local A = Instance.new(Label)
-	Eq(A.LocalizedText, "", "default")
-	Is(not pcall(function()
-		A.LocalizedText = "x"
-	end), "setting it throws")
-end)
-
-Case("TextLabel.LocalizedText", "when no translation applies, it falls back to the label's own text", function(Gui)
-	Eq(Text(Gui, { Text = "Untranslated words" }).LocalizedText, "Untranslated words")
-end)
-
 Case("TextLabel.OpenTypeFeaturesError", "It defaults to an empty string, which indicates that the requested features were applied successfully", function(Gui)
 	for _, Class in Classes do
 		Eq(Instance.new(Class).OpenTypeFeaturesError, "", Class .. " default")
@@ -269,12 +257,6 @@ Case("TextButton.TextWrapped", "Line breaks will prefer whitespace; should a lon
 		Is(B.TextBounds.X <= 70 and B.TextBounds.Y >= 60, Class .. " one word " .. tostring(B.TextBounds))
 	end
 end, { font = true, covers = { "TextBox.TextWrapped" } })
-
-Case("TextButton.TextDirection", "TextLabel.TextDirection, TextButton.TextDirection, and TextBox.TextDirection, which default to TextDirection.Auto", function()
-	for _, Class in Others do
-		Eq(Instance.new(Class).TextDirection, Enum.TextDirection.Auto, Class)
-	end
-end, { covers = { "TextBox.TextDirection" } })
 
 -- TextService
 

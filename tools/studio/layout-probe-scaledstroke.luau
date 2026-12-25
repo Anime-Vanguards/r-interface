@@ -1,7 +1,3 @@
---
---
---
---
 return function(Target)
 	local Results = {}
 	local Nodes = {}

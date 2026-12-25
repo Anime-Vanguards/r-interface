@@ -1,5 +1,3 @@
---
---
 -- compare: --viewport 1200x900 --time 0.5 --background 0,0,0
 return function(Target)
 	local Tints = { Color3.fromRGB(20, 20, 20), Color3.fromRGB(200, 40, 60), Color3.fromRGB(255, 255, 255), Color3.fromRGB(10, 120, 240) }

@@ -63,11 +63,6 @@ end
 """
 
 
-def lune_path():
-    candidate = os.path.join(os.path.expanduser("~"), ".rokit", "tool-storage", "lune-org", "lune", "0.10.4", "lune.exe")
-    return candidate if os.path.exists(candidate) else "lune"
-
-
 def run_studio(source, width, height, out_dir):
     script = os.path.join(out_dir, "studio-probe.luau")
     with open(script, "w", encoding="utf8") as handle:
@@ -89,8 +84,6 @@ def run_offline(source, width, height, out_dir, time):
     fixture = os.path.join(out_dir, "offline-probe.luau")
     with open(fixture, "w", encoding="utf8") as handle:
         handle.write(OFFLINE_WRAPPER % {"source": source, "marker": MARKER})
-    # The Luau runtime this used to run (runtime/main.luau) is retired: the native engine runs the fixture
-    # (`r-interface render --fixture`, no PNG) and writes scene.json with the printed output in diagnostics.
     render_dir = os.path.join(out_dir, "render")
     scene_path = os.path.join(render_dir, "scene.json")
     if os.path.exists(scene_path):

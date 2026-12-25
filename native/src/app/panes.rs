@@ -225,15 +225,14 @@ pub(super) struct Place<'a> {
 
 /// A pane at `place`, sliding open or shut as `open` changes; resizable once it is fully open. `size` is its width (or
 /// height) and keeps what the user dragged it to. Its contents are drawn while it moves, at their full size and carried
-/// in with its edge, under the same ids as when it is open (a scrolled list keeps its place). False while it is shut.
-pub(super) fn pane(ctx: &egui::Context, place: Place, open: bool, size: &mut f32, add: impl FnOnce(&mut Ui)) -> bool {
+/// in with its edge, under the same ids as when it is open (a scrolled list keeps its place).
+pub(super) fn pane(ctx: &egui::Context, place: Place, open: bool, size: &mut f32, add: impl FnOnce(&mut Ui)) {
     let Place { edge, id, range, margin } = place;
     let t = ctx.animate_bool_with_time_and_easing(Id::new(id).with("open"), open, theme::MOVE, egui::emath::easing::cubic_out);
     if t <= 0.0 {
-        return false;
+        return;
     }
-    let (low, high) = (*range.start(), range.end().max(*range.start()));
-    let full = size.clamp(low, high);
+    let full = size.clamp(*range.start(), *range.end());
     let content_id = Id::new(id).with("content");
     let frame = egui::Frame::new().fill(theme::PANEL);
     // The contents at their full size in `rect` (the pane's own rect when it is open), less the margin
@@ -272,7 +271,6 @@ pub(super) fn pane(ctx: &egui::Context, place: Place, open: bool, size: &mut f32
             }
         }
     }
-    true
 }
 
 #[cfg(test)]

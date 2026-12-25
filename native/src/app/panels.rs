@@ -127,8 +127,7 @@ impl NativeApp {
         });
     }
 
-    /// More: the rarer options. Fit and pausing the story under Preview (where a preview option of its own, such as Play's
-    /// backdrop, belongs), then saving the preview as a PNG and the profiler's trace.
+    /// More: the rarer options. Fit and pausing the story under Preview, then saving the preview as a PNG and the profiler's trace.
     fn more_menu(&mut self, ui: &mut egui::Ui) {
         let id = egui::Id::new("more-menu");
         let open = egui::Popup::is_id_open(ui.ctx(), id);

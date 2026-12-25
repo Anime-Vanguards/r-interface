@@ -411,30 +411,17 @@ mod tests {
         }
     }
 
-    /// A key is built faster than its JSON text and is no longer for the whole numbers most keys hold
+    /// A key is no longer than its JSON text for the whole numbers most keys hold
     #[test]
     fn keys_cost_less_than_json_text() {
         let fill = ([312.0f64, 96.0], [1280.5, 720.25], [0.0, 0.0, 312.0, 96.0], [41u8, 44, 52], 0.85f64, [12.0f64, 12.0, 12.0, 12.0], Some([1i64, 0]));
         let gradient = json!({"rotation": 90, "colors": [[0, [255, 255, 255]], [0.5, [201, 220, 255]], [1, [120, 150, 255]]], "transparency": [[0, 0], [1, 0.35]], "offset": [0, 0]});
         let stroke = (&gradient, [0.5f64, 0.5, 1280.5, 720.25], [10.125f64, 20.875, 300.0, 80.0], [255u8, 255, 255], 1.0f64, [8.0f64; 4], [0.25f64, 0.75]);
-        let least = |work: &dyn Fn() -> usize| {
-            (0..7)
-                .map(|_| {
-                    let started = std::time::Instant::now();
-                    let mut bytes = 0;
-                    for _ in 0..20_000 {
-                        bytes += work();
-                    }
-                    (started.elapsed().as_secs_f64() * 1e9 / 20_000.0, bytes / 20_000)
-                })
-                .fold((f64::INFINITY, 0), |best, run| if run.0 < best.0 { run } else { best })
-        };
         let rows = [
-            ("fill", least(&|| key(std::hint::black_box(&fill)).len()), least(&|| serde_json::to_string(std::hint::black_box(&fill)).unwrap().len())),
-            ("gradient stroke", least(&|| key(std::hint::black_box(&stroke)).len()), least(&|| serde_json::to_string(std::hint::black_box(&stroke)).unwrap().len())),
+            ("fill", key(&fill).len(), serde_json::to_string(&fill).unwrap().len()),
+            ("gradient stroke", key(&stroke).len(), serde_json::to_string(&stroke).unwrap().len()),
         ];
-        for (name, (key_ns, key_bytes), (json_ns, json_bytes)) in rows {
-            eprintln!("layer key, {name}: {key_ns:.0} ns and {key_bytes} bytes; JSON text {json_ns:.0} ns and {json_bytes} bytes ({:.1}x)", json_ns / key_ns);
+        for (name, key_bytes, json_bytes) in rows {
             assert!(key_bytes <= json_bytes, "{name}: {key_bytes} bytes, JSON {json_bytes}");
         }
     }

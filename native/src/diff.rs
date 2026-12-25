@@ -171,12 +171,9 @@ pub fn diff_renders(a: &Path, b: &Path, out: &Path) -> Result<(Vec<String>, Json
     let (a, b) = (load(a)?, load(b)?);
     // (both sides' text bounds in the second render's scale, as the Node inspector printed them)
     let scale = b.scale;
-    let mut by_path: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, path) in b.paths.iter().enumerate() {
-        match by_path.iter_mut().find(|(known, _)| known == path) {
-            Some((_, list)) => list.push(index),
-            None => by_path.push((path.clone(), vec![index])),
-        }
+        by_path.entry(path).or_default().push(index);
     }
     let mut used: HashMap<String, usize> = HashMap::new();
     let mut changes = Vec::new();
@@ -185,7 +182,7 @@ pub fn diff_renders(a: &Path, b: &Path, out: &Path) -> Result<(Vec<String>, Json
         let taken = used.entry(path.clone()).or_insert(0);
         let k = *taken;
         *taken += 1;
-        let Some(other) = by_path.iter().find(|(known, _)| known == path).and_then(|(_, list)| list.get(k)).copied() else {
+        let Some(other) = by_path.get(path.as_str()).and_then(|list| list.get(k)).copied() else {
             changes.push(format!("- removed {path}"));
             continue;
         };
@@ -198,7 +195,9 @@ pub fn diff_renders(a: &Path, b: &Path, out: &Path) -> Result<(Vec<String>, Json
             changes.push(format!("~ {path}\n    A: {before}\n    B: {after}"));
         }
     }
-    for (path, list) in &by_path {
+    // (each path's list once, in the order the second render has the paths)
+    for path in &b.paths {
+        let Some(list) = by_path.remove(path.as_str()) else { continue };
         let k = used.get(path).copied().unwrap_or(0);
         for &index in list.iter().skip(k) {
             changes.push(format!("+ added {}\n    {}", b.paths[index], describe(&b.nodes[index], b.notes.get(&index), scale)));

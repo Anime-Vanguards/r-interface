@@ -2,8 +2,6 @@
 -- (create.roblox.com/docs/reference/engine/classes/<Class>): a case per documented default, method result or layout
 -- effect, the reference's sentence as its quote. Cases with a SurfaceGui or BillboardGui build their parts in the
 -- workspace, point a scriptable camera at them and remove both at the end. No case plays a video (no video asset here).
--- A case named "<member> (default)" checks only the member's default value: it counts as a documented case but not as
--- a case for the member, whose behaviour it does not show
 local Camera = workspace.CurrentCamera
 
 -- A number property, read back as a 32-bit float

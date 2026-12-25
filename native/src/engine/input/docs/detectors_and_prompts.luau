@@ -2,7 +2,6 @@
 -- ClickDetector, /ProximityPrompt and /ProximityPromptService, /enums/ProximityPromptExclusivity, /enums/ProximityPromptStyle and the guide
 -- create.roblox.com/docs/ui/proximity-prompts): a case per documented rule, the page's sentence as its quote. The single events
 -- are in world_input.luau; here are the rules between several of them.
-local Players = game:GetService("Players")
 local PromptService = game:GetService("ProximityPromptService")
 local CAS = game:GetService("ContextActionService")
 local Player = Players.LocalPlayer

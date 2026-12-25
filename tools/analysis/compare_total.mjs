@@ -38,11 +38,6 @@ if (isMain(import.meta.url)) {
 			process.exitCode = 1;
 			continue;
 		}
-		if (pixels.over2 === undefined) {
-			console.error(`${name}: its report was written before pixels were counted; run r-interface compare again`);
-			process.exitCode = 1;
-			continue;
-		}
 		reports.push({ name, pixels });
 	}
 	console.log(totals(reports).lines.join("\n"));

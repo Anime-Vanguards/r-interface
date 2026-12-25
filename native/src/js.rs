@@ -254,9 +254,6 @@ impl<'de> Deserialize<'de> for Json {
             fn visit_str<E>(self, value: &str) -> Result<Json, E> {
                 Ok(Json::String(value.to_string()))
             }
-            fn visit_string<E>(self, value: String) -> Result<Json, E> {
-                Ok(Json::String(value))
-            }
             fn visit_bool<E>(self, value: bool) -> Result<Json, E> {
                 Ok(Json::Bool(value))
             }
@@ -270,9 +267,6 @@ impl<'de> Deserialize<'de> for Json {
                 Ok(Json::Number(value))
             }
             fn visit_unit<E>(self) -> Result<Json, E> {
-                Ok(Json::Null)
-            }
-            fn visit_none<E>(self) -> Result<Json, E> {
                 Ok(Json::Null)
             }
         }

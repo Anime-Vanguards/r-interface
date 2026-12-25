@@ -1,6 +1,6 @@
 // Studio input experiments: mounts a fixture + the recorder (tools/interaction/recorder.luau) under
 // CoreGui, delivers input by posting window messages to the Studio viewport HWND (no cursor movement,
-// tools/interaction/post.ps1) and/or through UserInputService:CreateVirtualInput() (keys / text), reads
+// tools/interaction/post.ps1) and/or through UserInputService:CreateVirtualInput() (keys), reads
 // the recorded log and always destroys the GUI. Holds the Studio lock for the whole experiment.
 
 import fs from "node:fs";
@@ -110,10 +110,9 @@ export const act = {
 	move: (x, y, held = 0) => ({ op: "move", x: Math.round(x * DPI), y: Math.round(y * DPI), keys: held ? held : 4 }),
 	down: (x, y, button = 1) => ({ op: "down", button, x: Math.round(x * DPI), y: Math.round(y * DPI), keys: button === 1 ? 1 : button === 2 ? 2 : 16 }),
 	up: (x, y, button = 1) => ({ op: "up", button, x: Math.round(x * DPI), y: Math.round(y * DPI), keys: 0 }),
-	wheel: (x, y, delta, horizontal = false) => ({ op: "wheel", delta, x: Math.round(x * DPI), y: Math.round(y * DPI), keys: 0, horizontal }),
 	sleep: ms => ({ op: "sleep", ms }),
 	// Messages posted back to back in one call (see WinInput.PostBatch): no Qt leave between them
-	batch: (...items) => ({ op: "batch", items: items.map(item => ({ button: 0, delta: 0, keys: 0, ...item })) }),
+	batch: (...items) => ({ op: "batch", items: items.map(item => ({ button: 0, keys: 0, ...item })) }),
 };
 
 // Luau that builds a full-screen transparent Active frame under everything (sinks stray clicks).

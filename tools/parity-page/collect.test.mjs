@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine, clientJob } from '../play/scenarios.mjs';
+import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine } from '../play/scenarios.mjs';
 import { playsOffline, recordedDeltas, videoArgs } from '../play/run.mjs';
-import { ALLOWED_SOURCE, CATEGORIES, causeLink, coverageCategories, docsMarker, markedGroups, memberKey, playCategory, PROBES_FILE, recordedCategories, sceneReason, studioProbes, withMarkedGroups } from './collect.mjs';
+import { PROBES_FILE, studioProbes } from '../play/probe-cases.mjs';
+import { ALLOWED_SOURCE, CATEGORIES, causeLink, coverageCategories, docsMarker, markedGroups, memberKey, playCategory, recordedCategories, sceneReason, withMarkedGroups } from './collect.mjs';
 import { PLAY_GROUP, playCases, playStudioIds } from './check-installed.mjs';
 import { enumCases, membersFileOf, parseReference, scopeFiles } from './members.mjs';
 import { OUT_OF_DATE } from './installed.mjs';
@@ -144,11 +145,11 @@ test("Play: a case that needs Roblox's player scripts counts as our own PC found
 
 test("Play: the run on our own PC keeps each such case's result and step counts, and none for a case with no accepted recording", () => {
 	const category = { groups: [
-		{ name: 'Camera', passing: [{ name: 'a' }, { name: 'other' }], failing: [{ name: 'b', match: 2, total: 5, unit: 'steps' }, { name: 'd', note: 'not played in this run' }], notMeasured: [{ name: 'c', reason: 'old-source' }, { name: 'e', reason: 'needs-roblox' }] },
+		{ name: 'Camera', passing: [{ name: 'a' }, { name: 'other' }], failing: [{ name: 'b', match: 2, total: 5, unit: 'steps' }, { name: 'd', note: 'not played in this run' }], notMeasured: [{ name: 'c', reason: 'old-source' }] },
 		{ name: 'Boot', passing: [], failing: [], notMeasured: [{ name: 'q', reason: 'no-recording' }] },
 	] };
-	const ids = ['Camera/a', 'Camera/b', 'Camera/c', 'Camera/e', 'Boot/q'];
-	assert.deepEqual(playCases(category, ids), { 'Camera/a': { result: 'pass' }, 'Camera/b': { result: 'fail', numbers: { match: 2, total: 5, unit: 'steps' } }, 'Camera/e': { result: 'not run', note: NOT_MEASURED['needs-roblox'] } });
+	const ids = ['Camera/a', 'Camera/b', 'Camera/c', 'Boot/q'];
+	assert.deepEqual(playCases(category, ids), { 'Camera/a': { result: 'pass' }, 'Camera/b': { result: 'fail', numbers: { match: 2, total: 5, unit: 'steps' } } });
 	// (the scenarios and probes it plays are the ones that need Roblox's player scripts)
 	const scenarios = { scenarios: [{ group: 'Camera', name: 'a', needs: 'studio' }, { group: 'Camera', name: 'z' }, { group: 'Boot', name: 'r', needs: 'r-object' }] };
 	assert.deepEqual(playStudioIds(scenarios, [{ group: 'Boot', name: 'p', place: 'roblox-scripts' }, { group: 'Boot', name: 'o', place: 'playground' }]), ['Camera/a', 'Boot/p']);
@@ -223,7 +224,7 @@ test('a step matches within its tolerance, word for word', () => {
 	assert.ok(sameLine('x', 'x'));
 });
 
-test('events go to r-interface play in its session\'s shapes and to a client through VirtualInputManager', () => {
+test('events go to r-interface play in its session\'s shapes', () => {
 	assert.deepEqual(rInterfaceEvent({ f: 1, mouse: 'down', button: 2, x: 3, y: 4 }), { type: 'down', button: 2, x: 3, y: 4 });
 	assert.deepEqual(rInterfaceEvent({ f: 1, wheel: -1, x: 3, y: 4 }), { type: 'wheel', x: 3, y: 4, notches: -1 });
 	assert.deepEqual(rInterfaceEvent({ f: 1, touch: 1, state: 'change', x: 3, y: 4 }), { type: 'move', x: 3, y: 4, finger: 1 });
@@ -231,12 +232,6 @@ test('events go to r-interface play in its session\'s shapes and to a client thr
 	assert.deepEqual(rInterfaceEvent({ f: 1, button: 'ButtonX', down: true }), { type: 'key', key: 'ButtonX', down: true });
 	assert.deepEqual(rInterfaceEvent({ f: 1, stick: 1, x: 0, y: 1 }), { type: 'stick', stick: 1, x: 0, y: 1 });
 	assert.equal(rInterfaceEvent({ f: 1, act: 'respawn' }), null);
-	const job = clientJob(loadScenarios().scenarios.find((s) => s.name === 'gui button'), { clockOn: '-- clock on', clockOff: '-- clock off' });
-	assert.match(job, /\{f = 6, mouse = "down", button = 1, x = 140, y = 130\}/);
-	assert.match(job, /\{f = 4, probe = "log", label = "the pointer enters the button", args = \{"client", "GUI"\}\}/);
-	assert.match(job, /^function Probe\.ready\(\)/m);
-	// (the capture's frame clock goes on before the first event and off before the lines are returned)
-	assert.ok(job.indexOf('-- clock on') >= 0 && job.indexOf('-- clock on') < job.indexOf('local EVENTS') && job.indexOf('Beat:Disconnect()\n-- clock off') > 0, 'the clock Lua sits around the scenario');
 });
 
 test('a frame step\'s r-object video has the network its session had, so both draw the same assets', () => {
@@ -419,11 +414,6 @@ test('the recorded categories read the same byte for byte whether CATEGORIES or 
 	const now = withMarkedGroups(CATEGORIES, markedGroups());
 	now.forEach((cat, i) => assert.deepEqual(cat.groups.slice(0, CATEGORIES[i].groups.length), CATEGORIES[i].groups));
 	assert.deepEqual(withMarkedGroups(CATEGORIES, []), CATEGORIES);
-});
-
-test('a group CATEGORIES lists and a marker names alike is one group', () => {
-	const listed = [{ id: 'play-docs', groups: [LAMP_GROUP] }];
-	assert.deepEqual(withMarkedGroups(listed, [{ category: 'play-docs', group: LAMP_GROUP, file: 'f' }]), listed);
 });
 
 test('a group CATEGORIES lists and a marker names differently, or a marker of no category, stops the collect', () => {

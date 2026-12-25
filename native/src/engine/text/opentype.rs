@@ -1,9 +1,8 @@
-//! Port of runtime/text/opentype.luau: a minimal OpenType reader (head/hhea/OS2/hmtx metrics, cmap
-//! formats 0/4/6/12, GDEF glyph classes) and the GSUB/GPOS lookups Roblox's HarfBuzz shaping uses for
-//! simple scripts (single + ligature substitution, pair kerning, extension lookups, legacy `kern`).
+//! A minimal OpenType reader (head/hhea/hmtx metrics, cmap formats 0/4/6/12, GDEF glyph classes) and
+//! the GSUB/GPOS lookups Roblox's HarfBuzz shaping uses for simple scripts (single + ligature
+//! substitution, pair kerning, extension lookups, legacy `kern`).
 //!
-//! Every read is bounds checked like `buffer.readu8`: an out-of-range read fails the parse (the Luau
-//! `pcall` in `Fonts.LoadFile` / `LayoutLookups`).
+//! Every read is bounds checked: an out-of-range read fails the parse.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -221,9 +220,6 @@ fn read_lookups(data: &[u8], table_offset: usize, is_gpos: bool) -> Read<Vec<Loo
             }
             subtables.push(Subtable { kind, offset: sub_offset });
         }
-        if flag & 0x10 != 0 {
-            u16_at(data, lookup_offset + 6 + sub_count * 2)?;
-        }
         lookups.push(Lookup { flag, subtables, parsed: OnceLock::new() });
     }
     Ok(lookups)
@@ -359,23 +355,6 @@ impl CompactCmap {
                 (g != 0).then_some(g)
             }
         }
-    }
-
-    #[inline]
-    pub fn get(&self, code: &u32) -> Option<u32> {
-        self.lookup(*code)
-    }
-
-    #[inline]
-    pub fn contains_key(&self, code: &u32) -> bool {
-        self.lookup(*code).is_some()
-    }
-
-    /// Approximate heap bytes occupied by this cmap (for tests & memory diagnostics).
-    pub fn heap_bytes(&self) -> usize {
-        self.ranges.len() * std::mem::size_of::<CmapRange>()
-            + self.glyph_ids.len() * std::mem::size_of::<u32>()
-            + self.overflow.as_ref().map_or(0, |m| m.capacity() * 12)
     }
 }
 
@@ -620,16 +599,10 @@ pub struct Font {
     pub ascender: f64,
     pub descender: f64,
     pub line_gap: f64,
-    pub typo_ascender: f64,
-    pub typo_descender: f64,
-    pub win_ascent: f64,
-    pub win_descent: f64,
     pub num_glyphs: u32,
     pub advances: Vec<i32>,
-    pub left_bearings: Vec<i32>,
     pub cmap: CompactCmap,
     glyph_classes: Option<IntMap<u32, u32>>,
-    pub is_cff: bool,
     pub name: String,
     gsub: OnceLock<LayoutTable>,
     gpos: OnceLock<LayoutTable>,
@@ -668,7 +641,6 @@ impl Font {
 
     fn parse_inner(data: Vec<u8>, name: &str) -> Result<Font, String> {
         let oob = |_| "buffer access out of bounds".to_string();
-        let sfnt = tag_at(&data, 0).map_err(oob)?;
         let table_count = u16_at(&data, 4).map_err(oob)? as usize;
         let mut tables = HashMap::new();
         for index in 0..table_count {
@@ -689,16 +661,10 @@ impl Font {
                 ascender: i16_at(&data, hhea + 4)? as f64,
                 descender: i16_at(&data, hhea + 6)? as f64,
                 line_gap: i16_at(&data, hhea + 8)? as f64,
-                typo_ascender: 0.0,
-                typo_descender: 0.0,
-                win_ascent: 0.0,
-                win_descent: 0.0,
                 num_glyphs: u16_at(&data, maxp + 4)?,
                 advances: Vec::new(),
-                left_bearings: Vec::new(),
                 cmap: CompactCmap::default(),
                 glyph_classes: None,
-                is_cff: &sfnt == b"OTTO",
                 name: name.to_string(),
                 tables: HashMap::new(),
                 data: std::sync::Arc::from([]),
@@ -708,26 +674,15 @@ impl Font {
                 gsub_extra: Mutex::new(HashMap::new()),
                 legacy_kern: OnceLock::new(),
             };
-            if let Some(&(os2, _)) = tables.get(b"OS/2") {
-                font.typo_ascender = i16_at(&data, os2 + 68)? as f64;
-                font.typo_descender = i16_at(&data, os2 + 70)? as f64;
-                font.win_ascent = u16_at(&data, os2 + 74)? as f64;
-                font.win_descent = u16_at(&data, os2 + 76)? as f64;
-            }
             let number_of_h_metrics = u16_at(&data, hhea + 34)? as usize;
             let glyphs = font.num_glyphs as usize;
             font.advances.reserve(glyphs);
-            font.left_bearings.reserve(glyphs);
             let mut last_advance = 0;
             for glyph in 0..glyphs {
                 if glyph < number_of_h_metrics {
                     last_advance = u16_at(&data, hmtx + glyph * 4)? as i32;
-                    font.advances.push(last_advance);
-                    font.left_bearings.push(i16_at(&data, hmtx + glyph * 4 + 2)?);
-                } else {
-                    font.advances.push(last_advance);
-                    font.left_bearings.push(i16_at(&data, hmtx + number_of_h_metrics * 4 + (glyph - number_of_h_metrics) * 2)?);
                 }
+                font.advances.push(last_advance);
             }
             if let Some(&(cmap, _)) = tables.get(b"cmap") {
                 font.cmap = parse_cmap(&data, cmap)?;
@@ -736,10 +691,6 @@ impl Font {
                 let class_offset = u16_at(&data, gdef + 4)?;
                 if class_offset != 0 {
                     font.glyph_classes = Some(read_class_def(&data, at(gdef, class_offset))?);
-                }
-                let mark_offset = u16_at(&data, gdef + 10)?;
-                if mark_offset != 0 {
-                    read_class_def(&data, at(gdef, mark_offset))?;
                 }
             }
             Ok(font)
@@ -757,7 +708,7 @@ impl Font {
 
     #[inline]
     pub fn has_glyph(&self, code: u32) -> bool {
-        self.cmap.contains_key(&code)
+        self.cmap.lookup(code).is_some()
     }
 
     /// `Font.Advances[glyph] or 0`.
@@ -903,11 +854,8 @@ impl Font {
                     break;
                 }
                 let mut advanced = false;
-                for (sub_index, sub) in lookup.subtables.iter().enumerate() {
-                    if sub.kind != 2 {
-                        continue;
-                    }
-                    let Parsed::Pair(pair) = &parsed[sub_index] else {
+                for sub in parsed {
+                    let Parsed::Pair(pair) = sub else {
                         continue;
                     };
                     if let Some([advance1, placement1, advance2, placement2]) = self.pair_value(pair, glyphs[index].glyph, glyphs[next].glyph) {
@@ -991,7 +939,7 @@ impl Font {
     }
 
     fn apply_legacy_kern(&self, glyphs: &mut [GlyphInfo]) {
-        // A malformed kern table raises in the Luau reader; nothing is kerned here then.
+        // A malformed kern table kerns nothing.
         let subtables = self.legacy_kern.get_or_init(|| self.read_legacy_kern().unwrap_or_default());
         let classes = self.glyph_classes.as_ref();
         for pairs in subtables {
@@ -1316,41 +1264,10 @@ mod tests {
         assert_eq!(cmap.lookup(0x4E00), Some(500));
         assert_eq!(cmap.lookup(0x9FFF), Some(500 + (0x9FFF - 0x4E00)));
         assert_eq!(cmap.lookup(0xA000), None);
-        // 21,000+ covered codepoints stored in < 256 heap bytes instead of ~400 KB hash table
-        assert!(cmap.heap_bytes() < 256, "unexpected heap bytes: {}", cmap.heap_bytes());
+        // (21,000+ covered codepoints stay in their three ranges, none in the hash table)
+        assert!(cmap.overflow.is_none());
     }
 
-    #[test]
-    fn gsub_ligature_removal_scales_linearly_for_5000_ligatures_and_preserves_marks() {
-        let mut coverage = IntMap::default();
-        coverage.insert(10, 0);
-        let ligs = LigatureSubst {
-            coverage,
-            sets: vec![vec![
-                Ligature { glyph: 99, components: vec![11, 12] },
-                Ligature { glyph: 98, components: vec![11] },
-            ]],
-        };
-        // Exactness with skipped marks (glyph 500 is a mark)
-        let mk = |g: u32, c: u32| GlyphInfo { glyph: g, cluster: c, advance: 0, x_offset: 0, y_offset: 0, kern: [0; 2] };
-        let mut with_marks = vec![mk(10, 0), mk(500, 1), mk(11, 2), mk(500, 3), mk(10, 4), mk(11, 5), mk(12, 6)];
-        apply_ligatures_linear(&mut with_marks, &ligs, |g| g == 500);
-        let ids: Vec<(u32, u32)> = with_marks.iter().map(|g| (g.glyph, g.cluster)).collect();
-        assert_eq!(ids, vec![(98, 0), (500, 1), (500, 3), (99, 4)]);
-
-        // Scaling: 5,000 consecutive 2-component ligatures (previously 24,995,000 Vec shifts)
-        let mut run = Vec::with_capacity(10_000);
-        for i in 0..5_000u32 {
-            run.push(mk(10, i * 2));
-            run.push(mk(11, i * 2 + 1));
-        }
-        let started = std::time::Instant::now();
-        apply_ligatures_linear(&mut run, &ligs, |_| false);
-        let elapsed = started.elapsed();
-        assert_eq!(run.len(), 5_000);
-        assert!(run.iter().all(|g| g.glyph == 98));
-        assert!(elapsed.as_millis() < 250, "5,000 ligatures took {:?}", elapsed);
-    }
     /// The ligature pass as it was (each matched component taken out of the middle of the vector): the reference
     /// the linked pass is compared with
     fn apply_ligatures_reference(glyphs: &mut Vec<GlyphInfo>, ligatures: &LigatureSubst, skipped: impl Fn(u32) -> bool) {

@@ -1,10 +1,9 @@
-//! Port of runtime/text/fonts.luau: Font (family, weight, style) -> face file -> parsed OpenType font,
+//! Font (family, weight, style) -> face file -> parsed OpenType font,
 //! using the local Studio install for rbxasset:// and the renderer's asset cache for rbxassetid://
 //! (cloud) faces, plus the measured fallback order and Enum.Font faces (the emulator's data/font-enums.json, compiled in).
 //!
-//! Path strings are built exactly like the Luau (`{ContentRoot}/fonts/...`, with the content root as
-//! Studio reports it, e.g. `.../content/` giving `.../content//fonts/...`), because face paths are what
-//! the scene export writes into its font registry.
+//! Path strings keep the content root as Studio reports it (`{ContentRoot}/fonts/...`, so `.../content/` gives
+//! `.../content//fonts/...`), because face paths are what the scene export writes into its font registry.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -17,8 +16,7 @@ use crate::resolve::AssetRef;
 use super::opentype::Font;
 
 /// Index of a face in the registry. Faces are distinct objects even when they share a file: each
-/// (family, weight, style) request resolves to its own face and the fallbacks are faces of their own
-/// (the Luau code compares face tables by identity).
+/// (family, weight, style) request resolves to its own face and the fallbacks are faces of their own.
 pub type FaceId = u32;
 
 #[derive(Debug)]
@@ -32,11 +30,9 @@ pub struct Face {
     pub substituted: bool,
 }
 
-/// Where fonts come from: the repo root, the cache directory (`assets/` cloud fonts)
-/// the engine: r_engine::data::FONT_ENUMS.)
+/// Where fonts come from: the cache directory (`assets/` cloud fonts), Studio's content folder or a frozen set
 #[derive(Clone, Debug)]
 pub struct FontPaths {
-    pub root: String,
     pub cache: String,
     /// None: discover like Fonts.ContentRoot ([`discover_content_root`]).
     pub content_root: Option<String>,
@@ -55,9 +51,8 @@ impl FontPaths {
         FontPaths {
             // The state dir (R_INTERFACE_STATE_DIR / R_INTERFACE_CACHE_DIR, default <root>/.cache; crate::state_dir)
             cache: normalize(&crate::state_dir(std::path::Path::new(&root)).to_string_lossy()),
-            root,
             content_root: None,
-            fonts: super::variable("R_INTERFACE_FONT_ROOT").filter(|dir| !dir.is_empty()).map(|dir| normalize(&dir).trim_end_matches('/').to_string()),
+            fonts: crate::engine::env::var("R_INTERFACE_FONT_ROOT").filter(|dir| !dir.is_empty()).map(|dir| normalize(&dir).trim_end_matches('/').to_string()),
         }
     }
 }
@@ -504,7 +499,6 @@ fn weight_distance(requested: f64, candidate: f64) -> f64 {
 }
 
 pub struct FontRegistry {
-    paths: FontPaths,
     content_root: Option<String>,
     /// Where font files are read: the Studio install's content root and version folder, or the frozen
     /// set's `studio/content` and `studio`; `assets` the cloud fonts' directory.
@@ -512,7 +506,6 @@ pub struct FontRegistry {
     font_version: Option<String>,
     assets: String,
     preloaded_sets: Vec<Arc<HashSet<String>>>,
-    restricted_assets: Option<(String, HashSet<String>)>,
     enum_faces: Arc<HashMap<String, Vec<String>>>,
     family_cache: HashMap<String, Option<Arc<Family>>>,
     parsed_cache: HashMap<String, Option<Arc<Font>>>,
@@ -545,13 +538,11 @@ impl FontRegistry {
         let font_version = font_content.as_deref().and_then(version_root);
         let assets = format!("{}/assets", paths.fonts.as_ref().unwrap_or(&paths.cache));
         let mut registry = FontRegistry {
-            paths,
             content_root,
             font_content,
             font_version,
             assets,
             preloaded_sets: Vec::with_capacity(3),
-            restricted_assets: None,
             enum_faces: enum_faces(),
             family_cache: HashMap::new(),
             parsed_cache: HashMap::new(),
@@ -568,33 +559,8 @@ impl FontRegistry {
         registry
     }
 
-    /// Treats only `keep` (font file paths) as cached cloud font files, as if the others were never
-    /// downloaded (cached family files stay): a frozen corpus resolves faces as it was recorded,
-    /// whatever the cache gained since. Call before the first lookup.
-    pub fn restrict_cached_assets(&mut self, keep: &HashSet<String>) {
-        match &mut self.restricted_assets {
-            Some((_, existing)) => existing.retain(|path| keep.contains(path)),
-            None => self.restricted_assets = Some((format!("{}/", self.assets), keep.clone())),
-        }
-    }
-
     fn has_preloaded(&self, path: &str) -> bool {
-        if let Some((assets_prefix, keep)) = &self.restricted_assets {
-            if path.starts_with(assets_prefix.as_str()) && !path.ends_with(".json") && !keep.contains(path) {
-                return false;
-            }
-        }
         self.preloaded_sets.iter().any(|set| set.contains(path))
-    }
-
-    /// The cloud fonts' directory: the cache's `assets`, or the frozen font set's.
-    pub fn assets_dir(&self) -> &str {
-        &self.assets
-    }
-
-    /// The directory Studio's font files are read from (`…/content` of the install or the frozen set).
-    pub fn font_content_root(&self) -> Option<&str> {
-        self.font_content.as_deref()
     }
 
     fn preload(&mut self) {
@@ -609,10 +575,6 @@ impl FontRegistry {
 
     pub fn content_root(&self) -> Option<&str> {
         self.content_root.as_deref()
-    }
-
-    pub fn paths(&self) -> &FontPaths {
-        &self.paths
     }
 
     #[inline]
@@ -650,16 +612,12 @@ impl FontRegistry {
                 if self.has_preloaded(&extra) {
                     return Some(extra);
                 }
-                let platform = format!("{version}/PlatformContent/pc/{relative}");
-                if self.has_preloaded(&platform) {
-                    return Some(platform);
-                }
             }
             return None;
         }
         let asset = font_asset(uri)?;
         let key = asset.key();
-        for extension in ["", ".ttf", ".otf", ".ttc", ".json", ".bin"] {
+        for extension in [".ttf", ".otf", ".ttc", ".json"] {
             let candidate = format!("{}/{key}{extension}", self.assets);
             if self.has_preloaded(&candidate) {
                 return Some(candidate);
@@ -740,7 +698,7 @@ impl FontRegistry {
                 let substituted = index > 0 && (candidate.weight != first.weight || candidate.style != first.style);
                 if substituted {
                     self.diagnostics.insert(
-                        format!("{family}|{}|{style}", super::layout::luau_number(weight)),
+                        format!("{family}|{weight}|{style}"),
                         format!("{family} {} is not cached offline; measured with {}", first.name, candidate.name),
                     );
                 }
@@ -841,7 +799,7 @@ mod tests {
         let empty = std::env::temp_dir().join(format!("r-interface-fallback-diag-{}", std::process::id()));
         std::fs::create_dir_all(&empty).unwrap();
         let root = empty.to_string_lossy().into_owned();
-        let mut fonts = FontRegistry::new(FontPaths { root: root.clone(), cache: root.clone(), content_root: Some(root.clone()), fonts: Some(root.clone()) });
+        let mut fonts = FontRegistry::new(FontPaths { cache: root.clone(), content_root: Some(root.clone()), fonts: Some(root.clone()) });
         assert!(fonts.fallbacks().is_empty());
         assert!(fonts.cloud_fallbacks().is_empty());
         assert!(fonts.diagnostics.is_empty(), "nothing said before text needed a fallback: {:?}", fonts.diagnostics);
@@ -899,7 +857,7 @@ mod tests {
             std::fs::write(assets.join(name), "{}").unwrap();
         }
         let cache_dir = cache.to_string_lossy().replace('\\', "/");
-        let mut fonts = FontRegistry::new(FontPaths { root: cache_dir.clone(), cache: cache_dir.clone(), content_root: None, fonts: None });
+        let mut fonts = FontRegistry::new(FontPaths { cache: cache_dir.clone(), content_root: None, fonts: None });
         let file = |name: &str| Some(format!("{cache_dir}/assets/{name}"));
         assert_eq!(fonts.resolve_uri("rbxassetid://5"), file("5.json"));
         assert_eq!(fonts.resolve_uri("rbxassetid://5&version=2"), file("5-v2.json"));

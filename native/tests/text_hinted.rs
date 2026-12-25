@@ -21,7 +21,7 @@ fn composite_alpha(destination: u8, source: u8) -> u8 {
     (((alpha >> 8) + alpha) >> 8) as u8
 }
 
-/// tools/glyphs/test_rasterize.py: the production rasterization of i/j glyphs against frozen Studio
+/// The production rasterization of i/j glyphs against frozen Studio
 /// pixels (data/studio/dotted-glyphs.json), within its tolerance.
 fn dotted_glyphs(root: &str, fonts: &str) {
     let data: Value = serde_json::from_slice(&std::fs::read(format!("{root}/data/studio/dotted-glyphs.json")).unwrap()).unwrap();

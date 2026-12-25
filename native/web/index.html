@@ -26,7 +26,7 @@
 	const canvas = $("canvas");
 	const params = new URLSearchParams(location.search);
 	const log = text => ($("status").textContent = text);
-	window.rInterface = { frames: [] };
+	window.rInterface = {};
 	try {
 		const started = performance.now();
 		const host = await RInterfaceHost.load({ canvas, onStatus: (text, fraction) => log(`${text} ${Math.round(fraction * 100)}%`) });
@@ -81,8 +81,6 @@
 		const recent = [];
 		host.start(stats => {
 			if (stats.error) return log(`Frame failed: ${stats.error.message}`);
-			window.rInterface.frames.push(stats);
-			if (window.rInterface.frames.length > 2000) window.rInterface.frames.shift();
 			recent.push(stats.wallMs);
 			if (recent.length > 120) recent.shift();
 			const sorted = [...recent].sort((a, b) => a - b);

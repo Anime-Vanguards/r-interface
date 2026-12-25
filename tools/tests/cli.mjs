@@ -1,13 +1,17 @@
 // Snapshot defaults must not import one project's Studio instances into another project's runtime.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { PNG } from "pngjs";
 import { nativeDoctor, recordSummary, renderOutDir, snapshotDir } from "../../cli/r-interface.mjs";
 import { luauString } from "../../cli/studio.mjs";
 import { fileName } from "../../cli/paths.mjs";
+import { treeLines } from "../../cli/inspect.mjs";
+import { detectRojoProject, instancePathOf, isDataModel, rojoMounts } from "../../cli/rojo.mjs";
 
 // File names from free text: what Windows refuses becomes "_", a device name gets a "_", a long stem is cut to 255
 // UTF-8 bytes with its extension kept, trailing dots and spaces go, and the rest is kept as written
@@ -63,9 +67,6 @@ console.log("CLI snapshot isolation: PASS (project, environment, roots, place, e
 // --json output, --git-ref, the plugin stand-in and `inspect tree --filter` ancestry.
 {
 	const { parseArgs, resolveViewport } = await import("../../cli/r-interface.mjs");
-	const { rojoMounts } = await import("../../cli/rojo.mjs");
-	const { treeLines } = await import("../../cli/inspect.mjs");
-	const os = await import("node:os");
 
 	assert.deepEqual(parseArgs(["render", "--mount", "A/B=x", "--mount", "C/D=y", "--json"]).mount, ["A/B=x", "C/D=y"]);
 	assert.equal(resolveViewport({ viewport: "1800x1350@physical" }), "1200x900");
@@ -189,7 +190,6 @@ end
 	// either setting names its scripts as any other.
 	for (const file of ["emitoff", "emitnull"]) assert.deepEqual(rojoMounts(path.join(nested, `${file}.project.json`)), [{ kind: "mount", path: "ReplicatedStorage/Shared", value: path.join(nested, "src", "shared") }]);
 	{
-		const { instancePathOf } = await import("../../cli/rojo.mjs");
 		for (const [kit, value] of [["off", false], ["on", true], ["bad", "no"]]) {
 			write(`nested/kits/${kit}/default.project.json`, JSON.stringify({ name: `Kit-${kit}`, emitLegacyScripts: value, tree: { $path: "lib" } }));
 			write(`nested/kits/${kit}/lib/Main.client.luau`, "print(1)");
@@ -224,7 +224,6 @@ end
 		assert.throws(() => rojoMounts(project), { message: `${project}: ${refused[`${file}.project.json`]}` });
 	}
 	{
-		const { instancePathOf } = await import("../../cli/rojo.mjs");
 		for (const [kit, values] of [["good", { Tags: ["k"] }], ["bad", 5]]) {
 			write(`nested/valued/${kit}/default.project.json`, JSON.stringify({ name: `Kit-${kit}`, tree: { $path: "lib", $properties: values } }));
 			write(`nested/valued/${kit}/lib/Main.client.luau`, "print(1)");
@@ -254,7 +253,6 @@ end
 	// A Wally package's own default.project.json (not a DataModel) gives way to the one DataModel project beside it that
 	// mounts the story (native/src/rojo.rs project_for_source); with two, it stays and the line names them
 	if (!process.env.R_INTERFACE_PROJECT) {
-		const { detectRojoProject, isDataModel } = await import("../../cli/rojo.mjs");
 		const tree = (name, value) => write(`package/${name}`, JSON.stringify(value));
 		const dev = { $className: "DataModel", ReplicatedStorage: { Packages: { $path: "Packages", Kit: { $path: "src" } } } };
 		tree("default.project.json", { name: "Kit", tree: { $path: "src" } });
@@ -397,9 +395,7 @@ end
 // Render diagnostics (cli/diagnostics.mjs): AutomaticSize-culled rows, wrapped lines a short box drops,
 // glyphs no font has, script output in the summary, and paths through names holding dots.
 diagnostics: {
-	const { treeLines } = await import("../../cli/inspect.mjs");
 	const { nodePaths } = await import("../../cli/diagnostics.mjs");
-	const os = await import("node:os");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-cli-diag-"));
 	fs.writeFileSync(path.join(dir, "diag.luau"), `return function(Target)
 	print("hello")
@@ -502,8 +498,6 @@ end
 // in summary.missingFonts (the scene's diagnostics.unavailableFonts), a "missing fonts" line on stderr and the
 // button's note in `inspect`. The status stays ok, as with missing glyphs.
 noFonts: {
-	const { treeLines } = await import("../../cli/inspect.mjs");
-	const os = await import("node:os");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-cli-nofonts-"));
 	fs.mkdirSync(path.join(dir, "fonts"));
 	fs.writeFileSync(path.join(dir, "button.luau"), `return function(Target)
@@ -535,7 +529,6 @@ end
 // both, and the render says why: summary.styleLinks and a "style:" line on stderr naming the link, and a "missing images:"
 // line naming the image and its reason. The status stays ok: nothing raised.
 styleLinks: {
-	const os = await import("node:os");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-cli-stylelinks-"));
 	fs.writeFileSync(path.join(dir, "bar.luau"), `return function(Target)
 	local Bar = Instance.new("Frame")
@@ -568,8 +561,6 @@ end
 // where it shows. A render that draws no picture (here a viewport wider than a texture) fails: exit 2, status "error",
 // the drawing error as its failure and on stderr, no png in its summary, and no render.png (an earlier one is removed).
 {
-	const { PNG } = await import("pngjs");
-	const os = await import("node:os");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-cli-wide-"));
 	fs.writeFileSync(path.join(dir, "bar.luau"), `return function(Target)
 	local Bar = Instance.new("Frame")
@@ -618,8 +609,6 @@ end
 // `inspect crop`: the node the query names before nodes whose path only contains it, one inside the image
 // before one outside, and a node wholly outside the image is an error naming its rect, not an empty PNG.
 {
-	const { PNG } = await import("pngjs");
-	const os = await import("node:os");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-cli-crop-"));
 	fs.writeFileSync(path.join(dir, "crop.luau"), `return function(Target)
 	local Strip = Instance.new("Frame")
@@ -699,7 +688,6 @@ end
 // the render by name. --isolated / R_INTERFACE_ISOLATED: the render service client neither starts nor contacts one.
 {
 	const { readActions, UsageError } = await import("../../cli/actions.mjs");
-	const os = await import("node:os");
 	const bad = (spec, pattern, options) => assert.throws(() => readActions(spec, options), error => error instanceof UsageError && pattern.test(error.message), spec);
 	bad('[{"t":0.1,"type":"move","x":250,"y":250', /^--actions: not valid JSON: /);
 	bad('{"type":"move","x":1,"y":1}', /^--actions: a JSON list of actions expected, not an object$/);
@@ -796,7 +784,6 @@ if (!results[0].error || /contacted a service/.test(results[0].error) || results
 // A profiled render (--profile) runs in a process of its own, never through the render service, writes the
 // engine's profile to <out>/profile and names it in the summary
 {
-	const os = await import("node:os");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-cli-profile-"));
 	fs.writeFileSync(path.join(dir, "label.luau"), `return function(Target)
 	local Label = Instance.new("TextLabel")
@@ -900,7 +887,6 @@ console.log(JSON.stringify({ summary, contacted }));
 // R_INTERFACE_BIN naming a missing file (or a directory) is an error naming the path and what to do,
 // never a fallback into a cold build.
 {
-	const os = await import("node:os");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-cli-missing-engine-"));
 	const missingPath = path.join(dir, "no-such-r-interface.exe");
 	const stateDir = path.join(dir, "state");
@@ -957,7 +943,6 @@ assert.throws(() => findEngine(), err => err.message.includes(${JSON.stringify(d
 // isolated state dir are read by the engine and normalized to match golden.json, and skipped runs
 // are stated explicitly in the summary.
 {
-	const os = await import("node:os");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-golden-state-"));
 	const stateDir = path.join(dir, "state");
 	const env = { ...process.env, R_INTERFACE_STATE_DIR: stateDir, R_INTERFACE_NO_SERVICE: "1" };
@@ -990,8 +975,6 @@ assert.throws(() => findEngine(), err => err.message.includes(${JSON.stringify(d
 // with hover/click/text states, re-composites cleanly over unchanged UI frames without ghosting,
 // aligns with `--crop`, and stays off by default.
 {
-	const os = await import("node:os");
-	const { PNG } = await import("pngjs");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-seq-cursor-"));
 	const env = { ...process.env, R_INTERFACE_STATE_DIR: path.join(dir, "state"), R_INTERFACE_NO_SERVICE: "1" };
 	const runSeq = (outDir, extra = []) => spawnSync(process.execPath, [

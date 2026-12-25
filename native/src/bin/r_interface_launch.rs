@@ -77,8 +77,6 @@ unsafe extern "system" {
     fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
     fn CloseHandle(handle: isize) -> i32;
     fn GetLastError() -> u32;
-    fn GetCurrentProcess() -> isize;
-    fn DuplicateHandle(src_proc: isize, src: isize, dst_proc: isize, dst: *mut isize, access: u32, inherit: i32, opts: u32) -> i32;
     fn CreateEventW(attrs: *const std::ffi::c_void, manual_reset: i32, initial_state: i32, name: *const u16) -> isize;
     fn ResetEvent(handle: isize) -> i32;
     fn CreateFileW(name: *const u16, access: u32, share: u32, attrs: *const std::ffi::c_void, creation: u32, flags: u32, template: isize) -> isize;
@@ -539,20 +537,10 @@ fn tail_lines(path: &Path, count: usize) -> String {
 
 /// UTC now as `2026-12-09T08:30:05Z` and `20261209-083005`
 fn utc_now() -> (String, String) {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // (days to a civil date: Howard Hinnant's algorithm)
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let (date, rem) = (standby_key::utc_date_from_unix_secs(secs), secs % 86_400);
     let (h, m, s) = (rem / 3600, rem % 3600 / 60, rem % 60);
-    (format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}Z"), format!("{year:04}{month:02}{day:02}-{h:02}{m:02}{s:02}"))
+    (format!("{date}T{h:02}:{m:02}:{s:02}Z"), format!("{}-{h:02}{m:02}{s:02}", date.replace('-', "")))
 }
 
 /// `key=value` lines (`VERSION`, `staging\READY`, `update\first-start`)
@@ -1102,16 +1090,7 @@ fn standby_wake_allowed(args: &[String], extra_cli: &[String], env: &dyn Fn(&str
     if args.iter().any(|a| a == NO_STANDBY || a == "--replay" || a == "--cook-boot-pack" || a == "--warm-assets") {
         return false;
     }
-    let session = extra_cli.iter().any(|a| a == "--session") || args.iter().any(|a| a == "--session");
-    let headless = extra_cli.iter().any(|a| a == "--headless") || args.iter().any(|a| a == "--headless");
-    let session_opt_in = std::env::var("R_INTERFACE_PLAY_STANDBY_SESSION").as_deref() == Ok("1");
-    if headless {
-        return session && session_opt_in;
-    }
-    if session && !session_opt_in {
-        return false;
-    }
-    true
+    !extra_cli.iter().chain(args).any(|a| a == "--session" || a == "--headless")
 }
 
 #[cfg(windows)]
@@ -1263,8 +1242,6 @@ fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: 
     if !standby_wake_allowed(&launch.args, extra_cli, &|name| std::env::var_os(name)) {
         return None;
     }
-    let session = extra_cli.iter().any(|a| a == "--session") || launch.args.iter().any(|a| a == "--session");
-    let headless = extra_cli.iter().any(|a| a == "--headless") || launch.args.iter().any(|a| a == "--headless");
     let handle = open_standby_pipe(app_dir, true)?;
     let read_evt = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
     let write_evt = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
@@ -1281,7 +1258,7 @@ fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: 
     let boot_key = standby_key::compute_boot_key(app_dir, &launch.engine_path, &launch.args, &utc_date);
     let log_str = launch.log_path.to_string_lossy();
     let req = format!(
-        "{{\"cmd\":\"wake\",\"boot_key\":{},\"qpc\":{qpc},\"log\":{},\"session\":{session},\"headless\":{headless}}}\n",
+        "{{\"cmd\":\"wake\",\"boot_key\":{},\"qpc\":{qpc},\"log\":{}}}\n",
         json_escape(&boot_key),
         json_escape(&log_str),
     );
@@ -1296,7 +1273,6 @@ fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: 
 
     let mut reply_buf = Vec::with_capacity(256);
     let mut chunk = [0u8; 256];
-    let mut leftover = Vec::new();
     loop {
         let Some(n) = pipe_read_some_ov(handle, read_evt, &mut chunk) else { break };
         if n == 0 {
@@ -1304,7 +1280,6 @@ fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: 
         }
         if let Some(pos) = chunk[..n].iter().position(|&b| b == b'\n') {
             reply_buf.extend_from_slice(&chunk[..pos]);
-            leftover.extend_from_slice(&chunk[pos + 1..n]);
             break;
         }
         reply_buf.extend_from_slice(&chunk[..n]);
@@ -1323,63 +1298,10 @@ fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: 
     }
     let pid = reply_u32_field(&reply, "pid").unwrap_or(0);
 
-    if session {
-        // Bridge launcher stdin -> pipe and pipe -> launcher stdout concurrently until EOF.
-        const DUPLICATE_SAME_ACCESS: u32 = 0x0000_0002;
-        let mut write_handle = 0isize;
-        let dup_ok = unsafe {
-            let proc = GetCurrentProcess();
-            DuplicateHandle(proc, handle, proc, &mut write_handle, 0, 0, DUPLICATE_SAME_ACCESS) != 0
-        };
-        if dup_ok && write_handle != 0 {
-            if !leftover.is_empty() {
-                let mut stdout = std::io::stdout().lock();
-                let _ = stdout.write_all(&leftover);
-                let _ = stdout.flush();
-            }
-            let stdin_thread = std::thread::spawn(move || {
-                use std::io::Read as _;
-                let mut stdin = std::io::stdin().lock();
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = stdin.read(&mut buf) {
-                    if n == 0 || !pipe_write_all_ov(write_handle, write_evt, &buf[..n]) {
-                        break;
-                    }
-                }
-                unsafe {
-                    CloseHandle(write_evt);
-                    CloseHandle(write_handle);
-                }
-            });
-            let mut out_buf = [0u8; 4096];
-            while let Some(n) = pipe_read_some_ov(handle, read_evt, &mut out_buf) {
-                if n == 0 {
-                    break;
-                }
-                let mut stdout = std::io::stdout().lock();
-                if stdout.write_all(&out_buf[..n]).is_err() {
-                    break;
-                }
-                let _ = stdout.flush();
-            }
-            unsafe {
-                CloseHandle(read_evt);
-                CloseHandle(handle);
-            }
-            let _ = stdin_thread;
-        } else {
-            unsafe {
-                CloseHandle(read_evt);
-                CloseHandle(write_evt);
-                CloseHandle(handle);
-            }
-        }
-    } else {
-        unsafe {
-            CloseHandle(read_evt);
-            CloseHandle(write_evt);
-            CloseHandle(handle);
-        }
+    unsafe {
+        CloseHandle(read_evt);
+        CloseHandle(write_evt);
+        CloseHandle(handle);
     }
 
     const INFINITE: u32 = 0xFFFF_FFFF;
@@ -1420,6 +1342,18 @@ fn exit_dialog(launch: &Launch, code: i32, show_dialog: bool, extra: &str) {
     }
 }
 
+/// Starts the engine, waits for its exit and shows the exit dialog; the exit code
+fn run_to_exit(launch: &mut Launch, watch: &Watch, show_dialog: bool) -> i32 {
+    match start(launch, watch, show_dialog) {
+        Ok(Outcome::Exited { code, .. }) => {
+            exit_dialog(launch, code, show_dialog, "");
+            code
+        }
+        Ok(Outcome::NoWindow) => 1,
+        Err(code) => code,
+    }
+}
+
 fn run_in(app_dir: &Path, extra_cli: &[String], qpc: i64, show_dialog: bool) -> i32 {
     let previous = extra_cli.iter().any(|a| a == PREVIOUS);
     let extra_cli: Vec<String> = extra_cli.iter().filter(|a| *a != PREVIOUS).cloned().collect();
@@ -1438,14 +1372,7 @@ fn run_in(app_dir: &Path, extra_cli: &[String], qpc: i64, show_dialog: bool) -> 
             Ok(launch) => launch,
             Err(code) => return code,
         };
-        return match start(&mut launch, &Watch::default(), show_dialog) {
-            Ok(Outcome::Exited { code, .. }) => {
-                exit_dialog(&launch, code, show_dialog, "");
-                code
-            }
-            Ok(Outcome::NoWindow) => 1,
-            Err(code) => code,
-        };
+        return run_to_exit(&mut launch, &Watch::default(), show_dialog);
     }
 
     // (a program driving the app over stdio gets the version in place, unwatched)
@@ -1471,14 +1398,7 @@ fn run_in(app_dir: &Path, extra_cli: &[String], qpc: i64, show_dialog: bool) -> 
         if let Some(code) = try_wake_standby(app_dir, &launch, &extra_cli, qpc, show_dialog) {
             return code;
         }
-        return match start(&mut launch, &Watch::default(), show_dialog) {
-            Ok(Outcome::Exited { code, .. }) => {
-                exit_dialog(&launch, code, show_dialog, "");
-                code
-            }
-            Ok(Outcome::NoWindow) => 1,
-            Err(code) => code,
-        };
+        return run_to_exit(&mut launch, &Watch::default(), show_dialog);
     };
 
     // The new version's first start
@@ -1515,14 +1435,7 @@ fn run_in(app_dir: &Path, extra_cli: &[String], qpc: i64, show_dialog: bool) -> 
         note: Some(format!("Update failed ({reason}): back on the previous version")),
         log_to: Some(app_dir.to_path_buf()),
     };
-    match start(&mut launch, &watch, show_dialog) {
-        Ok(Outcome::Exited { code, .. }) => {
-            exit_dialog(&launch, code, show_dialog, "");
-            code
-        }
-        Ok(Outcome::NoWindow) => 1,
-        Err(code) => code,
-    }
+    run_to_exit(&mut launch, &watch, show_dialog)
 }
 
 fn main() {
@@ -1878,10 +1791,7 @@ mod tests {
         assert!(!standby_wake_allowed(&args_off, &[], &no_key));
         let args_headless = vec!["play".to_string(), "--headless".to_string()];
         assert!(!standby_wake_allowed(&args_headless, &[], &no_key));
-        // Without R_INTERFACE_PLAY_STANDBY_SESSION=1, --session bypasses standby
-        if std::env::var("R_INTERFACE_PLAY_STANDBY_SESSION").as_deref() != Ok("1") {
-            assert!(!standby_wake_allowed(&args_normal, &["--session".to_string()], &no_key));
-        }
+        assert!(!standby_wake_allowed(&args_normal, &["--session".to_string()], &no_key));
         // When no standby pipe is running, launcher seamlessly falls back to cold launch
         let app = temp_app("standby-fallback");
         fs::write(app.join("launch.json"), shell_launch_json("echo cold-ok & exit /B 0", "echo cold-ok; exit 0")).unwrap();

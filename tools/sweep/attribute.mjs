@@ -195,9 +195,6 @@ function keyedNodes(scene) {
 // A node's export without its identity fields, for comparing two runs
 function signature(node) {
 	const { id, parent, order, ...rest } = node;
-	void id;
-	void parent;
-	void order;
 	return JSON.stringify(rest);
 }
 
@@ -322,7 +319,6 @@ const STRIP = {
 // masks depend only on the scene, its manifest and the renderer build: cached beside the render
 // (paint-masks.json) under a hash of those, so an unchanged story skips its renders
 async function paintMasks(renderDir) {
-	const { ensureEngine } = await import("../../cli/engine.mjs");
 	const engine = await ensureEngine();
 	const hashOf = files => createHash("sha1").update(files.map(file => {
 		try {
@@ -468,15 +464,12 @@ function strokeBand(node, scale) {
 	return { inset, corner: radius + inset };
 }
 
-function fillBox(map, width, height, box, value, only = null) {
+function fillBox(map, width, height, box, value) {
 	const x0 = Math.max(0, Math.floor(box[0])), y0 = Math.max(0, Math.floor(box[1]));
 	const x1 = Math.min(width, Math.ceil(box[2])), y1 = Math.min(height, Math.ceil(box[3]));
 	for (let y = y0; y < y1; y++) {
 		for (let x = x0; x < x1; x++) {
-			const index = y * width + x;
-			if (!only || only[index]) {
-				map[index] = value;
-			}
+			map[y * width + x] = value;
 		}
 	}
 }
@@ -602,10 +595,7 @@ export async function attributeDir(dir, options = {}) {
 		return null;
 	};
 
-	// Owner map: topmost node whose own paint covers the pixel. The masks are global (every node's paint of
-	// a kind), so each kind is claimed only inside the node's own geometry: fills and images inside its
-	// snapped rect (cut by its clip), text, strokes, shadows and scroll bars inside its device bounds.
-	// Gradients only modify a paint (never claim).
+	// Owner map: topmost node whose own paint covers the pixel (claimsOf)
 	const order = drawOrder(scene);
 	const owner = new Int32Array(width * height).fill(-1);
 	const mask = masks.mask;
@@ -971,22 +961,18 @@ export async function attribute(dirs, options = {}) {
 			printed++;
 		}
 	};
-	try {
-		await Promise.all(Array.from({ length: Math.min(jobs, dirs.length) }, async () => {
-			while (next < dirs.length) {
-				const index = next++;
-				const dir = dirs[index];
-				try {
-					results[index] = await attributeDir(path.resolve(dir), options);
-				} catch (error) {
-					results[index] = { dir, error: String(error && error.stack || error) };
-				}
-				report();
+	await Promise.all(Array.from({ length: Math.min(jobs, dirs.length) }, async () => {
+		while (next < dirs.length) {
+			const index = next++;
+			const dir = dirs[index];
+			try {
+				results[index] = await attributeDir(path.resolve(dir), options);
+			} catch (error) {
+				results[index] = { dir, error: String(error && error.stack || error) };
 			}
-		}));
-	} finally {
-		// (nothing held between directories)
-	}
+			report();
+		}
+	}));
 	return results;
 }
 

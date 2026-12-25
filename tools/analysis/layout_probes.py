@@ -5,7 +5,7 @@
 Each probe in out/probe/layout-probe-*/ with a studio.json is run offline through
 tools/analysis/layout_probe.py --offline-only at the viewport its Studio run used (read from the saved
 studio-probe.luau) with --time 1.5. Full diffs go to out/probe/<name>/offline.txt. Without --all only
-probes that are not exact are listed, plus a total. Studio-only probes (the story bisects) are skipped.
+probes that are not exact are listed, plus a total. Studio-only probes (the story bisect) are skipped.
 """
 
 import os
@@ -15,7 +15,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-STUDIO_ONLY = ("sliderbisect", "optionsbisect")
+STUDIO_ONLY = ("sliderbisect",)
 
 
 def viewport(name):

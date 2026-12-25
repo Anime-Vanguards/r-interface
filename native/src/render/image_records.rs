@@ -368,7 +368,6 @@ impl DrawPreparer {
             let block = super::coverage::block_place(x0 + tx, y0 + ty);
             let mask = rounded.then(|| self.image_mask_texture(width as u32, height as u32, span, radii, region, block));
             let start = self.begin(
-                ctx,
                 [
                     visible[0] + tx,
                     visible[1] + ty,
@@ -486,8 +485,7 @@ impl DrawPreparer {
         let pixelated = image["resample"] == "Pixelated";
         // Under a UIGradient a turned image's edges are not anti-aliased, as a turned Frame's and a turned
         // CanvasGroup's are not (fixtures/image-probe-rotfit.luau Shine1 to Shine3: no pixel outside the quad)
-        let hard = node["gradient"].is_object();
-        self.turned_quads_record(ctx, node, TurnedSource::Asset(asset), quads, tint, fade, pixelated, hard, p, radii);
+        self.turned_quads_record(ctx, node, TurnedSource::Asset(asset), quads, tint, fade, pixelated, p, radii);
     }
     /// A turned quad of texture (IMAGE_ROTATED): an image's quads, or a CanvasGroup's texture over its rect
     #[allow(clippy::too_many_arguments)]
@@ -500,7 +498,6 @@ impl DrawPreparer {
         tint: [f64; 3],
         fade: f64,
         pixelated: bool,
-        hard: bool,
         p: PhysicalRect,
         radii: [f64; 4],
     ) {
@@ -515,12 +512,13 @@ impl DrawPreparer {
         let c = clip.unwrap_or(NO_CLIP);
         let rounded = radii.iter().any(|v| *v > 0.);
         let premultiplied = matches!(source, TurnedSource::Layer(..));
+        let gradient_node = node.get("gradient").filter(|v| v.is_object());
+        let hard = gradient_node.is_some();
         let flags = pixelated as u8
             | ((quarter as u8) << 1)
             | ((rounded as u8) << 2)
             | ((premultiplied as u8) << 3)
             | ((hard as u8) << 4);
-        let gradient_node = node.get("gradient").filter(|v| v.is_object());
         let origin_grid = (hard && !quarter && !rounded).then(|| ctx.origin.map(|v| (v * 256.).round() as i64));
         // Which strip owns a pixel centre on a corner's mitre line (uber.frag.glsl ownedLocal): the left or right
         // edge's when it lies to the right of the line on the screen, or straight below it. From the line that
@@ -597,7 +595,7 @@ impl DrawPreparer {
             } else {
                 snapped_quad_maps(m, bounds, ctx.origin, [raster[0], raster[1]])
             };
-            let start = self.begin(ctx, raster, clip, 7);
+            let start = self.begin(raster, clip, 7);
             for v in local_texels(maps[0], [raster[0], raster[1]], [0., 0.]) {
                 self.push(v)
             }
@@ -630,11 +628,10 @@ impl DrawPreparer {
                     bytes
                 })
             });
-            let gradient = gradient_node.filter(|_| field.is_none());
             if field.is_some() {
                 self.packet.texels[start + 7][2] += 32.;
             }
-            self.push([gradient.is_some() as u8 as f64, 0., 0., 0.]);
+            self.push([0.; 4]);
             // The second triangle's map and the diagonal between the two (geometry.rs snapped_quad_maps); a
             // quarter turn keeps the one exact map
             for v in local_texels(maps[1], [raster[0], raster[1]], [0., 0.]) {
@@ -682,26 +679,6 @@ impl DrawPreparer {
             self.push(strips[1]);
             if let Some(bits) = corner_bits {
                 self.packet.texels[start + 13][3] = bits;
-            }
-            if let Some(g) = gradient {
-                // UIGradient multipliers: the raw keypoint values, not 8-bit stops, and t over the unsnapped
-                // rect; t = 0 everywhere on a zero-width or zero-height box (its first keypoint)
-                let mapping = if p.raw.w > 0. && p.raw.h > 0. {
-                    super::paint::gradient_mapping(super::paint::gradient_line(g, p.raw), IDENTITY)
-                } else {
-                    [0.; 3]
-                };
-                self.packet.texels[start + 10][1] = (self.packet.texels.len() - start) as f32;
-                self.push([mapping[0], mapping[1], mapping[2], 0.]);
-                let colors = array(&g["color"]);
-                let fades = array(&g["transparency"]);
-                self.push([colors.len() as f64, fades.len() as f64, 0., 0.]);
-                for k in colors {
-                    self.push(std::array::from_fn(|i| component(k, i, 0.)))
-                }
-                for k in fades {
-                    self.push([component(k, 0, 0.), component(k, 1, 0.), 0., 0.]);
-                }
             }
             let mut batch = DrawBatch {
                 blend: BlendMode::Image,
@@ -802,21 +779,32 @@ mod tests {
         assert!(draw.packet.textures.is_empty() && ctx.batches.is_empty() && draw.packet.texels.len() == 64);
     }
 
-    fn snapped_fixture(c: &Value, source: &Value) -> (DrawPreparer, BuildContext) {
+    /// The source image of a golden record case, from image-math.json
+    fn golden_asset(c: &Value, source: &Value, id: String) -> TextureAsset {
         let src = &source["cases"][c["sourceCase"].as_u64().unwrap() as usize];
-        let asset = TextureAsset {
-            id: AssetId("snapped-fixture".into()),
+        TextureAsset {
+            id: AssetId(id),
             width: src["width"].as_u64().unwrap() as u32,
             height: src["height"].as_u64().unwrap() as u32,
-            rgba: src["data"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_u64().unwrap() as u8)
-                .collect::<Vec<_>>()
-                .into(),
+            rgba: src["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u8).collect::<Vec<_>>().into(),
             coverage: false,
-        };
+        }
+    }
+    /// A golden case's recorded texels, and a preparer's own after the byte table, as bits
+    fn golden_texels(c: &Value) -> Vec<[u32; 4]> {
+        c["texelBits"].as_array().unwrap().iter().map(|v| std::array::from_fn(|k| v[k].as_u64().unwrap() as u32)).collect()
+    }
+    fn record_texels(draw: &DrawPreparer) -> Vec<[u32; 4]> {
+        draw.packet.texels[64..].iter().map(|v| v.map(f32::to_bits)).collect()
+    }
+    /// The file R_INTERFACE_RECORD_GOLDEN_FIELDS names, to append to
+    fn golden_list() -> Option<std::fs::File> {
+        let out = std::env::var_os("R_INTERFACE_RECORD_GOLDEN_FIELDS")?;
+        Some(std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list"))
+    }
+
+    fn snapped_fixture(c: &Value, source: &Value) -> (DrawPreparer, BuildContext) {
+        let asset = golden_asset(c, source, "snapped-fixture".into());
         let mut draw = DrawPreparer::new();
         draw.scale = c["scale"].as_f64().unwrap();
         draw.frame = 1;
@@ -869,21 +857,10 @@ mod tests {
         .unwrap();
         for (index, c) in gold["cases"].as_array().unwrap().iter().enumerate() {
             let (draw, ctx) = snapped_fixture(c, &source);
-            let expected: Vec<[u32; 4]> = c["texelBits"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| std::array::from_fn(|k| v[k].as_u64().unwrap() as u32))
-                .collect();
-            let actual: Vec<_> = draw.packet.texels[64..]
-                .iter()
-                .map(|v| v.map(f32::to_bits))
-                .collect();
+            let (expected, actual) = (golden_texels(c), record_texels(&draw));
             // R_INTERFACE_RECORD_GOLDEN_FIELDS, as for the turned records below
-            if let Some(out) = std::env::var_os("R_INTERFACE_RECORD_GOLDEN_FIELDS") {
+            if let Some(mut file) = golden_list() {
                 use std::io::Write;
-                let mut file =
-                    std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
                 writeln!(file, "s{index} {}", serde_json::to_string(&actual).unwrap()).unwrap();
                 let starts: Vec<u32> = ctx
                     .batches
@@ -955,10 +932,8 @@ mod tests {
             // Eleven Pixelated cases have a pixel centre on a texel boundary, where the rasterizer picks the
             // texel: their hashes are this GPU's (notes/gpu.md, "The one hardware-sampled path")
             let pixels = hash(&gpu.readback_rgba()?);
-            if let Some(out) = std::env::var_os("R_INTERFACE_RECORD_GOLDEN_FIELDS") {
+            if let Some(mut file) = golden_list() {
                 use std::io::Write;
-                let mut file =
-                    std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
                 writeln!(file, "p{index} \"{pixels}\"").unwrap();
                 continue;
             }
@@ -1220,20 +1195,7 @@ mod tests {
         ))
         .unwrap();
         for (i, c) in gold["cases"].as_array().unwrap().iter().enumerate() {
-            let src = &source["cases"][c["sourceCase"].as_u64().unwrap() as usize];
-            let asset = TextureAsset {
-                id: AssetId(format!("case:{i}")),
-                width: src["width"].as_u64().unwrap() as u32,
-                height: src["height"].as_u64().unwrap() as u32,
-                rgba: src["data"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|v| v.as_u64().unwrap() as u8)
-                    .collect::<Vec<_>>()
-                    .into(),
-                coverage: false,
-            };
+            let asset = golden_asset(c, &source, format!("case:{i}"));
             let mut draw = DrawPreparer::new();
             draw.scale = c["scale"].as_f64().unwrap();
             draw.frame = 1;
@@ -1263,22 +1225,11 @@ mod tests {
                 },
                 values(&c["radius"]),
             );
-            let expected: Vec<[u32; 4]> = c["texelBits"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| std::array::from_fn(|k| v[k].as_u64().unwrap() as u32))
-                .collect();
-            let actual: Vec<_> = draw.packet.texels[64..]
-                .iter()
-                .map(|v| v.map(f32::to_bits))
-                .collect();
+            let (expected, actual) = (golden_texels(c), record_texels(&draw));
             // R_INTERFACE_RECORD_GOLDEN_FIELDS=<file> lists the records as they are now (case, then its texels' bits)
             // instead of comparing: for re-recording them after the record's layout or its mip level changed
-            if let Some(out) = std::env::var_os("R_INTERFACE_RECORD_GOLDEN_FIELDS") {
+            if let Some(mut file) = golden_list() {
                 use std::io::Write;
-                let mut file =
-                    std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list");
                 writeln!(file, "{i} {}", serde_json::to_string(&actual).unwrap()).unwrap();
                 let mips: Vec<String> = draw.packet.textures[0].levels.iter().map(|l| hash(&l.bytes)).collect();
                 writeln!(file, "h{i} {}", serde_json::to_string(&mips).unwrap()).unwrap();

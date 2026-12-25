@@ -10,6 +10,7 @@ use crate::engine::{
     Engine, GuiEngine, InstanceId,
     lua::{self as engine_lua, globals::CallOutcome},
     scheduler,
+    session_tests::{full_scene, mount_fixture_on},
 };
 
 fn start() -> (Lua, Rc<Engine>) {
@@ -21,14 +22,7 @@ fn start() -> (Lua, Rc<Engine>) {
 
 /// Runs `source` as a script; what it returns is the emitter
 fn run(lua: &Lua, engine: &Rc<Engine>, source: &str) -> InstanceId {
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(lua, engine, script).expect("environment");
-    let function = lua.load(source).set_name("=Test").set_environment(env).into_function().expect("compile");
-    let call = engine_lua::globals::call(lua, engine, function, LuaMultiValue::new()).expect("call");
+    let (_, call) = crate::engine::start_script(lua, engine, source, &|_, _| Ok(()));
     let values = match call.outcome().unwrap() {
         CallOutcome::Failed(message, _) => panic!("test script failed: {message}"),
         CallOutcome::Finished(values) => values,
@@ -275,7 +269,6 @@ fn flipbook_frames_follow_the_mode() {
 /// client holds after each frame's reply is the scene a whole export gives, and the particles' node changes every frame
 #[test]
 fn a_session_sends_the_particles_as_they_move() {
-    use crate::engine::story;
     let fixture = std::env::temp_dir().join(format!("r-interface-particles2d-test-{}.luau", std::process::id()));
     std::fs::write(
         &fixture,
@@ -294,16 +287,7 @@ fn a_session_sends_the_particles_as_they_move() {
         "#,
     )
     .unwrap();
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (400.0, 300.0), None).unwrap();
-    let mut session = crate::engine::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, _engine, mut session) = mount_fixture_on(&fixture, (400.0, 300.0), [0.2, 0.2, 0.2], None);
     let mut store = crate::scene::SceneStore::default();
     let mut ready = session.ready(&lua).unwrap();
     store.apply_owned(&mut ready).unwrap();
@@ -320,16 +304,9 @@ fn a_session_sends_the_particles_as_they_move() {
             sent += 1;
         }
         store.apply_owned(&mut reply).unwrap();
-        let mut full = session.scene(&lua);
-        if let Some(nodes) = full.pointer_mut("/scene/nodes").and_then(|n| n.as_array_mut()) {
-            for node in nodes {
-                if let Some(map) = node.as_object_mut() {
-                    map.remove("order");
-                }
-            }
-        }
+        let full = full_scene(&mut session, &lua);
         let held = store.to_value();
-        assert_eq!(held["nodes"], full["scene"]["nodes"], "frame {frame}");
+        assert_eq!(held["nodes"], full["nodes"], "frame {frame}");
         let node = emitter_node(&held).expect("the emitter's node");
         assert!(node["particles2d"]["items"].as_array().is_some_and(|items| !items.is_empty()), "frame {frame}: {node}");
         assert_ne!(Some(&node), last.as_ref(), "frame {frame}: the particles moved");
@@ -345,19 +322,9 @@ fn a_session_sends_the_particles_as_they_move() {
 /// particle, and in the look probe's order cell the emitters drawn before their parent's child Frames of the same ZIndex
 #[test]
 fn the_studio_probes_export_their_particles() {
-    use crate::engine::story;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tools/studio");
     for (name, emitters) in [("particles2d-probe-emission.luau", 13), ("particles2d-probe-look.luau", 12)] {
-        let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-        let lua = Lua::new();
-        let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-        let source = story::Source {
-            kind: story::SourceKind::Fixture,
-            entry: None,
-            path: root.join(name).to_string_lossy().into_owned(),
-        };
-        let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (820.0, 300.0), None).unwrap();
-        let mut session = crate::engine::session::Session::new(&engine, project, mounted, [0.0, 0.0, 0.0], true);
+        let (lua, _engine, mut session) = mount_fixture_on(&root.join(name), (820.0, 300.0), [0.0, 0.0, 0.0], None);
         session.ready(&lua).unwrap();
         for _ in 0..12 {
             session.frame(&lua, 1.0 / 60.0, Some("display"), &[]);

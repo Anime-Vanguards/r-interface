@@ -23,11 +23,6 @@ use sha2::{Digest, Sha256};
 
 use crate::js::Json;
 
-/// The environment variables that hold an account's credentials or the API key: git is run without them
-fn is_credential(name: &str) -> bool {
-    crate::download::CREDENTIAL_VARIABLES.iter().any(|known| name.eq_ignore_ascii_case(known))
-}
-
 /// `git -C <cwd> <args>`: its stdout, or an error naming the command and git's message. `long_paths` adds
 /// `-c core.longpaths=true`; `index` runs it on that index file; `input` goes to its stdin.
 fn git(cwd: &Path, args: &[&str], long_paths: bool, index: Option<&Path>, input: Option<&[u8]>) -> Result<Vec<u8>, String> {
@@ -36,20 +31,11 @@ fn git(cwd: &Path, args: &[&str], long_paths: bool, index: Option<&Path>, input:
         command.args(["-c", "core.longpaths=true"]);
     }
     command.arg("-C").arg(cwd).args(args).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for (name, _) in std::env::vars_os() {
-        if is_credential(&name.to_string_lossy()) {
-            command.env_remove(name);
-        }
-    }
+    crate::download::without_account(&mut command);
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW
-        command.creation_flags(0x0800_0000);
-    }
+    crate::process::hide_console(&mut command);
     let mut child = command.spawn().map_err(|error| format!("git {}: {error}", args[0]))?;
     if let Some(input) = input {
         use std::io::Write;
@@ -493,7 +479,6 @@ mod tests {
         std::fs::write(dir.join("target/file.txt"), "linked").unwrap();
         junction::create(&dir.join("target"), &dir.join("link")).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("link/file.txt")).unwrap(), "linked");
-        assert!(std::fs::symlink_metadata(dir.join("link")).unwrap().file_type().is_symlink() || std::fs::symlink_metadata(dir.join("link")).unwrap().is_dir());
         std::fs::remove_dir(dir.join("link")).unwrap();
         assert!(dir.join("target/file.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);

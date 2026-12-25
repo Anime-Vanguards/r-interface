@@ -1,8 +1,5 @@
---
---
 -- compare: --viewport 1200x900 --time 0.5 --background 0,0,0
 return function(Target)
-	local Kind = "plain"
 	local Scale = 1.5
 	local Root = Instance.new("Frame")
 	Root.Name = "Root"
@@ -17,13 +14,11 @@ return function(Target)
 		for J = -20, 20 do
 			local Column, Row = Index % 24, Index // 24
 			Index += 1
-			--
 			local Px, Py = math.floor((25 + Column * 49) * Scale) + 0.5, math.floor((25 + Row * 60) * Scale) + 0.5
-			--
 			local Half = 15 * Scale
 			local Cx = Px + (Half + J / 2048) * Nx + 5.3 * -Ny
 			local Cy = Py + (Half + J / 2048) * Ny + 5.3 * Nx
-			local Element = Instance.new(if Kind == "image" then "ImageLabel" else "Frame")
+			local Element = Instance.new("Frame")
 			Element.Name = `E_{Angle}_{J + 20}`
 			Element.AnchorPoint = Vector2.new(0.5, 0.5)
 			Element.Position = UDim2.fromScale(Cx / Scale / 1024, Cy / Scale / 1024)
@@ -31,16 +26,6 @@ return function(Target)
 			Element.Rotation = Angle
 			Element.BorderSizePixel = 0
 			Element.BackgroundColor3 = Color3.new(1, 1, 1)
-			if Kind == "image" then
-				Element.BackgroundTransparency = 1
-				Element.Image = "rbxasset://textures/ui/InGameMenu/WhiteSquare.png"
-			elseif Kind == "round" then
-				local Corner = Instance.new("UICorner")
-				Corner.CornerRadius = UDim.new(0, 6)
-				Corner.Parent = Element
-			elseif Kind == "hard" then
-				Instance.new("UIGradient").Parent = Element
-			end
 			Element.Parent = Root
 		end
 	end

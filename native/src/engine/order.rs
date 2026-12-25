@@ -87,20 +87,6 @@ fn build_tree(nodes: &[Json]) -> Vec<Entry> {
     arena
 }
 
-/// Luau tostring of a decoded JSON scalar.
-fn tostring(value: &Json) -> String {
-    match value {
-        Json::String(text) => text.clone(),
-        Json::Number(n) => {
-            let v = n.as_f64().unwrap_or(0.0);
-            if v.fract() == 0.0 && v.abs() < 1e15 { format!("{}", v as i64) } else { format!("{v}") }
-        }
-        Json::Bool(b) => b.to_string(),
-        Json::Null => "nil".into(),
-        _ => "table".into(),
-    }
-}
-
 /// The first run of digits of an asset URI (else the text).
 fn asset_key(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -138,8 +124,8 @@ impl Context<'_> {
             return;
         }
         if let Some(node) = &arena[entry].node {
-            if let Some(text) = node.get("text").filter(|t| !t.is_null()) {
-                parts.push(format!("T{}", tostring(text)));
+            if let Some(Json::String(text)) = node.get("text") {
+                parts.push(format!("T{text}"));
             }
             if let Some(Json::String(image)) = node.get("props").and_then(|p| p.get("image")) {
                 if !image.is_empty() {

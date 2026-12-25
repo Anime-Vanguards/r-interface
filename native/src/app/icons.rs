@@ -22,12 +22,10 @@ pub(crate) enum Icon {
     More,
     Search,
     Folder,
-    Chevron,
     Check,
     Fit,
     Image,
     Download,
-    Close,
     Phone,
     PhoneLandscape,
     Tablet,
@@ -38,7 +36,7 @@ pub(crate) enum Icon {
 
 impl Icon {
     /// Every icon, in the order the icon sheet shows them (a test capture's `icons` step)
-    pub const ALL: [Icon; 25] = [
+    pub const ALL: [Icon; 23] = [
         Icon::Stories,
         Icon::Controls,
         Icon::Inspect,
@@ -52,12 +50,10 @@ impl Icon {
         Icon::More,
         Icon::Search,
         Icon::Folder,
-        Icon::Chevron,
         Icon::Check,
         Icon::Fit,
         Icon::Image,
         Icon::Download,
-        Icon::Close,
         Icon::Phone,
         Icon::PhoneLandscape,
         Icon::Tablet,
@@ -171,7 +167,6 @@ pub(crate) fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32, b
             g.rect(1.5, 2.5, 7.5, 6.0, 1.0, g.dim);
             g.rect(1.5, 4.5, 14.5, 13.5, 1.5, g.color);
         }
-        Icon::Chevron => g.line(&[(4.5, 6.25), (8.0, 9.75), (11.5, 6.25)], 1.75, g.color),
         Icon::Check => g.line(&[(3.0, 8.5), (6.5, 12.0), (13.0, 4.5)], 1.75, g.color),
         Icon::Fit => {
             // The preview's frame with its corners drawn out to the window's
@@ -199,10 +194,6 @@ pub(crate) fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32, b
             g.rect(7.0, 1.5, 9.0, 8.5, 0.75, g.color);
             g.polygon(&[(4.0, 7.0), (12.0, 7.0), (8.0, 11.5)], g.color);
             g.rect(1.5, 12.5, 14.5, 14.5, 1.0, g.dim);
-        }
-        Icon::Close => {
-            g.line(&[(4.0, 4.0), (12.0, 12.0)], 1.75, g.color);
-            g.line(&[(12.0, 4.0), (4.0, 12.0)], 1.75, g.color);
         }
         Icon::Phone => {
             g.rect(4.0, 1.0, 12.0, 15.0, 2.25, g.color);

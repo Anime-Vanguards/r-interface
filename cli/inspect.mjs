@@ -18,31 +18,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
-import { pathMatches, sceneDiagnostics } from "./diagnostics.mjs";
+import { asArray, pathMatches, sceneDiagnostics } from "./diagnostics.mjs";
 import { isMain } from "./entry.mjs";
 import { fileName } from "./paths.mjs";
-
-function parseArgs(argv) {
-	const args = { _: [] };
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg.startsWith("--")) {
-			const key = arg.slice(2);
-			const next = argv[i + 1];
-			if (next === undefined || next.startsWith("--")) {
-				args[key] = true;
-			} else {
-				args[key] = next;
-				i++;
-			}
-		} else {
-			args._.push(arg);
-		}
-	}
-	return args;
-}
-
-const asArray = value => (Array.isArray(value) ? value : []);
+import { parseArgs } from "./r-interface.mjs";
 
 function loadScene(target) {
 	const file = fs.statSync(target).isDirectory() ? path.join(target, "scene.json") : target;
@@ -330,7 +309,7 @@ export function diffRenders(targetA, targetB, args = {}) {
 // Also called in-process by tools that load this module (a preview tool embedding r-interface)
 export function main(argv = process.argv.slice(2)) {
 	const args = parseArgs(argv);
-	const [command, target, extra, extra2] = args._;
+	const [command, target, extra] = args._;
 	if (command === "tree" && target) tree(target, args);
 	else if (command === "node" && target && extra) showNode(target, extra);
 	else if (command === "at" && target && extra) at(target, extra);
@@ -340,7 +319,6 @@ export function main(argv = process.argv.slice(2)) {
 		console.log(fs.readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 13).map(line => line.replace(/^\/\/ ?/, "")).join("\n"));
 		process.exitCode = command ? 1 : 0;
 	}
-	void extra2;
 }
 
 if (isMain(import.meta.url)) {

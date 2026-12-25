@@ -10,25 +10,9 @@ extern "C" {
 void* mi_malloc(std::size_t size) noexcept;
 void* mi_malloc_aligned(std::size_t size, std::size_t alignment) noexcept;
 void mi_free(void* p) noexcept;
-// mi_option_eager_commit == 3 in mimalloc v2/v3 (verified by const assert in native/src/main.rs).
-void mi_option_set_enabled_default(int option, bool enable) noexcept;
 }
 
 namespace {
-
-constexpr int MI_OPTION_EAGER_COMMIT = 3;
-
-// Runs synchronously on the main thread during CRT C initialization (.CRT$XIB), before C++ static
-// constructors (.CRT$XCU) and before Rust's main() or any worker threads start. Ensures mimalloc's
-// very first segment commit respects eager_commit = false (unless MIMALLOC_EAGER_COMMIT is set in
-// the environment) without racing with concurrent allocations or regressing peak commit.
-int __cdecl r_interface_mimalloc_preinit() noexcept {
-    mi_option_set_enabled_default(MI_OPTION_EAGER_COMMIT, false);
-    return 0;
-}
-
-#pragma section(".CRT$XIB", read)
-__declspec(allocate(".CRT$XIB")) static int (__cdecl* const r_interface_mimalloc_preinit_ptr)() noexcept = r_interface_mimalloc_preinit;
 
 inline void* alloc_or_throw(std::size_t size) {
     if (size == 0) {
@@ -82,12 +66,7 @@ inline void* alloc_aligned_nothrow(std::size_t size, std::size_t align) noexcept
 
 // Anchor symbol referenced by main.rs so the MSVC linker always pulls this object file ahead of
 // the CRT's default operator new / delete definitions.
-extern "C" void r_interface_mimalloc_cpp_new_init() noexcept {
-    // Also reference the preinit pointer so LTCG/COMDAT folding cannot discard .CRT$XIB.
-    volatile auto keep = r_interface_mimalloc_preinit_ptr;
-    (void)keep;
-    mi_option_set_enabled_default(MI_OPTION_EAGER_COMMIT, false);
-}
+extern "C" void r_interface_mimalloc_cpp_new_init() noexcept {}
 
 // Scalar & array throwing operator new
 void* operator new(std::size_t size) {

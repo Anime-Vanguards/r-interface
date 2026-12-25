@@ -15,10 +15,7 @@
 //   --jobs N           batch processes (R_INTERFACE_JOBS; default from the core count)
 //   --baseline <file>  default out/regress/renderer.json
 //
-// The 205 frozen scenes of out/regress/scenes are the baseline's list. Their baseline was re-recorded
-// on 2026-09-30 when the native renderer replaced the Canvas2D reference (viewer/renderer.js, whose
-// hashes are kept in out/regress/renderer-js.json); tools/native-app/parity.mjs compares the native
-// frames with the reference's last PNGs (out/regress/reference-js).
+// The frozen scenes of out/regress/scenes are the baseline's list.
 
 import fs from "node:fs";
 import path from "node:path";

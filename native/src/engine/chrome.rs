@@ -778,7 +778,7 @@ pub fn roots(engine: &Engine) -> Vec<InstanceId> {
     roots
 }
 
-/// The ScreenGuis input meets over every other (none until the first time they are drawn or laid out: [`prepare`]); they
+/// The ScreenGuis input meets over every other (none until the first time they are drawn or laid out: [`roots`]); they
 /// are the last in the draw order, as they are drawn
 pub fn input_roots(engine: &Engine) -> Vec<InstanceId> {
     if !shown(engine) {
@@ -787,13 +787,6 @@ pub fn input_roots(engine: &Engine) -> Vec<InstanceId> {
     match engine.gui().chrome.tree.try_borrow() {
         Ok(tree) => tree.as_ref().map_or_else(Vec::new, |tree| vec![tree.list, tree.bar]),
         Err(_) => Vec::new(),
-    }
-}
-
-/// Brings the GUI up to date before an input meets it (as a draw would), so that its buttons are where they are drawn
-pub fn prepare(engine: &Engine) {
-    if shown(engine) {
-        roots(engine);
     }
 }
 

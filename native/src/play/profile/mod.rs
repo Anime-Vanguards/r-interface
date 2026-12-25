@@ -247,7 +247,7 @@ impl Play {
 }
 
 /// FNV-1a over bytes, 64-bit: a checkpoint's hashes (stable across builds and machines).
-fn fnv(bytes: &[u8]) -> u64 {
+pub(super) fn fnv(bytes: &[u8]) -> u64 {
     let mut hash = Fnv::default();
     hash.write_all(bytes).expect("hashing never fails");
     hash.0
@@ -418,15 +418,13 @@ pub struct Recorder {
     next_checkpoint: f64,
     hitch_shots: u32,
     last_shot: Instant,
-    /// A screenshot due but not taken yet, why and since when ([`deferred_shot`]; `R_INTERFACE_PROFILE_SHOT_DEFER=0`: taken in
-    /// the frame it falls due, waiting for the GUI's images there, as before)
+    /// A screenshot due but not taken yet, why and since when ([`deferred_shot`])
     due_shot: Option<(&'static str, Instant)>,
     last_hitch: Option<Instant>,
     shot_seconds: f64,
     recent: VecDeque<f64>,
     /// The profiler's own time at the last frame's start, charged to that frame's record
     profiler_ms: f64,
-    finished: bool,
     /// The process's counters at the last window frame's record ([`WindowParts`]: the next frame's are the difference)
     counters: Option<crate::memtrace::ProcessCounters>,
 }
@@ -647,7 +645,6 @@ impl Recorder {
             shot_seconds: shot_seconds(),
             recent: VecDeque::new(),
             profiler_ms: 0.0,
-            finished: false,
             counters: None,
         };
         // the places the run left, then this one: their logs from their first frames
@@ -797,11 +794,7 @@ impl Recorder {
         };
         if let Some(why) = due {
             self.checkpoint(play);
-            if switch("R_INTERFACE_PROFILE_SHOT_DEFER") {
-                self.due_shot.get_or_insert((why, Instant::now()));
-            } else {
-                self.shot(play, why, false);
-            }
+            self.due_shot.get_or_insert((why, Instant::now()));
         }
         if let Some((why, since)) = self.due_shot {
             let window = streams_shots(play);
@@ -888,7 +881,6 @@ impl Recorder {
         if let Some(pc) = self.pc.take() {
             pc.stop();
         }
-        self.finished = true;
         let _ = self.send.send(Message::Finish);
         let shots = self.writer.take().and_then(|writer| writer.join().ok()).context("profile writer stopped")?;
         self.manifest["frames"] = json!(self.frames);
@@ -968,9 +960,6 @@ impl Drop for Recorder {
     /// A profile dropped without [`Recorder::finish`] (the window's thread panicked) keeps what it wrote: its end stays
     /// unwritten, as a killed run's.
     fn drop(&mut self) {
-        if self.finished {
-            return;
-        }
         if let Some(pc) = self.pc.take() {
             pc.stop();
         }
@@ -1077,7 +1066,6 @@ mod tests {
                 shot_seconds: 60.0,
                 recent: VecDeque::new(),
                 profiler_ms: 0.0,
-                finished: false,
             counters: None,
             };
             let saving = recorder.save_beside(Vec::new()).unwrap();

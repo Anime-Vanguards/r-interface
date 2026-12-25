@@ -12,7 +12,7 @@ local function Make(Class, Name, Parent, X, Y, W, H, Props)
 		O[Key] = Value
 	end
 	O.Parent = Parent
-	R.Watch(O, Name, {})
+	R.Watch(O, Name, { "GuiState" })
 	return O
 end
 local F = Make("Frame", "F", R.Gui, 100, 100, 1000, 400)

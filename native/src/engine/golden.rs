@@ -1,9 +1,7 @@
 //! The golden check's digest of a scene, made by the engine that made the scene.
 //!
-//! tools/engine/golden.mjs compares each entry's normalized output with a recorded SHA-256. It used to
-//! be sent every scene as JSON text, which it parsed, normalized, wrote out again and hashed, on one
-//! thread, for a result that is nearly always "the same as recorded". A batch job that asks for it
-//! (`"digest"`, cli.rs) gets the digest instead: [`Normalizer::scene_digest`] walks the scene once and
+//! tools/engine/golden.mjs compares each entry's normalized output with a recorded SHA-256. A batch job that
+//! asks for it (`"digest"`, cli.rs) gets the digest, not the scene: [`Normalizer::scene_digest`] walks the scene once and
 //! feeds SHA-256 the very bytes the checker's `JSON.stringify({ status: "scene", scene:
 //! normalizeScene(scene) })` would have been. The checker compares that digest with the recorded one
 //! itself (the engine is never told what is expected) and asks for the scene only when they differ.

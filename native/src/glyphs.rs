@@ -1,23 +1,22 @@
 //! Glyph atlases in process: FreeType 2.14.2 compiled into the crate (build.rs) through
 //! glyphs/r_interface_glyph.c, the C port of tools/glyphs/rasterize.py, so no Python is needed for glyphs.
-//! The coverage bitmaps, atlas packing and JSON are byte-identical to the Python pipeline's
-//! (cli/r-interface.mjs buildAtlas).
+//! The coverage bitmaps, atlas packing and JSON are byte-identical to the Python pipeline's.
 //!
-//! - [`atlas_entries`]: the glyphs a scene draws, a port of cli/r-interface.mjs `atlasEntries` (same order)
+//! - [`atlas_entries`]: the glyphs a scene draws
 //! - [`Rasterizer`]: one FreeType library with its open faces and a bitmap cache; not shared between
 //!   threads (FreeType objects are not thread-safe), each thread can own one
-//! - [`Atlas`] / [`write_atlas`]: rasterize.py's shelf-packed RGBA atlas and its glyphs.json
+//! - [`Atlas`] / [`write_atlas`]: the shelf-packed RGBA atlas and its glyphs.json
 
 use std::collections::HashMap;
 use std::ffi::{c_int, c_long, c_uint, c_void};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::SystemTime;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-/// rasterize.py's atlas width and the empty column / row after every glyph
+/// The atlas width and the empty column / row after every glyph
 pub const ATLAS_WIDTH: u32 = 2048;
 pub const PADDING: u32 = 1;
 
@@ -43,7 +42,6 @@ unsafe extern "C" {
         stroke_px: f64,
         join: c_int,
         bold: c_long,
-        italic: c_int,
         light: c_int,
         shift: c_long,
         out: *mut RInterfaceGlyph,
@@ -60,9 +58,6 @@ unsafe extern "C" {
     #[cfg(test)]
     fn r_interface_glyph_face_units(face: *mut c_void, real_units: *mut c_long, height_units: *mut c_long);
 }
-
-// ---------------------------------------------------------------------------------------------
-// JavaScript number semantics (atlasEntries runs on JSON values with JS coercions)
 
 /// `Number.prototype.toString()` of `value` (shortest round-trip digits, JS exponent rules).
 pub fn js_number_string(value: f64) -> String {
@@ -107,48 +102,13 @@ pub fn js_json_number(value: f64) -> Value {
     }
 }
 
-/// JS `ToNumber` of a JSON value (`undefined` is `None`: NaN).
+/// A scene field's number: null (a NaN metric, as the export writes it) is 0, anything else that is no number NaN.
 fn to_number(value: Option<&Value>) -> f64 {
     match value {
-        None => f64::NAN,
         Some(Value::Null) => 0.0,
-        Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
         Some(Value::Number(number)) => number.as_f64().unwrap_or(f64::NAN),
-        Some(Value::String(text)) => string_to_number(text),
-        Some(Value::Array(items)) => match items.len() {
-            0 => 0.0,
-            1 => match &items[0] {
-                Value::Null => 0.0,
-                Value::String(text) => string_to_number(text),
-                Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
-                _ => f64::NAN,
-            },
-            _ => f64::NAN,
-        },
-        Some(Value::Object(_)) => f64::NAN,
+        _ => f64::NAN,
     }
-}
-
-fn string_to_number(text: &str) -> f64 {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return 0.0;
-    }
-    match trimmed {
-        "Infinity" | "+Infinity" => return f64::INFINITY,
-        "-Infinity" => return f64::NEG_INFINITY,
-        _ => {}
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
-        if let Some(rest) = lower.strip_prefix(prefix) {
-            return u128::from_str_radix(rest, radix).map(|value| value as f64).unwrap_or(f64::NAN);
-        }
-    }
-    if lower.contains("inf") || lower.contains("nan") {
-        return f64::NAN;
-    }
-    trimmed.parse::<f64>().unwrap_or(f64::NAN)
 }
 
 /// JS truthiness of an optional JSON value.
@@ -181,11 +141,7 @@ fn js_round(value: f64) -> f64 {
     if value - floor >= 0.5 { floor + 1.0 } else { floor }
 }
 
-// ---------------------------------------------------------------------------------------------
-// atlasEntries
-
-/// One glyph variant a scene draws (cli/r-interface.mjs atlasEntries' `[file, ppem, glyphId, strokePx,
-/// fontIndex, style]`).
+/// One glyph variant a scene draws
 #[derive(Clone, Debug, PartialEq)]
 pub struct AtlasEntry {
     pub font_file: String,
@@ -197,7 +153,7 @@ pub struct AtlasEntry {
 }
 
 impl AtlasEntry {
-    /// cli/warm.mjs entryKey / the atlas JSON key joined with "|": `fontIndex|ppem|glyphId|strokePx[|style]`
+    /// The atlas JSON key joined with "|": `fontIndex|ppem|glyphId|strokePx[|style]`
     pub fn key(&self) -> String {
         let mut key = format!(
             "{}|{}|{}|{}",
@@ -226,20 +182,6 @@ impl AtlasEntry {
         }
         Value::Array(key)
     }
-
-    /// The rasterizer request row `[fontFile, ppem, glyphId, strokePx(, style)]` (rasterize.py's input)
-    pub fn request_json(&self) -> Value {
-        let mut row = vec![
-            Value::from(self.font_file.clone()),
-            js_json_number(self.ppem),
-            Value::from(self.glyph),
-            js_json_number(self.stroke_px),
-        ];
-        if let Some(style) = &self.style {
-            row.push(Value::from(style.clone()));
-        }
-        Value::Array(row)
-    }
 }
 
 /// A text UIStroke's reach: floor(10 t) / 10 physical px truncated to 26.6, at most TEXT_STROKE_REACH. The tenths are
@@ -259,12 +201,11 @@ pub fn text_stroke_radius(thickness: f64, scale: f64) -> f64 {
 /// 24 px as given (fixtures/stroke-text-probe-cap.luau, stroke-text-a)
 pub const TEXT_STROKE_REACH: f64 = 25.5;
 
-/// cli/r-interface.mjs textStrokeJoin: "miter" / "bevel", round (None) otherwise
+/// "miter" / "bevel", round (None) otherwise
 fn text_stroke_join(stroke: &Value) -> Option<&'static str> {
     let joins = stroke.get("joins");
     let text = match joins {
         Some(Value::String(text)) if !text.is_empty() => text.to_lowercase(),
-        Some(Value::Array(items)) if items.len() == 1 => items[0].as_str().map(str::to_lowercase).unwrap_or_default(),
         _ => String::new(),
     };
     match text.as_str() {
@@ -274,7 +215,7 @@ fn text_stroke_join(stroke: &Value) -> Option<&'static str> {
     }
 }
 
-/// cli/r-interface.mjs textBoldStrength: 2 * S (26.6 units) when a weight of 600 or more is asked of a lighter face
+/// 2 * S (26.6 units) when a weight of 600 or more is asked of a lighter face
 pub(crate) fn text_bold_strength(text: &Value, run: Option<&Value>, font: &Value, ppem: f64) -> f64 {
     let requested = match run {
         Some(run) => match run.get("weight") {
@@ -501,7 +442,6 @@ pub fn text_glow(node: &Value) -> bool {
     })
 }
 
-/// cli/r-interface.mjs textGlyphStyle
 pub(crate) fn text_glyph_style(join: Option<&str>, bold: f64, quarter: Option<u8>) -> Option<String> {
     let bold = (bold != 0.0 && !bold.is_nan()).then(|| format!("b{}", js_number_string(bold)));
     let quarter = quarter.map(|quarter| format!("q{quarter}"));
@@ -509,12 +449,11 @@ pub(crate) fn text_glyph_style(join: Option<&str>, bold: f64, quarter: Option<u8
     if parts.is_empty() { None } else { Some(parts.join("+")) }
 }
 
-/// The glyphs a scene draws, in cli/r-interface.mjs atlasEntries' order (a JS Map: the first insertion of a
-/// key keeps its position). Stroked variants: every Contextual UIStroke for the glyphs of runs
-/// without a `<stroke>` tag, the run's own `<stroke>` otherwise.
+/// The glyphs a scene draws, in order (the first insertion of a key keeps its position). Stroked
+/// variants: every Contextual UIStroke for the glyphs of runs without a `<stroke>` tag, the run's own
+/// `<stroke>` otherwise.
 ///
-/// Where the JS throws (a stroked glyph in a scene without `viewport`, a null stroke) this skips the
-/// stroked variant instead. Glyph rows whose font index, glyph id or ppem is not a number are
+/// A stroked glyph in a scene without `viewport` and a null stroke get no stroked variant. Glyph rows whose font index, glyph id or ppem is not a number are
 /// skipped (the Python rasterizer rejects them).
 pub fn atlas_entries(scene: &Value) -> Vec<AtlasEntry> {
     let fonts = as_array(scene.get("fonts"));
@@ -640,9 +579,6 @@ pub fn atlas_entries(scene: &Value) -> Vec<AtlasEntry> {
     entries
 }
 
-// ---------------------------------------------------------------------------------------------
-// Rasterizer
-
 /// One glyph's coverage (8-bit, `width * rows`, tightly packed) and its bitmap origin. A colour glyph
 /// (COLR layers: the emoji fonts) has no coverage of its own but `layers`, bottom first.
 #[derive(Debug)]
@@ -667,15 +603,13 @@ pub struct GlyphLayer {
 /// A colour glyph's layers: (layer glyph, RGBA, foreground)
 type Layers = Arc<[(u32, [u8; 4], bool)]>;
 
-/// rasterize.py parse_style: (join, bold strength, italic) of "miter+b108+i"
-fn parse_style(style: Option<&str>) -> (c_int, i64, bool, Option<u8>) {
-    let (mut join, mut bold, mut italic, mut quarter) = (0, 0i64, false, None);
+/// (join, bold strength, quarter) of "miter+b108+q2"; join 0 is round
+fn parse_style(style: Option<&str>) -> (c_int, i64, Option<u8>) {
+    let (mut join, mut bold, mut quarter) = (0, 0i64, None);
     for token in style.unwrap_or("").split('+') {
         match token {
-            "round" => join = 0,
             "miter" => join = 1,
             "bevel" => join = 2,
-            "i" => italic = true,
             "q0" => quarter = Some(0),
             "q1" => quarter = Some(1),
             "q2" => quarter = Some(2),
@@ -689,7 +623,7 @@ fn parse_style(style: Option<&str>) -> (c_int, i64, bool, Option<u8>) {
             }
         }
     }
-    (join, bold, italic, quarter)
+    (join, bold, quarter)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -756,11 +690,6 @@ impl Rasterizer {
         Ok(Rasterizer { context, fonts: HashMap::new(), bytes: 0, version: format!("{major}.{minor}.{patch}") })
     }
 
-    /// The FreeType version compiled in ("2.14.2")
-    pub fn freetype_version(&self) -> &str {
-        &self.version
-    }
-
     fn close_font(&mut self, file: &str) {
         if let Some(font) = self.fonts.remove(file) {
             self.bytes -= font.bitmaps.values().map(|bitmap| bitmap.coverage.len()).sum::<usize>();
@@ -774,14 +703,6 @@ impl Rasterizer {
             if stamp(file) != font.stamp {
                 self.close_font(file);
             }
-        }
-    }
-
-    /// Drops every open face and cached bitmap.
-    pub fn clear(&mut self) {
-        let files: Vec<String> = self.fonts.keys().cloned().collect();
-        for file in files {
-            self.close_font(&file);
         }
     }
 
@@ -829,10 +750,10 @@ impl Rasterizer {
         Ok(layers)
     }
 
-    /// One glyph's coverage, as rasterize.py renders `[file, ppem, glyph, strokePx, style]`. A glyph
+    /// One glyph's coverage for the request `[file, ppem, glyph, strokePx, style]`. A glyph
     /// FreeType cannot load or stroke is empty; a font that cannot be opened or sized is an error.
     /// A colour glyph's fill is its layers, each rasterized as a plain glyph without the style's synthetic
-    /// bold or slant (Studio draws an emoji the same under a bold weight, fixtures/text-probe-emoji.luau
+    /// bold (Studio draws an emoji the same under a bold weight, fixtures/text-probe-emoji.luau
     /// "Bold"); its stroked variants are the base glyph's outline, which a COLR font leaves empty, so a
     /// UIStroke draws nothing around it (as in Studio, "Stroke").
     pub fn glyph(&mut self, file: &str, ppem: f64, glyph: u32, stroke_px: f64, style: Option<&str>) -> Result<Arc<GlyphBitmap>> {
@@ -871,7 +792,7 @@ impl Rasterizer {
                 return Ok(found.clone());
             }
         }
-        let (join, bold, italic, quarter) = parse_style(style);
+        let (join, bold, quarter) = parse_style(style);
         if style.is_some_and(|style| style.split('+').any(|token| token == FIELD)) {
             // A glow field: from the unhinted glyph at the field's own ppem (and synthetic bold)
             let plain_bold = (bold > 0).then(|| format!("b{bold}"));
@@ -892,7 +813,6 @@ impl Rasterizer {
                 stroke_px,
                 join,
                 bold.clamp(c_long::MIN as i64, c_long::MAX as i64) as c_long,
-                c_int::from(italic),
                 if unhinted { 2 } else { c_int::from(quarter.is_some()) },
                 c_long::from(quarter.unwrap_or(0)) * 16,
                 &mut out,
@@ -928,9 +848,8 @@ impl Rasterizer {
         Ok(bitmap)
     }
 
-    /// rasterize.py: every entry's bitmap shelf-packed into one atlas of coverage bytes (rasterize.py's RGBA image is
-    /// white with this alpha: [`Atlas::png`] writes that); a colour glyph's layers are packed after its own (empty)
-    /// bitmap, in its row's `layers`.
+    /// Every entry's bitmap shelf-packed into one atlas of coverage bytes ([`Atlas::png`] writes an image that is
+    /// white with this alpha); a colour glyph's layers are packed after its own (empty) bitmap, in its row's `layers`.
     /// Fonts whose files changed since they were opened are reloaded first.
     pub fn build_atlas(&mut self, entries: &[AtlasEntry]) -> Result<Atlas> {
         let mut checked = std::collections::HashSet::new();
@@ -1001,26 +920,6 @@ impl Drop for Rasterizer {
     }
 }
 
-/// The FreeType version compiled into the crate ("2.14.2")
-pub fn freetype_version() -> &'static str {
-    static VERSION: OnceLock<String> = OnceLock::new();
-    VERSION.get_or_init(|| Rasterizer::new().map(|rasterizer| rasterizer.version.clone()).unwrap_or_default())
-}
-
-/// A process-wide rasterizer for callers without one of their own (serialized by its mutex).
-pub fn shared() -> &'static Mutex<Rasterizer> {
-    static SHARED: OnceLock<Mutex<Rasterizer>> = OnceLock::new();
-    SHARED.get_or_init(|| Mutex::new(Rasterizer::new().expect("FreeType initialization")))
-}
-
-/// [`Rasterizer::build_atlas`] on the [`shared`] rasterizer
-pub fn build_atlas(entries: &[AtlasEntry]) -> Result<Atlas> {
-    shared().lock().map_err(|_| anyhow!("glyph rasterizer poisoned"))?.build_atlas(entries)
-}
-
-// ---------------------------------------------------------------------------------------------
-// Atlas
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct AtlasGlyph {
     /// `[fontIndex, ppem, glyphId, strokePx(, style)]`
@@ -1070,8 +969,7 @@ impl AtlasLayer {
 pub struct Atlas {
     pub width: u32,
     pub height: u32,
-    /// One coverage byte a texel, `width * height`: the alpha of rasterize.py's image, whose colour is white
-    /// everywhere
+    /// One coverage byte a texel, `width * height`: the alpha of an image whose colour is white everywhere
     pub coverage: Vec<u8>,
     pub glyphs: Vec<AtlasGlyph>,
     pub freetype: String,
@@ -1101,7 +999,6 @@ impl Atlas {
     }
 
     /// glyphs.json's text: `{"width","height","freetype","glyphs":[{"key","x","y","w","h","left","top"(,"layers")}]}`
-    /// in cli/r-interface.mjs buildAtlas' field order
     pub fn json_text(&self) -> String {
         let mut out = format!(
             "{{\"width\":{},\"height\":{},\"freetype\":{},\"glyphs\":[",
@@ -1138,7 +1035,7 @@ impl Atlas {
     }
 
     /// The atlas as a (fast-compressed) PNG of white with alpha = coverage, stored as grey with alpha (two bytes a
-    /// texel): it decodes to the RGBA image rasterize.py wrote
+    /// texel)
     pub fn png(&self) -> Result<Vec<u8>> {
         use image::ImageEncoder;
         let mut grey_alpha = vec![255u8; self.coverage.len() * 2];
@@ -1156,26 +1053,11 @@ impl Atlas {
     }
 }
 
-/// Writes glyphs.png and glyphs.json (cli/r-interface.mjs buildAtlas' files) and returns the manifest's
-/// `atlas` value.
+/// Writes glyphs.png and glyphs.json and returns the manifest's `atlas` value.
 pub fn write_atlas(atlas: &Atlas, png_path: &Path, json_path: &Path) -> Result<Value> {
     std::fs::write(png_path, atlas.png()?).with_context(|| format!("writing {}", png_path.display()))?;
     std::fs::write(json_path, atlas.json_text()).with_context(|| format!("writing {}", json_path.display()))?;
     Ok(atlas.manifest())
-}
-
-/// cli/r-interface.mjs buildAtlas: the scene's atlas written to `out_dir`/glyphs.png + glyphs.json, or None
-/// when the scene draws no glyphs. Returns the manifest's `atlas` value with the atlas itself, for a caller that
-/// draws the scene next (story_render.rs: the page is not read back from glyphs.png).
-pub fn build_scene_atlas(rasterizer: &mut Rasterizer, scene: &Value, out_dir: &Path) -> Result<Option<(Value, Atlas)>> {
-    let entries = atlas_entries(scene);
-    if entries.is_empty() {
-        return Ok(None);
-    }
-    let atlas = rasterizer.build_atlas(&entries)?;
-    let png: PathBuf = out_dir.join("glyphs.png");
-    let manifest = write_atlas(&atlas, &png, &out_dir.join("glyphs.json"))?;
-    Ok(Some((manifest, atlas)))
 }
 
 #[cfg(test)]
@@ -1185,7 +1067,7 @@ mod tests {
 
     /// A quarter-pixel text's glyph takes the bitmap of its pen's quarter, half up; rotated text the
     /// unshifted one at every pen; a scene saved before quarter pens has no phase.
-    /// glyphs.png keeps two bytes a texel and decodes to rasterize.py's image: white, alpha = coverage
+    /// glyphs.png keeps two bytes a texel and decodes to an RGBA image: white, alpha = coverage
     #[test]
     fn the_atlas_file_decodes_to_white_with_the_coverage_as_alpha() {
         let coverage: Vec<u8> = (0..=255).collect();

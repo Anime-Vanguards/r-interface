@@ -1,4 +1,4 @@
-//! Port of runtime/text/richtext.luau: Roblox RichText tag parser producing styled runs (<b>, <i>,
+//! Roblox RichText tag parser producing styled runs (<b>, <i>,
 //! <u>, <s>, <font ...>, <stroke ...>, <mark ...>, <uc>/<uppercase>, <sc>/<smallcaps>, <br/>,
 //! <!-- -->, entity escapes) plus rich layout. Works on bytes like the Luau string functions (the
 //! Lua patterns of the reference are matched by hand with the same semantics).
@@ -11,14 +11,13 @@ use super::layout::{Glyph, LayoutParams, Prepared, TextLayout, rich_size_for, ro
 use super::num::{f32r, lmax, tonumber};
 use super::utf8::Codepoint;
 use super::{KeyHasher, TextEngine};
-use crate::cache_counts::{self, Cache};
+use crate::engine::cache_counts::{self, Cache};
 
 pub type Color = [f64; 3];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stroke {
-    /// None: an unparseable `color` attribute (the Luau ParseColor returned nil).
-    pub color: Option<Color>,
+    pub color: Color,
     pub thickness: f64,
     /// `sizing="scaled"`: the thickness is a share of the text's size
     pub scaled: bool,
@@ -28,7 +27,7 @@ pub struct Stroke {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
-    pub color: Option<Color>,
+    pub color: Color,
     pub transparency: f64,
 }
 
@@ -315,8 +314,6 @@ fn weight_keyword(name: &[u8]) -> Option<f64> {
     })
 }
 
-const KNOWN_TAGS: [&[u8]; 12] = [b"b", b"i", b"u", b"s", b"font", b"stroke", b"mark", b"uc", b"uppercase", b"sc", b"smallcaps", b"br"];
-
 fn text_of(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -408,7 +405,6 @@ pub fn parse(fonts: &mut FontRegistry, source: &[u8]) -> (Vec<Run>, bool) {
             }
             continue;
         }
-        let known = KNOWN_TAGS.contains(&tag.name);
         if tag.name == b"br" {
             push(&mut runs, b"\n".to_vec(), &current);
         }
@@ -416,69 +412,67 @@ pub fn parse(fonts: &mut FontRegistry, source: &[u8]) -> (Vec<Run>, bool) {
             continue;
         }
         let mut next = current.clone();
-        if known {
-            let attributes = &tag.attributes;
-            let number = |name: &[u8], parse: fn(&[u8]) -> Option<f64>| -> Result<Option<f64>, ()> {
-                attribute(attributes, name).map(|value| parse(value).ok_or(())).transpose()
-            };
-            let color = |name: &[u8]| -> Result<Option<Color>, ()> { attribute(attributes, name).map(|value| parse_color(value).ok_or(())).transpose() };
-            let applied = (|| -> Result<(), ()> {
-                match tag.name {
-                    b"b" => next.bold = true,
-                    b"i" => next.italic = true,
-                    b"u" => next.underline = true,
-                    b"s" => next.strikethrough = true,
-                    b"uc" | b"uppercase" => next.uppercase = true,
-                    b"sc" | b"smallcaps" => next.small_caps = true,
-                    b"font" => {
-                        if let Some(value) = color(b"color")? {
-                            next.color = Some(value);
-                        }
-                        if let Some(size) = number(b"size", whole_value)? {
-                            next.size = Some(size);
-                        }
-                        if let Some(face) = attribute(attributes, b"face") {
-                            let (family, weight, style) = resolve_face(fonts, face).ok_or(())?;
-                            next.family = Some(family);
-                            next.face_weight = weight;
-                            next.font_style = style;
-                        }
-                        if let Some(family) = attribute(attributes, b"family") {
-                            next.family = Some(text_of(family));
-                        }
-                        if let Some(weight) = attribute(attributes, b"weight") {
-                            next.weight = Some(number_value(weight).or_else(|| weight_keyword(weight)).ok_or(())?);
-                        }
-                        if let Some(transparency) = number(b"transparency", number_value)? {
-                            next.transparency = Some(transparency);
-                        }
+        let attributes = &tag.attributes;
+        let number = |name: &[u8], parse: fn(&[u8]) -> Option<f64>| -> Result<Option<f64>, ()> {
+            attribute(attributes, name).map(|value| parse(value).ok_or(())).transpose()
+        };
+        let color = |name: &[u8]| -> Result<Option<Color>, ()> { attribute(attributes, name).map(|value| parse_color(value).ok_or(())).transpose() };
+        let applied = (|| -> Result<(), ()> {
+            match tag.name {
+                b"b" => next.bold = true,
+                b"i" => next.italic = true,
+                b"u" => next.underline = true,
+                b"s" => next.strikethrough = true,
+                b"uc" | b"uppercase" => next.uppercase = true,
+                b"sc" | b"smallcaps" => next.small_caps = true,
+                b"font" => {
+                    if let Some(value) = color(b"color")? {
+                        next.color = Some(value);
                     }
-                    b"stroke" => {
-                        let joins = attribute(attributes, b"joins").unwrap_or(b"round");
-                        if !matches!(joins.to_ascii_lowercase().as_slice(), b"round" | b"bevel" | b"miter") {
-                            return Err(());
-                        }
-                        next.stroke = Some(Stroke {
-                            color: Some(color(b"color")?.unwrap_or([0.0, 0.0, 0.0])),
-                            thickness: number(b"thickness", number_value)?.or(number(b"th", number_value)?).unwrap_or(1.0),
-                            scaled: attribute(attributes, b"sizing").is_some_and(|sizing| sizing.eq_ignore_ascii_case(b"scaled")),
-                            transparency: number(b"transparency", number_value)?.or(number(b"tr", number_value)?).unwrap_or(0.0),
-                            joins: text_of(joins),
-                        });
+                    if let Some(size) = number(b"size", whole_value)? {
+                        next.size = Some(size);
                     }
-                    b"mark" => {
-                        next.mark = Some(Mark {
-                            color: Some(color(b"color")?.unwrap_or([1.0, 1.0, 0.0])),
-                            transparency: number(b"transparency", number_value)?.unwrap_or(0.0),
-                        });
+                    if let Some(face) = attribute(attributes, b"face") {
+                        let (family, weight, style) = resolve_face(fonts, face).ok_or(())?;
+                        next.family = Some(family);
+                        next.face_weight = weight;
+                        next.font_style = style;
                     }
-                    _ => {}
+                    if let Some(family) = attribute(attributes, b"family") {
+                        next.family = Some(text_of(family));
+                    }
+                    if let Some(weight) = attribute(attributes, b"weight") {
+                        next.weight = Some(number_value(weight).or_else(|| weight_keyword(weight)).ok_or(())?);
+                    }
+                    if let Some(transparency) = number(b"transparency", number_value)? {
+                        next.transparency = Some(transparency);
+                    }
                 }
-                Ok(())
-            })();
-            if applied.is_err() {
-                return (runs, false);
+                b"stroke" => {
+                    let joins = attribute(attributes, b"joins").unwrap_or(b"round");
+                    if !matches!(joins.to_ascii_lowercase().as_slice(), b"round" | b"bevel" | b"miter") {
+                        return Err(());
+                    }
+                    next.stroke = Some(Stroke {
+                        color: color(b"color")?.unwrap_or([0.0, 0.0, 0.0]),
+                        thickness: number(b"thickness", number_value)?.or(number(b"th", number_value)?).unwrap_or(1.0),
+                        scaled: attribute(attributes, b"sizing").is_some_and(|sizing| sizing.eq_ignore_ascii_case(b"scaled")),
+                        transparency: number(b"transparency", number_value)?.or(number(b"tr", number_value)?).unwrap_or(0.0),
+                        joins: text_of(joins),
+                    });
+                }
+                b"mark" => {
+                    next.mark = Some(Mark {
+                        color: color(b"color")?.unwrap_or([1.0, 1.0, 0.0]),
+                        transparency: number(b"transparency", number_value)?.unwrap_or(0.0),
+                    });
+                }
+                _ => {}
             }
+            Ok(())
+        })();
+        if applied.is_err() {
+            return (runs, false);
         }
         stack.push((tag.name.to_vec(), std::mem::replace(&mut current, next)));
     }
@@ -791,7 +785,7 @@ mod tests {
     #[test]
     fn markup_a_client_rejects_shows_its_source() {
         let dir = std::env::temp_dir().to_string_lossy().replace('\\', "/");
-        let mut fonts = FontRegistry::new(super::super::fonts::FontPaths { root: dir.clone(), cache: dir, content_root: Some(String::new()), fonts: None });
+        let mut fonts = FontRegistry::new(super::super::fonts::FontPaths { cache: dir, content_root: Some(String::new()), fonts: None });
         let cases: &[(&str, &str)] = &[
             ("A<foo>W<foo>A", "A<foo>W<foo>A"),
             ("A<foo>W</foo>A", "AWA"),
@@ -948,7 +942,7 @@ mod tests {
     #[test]
     fn runs_of_the_same_formatting_next_to_each_other_are_one_run() {
         let dir = std::env::temp_dir().to_string_lossy().replace('\\', "/");
-        let mut fonts = FontRegistry::new(super::super::fonts::FontPaths { root: dir.clone(), cache: dir, content_root: Some(String::new()), fonts: None });
+        let mut fonts = FontRegistry::new(super::super::fonts::FontPaths { cache: dir, content_root: Some(String::new()), fonts: None });
         let mut texts = |source: &str| -> Vec<String> {
             let (runs, valid) = parse(&mut fonts, source.as_bytes());
             assert!(valid, "{source}");

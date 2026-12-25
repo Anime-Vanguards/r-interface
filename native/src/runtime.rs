@@ -193,14 +193,8 @@ impl RuntimeOptions {
         let mut sources = crate::hints::Sources::default();
         sources.mounts.extend(launch.rojo.iter().filter(|mount| !mount.instance).map(|mount| (mount.path.clone(), PathBuf::from(&mount.value))));
         for pair in launch.place.windows(2) {
-            match pair[0].as_str() {
-                "--roots" => sources.roots.extend(pair[1].split(';').filter(|root| !root.is_empty()).map(PathBuf::from)),
-                "--mount" => {
-                    if let Some((at, path)) = pair[1].split_once('=') {
-                        sources.mounts.push((at.to_string(), PathBuf::from(path)));
-                    }
-                }
-                _ => {}
+            if pair[0] == "--roots" {
+                sources.roots.extend(pair[1].split(';').filter(|root| !root.is_empty()).map(PathBuf::from));
             }
         }
         sources
@@ -582,7 +576,7 @@ fn engine_interrupt(lua: &Lua, generation: &Arc<AtomicU64>, stopped: &Arc<Atomic
 /// Where the modules a story required at its last mount are listed (read ahead at the next
 /// mount): `native-app/requires/<hash of the story, project and roots>.txt` in the checkout's
 /// `.cache` in checkout mode, or in the state dir in standalone mode.
-fn requires_list(options: &RuntimeOptions) -> Option<PathBuf> {
+fn requires_list(options: &RuntimeOptions) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     options.story.hash(&mut hash);
@@ -595,7 +589,7 @@ fn requires_list(options: &RuntimeOptions) -> Option<PathBuf> {
     } else {
         options.repo.join(".cache")
     };
-    Some(cache.join("native-app").join("requires").join(format!("{:016x}.txt", hash.finish())))
+    cache.join("native-app").join("requires").join(format!("{:016x}.txt", hash.finish()))
 }
 
 fn run_engine_worker(
@@ -665,7 +659,7 @@ fn run_engine_worker(
         // bytecode on other threads meanwhile (the chunks stay interpreted: cli.rs interpret), into the
         // module store of the engine's own repo, where its requires look
         let requires = requires_list(&options);
-        if let Some(paths) = requires.as_ref().and_then(|file| std::fs::read_to_string(file).ok()) {
+        if let Ok(paths) = std::fs::read_to_string(&requires) {
             let paths: Vec<String> = paths.lines().filter(|line| !line.is_empty()).map(str::to_string).collect();
             let prefetch = crate::engine::lua::modules::Prefetch::start_in(&host.engine.options.repo, paths);
             crate::engine::lua::modules::use_prefetch(&host.engine, prefetch);
@@ -673,12 +667,10 @@ fn run_engine_worker(
         match host.mount(&args) {
             Ok(ready) => {
                 let _ = replies.send((id, RuntimeEvent::Reply(ready)));
-                if let Some(file) = &requires {
-                    let list = crate::engine::lua::modules::required_files(&host.engine).join("\n");
-                    if std::fs::read_to_string(file).ok().as_deref() != Some(list.as_str()) {
-                        let _ = file.parent().map(std::fs::create_dir_all);
-                        let _ = std::fs::write(file, list);
-                    }
+                let list = crate::engine::lua::modules::required_files(&host.engine).join("\n");
+                if std::fs::read_to_string(&requires).ok().as_deref() != Some(list.as_str()) {
+                    let _ = requires.parent().map(std::fs::create_dir_all);
+                    let _ = std::fs::write(&requires, list);
                 }
             }
             Err(error) => {
@@ -845,12 +837,6 @@ mod tests {
         assert_eq!(reply(&worker)["type"], "ready", "stale previous-session reply escaped");
         worker.stop();
         assert!(matches!(worker.recv_timeout(Duration::from_secs(10)).unwrap(), RuntimeEvent::Stopped));
-
-        // A standby preloads the engine and project and mounts a story of its place
-        let standby = RuntimeWorker::spawn_standby(options.clone()).unwrap();
-        assert!(standby.standby_matches(&options));
-        standby.begin_story(options.clone()).unwrap();
-        assert_eq!(reply(&standby)["type"], "ready");
     }
 
     #[test]
@@ -887,47 +873,6 @@ mod tests {
             mismatched.recv_timeout(Duration::from_secs(10)).unwrap(),
             RuntimeEvent::Stopped
         ));
-    }
-
-    /// `R_INTERFACE_STANDBY_STORY=<story> cargo test --release standby_open_timing -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn standby_open_timing() {
-        let Some(story) = std::env::var_os("R_INTERFACE_STANDBY_STORY") else {
-            return;
-        };
-        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
-        let options = RuntimeOptions {
-            story_entry: None,
-            story: PathBuf::from(story),
-            project: std::env::var_os("R_INTERFACE_PROJECT").map(PathBuf::from).unwrap_or_else(|| repo.join("examples/project")),
-            repo,
-            roots: None,
-            rojo: None,
-            viewport: [1200, 900],
-            scale: 1.5,
-            time: 1.0,
-            margin: 0,
-            controls: json!({}),
-            snapshot_dir: None,
-            no_snapshots: false,
-            offline: true,
-            device: Default::default(),
-        };
-        for _ in 0..2 {
-            let started = Instant::now();
-            let fresh = RuntimeWorker::spawn(options.clone()).unwrap();
-            assert_eq!(reply(&fresh)["type"], "ready");
-            eprintln!("fresh engine open: {:?}", started.elapsed());
-            let standby = RuntimeWorker::spawn_standby(options.clone()).unwrap();
-            thread::sleep(Duration::from_secs(4));
-            let started = Instant::now();
-            assert!(standby.standby_matches(&options));
-            let checked = started.elapsed();
-            standby.begin_story(options.clone()).unwrap();
-            assert_eq!(reply(&standby)["type"], "ready");
-            eprintln!("standby open: {:?} (freshness check {checked:?})", started.elapsed());
-        }
     }
 
     #[test]

@@ -1,7 +1,6 @@
 --!nocheck
--- Rust engine host (native/src/engine/cli.rs): the story-mounting half of runtime/main.luau,
--- run with the engine's shared globals. Kept in Luau so the story gui is built through the same
--- script-visible property assignments as the Luau runtime's.
+-- The story host, which native/src/engine/story.rs loads with the engine's shared globals. In Luau so that the
+-- story gui is built through script-visible property assignments.
 
 local Host = {}
 
@@ -209,13 +208,11 @@ function Host.MountStory(Story, Target, IsModule, State)
 		local Controls = ConvertControls(Story.controls, if Vide then Vide.source else function(Value)
 			return Value
 		end)
-		if State and State.Controls ~= nil then
+		if State.Controls ~= nil then
 			ApplyControls(Controls, Story.controls, State.Controls)
 		end
 		local Props = { controls = Controls, target = Target, converted = Story.controls }
-		if State then
-			State.StoryControls, State.StoryControlSpecs = Controls, Story.controls
-		end
+		State.StoryControls, State.StoryControlSpecs = Controls, Story.controls
 		if Vide then
 			Vide.mount(function()
 				return Component(Props)
@@ -267,8 +264,6 @@ function Host.ClientGuiMount(ModulePath, Require, Warn)
 		Warn(`r-interface.json clientGui {ModulePath}: {Error}`)
 	end
 end
-
--- (Helpers below MountStory keep its line numbers, which the golden tracebacks record)
 
 function Host.DescribeList(Entry, Spec)
 	local Many = Spec.Type == "Check" or Spec.Type == "MultiSelect"
@@ -348,7 +343,7 @@ end
 -- The arguments after Target of a function(Target, Controls) module: --controls as nested tables
 -- ({"Size.Scale": 2} -> { Size = { Scale = 2 } }), or none
 function Host.ModuleArguments(State)
-	if not State or State.Controls == nil then
+	if State.Controls == nil then
 		return {}
 	end
 	local Result = {}
@@ -378,15 +373,13 @@ function Host.MountGeneric(Story, Target, State)
 	local Controls = ConvertControls(Story.controls, function(Value)
 		return Value
 	end)
-	if State and State.Controls ~= nil then
+	if State.Controls ~= nil then
 		ApplyControls(Controls, Story.controls, State.Controls)
 	end
 	local Converted = Host.ConvertedControls(Story.controls)
 	local Generic = { Listeners = {}, Converted = Converted }
 	Host.Generic[Controls] = Generic
-	if State then
-		State.StoryControls, State.StoryControlSpecs = Controls, Story.controls
-	end
+	State.StoryControls, State.StoryControlSpecs = Controls, Story.controls
 	Story.render({
 		target = Target,
 		controls = Controls,
@@ -600,10 +593,7 @@ end
 -- (StorybookHolds), as Storyteller ties stories to storybooks. State.FindStorybooks (engine/story.rs) lists the
 -- storybook ModuleScripts from the files of the run's roots and mounts, so finding them loads nothing else.
 function Host.FindStorybook(State)
-	local Module, Require = State and State.Module, State and State.Require
-	if typeof(Module) ~= "Instance" or type(Require) ~= "function" or type(State.FindStorybooks) ~= "function" then
-		return nil
-	end
+	local Module, Require = State.Module, State.Require
 	for _, Candidate in State.FindStorybooks() do
 		local Loaded, Storybook = pcall(Require, Candidate)
 		if not Loaded then
@@ -618,9 +608,6 @@ end
 -- The storybook of the mounted story, found once per mount (State.Storybook: false when none owns it); a story
 -- module's own packages don't stop the search, since its storybook's middleware still applies
 function Host.StorybookOf(State)
-	if not State then
-		return nil
-	end
 	if State.Storybook == nil then
 		State.Storybook = Host.FindStorybook(State) or false
 	end
@@ -635,7 +622,7 @@ end
 -- module and packages Storyteller gives a loaded story. `Key` is the chosen entry's key in a `stories` group.
 local function LoadedStory(Story, Storybook, State, Key)
 	local Loaded = table.clone(Story)
-	local Module = State and State.Module
+	local Module = State.Module
 	local ModuleName = if typeof(Module) == "Instance" then (string.gsub(Module.Name, "%.story$", "")) else "story"
 	Loaded.name = Story.name or (if Key ~= nil then tostring(Key) else ModuleName)
 	Loaded.id = Story.id or (if type(Key) == "string" then Key else Story.name or (if Key ~= nil then tostring(Key) else "default"))
@@ -772,10 +759,8 @@ end
 
 function Host.SelectEntry(Story, State)
 	local Keys = Host.StoryEntries(Story)
-	local Requested = State and State.StoryEntry
-	if State then
-		State.StoryEntries = Keys
-	end
+	local Requested = State.StoryEntry
+	State.StoryEntries = Keys
 	if Requested and not table.find(Keys, Requested) then
 		error("--story-entry: unknown key " .. Requested .. ". Available keys: " .. (if #Keys > 0 then table.concat(Keys, ", ") else "(none)"), 0)
 	end
@@ -818,12 +803,10 @@ function Host.MountRendered(Story, Target, State, Key)
 	local Controls = ConvertControls(Specs, function(Value)
 		return Value
 	end)
-	if State and State.Controls ~= nil then
+	if State.Controls ~= nil then
 		ApplyControls(Controls, Specs, State.Controls)
 	end
-	if State then
-		State.StoryControls, State.StoryControlSpecs = Controls, Specs
-	end
+	State.StoryControls, State.StoryControlSpecs = Controls, Specs
 	-- render.luau's props: Flipbook's own (theme, locale), the story's props, then container, story and controls
 	-- (and `target`, as UI Labs names the container)
 	local function Props(Values)

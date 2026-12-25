@@ -53,6 +53,9 @@ must say the same in both, and a marker that is misspelled, below the code, or n
 file that needs a device these can't describe (insets, a phone's screen) keeps a test of its own in `docs_tests.rs`
 with `docs_on` and a row in `CATEGORIES`, and no marker: the marker test refuses a file that a test of its own runs too.
 
+A case named `<member> (default)` checks only the member's default value: it counts as a documented case but not as a case
+for the member, whose behaviour it does not show.
+
 ## Cases that need a Studio install
 
 The public run can't check every case. It lacks Roblox Studio's player scripts, which some documented cases and Play sessions run

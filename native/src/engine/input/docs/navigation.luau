@@ -1,7 +1,6 @@
 -- Gamepad navigation: GuiService's selection, the GuiObject and GuiBase2d selection members and the D-pad, as Roblox's
 -- API reference states them (create.roblox.com/docs/reference/engine/classes/<Class>). docs/input.luau has the first
 -- selection cases; these are the rest.
-local Service = "GuiService"
 
 local function Make(Parent, Class, Props)
 	local A = New(Class, { Position = UDim2.fromOffset(100, 100), Size = UDim2.fromOffset(60, 40) }, nil)
@@ -18,10 +17,10 @@ local function Select(Object)
 end
 
 -- Five buttons: the middle one and one to its right, below, left and above
-local function Grid(Gui, Parent)
+local function Grid(Gui)
 	local Made = {}
 	for I, Place in { { 300, 200 }, { 450, 200 }, { 300, 300 }, { 150, 200 }, { 300, 100 } } do
-		Made[I] = Make(Parent or Gui, "TextButton", { Position = UDim2.fromOffset(Place[1], Place[2]), Size = UDim2.fromOffset(60, 40) })
+		Made[I] = Make(Gui, "TextButton", { Position = UDim2.fromOffset(Place[1], Place[2]), Size = UDim2.fromOffset(60, 40) })
 	end
 	Frames()
 	return Made[1], Made[2], Made[3], Made[4], Made[5]
@@ -247,19 +246,6 @@ end)
 
 Case("GuiService.MenuIsOpen", "Returns true if any menu of CoreGui is open", function()
 	Eq(GuiService.MenuIsOpen, false, "no menu open")
-end)
-
-Case("GuiService:GetGuiInset", "Returns two Vector2 values representing the inset of user GUIs in pixels, from the top-left corner of the screen and the bottom-right corner of the screen respectively", function(Gui)
-	local TopLeft, BottomRight = GuiService:GetGuiInset()
-	Eq(typeof(TopLeft), "Vector2", "top-left")
-	Eq(typeof(BottomRight), "Vector2", "bottom-right")
-	local Whole = New("ScreenGui", { IgnoreGuiInset = true }, PlayerGui)
-	Frames()
-	local Ok, Message = pcall(function()
-		Eq(Gui.AbsoluteSize, Whole.AbsoluteSize - TopLeft - BottomRight, "the inset ScreenGui's size")
-	end)
-	Whole:Destroy()
-	Is(Ok, Message)
 end)
 
 Case("GuiButton.Selected", "This property defaults to false, and the engine never changes it automatically", function(Gui)

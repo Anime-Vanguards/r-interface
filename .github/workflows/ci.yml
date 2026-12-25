@@ -65,7 +65,6 @@ jobs:
       # native_snapped_image_pixels_match_canonical_canvas records a hardware GPU's answers at texel ties; its
       # geometry is checked here by render::image_records::tests::hardware_sampled_quads_submit_the_measured_geometry
       # (in --lib, not skipped): keep that one running when editing this list.
-      #
       - name: Test font parsing and Unicode in isolation
         working-directory: native
         run: cargo test --release --locked -p r-interface-test-text --lib

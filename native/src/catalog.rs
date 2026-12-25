@@ -1,5 +1,7 @@
+#[cfg(feature = "desktop")]
+use std::collections::HashSet;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -83,7 +85,7 @@ impl Catalog {
         let progress = folders.clone();
         thread::spawn(move || {
             let started = Instant::now();
-            let scanned = match scan_project(&project, roots.as_deref(), Budget::default(), &progress) {
+            let scanned = match scan_within(&project, roots.as_deref(), Budget::default(), &progress) {
                 Ok(scanned) => scanned,
                 Err(error) => {
                     eprintln!("r-interface: storybook: {error}");
@@ -93,20 +95,20 @@ impl Catalog {
             };
             eprintln!(
                 "r-interface: storybook: {} stories in {} ({} folders, {:.1} s)",
-                scanned.entries.len(),
+                scanned.len(),
                 project.display(),
                 progress.load(Ordering::Relaxed),
                 started.elapsed().as_secs_f64()
             );
-            let options = storybooks.filter(|_| grouping_enabled() && !scanned.entries.is_empty());
+            let options = storybooks.filter(|_| grouping_enabled() && !scanned.is_empty());
             let Some(options) = options else {
-                let _ = sender.send(Found::Stories(scanned.entries, false));
+                let _ = sender.send(Found::Stories(scanned, false));
                 return;
             };
             // (a thread of its own, with an engine thread's stack, so the stories are listed by folder once the grace is
             // over)
             let (sorted_sender, sorted) = mpsc::channel();
-            let entries = scanned.entries.clone();
+            let entries = scanned.clone();
             // (the storybooks' files are the paths the project mounts, canonical)
             let base = crate::paths::canonical_path(&project).unwrap_or_else(|_| project.clone());
             let sorting = thread::Builder::new().name("r-interface-storybooks".into()).stack_size(64 * 1024 * 1024).spawn(move || {
@@ -131,12 +133,12 @@ impl Catalog {
                 let _ = sorted_sender.send(groups);
             });
             if sorting.is_err() {
-                let _ = sender.send(Found::Stories(scanned.entries, false));
+                let _ = sender.send(Found::Stories(scanned, false));
                 return;
             }
-            let count = scanned.entries.len();
+            let count = scanned.len();
             let groups = sorted.recv_timeout(GROUPING_GRACE).ok();
-            let _ = sender.send(Found::Stories(scanned.entries, true));
+            let _ = sender.send(Found::Stories(scanned, true));
             let groups = groups.or_else(|| sorted.recv().ok());
             let groups = groups.unwrap_or_else(|| Groups {
                 owner: vec![None; count],
@@ -173,11 +175,8 @@ impl Catalog {
                     self.revision = self.revision.wrapping_add(1);
                 }
                 Ok(Found::Groups(mut groups)) => {
-                    // (for the entries they were sorted from)
-                    if groups.owner.len() == self.entries.len() {
-                        groups.expand(&mut self.entries);
-                        self.groups = Some(groups);
-                    }
+                    groups.expand(&mut self.entries);
+                    self.groups = Some(groups);
                     self.grouping = false;
                     self.revision = self.revision.wrapping_add(1);
                 }
@@ -518,18 +517,6 @@ pub fn scan(project: &Path, roots: Option<&str>) -> Result<Vec<StoryEntry>, Stri
 
 /// [`scan`], giving up with an error once it has read `budget.folders` folders or spent `budget.time`
 pub fn scan_within(project: &Path, roots: Option<&str>, budget: Budget, progress: &Progress) -> Result<Vec<StoryEntry>, String> {
-    scan_project(project, roots, budget, progress).map(|scanned| scanned.entries)
-}
-
-/// What [`scan_project`] found
-pub struct Scanned {
-    pub entries: Vec<StoryEntry>,
-    /// The `*.storybook.luau` / `.lua` files among them
-    pub storybooks: usize,
-}
-
-/// [`scan_within`], counting the storybook files too
-pub fn scan_project(project: &Path, roots: Option<&str>, budget: Budget, progress: &Progress) -> Result<Scanned, String> {
     // Explicit roots belong to the project's default place; else every root of every place (src/places.rs)
     let roots: Vec<(PathBuf, String)> = match roots {
         Some(roots) => {
@@ -539,13 +526,12 @@ pub fn scan_project(project: &Path, roots: Option<&str>, budget: Budget, progres
         None => crate::places::roots(project),
     };
     let mut files = BTreeMap::new();
-    let mut walk = Walk { budget, progress, started: Instant::now(), files: &mut files, storybooks: HashSet::new(), stopped: None };
+    let mut walk = Walk { budget, progress, started: Instant::now(), files: &mut files, stopped: None };
     for (root, place) in roots {
         if root.exists() {
             walk.directory(&root, &root, &place)?;
         }
     }
-    let storybooks = walk.storybooks.len();
     let mut entries: Vec<_> = files
         .into_iter()
         .map(|(file, place)| {
@@ -577,7 +563,7 @@ pub fn scan_project(project: &Path, roots: Option<&str>, budget: Budget, progres
         })
         .collect();
     entries.sort_by(|left, right| left.key.to_lowercase().cmp(&right.key.to_lowercase()));
-    Ok(Scanned { entries, storybooks })
+    Ok(entries)
 }
 
 struct Walk<'a> {
@@ -585,7 +571,6 @@ struct Walk<'a> {
     progress: &'a Progress,
     started: Instant,
     files: &'a mut BTreeMap<PathBuf, String>,
-    storybooks: HashSet<PathBuf>,
     /// Set once the budget runs out: the whole scan stops with this error
     stopped: Option<String>,
 }
@@ -622,8 +607,6 @@ impl Walk<'_> {
                 }
             } else if kind.is_file() && (name.ends_with(".story.luau") || name.ends_with(".story.lua")) {
                 self.files.entry(entry.path()).or_insert_with(|| place.to_string());
-            } else if kind.is_file() && (name.ends_with(".storybook.luau") || name.ends_with(".storybook.lua")) {
-                self.storybooks.insert(entry.path());
             }
         }
         Ok(())

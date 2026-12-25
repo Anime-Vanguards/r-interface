@@ -4,18 +4,13 @@ return function(Target)
 	local Results = {}
 	local Nodes = {}
 	local Count = 0
-	local function Holder(ScaleBy)
+	local function Holder()
 		Count += 1
 		local F = Instance.new("Frame")
 		F.Position = UDim2.fromOffset(((Count - 1) % 8) * 145, ((Count - 1) // 8) * 190)
 		F.Size = UDim2.fromOffset(110, 140)
 		F.BackgroundTransparency = 1
 		F.Parent = Target
-		if ScaleBy then
-			local U = Instance.new("UIScale")
-			U.Scale = ScaleBy
-			U.Parent = F
-		end
 		return F
 	end
 	local function New(ClassName, Parent, Key, Props)
@@ -30,7 +25,7 @@ return function(Target)
 		return Object
 	end
 	local function Case(Name, Opts)
-		local S = New("ScrollingFrame", Holder(Opts.uiscale), Name, {
+		local S = New("ScrollingFrame", Holder(), Name, {
 			Size = Opts.size or UDim2.new(0.9, 0, 0.7, 4),
 			AutomaticCanvasSize = Enum.AutomaticSize[Opts.axis or "Y"],
 			CanvasSize = Opts.canvas or UDim2.new(),
@@ -39,12 +34,6 @@ return function(Target)
 			VerticalScrollBarInset = Opts.vinset or Enum.ScrollBarInset.None,
 			HorizontalScrollBarInset = Opts.hinset or Enum.ScrollBarInset.None,
 		})
-		if Opts.maxsize then
-			New("UISizeConstraint", S, nil, { MaxSize = Opts.maxsize })
-		end
-		if Opts.aspect then
-			New("UIAspectRatioConstraint", S, nil, { AspectRatio = Opts.aspect })
-		end
 		if Opts.padded then
 			New("UIPadding", S, nil, {
 				PaddingTop = UDim.new(0.05, 2), PaddingBottom = UDim.new(0.1, 1),

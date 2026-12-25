@@ -12,19 +12,7 @@ const ENTRY_BUDGET: usize = 8192;
 pub enum NodePart {
     All,
     Under,
-    Image,
     Over,
-}
-impl NodePart {
-    pub fn from_str(part: &str) -> Option<Self> {
-        match part {
-            "all" => Some(Self::All),
-            "under" => Some(Self::Under),
-            "image" => Some(Self::Image),
-            "over" => Some(Self::Over),
-            _ => None,
-        }
-    }
 }
 
 /// Whether a node's records for `part` depend on the assets (images, glyph pages). Matches
@@ -33,7 +21,6 @@ impl NodePart {
 pub fn asset_dependent(node: &Value, part: NodePart) -> bool {
     match part {
         NodePart::All => node["image"].is_object() || node["text"].is_object(),
-        NodePart::Image => node["image"].is_object(),
         NodePart::Over => node["text"].is_object(),
         NodePart::Under => false,
     }
@@ -47,9 +34,7 @@ pub struct RecordContext {
     /// The scale text is laid out and rasterized at (scene.rs Viewport::glyph_scale)
     pub text_scale: f64,
     pub in_group: bool,
-    pub opaque: bool,
     pub part: NodePart,
-    pub space: Option<[f64; 6]>,
     /// Hash of the node's exactly blended shadow boxes (DrawPreparer::exact_shadows), 0 without any
     pub shadows: u64,
 }
@@ -61,9 +46,7 @@ struct Key {
     scale: u64,
     text_scale: u64,
     in_group: bool,
-    opaque: bool,
     part: NodePart,
-    space: Option<[u64; 6]>,
     shadows: u64,
 }
 impl RecordContext {
@@ -75,9 +58,7 @@ impl RecordContext {
             scale: self.scale.to_bits(),
             text_scale: self.text_scale.to_bits(),
             in_group: self.in_group,
-            opaque: self.opaque,
             part: self.part,
-            space: self.space.map(|s| s.map(f64::to_bits)),
             shadows: self.shadows,
         }
     }
@@ -131,7 +112,7 @@ impl RecordedNode {
                 *offset -= base;
             }
             texture_ids.extend(batch.image_slots.iter().copied().flatten());
-            texture_ids.extend([batch.glyphs, batch.layer, batch.lut].into_iter().flatten());
+            texture_ids.extend([batch.glyphs, batch.layer].into_iter().flatten());
         }
         texture_ids.sort_by_key(|id| id.0);
         texture_ids.dedup();
@@ -179,9 +160,7 @@ impl RecordedNode {
                 image_slots: batch.image_slots,
                 glyphs: batch.glyphs,
                 layer: batch.layer,
-                lut: batch.lut,
                 blend: batch.blend,
-                scissor: batch.scissor,
             });
         }
     }
@@ -190,9 +169,7 @@ fn compatible(a: &DrawBatch, b: &DrawBatch) -> bool {
     a.image_slots == b.image_slots
         && a.glyphs == b.glyphs
         && a.layer == b.layer
-        && a.lut == b.lut
         && a.blend == b.blend
-        && a.scissor == b.scissor
 }
 struct Entry {
     node: Weak<Value>,
@@ -202,6 +179,7 @@ struct Entry {
 }
 /// Least recently used entries go first once a budget is exceeded (down to 7/8 of it, so eviction
 /// runs rarely; a hit only stamps its entry).
+#[derive(Default)]
 pub struct NodeRecordCache {
     entries: FxHashMap<Key, Entry>,
     fonts: Value,
@@ -210,19 +188,6 @@ pub struct NodeRecordCache {
     bytes: usize,
     pub hits: u64,
     pub misses: u64,
-}
-impl Default for NodeRecordCache {
-    fn default() -> Self {
-        Self {
-            entries: FxHashMap::default(),
-            fonts: Value::Null,
-            asset_revision: None,
-            frame: 0,
-            bytes: 0,
-            hits: 0,
-            misses: 0,
-        }
-    }
 }
 impl NodeRecordCache {
     pub fn clear(&mut self) {
@@ -355,9 +320,7 @@ mod tests {
             scale: 1.5,
             text_scale: 1.5,
             in_group: false,
-            opaque: false,
             part: NodePart::All,
-            space: None,
             shadows: 0,
         }
     }
@@ -444,10 +407,6 @@ mod tests {
                 in_group: true,
                 ..ctx
             },
-            RecordContext {
-                space: Some([1.0; 6]),
-                ..ctx
-            },
         ] {
             assert!(cache.get(&node, &changed, &test_assets(), |_| true).is_none());
         }
@@ -472,10 +431,6 @@ mod tests {
             part: NodePart::Over,
             ..all
         };
-        let image_part = RecordContext {
-            part: NodePart::Image,
-            ..all
-        };
         for revision in 1..=3 {
             cache.begin_frame(&serde_json::json!([revision]), revision);
             if revision > 1 {
@@ -484,7 +439,7 @@ mod tests {
                 for (node, ctx) in [(&shape, &all), (&mixed, &under), (&image, &over)] {
                     assert!(cache.get(node, ctx, &test_assets(), |_| true).is_some());
                 }
-                for ctx in [&all, &over, &image_part] {
+                for ctx in [&all, &over] {
                     assert!(cache.get(&mixed, ctx, &test_assets(), |_| true).is_none());
                 }
             }
@@ -494,7 +449,6 @@ mod tests {
                 (&image, &over),
                 (&mixed, &all),
                 (&mixed, &over),
-                (&mixed, &image_part),
             ] {
                 cache.insert(node, ctx, records(9));
             }

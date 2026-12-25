@@ -7,7 +7,7 @@ round((1 - transparency) * Av)), the pieces are triangulated and the GPU interpo
 triangle; the fragment colour is converted to 8 bits (gpu8) and blended glyph by glyph.
 
 usage: python tools/analysis/text_gradient.py <out/compare/name> [--r-interface dir] [--nodes a,b] [--split tr-bl|tl-br]
-         [--fan first|ear]
+         [--t double|f32]
 """
 
 import json
@@ -19,27 +19,18 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from text_subpixel import node_pieces  # noqa: E402
-
-
-def arg(name, default=None):
-    if name in sys.argv:
-        return sys.argv[sys.argv.index(name) + 1]
-    return default
+from text_subpixel import arg, node_pieces  # noqa: E402
 
 
 def gpu8(v):
-    """0..1 float -> 8 bits as this GPU converts shader outputs: 12-bit truncation, round half down."""
+    """0..1 float -> 8 bits as this GPU converts shader outputs (measured on Chrome's output): 12-bit
+    truncation, round half down."""
     t = np.floor(np.clip(v, 0, 1) * 4096)
     return np.floor((t * 255 + 2047) / 4096)
 
 
 def quantize(c):
     return min(255, math.floor(c * 256))
-
-
-def snap(v):
-    return math.floor(v + 0.5)
 
 
 def sample_color(seq, t):
@@ -101,7 +92,7 @@ def clip_polygon(poly, a, b, c, keep_ge):
     return out
 
 
-def triangles(poly, split, fan):
+def triangles(poly, split):
     """Triangulation of a single polygon: an axis-aligned rectangle along the given diagonal, others as a fan."""
     xs, ys = [p[0] for p in poly], [p[1] for p in poly]
     if len(poly) == 4 and len(set(round(v, 9) for v in xs)) == 2 and len(set(round(v, 9) for v in ys)) == 2:
@@ -109,14 +100,10 @@ def triangles(poly, split, fan):
         if split == "tl-br":
             return [((L, T), (R, T), (R, B)), ((L, T), (R, B), (L, B))]
         return [((L, T), (R, T), (L, B)), ((R, T), (R, B), (L, B))]
-    start = 0
-    if fan == "min":
-        start = min(range(len(poly)), key=lambda i: (poly[i][1], poly[i][0]))
-    ordered = poly[start:] + poly[:start]
-    return [(ordered[0], ordered[i], ordered[i + 1]) for i in range(1, len(ordered) - 1)]
+    return [(poly[0], poly[i], poly[i + 1]) for i in range(1, len(poly) - 1)]
 
 
-def glyph_draws(scene, node, fill_color, alpha8, gradient, rect, pieces_of, split="tl-br", fan="first", variant_t="double"):
+def glyph_draws(fill_color, alpha8, gradient, rect, pieces_of, split="tl-br", variant_t="double"):
     """Per glyph quad: (x, y, bitmap 0..1, [(triangle, colours, alphas)])."""
     draws = []
     times = []
@@ -167,7 +154,7 @@ def glyph_draws(scene, node, fill_color, alpha8, gradient, rect, pieces_of, spli
                     polys.append(poly)
         tris = []
         for poly in polys:
-            for tri in triangles(poly, split, fan):
+            for tri in triangles(poly, split):
                 tris.append((tri, [vertex(*p) for p in tri]))
         draws.append((px, py, bitmap, tris))
     return draws
@@ -208,7 +195,6 @@ def main():
     background = np.array([quantize(v) for v in (scene.get("background") or [0, 0, 0])], dtype=float)
     only = arg("--nodes")
     split = arg("--split", "tl-br")
-    fan = arg("--fan", "first")
     S = scene["viewport"]["scale"]
     for node in scene["nodes"]:
         if not node.get("text") or not node["text"].get("lines") or not node.get("gradient") or node.get("strokes"):
@@ -220,7 +206,7 @@ def main():
         color = np.array([quantize(v) for v in text["color"]], dtype=float)
         Av = min(255, math.floor((1 - (text.get("transparency") or 0)) * 256))
         pieces = [(px, py, bm) for px, py, bm in node_pieces(scene, node)]
-        draws = glyph_draws(scene, node, color, Av, node["gradient"], rect, pieces, split, fan, arg("--t", "double"))
+        draws = glyph_draws(color, Av, node["gradient"], rect, pieces, split, arg("--t", "double"))
         x0 = min(p[0] for p in pieces) - 2
         y0 = min(p[1] for p in pieces) - 2
         x1 = max(p[0] + p[2].shape[1] for p in pieces) + 2

@@ -309,14 +309,13 @@ const spelling = {
 };
 
 // [{ kind: "mount" | "instance", path: "Service/Name", value }] for a project file, in the order Rojo builds its tree
-// (`onPath(source)` sees every $path before it is checked: --git-ref extracts it there; `quiet` leaves out the
-// warnings for $paths that don't exist; `ignored`: each mount also lists what the project files' globIgnorePaths leave
-// out of it, as `ignored: [{ pattern, matches, prefix }]`, each glob with the path its entries start with, which
-// `r-interface rojo-mounts` has no place for)
+// (`quiet` leaves out the warnings for $paths that don't exist; `ignored`: each mount also lists what the project
+// files' globIgnorePaths leave out of it, as `ignored: [{ pattern, matches, prefix }]`, each glob with the path its
+// entries start with, which `r-interface rojo-mounts` has no place for)
 //
 // The tree is built first, then placed (the engine's rojo.rs walk): a node is { className, source, children },
 // its source { kind: "found" | "missing" | "skipped", path, ignored } for a `$path` that isn't a project file, else null.
-export function rojoMounts(projectFile, { at, onPath, quiet, ignored: listIgnored } = {}) {
+export function rojoMounts(projectFile, { at, quiet, ignored: listIgnored } = {}) {
 	const file = path.resolve(projectFile);
 	const project = readProject(file);
 	if (!isObject(project) || !isObject(project.tree)) throw new Error(`${file}: not a Rojo project (no "tree")`);
@@ -333,7 +332,6 @@ export function rojoMounts(projectFile, { at, onPath, quiet, ignored: listIgnore
 		const pathValue = optional ? node.$path.optional : node.$path;
 		if (typeof pathValue === "string") {
 			const source = path.resolve(base, pathValue);
-			if (onPath) onPath(source);
 			if (!fs.existsSync(source)) {
 				built.source = { kind: optional ? "skipped" : "missing", path: source };
 			} else if (isRojoProject(source)) {
@@ -470,10 +468,10 @@ export function rojoFileOf(args) {
 
 // Every mount of a run: --rojo <file> (or --project <file.project.json>) and --mount entries (`quiet`: rojoMounts'); a
 // Rojo project's mounts list what its globIgnorePaths leave out (rojoMounts' `ignored`)
-export function runMounts(args, { onPath, quiet } = {}) {
+export function runMounts(args, { quiet } = {}) {
 	const mounts = [];
 	const rojo = rojoFileOf(args);
-	if (rojo) mounts.push(...rojoMounts(rojo, { at: args["rojo-at"], onPath, quiet, ignored: true }));
+	if (rojo) mounts.push(...rojoMounts(rojo, { at: args["rojo-at"], quiet, ignored: true }));
 	return [...mounts, ...explicitMounts(args)];
 }
 

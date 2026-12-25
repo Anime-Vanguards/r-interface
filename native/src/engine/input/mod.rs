@@ -20,8 +20,6 @@
 //!
 //! State lives in [`Input`] (`engine.input`), in cells borrowed only briefly: nothing is borrowed
 //! across a property write (its hooks come back here), a Luau call or a deferred flush.
-//! Iteration over the Luau runtime's hash tables keyed by instances (Touched, Motions, Presented,
-//! KeysDown) follows insertion order here; the Luau order depends on addresses.
 
 pub mod actions;
 mod context_actions;
@@ -43,7 +41,7 @@ mod docs_tests;
 #[cfg(test)]
 mod docs_pairs;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{
     cell::{Cell, RefCell},
@@ -62,11 +60,11 @@ use super::{
     ClassId, Engine, InstanceId, NameId, Reflection, State,
     dom::flags,
     instance as core,
-    lua::{Args, Flow, Ret, convert, enum_item_value, instance_value, none, raise, values},
+    lua::{Flow, convert, enum_item_value, instance_value, none, raise, values},
     reflection::EnumItemId,
     profile,
     scheduler::{self, Phase},
-    services::{self, GetterFn, Method, MethodFn, SetterFn},
+    services::{self, GetterFn, Method, SetterFn, method},
     signal::SignalId,
     styled,
     value::{Str, Value},
@@ -99,15 +97,14 @@ names!(
     GetMouseButtonsPressed, IsKeyDown, GetKeysPressed, GetFocusedTextBox, GetLastInputType, CreateVirtualInput,
     IsModifierKeyDown, GetGuiObjectsAtPosition, ScrollToTop, GetScrollVelocity, GetSampledInertialVelocity,
     ResetScrollVelocity, ClearInertialScrolling, CaptureFocus, ReleaseFocus, IsFocused,
-    BindAction, BindActionAtPriority, UnbindAction, UnbindAllActions, SetTitle, SetPosition, SetImage, SetDescription,
-    GetBoundActionInfo, GetAllBoundActionInfo, Select, Selectable, SelectionOrder, PreferredInput,
+    Select, Selectable, SelectionOrder, PreferredInput,
     IsGamepadButtonDown, GetGamepadConnected, GetImageForKeyCode, GetConnectedGamepads, GamepadSupports,
     GetSupportedGamepadKeyCodes, GetGamepadState, GamepadEnabled, GamepadConnected, GamepadDisconnected,
     GetDeviceAcceleration, GetDeviceGravity, GetDeviceRotation, DeviceAccelerationChanged, DeviceGravityChanged,
     DeviceRotationChanged, WindowFocused, WindowFocusReleased, MouseIcon, MouseIconEnabled, Icon, CursorIcon,
     ActivatedCursorIcon,
     MinDragAngle, MaxDragAngle, DragRotation, TouchStarted, TouchMoved, TouchEnded, AutomaticSize,
-    SelectionChanged, GuiNavigationEnabled, AutoSelectGuiEnabled, ElasticBehavior, GetButton, TouchControlsEnabled,
+    SelectionChanged, GuiNavigationEnabled, AutoSelectGuiEnabled, ElasticBehavior, TouchControlsEnabled,
     ModalEnabled, TouchTap, TouchTapInWorld, TouchLongPress, TouchPan, TouchPinch, TouchRotate, TouchSwipe, TouchDrag,
     PointerAction, MouseBehavior, MouseDeltaSensitivity, Modal,
     Adornee, AlwaysOnTop, MaxDistance, StudsOffset, ExtentsOffset, StudsOffsetWorldSpace, ExtentsOffsetWorldSpace, SizeOffset,
@@ -136,9 +133,8 @@ macro_rules! classes {
 classes!(
     GuiObject, GuiButton, TextBox, ScrollingFrame, ImageButton, CanvasGroup, ScreenGui, LayerCollector, Folder,
     UIDragDetector, DragDetector, InputObject, GuiBase2d, UIComponent, UIBase, CoreGui, StarterGui, Players, PlayerGui, PluginGui,
-    DockWidgetPluginGui, UserInputService, GuiService, BasePlayerGui, ContextActionService, TextLabel, InputAction,
-    TextButton, UIListLayout, UIGridLayout, UIPageLayout, UITableLayout, UIStroke, UIGradient, UIShadow,
-    BillboardGui, BasePart, Attachment, Model, Workspace, SurfaceGui,
+    DockWidgetPluginGui, UserInputService, GuiService, BasePlayerGui, TextLabel, InputAction,
+    TextButton, UIStroke, UIGradient, UIShadow, BillboardGui, BasePart, Attachment, Model, Workspace, SurfaceGui,
 );
 
 /// The latest mouse position (GetMouseLocation); the hover state follows it once per frame
@@ -302,8 +298,8 @@ pub struct Input {
     /// Buttons whose MouseButton1Down had no MouseButton1Up yet: the next release on one activates it, whatever press it
     /// ends (measured, OT3)
     armed: RefCell<FxHashSet<InstanceId>>,
-    /// Per button: (its serial, the time of its last activation, that activation's count)
-    last_activation: RefCell<FxHashMap<InstanceId, (u32, f64, f64)>>,
+    /// Per button: (the time of its last activation, that activation's count)
+    last_activation: RefCell<FxHashMap<InstanceId, (f64, f64)>>,
     objects: RefCell<FxHashMap<String, InstanceId>>,
     /// The input objects' userdata, held like the Luau runtime's InputObjects table holds their
     /// proxies (identity in scripts' weak-keyed tables survives between events)
@@ -364,8 +360,6 @@ pub struct Input {
     /// `drawn_order`'s last fresh-patched answer and the drawn and live orders it was made of
     drawn_fresh: RefCell<Option<OrderMade>>,
     hits_asked: Cell<bool>,
-    /// The previous Hit.At query (draw order, point): the Luau same-point cache's hit counter
-    hit_last: RefCell<Option<(Order, f64, f64)>>,
     pub(crate) scroll: scrolling::Scroll,
     pub(crate) text: textbox::TextState,
     /// The Draggable objects' drags, topmost first, and the UIDragDetector's (both when a press reaches both: measured, T2)
@@ -660,7 +654,7 @@ impl Cx<'_> {
 
     pub fn update_layout(&self) {
         // (Roblox's own GUI as it is drawn, so that its buttons take the input where they are: chrome.rs)
-        crate::engine::chrome::prepare(self.engine);
+        crate::engine::chrome::roots(self.engine);
         crate::engine::prompts::prepare(self.engine);
         super::layout::update_all(self.engine);
     }
@@ -735,7 +729,6 @@ impl Input {
             merged: RefCell::new(None),
             drawn_fresh: RefCell::new(None),
             hits_asked: Cell::new(false),
-            hit_last: RefCell::new(None),
             scroll: scrolling::Scroll::default(),
             text: textbox::TextState::default(),
             drag: RefCell::default(),
@@ -1351,7 +1344,7 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
     cx.flush_states();
 
     if primary {
-        textbox::drag(cx, x, y)?;
+        textbox::drag(cx, x, y);
     }
 
     cx.set_last_input_type("MouseMovement");
@@ -1661,8 +1654,6 @@ fn hover(cx: &Cx, ranks: &walk::Ranks, x: f64, y: f64, movement: InstanceId, pri
     Ok(Hovered { met, kept, processed })
 }
 
-// Touch (--device touch: pointer button 1 is a finger, any number of them): touch.rs
-
 /// A button / wheel event at (X, Y): the mouse position follows, the hover state does not.
 fn ensure_at(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
     let mut mouse = cx.i.mouse.get();
@@ -1816,9 +1807,6 @@ fn leave(cx: &Cx) -> LuaResult<()> {
     interact::pointer(cx.engine, None);
     Ok(())
 }
-
-// Mouse buttons
-
 
 /// Text typed into the focused TextBox: LastInputType becomes TextInput and UserInputService.InputChanged fires once, processed, with
 /// an InputObject of UserInputType TextInput, KeyCode None, UserInputState Change. An unmodified Studio 0.751 play test printed
@@ -2067,7 +2055,7 @@ fn press_sink(cx: &Cx, button: f64, sink: InstanceId, x: f64, y: f64, object: In
         let event = if button == 1.0 { n.MouseButton1Down } else { n.MouseButton2Down };
         cx.fire(sink, event, vec![Value::Number(x), Value::Number(y)]);
     } else if cx.is(sink, cx.i.c.TextBox) && button == 1.0 {
-        textbox::press(cx, sink, x, y, object)?;
+        textbox::press(cx, sink, x, y, object);
     }
     Ok(())
 }
@@ -2239,17 +2227,12 @@ fn legacy_button(cx: &Cx, button: f64, down: bool) -> LuaResult<()> {
 
 fn activation_count(cx: &Cx, button: InstanceId) -> f64 {
     let now = cx.now();
-    let serial = cx.engine.state.borrow().dom.get(button).map_or(0, |instance| instance.serial);
     let mut table = cx.i.last_activation.borrow_mut();
-    let last = match table.get(&button) {
-        Some(&(seen, time, count)) if seen == serial => Some((time, count)),
-        _ => None,
-    };
-    let count = match last {
-        Some((time, count)) if now - time < CLICK_TIMEOUT => count + 1.0,
+    let count = match table.get(&button) {
+        Some(&(time, count)) if now - time < CLICK_TIMEOUT => count + 1.0,
         _ => 0.0,
     };
-    table.insert(button, (serial, now, count));
+    table.insert(button, (now, count));
     count
 }
 
@@ -2323,7 +2306,7 @@ fn button_up(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<boo
     if button == 1.0 {
         // Measured: a drag selection in a TextBox ends at the release point even when the moves of
         // the drag had not been applied yet (one-frame drag)
-        textbox::drag(cx, x, y)?;
+        textbox::drag(cx, x, y);
         textbox::release(cx);
         // Measured: DragStopped(x, y) fires before the button events and InputEnded
         dragged = drag::release(cx, x, y);
@@ -2529,7 +2512,7 @@ const BOUND_CLICK: &str = "BoundMouseButton1";
 /// the tool's Activated, the legacy Mouse's Button1Down; LastInputType, IsMouseButtonPressed and UserInputService hear nothing of
 /// it. A gamepad's reaches no GUI (as its buttons reach nothing the mouse is over: U04).
 fn bound_click(cx: &Cx, object: InstanceId, down: bool, gamepad: bool) -> LuaResult<bool> {
-    let times = context_actions::activations(cx, object);
+    let times = services::context_actions::activations(cx.engine, object);
     let mouse = cx.i.mouse.get();
     for _ in 0..times {
         let taken = if gamepad {
@@ -2760,7 +2743,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         let mut used = false;
         if typing {
             let modifiers = modifiers(cx, event);
-            textbox::key(cx, &code_name, &modifiers, object)?;
+            textbox::key(cx, &code_name, &modifiers, object);
             used = true;
         }
         if repeat {
@@ -2784,14 +2767,13 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         // The GUI takes a key before the bindings (measured, U01): a focused TextBox a keyboard's keys, a selection its
         // navigation presses, a selected button its Return / ButtonA
         if !typing {
-            used = navigate_key(cx, &code_name)? || used;
+            used = navigate_key(cx, &code_name)?;
         }
         match code_name.as_str() {
             "ButtonL1" => turn_page_with_bumper(cx, -1),
             "ButtonR1" => turn_page_with_bumper(cx, 1),
             _ => {}
         }
-        let activation = can_activate;
         if (alternate || code_name == "ButtonR3") && !typing && navigating(cx) {
             cx.i.secondary_pressed.set(selected.filter(|&s| cx.is(s, cx.i.c.GuiButton)).map(|s| (code, s)));
             used = used || alternate;
@@ -2799,7 +2781,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         let mut receivers = Vec::new();
         // Measured: Return on a selected button fires MouseButton1Down at the button's centre and
         // the button gets the key's InputBegan; the key is processed
-        if activation {
+        if can_activate {
             let selected = selected.unwrap();
             let (cx_, cy_) = center(selected);
             cx.i.key_pressed.set(Some(selected));
@@ -2840,7 +2822,7 @@ fn key(cx: &Cx, event: &Json) -> LuaResult<()> {
         if !used && !chrome {
             deliver_to_actions(cx, Some(code), true);
         }
-        if let Some(button) = selected.filter(|_| activation) {
+        if let Some(button) = selected.filter(|_| can_activate) {
             ui_button(cx, Holds::Key(code), Some(button));
         }
         // (a shown ProximityPrompt's key, and the Ctrl that keeps a click from a tool)
@@ -3305,7 +3287,6 @@ impl Input {
                 Some("paste") if matches!(event.get("text"), Some(Json::String(_))) => {
                     textbox::paste(&cx, event["text"].as_str().unwrap().as_bytes());
                 }
-                Some("stick") => stick(&cx, event)?,
                 Some(kind) => return devices::event(&cx, kind, event),
                 None => return Ok(false),
             }
@@ -3460,12 +3441,10 @@ impl Input {
         result
     }
 
-    /// Input.EnablePresentation
     pub fn enable_presentation(&self, engine: &Engine, enabled: bool) {
         scrolling::enable_presentation(self, engine, enabled);
     }
 
-    /// Input.ApplyPresentation(packet, phase)
     pub fn apply_presentation(self: &Rc<Self>, lua: &Lua, engine: &Rc<Engine>, packet: &Json, phase: &str) -> LuaResult<bool> {
         let cx = Cx { lua, engine, i: self };
         let applied = profiled("presentationApply", || scrolling::apply_presentation_phase(&cx, packet, phase))?;
@@ -3475,18 +3454,15 @@ impl Input {
         Ok(applied)
     }
 
-    /// Input.PresentationSnapshot
     pub fn presentation_snapshot(self: &Rc<Self>, lua: &Lua, engine: &Rc<Engine>) -> Option<Json> {
         let cx = Cx { lua, engine, i: self };
         scrolling::snapshot(&cx)
     }
 
-    /// Input.TakeClipboard
     pub fn take_clipboard(&self) -> Option<Vec<u8>> {
         self.text.pending_clipboard.borrow_mut().take()
     }
 
-    /// Input.FocusedTextBox
     pub fn focused_text_box(&self, engine: &Engine) -> Option<InstanceId> {
         let focused = self.text.focused.get()?;
         let state = engine.state.borrow();
@@ -3544,8 +3520,6 @@ impl Input {
         std::mem::swap(&mut *pinned, &mut *held);
     }
 }
-
-// Scene export (runtime/export/scene.luau ExportInteraction)
 
 /// Measured AutoButtonColor tint (hover-round / press-tint experiments): per channel of
 /// BackgroundColor3, Hover = min(255, floor(c * 0.7 * 256)), Press = min(255, floor((c * 0.7 +
@@ -4129,10 +4103,6 @@ fn vector2_lua(lua: &Lua, x: f64, y: f64) -> LuaResult<LuaValue> {
     Ok(LuaValue::UserData(lua.create_userdata(vector)?))
 }
 
-fn method(f: impl Fn(&Lua, &Rc<Engine>, InstanceId, &Args) -> Ret + 'static) -> MethodFn {
-    Rc::new(f)
-}
-
 /// The UserInputService:CreateVirtualInput() object: scripted input through the same dispatcher. What it refuses is the
 /// reference's (VirtualInput.yaml); the texts of the two errors that name VirtualInput::SendKey's bound keys and
 /// VirtualInput::SendMouseDelta, and which keys those are, are Studio's (studio-public-api parity/virtual_input_keys,
@@ -4217,7 +4187,6 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
     let mut behaviors = engine.behaviors.borrow_mut();
     let n = &input.n;
     let c = &input.c;
-    let valid = |name: NameId| name != NameId::MAX;
 
     // UserInputService
     if let Some(uis) = c.UserInputService {
@@ -4368,11 +4337,9 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
     if let Some(uis) = c.UserInputService {
         // (MouseIconEnabled reads true until a script turns it off, as the cursor a client starts with shows: reflection's
         // default is false)
-        if valid(n.MouseIconEnabled) {
-            let i = input.clone();
-            let getter: GetterFn = Rc::new(move |_, engine, _| Ok(LuaValue::Boolean(i.mouse_icon_enabled(engine))));
-            behaviors.add_getter(uis, n.MouseIconEnabled, getter);
-        }
+        let i = input.clone();
+        let getter: GetterFn = Rc::new(move |_, engine, _| Ok(LuaValue::Boolean(i.mouse_icon_enabled(engine))));
+        behaviors.add_getter(uis, n.MouseIconEnabled, getter);
         // The default controller's art under the KeyCode's own name for every button, D-pad and thumbstick KeyCode, and nothing for a
         // thumbstick's directions, with no gamepad connected, with one and after it left alike: a Studio 0.751 client our own automation
         // tool ran, two sessions alike, recording automation/client/glyphs_all_keys_pad/20261220T063602
@@ -4402,7 +4369,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
 
     // GuiService:Select(parent): the shown Selectable descendant with the lowest SelectionOrder
     // (first in tree order on a tie); the parent itself is never chosen and no match selects nothing
-    if let (Some(gui_service), true) = (c.GuiService, valid(n.Select)) {
+    if let Some(gui_service) = c.GuiService {
         let i = input.clone();
         behaviors.add_method(gui_service, n.Select, method(move |lua, engine, id, args| {
             let Some(parent) = super::lua::instance_id(args.get(1)) else { return Ok(none()) };
@@ -4446,7 +4413,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
     // GuiService.SelectedObject (measured, select-press.mjs): selecting fires SelectionGained on
     // the new object, SelectionLost on the old one; the selected object shows GuiState Hover. A keyboard-and-mouse
     // client's first selection of the session is its own (first_selection).
-    if let (Some(gui_service), true) = (c.GuiService, valid(n.SelectedObject)) {
+    if let Some(gui_service) = c.GuiService {
         let i = input.clone();
         let setter: SetterFn = Rc::new(move |lua, engine, id, value| {
             let target = super::lua::instance_id(&value);
@@ -4484,9 +4451,6 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
     // them, as a 0.747 client reads); a script's write also switches navigation / ButtonSelect's toggle off and on
     if let Some(gui_service) = c.GuiService {
         for (name, label, which) in [(n.GuiNavigationEnabled, "GuiNavigationEnabled", true), (n.AutoSelectGuiEnabled, "AutoSelectGuiEnabled", false)] {
-            if !valid(name) {
-                continue;
-            }
             let i = input.clone();
             let setter: SetterFn = Rc::new(move |_, engine, id, value| {
                 let LuaValue::Boolean(on) = value else {
@@ -4506,7 +4470,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
     // TouchControlsEnabled false, ModalEnabled false shows them)
     if touch_buttons::enabled(engine) {
         for (class, name, label, controls) in [(c.GuiService, n.TouchControlsEnabled, "TouchControlsEnabled", true), (c.UserInputService, n.ModalEnabled, "ModalEnabled", false)] {
-            let Some(class) = class.filter(|_| valid(name)) else { continue };
+            let Some(class) = class else { continue };
             let i = input.clone();
             let getter: GetterFn = Rc::new(move |_, _, _| Ok(LuaValue::Boolean(if controls { i.touch_controls.get() } else { i.modal.get() })));
             behaviors.add_getter(class, name, getter);

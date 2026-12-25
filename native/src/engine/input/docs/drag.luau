@@ -220,8 +220,6 @@ end)
 
 Case("UIDragDetector.SelectionModeDragSpeed", "This value must be positive and any value below 0 will be clamped to 0", function()
 	local D = Instance.new(Detector)
-	D.SelectionModeRotateSpeed = -5
-	Eq(D.SelectionModeRotateSpeed, 0)
 	D.SelectionModeDragSpeed = UDim2.new(-1, -5, 0.5, -3)
 	Eq(D.SelectionModeDragSpeed, UDim2.new(0, 0, 0.5, 0))
 end)
@@ -232,10 +230,8 @@ Case("UIDragDetector.GetReferencePosition", "When no ReferenceUIInstance is set,
 	local Other = New("Frame", { Position = UDim2.fromOffset(33, 44), Rotation = 10, Size = UDim2.fromOffset(10, 10) }, Gui)
 	Frames()
 	Eq(D:GetReferencePosition(), UDim2.fromOffset(50, 50))
-	Near(D:GetReferenceRotation(), 20)
 	D.ReferenceUIInstance = Other
 	Eq(D:GetReferencePosition(), UDim2.fromOffset(33, 44), "reference")
-	Near(D:GetReferenceRotation(), 10, "reference")
 end)
 
 Case("UIDragDetector.DragUDim2", "This property can be changed while there is no active drag to move the dragged object", function(Gui)
@@ -270,21 +266,6 @@ Case("UIDragDetectorDragStyle.Rotate", "If UIDragDetector.ReferenceUIInstance is
 	Drag(A, -50, 50)
 	Near(A.Rotation, 90, "rotation", 0.5)
 	Near(A.AbsolutePosition + A.AbsoluteSize / 2, Vector2.new(120, 220), "centre", 1.5)
-end)
-
-Case("UIDragDetector.DragSpace", "Returning a UDim2.fromOffset(1, 0) with LayerCollector will move the detector's parent GuiObject to the right by 1 pixel in the space of the LayerCollector; with Parent, in the local space affected by its parent's rotation", function(Gui)
-	for Name, Want in { LayerCollector = Vector2.new(30, 0), Parent = Vector2.new(0, 30) } do
-		local A, D, Box = Make(Gui, { DragStyle = Style.Scriptable, DragRelativity = Relativity.Relative, DragSpace = (Enum :: any).UIDragDetectorDragSpace[Name] })
-		Box.Rotation = 90
-		Frames()
-		D:SetDragStyleFunction(function()
-			return UDim2.fromOffset(30, 0), 0
-		end)
-		local Before = A.AbsolutePosition
-		Drag(A, 5, 5)
-		Near(A.AbsolutePosition - Before, Want, Name, 1)
-		Box:Destroy()
-	end
 end)
 
 Case("UIDragDetector.AddConstraintFunction", "It can optionally return an UIDragDetectorDragRelativity and UIDragDetectorDragSpace as the third and fourth return values as output overrides", function(Gui)

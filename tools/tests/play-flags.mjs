@@ -4,49 +4,16 @@
 //
 // Needs a GPU (the world is drawn by r-object): the merge train's selftest runs it, public CI (no GPU) does not.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { session } from "../play/run.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ENGINE = process.env.R_INTERFACE_BIN;
 const PLACE = "tools/play/places/playground.rbxlx";
-
-function session(argv) {
-	const child = spawn(ENGINE, ["play", ...argv], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-	let buffer = "", stderr = "";
-	const waiting = [];
-	child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-4000); });
-	child.stdout.on("data", (chunk) => {
-		buffer += chunk;
-		let at;
-		while ((at = buffer.indexOf("\n")) >= 0) {
-			const line = buffer.slice(0, at).trim();
-			buffer = buffer.slice(at + 1);
-			if (line.startsWith("@@R-INTERFACE ")) waiting.shift()?.resolve(JSON.parse(line.slice("@@R-INTERFACE ".length)));
-		}
-	});
-	const exited = new Promise((done) => child.once("close", done));
-	exited.then((code) => { for (const waiter of waiting.splice(0)) waiter.reject(new Error(`r-interface play exited (${code}): ${stderr.trim().split("\n").at(-1)}`)); });
-	const next = () => new Promise((resolve, reject) => waiting.push({ resolve, reject }));
-	return {
-		ready: next(),
-		send(command) {
-			const reply = next();
-			child.stdin.write(`${JSON.stringify(command)}\n`);
-			return reply;
-		},
-		async close() {
-			child.stdin.write('{"cmd":"quit"}\n');
-			child.stdin.end();
-			const timer = setTimeout(() => child.kill(), 20_000);
-			await exited;
-			clearTimeout(timer);
-		},
-	};
-}
 
 // A replay has no output reader until ready, even across several trims of the engine's list.
 async function checkOutput(scratch) {
@@ -54,7 +21,7 @@ async function checkOutput(scratch) {
 	writeFileSync(path.join(scratch, "default.project.json"), JSON.stringify({ name: "Output", tree }));
 	writeFileSync(path.join(scratch, "Start.server.luau"), 'for i = 1, 5001 do print("line " .. i) end');
 	const flag = path.join(scratch, "output-flag");
-	const run = session([scratch, "--headless", "--offline", "--viewport", "64x64", "--out", path.join(scratch, "output")]);
+	const run = session(ENGINE, [scratch, "--headless", "--offline", "--viewport", "64x64", "--out", path.join(scratch, "output")]);
 	const print = async (first, last) => {
 		const reply = await run.send({ cmd: "eval", source: `for i = ${first}, ${last} do print("line " .. i) end` });
 		assert.equal(reply.status, "ok");
@@ -81,7 +48,7 @@ async function checkOutput(scratch) {
 	} finally {
 		await run.close();
 	}
-	const replay = session(["--replay", flag, "--session", "--out", path.join(scratch, "output-replay")]);
+	const replay = session(ENGINE, ["--replay", flag, "--session", "--out", path.join(scratch, "output-replay")]);
 	try {
 		const ready = await replay.ready;
 		assert.equal(ready.type, "ready");
@@ -99,14 +66,10 @@ if (!ENGINE || !existsSync(ENGINE)) {
 const scratch = mkdtempSync(path.join(os.tmpdir(), "r-interface-play-flags-"));
 try {
 	const flag = path.join(scratch, "flag");
-	const run = session([PLACE, "--headless", "--session", "--fps", "60", "--viewport", "640x360", "--offline", "--out", path.join(scratch, "run")]);
+	const run = session(ENGINE, [PLACE, "--headless", "--session", "--fps", "60", "--viewport", "640x360", "--offline", "--out", path.join(scratch, "run")]);
 	const ready = await run.ready;
 	assert.equal(ready.type, "ready", JSON.stringify(ready));
-	if (!ready.features?.includes("flag")) {
-		console.log("play-flags: this r-interface has no flags; skipped");
-		await run.close();
-		process.exit(0);
-	}
+	assert.ok(ready.features?.includes("flag"), "this r-interface has no flags");
 	await run.send({ cmd: "step", frames: 30 });
 	await run.send({ cmd: "step", frames: 40, events: [{ type: "key", key: "W", down: true }] });
 	// (a screenshot mid-run draws the world there, and an eval changes the place: the replay does both where the run did)

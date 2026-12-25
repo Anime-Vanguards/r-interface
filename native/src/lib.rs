@@ -339,8 +339,6 @@ impl NativeOptions {
 /// The engine's Luau profiler, MicroProfiler scopes and the state dir (cli/paths.mjs: R_INTERFACE_STATE_DIR,
 /// else R_INTERFACE_CACHE_DIR, else `<repo>/.cache`) are the emulator's
 pub use engine::{luau_profile, microprofile, shared_state_path, state_dir};
-/// The layer's cache counters (a profile's `caches`), at the root as the text module reaches them
-pub use engine::cache_counts;
 
 fn absolute(base: &Path, path: &Path) -> PathBuf {
     if path.is_absolute() {
@@ -411,9 +409,7 @@ mod tests {
             assert_eq!(state_dir(&options.repo), options.repo.join(".cache"));
         }
         assert_eq!(options.out, options.repo.join("out/native"));
-        if std::env::var_os("R_INTERFACE_PROJECT").is_none() {
-            assert_eq!(options.project, options.repo.join("examples/project"));
-        }
+        assert_eq!(options.project, options.repo.join("examples/project"));
     }
 
     #[test]

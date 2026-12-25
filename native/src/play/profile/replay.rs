@@ -14,7 +14,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use super::{Input, MANIFEST, Segment, VERSION, frame_line, full_checkpoint, lines, read_lines, reference::{self, Reference}};
+use super::{Input, MANIFEST, Segment, VERSION, folder_bytes, frame_line, full_checkpoint, lines, read_lines, reference::{self, Reference}};
 use crate::play::{DrawAssets, Options, Play, clock_tape, fetch_log, flag, left_out};
 
 const USAGE: &str = "usage: r-interface profile replay <profile> [--out <dir>] [--frames <[place:]frame>,...] [--to <[place:]frame>] [--time] [--assets complete|window] [--against <replay>] [--keep-store] [--no-seed] [--live-downloads] [--exe <r-interface.exe>]
@@ -547,9 +547,7 @@ fn replay(args: &Args) -> Result<Value> {
     if let Some(cwd) = first.options["cwd"].as_str() {
         std::env::set_current_dir(cwd).with_context(|| format!("the run's folder {cwd}"))?;
     }
-    if super::super::play_stat_cache_enabled() {
-        crate::engine::lua::modules::share_compiled_modules();
-    }
+    crate::engine::lua::modules::share_compiled_modules();
     // the last frame of each place but the run's last: the frame that teleported, before which the next place's clock
     // is pinned
     let mut last_of_place: HashMap<u32, usize> = HashMap::new();
@@ -893,10 +891,8 @@ fn check_frame(
         if differing == 0 {
             check.same_shots += 1;
         } else {
-            let name = format!("s{}-f{}", at.0, at.1);
-            crate::story_render::write_png(&out.join(format!("{name}-replay.png")), &rgba, width, height)?;
             if let Some(diff) = diff {
-                crate::story_render::write_png(&out.join(format!("{name}-diff.png")), &diff, width, height)?;
+                crate::story_render::write_png(&out.join(format!("s{}-f{}-diff.png", at.0, at.1)), &diff, width, height)?;
             }
             check.field("shots", at, play.time());
             let mut difference = json!({"seg": at.0, "frame": at.1, "time": play.time(), "shot": shot["file"], "differing": differing, "maxDelta": max_delta, "missing": saved.is_none()});
@@ -936,7 +932,7 @@ fn differing_region(a: &[u8], b: &[u8], width: u32) -> Option<[u32; 4]> {
 /// The store's line in replay.json with its size now
 fn store_summary(mut store: Value) -> Value {
     if let Some(dir) = store["dir"].as_str().map(PathBuf::from) {
-        store["bytes"] = json!(tree_bytes(&dir));
+        store["bytes"] = json!(folder_bytes(&dir));
     }
     store
 }
@@ -988,14 +984,6 @@ fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
         }
     }
     Ok(bytes)
-}
-
-/// The bytes under `dir`
-fn tree_bytes(dir: &Path) -> u64 {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| match entry.file_type() {
-        Ok(kind) if kind.is_dir() => tree_bytes(&entry.path()),
-        _ => entry.metadata().map(|meta| meta.len()).unwrap_or(0),
-    }).sum()
 }
 
 /// The run's screenshots that it took: a line with no file is one it dropped (`dropped`: why), which a replay cannot compare
@@ -1167,7 +1155,7 @@ mod tests {
         std::fs::write(to.join("stale"), b"x").unwrap();
         assert_eq!(copy_tree(&from, &to).unwrap(), 8);
         assert!(!to.join("stale").exists(), "the copy starts empty");
-        assert_eq!(tree_bytes(&to), 8);
+        assert_eq!(folder_bytes(&to), 8);
         assert_eq!(std::fs::read(from.join("assets").join("a")).unwrap(), b"12345", "the reference's is untouched");
         let _ = std::fs::remove_dir_all(&dir);
     }

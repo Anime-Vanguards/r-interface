@@ -44,7 +44,7 @@ use rbx_dom_weak::types as dom;
 use r_engine::lua::instance_value;
 use r_engine::world::{
     camera,
-    interact::{self, PromptHold, PromptInput, ShownPrompt},
+    interact::{self, PromptInput, ShownPrompt},
 };
 
 use super::{
@@ -186,7 +186,6 @@ struct Drawn {
     key: Tween,
     holding: Tween,
     ring: Ring,
-    hold: Option<PromptHold>,
     /// The panel's width as last laid out
     width: f64,
 }
@@ -203,7 +202,6 @@ impl Drawn {
             key: Tween::new(0.0, 0.0, shown.since.min(now), KEY_FADE, false),
             holding: Tween::new(0.0, 0.0, now, FADE, true),
             ring: Ring::None,
-            hold: None,
             width: HEIGHT,
         }
     }
@@ -228,7 +226,6 @@ impl Drawn {
                 ring => ring,
             },
         };
-        self.hold = hold;
         let triggered = hold.filter(|hold| hold.triggered).map(|hold| (hold.began + hold.duration).min(now));
         let visible = !self.gone && triggered.is_none();
         let at = match (visible, shown, triggered) {
@@ -701,6 +698,7 @@ pub fn release(engine: &Engine, pointer: Pointer) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use r_engine::world::interact::PromptHold;
 
     fn shown(hold: Option<PromptHold>) -> ShownPrompt {
         ShownPrompt { prompt: InstanceId { index: 1, generation: 0 }, at: Default::default(), clickable: true, since: 0.0, hold }

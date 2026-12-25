@@ -372,8 +372,7 @@ function fixtureEntries(fast) {
 	const entries = [];
 	const files = [
 		...fs.readdirSync(path.join(ROOT, "fixtures")).filter(name => name.endsWith(".luau")).sort().map(name => [name, path.join(ROOT, "fixtures", name)]),
-		// created-trace.luau is a standalone script, not a fixture
-		...fs.readdirSync(path.join(ROOT, "tools", "engine", "probes")).filter(name => name.endsWith(".luau") && name !== "created-trace.luau").sort()
+		...fs.readdirSync(path.join(ROOT, "tools", "engine", "probes")).filter(name => name.endsWith(".luau")).sort()
 			.map(name => [`probe-${name}`, path.join(ROOT, "tools", "engine", "probes", name)]),
 	];
 	for (const mode of fast ? ["edit"] : ["edit", "play"]) {
@@ -995,8 +994,7 @@ const STATE_PLACEHOLDER = isDefaultStateDir(STATE_DIR) ? null : [dirPlaceholder(
 // The Studio install's version folder changes with every Studio update
 // (…/Roblox/Versions/version-<hash>/content/, with or without a doubled slash): outputs name its content
 // folder <studio-content>/ and the rest of it (ExtraContent/: BuilderIcons) <studio>/, so an update
-// doesn't change every digest (2026-09-30: 81 fast entries differed only in the content path; 2026-10-08:
-// 71 stories and compares in the ExtraContent path)
+// doesn't change every digest
 const STUDIO = String.raw`[A-Za-z]:[\\/]+(?:[^"\\/]+[\\/]+)*?Roblox[\\/]+Versions[\\/]+version-[0-9a-f]+[\\/]+`;
 const STUDIO_CONTENT = new RegExp(`${STUDIO}content[\\\\/]+`, "gi");
 const STUDIO_ROOT = new RegExp(STUDIO, "gi");
@@ -1333,7 +1331,7 @@ function digestSceneWithNodeCache(scene, nodeStrings) {
 function makeLiveTracker(checked = null) {
 	// Presentation snapshots list every ScrollingFrame with a layout record, unparented ones included
 	// until the engine's instance collector frees them (its timing follows the Luau GC): only rows of
-	// frames the client holds are compared (as the former Luau-vs-Rust harness did)
+	// frames the client holds are compared
 	const held = new Set();
 	const frames = [], scenes = [];
 	let ready = null, lastScene = null, lastSceneDigest = null, nodeStrings = null, count = 0, disagreed = false;
@@ -1563,7 +1561,6 @@ const asArray = value => (Array.isArray(value) ? value : isEmptyContainer(value)
 function deepEqual(a, b) {
 	if (a === b) return true;
 	if (isEmptyContainer(a) && isEmptyContainer(b)) return true;
-	if (typeof a === "number" && typeof b === "number") return Object.is(a, b) || (Number.isNaN(a) && Number.isNaN(b));
 	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
 	if (Array.isArray(a) !== Array.isArray(b)) return false;
 	const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
@@ -1722,22 +1719,23 @@ function engineDigest() {
 	return value;
 }
 
+function readTextOrNull(file) {
+	try {
+		return fs.readFileSync(file, "utf8");
+	} catch {
+		return null;
+	}
+}
+
 // What every entry of this run reads besides its own files
 function runContext() {
-	const text = file => {
-		try {
-			return fs.readFileSync(file, "utf8");
-		} catch {
-			return null;
-		}
-	};
 	return sha256(JSON.stringify({
 		engine: engineDigest(),
 		arguments: engineBaseArgs(),
 		script: fileDigest(fileURLToPath(import.meta.url)),
-		frozen: text(path.join(INPUTS, "frozen.json")),
-		compares: text(path.join(INPUTS, "compares.json")),
-		fonts: text(path.join(FONTS, "manifest.json")),
+		frozen: readTextOrNull(path.join(INPUTS, "frozen.json")),
+		compares: readTextOrNull(path.join(INPUTS, "compares.json")),
+		fonts: readTextOrNull(path.join(FONTS, "manifest.json")),
 		data: treeDigest(path.join(ROOT, "data")),
 		fixtures: treeDigest(path.join(ROOT, "fixtures")),
 		probes: treeDigest(path.join(ROOT, "tools", "engine", "probes")),
@@ -2027,12 +2025,15 @@ export {
 	normalizeValue,
 	noteDigestFallback,
 	parseBatchSceneLine,
+	readTextOrNull,
 	runEntry,
 	runGoldenEntries,
 	runLive,
 	runScene,
 	setDigestCheck,
+	sha256,
 	summarizeDigestCheck,
+	treeDigest,
 	withCloudFonts,
 };
 

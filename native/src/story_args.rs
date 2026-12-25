@@ -170,9 +170,15 @@ impl Args {
         }
     }
 
-    /// Every option name passed on the command line, with its leading `--`.
-    pub fn option_names(&self) -> Vec<String> {
-        self.options.iter().map(|(name, _)| format!("--{name}")).collect()
+    /// The `--mount` entries (repeatable, or `;`-separated) in order: `Service/Name` and its value, or what is wrong with one
+    fn mount_items(&self) -> Vec<Result<(String, String), String>> {
+        let list = self.list("--mount");
+        let items = list.iter().flat_map(|value| value.split(';')).filter(|item| !item.is_empty());
+        let parse = |item: &str| match item.split_once('=').filter(|(at, _)| !at.is_empty()) {
+            Some((at, value)) => Ok((at.to_string(), value.to_string())),
+            None => Err(format!("--mount {item}: expected Service/Name=<dir|file>")),
+        };
+        items.map(parse).collect()
     }
 }
 
@@ -334,22 +340,20 @@ impl Context {
         dir.exists().then_some(dir)
     }
 
-    /// Every mount of a run: its Rojo project's, then `--mount` entries (`source` sees each `$path`: --git-ref).
-    /// A `$path` that does not exist is said on stderr and skipped.
-    pub fn run_mounts(&self, args: &Args, source: &mut dyn FnMut(PathBuf) -> Result<PathBuf, String>) -> Result<Vec<crate::rojo::Mount>, String> {
+    /// Every mount of a run: its Rojo project's, then `--mount` entries. A `$path` that does not exist is said on
+    /// stderr and skipped.
+    pub fn run_mounts(&self, args: &Args) -> Result<Vec<crate::rojo::Mount>, String> {
         let mut mounts = Vec::new();
         if let Some(file) = self.rojo_file(args) {
             let mut warnings = Vec::new();
-            mounts.extend(crate::rojo::mounts_with(&self.resolve(&file), args.value("--rojo-at").as_deref(), &mut warnings, source)?);
+            mounts.extend(crate::rojo::mounts(&self.resolve(&file), args.value("--rojo-at").as_deref(), &mut warnings)?);
             for warning in warnings {
                 crate::term::project_line(&warning);
             }
         }
-        for item in args.list("--mount").iter().flat_map(|value| value.split(';')).filter(|item| !item.is_empty()) {
-            match item.split_once('=').filter(|(at, _)| !at.is_empty()) {
-                Some((at, value)) => mounts.push(crate::rojo::Mount { instance: false, path: at.to_string(), value: self.resolve(value).display().to_string() }),
-                None => return Err(format!("--mount {item}: expected Service/Name=<dir|file>")),
-            }
+        for item in args.mount_items() {
+            let (path, value) = item?;
+            mounts.push(crate::rojo::Mount { instance: false, path, value: self.resolve(&value).display().to_string() });
         }
         Ok(mounts)
     }
@@ -364,11 +368,9 @@ impl Context {
                 result.extend(["--rojo-at".to_string(), at]);
             }
         }
-        for item in args.list("--mount").iter().flat_map(|value| value.split(';')).filter(|item| !item.is_empty()) {
-            match item.split_once('=').filter(|(at, _)| !at.is_empty()) {
-                Some((at, value)) => result.extend(["--mount".to_string(), format!("{at}={}", self.resolve(value).display())]),
-                None => return Err(format!("--mount {item}: expected Service/Name=<dir|file>")),
-            }
+        for item in args.mount_items() {
+            let (at, value) = item?;
+            result.extend(["--mount".to_string(), format!("{at}={}", self.resolve(&value).display())]);
         }
         Ok(result)
     }
@@ -622,11 +624,9 @@ impl Context {
                 }
             }
         }
-        for item in args.list("--mount").iter().flat_map(|value| value.split(';')).filter(|item| !item.is_empty()) {
-            match item.split_once('=').filter(|(at, _)| !at.is_empty()) {
-                Some((at, value)) => project.extend(["--mount".to_string(), format!("{at}={}", git_ref.map(&self.resolve(value), &[], false)?.display())]),
-                None => return Err(format!("--mount {item}: expected Service/Name=<dir|file>")),
-            }
+        for item in args.mount_items() {
+            let (at, value) = item?;
+            project.extend(["--mount".to_string(), format!("{at}={}", git_ref.map(&self.resolve(&value), &[], false)?.display())]);
         }
         for key in ["--story", "--fixture", "--module", "--model"] {
             if let Some(value) = args.value(key) {
@@ -716,12 +716,7 @@ impl Context {
         }
         // It downloads: the API key this process took out of its environment at startup goes with it
         crate::download::with_api_key(&mut command);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW
-            command.creation_flags(0x0800_0000);
-        }
+        crate::process::hide_console(&mut command);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -740,7 +735,7 @@ impl Context {
     pub fn run_render_pooled(&self, slot: &mut Option<RenderWorker>, render: &Render, timeout: Option<Duration>) -> Outcome {
         // A release build's process takes its repo from its command line at startup
         let repo = crate::paths::repo_argument(&render.argv);
-        if slot.as_ref().is_some_and(|worker| worker.repo != repo || worker.renders >= worker_renders()) {
+        if slot.as_ref().is_some_and(|worker| worker.repo != repo || worker.renders >= WORKER_RENDERS) {
             *slot = None;
         }
         if slot.is_none() {
@@ -861,12 +856,9 @@ impl Outcome {
     }
 }
 
-/// How many renders a worker does before another takes its place (`R_INTERFACE_SWEEP_WORKER_RENDERS`, 200): what a process
-/// keeps from render to render is bounded, and this bounds what it could leak
-fn worker_renders() -> usize {
-    static RENDERS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *RENDERS.get_or_init(|| std::env::var("R_INTERFACE_SWEEP_WORKER_RENDERS").ok().and_then(|text| text.trim().parse().ok()).filter(|count| *count > 0).unwrap_or(200))
-}
+/// How many renders a worker does before another takes its place: what a process keeps from render to render is
+/// bounded, and this bounds what it could leak
+const WORKER_RENDERS: usize = 200;
 
 /// The longest line of a worker's stdout that is read as an answer (a render's result line is a few kilobytes): a
 /// longer one is dropped as it comes, so what a worker prints is never kept without bound
@@ -1352,7 +1344,6 @@ mod tests {
         let (rest, env) = global_options(&strings(&["--state-dir=x", "--isolated", "--out", "o"])).unwrap();
         assert_eq!(rest, ["--out", "o"]);
         assert_eq!(env[0].0, "R_INTERFACE_STATE_DIR");
-        // (off is said, not left unset: unset is the default, on)
         assert!(matches!(global_options(&strings(&["--text-subpixel", "off"])), Err(Failure::Usage(_))));
     }
 

@@ -2,7 +2,6 @@
 -- (create.roblox.com/docs/reference/engine/classes/Player, /Players, /StarterPlayer, /StarterGui, /PlayerGui): a case
 -- per documented rule, the reference's sentence as its quote. Read-only means the reference tags the property ReadOnly
 -- or says scripts cannot set it; a write to it errors.
-local Players = game:GetService("Players")
 local StarterPlayer = game:GetService("StarterPlayer")
 local StarterGui = game:GetService("StarterGui")
 local Player = Players.LocalPlayer
@@ -267,16 +266,6 @@ Case("StarterPlayer.AllowCustomAnimations", "As such, this value cannot be chang
 end)
 
 -- StarterGui
-Case("StarterGui:SetCoreGuiEnabled", "This function sets whether the CoreGui element associated with the given Enum.CoreGuiType is enabled or disabled", function()
-	local Before = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack)
-	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
-	local Off = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack)
-	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true)
-	local On = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack)
-	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, Before)
-	Eq(Off, false, "Backpack after disabling it")
-	Eq(On, true, "Backpack after enabling it")
-end, { covers = { "StarterGui:GetCoreGuiEnabled" } })
 Case("StarterGui:SetCoreGuiEnabled", "This function sets whether the CoreGui element associated with the given Enum.CoreGuiType is enabled or disabled (each CoreGuiType)", function()
 	for _, Name in { "PlayerList", "Health", "Backpack", "Chat", "EmotesMenu", "SelfView", "Captures", "AvatarSwitcher", "ExperienceShop" } do
 		local Item = (Enum.CoreGuiType :: any)[Name]

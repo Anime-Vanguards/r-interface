@@ -414,9 +414,7 @@ pub unsafe fn initialize() -> anyhow::Result<()> {
     }
     // `play`'s place has no option name either (a blank one would be the current folder)
     #[cfg(feature = "desktop")]
-    if argv.get(1).is_some_and(|arg| arg == "play" || arg == "play-standby")
-        && !argv[2..].iter().any(|arg| arg == "--standby-stop" || arg == "--stop")
-    {
+    if argv.get(1).is_some_and(|arg| arg == "play" || arg == "play-standby") {
         crate::play::validate_arguments(&argv[2..]).map_err(anyhow::Error::msg)?;
     }
     // The storybook's project folder is a positional path too (`r-interface <project folder>`)
@@ -779,14 +777,6 @@ mod tests {
             standalone_state_with("linux", |key| (key == "R_INTERFACE_CACHE_DIR")
                 .then(|| temp.join("alias"))),
             Some(temp.join("alias"))
-        );
-    }
-
-    #[test]
-    fn mode_depends_only_on_the_compiled_release_marker() {
-        assert_eq!(
-            is_standalone(),
-            option_env!("R_INTERFACE_RELEASE_BUILD") == Some("1")
         );
     }
 

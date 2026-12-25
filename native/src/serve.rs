@@ -314,7 +314,6 @@ pub fn cli(argv: &[String]) -> i32 {
             return 1;
         }
     };
-    crate::process::configure_rayon();
     // Module sources and bytecode carry over from VM to VM (no native code generation), decoded images
     // from render to render
     crate::engine::lua::modules::reuse_compiled_modules();
@@ -467,26 +466,7 @@ fn read_body(head: Head) -> Result<Request, String> {
 }
 
 fn url_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let hex = |byte: u8| (byte as char).to_digit(16);
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'%' if index + 3 <= bytes.len() => match (hex(bytes[index + 1]), hex(bytes[index + 2])) {
-                (Some(high), Some(low)) => {
-                    out.push((high * 16 + low) as u8);
-                    index += 3;
-                    continue;
-                }
-                _ => out.push(b'%'),
-            },
-            b'+' => out.push(b' '),
-            byte => out.push(byte),
-        }
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    crate::resolve::percent_decode(&text.replace('+', " "))
 }
 
 impl Service {
@@ -1048,11 +1028,6 @@ pub fn fingerprint(repo: &Path, state_dir: &Path, args: &Args) -> u64 {
         metadata.modified().ok().hash(&mut hasher);
         hasher.finish()
     }
-    /// Read at project mount: models, text files, tables, TOML and YAML modules, meta and project files
-    /// (scripts and JSON modules are read at require)
-    fn mount_read(name: &str) -> bool {
-        crate::watch::mount_read(name)
-    }
     // Order-independent, so directories are visited in parallel
     fn walk(path: &Path, files: bool) -> u64 {
         let Ok(entries) = std::fs::read_dir(path) else {
@@ -1079,7 +1054,7 @@ pub fn fingerprint(repo: &Path, state_dir: &Path, args: &Args) -> u64 {
                         return 0;
                     }
                     stamp(&path, &metadata).rotate_left(1) ^ walk(&path, files)
-                } else if files || mount_read(&name) {
+                } else if files || crate::watch::mount_read(&name) {
                     stamp(&path, &metadata)
                 } else {
                     0
@@ -1173,8 +1148,8 @@ pub fn story_entries(project: &Path) -> Vec<Value> {
     entries.into_iter().map(|(_, entry)| entry).collect()
 }
 
-/// cli/r-interface.mjs storyEntries' output directory name of a story key
-fn story_slug(key: &str) -> String {
+/// A short, readable output directory name for a story key (Windows paths stay well under MAX_PATH)
+pub(crate) fn story_slug(key: &str) -> String {
     let mut slug = key.to_string();
     if slug.len() > 1 && slug.as_bytes()[1] == b':' && slug.as_bytes()[0].is_ascii_alphabetic() {
         slug = slug[2..].to_string();
@@ -1193,7 +1168,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn story_slugs_follow_the_cli() {
+    fn story_slugs_are_short_names() {
         assert_eq!(story_slug("src/ReplicatedStorage/Stories/Button.story.luau"), "src.ReplicatedStorage.Stories.Button");
         assert_eq!(story_slug("C:/a/b/c.story.lua"), "a.b.c");
         assert_eq!(url_decode("C%3A%5Cx+y"), "C:\\x y");

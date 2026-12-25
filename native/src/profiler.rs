@@ -345,24 +345,12 @@ impl Profiler {
         }
         let timings = &reply["timings"];
         let seconds = |name: &str| number(&timings[name]) * 1000.0;
-        self.pending.runtime_ms += if timings["frameTotal"].is_number() {
-            seconds("frameTotal")
-        } else {
-            seconds("total") + number(&reply["stepTime"]) * 1000.0
-        };
+        self.pending.runtime_ms += seconds("frameTotal");
         self.pending.layout_ms += seconds("layout");
-        self.pending.export_ms += if timings["export"].is_number() {
-            seconds("export")
-        } else {
-            seconds("build")
-        };
+        self.pending.export_ms += seconds("export");
         self.pending.serialize_ms += seconds("serialize");
         self.pending.input_ms += seconds("input");
-        self.pending.scheduler_ms += if timings["simulation"].is_number() {
-            seconds("simulation")
-        } else {
-            number(&reply["stepTime"]) * 1000.0
-        };
+        self.pending.scheduler_ms += seconds("simulation");
         *self
             .pending
             .counters
@@ -401,7 +389,6 @@ impl Profiler {
         for (key, prefix) in [
             ("inputParts", "Input"),
             ("simulationParts", "Simulation"),
-            ("exportParts", "Export build"),
         ] {
             if let Some(parts) = timings[key].as_object() {
                 for (name, duration) in parts.iter().take(MAX_PHASES) {
@@ -412,20 +399,6 @@ impl Profiler {
                     );
                 }
             }
-        }
-        if timings["textureProbeTime"].is_number() {
-            add_phase(
-                &mut self.pending.phases,
-                "Export build/traversal/texture probes (included)",
-                seconds("textureProbeTime"),
-            );
-        }
-        if timings["textureProbeCount"].is_number() {
-            insert_counter(
-                &mut self.pending.counters,
-                "exportDetail/textureProbes",
-                number(&timings["textureProbeCount"]),
-            );
         }
         for (key, phase) in [
             ("inputCallbacks", "input"),
@@ -869,7 +842,7 @@ impl Profiler {
     }
 }
 
-const TRACE_NOTE: &str = "One record per native display callback. Draw submission is CPU work, not GPU execution or physical display presentation. Runtime phases are accumulated duration totals attached to the next display callback; they may overlap and are not clock-synchronized spans. Export build subdivisions include layoutEnsure (already counted in Layout); traversal includes texture probe time, and encoded transports may also include serialization. Subdivisions must not be added to parent totals. Active intervals exclude idle transitions, story/session changes and pauses. GPU duration is absent unless measured using GPU timestamp queries (the desktop app samples every drawn frame; native.gpu_ms is the sample that completed during that frame, from an earlier submission; counters.gpuSubmitToCompleteMs is the wall time from a submission to the GPU finishing it, queueing behind other GPU work included). Desktop subphases 'Previous callback/...' split the interval: the previous update, eframe/egui CPU around it (eframe's cpu_usage minus the update), and the rest (egui-wgpu's surface acquire, queue submit and present, which cpu_usage leaves out, and the event loop); 'Update/glyph wait' is time this update blocked on glyph rasterization. Scene values stay in process; no browser or HTTP transport is involved.";
+const TRACE_NOTE: &str = "One record per native display callback. Draw submission is CPU work, not GPU execution or physical display presentation. Runtime phases are accumulated duration totals attached to the next display callback; they may overlap and are not clock-synchronized spans. Subdivisions must not be added to parent totals. Active intervals exclude idle transitions, story/session changes and pauses. GPU duration is absent unless measured using GPU timestamp queries (the desktop app samples every drawn frame; native.gpu_ms is the sample that completed during that frame, from an earlier submission; counters.gpuSubmitToCompleteMs is the wall time from a submission to the GPU finishing it, queueing behind other GPU work included). Desktop subphases 'Previous callback/...' split the interval: the previous update, eframe/egui CPU around it (eframe's cpu_usage minus the update), and the rest (egui-wgpu's surface acquire, queue submit and present, which cpu_usage leaves out, and the event loop); 'Update/glyph wait' is time this update blocked on glyph rasterization. Scene values stay in process; no browser or HTTP transport is involved.";
 
 fn process_event() -> Value {
     json!({"name":"process_name","ph":"M","pid":1,"tid":0,"args":{"name":"r-interface native"}})
@@ -1249,12 +1222,11 @@ mod tests {
     }
 
     #[test]
-    fn export_subdivisions_survive_selection_and_trace_without_inflating_totals() {
+    fn subdivisions_survive_selection_and_trace_without_inflating_totals() {
         let mut profiler = Profiler::default();
         profiler.record_runtime(&json!({"timings":{
             "frameTotal":0.010,"export":0.006,"layout":0.001,
-            "exportParts":{"layoutEnsure":0.001,"traversal":0.005,"images":0.001},
-            "textureProbeTime":0.002,"textureProbeCount":3
+            "simulationParts":{"heartbeat":0.001,"timers":0.005,"tweens":0.001}
         }}));
         profiler.record(frame(100.0, 1.0));
         let id = profiler.records.back().unwrap().id;
@@ -1263,19 +1235,11 @@ mod tests {
         assert_eq!(selected.runtime_ms, 10.0);
         assert_eq!(selected.export_ms, 6.0);
         assert_eq!(selected.layout_ms, 1.0);
-        assert_eq!(selected.counters["exportDetail/textureProbes"], 3.0);
         assert!(
             selected
                 .phases
                 .iter()
-                .any(|phase| phase.name == "Export build/traversal" && phase.duration_ms == 5.0)
-        );
-        assert!(
-            selected
-                .phases
-                .iter()
-                .any(|phase| phase.name.ends_with("texture probes (included)")
-                    && phase.duration_ms == 2.0)
+                .any(|phase| phase.name == "Simulation/timers" && phase.duration_ms == 5.0)
         );
         let trace = profiler.trace();
         let subdivisions = trace["traceEvents"]
@@ -1284,12 +1248,12 @@ mod tests {
             .iter()
             .find(|event| event["name"] == "Frame subdivisions (ms; overlapping)")
             .unwrap();
-        assert_eq!(subdivisions["args"]["Export build/traversal"], 5.0);
+        assert_eq!(subdivisions["args"]["Simulation/timers"], 5.0);
         assert_eq!(trace["r-interface"]["frames"][0]["phases"]["Export"], 6.0);
     }
 
     #[test]
-    fn combined_draw_runtime_diagnostics_keep_export_and_image_details() {
+    fn combined_draw_runtime_diagnostics_keep_simulation_and_image_details() {
         let mut profiler = Profiler::default();
         let mut draw = frame(100.0, 8.0);
         for i in 0..29 {
@@ -1310,21 +1274,20 @@ mod tests {
         for i in 0..20 {
             parts.insert(format!("stage{i}"), json!(0.001));
         }
+        parts.insert("timers".into(), json!(0.004));
         profiler.record_runtime(&json!({"counters":runtime_counters,"timings":{
-            "frameTotal":0.030,"simulationParts":parts,"export":0.005,
-            "exportParts":{"traversal":0.004},"textureProbeTime":0.002,"textureProbeCount":2
+            "frameTotal":0.030,"simulationParts":parts,"export":0.005
         }}));
         profiler.record(draw);
         let record = profiler.records.back().unwrap();
         assert_eq!(record.frame.counters["runtime31"], 31.0);
         assert_eq!(record.frame.counters["imageCache/mipMisses"], 4.0);
-        assert_eq!(record.frame.counters["exportDetail/textureProbes"], 2.0);
         assert!(
             record
                 .frame
                 .phases
                 .iter()
-                .any(|p| p.name == "Export build/traversal" && p.duration_ms == 4.0)
+                .any(|p| p.name == "Simulation/timers" && p.duration_ms == 4.0)
         );
         assert!(
             record

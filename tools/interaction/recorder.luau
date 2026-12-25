@@ -213,13 +213,6 @@ function Recorder.SendKey(KeyCode: Enum.KeyCode, Down: boolean)
 	Recorder.Virtual:SendKey(Down, KeyCode, false)
 end
 
-function Recorder.SendText(Text: string)
-	if not Recorder.Virtual then
-		Recorder.Virtual = UIS:CreateVirtualInput()
-	end
-	Recorder.Virtual:SendTextInput(Text)
-end
-
 function Recorder.Destroy()
 	for KeyCode in Recorder.Held do
 		pcall(function()

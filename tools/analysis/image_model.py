@@ -139,13 +139,6 @@ def bilinear(tex, sx, sy, wrap="clamp", frac_bits=8, exact=False):
 	return top + (bot - top) * ay
 
 
-def nearest(tex, sx, sy):
-	h, w = tex.shape[:2]
-	x = np.clip(np.floor(sx).astype(np.int64), 0, w - 1)
-	y = np.clip(np.floor(sy).astype(np.int64), 0, h - 1)
-	return tex[y, x]
-
-
 def lod_of(tw, th, W, H):
 	rho = max(tw / W, th / H)
 	return math.log2(rho) if rho > 0 else 0.0
@@ -172,20 +165,3 @@ def sample_quad(chain, W, H, u0=0.0, v0=0.0, u1=1.0, v1=1.0, lod=None, lod_bits=
 	p1 = bilinear(t1, UU * t1.shape[1], VV * t1.shape[0])
 	p = p0 + (p1 - p0) * f
 	return trunc12(p) if tri_round else p
-
-
-def over(rgba, background):
-	a = rgba[..., 3:4] / 255
-	return np.floor(rgba[..., :3] * a + np.asarray(background, dtype=float) * (1 - a) + 0.5)
-
-
-def compare_region(pred, actual):
-	d = np.abs(pred - actual).max(axis=-1)
-	return {
-		"n": int(d.size),
-		"exact0": float((d <= 0.5).mean()),
-		"exact2": float((d <= 2).mean()),
-		"within8": float((d <= 8).mean()),
-		"maxdiff": float(d.max()) if d.size else 0.0,
-		"mean": float(d.mean()) if d.size else 0.0,
-	}

@@ -18,7 +18,8 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+
+use crate::engine::text::digest::sha256_hex;
 
 /// How long one request may take before the worker is stopped (a first render loads the GPU and
 /// downloads meshes and textures)
@@ -207,7 +208,7 @@ impl ViewportWorker {
             let stamp = self.stamp()?;
             // (the folder the worker reads built-in textures from is part of the picture)
             let content = content.map(|content| format!("\0{}", content.display())).unwrap_or_default();
-            let file = self.state.join("viewports-persisted").join(format!("{}.png", hex(&Sha256::digest(format!("{key}\0{stamp}{content}").as_bytes()))));
+            let file = self.state.join("viewports-persisted").join(format!("{}.png", sha256_hex(format!("{key}\0{stamp}{content}").as_bytes())));
             if file.is_file() {
                 // the newest are kept: touching it counts as using it
                 let _ = std::fs::File::options().write(true).open(&file).and_then(|handle| handle.set_modified(std::time::SystemTime::now()));
@@ -278,7 +279,7 @@ impl ViewportWorker {
             std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
             // Named by the project and the key; the worker replaces it atomically, since a render may have
             // hard-linked an earlier one into its output
-            let name = hex(&Sha256::digest(serde_json::to_string(&json!([request["av"], request["path"]])).unwrap_or_default().as_bytes()));
+            let name = sha256_hex(serde_json::to_string(&json!([request["av"], request["path"]])).unwrap_or_default().as_bytes());
             request["out"] = json!(folder.join(format!("{name}.rbxm")));
         } else if let Some(parent) = request["out"].as_str().and_then(|out| Path::new(out).parent()) {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -349,11 +350,7 @@ impl ViewportWorker {
         if let Some(content) = self.content.as_ref().and_then(Option::as_ref) {
             command.env("R_OBJECT_ROBLOX_CONTENT", content);
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
+        crate::process::hide_console(&mut command);
         let mut child = command.spawn().map_err(|error| format!("starting the viewport worker {}: {error}", program.display()))?;
         crate::process::attach_child(&child);
         let input = child.stdin.take().ok_or("the viewport worker has no stdin")?;
@@ -475,10 +472,6 @@ fn lay_over_fill(file: &Path, fill: &Value) -> Result<(), String> {
         let _ = std::fs::remove_file(&partial);
         format!("laying the ViewportFrame picture over its fill: {error}")
     })
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Keeps the newest `keep` pictures of `folder`, never removing any file in `protect` (so a scene

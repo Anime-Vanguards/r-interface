@@ -568,7 +568,7 @@ impl NativeApp {
         self.caret = None;
         self.reveal_story = 30;
         self.inspector.reset();
-        self.output.reset();
+        self.output.clear();
         self.loading = true;
         self.dirty = false;
         self.paused = false;
@@ -1203,25 +1203,24 @@ impl NativeApp {
 
     /// The preview's pixels, as `r-interface render` writes them, to `path`
     fn export_png_to(&mut self, path: &Path) {
-        let result = (|| -> Result<PathBuf> {
+        let result = (|| -> Result<()> {
             let (_, _, [width, height]) = self.texture.context("Open a story before exporting")?;
             let rgba = self.gpu.readback_png_rgba()?;
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let path = path.to_path_buf();
             image::save_buffer_with_format(
-                &path,
+                path,
                 &rgba,
                 width,
                 height,
                 image::ColorType::Rgba8,
                 image::ImageFormat::Png,
             )?;
-            Ok(path)
+            Ok(())
         })();
         match result {
-            Ok(path) => self.status = format!("Saved {}", path.display()),
+            Ok(()) => self.status = format!("Saved {}", path.display()),
             Err(error) => self.error = Some(error.to_string()),
         }
     }

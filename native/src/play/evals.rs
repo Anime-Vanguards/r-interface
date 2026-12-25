@@ -96,7 +96,7 @@ mod tests {
         }
 
         fn ask(&mut self, command: Value) -> Value {
-            stdio::headless_command(&mut self.play, &command, Path::new("unused"), &self.stats, 1.0 / 60.0)
+            stdio::headless_command(&mut self.play, &command, Path::new("unused"), &mut self.stats, 1.0 / 60.0)
         }
 
         fn eval(&mut self, side: &str, source: &str) -> Value {

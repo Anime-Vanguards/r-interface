@@ -1,5 +1,5 @@
 -- UIListLayout flex rules: Space* padding behaviour, overflow, cross-axis flex with several lines,
--- ItemLineAlignment inside stretched lines, UIFlexItem with size constraints, AbsoluteContentSize.
+-- ItemLineAlignment inside stretched lines, UIFlexItem, AbsoluteContentSize.
 return function(Target)
 	local Cases = {}
 	local Results = {}
@@ -44,7 +44,7 @@ return function(Target)
 	Case("ILA_Stretch_NoWrap", 181, 121, { FillDirection = "Horizontal", ItemLineAlignment = "Stretch", Padding = UDim.new(0, 5) }, Row3)
 	Case("ILA_Stretch_Vertical", 121, 181, { ItemLineAlignment = "Stretch", Padding = UDim.new(0, 5) }, Row3)
 
-	-- UIFlexItem with size constraints and odd ratios
+	-- UIFlexItem with odd ratios
 	Case("ShrinkToZero", 60, 60, { FillDirection = "Horizontal", Padding = UDim.new(0, 4) }, {
 		{ 20, 20, Flex = { FlexMode = "Shrink" } },
 		{ 80, 31 },
@@ -83,7 +83,7 @@ return function(Target)
 
 	-- Build
 	local Built = {}
-	local Column, Y, RowHeight, X = 0, 0, 0, 0
+	local Y, RowHeight, X = 0, 0, 0
 	for _, Spec in Cases do
 		if X + Spec.W > 1180 then
 			X = 0
@@ -98,7 +98,6 @@ return function(Target)
 		Holder.Parent = Target
 		X += Spec.W + 10
 		RowHeight = math.max(RowHeight, Spec.H)
-		Column += 1
 
 		local List = Instance.new("UIListLayout")
 		List.SortOrder = Enum.SortOrder.LayoutOrder
@@ -136,12 +135,6 @@ return function(Target)
 					end
 				end
 				Flex.Parent = Item
-			end
-			if ItemSpec.Min or ItemSpec.Max then
-				local Constraint = Instance.new("UISizeConstraint")
-				Constraint.MinSize = ItemSpec.Min or Vector2.zero
-				Constraint.MaxSize = ItemSpec.Max or Vector2.new(math.huge, math.huge)
-				Constraint.Parent = Item
 			end
 			Item.Parent = Holder
 			table.insert(Items, Item)

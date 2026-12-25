@@ -35,6 +35,7 @@ use super::{
     layout::{BoxSlots, Layout, Record, absolute_position, ids::F, record::{Transform, compose, rotation_about}},
     path2d::{self, Segment},
     path2d_layout,
+    scheduler::f32r,
     styled::{self, PartRef},
     styles,
     text::{FaceId, Glyph, Line, TextEngine, TextLayout, XAlign, is_space, line_pen_cut, ppem, reveal::{LineReveal, TextReveal}},
@@ -73,13 +74,6 @@ fn empty_arrays_as_objects(value: &mut Json) {
         Json::Object(map) => map.values_mut().for_each(empty_arrays_as_objects),
         _ => {}
     }
-}
-
-/// Marker returned by the layout step (`story::layout`); the records themselves live in
-/// `engine.layout`.
-#[derive(Default)]
-pub struct Records {
-    _laid_out: (),
 }
 
 /// Studio keeps GUI geometry in float32: exported as the nearest float32 in 9 significant digits;
@@ -214,7 +208,7 @@ fn numbers(values: &[f64]) -> Json {
     Json::Array(values.iter().map(|v| number(*v)).collect())
 }
 
-/// Class ids the export tests (resolved once per build; exact names where scene.luau compares
+/// Class ids the export tests (kept per thread, [`Classes::of`]; exact names where scene.luau compares
 /// `Class.Name`, `is_a` where it reads `Class.Ancestors`).
 #[derive(Clone, Copy)]
 pub(crate) struct Classes {
@@ -271,7 +265,7 @@ impl Classes {
     }
 }
 
-/// Property names outside `K` (resolved once per build).
+/// Property names outside `K` (kept as [`Classes::of`] says).
 #[derive(Clone, Copy)]
 struct Names {
     placeholder_color3: Option<NameId>,
@@ -433,22 +427,6 @@ impl Ctx<'_> {
     }
 }
 
-/// GuiChildren: GuiObject children, looking through Folders.
-pub fn gui_children(state: &State, reflection: &Reflection, id: InstanceId) -> Vec<InstanceId> {
-    let gui_object = reflection.class_id("GuiObject");
-    let folder = reflection.class_id("Folder");
-    let mut result = Vec::new();
-    for &child in &state.dom.at(id).children {
-        let class = state.dom.at(child).class;
-        if gui_object.is_some_and(|g| reflection.class(class).is_a(g)) {
-            result.push(child);
-        } else if Some(class) == folder {
-            result.extend(gui_children(state, reflection, child));
-        }
-    }
-    result
-}
-
 trait DefaultUDim2 {
     fn unwrap_or_default_udim2(self) -> rbx_dom_weak::types::UDim2;
 }
@@ -508,11 +486,6 @@ fn gradient(ctx: &Ctx, id: PartRef<'_>) -> Json {
         gradient["tile"] = json!(tile);
     }
     gradient
-}
-
-#[inline]
-fn f32r(value: f64) -> f64 {
-    value as f32 as f64
 }
 
 fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String, Json>) {
@@ -711,10 +684,7 @@ impl Variants {
         let (mut variant, mut density) = (image.to_string(), 1.0);
         if density_factor(pixel_scale) >= 2.0 && image.starts_with("rbxasset://") && image.len() > "rbxasset://".len() + 4 && image.ends_with(".png") {
             // string.match(ContentRoot, "^(.*)/content/?$")
-            let version_root = content_root.and_then(|root| {
-                let trimmed = root.strip_suffix('/').unwrap_or(root);
-                trimmed.strip_suffix("/content").or_else(|| (root.ends_with("/content")).then(|| &root[..root.len() - 8]))
-            });
+            let version_root = content_root.and_then(|root| root.strip_suffix('/').unwrap_or(root).strip_suffix("/content"));
             if let Some(version_root) = version_root {
                 let relative = &image["rbxasset://".len()..];
                 let mut factor = density_factor(pixel_scale);
@@ -849,8 +819,7 @@ fn color_json(color: &Option<[f64; 3]>) -> Option<Json> {
     color.map(|c| numbers(&c))
 }
 
-/// ExportRuns: RichText runs for the renderer (glyph entries index them).
-/// The runs of a rich text. With `ellipsis` (a line is cut by TextTruncate) two variants of every run
+/// The runs of a rich text, which its glyph entries index. With `ellipsis` (a line is cut by TextTruncate) two variants of every run
 /// follow them, which draw the ellipsis after that run's glyphs (`text_lines`): Studio 0.747 draws it with
 /// the label's own face at the run's size, emboldened and slanted for a bold or italic run where that face
 /// is not, in the run's colour and stroke and outside its decorations; and, when no glyph is kept before
@@ -877,9 +846,7 @@ fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::
         }
         if let Some(stroke) = &run_style.stroke {
             let mut map = Map::new();
-            if let Some(color) = color_json(&stroke.color) {
-                map.insert("color".into(), color);
-            }
+            map.insert("color".into(), numbers(&stroke.color));
             // Measured (Studio 0.751, recording ui-richtext/tags-stroke): thickness 0.1 scaled is 2.8 px on text of 28, the share of the
             // text's size a UIStroke's ScaledSize is
             map.insert("thickness".into(), number(if stroke.scaled { f32r(stroke.thickness * size) } else { stroke.thickness }));
@@ -889,9 +856,7 @@ fn export_runs(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, runs: &[super::
         }
         if let Some(mark) = &run_style.mark {
             let mut map = Map::new();
-            if let Some(color) = color_json(&mark.color) {
-                map.insert("color".into(), color);
-            }
+            map.insert("color".into(), numbers(&mark.color));
             map.insert("transparency".into(), number(mark.transparency));
             entry.insert("mark".into(), Json::Object(map));
         }
@@ -1041,10 +1006,9 @@ fn tied(pen: f64, steps: f64) -> bool {
     (pen * steps * 2.0).rem_euclid(2.0) == 1.0
 }
 
-/// ExportText's lines and content box (the parts that move with the label).
 /// The size, in device px and unfloored, at which a rich line its truncation cut to no glyph draws its lone ellipsis:
 /// E x UIScale logical px (text/measure.rs `cut_size`), the size E = floor(TextSize x UIScale) taken through the UIScale
-/// a second time, rasterized at its floor and stretched like a fractional size (`quadScale`). The line is aligned as
+/// a second time, rasterized at its floor and stretched like a fractional size. The line is aligned as
 /// that tall, and its pen stays where the ellipsis at the label's own size puts it. Measured (sim client 0.747, 1.5x,
 /// fixtures/text-probe-richtrunc-scaled.luau and -richtrunc-edge.luau, SourceSans 14 to 26 at UIScale 0.7 to 2): the
 /// client's dots are those of a glyph rasterized at that size (7 px dots at 64.35 px where the label's own 49.5 px
@@ -1055,6 +1019,7 @@ fn lone_ellipsis(info: &super::text::TextMeasure, pixel_scale: f64) -> Option<f6
     info.cut_size.filter(|_| drawn && info.layout.runs.is_some()).map(|size| f32r(size * pixel_scale)).filter(|size| *size > 0.0)
 }
 
+/// ExportText's lines and content box (the parts that move with the label).
 fn text_lines(
     ctx: &Ctx,
     text: &TextEngine,
@@ -1618,8 +1583,8 @@ fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record
     };
     export.insert("size".into(), scaled(result.size));
     export.insert("textSize".into(), number(info.text_size));
-    // Glyph pens are quarter pixels and the glyphs lightly hinted (a scene saved before this field has
-    // whole-pixel pens and fully hinted glyphs)
+    // The glyphs are lightly hinted (a scene saved before this field has fully hinted ones); their pens stop at
+    // `PEN_STEPS`, those of a BillboardGui's scaled text at quarter pixels
     export.insert("subpixel".into(), Json::from(4));
     // The glyphs unhinted at their scaled size (`world_text_lines`)
     if info.world_scale.is_some() {
@@ -1632,7 +1597,7 @@ fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record
     export.insert("width".into(), scaled(result.width));
     // TextBounds where they are not the laid-out size (rounded up to whole logical px: text/measure.rs text_bounds):
     // an unwrapped rich line its truncation cut to no glyph
-    if info.cut_to_nothing {
+    if info.cut_size.is_some() {
         export.insert("bounds".into(), numbers(&[info.absolute_x, info.absolute_y]));
     }
     export.insert("xAlign".into(), Json::String(x_align));
@@ -1672,16 +1637,7 @@ fn text_static(ctx: &Ctx, text: &mut TextEngine, id: InstanceId, record: &Record
     if let Some(runs) = &result.runs {
         export.insert("rich".into(), Json::Bool(true));
         let ellipsis = result.lines.iter().any(|line| line.glyphs.last().is_some_and(|glyph| glyph.is_ellipsis()));
-        let mut runs = export_runs(ctx, text, id, runs, &result.lines, ellipsis, info.effective_size);
-        // (a <font size> run's glyphs carry their exact ppem in scaled text: no stretch)
-        if info.world_scale.is_some() {
-            for run in runs.as_array_mut().into_iter().flatten() {
-                if let Some(run) = run.as_object_mut() {
-                    run.remove("quadScale");
-                }
-            }
-        }
-        export.insert("runs".into(), runs);
+        export.insert("runs".into(), export_runs(ctx, text, id, runs, &result.lines, ellipsis, info.effective_size));
     }
     Some(export)
 }
@@ -3174,7 +3130,9 @@ fn global_collect(item_children: &[GlobalItem], list: &mut Vec<(f64, f64, Draw)>
             // reach its own drawing, and its descendants take their places among every other object by ZIndex, not
             // clipped to it (the CanvasGroup page: "only when the LayerCollector's ZIndexBehavior is Sibling"; Studio
             // 0.751.630, ui-draw/canvasgroup 2026-12-18-022947-1f18ef under a new ScreenGui, which is Global)
-            list.push((child.z, child.sequence as f64, Draw::Group { group: child.id, draw: global_list(&[], Some((child.id, child.post))) }));
+            let own = child.id as i64;
+            let draw = if child.post { vec![Draw::Id(own), Draw::Id(-own)] } else { vec![Draw::Id(own)] };
+            list.push((child.z, child.sequence as f64, Draw::Group { group: child.id, draw }));
             global_collect(&child.children, list);
         } else {
             list.push((child.z, child.sequence as f64, Draw::Id(child.id as i64)));
@@ -3186,19 +3144,11 @@ fn global_collect(item_children: &[GlobalItem], list: &mut Vec<(f64, f64, Draw)>
     }
 }
 
-fn global_list(children: &[GlobalItem], include_self: Option<(u32, bool)>) -> Vec<Draw> {
+fn global_list(children: &[GlobalItem]) -> Vec<Draw> {
     let mut list = Vec::new();
     global_collect(children, &mut list);
     list.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)));
-    let mut draw = Vec::new();
-    if let Some((id, post)) = include_self {
-        draw.push(Draw::Id(id as i64));
-        if post {
-            draw.push(Draw::Id(-(id as i64)));
-        }
-    }
-    draw.extend(list.into_iter().map(|(_, _, d)| d));
-    draw
+    list.into_iter().map(|(_, _, d)| d).collect()
 }
 
 /// Scene.Build's traversal of `roots` (ExportRoot per LayerCollector): the nodes (one-shot: all;
@@ -3231,7 +3181,7 @@ fn traverse(ctx: &Ctx, out: &mut Export, roots: &[InstanceId], mut cache: Option
         let draw = if !enabled {
             Vec::new()
         } else if global {
-            global_list(&tree, None)
+            global_list(&tree)
         } else {
             flat
         };
@@ -3389,7 +3339,7 @@ pub(crate) fn drawn_roots(engine: &Engine, roots: &[InstanceId]) -> Vec<Instance
 }
 
 /// Scene.Build (one-shot, uncached): the scene JSON of `roots` (and [`drawn_roots`]) plus `extra` top-level fields.
-pub fn build(engine: &Rc<Engine>, roots: &[InstanceId], _records: &Records, extra: Map<String, Json>) -> Json {
+pub fn build(engine: &Rc<Engine>, roots: &[InstanceId], extra: Map<String, Json>) -> Json {
     let _memory = crate::memtrace::scope(crate::memtrace::Tag::Export);
     let roots = &drawn_roots(engine, roots)[..];
     for &root in roots {
@@ -3545,8 +3495,6 @@ mod tests {
         assert_eq!(tie_step(15.125, 6.0, 72.0, 1.5, 25.0, 4.0, 0.0, 0.0), 15.25);
     }
 
-    /// Glyphs over 32 GUI pixels stop at whole pixels, and a pen at a half pixel falls by the same sum
-    /// (text-probe-richscaled's 71 px "Mystery": its "s" at 86.5 px is drawn at 86).
     #[test]
     fn legacy_stroke_copies_of_a_tied_pen_round_with_their_offset() {
         // "x" at 66.375 px of a centred 45 px line: the fill and the right copies at 66.5, the left at 66.25
@@ -3560,6 +3508,8 @@ mod tests {
         assert_eq!(at(588.0, 660.0), [60.0, 60.25, 60.0]);
     }
 
+    /// Glyphs over 32 GUI pixels stop at whole pixels, and a pen at a half pixel falls by the same sum
+    /// (text-probe-richscaled's 71 px "Mystery": its "s" at 86.5 px is drawn at 86).
     #[test]
     fn tied_whole_pixel_pens_round_by_the_line_start() {
         assert_eq!(tie_step(86.5, 39.0, 157.0, 1.5, 71.0, 1.0, 0.0, 0.0), 86.0);

@@ -1,8 +1,7 @@
 //! Layout tests through the script API of what r-interface's text engine lays out: the layout is the engine's
 //! (r-engine's gui::layout, its own tests cover what needs no font), the text this crate's (GuiLayer gives
-//! the layout its text engine). Expected values were recorded from the Luau runtime (the reference) running the same
-//! script as a fixture (`node cli/r-interface.mjs render --fixture ...`) or from a Roblox client's captures (data/studio); the
-//! golden corpus (`tools/engine/golden.mjs`) covers the stories.
+//! the layout its text engine). Expected values are a Roblox client's and Studio's captures; the golden corpus
+//! (`tools/engine/golden.mjs`) covers the stories.
 
 use std::rc::Rc;
 
@@ -11,7 +10,7 @@ use mlua::prelude::*;
 use crate::engine::{
     Engine, Options,
     lua::{self as engine_lua, globals::CallOutcome},
-    scheduler,
+    run_script, scheduler,
 };
 
 fn start(pixel_scale: f64) -> (Lua, Rc<Engine>) {
@@ -30,30 +29,18 @@ fn start_in(pixel_scale: f64, viewport: Option<(f64, f64)>) -> (Lua, Rc<Engine>)
     (lua, engine)
 }
 
-/// Runs `source` (a chunk returning `function(Target)`) against a full-viewport Target frame in a
-/// CoreGui ScreenGui, runs virtual time to `until`, and returns the output lines.
+/// Runs `source` ([`show`]), runs virtual time to `until`, and returns the output lines.
 fn run(source: &str, pixel_scale: f64, until: f64) -> Vec<String> {
-    run_with_fonts(source, pixel_scale, until, None)
+    let (lua, engine) = start(pixel_scale);
+    show(&lua, &engine, source);
+    scheduler::run_until(&lua, &engine, until).expect("frames");
+    let lines = engine.state.borrow().output.entries.iter().map(|e| format!("{}: {}", e.kind, e.message)).collect();
+    drop(lua);
+    lines
 }
 
-/// [`run`], its text engine reading `fonts` (a test's own font set, engine::cli `own_fonts`) instead of the machine's
-fn run_with_fonts(source: &str, pixel_scale: f64, until: f64, fonts: Option<&crate::engine::text::FontPaths>) -> Vec<String> {
-    run_in(source, pixel_scale, until, fonts, None)
-}
-
-/// [`run_with_fonts`] in the viewport `viewport` (logical px).
-fn run_in(source: &str, pixel_scale: f64, until: f64, fonts: Option<&crate::engine::text::FontPaths>, viewport: Option<(f64, f64)>) -> Vec<String> {
-    let (lua, engine) = start_in(pixel_scale, viewport);
-    if let Some(fonts) = fonts {
-        use crate::engine::GuiEngine;
-        *engine.text().borrow_mut() = Some(crate::engine::text::TextEngine::new(fonts.clone()));
-    }
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(&lua, &engine, script).expect("environment");
+/// Runs `source` (a chunk returning `function(Target)`) against a full-viewport Target frame in a CoreGui ScreenGui.
+fn show(lua: &Lua, engine: &Rc<Engine>, source: &str) {
     let wrapper = format!(
         "local Story = (function() {source} end)()\n\
          local Gui = Instance.new('ScreenGui') Gui.Name = 'Story' Gui.Parent = game:GetService('CoreGui')\n\
@@ -61,15 +48,7 @@ fn run_in(source: &str, pixel_scale: f64, until: f64, fonts: Option<&crate::engi
          Target.BackgroundTransparency = 1 Target.Parent = Gui\n\
          Story(Target)"
     );
-    let function = lua.load(wrapper).set_name("=Test").set_environment(env).into_function().expect("compile");
-    let call = engine_lua::globals::call(&lua, &engine, function, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("test script failed: {message}");
-    }
-    scheduler::run_until(&lua, &engine, until).expect("frames");
-    let lines = engine.state.borrow().output.entries.iter().map(|e| format!("{}: {}", e.kind, e.message)).collect();
-    drop(lua);
-    lines
+    run_script(lua, engine, &wrapper, "test script failed", &|_, _| Ok(()));
 }
 
 /// LineHeight spaces a label's lines in float32, as a client does: LineHeight 0.8 is kept as 0.800000012, so three
@@ -178,7 +157,6 @@ fn an_automatic_label_keeps_the_lines_its_automatic_frame_was_sized_for() {
     }
 }
 
-
 /// Moving a non-scroll parent shifts its same-shape subtree via `store` -> `moved(id, false)` ->
 /// `shift_children(id, false)`. Every shifted record must count under `stats.moved`, never
 /// `stats.scroll_moved` or `stats.scroll_passes`, so `desktop_layout_cpu_ms` does not charge
@@ -186,14 +164,7 @@ fn an_automatic_label_keeps_the_lines_its_automatic_frame_was_sized_for() {
 #[test]
 fn non_scroll_parent_move_counts_moved_descendants_not_scroll_moved() {
     let (lua, engine) = start(1.0);
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(&lua, &engine, script).expect("environment");
     let exports = lua.create_table().expect("exports");
-    env.set("Exports", exports.clone()).expect("set Exports");
     let source = r#"
         local Gui = Instance.new("ScreenGui")
         Gui.Name = "Story"
@@ -219,11 +190,7 @@ fn non_scroll_parent_move_counts_moved_descendants_not_scroll_moved() {
             Panel.Position = UDim2.fromOffset(X, Y)
         end
     "#;
-    let setup = lua.load(source).set_name("=Test").set_environment(env).into_function().expect("compile");
-    let call = engine_lua::globals::call(&lua, &engine, setup, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("setup failed: {message}");
-    }
+    run_script(&lua, &engine, source, "setup failed", &|_, env| env.set("Exports", exports.clone()));
     let move_panel: LuaFunction = exports.get("move_panel").expect("move_panel fn");
     scheduler::run_until(&lua, &engine, 0.1).expect("initial layout");
 
@@ -252,30 +219,15 @@ fn non_scroll_parent_move_counts_moved_descendants_not_scroll_moved() {
 /// Runs `job` (a sim job's body: `emit` prints, its result printed as `RESULT`) as a playing client's script at device
 /// scale `pixel_scale` for `seconds` of frames; returns the output lines.
 fn run_play_job(job: &str, pixel_scale: f64, seconds: f64) -> Vec<String> {
-    run_play_job_in(job, pixel_scale, seconds, (1200.0, 900.0))
-}
-
-/// [`run_play_job`] on a screen of `viewport` logical px.
-fn run_play_job_in(job: &str, pixel_scale: f64, seconds: f64, viewport: (f64, f64)) -> Vec<String> {
     let mut options = Options { mode: "play".into(), pixel_scale, ..crate::engine::options() };
-    options.profile.device.viewport = Some(viewport);
+    options.profile.device.viewport = Some((1200.0, 900.0));
     let engine = crate::engine::new_engine(options).expect("engine");
     let lua = Lua::new();
     crate::engine::start_for_test(&lua, &engine).expect("start");
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(&lua, &engine, script).expect("environment");
     let source = format!(
         "task.spawn(function()\n local function emit(Value) print('EMIT ' .. tostring(Value)) end\n local Result = (function()\n{job}\n end)()\n print('RESULT ' .. tostring(Result))\nend)"
     );
-    let function = lua.load(source).set_name("=Test").set_environment(env).into_function().expect("compile");
-    let call = engine_lua::globals::call(&lua, &engine, function, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("job failed: {message}");
-    }
+    run_script(&lua, &engine, &source, "job failed", &|_, _| Ok(()));
     scheduler::run_until(&lua, &engine, seconds).expect("frames");
     let lines = engine.state.borrow().output.entries.iter().map(|e| format!("{}: {}", e.kind, e.message)).collect();
     drop(lua);
@@ -341,8 +293,7 @@ fn a_joiner_takes_the_character_before_it_into_a_face_that_has_both() {
 /// TextBounds 280 x 169.56 where unscaled it is 189 x 113.04, pass.rs `layout_root`). A window whose UIScale follows the
 /// screen holds a UIListLayout column of wrapped AutomaticSize Y labels and of blocks sized as a game sizes its notes
 /// (TextBounds over the UIScale above, again on each TextBounds change): no text runs into the block below it, at the start
-/// and after the screen is resized (a window's resize, layout::resize_screen). r-interface ignored a ScreenGui's UIScale: TextBounds
-/// stayed unscaled, so those blocks came out shorter than their text by the scale and the text below drew over it.
+/// and after the screen is resized (a window's resize, layout::resize_screen).
 #[test]
 fn a_screen_guis_ui_scale_scales_its_text_and_wrapped_blocks_keep_their_height() {
     let script = r#"
@@ -450,24 +401,7 @@ fn a_screen_guis_ui_scale_scales_its_text_and_wrapped_blocks_keep_their_height()
         use crate::engine::GuiEngine;
         *engine.text().borrow_mut() = Some(crate::engine::text::TextEngine::new(fonts.clone()));
     }
-    let module = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        crate::engine::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(&lua, &engine, module).expect("environment");
-    let wrapper = format!(
-        "local Story = (function() {script} end)()\n\
-         local Gui = Instance.new('ScreenGui') Gui.Name = 'Story' Gui.Parent = game:GetService('CoreGui')\n\
-         local Target = Instance.new('Frame') Target.Name = 'StoryTarget' Target.Size = UDim2.fromScale(1, 1)\n\
-         Target.BackgroundTransparency = 1 Target.Parent = Gui\n\
-         Story(Target)"
-    );
-    let function = lua.load(wrapper).set_name("=Test").set_environment(env).into_function().expect("compile");
-    let call = engine_lua::globals::call(&lua, &engine, function, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("test script failed: {message}");
-    }
+    show(&lua, &engine, script);
     scheduler::run_until(&lua, &engine, 0.2).expect("frames");
     super::layout::resize_screen(&engine, 1000.0, 500.0);
     scheduler::run_until(&lua, &engine, 0.5).expect("frames");

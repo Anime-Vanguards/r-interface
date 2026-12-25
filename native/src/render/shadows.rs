@@ -53,12 +53,6 @@ pub fn shadow_share(p: [f64; 2], half: [f64; 2], radii: [f64; 4], blur: f64) -> 
     share.clamp(0.0, 1.0)
 }
 
-/// How far past a glyph's outline the shadow of a text (Mode = Text) can paint, in device pixels, for a `blur` of
-/// BlurRadius in device pixels.
-pub fn glow_reach(blur: f64) -> f64 {
-    shadow_reach(blur)
-}
-
 /// The share of its full strength, 0 to 1, that the shadow of a glyph has at `distance` device pixels from the glyph's
 /// outline (below 0 inside the glyph): the blurred shadow of a straight edge, as a glyph's outline is taken to be near
 /// any one point. `blur`: BlurRadius in device pixels.

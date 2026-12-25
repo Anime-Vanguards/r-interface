@@ -311,7 +311,7 @@ mod tests {
     fn a_hidden_neutral_does_not_hide_the_logical_prefix() {
         use crate::engine::text::{FontPaths, TextEngine, TextLayout};
         let absent = "no-fonts-for-direction-test".to_string();
-        let engine = TextEngine::new(FontPaths { root: absent.clone(), cache: absent.clone(), content_root: Some(absent), fonts: None });
+        let engine = TextEngine::new(FontPaths { cache: absent.clone(), content_root: Some(absent), fonts: None });
         for (text, max, first_hidden) in [("א a", 1.0, 3), ("א!a", 1.0, 3), ("שלום world!", 4.0, 9)] {
             let glyphs = paragraph(text);
             let width = glyphs.last().unwrap().end;
@@ -321,7 +321,7 @@ mod tests {
             }];
             order(&mut lines, &[0], &[glyphs], TextDirection::LeftToRight, &mut |_, code| Some(code));
             let layout = TextLayout {
-                lines, fits: true, natural_width: width, fit_width: width, broken: false, width, height: 10.0,
+                lines, fits: true, fit_width: width, broken: false, width, height: 10.0,
                 line_height: 10.0, size: 10.0, face: None, runs: None, rich: false, dropped: 0,
             };
             let cut = engine.reveal_for_export(&layout, text.as_bytes(), max).unwrap();
@@ -336,7 +336,7 @@ mod tests {
     fn a_following_ellipsis_waits_for_the_logical_end_of_the_line() {
         use crate::engine::text::{FontPaths, TextEngine, TextLayout};
         let absent = "no-fonts-for-direction-test".to_string();
-        let mut engine = TextEngine::new(FontPaths { root: absent.clone(), cache: absent.clone(), content_root: Some(absent), fonts: None });
+        let mut engine = TextEngine::new(FontPaths { cache: absent.clone(), content_root: Some(absent), fonts: None });
         let glyphs = paragraph("אaב!");
         let dots = paragraph("…");
         engine.ellipsis_cache.insert((0, 10.0_f64.to_bits()), (dots.clone(), 10.0).into());
@@ -348,7 +348,7 @@ mod tests {
         order(&mut lines[..1], &[0], &[glyphs], TextDirection::LeftToRight, &mut |_, code| Some(code));
         assert_eq!(lines[0].glyphs.last().unwrap().code, 'ב' as u32);
         let layout = TextLayout {
-            lines, fits: false, natural_width: 40.0, fit_width: 40.0, broken: true, width: 40.0, height: 20.0,
+            lines, fits: false, fit_width: 40.0, broken: true, width: 40.0, height: 20.0,
             line_height: 10.0, size: 10.0, face: Some(0), runs: None, rich: false, dropped: 1,
         };
         let text = "אaב!\n\nx".as_bytes();

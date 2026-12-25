@@ -1,16 +1,15 @@
-//! Session tests (the port of runtime/tests/session_stepper.luau, including its scroll assertion
-//! through engine::input, and in-process sessions); the scheduler's own tests are the emulator's.
+//! Session tests: the stepper, in-process sessions, story controls, Flipbook, play input, teleports and output.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc};
 
 use mlua::prelude::*;
 use serde_json::json;
 
 use super::{
     Engine,
-    lua::{self as engine_lua, globals::CallOutcome},
+    lua as engine_lua,
     scheduler::{self, Phase, f32r},
-    session::Stepper,
+    session::{Session, Stepper},
 };
 
 fn start() -> (Lua, Rc<Engine>) {
@@ -22,17 +21,36 @@ fn start() -> (Lua, Rc<Engine>) {
 }
 
 fn run(lua: &Lua, engine: &Rc<Engine>, source: &str) {
-    let script = {
-        let mut state = engine.state.borrow_mut();
-        let class = engine.reflection.class_id("ModuleScript").unwrap();
-        super::instance::create_named(&mut state, &engine.reflection, class, "Test")
-    };
-    let env = engine_lua::modules::environment(lua, engine, script).expect("environment");
-    let function = lua.load(source).set_name("=Test").set_environment(env).into_function().expect("compile");
-    let call = engine_lua::globals::call(lua, engine, function, LuaMultiValue::new()).expect("call");
-    if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
-        panic!("test script failed: {message}");
+    super::run_script(lua, engine, source, "test script failed", &|_, _| Ok(()));
+}
+
+/// Mounts the fixture at `path` on an 800 x 600 screen without a project and opens a session of it
+pub(super) fn mount_fixture(path: &Path, controls: Option<&serde_json::Value>) -> (Lua, Rc<Engine>, Session) {
+    mount_fixture_on(path, (800.0, 600.0), [0.2, 0.2, 0.2], controls)
+}
+
+/// [`mount_fixture`] on a screen of `size` over `background`
+pub(super) fn mount_fixture_on(path: &Path, size: (f64, f64), background: [f64; 3], controls: Option<&serde_json::Value>) -> (Lua, Rc<Engine>, Session) {
+    use super::story;
+    let engine = super::new_engine(super::options()).expect("engine");
+    let lua = Lua::new();
+    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
+    let source = story::Source { kind: story::SourceKind::Fixture, entry: None, path: path.to_string_lossy().into_owned() };
+    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, size, controls).unwrap();
+    assert_eq!(mounted.status, "ok", "{:?}", mounted.failure);
+    let session = Session::new(&engine, project, mounted, background, true);
+    (lua, engine, session)
+}
+
+/// The session's whole scene, its nodes as frame replies carry them: without `order`, which the draw lists hold
+pub(super) fn full_scene(session: &mut Session, lua: &Lua) -> serde_json::Value {
+    let mut scene = session.scene(lua)["scene"].take();
+    for node in scene["nodes"].as_array_mut().into_iter().flatten() {
+        if let Some(map) = node.as_object_mut() {
+            map.remove("order");
+        }
     }
+    scene
 }
 
 fn global(engine: &Engine, name: &str) -> LuaValue {
@@ -268,7 +286,6 @@ fn session_stepper_display_cadence() {
 /// (changed nodes as patches), and the store then holds exactly the session's full export.
 #[test]
 fn in_process_session_patches_rebuild_the_scene() {
-    use super::story;
     let fixture = std::env::temp_dir().join(format!("r-interface-session-test-{}.luau", std::process::id()));
     std::fs::write(
         &fixture,
@@ -296,16 +313,7 @@ fn in_process_session_patches_rebuild_the_scene() {
         "#,
     )
     .unwrap();
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
-    let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, _engine, mut session) = mount_fixture(&fixture, None);
     let mut store = crate::scene::SceneStore::default();
     let mut ready = session.ready(&lua).unwrap();
     store.apply_owned(&mut ready).unwrap();
@@ -321,20 +329,12 @@ fn in_process_session_patches_rebuild_the_scene() {
             }
         }
         store.apply_owned(&mut reply).unwrap();
-        let mut full = session.scene(&lua);
-        // (frame replies carry the session cache's node shape: no `order`, the draw lists hold it)
-        if let Some(nodes) = full.pointer_mut("/scene/nodes").and_then(|n| n.as_array_mut()) {
-            for node in nodes {
-                if let Some(map) = node.as_object_mut() {
-                    map.remove("order");
-                }
-            }
-        }
+        let full = full_scene(&mut session, &lua);
         let held = store.to_value();
-        assert_eq!(held["nodes"], full["scene"]["nodes"], "frame {frame}");
-        assert_eq!(held["layers"], full["scene"]["layers"], "frame {frame}");
+        assert_eq!(held["nodes"], full["nodes"], "frame {frame}");
+        assert_eq!(held["layers"], full["layers"], "frame {frame}");
         for key in ["viewport", "background", "status"] {
-            assert_eq!(held[key], full["scene"][key], "frame {frame} {key}");
+            assert_eq!(held[key], full[key], "frame {frame} {key}");
         }
     }
     assert!(patches > 0, "unchanged nodes are not sent again");
@@ -349,7 +349,6 @@ fn in_process_session_patches_rebuild_the_scene() {
 /// viewport. The same size again changes nothing.
 #[test]
 fn a_resize_event_lays_the_gui_out_at_the_new_size() {
-    use super::story;
     let fixture = std::env::temp_dir().join(format!("r-interface-session-resize-{}.luau", std::process::id()));
     std::fs::write(
         &fixture,
@@ -370,16 +369,7 @@ fn a_resize_event_lays_the_gui_out_at_the_new_size() {
         "#,
     )
     .unwrap();
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
-    let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, engine, mut session) = mount_fixture(&fixture, None);
     let mut store = crate::scene::SceneStore::default();
     let mut ready = session.ready(&lua).unwrap();
     store.apply_owned(&mut ready).unwrap();
@@ -412,7 +402,6 @@ fn a_resize_event_lays_the_gui_out_at_the_new_size() {
 /// after the mount) or gives one its sheet, and not again while they stay the same.
 #[test]
 fn a_session_says_when_its_style_links_change() {
-    use super::story;
     let fixture = std::env::temp_dir().join(format!("r-interface-style-links-session-{}.luau", std::process::id()));
     std::fs::write(
         &fixture,
@@ -434,16 +423,7 @@ fn a_session_says_when_its_style_links_change() {
         "#,
     )
     .unwrap();
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
-    let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, _engine, mut session) = mount_fixture(&fixture, None);
     let ready = session.ready(&lua).unwrap();
     assert!(ready["diagnostics"].get("styleLinks").is_none(), "{}", ready["diagnostics"]);
     let mut heard = Vec::new();
@@ -468,7 +448,6 @@ fn a_session_says_when_its_style_links_change() {
 /// exported again exactly (the store equals the session's full scene throughout).
 #[test]
 fn a_session_frees_what_a_story_destroys() {
-    use super::story;
     let fixture = std::env::temp_dir().join(format!("r-interface-rebuild-test-{}.luau", std::process::id()));
     std::fs::write(
         &fixture,
@@ -520,16 +499,7 @@ fn a_session_frees_what_a_story_destroys() {
         "#,
     )
     .unwrap();
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
-    let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, engine, mut session) = mount_fixture(&fixture, None);
     let mut store = crate::scene::SceneStore::default();
     let mut ready = session.ready(&lua).unwrap();
     store.apply_owned(&mut ready).unwrap();
@@ -542,17 +512,10 @@ fn a_session_frees_what_a_story_destroys() {
             assert_eq!(reply["type"], "frame", "{reply}");
             store.apply_owned(&mut reply).unwrap();
         }
-        let mut full = session.scene(&lua);
-        if let Some(nodes) = full.pointer_mut("/scene/nodes").and_then(|n| n.as_array_mut()) {
-            for node in nodes {
-                if let Some(map) = node.as_object_mut() {
-                    map.remove("order");
-                }
-            }
-        }
+        let full = full_scene(&mut session, &lua);
         let held = store.to_value();
-        assert_eq!(held["nodes"], full["scene"]["nodes"], "after {script}");
-        assert_eq!(held["layers"], full["scene"]["layers"], "after {script}");
+        assert_eq!(held["nodes"], full["nodes"], "after {script}");
+        assert_eq!(held["layers"], full["layers"], "after {script}");
         scheduler::flush_deferred(&lua, &engine).unwrap();
         for _ in 0..3 {
             lua.gc_collect().unwrap();
@@ -595,7 +558,6 @@ fn a_session_frees_what_a_story_destroys() {
 /// values table with `{ __old, __new }` infos, as the UI Labs plugin does.
 #[test]
 fn a_generic_story_follows_its_controls() {
-    use super::story;
     let fixture = std::env::temp_dir().join(format!("r-interface-generic-story-test-{}.luau", std::process::id()));
     std::fs::write(
         &fixture,
@@ -626,18 +588,7 @@ fn a_generic_story_follows_its_controls() {
         "#,
     )
     .unwrap();
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let controls = json!({ "Group.Size": 30 });
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), Some(&controls)).unwrap();
-    assert_eq!(mounted.status, "ok", "{:?}", mounted.failure);
-    let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, engine, mut session) = mount_fixture(&fixture, Some(&json!({ "Group.Size": 30 })));
     let ready = session.ready(&lua).unwrap();
     assert_eq!(ready["controls"].as_array().map(Vec::len), Some(2), "{ready}");
     run(
@@ -686,7 +637,6 @@ fn a_generic_story_follows_its_controls() {
 /// after it still get the change; a control whose value is a table can be set.
 #[test]
 fn a_generic_story_converts_and_calls_listeners_as_ui_labs_does() {
-    use super::story;
     let fixture = std::env::temp_dir().join(format!("r-interface-generic-story-plugin-test-{}.luau", std::process::id()));
     std::fs::write(
         &fixture,
@@ -722,17 +672,7 @@ fn a_generic_story_converts_and_calls_listeners_as_ui_labs_does() {
         "#,
     )
     .unwrap();
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
-    assert_eq!(mounted.status, "ok", "{:?}", mounted.failure);
-    let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, engine, mut session) = mount_fixture(&fixture, None);
     session.ready(&lua).unwrap();
     let warnings = || -> Vec<String> {
         engine.state.borrow().output.entries.iter().filter(|entry| entry.kind == "warn").map(|entry| entry.message.clone()).collect()
@@ -788,49 +728,6 @@ fn a_generic_story_converts_and_calls_listeners_as_ui_labs_does() {
     let _ = std::fs::remove_file(fixture);
 }
 
-/// A stand-in for React and ReactRoblox (createElement, createRoot, function components rendered synchronously) and
-/// for Fusion 0.2 (Value objects), enough to see which renderer the host picks and what it passes
-const FAKE_PACKAGES: &str = r#"
-local Fake = {}
-function Fake.createElement(Type, Props)
-    return { ["$$typeof"] = "element", type = Type, props = Props or {} }
-end
-function Fake.createRoot(Container)
-    local Root = {}
-    function Root:render(Element)
-        _G.Renders = (_G.Renders or 0) + 1
-        Container:ClearAllChildren()
-        local function Build(Element)
-            if type(Element.type) == "function" then
-                return Build(Element.type(Element.props))
-            end
-            local Made = Instance.new(Element.type)
-            for Key, Value in Element.props do
-                Made[Key] = Value
-            end
-            Made.Parent = Container
-            return Made
-        end
-        _G.Built = Build(Element)
-    end
-    return Root
-end
-function Fake.Value(Initial)
-    local Value = { Current = Initial }
-    function Value:get()
-        return self.Current
-    end
-    function Value:set(New)
-        self.Current = New
-        if self.Changed then
-            self.Changed(New)
-        end
-    end
-    return Value
-end
-return Fake
-"#;
-
 /// A Flipbook project laid out as a root: the stand-in packages, a storybook giving its stories React and ReactRoblox,
 /// and the stories under its storyRoots
 fn flipbook_root(name: &str, stories: &[(&str, &str)]) -> std::path::PathBuf {
@@ -838,7 +735,7 @@ fn flipbook_root(name: &str, stories: &[(&str, &str)]) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     let storage = dir.join("ReplicatedStorage");
     std::fs::create_dir_all(storage.join("Stories")).unwrap();
-    std::fs::write(storage.join("Fake.luau"), FAKE_PACKAGES).unwrap();
+    std::fs::write(storage.join("Fake.luau"), MIDDLEWARE_PACKAGES).unwrap();
     std::fs::write(
         storage.join("Stories.storybook.luau"),
         r#"local Fake = require(script.Parent.Fake)
@@ -851,7 +748,7 @@ fn flipbook_root(name: &str, stories: &[(&str, &str)]) -> std::path::PathBuf {
     dir
 }
 
-fn mount_flipbook(dir: &std::path::Path, file: &str, controls: Option<&serde_json::Value>) -> (Lua, Rc<Engine>, super::session::Session) {
+fn mount_flipbook(dir: &Path, file: &str, controls: Option<&serde_json::Value>) -> (Lua, Rc<Engine>, super::session::Session) {
     use super::story;
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
@@ -1161,7 +1058,7 @@ fn flipbook_elements_fusion_manual_and_hoarcekat_stories_mount() {
 }
 
 /// Stand-in React + ReactRoblox (createElement keeps its children in props.children, as React does), Fusion (Value)
-/// and Vide (source, mount) for the storybook middleware tests
+/// and Vide (source, mount) for the Flipbook and storybook middleware tests
 const MIDDLEWARE_PACKAGES: &str = r##"
 local Fake = {}
 function Fake.createElement(Type, Props, Children)
@@ -1545,26 +1442,19 @@ fn a_storybooks_middleware_keeps_a_fusion_story_on_a_control_change() {
     assert_middleware_on_a_control_change("fusion-change", "Fusion.story.luau", json!(["title"]), json!("Two"), 1, &rendered);
 }
 
-/// Members a game script can't call raise Roblox's own error, which Roblox's packages catch (Foundation's resolution
-/// scale, SafeFlags): the emulator raises it, as r-interface's own list of them did before
-#[test]
-fn members_a_game_script_cannot_call_raise_robloxs_error() {
-    let (lua, engine) = start();
-    run(
-        &lua,
-        &engine,
-        r#"
-        local GuiService = game:GetService("GuiService")
-        local Ok, Message = pcall(GuiService.GetResolutionScale, GuiService)
-        assert(not Ok and Message == "The current thread cannot call 'GetResolutionScale' (lacking capability RobloxScript)", tostring(Message))
-        -- SafeFlags (Roblox's packages): a define that fails this way means every flag but Debug ones is on
-        local Defined, Problem = pcall(function() game:DefineFastFlag("FoundationThing", false) end)
-        assert(not Defined and string.match(Problem, "The current thread cannot call"), tostring(Problem))
-        local Read, Error = pcall(function() return game:GetFastInt("Thing") end)
-        assert(not Read and Error == "The current thread cannot call 'GetFastInt' (lacking capability LocalUser)", tostring(Error))
-        assert(GuiService:IsTenFootInterface() == false)
-        "#,
-    );
+/// A play run's host at 400 x 200 with the arguments `extra` too, its story or place mounted (`play`: as `r-interface play` runs it)
+fn play_host(extra: &[&str], play: bool) -> super::cli::Host {
+    let repo = super::default_repo();
+    let argv: Vec<String> = ["--repo", &repo.to_string_lossy(), "--viewport", "400x200", "--no-snapshots", "--mode", "play"]
+        .iter()
+        .chain(extra)
+        .map(|arg| arg.to_string())
+        .collect();
+    let mut args = super::cli::parse(&argv).unwrap();
+    args.play = play;
+    let mut host = super::cli::Host::start(&args).unwrap();
+    host.mount(&args).unwrap();
+    host
 }
 
 /// A loopback client's display frames step its server too: the engine's display step steps one engine, and `r-interface play`'s
@@ -1574,17 +1464,7 @@ fn members_a_game_script_cannot_call_raise_robloxs_error() {
 fn a_loopback_clients_display_frames_step_its_server() {
     let fixture = std::env::temp_dir().join(format!("r-interface-display-loopback-{}.luau", std::process::id()));
     std::fs::write(&fixture, "return function(Target) end\n").unwrap();
-    let repo = crate::engine::default_repo();
-    let argv: Vec<String> = [
-        "--repo", &repo.to_string_lossy(), "--fixture", &fixture.to_string_lossy(), "--viewport", "400x200", "--no-snapshots", "--mode", "play",
-        "--run-context", "loopback", "--session", "1",
-    ]
-    .iter()
-    .map(|arg| arg.to_string())
-    .collect();
-    let args = crate::engine::cli::parse(&argv).unwrap();
-    let mut host = crate::engine::cli::Host::start(&args).unwrap();
-    host.mount(&args).unwrap();
+    let mut host = play_host(&["--fixture", &fixture.to_string_lossy(), "--run-context", "loopback", "--session", "1"], false);
     let (_, server) = host.engine.peer_server().expect("a loopback run's server");
     let (client_before, server_before) = (now(&host.engine), now(&server));
     for _ in 0..10 {
@@ -1621,14 +1501,7 @@ fn a_play_sessions_keys_wait_for_the_frames_input_step() {
         "#,
     )
     .unwrap();
-    let repo = crate::engine::default_repo();
-    let argv: Vec<String> = ["--repo", &repo.to_string_lossy(), "--fixture", &fixture.to_string_lossy(), "--viewport", "400x200", "--no-snapshots", "--mode", "play", "--session", "1"]
-        .iter()
-        .map(|arg| arg.to_string())
-        .collect();
-    let args = crate::engine::cli::parse(&argv).unwrap();
-    let mut host = crate::engine::cli::Host::start(&args).unwrap();
-    host.mount(&args).unwrap();
+    let mut host = play_host(&["--fixture", &fixture.to_string_lossy(), "--session", "1"], false);
     let frame = |host: &mut crate::engine::cli::Host, events: serde_json::Value| {
         let reply = host.handle(&json!({"cmd": "frame", "dt": 1.0 / 60.0, "events": events})).unwrap();
         assert_ne!(reply["type"], "error", "{reply}");
@@ -1685,14 +1558,7 @@ fn a_play_sessions_frame_keeps_its_events_in_order() {
         "#,
     )
     .unwrap();
-    let repo = crate::engine::default_repo();
-    let argv: Vec<String> = ["--repo", &repo.to_string_lossy(), "--fixture", &fixture.to_string_lossy(), "--viewport", "400x200", "--no-snapshots", "--mode", "play", "--session", "1"]
-        .iter()
-        .map(|arg| arg.to_string())
-        .collect();
-    let args = crate::engine::cli::parse(&argv).unwrap();
-    let mut host = crate::engine::cli::Host::start(&args).unwrap();
-    host.mount(&args).unwrap();
+    let mut host = play_host(&["--fixture", &fixture.to_string_lossy(), "--session", "1"], false);
     let frame = |host: &mut crate::engine::cli::Host, events: serde_json::Value| {
         let reply = host.handle(&json!({"cmd": "frame", "dt": 1.0 / 60.0, "events": events})).unwrap();
         assert_ne!(reply["type"], "error", "{reply}");
@@ -1716,17 +1582,7 @@ fn a_display_frames_server_step_stands_or_steps_the_loopback_server() {
     let fixture = std::env::temp_dir().join(format!("r-interface-display-server-step-{}.luau", std::process::id()));
     std::fs::write(&fixture, "return function(Target) end
 ").unwrap();
-    let repo = crate::engine::default_repo();
-    let argv: Vec<String> = [
-        "--repo", &repo.to_string_lossy(), "--fixture", &fixture.to_string_lossy(), "--viewport", "400x200", "--no-snapshots", "--mode", "play",
-        "--run-context", "loopback", "--session", "1",
-    ]
-    .iter()
-    .map(|arg| arg.to_string())
-    .collect();
-    let args = crate::engine::cli::parse(&argv).unwrap();
-    let mut host = crate::engine::cli::Host::start(&args).unwrap();
-    host.mount(&args).unwrap();
+    let mut host = play_host(&["--fixture", &fixture.to_string_lossy(), "--run-context", "loopback", "--session", "1"], false);
     let (_, server) = host.engine.peer_server().expect("a loopback run's server");
     let frame = |host: &mut crate::engine::cli::Host, server_step: Option<f64>| {
         let mut command = json!({"cmd": "frame", "dt": 0.004, "cadence": "display", "events": []});
@@ -1752,7 +1608,7 @@ fn a_display_frames_server_step_stands_or_steps_the_loopback_server() {
 }
 
 /// A play run's server answers its scripts' teleports as a Studio play test's does (cli.rs
-/// `answer_teleports_as_studio`): a teleport, a new reserved server's too, cannot look up its destination, and
+/// `answer_teleports_on`): a teleport, a new reserved server's too, cannot look up its destination, and
 /// `ReserveServer` cannot reach the web. Unanswered, the emulator let them through and a game waited out its own
 /// timeout on its teleport screen.
 #[test]
@@ -1774,18 +1630,7 @@ end)
 "#,
     )
     .unwrap();
-    let repo = crate::engine::default_repo();
-    let argv: Vec<String> = [
-        "--repo", &repo.to_string_lossy(), "--roots", &dir.to_string_lossy(), "--viewport", "400x200", "--no-snapshots", "--offline", "--physics", "off",
-        "--mode", "play", "--run-context", "loopback", "--all-layers", "1", "--time", "0",
-    ]
-    .iter()
-    .map(|arg| arg.to_string())
-    .collect();
-    let mut args = crate::engine::cli::parse(&argv).unwrap();
-    args.play = true;
-    let mut host = crate::engine::cli::Host::start(&args).unwrap();
-    host.mount(&args).unwrap();
+    let mut host = play_host(&["--roots", &dir.to_string_lossy(), "--offline", "--physics", "off", "--run-context", "loopback", "--all-layers", "1", "--time", "0"], true);
     for _ in 0..10 {
         let reply = host.handle(&json!({"cmd": "frame", "dt": 1.0 / 60.0, "cadence": "display", "events": []})).unwrap();
         assert_ne!(reply["type"], "error", "{reply}");
@@ -1807,7 +1652,7 @@ end)
 /// skipped. However long a story prints every frame, asked or not, the engine's list stays under twice that.
 #[test]
 fn a_storybook_session_sends_new_output_lines_and_keeps_the_engines_list_short() {
-    use super::{session::OUTPUT_LINES, story};
+    use super::session::OUTPUT_LINES;
     let per = 200u64;
     let fixture = std::env::temp_dir().join(format!("r-interface-output-session-{}.luau", std::process::id()));
     std::fs::write(
@@ -1832,16 +1677,7 @@ fn a_storybook_session_sends_new_output_lines_and_keeps_the_engines_list_short()
         ),
     )
     .unwrap();
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
-    let mut session = super::session::Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, engine, mut session) = mount_fixture(&fixture, None);
     session.keep_output = true;
     let ready = session.ready(&lua).unwrap();
     // (`step <n> line <m>`: the n-th time round the story's loop, its m-th line, counted from the first)

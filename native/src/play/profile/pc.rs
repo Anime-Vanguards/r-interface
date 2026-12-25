@@ -126,8 +126,6 @@ mod windows {
         System::{
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
             LibraryLoader::{GetProcAddress, LoadLibraryW},
-            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
-            SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
             Threading::{GetCurrentProcess, GetCurrentProcessId, GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
         },
     };
@@ -193,18 +191,14 @@ mod windows {
                     sample.insert("selfCores".into(), json!(round1(spent.saturating_sub(last) as f64 / 1e7 / seconds)));
                 }
             }
-            let mut memory: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
-            memory.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-            if unsafe { GetProcessMemoryInfo(process, &mut memory, memory.cb) } != 0 {
-                if let Some(last) = self.faults.replace(memory.PageFaultCount) {
-                    sample.insert("faults".into(), json!((f64::from(memory.PageFaultCount.wrapping_sub(last)) / seconds).round()));
+            if let Some(memory) = crate::memtrace::process_counters() {
+                if let Some(last) = self.faults.replace(memory.faults) {
+                    sample.insert("faults".into(), json!((f64::from(memory.faults.wrapping_sub(last)) / seconds).round()));
                 }
-                sample.insert("wsMB".into(), json!(memory.WorkingSetSize / (1 << 20)));
+                sample.insert("wsMB".into(), json!(memory.working_set / (1 << 20)));
             }
-            let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-            status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
-            if unsafe { GlobalMemoryStatusEx(&mut status) } != 0 {
-                sample.insert("ramFreeMB".into(), json!(status.ullAvailPhys / (1 << 20)));
+            if let Some((free_mb, _)) = crate::play::standby::available_memory_mb() {
+                sample.insert("ramFreeMB".into(), json!(free_mb));
             }
             if let Some(gpu) = &self.gpu {
                 sample.insert("gpu".into(), gpu.sample());

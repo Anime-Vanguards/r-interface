@@ -299,7 +299,7 @@ fn capture_scene(
         if let Some(worker) = runtime.as_ref().filter(|_| runs_runtime) {
             let mut command = replay.command(index, options.dt);
             step_dt = command.get("dt").and_then(Value::as_f64).unwrap_or(0.0);
-            prepare_command(&mut command, &scene, &mut presentation, last_drawn.as_ref());
+            presentation.prepare_command(&mut command, &scene, last_drawn.as_ref());
             let before_runtime = Instant::now();
             worker.try_command(command).map_err(anyhow::Error::msg)?;
             reply = receive(worker)?;
@@ -461,15 +461,6 @@ fn capture_scene(
         worker.stop();
     }
     captured.context("No frame was captured")
-}
-
-fn prepare_command(
-    command: &mut Value,
-    scene: &SceneStore,
-    presentation: &mut ScrollPresentation,
-    drawn: Option<&Value>,
-) {
-    presentation.prepare_command(command, scene, drawn);
 }
 
 fn receive(worker: &RuntimeWorker) -> Result<Value> {
@@ -831,7 +822,7 @@ end
                     last_drawn: &mut Option<Value>,
                     events: Value| {
             let mut cmd = json!({"cmd": "frame", "dt": 1.0 / 60.0, "cadence": "display", "events": events});
-            prepare_command(&mut cmd, scene, presentation, last_drawn.as_ref());
+            presentation.prepare_command(&mut cmd, scene, last_drawn.as_ref());
             let mut reply = host.handle(&cmd).unwrap();
             assert_ne!(reply["type"], "error", "{reply}");
             scene.apply_owned(&mut reply).unwrap();

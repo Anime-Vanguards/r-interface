@@ -5,7 +5,7 @@ use super::richtext::{Stroke, parse};
 
 fn stroke_of(source: &str) -> Stroke {
     let dir = std::env::temp_dir().to_string_lossy().replace('\\', "/");
-    let mut fonts = FontRegistry::new(FontPaths { root: dir.clone(), cache: dir, content_root: Some(String::new()), fonts: None });
+    let mut fonts = FontRegistry::new(FontPaths { cache: dir, content_root: Some(String::new()), fonts: None });
     let (runs, valid) = parse(&mut fonts, source.as_bytes());
     assert!(valid, "{source}");
     runs.iter().find_map(|run| run.style.stroke.clone()).unwrap_or_else(|| panic!("no stroke in {source}"))

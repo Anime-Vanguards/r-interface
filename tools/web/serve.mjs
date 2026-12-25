@@ -2,12 +2,10 @@
 //
 //   node tools/web/serve.mjs <dir> [--port 4600]
 //
-// Files are served as they are (a .gz file is application/gzip, not Content-Encoding: the page inflates
-// it itself, as it must on claude.ai). Used by tools/web/frame-identity.mjs.
+// Used by tools/web/frame-identity.mjs.
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { isMain } from "../../cli/entry.mjs";
 
 const TYPES = {
@@ -16,8 +14,6 @@ const TYPES = {
 	".mjs": "text/javascript; charset=utf-8",
 	".json": "application/json",
 	".wasm": "application/wasm",
-	".gz": "application/gzip",
-	".bin": "application/octet-stream",
 	".png": "image/png",
 	".css": "text/css; charset=utf-8",
 	".svg": "image/svg+xml",

@@ -1,6 +1,6 @@
 // The Play scenarios (tools/play/README.md): loading and checking scenarios.json and causes.json, the input events in
-// r-interface play's session shapes, the job a Roblox client runs for a capture, and how a step's two lines compare. run.mjs
-// (r-interface play's side), the capture (the client's side) and the parity page's collect.mjs use these.
+// r-interface play's session shapes, and how a step's two lines compare. run.mjs (r-interface play's side) and the parity
+// page's collect.mjs use these.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -128,106 +128,6 @@ export function rInterfaceEvent(e) {
 	if (e.touch !== undefined) return { type: e.state === 'begin' ? 'down' : e.state === 'end' ? 'up' : 'move', x: e.x, y: e.y, finger: e.touch };
 	if (e.text !== undefined) return { type: 'text', text: e.text };
 	return null;
-}
-
-const lua = (value) => (typeof value === 'string' ? JSON.stringify(value) : Array.isArray(value) ? `{${value.map(lua).join(', ')}}` : String(value));
-const luaTable = (object) => `{${Object.entries(object).map(([k, v]) => `${k} = ${lua(v)}`).join(', ')}}`;
-
-// The job a Roblox client runs for a capture (at identity 8): frame 0 the first render step at which Probe.ready()
-// holds, each frame's probes read in a render step bound after every other (after the camera's), both logs marked read
-// after frame 0's, and each event sent through VirtualInputManager at the Heartbeat before its frame. It returns the
-// steps' lines. clockOn and clockOff are Lua the job runs before the scenario and after it: the capture's client puts
-// itself on a frame clock there, so that a frame is a frame however long it takes to draw.
-export function clientJob(s, { probes = readFileSync(join(HERE, 'probes.luau'), 'utf8'), clockOn = '', clockOff = '' } = {}) {
-	const events = (s.events ?? []).map((e) => luaTable(e)).join(',\n\t');
-	const steps = s.steps.map((step) => luaTable({ f: step.f, probe: step.probe, label: step.label, args: step.args ?? [] })).join(',\n\t');
-	return `${probes}
-local VIM = game:GetService("VirtualInputManager")
-local RunService = game:GetService("RunService")
-${clockOn}
-local EVENTS = {
-	${events}
-}
-local STEPS = {
-	${steps}
-}
-local FRAMES = ${s.frames}
-local Frame, Waited, Done = -1, 0, false
-local Lines = {}
-local function Send(E)
-	if E.act then
-		Probe.act(E.act)
-	elseif E.key then
-		VIM:SendKeyEvent(E.down, Enum.KeyCode[E.key], false, game)
-	elseif E.mouse == "move" then
-		VIM:SendMouseMoveEvent(E.x, E.y, game)
-	elseif E.mouse == "delta" then
-		VIM:SendMouseMoveDeltaEvent(E.dx, E.dy, game)
-	elseif E.mouse == "down" or E.mouse == "up" then
-		VIM:SendMouseButtonEvent(E.x, E.y, E.button - 1, E.mouse == "down", game, 0)
-	elseif E.wheel then
-		for _ = 1, math.abs(E.wheel) do
-			VIM:SendMouseWheelEvent(E.x, E.y, E.wheel > 0, game)
-		end
-	elseif E.pad == "connect" then
-		VIM:HandleGamepadConnect(0)
-	elseif E.button then
-		VIM:HandleGamepadButtonInput(0, Enum.KeyCode[E.button], if E.down then 1 else 0)
-	elseif E.stick then
-		VIM:HandleGamepadAxisInput(0, if E.stick == 2 then Enum.KeyCode.Thumbstick2 else Enum.KeyCode.Thumbstick1, E.x, E.y, 0)
-	elseif E.touch then
-		VIM:SendTouchEvent(E.touch, if E.state == "begin" then Enum.UserInputState.Begin.Value elseif E.state == "end" then Enum.UserInputState.End.Value else Enum.UserInputState.Change.Value, E.x, E.y)
-	elseif E.text then
-		VIM:SendTextInputCharacterEvent(E.text, game)
-	end
-end
-local GuiService = game:GetService("GuiService")
-RunService:BindToRenderStep("PlayScenario", Enum.RenderPriority.Last.Value + 1, function()
-	if Frame < 0 then
-		-- (and the top bar is built: the client's core scripts build it a second or two after it joins, where r-interface play
-		-- has it from the start; after 15 s the scenario goes on without it, and its inset reads so)
-		if not Probe.ready() or (GuiService.TopbarInset.Height == 0 and Waited < 900) then
-			return
-		end
-		Frame = 0
-	else
-		Frame += 1
-	end
-	for Index, Step in STEPS do
-		if Step.f == Frame then
-			local Ok, Value = pcall(Probe[Step.probe], table.unpack(Step.args))
-			Lines[Index] = Step.label .. ": " .. (if Ok then tostring(Value) else "error " .. tostring(Value))
-		end
-	end
-	if Frame == 0 then
-		-- (what the boot logged is read: a step's log starts at frame 0)
-		Probe.log("client")
-		Probe.log("server")
-	end
-	if Frame >= FRAMES then
-		Done = true
-	end
-end)
-local Next = 1
-local Beat = RunService.Heartbeat:Connect(function()
-	Waited += 1
-	while Frame >= 0 and Next <= #EVENTS and EVENTS[Next].f <= Frame + 1 do
-		Send(EVENTS[Next])
-		Next += 1
-	end
-end)
-while not Done and Waited < 7200 do
-	task.wait()
-end
-RunService:UnbindFromRenderStep("PlayScenario")
-Beat:Disconnect()
-${clockOff}
-local Out = {}
-for Index, Step in STEPS do
-	Out[Index] = Lines[Index] or (Step.label .. ": not reached")
-end
-return Out
-`;
 }
 
 // causes.json: { "<group>/<name>": { "<step label>": [{ engine, category, group, case? }] } }. Returns the problems with

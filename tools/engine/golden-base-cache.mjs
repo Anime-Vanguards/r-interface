@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 // Shared commit-keyed cache for engine-against-engine golden base recordings.
 //
-// When verifying a change to the engine emulator against a base commit, every agent previously copied
-// `out/golden` into a scratch worktree, built `r-interface` pinned to the base engine, and re-recorded
-// every golden entry with `--write` before comparing against the new engine. This script caches the
+// For verifying a change to the engine emulator against a base commit, this script caches the
 // base engine's recorded `golden.json` + `.json.gz` outputs (~25 MB) keyed by:
 //   (r-interface tree hash of fixtures/probes/data/golden.mjs, base engine commit/id, frozen inputs hash, corpus).
 //
@@ -17,11 +15,11 @@
 //        [--base-engine <exe>] --new-engine <exe> [--out <dir>] [--jobs N] [--cache-dir <dir>]
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stateDir } from "../../cli/paths.mjs";
+import { readTextOrNull, sha256, treeDigest } from "./golden.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..", "..");
@@ -31,37 +29,6 @@ const MAX_CACHE_ENTRIES = 16;
 export function defaultCacheDir(env = process.env) {
 	if (env.R_INTERFACE_GOLDEN_CACHE_DIR) return path.resolve(env.R_INTERFACE_GOLDEN_CACHE_DIR);
 	return path.join(stateDir(), "golden-cache");
-}
-
-function sha256(bytes) {
-	return createHash("sha256").update(bytes).digest("hex");
-}
-
-function readTextOrNull(file) {
-	try {
-		return fs.readFileSync(file, "utf8");
-	} catch {
-		return null;
-	}
-}
-
-function treeDigest(dir) {
-	const hash = createHash("sha256");
-	const walk = relative => {
-		let items;
-		try {
-			items = fs.readdirSync(path.join(dir, relative), { withFileTypes: true });
-		} catch {
-			return;
-		}
-		for (const item of items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-			const child = path.join(relative, item.name);
-			if (item.isDirectory()) walk(child);
-			else if (item.isFile()) hash.update(child).update("\0").update(fs.readFileSync(path.join(dir, child))).update("\0");
-		}
-	};
-	walk("");
-	return hash.digest("hex");
 }
 
 export function corpusTag(opts) {

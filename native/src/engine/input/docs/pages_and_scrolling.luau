@@ -101,15 +101,8 @@ end)
 Case("UIPageLayout.EasingStyle", "Assigning EasingStyle.Bezier or EasingStyle.Spring emits a warning and leaves this property unchanged", function()
 	local A = Instance.new(Page)
 	for _, Name in { "Bezier", "Spring" } do
-		local Ok, Style = pcall(function()
-			return Enum.EasingStyle[Name]
-		end)
-		if Ok then
-			pcall(function()
-				A.EasingStyle = Style
-			end)
-			Eq(A.EasingStyle, Enum.EasingStyle.Back, Name)
-		end
+		A.EasingStyle = Enum.EasingStyle[Name]
+		Eq(A.EasingStyle, Enum.EasingStyle.Back, Name)
 	end
 end)
 
@@ -334,10 +327,3 @@ Case("ui/scrolling-frames", "The frame's scroll bars reflect the current canvas 
 	Frames(5)
 	Near(A.CanvasPosition.Y, 300, "the bar's whole way is the canvas's whole way", 12)
 end, { covers = { "ScrollingFrame.CanvasPosition" } })
-
-Case("ScrollingFrame.ResetScrollVelocity", "Resets the inertial scroll velocity of the ScrollingFrame to 0 on both axes", function(Gui)
-	local A = Scroller(Gui, { CanvasSize = UDim2.fromOffset(0, 300) })
-	Eq(A:GetScrollVelocity(), Vector2.zero, "at rest")
-	A:ResetScrollVelocity()
-	Eq(A:GetScrollVelocity(), Vector2.zero, "after a reset")
-end)

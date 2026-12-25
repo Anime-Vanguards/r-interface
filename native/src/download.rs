@@ -73,8 +73,8 @@ const KEY_WAIT_LIMIT: Duration = Duration::from_secs(60);
 const LIMITED_ATTEMPTS: u32 = 8;
 /// The longest a request waits for such a limit: one that lasts longer is its answer, without asking again
 const LONGEST_WAIT: Duration = Duration::from_secs(120);
-/// How long the server may take to accept, answer or send a request (Node's socket timeout was 30 s of
-/// silence; a body may take longer as long as it keeps arriving, up to BODY_TIMEOUT)
+/// How long the server may take to accept, answer or send a request (30 s; a body may take longer as long as it
+/// keeps arriving, up to BODY_TIMEOUT)
 const TIMEOUT: Duration = Duration::from_secs(30);
 const BODY_TIMEOUT: Duration = Duration::from_secs(300);
 /// The largest body read (the biggest cloud font face is about 16 MB)
@@ -1207,10 +1207,7 @@ impl Downloader {
         let with_account = !matches!(self.api_key(), Some(Ok(_)));
         let target = match self.delivery_target(ROUTE, with_account) {
             Ok(Some(target)) => target,
-            Ok(None) => match self.delivery_target(ROUTE, false) {
-                Ok(Some(target)) => target,
-                _ => return HashMap::new(),
-            },
+            Ok(None) => Target { url: format!("https://{DELIVERY_HOST}{ROUTE}"), headers: Vec::new(), broker: false },
             Err(_) => return HashMap::new(),
         };
         let chunks: Vec<&[AssetRef]> = assets.chunks(BATCH).collect();
@@ -1253,13 +1250,10 @@ impl Downloader {
         }
         let Ok(Value::Array(replies)) = serde_json::from_slice::<Value>(&response.body) else { return found };
         for (position, reply) in replies.iter().enumerate() {
-            // Number(reply.requestId ?? position)
             let index = match &reply["requestId"] {
                 Value::Null => Some(position as f64),
-                Value::String(text) if text.trim().is_empty() => Some(0.0),
                 Value::String(text) => text.trim().parse::<f64>().ok(),
                 Value::Number(number) => number.as_f64(),
-                Value::Bool(value) => Some(f64::from(u8::from(*value))),
                 _ => None,
             };
             let asset = index.filter(|index| index.fract() == 0.0 && *index >= 0.0).and_then(|index| chunk.get(index as usize));
@@ -1270,11 +1264,8 @@ impl Downloader {
         found
     }
 
-    /// The cloud-font index (`assets/fonts.json`) the runtime preloads. Several processes download at once
-    /// (a parallel sweep), so it is merged with the current file and the directory right before writing
-    /// and written through a temporary file + rename: a reader never sees a half-written file, and a
-    /// writer never drops the entries another process added (a read of a half-written index once reset
-    /// it to a single entry).
+    /// Adds `file` to the cloud-font index (`assets/fonts.json`), which nothing parses: its change tells the render
+    /// service that a font arrived (serve.rs stamps it). An entry lost to another process's write comes back at its next use.
     fn record_font(&self, file: &Path) {
         let index = self.assets.join("fonts.json");
         let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1282,21 +1273,7 @@ impl Downloader {
         if list.iter().any(|entry| entry.as_str() == Some(name.as_str())) {
             return;
         }
-        // The cached faces, from the directory itself (the index can lag behind it)
-        let cached = std::fs::read_dir(&self.assets).into_iter().flatten().flatten().filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let (stem, ext) = name.rsplit_once('.')?;
-            let font = crate::resolve::is_asset_key(stem) && ["ttf", "otf", "ttc"].contains(&ext.to_ascii_lowercase().as_str());
-            font.then_some(name)
-        });
-        for entry in cached.chain(std::iter::once(name)) {
-            let entry = Value::String(entry);
-            if !list.contains(&entry) {
-                list.push(entry);
-            }
-        }
-        let mut seen = Vec::new();
-        list.retain(|entry| if seen.contains(entry) { false } else { seen.push(entry.clone()); true });
+        list.push(Value::String(name));
         let text = serde_json::to_string_pretty(&Value::Array(list)).unwrap_or_default();
         let _ = write_atomic(&index, text.as_bytes());
     }
@@ -1319,21 +1296,7 @@ impl Downloader {
     /// tried before asking asset delivery again.
     pub fn fetch_asset(&self, asset: &AssetRef, allow_decal: bool, offline: bool, location: Option<&str>) -> Result<Fetched, String> {
         let key = asset.key();
-        let mut cached = self.cached(&key);
-        if let Some(file) = cached.clone().filter(|file| file.extension().is_some_and(|ext| ext == "bin")) {
-            // Cached before gzip bodies were unwrapped: the real file under its own extension
-            let body = unwrap(std::fs::read(&file).map_err(|error| error.to_string())?);
-            let sniffed = sniff(&body);
-            if sniffed.ext != ".bin" {
-                let target = self.assets.join(format!("{key}{}", sniffed.ext));
-                write_atomic(&target, &body)?;
-                let _ = std::fs::remove_file(&file);
-                if sniffed.kind == "font" {
-                    self.record_font(&target);
-                }
-                cached = Some(target);
-            }
-        }
+        let cached = self.cached(&key);
         let cached_bytes = match &cached {
             Some(file) => Some(std::fs::read(file).map_err(|error| error.to_string())?),
             None => None,
@@ -1721,11 +1684,7 @@ impl Downloader {
             .stderr(Stdio::piped());
         // It reads Studio, never Roblox: no account
         without_account(&mut command);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
+        crate::process::hide_console(&mut command);
         let mut child = command.spawn().map_err(|error| format!("starting node for cli/studio-images.mjs: {error}"))?;
         if let Some(mut input) = child.stdin.take() {
             let _ = input.write_all(ids.join("\n").as_bytes());
@@ -2133,16 +2092,9 @@ pub(crate) mod tests {
         serde_json::from_slice(&std::fs::read(assets.join("downloaded").join(format!("{name}.json"))).unwrap()).unwrap()
     }
 
-    /// The former tools/tests/asset_cookie.mjs: where the cookie comes from and in which order, how its files are read,
-    /// that it is read once, and that only asset delivery's lookup with the account carries it
-    #[test]
-    fn the_cookie_comes_from_its_sources_in_order() {
-        let temp = Temp::new("cookie");
-        let checkout = temp.0.join("checkout").join("renderer");
-        std::fs::create_dir_all(&checkout).unwrap();
-        let local = checkout.join(".env");
-        let override_file = temp.0.join("override.env").to_string_lossy().into_owned();
-        let set = |file: &Path, text: Option<&str>| match text {
+    /// Writes `text` to `file`, or removes the file
+    fn set(file: &Path, text: Option<&str>) {
+        match text {
             Some(text) => {
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(file, text).unwrap();
@@ -2150,7 +2102,18 @@ pub(crate) mod tests {
             None => {
                 let _ = std::fs::remove_file(file);
             }
-        };
+        }
+    }
+
+    /// Where the cookie comes from and in which order, how its files are read, that it is read once, and that only asset
+    /// delivery's lookup with the account carries it
+    #[test]
+    fn the_cookie_comes_from_its_sources_in_order() {
+        let temp = Temp::new("cookie");
+        let checkout = temp.0.join("checkout").join("renderer");
+        std::fs::create_dir_all(&checkout).unwrap();
+        let local = checkout.join(".env");
+        let override_file = temp.0.join("override.env").to_string_lossy().into_owned();
         let case = |env: &[(&str, &str)], local_text: Option<&str>, override_text: Option<&str>| -> Option<String> {
             set(&local, local_text);
             set(Path::new(&override_file), override_text);
@@ -2248,7 +2211,7 @@ pub(crate) mod tests {
         assert!(fake.seen().len() == 1 && fake.seen()[0].cookie.is_none());
     }
 
-    /// The former tools/tests/asset_broker.mjs: an account broker replaces the cookie
+    /// An account broker replaces the cookie
     #[test]
     fn an_account_broker_replaces_the_cookie() {
         let temp = Temp::new("broker");
@@ -2257,15 +2220,6 @@ pub(crate) mod tests {
         let named_file = temp.0.join("named.json");
         let home_text = home.to_string_lossy().into_owned();
         let named_text = named_file.to_string_lossy().into_owned();
-        let set = |file: &Path, text: Option<&str>| match text {
-            Some(text) => {
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(file, text).unwrap();
-            }
-            None => {
-                let _ = std::fs::remove_file(file);
-            }
-        };
         let named = r#"{ "url": "https://named.example/", "token": "dummy-named-token", "name": "ignored" }"#;
         let saved = r#"{ "url": "https://saved.example/base", "token": "dummy-saved-token" }"#;
         let account = |env: &[(&str, &str)], named_text_value: Option<&str>, saved_text: Option<&str>| {
@@ -2293,7 +2247,7 @@ pub(crate) mod tests {
             let found = account(&[credentials], content, Some(saved));
             assert_eq!(found.access(), None, "{content:?}");
         }
-        // No broker: the cookie, as before
+        // No broker: the cookie
         assert_eq!(account(&[cookie], None, None).access(), Some("cookie"));
         // The address: https, or http to this machine only
         assert_eq!(account(&[("ROBLOX_BROKER_URL", "http://127.0.0.1:18080/"), from_env[1]], None, None), broker("http://127.0.0.1:18080", "dummy-env-token"));
@@ -2360,7 +2314,7 @@ pub(crate) mod tests {
         check(&through(broker("https://env.example", "dummy-env-token")), "110", "https://env.example", "dummy-env-token");
         check(&through(broker("https://saved.example/base", "dummy-saved-token")), "120", "https://saved.example/base", "dummy-saved-token");
         check(&through(broker("http://127.0.0.1:18080", "dummy-env-token")), "130", "http://127.0.0.1:18080", "dummy-env-token");
-        // No broker: the cookie, as before
+        // No broker: the cookie
         fake.clear();
         let _ = through(Account::Cookie("dummy-cookie".into())).resolve_uri("rbxassetid://91", false, &HashMap::new());
         let seen = fake.seen();
@@ -2881,7 +2835,7 @@ pub(crate) mod tests {
         assert!(found.is_empty(), "use download::in_process_assets: {found:?}");
     }
 
-    /// The former tools/tests/asset_records.mjs: the cache serves only what r-interface downloaded
+    /// The cache serves only what r-interface downloaded
     #[test]
     fn downloads_are_recorded_and_stand_ins_downloaded_again() {
         let temp = Temp::new("records");
@@ -2965,9 +2919,9 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(offline.file).unwrap(), stand_in);
     }
 
-    /// The former tools/tests/asset_batch.mjs: ids to download are located in one batch request (with the cookie and the
-    /// CSRF token it asks for), then downloaded from the CDN without the cookie; an id the batch does not
-    /// place, or whose located download fails, is looked up alone
+    /// Ids to download are located in one batch request (with the cookie and the CSRF token it asks for), then
+    /// downloaded from the CDN without the cookie; an id the batch does not place, or whose located download fails,
+    /// is looked up alone
     #[test]
     fn many_ids_are_located_in_one_batch() {
         let temp = Temp::new("batch");
@@ -3148,12 +3102,11 @@ pub(crate) mod tests {
         assert!(fake.seen().is_empty());
     }
 
-    /// cli/assets.mjs's in-place migrations: a pre-unwrap `.bin` entry becomes its real file, a gzip body is
-    /// unwrapped, a cached font is listed in fonts.json, and a decal model resolves to its texture, also one that
-    /// arrives as a Roblox archive (.rbx), and a damaged archive says why it does not
+    /// A gzip body is unwrapped, a cached font is listed in fonts.json, and a decal model resolves to its texture, also
+    /// one that arrives as a Roblox archive (.rbx), and a damaged archive says why it does not
     #[test]
-    fn bin_entries_gzip_bodies_fonts_and_decals() {
-        let temp = Temp::new("migrations");
+    fn gzip_bodies_fonts_and_decals() {
+        let temp = Temp::new("gzip-fonts-decals");
         let assets = temp.0.join("assets");
         std::fs::create_dir_all(&assets).unwrap();
         fn gzip(bytes: &[u8]) -> Vec<u8> {
@@ -3161,8 +3114,7 @@ pub(crate) mod tests {
             encoder.write_all(bytes).unwrap();
             encoder.finish().unwrap()
         }
-        let font = [&[0u8, 1, 0, 0][..], b"font"].concat();
-        std::fs::write(assets.join("7.bin"), gzip(&font)).unwrap();
+        std::fs::write(assets.join("7.ttf"), [&[0u8, 1, 0, 0][..], b"font"].concat()).unwrap();
         std::fs::write(assets.join("fonts.json"), "[\n  \"3.ttf\"\n]").unwrap();
         let fake = Fake::new(|seen| match path(&seen.url) {
             "/v1/assetId/8" => ok(r#"{"location":"https://cdn.example/8"}"#),
@@ -3174,13 +3126,11 @@ pub(crate) mod tests {
             other => panic!("unexpected request {other}"),
         });
         let downloader = Downloader::for_tests(&assets, fake.clone());
-        // Offline: the .bin entry is migrated and indexed without a request
-        let migrated = downloader.fetch_asset_id("7", false, true, None).unwrap();
-        assert_eq!(migrated.file, assets.join("7.ttf"));
-        assert_eq!(std::fs::read(&migrated.file).unwrap(), font);
-        assert!(!assets.join("7.bin").exists());
+        // Offline: a cached font is indexed without a request
+        let cached = downloader.fetch_asset_id("7", false, true, None).unwrap();
+        assert_eq!(cached.file, assets.join("7.ttf"));
         let index: Value = serde_json::from_slice(&std::fs::read(assets.join("fonts.json")).unwrap()).unwrap();
-        assert_eq!(index, json!(["3.ttf", "7.ttf"]), "merged with the index and the directory");
+        assert_eq!(index, json!(["3.ttf", "7.ttf"]), "added to the index");
         assert!(fake.seen().is_empty());
         // A decal model (gzip-wrapped) resolves to its image, and both are recorded
         let decal = downloader.fetch_asset_id("8", true, false, None).unwrap();
@@ -3231,15 +3181,14 @@ pub(crate) mod tests {
         assert!(fake.seen().is_empty());
     }
 
-    /// The former tools/analysis/image_assets_test.mjs: thumbnails take the WebP rendition decoded to PNG, fall back to
-    /// the PNG rendition on every failure, are cached, and a failed download leaves nothing in the cache
+    /// Thumbnails take the WebP rendition decoded to PNG, fall back to the PNG rendition on every failure, are cached, and
+    /// a failed download leaves nothing in the cache
     #[test]
     fn thumbnails_take_webp_then_fall_back_to_png() {
         let temp = Temp::new("thumbnails");
         let assets = temp.0.join("assets");
         let pixels = [10u8, 20, 30, 0, 200, 100, 50, 255];
-        let mut webp = Vec::new();
-        image::codecs::webp::WebPEncoder::new_lossless(&mut webp).encode(&pixels, 2, 1, image::ExtendedColorType::Rgba8).unwrap();
+        let webp = webp_of(&pixels);
         // The WebP rendition, decoded to PNG with its colour under alpha 0
         let webp_body = webp.clone();
         let fake = Fake::new(move |seen| {
@@ -3462,9 +3411,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The resolver part of tools/tests/asset_studio.mjs (before the downloader moved here): refused images are read from Studio when it is
-    /// enabled, a cached read is not read again, offline never reads, and an id Studio cannot read keeps
-    /// its error with Studio's reason
+    /// Refused images are read from Studio when it is enabled, a cached read is not read again, offline never reads, and an
+    /// id Studio cannot read keeps its error with Studio's reason
     #[test]
     fn refused_images_are_read_from_studio() {
         let temp = Temp::new("studio");

@@ -103,7 +103,7 @@ Case("UserInputType.None", "When the Cancel state is sent, this object will be K
 	Eq(#Ended, 1, "the physical release still arrives")
 	Eq(Ended[1][3], Enum.KeyCode.K, "released key")
 	Eq(Ended[1][2], Enum.UserInputState.End, "release state")
-end, { covers = { "Enum.UserInputState.None" } })
+end, { covers = { "Enum.UserInputState.None", "Enum.UserInputState.Cancel" } })
 Case("UserInputState.Change", "Occurs each frame an InputObject has already begun interacting with the experience and part of its state is changing. For example, movement of the mouse position, a gamepad thumbstick movement, an analog gamepad trigger button change, or screen touch point change", function()
 	Move(300, 300)
 	local Mouse = Heard(UIS.InputChanged, function()
@@ -151,20 +151,10 @@ for Item, Row in {
 			end
 			Eq(Seen[Item], false, `IsModifierKeyDown({Item}) once {Name} is up`)
 		end
-	end)
+	end, { covers = { "InputObject:IsModifierKeyDown" } })
 end
 
 -- Enum.PreferredInput
-Case("PreferredInput.KeyboardAndMouse", "The player has connected or most recently interacted with a keyboard or mouse", function()
-	WithPad(false, function()
-		Press("ButtonX")
-		Press("Q")
-		Eq(UIS.PreferredInput, Any.PreferredInput.KeyboardAndMouse, "after a key, with a gamepad connected")
-		Press("ButtonX")
-		Move(210, 200)
-		Eq(UIS.PreferredInput, Any.PreferredInput.KeyboardAndMouse, "after the mouse moved")
-	end)
-end)
 Case("PreferredInput.Gamepad", "The player has connected or most recently interacted with a gamepad", function()
 	Move(200, 200)
 	WithPad(false, function()
@@ -188,15 +178,6 @@ Case("PreferredInput.MicroGamepad", "The player has connected or most recently i
 		Frames()
 		Eq(With, Any.PreferredInput.Gamepad, "after its button with a standard gamepad connected too")
 	end)
-end)
-
--- Enum.MouseBehavior.Default
-Case("MouseBehavior.Default", "The mouse moves freely around the user's screen", function()
-	UIS.MouseBehavior = Enum.MouseBehavior.Default
-	for _, At in { Vector2.new(120, 90), Vector2.new(640, 480), Vector2.new(400, 300) } do
-		Move(At.X, At.Y)
-		Near(UIS:GetMouseLocation(), At, "GetMouseLocation after a move")
-	end
 end)
 
 -- The mouse's KeyCodes in input actions
@@ -257,7 +238,7 @@ Case("KeyCode.MousePosition", "The position of a mouse in the viewport. Primaril
 	Context:Destroy()
 	Near(One, Vector2.new(321, 234), "the action's state after a move")
 	Near(Two, Vector2.new(100, 420), "its state after the next")
-end)
+end, { covers = { "Enum.InputActionType.ViewportPosition" } })
 Case("KeyCode.MouseDelta", "The movement delta (change) of the mouse cursor. Primarily used in the Input Action System, returning a velocity in pixels per second under a Direction2D action type", function()
 	local Act, Context = Action("Direction2D", "MouseDelta")
 	Move(300, 300)

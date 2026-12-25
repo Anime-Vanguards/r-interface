@@ -4,9 +4,9 @@
 //   node tools/resources/lib/fanout.mjs <plan.json>
 //
 // plan.json: { "steps": [ <command> | { "parallel": [<command>, ...] } ] }, run one after another; a parallel step
-// starts its commands together and waits for all of them. A command is { "argv": [...], "cwd"?, "env"?: {...},
-// "log": <file>, "stdin"?: <file fed to it>, "expect"?: <exit code, default 0> }. Exits 1 when a command ends with
-// another code than it expects, after every step has run (so one failure does not hide what the others cost).
+// starts its commands together and waits for all of them. A command is { "argv": [...], "cwd"?,
+// "log": <file>, "stdin"?: <file fed to it> }. Exits 1 when a command ends with another code than 0, after every step
+// has run (so one failure does not hide what the others cost).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -18,7 +18,6 @@ function run(command) {
 	const input = command.stdin ? fs.openSync(command.stdin, "r") : "ignore";
 	const child = spawn(command.argv[0], command.argv.slice(1), {
 		cwd: command.cwd || process.cwd(),
-		env: { ...process.env, ...(command.env || {}) },
 		stdio: [input, out, out],
 		windowsHide: true,
 	});
@@ -31,7 +30,7 @@ function run(command) {
 		child.on("exit", code => {
 			fs.closeSync(out);
 			if (typeof input === "number") fs.closeSync(input);
-			const ok = code === (command.expect ?? 0);
+			const ok = code === 0;
 			if (!ok) process.stderr.write(`fanout: ${path.basename(command.argv[0])} exited ${code} (see ${command.log})\n`);
 			resolve(ok);
 		});

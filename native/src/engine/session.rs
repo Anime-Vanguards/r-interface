@@ -1,4 +1,4 @@
-//! Live sessions (port of `runtime/session.luau`): the mounted story keeps running and answers
+//! Live sessions: the mounted story keeps running and answers
 //! frame / control / scene commands. The native app calls [`Session`] in process (replies are
 //! `serde_json::Value`s its SceneStore applies, changed nodes as patches of the ones it holds);
 //! `r-interface engine ... --session 1` speaks the stdio session protocol (the browser storybook)
@@ -21,18 +21,16 @@
 //! storybook's output panel, while it is open) gets the engine's output lines written since the last reply that carried them
 //! ([`Session::with_output`]).
 //!
-//! Input events go to [`Session::input`] (runtime/input's Dispatch: engine::input, installed by
-//! Engine.Start); without one they are ignored, as the Luau session ignores them without
-//! runtime/input. Presentation (predicted scrolling: a frame command's `presentation` packet,
-//! events' `presentation` poses, the replies' `presentation` snapshot) and the clipboard of a
-//! copy / cut (`clipboard`) go through engine::input as in runtime/session.luau.
+//! Input events go to [`Session::input`] (engine::input); without one they are ignored. Presentation
+//! (predicted scrolling: a frame command's `presentation` packet, events' `presentation` poses, the
+//! replies' `presentation` snapshot) and the clipboard of a copy / cut (`clipboard`) go through engine::input.
 //!
 //! Frame replies come from the session's retained export (export::retained, Scene.NewCache): only
 //! nodes whose inputs changed are rebuilt and sent (patches of their moving keys when the
 //! appearance was reused, else whole nodes; in process the delta carries `retained`, which lets
 //! SceneStore apply them without comparing), nodes the client holds
 //! that the frame did not export are `removed` (outside presentation mode that includes nodes their
-//! clip hides entirely, as in the Luau session), draw lists / fonts / header only when they changed.
+//! clip hides entirely), draw lists / fonts / header only when they changed.
 
 use std::{
     cell::Cell,
@@ -49,10 +47,7 @@ use super::{
     story::{self, Project, Story},
 };
 
-/// A change a session's hooks saw: the instance, and the property that changed (none: the instance moved)
-type Change = (super::InstanceId, Option<super::NameId>);
-
-/// Session.NewStepper: scripted callers accumulate whole fixed intervals; interactive displays
+/// Scripted callers accumulate whole fixed intervals; interactive displays
 /// (cadence "display") consume the actual elapsed time, so a high-refresh display can present
 /// more often than the fixed replay clock.
 pub struct Stepper {
@@ -133,7 +128,7 @@ pub struct TypedFrame {
     pub presentation: Option<Json>,
 }
 
-/// Timings / counters of the frame being answered (runtime/session.luau Frame profile): input
+/// Timings / counters of the frame being answered: input
 /// and simulation work excluding layout, and a frame command's input / simulation profiles
 /// (engine::profile: `timings.inputParts` / `simulationParts` / `*Layout` / `*Callbacks`,
 /// `counters.inputDetail` / `simulationDetail`).
@@ -150,13 +145,11 @@ struct Profile {
     detail: Option<profile::Report>,
 }
 
-/// Context.Layout.ProfileTime
 fn layout_time(engine: &Engine) -> f64 {
     super::layout::profile_time(engine).unwrap_or(0.0)
 }
 
-/// SimulationProfile.Begin(function() return Context.Layout.ProfileTime end); while a layout pass
-/// holds the layout state the last read stands.
+/// Begins a profile that reads the layout time; while a layout pass holds the layout state the last read stands.
 fn begin_profile(engine: &Rc<Engine>) {
     let engine = Rc::downgrade(engine);
     let last = Cell::new(0.0);
@@ -171,7 +164,7 @@ fn begin_profile(engine: &Rc<Engine>) {
     );
 }
 
-/// The session's `other` fill-up: work the profile's buckets did not see (outside its begin /
+/// The `other` fill-up: work the profile's buckets did not see (outside its begin /
 /// finish) goes to `other`, so the parts sum to the phase's work.
 fn fill_other(report: &mut profile::Report, work: f64) {
     let partitioned: f64 = report.parts.iter().map(|(_, seconds)| seconds).sum();
@@ -194,14 +187,10 @@ pub struct Session {
     /// leaves it clean: the retained cache marks what of them the export reads in the trees it draws (a drawn
     /// ScreenGui's contents, a ViewportFrame whose camera moved), which [`Session::screen_changed`] reads ([`DirtyRule`])
     dirty: Rc<Cell<bool>>,
-    /// The change that marked `dirty`: the instance and the property (none: it moved), for [`Session::built_because`]
-    dirtied_by: Rc<Cell<Option<Change>>>,
-    /// Set by every change, as `dirty` was before the world's were left out: `R_INTERFACE_SESSION_DIRTY_CHECK=1` builds every
-    /// frame it marks and reports a build that changed what the filter left clean
+    /// Set by every change, as `dirty` was before the world's were left out: what a session under a sky or
+    /// [`DirtyRule::All`] reads instead
     dirty_all: Rc<Cell<bool>>,
     pub(crate) rule: DirtyRule,
-    /// `R_INTERFACE_SESSION_DIRTY_CHECK=1`: frames the filter left clean whose build changed the export
-    pub dirty_mismatches: u64,
     /// The process's private bytes for the replies' `timings.processBytes`, measured at most every
     /// [`ProcessBytes::EVERY`] (a system call a frame otherwise)
     process_bytes: ProcessBytes,
@@ -246,7 +235,7 @@ impl Session {
     /// added, moved, enabled or reordered, a service's property, a StyleSheet's rule), or one the retained cache
     /// marked in the roots the export draws and not only inside a hidden GuiObject (a ViewportFrame whose camera moved is
     /// marked there too: [`super::export::retained::Retained::shown_changes`]). Every change counts under
-    /// `R_INTERFACE_SESSION_DIRTY_ALL=1`.
+    /// [`DirtyRule::All`].
     fn screen_changed(&self) -> bool {
         if self.dirty.get() {
             return true;
@@ -259,55 +248,21 @@ impl Session {
         !self.cache.shown_changes(&self.engine, &super::export::drawn_roots(&self.engine, &self.story.roots), 1).is_empty()
     }
 
-    /// Why a frame's screen GUI is built ([`Session::screen_changed`]), for the line `R_INTERFACE_SESSION_BUILT_WHY=1` prints
-    fn built_because(&self, (changed, checking): (bool, bool)) -> String {
-        let name = |id: super::InstanceId| {
-            let state = self.engine.state.borrow();
-            if state.dom.get(id).is_some() {
-                state.dom.full_name(&self.engine.reflection, id)
-            } else {
-                "a freed instance".to_string()
-            }
-        };
-        if self.dirty.get() {
-            return match self.dirtied_by.get() {
-                Some((id, Some(property))) => format!("{}.{} changed", name(id), self.engine.reflection.name(property)),
-                Some((id, None)) => format!("{} moved", name(id)),
-                None => "the session marked it".into(),
-            };
-        }
-        if changed && (self.rule == DirtyRule::All || self.sky) {
-            return "a change (every change counts)".into();
-        }
-        if changed {
-            let roots = super::export::drawn_roots(&self.engine, &self.story.roots);
-            let names: Vec<String> = self.cache.shown_changes(&self.engine, &roots, 4).into_iter().map(name).collect();
-            return format!("a change of {}", names.join(", "));
-        }
-        if checking {
-            return "R_INTERFACE_SESSION_DIRTY_CHECK".into();
-        }
-        "Roblox's own GUI moves".into()
-    }
-
-    /// Session.Run's setup: dirty tracking through the property / hierarchy hooks.
+    /// Sets a session up, with dirty tracking through the property / hierarchy hooks.
     pub fn new(engine: &Rc<Engine>, project: Project, story: Story, background: [f64; 3], patches: bool) -> Session {
         let dirty = Rc::new(Cell::new(true));
         let dirty_all = Rc::new(Cell::new(true));
-        let dirtied_by = Rc::new(Cell::new(None));
-        let rule = DirtyRule::from_env();
         {
             let mut hooks = engine.hooks.borrow_mut();
             let world = WorldWatch::new(engine);
-            let (flag, all, by, watch) = (dirty.clone(), dirty_all.clone(), dirtied_by.clone(), world.clone());
+            let (flag, all, watch) = (dirty.clone(), dirty_all.clone(), world.clone());
             hooks.property_changed.push(Box::new(move |state, id, name| {
                 all.set(true);
                 if !flag.get() && (!watch.left_out(state, id) || watch.shown_on_screen(state, id, name)) {
                     flag.set(true);
-                    by.set(Some((id, Some(name))));
                 }
             }));
-            let (flag, all, by, watch) = (dirty.clone(), dirty_all.clone(), dirtied_by.clone(), world.clone());
+            let (flag, all, watch) = (dirty.clone(), dirty_all.clone(), world.clone());
             hooks.hierarchy_changed.push(Box::new(move |state, id, old, new| {
                 all.set(true);
                 // (an instance's place in the tree changed: what lay inside the world or a LayerCollector may not any more)
@@ -315,7 +270,6 @@ impl Session {
                 let within = (old.is_some() || new.is_some()) && [old, new].into_iter().flatten().all(|parent| watch.left_out_or_at(state, parent));
                 if !flag.get() && (!within || watch.is_humanoid(state, id)) {
                     flag.set(true);
-                    by.set(Some((id, None)));
                 }
             }));
             let watch = world;
@@ -330,10 +284,8 @@ impl Session {
             transparent: false,
             sky: false,
             dirty,
-            dirtied_by,
             dirty_all,
-            rule,
-            dirty_mismatches: 0,
+            rule: DirtyRule::World,
             process_bytes: ProcessBytes::default(),
             cache: super::export::retained::Retained::new(engine),
             sent_header: None,
@@ -356,7 +308,7 @@ impl Session {
         &self.engine
     }
 
-    /// Context.Status: pending mounts settle first.
+    /// The story's status and failure; pending mounts settle first.
     fn status(&mut self, lua: &Lua) -> LuaResult<(String, Option<String>)> {
         self.story.settle(lua, &self.engine)?;
         Ok((self.story.status.clone(), self.story.failure.clone()))
@@ -414,17 +366,10 @@ impl Session {
         message
     }
 
-    /// The dirty filter's reading for a reply: whether the screen changed, and whether a frame it leaves clean is built
-    /// anyway to check it (`R_INTERFACE_SESSION_DIRTY_CHECK=1`).
-    fn dirty_reading(&self) -> (bool, bool) {
-        let changed = self.screen_changed();
-        (changed, self.rule == DirtyRule::Check && !changed && self.dirty_all.get())
-    }
-
-    /// Whether a `kind` reply with the dirty filter's `reading` is a clean frame's (`unchanged`): nothing on the screen
-    /// changed, no check is due, and Roblox's own GUI is still (it moves on its own: chrome.rs).
-    fn clean(&self, kind: &str, (changed, checking): (bool, bool)) -> bool {
-        kind == "frame" && !changed && !checking && !super::chrome::animating(&self.engine)
+    /// Whether a `kind` reply is a clean frame's (`unchanged`): nothing on the screen `changed`
+    /// ([`Session::screen_changed`]), and Roblox's own GUI is still (it moves on its own: chrome.rs).
+    fn clean(&self, kind: &str, changed: bool) -> bool {
+        kind == "frame" && !changed && !super::chrome::animating(&self.engine)
     }
 
     /// A clean frame's reply as fields ([`Session::frame_typed`]): what its JSON's `timings`, `counters` and
@@ -456,26 +401,21 @@ impl Session {
         let _reply_scope = crate::microprofile::scope("Build reply");
         let layout_before = profile.layout_before.unwrap_or_else(|| layout_time(&self.engine));
         let mut message = self.message(kind, frames, &profile, layout_time(&self.engine) - layout_before);
-        let reading = self.dirty_reading();
-        let (_, checking) = reading;
-        if self.clean(kind, reading) {
+        if self.clean(kind, self.screen_changed()) {
             message.insert("unchanged".into(), Json::Bool(true));
             self.insert_presentation(lua, &mut message);
             message.extend(extra);
             self.finish_timings(lua, &mut message, &profile, started, 0.0);
             return Ok(Json::Object(message));
         }
-        if kind == "frame" && explaining() {
-            eprintln!("profile: screen GUI built: {}", self.built_because(reading));
-        }
-        // Frame replies: the session cache's export (runtime/session.luau Scene.Build with Cache), of an `--all-layers`
+        // Frame replies: the session cache's export, of an `--all-layers`
         // run's layers as they are now (a ScreenGui parented or enabled since marked the scene dirty)
         self.story.find_layers(&self.engine);
         let fields = self.header_fields(lua)?;
         let build_layout_before = layout_time(&self.engine);
         {
             let _scope = crate::microprofile::scope("Layout");
-            story::layout(&self.engine, &self.story.roots);
+            super::layout::update_all(&self.engine);
         }
         let mut export_scope = crate::microprofile::scope("Export scene");
         let update = self.cache.build(&self.engine, &self.story.roots);
@@ -486,20 +426,7 @@ impl Session {
         self.layout_time = layout_time(&self.engine) - build_layout_before;
         // Cleared after layout + export: their own writes (Absolute*, TextBounds) are not changes
         self.dirty.set(false);
-        self.dirtied_by.set(None);
         self.dirty_all.set(false);
-        if checking && (!update.nodes.is_empty() || !update.removed.is_empty() || update.layers.is_some() || update.fonts.is_some() || !update.images.is_empty()) {
-            self.dirty_mismatches += 1;
-            let frame = self.engine.state.borrow().sched.frame;
-            eprintln!(
-                "r-interface: R_INTERFACE_SESSION_DIRTY_CHECK: frame {frame}, left clean by the filter, changed the export ({} nodes, {} removed{}{}{})",
-                update.nodes.len(),
-                update.removed.len(),
-                if update.layers.is_some() { ", layers" } else { "" },
-                if update.fonts.is_some() { ", fonts" } else { "" },
-                if update.images.is_empty() { "" } else { ", images" }
-            );
-        }
         if kind == "frame" {
             let links = story::style_link_problems(&self.engine);
             if links != self.style_links {
@@ -525,7 +452,7 @@ impl Session {
         Ok(Json::Object(message))
     }
 
-    /// PresentationSnapshot (only while the client enabled presentation)
+    /// The presentation snapshot (only while the client enabled presentation)
     fn insert_presentation(&self, lua: &Lua, message: &mut Map<String, Json>) {
         if !self.presentation {
             return;
@@ -537,7 +464,7 @@ impl Session {
         }
     }
 
-    /// Reply: every reply carries the clipboard text of a copy / cut since the previous one.
+    /// Every reply carries the clipboard text of a copy / cut since the previous one.
     fn with_clipboard(&self, mut reply: Json) -> Json {
         if let Some(input) = super::input::get(&self.engine)
             && let Some(text) = input.take_clipboard()
@@ -579,7 +506,7 @@ impl Session {
         }
     }
 
-    /// ReplyDelta: what changed since the previous reply (the retained export's update) and the
+    /// What changed since the previous reply (the retained export's update) and the
     /// header when it changed.
     fn delta(&mut self, message: &mut Map<String, Json>, update: super::export::retained::Update, fields: Map<String, Json>) {
         self.last_nodes = update.exported;
@@ -683,7 +610,7 @@ impl Session {
         let _frame_scope = crate::microprofile::scope_detail("Engine frame", events.len() as u64);
         self.stepper.server = server;
         let result = self.frame_stepped(lua, dt, cadence, events, presentation).and_then(|(frames, extra, profile)| {
-            if !self.clean("frame", self.dirty_reading()) || crate::memtrace::reporting() {
+            if !self.clean("frame", self.screen_changed()) || crate::memtrace::reporting() {
                 return self.frame_reply(lua, "frame", frames, extra, profile).map(|reply| TypedFrame { reply: Some(reply), ..TypedFrame::default() });
             }
             Ok(self.typed_clean(lua, frames, &profile))
@@ -724,15 +651,13 @@ impl Session {
                 // Mirror `frame_reply`'s dirty-frame layout and owed-charge settlement without
                 // building or serializing the GUI scene cache until `capture_gui` runs.
                 super::timing::time("fast_boot: layout", || {
-                    let reading = self.dirty_reading();
-                    if !self.clean("frame", reading) {
+                    if !self.clean("frame", self.screen_changed()) {
                         self.story.find_layers(&self.engine);
                         super::layout::update_all(&self.engine);
                         for root in super::export::drawn_roots(&self.engine, &self.story.roots) {
                             super::layout::ensure(&self.engine, root);
                         }
                         self.dirty.set(false);
-                        self.dirtied_by.set(None);
                         self.dirty_all.set(false);
                     }
                 });
@@ -844,13 +769,8 @@ impl Session {
         report.insert("status".into(), Json::String(status));
         report.insert("failure".into(), failure.map(Json::String).unwrap_or(Json::Null));
         report.insert("diagnostics".into(), diagnostics);
-        if is_yielded {
-            if let Some(at) = &self.story.waiting_at {
-                report.insert("waiting".into(), Json::String(at.clone()));
-            }
-            if self.story.wait_in_loop {
-                report.insert("waitingInLoop".into(), Json::Bool(true));
-            }
+        if is_yielded && let Some(at) = &self.story.waiting_at {
+            report.insert("waiting".into(), Json::String(at.clone()));
         }
         Json::Object(report)
     }
@@ -1009,11 +929,7 @@ fn write_reply(out: &mut impl Write, buf: &mut Vec<u8>, mut reply: Json, flush: 
     super::export::prepare_json(&mut reply);
     buf.clear();
     buf.extend_from_slice(PREFIX.as_bytes());
-    if let Err(e) = serde_json::to_writer(&mut *buf, &reply) {
-        buf.clear();
-        buf.extend_from_slice(PREFIX.as_bytes());
-        let _ = write!(buf, "{{\"type\":\"error\",\"message\":\"{e}\"}}");
-    }
+    serde_json::to_writer(&mut *buf, &reply).map_err(std::io::Error::other)?;
     buf.push(b'\n');
     out.write_all(buf)?;
     if flush {
@@ -1220,7 +1136,7 @@ pub fn run_commands(lua: &Lua, session: &mut Session, commands: &[Json], dedup_s
     out.flush().map_err(|e| e.to_string())
 }
 
-/// The stdio session loop (runtime/session.luau without a native transport).
+/// The stdio session loop.
 pub fn run_stdio(lua: &Lua, session: &mut Session) -> Result<(), String> {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -1485,29 +1401,8 @@ pub enum DirtyRule {
     /// A change outside the 3D world, the LayerCollectors' contents, Lighting and what lies outside the DataModel, or one
     /// the retained cache marks in the roots the export draws, not only inside a hidden GuiObject
     World,
-    /// `R_INTERFACE_SESSION_DIRTY_ALL=1`: every change, as before the world's changes were left out
+    /// Every change, as before the world's changes were left out (session_dirty_tests.rs compares `World` with it)
     All,
-    /// `R_INTERFACE_SESSION_DIRTY_CHECK=1`: as `World`, and a frame only `All` marks is built too and reported when it changed
-    /// the export ([`Session::dirty_mismatches`])
-    Check,
-}
-
-/// Whether a built frame's reply prints why the screen GUI was built (`R_INTERFACE_SESSION_BUILT_WHY=1`)
-fn explaining() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("R_INTERFACE_SESSION_BUILT_WHY").is_ok_and(|value| value == "1"))
-}
-
-impl DirtyRule {
-    fn from_env() -> DirtyRule {
-        if super::env::var("R_INTERFACE_SESSION_DIRTY_ALL").as_deref() == Some("1") {
-            DirtyRule::All
-        } else if super::env::var("R_INTERFACE_SESSION_DIRTY_CHECK").as_deref() == Some("1") {
-            DirtyRule::Check
-        } else {
-            DirtyRule::World
-        }
-    }
 }
 
 /// Which instances a session's dirty flag leaves out: strictly inside the 3D world (under Workspace, not Workspace itself)
@@ -1609,24 +1504,17 @@ impl WorldWatch {
 }
 
 /// The process's private bytes as a reply reports them: measured again once [`ProcessBytes::EVERY`] passed since the last
-/// measurement (every time under `R_INTERFACE_MEMTRACE`, whose reports read them beside the live counts, and under
-/// `R_INTERFACE_PROCESS_BYTES_EVERY_FRAME=1`, as every reply did before).
+/// measurement (every time under `R_INTERFACE_MEMTRACE`, whose reports read them beside the live counts).
 #[derive(Default)]
 struct ProcessBytes(std::cell::Cell<Option<(Instant, Option<u64>)>>);
 
 impl ProcessBytes {
     const EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
-    fn every_reply() -> bool {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var("R_INTERFACE_PROCESS_BYTES_EVERY_FRAME").is_ok_and(|value| value == "1"))
-    }
-
     fn get(&self) -> Option<u64> {
         if let Some((at, private)) = self.0.get()
             && at.elapsed() < Self::EVERY
             && !crate::memtrace::reporting()
-            && !Self::every_reply()
         {
             return private;
         }

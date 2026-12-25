@@ -61,7 +61,7 @@ return function(Target)
 
 	-- Build
 	local Built = {}
-	local Column, Y, RowHeight, X = 0, 0, 0, 0
+	local Y, RowHeight, X = 0, 0, 0
 	for _, Spec in Cases do
 		if X + Spec.W > 1180 then
 			X = 0
@@ -76,7 +76,6 @@ return function(Target)
 		Holder.Parent = Target
 		X += Spec.W + 10
 		RowHeight = math.max(RowHeight, Spec.H)
-		Column += 1
 
 		local List = Instance.new("UIListLayout")
 		List.SortOrder = Enum.SortOrder.LayoutOrder
@@ -116,12 +115,6 @@ return function(Target)
 					end
 				end
 				Flex.Parent = Item
-			end
-			if ItemSpec.Min or ItemSpec.Max then
-				local Constraint = Instance.new("UISizeConstraint")
-				Constraint.MinSize = ItemSpec.Min or Vector2.zero
-				Constraint.MaxSize = ItemSpec.Max or Vector2.new(math.huge, math.huge)
-				Constraint.Parent = Item
 			end
 			Item.Parent = Holder
 			table.insert(Items, Item)

@@ -19,41 +19,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_DIRECTORIES, CRATE_DIRECTORY, describeNativeApp, findNativeApp, nativeAppStatus } from "../tools/native-app/config.mjs";
-import { emulatorLink, emulatorSourceFiles } from "../tools/emulator.mjs";
+import { APP_DIRECTORIES, describeNativeApp, findNativeApp, nativeAppStatus } from "../tools/native-app/config.mjs";
 import { isolated } from "./paths.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
-// findNativeApp hashes every source file and the binary; hosts ask often (every live session, every
-// standby), so the answer is kept while none of those files changed (size + mtime).
-let cached = null;
-
-function stampFiles() {
-	const files = [...APP_DIRECTORIES.map(directory => path.join(directory, "manifest.json")), path.join(CRATE_DIRECTORY, "Cargo.toml"), path.join(CRATE_DIRECTORY, "Cargo.lock"),
-		path.join(ROOT, "tools/native-app/config.mjs"), path.join(ROOT, "tools/native-app/build.mjs"), path.join(ROOT, "tools/emulator.mjs"), path.join(ROOT, ".cargo/config.toml")];
-	// A linked engine checkout (tools/emulator.mjs link) counts as sources too
-	const link = emulatorLink();
-	for (const relative of emulatorSourceFiles(link)) files.push(path.join(link, relative));
-	const nativeHost = path.join(ROOT, "tools/native-host");
-	for (const name of fs.existsSync(nativeHost) ? fs.readdirSync(nativeHost) : []) files.push(path.join(nativeHost, name));
-	const walk = dir => {
-		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-			const full = path.join(dir, entry.name);
-			if (entry.isDirectory()) walk(full);
-			else files.push(full);
-		}
-	};
-	walk(path.join(CRATE_DIRECTORY, "src"));
-	return files.map(file => {
-		try {
-			const stat = fs.statSync(file);
-			return `${file}:${stat.size}:${stat.mtimeMs}`;
-		} catch {
-			return `${file}:-`;
-		}
-	}).join("\n");
-}
 
 // --isolated: the manifest's binary, current or not (null: no usable build, the normal path builds one)
 let isolatedChoice;
@@ -92,11 +61,7 @@ export function findEngine() {
 	}
 	// None yet: the build of ensureEngine makes one, and findEngine after it finds it current
 	if (isolated() && isolatedEngine()) return isolatedChoice;
-	const stamp = stampFiles();
-	if (cached && cached.stamp === stamp && fs.existsSync(cached.executable)) return cached.executable;
-	const executable = findNativeApp();
-	cached = executable ? { stamp, executable } : null;
-	return executable;
+	return findNativeApp();
 }
 
 let building = null;

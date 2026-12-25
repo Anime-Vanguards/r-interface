@@ -174,15 +174,21 @@ export function clockSummary(file) {
 	};
 }
 
-// Runs `fn` with R_INTERFACE_CLOCK set to `file` (the offline runtime replays it), or unset when file is null.
-export async function withRecordedClock(file, fn) {
-	const previous = process.env.R_INTERFACE_CLOCK;
-	if (file) process.env.R_INTERFACE_CLOCK = path.resolve(file);
-	else delete process.env.R_INTERFACE_CLOCK;
+// Runs `fn` with the environment variables in `values` set (unset where the value is null or undefined), then puts
+// back what they were.
+export async function withEnv(values, fn) {
+	const apply = ([key, value]) => {
+		if (value === undefined || value === null) delete process.env[key];
+		else process.env[key] = String(value);
+	};
+	const previous = Object.keys(values).map(key => [key, process.env[key]]);
+	Object.entries(values).forEach(apply);
 	try {
 		return await fn();
 	} finally {
-		if (previous === undefined) delete process.env.R_INTERFACE_CLOCK;
-		else process.env.R_INTERFACE_CLOCK = previous;
+		previous.forEach(apply);
 	}
 }
+
+// Runs `fn` with R_INTERFACE_CLOCK set to `file` (the offline runtime replays it), or unset when file is null.
+export const withRecordedClock = async (file, fn) => withEnv({ R_INTERFACE_CLOCK: file ? path.resolve(file) : null }, fn);

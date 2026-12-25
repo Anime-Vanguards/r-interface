@@ -25,8 +25,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed={}", source.join("include/freetype/freetype.h").display());
     // The CMake build's source list (CMakeLists.txt BASE_SRCS) with the default module set of
-    // include/freetype/config/ftmodule.h and the default ftoption.h (no HarfBuzz, PNG, Brotli or bzip2,
-    // like tools/glyphs/build_freetype.mjs's build)
+    // include/freetype/config/ftmodule.h and the default ftoption.h (no HarfBuzz, PNG, Brotli or bzip2)
     let files = [
         "src/autofit/autofit.c",
         "src/base/ftbase.c",

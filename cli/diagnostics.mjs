@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-const asArray = value => (Array.isArray(value) ? value : []);
+export const asArray = value => (Array.isArray(value) ? value : []);
 
 // Paths
 

@@ -25,7 +25,7 @@
 use std::{
     io::{BufRead, Read, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, mpsc},
+    sync::mpsc,
 };
 
 use anyhow::{Context, Result};
@@ -33,25 +33,8 @@ use serde_json::{Value, json};
 
 use super::{FrameTimes, Options, Play};
 
-/// Optional sink overriding stdout for `@@R-INTERFACE` replies (used when `play-standby` wakes over a duplex pipe).
-static REPLY_WRITER: Mutex<Option<Box<dyn Write + Send>>> = Mutex::new(None);
-
-/// Installs or clears an alternate writer for [`reply`]. Passing `None` restores stdout.
-pub fn set_reply_writer(writer: Option<Box<dyn Write + Send>>) {
-    if let Ok(mut guard) = REPLY_WRITER.lock() {
-        *guard = writer;
-    }
-}
-
-/// One reply line on stdout (or the active standby pipe sink).
+/// One reply line on stdout.
 pub fn reply(value: &Value) {
-    if let Ok(mut guard) = REPLY_WRITER.lock()
-        && let Some(writer) = guard.as_mut()
-    {
-        let _ = writeln!(writer, "@@R-INTERFACE {value}");
-        let _ = writer.flush();
-        return;
-    }
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "@@R-INTERFACE {value}");
     let _ = out.flush();
@@ -105,26 +88,22 @@ pub fn reader_from(input: impl Read + Send + 'static) -> mpsc::Receiver<Value> {
 /// The frame times of a run: each part's, and the whole frame's (the interval between frames in a window).
 #[derive(Default)]
 pub struct Stats {
-    frames: std::sync::Mutex<Vec<(FrameTimes, f64)>>,
+    frames: Vec<(FrameTimes, f64)>,
 }
 
 impl Stats {
-    pub fn push(&self, times: FrameTimes, frame: f64) {
-        if let Ok(mut frames) = self.frames.lock() {
-            frames.push((times, frame));
-        }
+    pub fn push(&mut self, times: FrameTimes, frame: f64) {
+        self.frames.push((times, frame));
     }
 
     /// Forgets the frames so far: a measurement from now on (after a run's start, say).
-    pub fn reset(&self) {
-        if let Ok(mut frames) = self.frames.lock() {
-            frames.clear();
-        }
+    pub fn reset(&mut self) {
+        self.frames.clear();
     }
 
     /// p50, p95 and p99 of each part and of the whole frame, in milliseconds; none before a frame.
     pub fn summary(&self) -> Option<Value> {
-        let frames = self.frames.lock().ok()?;
+        let frames = &self.frames;
         if frames.is_empty() {
             return None;
         }
@@ -166,7 +145,7 @@ fn screenshot_file(command: &Value, out: &Path, play: &Play) -> PathBuf {
 }
 
 /// The commands every session takes, a window's or a headless one's (None for those it does not know).
-fn common(play: &mut Play, command: &Value, out: &Path, stats: &Stats) -> Option<Result<Value>> {
+fn common(play: &mut Play, command: &Value, out: &Path, stats: &mut Stats) -> Option<Result<Value>> {
     let name = command.get("cmd").and_then(Value::as_str).unwrap_or("");
     Some(match name {
         "screenshot" => (|| {
@@ -236,7 +215,7 @@ pub fn flags_dir(options: &Options, out: &Path) -> PathBuf {
 }
 
 /// One command between a window's frames ([`super::window`]): a frame's or a step's events go into its next frame.
-pub fn window_command(play: &mut Play, command: &Value, out: &Path, stats: &Stats) -> Value {
+pub fn window_command(play: &mut Play, command: &Value, out: &Path, stats: &mut Stats) -> Value {
     if let Some(result) = common(play, command, out, stats) {
         return result.unwrap_or_else(|error| json!({"type": "error", "message": format!("{error:#}")}));
     }
@@ -266,7 +245,7 @@ pub fn run(options: &Options) -> Result<()> {
 }
 
 /// One command of a headless session (any but `quit`) and its reply. A frame covers `step` seconds unless the command says.
-pub(super) fn headless_command(play: &mut Play, command: &Value, out: &Path, stats: &Stats, step: f64) -> Value {
+pub(super) fn headless_command(play: &mut Play, command: &Value, out: &Path, stats: &mut Stats, step: f64) -> Value {
     let name = command.get("cmd").and_then(Value::as_str).unwrap_or("");
     let result = match common(play, command, out, stats) {
         Some(result) => result,
@@ -323,12 +302,8 @@ pub(super) fn headless_command(play: &mut Play, command: &Value, out: &Path, sta
 /// A headless session on `play` (opened, or replayed to a bundle's moment): `ready` (with `first`'s fields), then the
 /// commands on stdin until `quit` or its end.
 pub fn serve(play: &mut Play, options: &Options, first: Option<Value>) -> Result<()> {
-    serve_with_reader(play, options, first, reader())
-}
-
-/// Like [`serve`], taking commands from a pre-constructed receiver (e.g. a standby wake pipe).
-pub fn serve_with_reader(play: &mut Play, options: &Options, first: Option<Value>, commands: mpsc::Receiver<Value>) -> Result<()> {
-    let stats = Stats::default();
+    let commands = reader();
+    let mut stats = Stats::default();
     let step = 1.0 / options.fps;
     let mut ready = json!({"type": "ready", "viewport": play.viewport(), "scale": play.scale(), "time": play.time(), "features": FEATURES});
     if !play.host.engine.other_clients().is_empty() {
@@ -343,12 +318,11 @@ pub fn serve_with_reader(play: &mut Play, options: &Options, first: Option<Value
     }
     with_output(&mut ready, play);
     reply(&ready);
-    let play = &mut *play;
     for command in commands {
         if command.get("cmd").and_then(Value::as_str) == Some("quit") {
             break;
         }
-        reply(&headless_command(play, &command, &options.out, &stats, step));
+        reply(&headless_command(play, &command, &options.out, &mut stats, step));
     }
     Ok(())
 }
@@ -393,7 +367,7 @@ end
         args.play = true;
         args.engine.repo = Some(repo_dir.to_string_lossy().into_owned());
         args.engine.client_profiles.push(r#"{"playerScripts":false}"#.into());
-        let mut host = crate::engine::cli::Host::start_with(&args, None).unwrap();
+        let mut host = crate::engine::cli::Host::start(&args).unwrap();
         let _ = host.mount(&args).unwrap();
         let read = |host: &crate::engine::cli::Host| {
             let source = r#"

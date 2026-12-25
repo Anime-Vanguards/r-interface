@@ -1,6 +1,3 @@
---
---
---
 -- compare: --viewport 1200x900 --time 0.5 --background 0,0,0
 return function(Target)
 	local Textures = { "rbxasset://textures/explosion.png", "rbxasset://textures/ui/Settings/Help/XboxController.png" }

@@ -86,48 +86,26 @@ pub struct ProcessCounters {
 pub fn process_counters() -> Option<ProcessCounters> {
     #[cfg(windows)]
     {
-        #[repr(C)]
-        #[derive(Default)]
-        struct Counters {
-            cb: u32,
-            page_fault_count: u32,
-            peak_working_set_size: usize,
-            working_set_size: usize,
-            quota_peak_paged_pool_usage: usize,
-            quota_paged_pool_usage: usize,
-            quota_peak_non_paged_pool_usage: usize,
-            quota_non_paged_pool_usage: usize,
-            pagefile_usage: usize,
-            peak_pagefile_usage: usize,
-            private_usage: usize,
-        }
-        unsafe extern "system" {
-            fn GetCurrentProcess() -> isize;
-            fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
-        }
-        let mut counters = Counters { cb: std::mem::size_of::<Counters>() as u32, ..Default::default() };
-        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        use windows_sys::Win32::{
+            Foundation::FILETIME,
+            System::{
+                ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+                Threading::{GetCurrentProcess, GetCurrentThread, GetThreadTimes},
+            },
+        };
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), counters.cb) };
         if ok == 0 {
             return None;
         }
-        #[repr(C)]
-        #[derive(Default)]
-        struct FileTime {
-            low: u32,
-            high: u32,
-        }
-        unsafe extern "system" {
-            fn GetCurrentThread() -> isize;
-            fn GetThreadTimes(thread: isize, created: *mut FileTime, exited: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
-        }
-        let [mut created, mut exited, mut kernel, mut user] = [(); 4].map(|_| FileTime::default());
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
         // SAFETY: the current thread's pseudo handle and four out-pointers that live across the call
         let timed = unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) } != 0;
-        let ms = |time: &FileTime| if timed { ((u64::from(time.high) << 32) | u64::from(time.low)) as f64 / 10_000.0 } else { 0.0 };
+        let ms = |time: &FILETIME| if timed { ((u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)) as f64 / 10_000.0 } else { 0.0 };
         Some(ProcessCounters {
-            private: counters.private_usage as u64,
-            working_set: counters.working_set_size as u64,
-            faults: counters.page_fault_count,
+            private: counters.PrivateUsage as u64,
+            working_set: counters.WorkingSetSize as u64,
+            faults: counters.PageFaultCount,
             thread_user_ms: ms(&user),
             thread_kernel_ms: ms(&kernel),
         })

@@ -1,6 +1,4 @@
-//! Export tests: ports of runtime/tests/export_cache.luau, export_order.luau and
-//! scene_presentation.luau, and tools/tests/rotation_clipping.luau. The scripts run in the Rust
-//! engine with test hooks as globals (the Luau tests' direct Scene / Layout / Hit calls):
+//! Export tests. The scripts run in the engine with test hooks as globals:
 //!   Check(root, name)   Layout.UpdateAll, a build of the test's retained cache (Scene.Build with
 //!                       the cache), then the comparison with a one-shot build (Scene.Build without
 //!                       one) the Luau tests make: same node count, every node the same (without
@@ -14,23 +12,9 @@
 //!   Id(object)          the node id (creation serial)
 //!   Contains(object, x, y) / GroupCulled(object)   Hit.Contains / Entry.Groups[1].Culled
 //!
-//! The Rust retained export returns what the client does not hold yet (runtime/session.luau
-//! ReplyDelta: rebuilt nodes as whole nodes or patches, removed ids, changed draw lists), so the
-//! hooks keep the client's view (patches merged, removed ids dropped) and compare that. Where the
-//! Luau tests inspect cache internals (Cache.Branches / Cache.Nodes[..].Node identity) the ports
-//! assert the observable equivalent: the node was not rebuilt (absent from the build's nodes).
-//!
-//! scene_presentation's `presentation` header checks run through the in-process session (the Rust
-//! header is written by `Session::delta`, not by the export).
-//!
-//! Not portable (Luau cache design the Rust port does not have):
-//! - export_cache's Structured cache (native scene without nodeJson), SerializeTime, per-entry
-//!   Json / StaticJson, the branch reference bound and the transport switch: the Rust cache keeps no
-//!   JSON strings or branches; nodes are serde_json values the session serializes. The "stale
-//!   serialized node" checks reduce to value equality with the one-shot build.
-//! - rotation_clipping's mode transitions on one cache (Layout.ClipsDescendantsSupportsRotation
-//!   toggled at runtime): the Rust option is fixed per engine (`Options`), so each mode runs on
-//!   its own engine and cache.
+//! The retained export returns what the client does not hold yet (rebuilt nodes whole or as patches,
+//! removed ids, changed draw lists), so the hooks merge each update into a client's view and compare
+//! that. The `presentation` header is written by `Session::delta`: its checks run through a session.
 
 use std::{
     cell::{Cell, RefCell},
@@ -41,30 +25,13 @@ use std::{
 use mlua::prelude::*;
 use serde_json::{Map, Value as Json};
 
-use super::{Records, build, retained::{Retained, Update}};
+use super::{build, retained::{Retained, Update}};
 use crate::engine::{
-    Engine, InstanceId, Options,
-    input::{self, hit},
+    Engine, Options,
+    input::{self, hit, tests::{id_of, start_options, to_lua}},
     layout,
     lua::{self as engine_lua, globals::CallOutcome},
 };
-
-fn start(options: Options) -> (Lua, Rc<Engine>) {
-    let engine = crate::engine::new_engine(options).expect("engine");
-    let lua = Lua::new();
-    crate::engine::start_for_test(&lua, &engine).expect("start");
-    engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
-    (lua, engine)
-}
-
-fn to_lua(lua: &Lua, value: &Json) -> LuaResult<LuaValue> {
-    let options = LuaSerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false).set_array_metatable(false);
-    lua.to_value_with(value, options)
-}
-
-fn id_of(value: &LuaValue) -> LuaResult<InstanceId> {
-    engine_lua::instance_id(value).ok_or_else(|| LuaError::runtime("instance expected"))
-}
 
 /// What the client holds after applying every build's update.
 #[derive(Default)]
@@ -154,7 +121,7 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
             let mut client = client.borrow_mut();
             let rebuilt = client.apply(update).map_err(fail)?;
             if compare {
-                let fresh = build(&engine, &[root], &Records::default(), Map::new());
+                let fresh = build(&engine, &[root], Map::new());
                 client.compare(&fresh, presentation.get()).map_err(fail)?;
             }
             let result = lua.create_table()?;
@@ -183,7 +150,7 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
         let engine = engine.clone();
         let f = lua.create_function(move |lua, root: LuaValue| {
             layout::update_all(&engine);
-            to_lua(lua, &build(&engine, &[id_of(&root)?], &Records::default(), Map::new()))
+            to_lua(lua, &build(&engine, &[id_of(&root)?], Map::new()))
         })?;
         env.raw_set("Fresh", f)?;
     }
@@ -243,7 +210,7 @@ pub(super) fn run(options: Options, source: &str, globals: &[(&str, bool)]) {
 }
 
 fn run_with_text(options: Options, source: &str, globals: &[(&str, bool)], text: Option<crate::engine::text::TextEngine>) {
-    let (lua, engine) = start(options);
+    let (lua, engine) = start_options(options);
     if let Some(text) = text {
         use crate::engine::GuiEngine;
         *engine.text().borrow_mut() = Some(text);
@@ -719,7 +686,7 @@ fn export_mixed_pens_after_a_combining_mark() {
     use crate::engine::text::{FontPaths, Glyph, LayoutParams, TextEngine, layout::round_pen};
 
     let absent = "no-fonts-for-export-test".to_string();
-    let mut text = TextEngine::new(FontPaths { root: absent.clone(), cache: absent.clone(), content_root: Some(absent), fonts: None });
+    let mut text = TextEngine::new(FontPaths { cache: absent.clone(), content_root: Some(absent), fonts: None });
     let family = "rbxasset://fonts/families/SourceSansPro.json";
     let face = text.fonts.register_test_face(family);
     // Fix the advances at the shaping boundary. The label still truncates, reorders
@@ -1300,8 +1267,7 @@ local function Nodes(Result)
 	for _, Node in Result.nodes do ByName[Node.name] = Node end
 	return ByName
 end
--- The Luau test alternates the mode on one cache (true, false, true); here the mode is the
--- engine's option, so the same checks run twice on this engine's cache.
+-- (twice: the second round runs on the cache the first one filled)
 for _ = 1, 2 do
 	local Result = Export(Root)
 	local N = Nodes(Result)
@@ -1480,16 +1446,14 @@ fn path2d_legacy_rotation_clipping_has_no_clip() {
 }
 
 
-fn viewport_snapshots(roots: Option<&std::path::Path>) -> Vec<Json> {
+fn viewport_snapshots(root: &std::path::Path) -> Vec<Json> {
     let out = std::env::temp_dir().join(format!("r-interface-viewport-snapshot-{}.json", std::process::id()));
     let fixture = crate::engine::default_repo().join("fixtures/viewport-models.luau");
     let mut args: Vec<String> = ["--fixture", &fixture.to_string_lossy(), "--viewport", "820x360", "--scale", "1.5", "--time", "0", "--dump-scene", &out.to_string_lossy()]
         .iter()
         .map(|s| s.to_string())
         .collect();
-    if let Some(root) = roots {
-        args.extend(["--roots".to_string(), root.to_string_lossy().into_owned()]);
-    }
+    args.extend(["--roots".to_string(), root.to_string_lossy().into_owned()]);
     let parsed = crate::engine::cli::parse(&args).expect("args");
     assert_eq!(crate::engine::cli::run(parsed).expect("render"), 0);
     let scene: Json = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
@@ -1508,7 +1472,7 @@ fn viewport_snapshot_is_logical_size_over_its_fill_with_the_places_materials() {
         let project = std::env::temp_dir().join(format!("r-interface-viewport-materials-{name}-{}", std::process::id()));
         std::fs::create_dir_all(project.join("src")).unwrap();
         std::fs::write(project.join("r-interface.json"), config).unwrap();
-        let snapshots = viewport_snapshots(Some(&project.join("src")));
+        let snapshots = viewport_snapshots(&project.join("src"));
         let _ = std::fs::remove_dir_all(&project);
         snapshots
     };

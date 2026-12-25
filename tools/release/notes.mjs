@@ -1,7 +1,6 @@
 // The release notes: the public commit subjects since the previous release tag, then how to
 // install and verify the release and where its source is. For the canary, a build of main: the
-// commit, when it was built, and the commits since the latest version release. Both open with the
-// rename's old and new names (docs/renamed.md) while the release they follow is from before it.
+// commit, when it was built, and the commits since the latest version release.
 //
 //   node tools/release/notes.mjs --tag v0.1.0 --out release-notes.md
 //   node tools/release/notes.mjs --tag canary --run <id> --run-date <time> --out release-notes.md
@@ -15,18 +14,6 @@ const REPOSITORY = "https://github.com/Anime-Vanguards/r-interface";
 export const CANARY = "canary";
 // The canary lists at most this many commit subjects; the comparison link shows them all
 const CANARY_SUBJECTS = 100;
-// The rename's old and new names
-export const RENAMED = "docs/renamed.md";
-
-// A "## Renamed" section from HEAD's docs/renamed.md (its title left out), when the release `since` (a tag) is from
-// before the rename: its tree has no such file. So the first release after the rename opens with it, and the canary
-// while that release is the latest. Empty otherwise, and with no release before.
-export function renamedSection(git, since) {
-	const has = rev => git(["ls-tree", "--name-only", rev, "--", RENAMED]) !== "";
-	if (!since || has(since) || !has("HEAD")) return "";
-	const body = git(["show", `HEAD:${RENAMED}`]).replace(/\r\n/g, "\n").replace(/^# [^\n]*\n+/, "").trim();
-	return `## Renamed\n\n${body}\n\n`;
-}
 
 export function notes(root, tag) {
 	version(root, tag);
@@ -45,7 +32,7 @@ export function notes(root, tag) {
 
 	return `# r-interface ${tag}
 
-${renamedSection(git, previousTag)}${subjects.map(subject => `- ${subject}`).join("\n")}
+${subjects.map(subject => `- ${subject}`).join("\n")}
 
 ## Installing
 
@@ -115,7 +102,7 @@ This is a build of main, not a release, and it may break: for a release, see [Re
 Commit: [${commit.slice(0, 10)}](${REPOSITORY}/commit/${commit}) on main
 Built: ${runDate.slice(0, 10)} ${runDate.slice(11, 16)} UTC, by [release run ${runId}](${REPOSITORY}/actions/runs/${runId}), which tested every platform
 
-${renamedSection(git, latest)}${changes}
+${changes}
 
 ## Downloading
 

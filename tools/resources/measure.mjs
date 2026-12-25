@@ -35,7 +35,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { measure } from "./lib/tree.mjs";
 import { watch } from "./lib/dirs.mjs";
-import { check, entryFrom, platformKey, readBaseline, tooNoisy, verdict, writeBaseline } from "./lib/budget.mjs";
+import { check, entryFrom, median, platformKey, readBaseline, tooNoisy, verdict, writeBaseline } from "./lib/budget.mjs";
 import { markdown, text } from "./lib/report.mjs";
 import * as suite from "./suite.mjs";
 
@@ -92,12 +92,6 @@ function baseEnv() {
 		env[key] = value;
 	}
 	return env;
-}
-
-function median(values) {
-	const sorted = [...values].sort((a, b) => a - b);
-	const mid = Math.floor(sorted.length / 2);
-	return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 // One workload, once: its preparation (not measured), the measured command, its folders

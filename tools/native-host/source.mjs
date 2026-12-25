@@ -78,5 +78,4 @@ export async function prepareNativeSource(work, { stdio = "inherit" } = {}) {
 		runNativeCommand(TAR, ["-xzf", freetypeArchive, "--strip-components=1", "-C", freetype], work, process.env, stdio);
 		fs.writeFileSync(stampFile, JSON.stringify({ archive: sha256, ...treeStamp(freetype) }));
 	}
-	return { work, freetype, freetypeArchive };
 }

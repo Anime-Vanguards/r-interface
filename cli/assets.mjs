@@ -88,27 +88,6 @@ export async function accountAccess() {
 	}
 }
 
-export function sniff(buffer) {
-	if (buffer.length >= 8 && buffer.readUInt32BE(0) === 0x89504e47) return { ext: ".png", kind: "image", mime: "image/png" };
-	if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return { ext: ".jpg", kind: "image", mime: "image/jpeg" };
-	if (buffer.length >= 6 && buffer.subarray(0, 6).toString("ascii").startsWith("GIF8")) return { ext: ".gif", kind: "image", mime: "image/gif" };
-	if (buffer.length >= 12 && buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP") return { ext: ".webp", kind: "image", mime: "image/webp" };
-	if (buffer.length >= 2 && buffer.subarray(0, 2).toString("ascii") === "BM") return { ext: ".bmp", kind: "image", mime: "image/bmp" };
-	if (buffer.length >= 4) {
-		const tag = buffer.subarray(0, 4).toString("latin1");
-		if (tag === "\x00\x01\x00\x00" || tag === "true") return { ext: ".ttf", kind: "font", mime: "font/ttf" };
-		if (tag === "OTTO") return { ext: ".otf", kind: "font", mime: "font/otf" };
-		if (tag === "ttcf") return { ext: ".ttc", kind: "font", mime: "font/collection" };
-	}
-	const head = buffer.subarray(0, 64).toString("utf8").trimStart();
-	if (head.startsWith("{") || head.startsWith("[")) return { ext: ".json", kind: "json", mime: "application/json" };
-	if (head.startsWith("<roblox!")) return { ext: ".rbxm", kind: "model", mime: "application/octet-stream" };
-	// a Roblox archive: a ZIP holding a place or model (native/src/resolve.rs sniff)
-	if (buffer.length >= 4 && ["PK\x03\x04", "PK\x05\x06"].includes(buffer.subarray(0, 4).toString("latin1"))) return { ext: ".rbx", kind: "model", mime: "application/zip" };
-	if (head.startsWith("<roblox") || head.startsWith("<?xml")) return { ext: ".rbxmx", kind: "model", mime: "application/xml" };
-	return { ext: ".bin", kind: "unknown", mime: "application/octet-stream" };
-}
-
 // A cache file is replaced, never rewritten in place: render directories hard-link cache files
 // (native/src/story_render.rs link_or_copy), and a link must keep the content it was made with.
 function writeAtomic(file, body) {
@@ -147,7 +126,7 @@ export function storeStudioImage(assetId, png) {
 	if (cached !== file || sha256(fs.readFileSync(cached)) !== sha256(png)) writeAtomic(file, png);
 	if (cached && cached !== file) fs.rmSync(cached, { force: true });
 	recordDownload(file, png, { source: "studio" });
-	return { file, ...sniff(png) };
+	return { file, ext: ".png", kind: "image", mime: "image/png" };
 }
 
 // Files that matched their record, by the size and modification time they had then

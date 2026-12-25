@@ -34,6 +34,7 @@ use std::{
 
 use crate::{
     js::{self, Json},
+    serve::story_slug,
     story_args::{Args, Context, Failure, Opt},
 };
 
@@ -86,7 +87,7 @@ pub fn list_stories(context: &Context, args: &Args) -> Result<Vec<PathBuf>, Stri
         walk(Path::new(&root), false, &mut results)?;
     }
     if context.has_mounts(args) {
-        for mount in context.run_mounts(args, &mut |path| Ok(path))? {
+        for mount in context.run_mounts(args)? {
             let value = Path::new(&mount.value);
             if !mount.instance && listed(value).is_dir() {
                 walk(value, false, &mut results)?;
@@ -132,18 +133,6 @@ fn matches_filter(project: &Path, file: &Path, filter: &str) -> bool {
     let key = story_key(project, file).to_lowercase();
     let whole = file.to_string_lossy().to_lowercase().replace('\\', "/");
     parts.is_empty() || parts.iter().any(|part| key.contains(part.as_str()) || (Path::new(part).is_absolute() && whole.starts_with(part.as_str())))
-}
-
-/// A story's output folder name: its key's folders joined with dots (short, so Windows paths stay well under MAX_PATH)
-fn story_slug(key: &str) -> String {
-    let mut slug = key.to_string();
-    if slug.len() >= 2 && slug.as_bytes()[0].is_ascii_alphabetic() && slug.as_bytes()[1] == b':' {
-        slug.drain(..2);
-    }
-    if let Some(stem) = slug.strip_suffix(".story.luau").or_else(|| slug.strip_suffix(".story.lua")) {
-        slug = stem.to_string();
-    }
-    slug.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>().join(".")
 }
 
 /// Every story of the project with the place whose roots mount it (a story under a root two places share is listed
@@ -910,12 +899,17 @@ fn write(file: &Path, text: &str) -> Result<(), String> {
     std::fs::write(file, text).map_err(|error| format!("{}: {error}", file.display()))
 }
 
-/// The sweep: renders the stories, writes report.json and summary.md, and returns the report
-pub fn sweep(context: &Context, args: &Args) -> Result<Json, Failure> {
-    let out_root = match args.value("--out") {
+/// The folder a sweep writes into
+fn out_root(context: &Context, args: &Args) -> PathBuf {
+    match args.value("--out") {
         Some(out) => context.resolve(&out),
         None => context.out.join("sweep"),
-    };
+    }
+}
+
+/// The sweep: renders the stories, writes report.json and summary.md, and returns the report
+pub fn sweep(context: &Context, args: &Args) -> Result<Json, Failure> {
+    let out_root = out_root(context, args);
     let cpus = std::thread::available_parallelism().map_or(1, |count| count.get());
     let jobs = Some(args.number("--jobs")).filter(|jobs| *jobs != 0.0 && !jobs.is_nan()).unwrap_or((cpus / 3).clamp(1, 8) as f64).max(1.0);
     let timeout = Some(args.number("--timeout")).filter(|timeout| *timeout != 0.0 && !timeout.is_nan()).unwrap_or(90.0).max(5.0);
@@ -1132,10 +1126,6 @@ pub fn cli(argv: &[String]) -> i32 {
     let run = || -> Result<Json, Failure> {
         let (context, args) = Context::new(argv)?;
         let report = sweep(&context, &args)?;
-        let out_root = match args.value("--out") {
-            Some(out) => context.resolve(&out),
-            None => context.out.join("sweep"),
-        };
         let totals = report.get("totals");
         let top = |list: &str, name: &str| -> Vec<String> { totals.get(list).items().iter().take(10).map(|item| format!("{} {}", item.get("stories").text(), item.get(name).text())).collect() };
         Ok(Json::object()
@@ -1145,7 +1135,7 @@ pub fn cli(argv: &[String]) -> i32 {
             .with("topCauses", top("causes", "cause"))
             .with("topUnemulated", top("unemulated", "member"))
             .with("seconds", totals.get("seconds").clone())
-            .with("report", out_root.join("summary.md").as_path()))
+            .with("report", out_root(&context, &args).join("summary.md").as_path()))
     };
     match run() {
         Ok(headline) => {

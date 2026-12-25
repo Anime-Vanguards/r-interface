@@ -128,7 +128,7 @@ impl Session {
 
     /// Steps the session (the server, then each client that has not left: the emulator's step_pair) until its clock reaches
     /// `at`
-    fn step_to(&self, lua: &Lua, engine: &Rc<Engine>, at: f64) -> LuaResult<()> {
+    pub fn step_to(&self, lua: &Lua, engine: &Rc<Engine>, at: f64) -> LuaResult<()> {
         while self.now(engine) + 1e-9 < at {
             scheduler::step(lua, engine, None)?;
         }
@@ -212,11 +212,6 @@ impl Session {
         drain(&mut queue, &mut failures, due)?;
         self.step_to(lua, engine, until)?;
         if failures.is_empty() { Ok(()) } else { Err(LuaError::runtime(failures.join("; "))) }
-    }
-
-    /// The run's frames to `until` with no actions
-    pub fn run_until(&self, lua: &Lua, engine: &Rc<Engine>, until: f64) -> LuaResult<()> {
-        self.step_to(lua, engine, until)
     }
 
     /// After the last frame: the first harness entry that failed, on any side (each failed entry's error line on its side), and a

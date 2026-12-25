@@ -20,20 +20,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from rasterize import FontFace, bitmap_rows, render_stroked  # noqa: E402
 import freetype  # noqa: E402
 import text_gradient as tg  # noqa: E402
-
-
-def arg(name, default=None):
-    if name in sys.argv:
-        return sys.argv[sys.argv.index(name) + 1]
-    return default
-
-
-def snap(v):
-    return math.floor(v + 0.5)
-
-
-def quantize(c):
-    return min(255, math.floor(c * 256))
+from text_gradient import quantize  # noqa: E402
+from text_subpixel import arg, snap  # noqa: E402
 
 
 def stroke_radius(thickness, scale):
@@ -118,7 +106,7 @@ def model(scene, node, options):
             grect = [rect[0] - grow, rect[1] - grow, rect[2] + 2 * grow, rect[3] + 2 * grow]
         if not gradient and options.get("label_gradient_on_stroke") and node.get("gradient"):
             gradient = node["gradient"]
-        draws += tg.glyph_draws(scene, node, scolor, salpha, gradient, grect, pieces)
+        draws += tg.glyph_draws(scolor, salpha, gradient, grect, pieces)
     fills = glyph_pieces(scene, node)
     everything += fills
     runs = text.get("runs") or []
@@ -129,7 +117,7 @@ def model(scene, node, options):
         if run.get("transparency") is not None:
             run_alpha = min(255, math.floor((1 - run["transparency"]) * (1 - (text.get("transparency") or 0)) * 256))
         if run_alpha > 0:
-            draws += tg.glyph_draws(scene, node, run_color, run_alpha, node.get("gradient"), rect, [piece[:3]])
+            draws += tg.glyph_draws(run_color, run_alpha, node.get("gradient"), rect, [piece[:3]])
     if not everything:
         return None
     x0 = min(p[0] for p in everything) - 2

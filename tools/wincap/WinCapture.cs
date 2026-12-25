@@ -1,7 +1,6 @@
 using System.Linq;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
@@ -99,10 +98,7 @@ public static class WinCapture
 	public struct RECT { public int Left, Top, Right, Bottom; }
 
 	[DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-	[DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
-	[DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hWnd, ref Point point);
 	[DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
-	[DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hWnd);
 	[DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
 	[DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 	[DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
@@ -110,47 +106,12 @@ public static class WinCapture
 	[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 	[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
-	[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, StringBuilder text, int count);
 	delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
 	public static void MakeDpiAware()
 	{
 		// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 		SetProcessDpiAwarenessContext(new IntPtr(-4));
-	}
-
-	public static string Describe(int processId)
-	{
-		MakeDpiAware();
-		var builder = new StringBuilder();
-		EnumWindows((hWnd, _) =>
-		{
-			uint pid;
-			GetWindowThreadProcessId(hWnd, out pid);
-			if (pid != processId || !IsWindowVisible(hWnd)) return true;
-			RECT rect;
-			GetWindowRect(hWnd, out rect);
-			var title = new StringBuilder(512);
-			GetWindowText(hWnd, title, 512);
-			var cls = new StringBuilder(256);
-			GetClassName(hWnd, cls, 256);
-			builder.AppendLine(String.Format("top {0} class={1} title={2} rect={3},{4},{5},{6} dpi={7} iconic={8}", hWnd, cls, title, rect.Left, rect.Top, rect.Right, rect.Bottom, GetDpiForWindow(hWnd), IsIconic(hWnd)));
-			EnumChildWindows(hWnd, (child, __) =>
-			{
-				RECT childRect;
-				GetWindowRect(child, out childRect);
-				var childCls = new StringBuilder(256);
-				GetClassName(child, childCls, 256);
-				var childTitle = new StringBuilder(256);
-				GetWindowText(child, childTitle, 256);
-				int w = childRect.Right - childRect.Left, h = childRect.Bottom - childRect.Top;
-				if (w > 300 && h > 300 && IsWindowVisible(child))
-					builder.AppendLine(String.Format("  child {0} class={1} title={2} rect={3},{4} {5}x{6}", child, childCls, childTitle, childRect.Left, childRect.Top, w, h));
-				return true;
-			}, IntPtr.Zero);
-			return true;
-		}, IntPtr.Zero);
-		return builder.ToString();
 	}
 
 	// Finds the Studio viewport: the last visible descendant window of the process's main window

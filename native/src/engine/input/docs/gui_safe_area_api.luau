@@ -3,8 +3,6 @@
 -- from the core UI area's corner (851 x 392 with a 59 px camera notch on the left and a 58 px top bar), with 59 px cut on the right and
 -- 21 px at the bottom. From create.roblox.com/docs/reference/engine.
 
-local GuiService = game:GetService("GuiService")
-local PlayerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 local SCREEN = Vector2.new(851, 392)
 local LEFT, RIGHT, BOTTOM, BAR = 59, 59, 21, 58
 local SAFE = SCREEN - Vector2.new(LEFT + RIGHT, BOTTOM)

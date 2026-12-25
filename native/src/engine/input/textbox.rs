@@ -236,7 +236,6 @@ fn redo(cx: &Cx, id: InstanceId) {
     }
 }
 
-/// TextBox.FocusedBox
 pub(crate) fn focused_box(cx: &Cx) -> Option<InstanceId> {
     let focused = cx.i.text.focused.get()?;
     let destroyed = cx.engine.state.borrow().dom.get(focused).is_some_and(|i| i.has(flags::DESTROYED));
@@ -262,10 +261,6 @@ fn reset_blink(cx: &Cx, id: InstanceId) {
     cx.repaint(id);
 }
 
-fn cursor_value(cx: &Cx, id: InstanceId, name: crate::engine::NameId) -> Option<f64> {
-    cx.number(id, name)
-}
-
 fn set_cursor(cx: &Cx, id: InstanceId, cursor: f64, selection: Option<f64>) {
     set_cursor_with(cx, id, cursor, selection, true);
 }
@@ -289,10 +284,10 @@ fn set_cursor_with(cx: &Cx, id: InstanceId, cursor: f64, selection: Option<f64>,
     let n = &cx.i.n;
     cx.i.text.opener.set(None);
     internally(cx, || {
-        if cursor_value(cx, id, n.CursorPosition) != Some(cursor) {
+        if cx.number(id, n.CursorPosition) != Some(cursor) {
             cx.set(id, n.CursorPosition, Value::Number(cursor));
         }
-        if cursor_value(cx, id, n.SelectionStart) != Some(start) {
+        if cx.number(id, n.SelectionStart) != Some(start) {
             cx.set(id, n.SelectionStart, Value::Number(start));
         }
     });
@@ -655,7 +650,6 @@ fn on_opener(text: &TextState, id: InstanceId, cursor: f64) -> bool {
 
 // Focus
 
-/// TextBox.Focus(Box, Reason, Input)
 pub(crate) fn focus(cx: &Cx, id: InstanceId, capture: bool, input_object: Option<InstanceId>) {
     let current = focused_box(cx);
     if current == Some(id) {
@@ -712,7 +706,7 @@ pub(crate) fn unfocus(cx: &Cx, id: InstanceId, enter_pressed: bool, input_object
 // Mouse
 
 /// A mouse-button press whose sink is the TextBox `id` at logical (x, y).
-pub(crate) fn press(cx: &Cx, id: InstanceId, x: f64, y: f64, input_object: InstanceId) -> LuaResult<()> {
+pub(crate) fn press(cx: &Cx, id: InstanceId, x: f64, y: f64, input_object: InstanceId) {
     let now = cx.now();
     let mut count = 1;
     if let Some(previous) = *cx.i.text.last_click.borrow() {
@@ -744,18 +738,16 @@ pub(crate) fn press(cx: &Cx, id: InstanceId, x: f64, y: f64, input_object: Insta
     }
     // Measured: a click in the box ends the undo run (the next input edit starts a step)
     history_break(cx, id);
-    Ok(())
 }
 
 /// Mouse moved with the button held after a press in the focused box: extend the selection.
-pub(crate) fn drag(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
-    let Some(id) = focused_box(cx) else { return Ok(()) };
-    let Some(anchor) = cx.i.text.drag_anchor.get() else { return Ok(()) };
+pub(crate) fn drag(cx: &Cx, x: f64, y: f64) {
+    let Some(id) = focused_box(cx) else { return };
+    let Some(anchor) = cx.i.text.drag_anchor.get() else { return };
     let (cursor, opener) = cursor_at(cx, id, x, y);
     set_cursor(cx, id, cursor, Some(anchor));
     set_opener(cx, id, cursor, opener);
     history_break(cx, id);
-    Ok(())
 }
 
 pub(crate) fn release(cx: &Cx) {
@@ -814,21 +806,21 @@ fn editable(cx: &Cx, id: InstanceId) -> bool {
 /// Typed text (the `text` event): replaces the selection or inserts at the caret. A client keeps typed
 /// carriage returns and newlines in a single-line box too (measured: "\n", "\r" and "\r\n" sent as text input
 /// are inserted as they are); the Return key is what submits one.
-pub(crate) fn type_text(cx: &Cx, typed: &[u8]) -> bool {
-    insert_text(cx, typed, false)
+pub(crate) fn type_text(cx: &Cx, typed: &[u8]) {
+    insert_text(cx, typed, false);
 }
 
 /// Inserts at the caret; `single_line_strip`: a single-line box drops "\r" and "\n" (pastes, not measured).
-fn insert_text(cx: &Cx, typed: &[u8], single_line_strip: bool) -> bool {
-    let Some(id) = focused_box(cx) else { return false };
+fn insert_text(cx: &Cx, typed: &[u8], single_line_strip: bool) {
+    let Some(id) = focused_box(cx) else { return };
     if !editable(cx, id) || typed.is_empty() {
-        return false;
+        return;
     }
     let mut typed = typed.to_vec();
     if single_line_strip && !cx.is_true(id, cx.i.n.MultiLine) {
         typed.retain(|&b| b != b'\r' && b != b'\n');
         if typed.is_empty() {
-            return true;
+            return;
         }
     }
     let (from, to) = match selection(cx, id) {
@@ -839,7 +831,6 @@ fn insert_text(cx: &Cx, typed: &[u8], single_line_strip: bool) -> bool {
         }
     };
     replace(cx, id, from, to, &typed);
-    true
 }
 
 /// Line-relative caret moves for MultiLine boxes: the caret place on the next line nearest to the caret's x, the
@@ -915,9 +906,9 @@ fn line_bounds(value: &[u8], cursor: f64) -> (f64, f64) {
     (start, finish)
 }
 
-/// A key press while a box is focused; true when the box used it.
-pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: InstanceId) -> LuaResult<bool> {
-    let Some(id) = focused_box(cx) else { return Ok(false) };
+/// A key press while a box is focused.
+pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: InstanceId) {
+    let Some(id) = focused_box(cx) else { return };
     let n = &cx.i.n;
     let value = cx.text(id);
     let len = value.len() as f64;
@@ -949,14 +940,13 @@ pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: 
         "Return" | "KeypadEnter" => {
             if cx.is_true(id, n.MultiLine) && edit {
                 type_text(cx, b"\n");
-                return Ok(true);
+                return;
             }
             unfocus(cx, id, true, Some(input_object), true);
-            Ok(true)
         }
         "Backspace" => {
             if !edit {
-                return Ok(true);
+                return;
             }
             if let Some((from, to)) = range {
                 replace(cx, id, from, to, b"");
@@ -964,11 +954,10 @@ pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: 
                 let target = if ctrl { word_left(&value, cursor) } else { previous_boundary(&value, cursor) };
                 replace(cx, id, target, cursor, b"");
             }
-            Ok(true)
         }
         "Delete" => {
             if !edit {
-                return Ok(true);
+                return;
             }
             if let Some((from, to)) = range {
                 replace(cx, id, from, to, b"");
@@ -976,29 +965,24 @@ pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: 
                 let target = if ctrl { word_end(&value, cursor) } else { next_boundary(&value, cursor) };
                 replace(cx, id, cursor, target, b"");
             }
-            Ok(true)
         }
         "Left" => {
             match range {
                 Some((from, _)) if !shift => set_cursor(cx, id, from, Some(-1.0)),
                 _ => move_to(if ctrl { word_left(&value, cursor) } else { previous_boundary(&value, cursor) }),
             }
-            Ok(true)
         }
         "Right" => {
             match range {
                 Some((_, to)) if !shift => set_cursor(cx, id, to, Some(-1.0)),
                 _ => move_to(if ctrl { word_right(&value, cursor) } else { next_boundary(&value, cursor) }),
             }
-            Ok(true)
         }
         "Home" => {
             move_line_end(if ctrl { 1.0 } else { line_ends(cx, id, &value, cursor).0 });
-            Ok(true)
         }
         "End" => {
             move_line_end(if ctrl { len + 1.0 } else { line_ends(cx, id, &value, cursor).1 });
-            Ok(true)
         }
         "Up" | "Down" => {
             let target = if cx.is_true(id, n.MultiLine) { vertical_move(cx, id, cursor, if key_name == "Up" { -1 } else { 1 }) } else { None };
@@ -1015,17 +999,14 @@ pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: 
                 }
                 None => set_cursor(cx, id, cursor, Some(-1.0)),
             }
-            Ok(true)
         }
         "Escape" => {
             // Measured: FocusLost(false, the key's input), as a click elsewhere releases it
             unfocus(cx, id, false, Some(input_object), true);
-            Ok(true)
         }
         "A" if ctrl => {
             set_cursor(cx, id, len + 1.0, Some(1.0));
             history_break(cx, id);
-            Ok(true)
         }
         "C" | "X" if ctrl => {
             // Measured: the selection's text as it is (newlines, tabs and carriage returns kept); a SelectionStart equal
@@ -1039,7 +1020,6 @@ pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: 
                     replace(cx, id, from, to, b"");
                 }
             }
-            Ok(true)
         }
         "Z" if ctrl => {
             if shift {
@@ -1047,18 +1027,15 @@ pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: 
             } else {
                 undo(cx, id);
             }
-            Ok(true)
         }
         "Y" if ctrl => {
             redo(cx, id);
-            Ok(true)
         }
         "V" if ctrl => {
             let clipboard = cx.i.text.clipboard.borrow().clone();
             insert_text(cx, &clipboard, true);
-            Ok(true)
         }
-        _ => Ok(false),
+        _ => {}
     }
 }
 
@@ -1215,9 +1192,8 @@ pub(crate) fn install(behaviors: &mut Behaviors, text_box: ClassId, input: &Rc<I
         Ok(none())
     }));
     let i = input.clone();
-    behaviors.add_method(text_box, n.IsFocused, Rc::new(move |lua, engine, id, _| {
+    behaviors.add_method(text_box, n.IsFocused, Rc::new(move |_, engine, id, _| {
         let focused = i.focused_text_box(engine) == Some(id);
-        let _ = lua;
         Ok(values([LuaValue::Boolean(focused)]))
     }));
     // Measured: CursorPosition writes clamp to #Text + 1 (100 -> 14 for a 13-byte text)

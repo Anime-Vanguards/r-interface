@@ -28,7 +28,7 @@ if ($hwnd -eq 0) {
 $data = New-Object System.Collections.Generic.List[int]
 foreach ($item in (ConvertFrom-Json (Get-Content -Raw $ActionsFile))) {
 	$code = switch ($item.op) { "move" { 1 } "down" { 2 } "up" { 3 } }
-	$data.Add([int]$code); $data.Add([int]$item.button); $data.Add([int]$item.x); $data.Add([int]$item.y); $data.Add([int]$item.keys); $data.Add(0)
+	$data.Add([int]$code); $data.Add([int]$item.button); $data.Add([int]$item.x); $data.Add([int]$item.y); $data.Add([int]$item.keys)
 }
 if ($data.Count -gt 0) {
 	[void][WinInput]::PostBatch($hwnd, $data.ToArray())

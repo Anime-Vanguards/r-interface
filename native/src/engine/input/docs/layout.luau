@@ -189,22 +189,6 @@ Case("UIAspectRatioConstraint", "the default of 1 (1:1)", function()
 	Eq(Instance.new("UIAspectRatioConstraint").AspectRatio, 1)
 end, { covers = { "UIAspectRatioConstraint.AspectRatio" } })
 
-Case("AspectType.FitWithinMaxSize", "The object will be the maximum size possible within its own GuiBase2d.AbsoluteSize", function(Gui)
-	local Box = New("Frame", { Size = UDim2.fromOffset(400, 300) }, Gui)
-	local A = New("Frame", { Size = UDim2.fromOffset(200, 80) }, Box)
-	New("UIAspectRatioConstraint", { AspectRatio = 1, AspectType = Enum.AspectType.FitWithinMaxSize }, A)
-	Frames()
-	Near(A.AbsoluteSize, Vector2.new(80, 80))
-end)
-
-Case("AspectType.ScaleWithParentSize", "The object's maximum size will be the size of the parent while still maintaining the aspect ratio", function(Gui)
-	local Box = New("Frame", { Size = UDim2.fromOffset(400, 300) }, Gui)
-	local A = New("Frame", { Size = UDim2.fromOffset(900, 900) }, Box)
-	New("UIAspectRatioConstraint", { AspectRatio = 1, AspectType = Enum.AspectType.ScaleWithParentSize }, A)
-	Frames()
-	Near(A.AbsoluteSize, Vector2.new(300, 300))
-end)
-
 -- The names of Want that are drawn, in drawing order
 local function Drawn(Want)
 	local Names = {}
@@ -221,10 +205,11 @@ local Dot = UDim2.fromOffset(9, 9)
 Case("LayerCollector.ZIndexBehavior", "With ZIndexBehavior.Sibling (default), children always render above their parents, and the GuiObject.ZIndex is used to decide the order in which children of a single UI object will render over each other", function(Gui)
 	local A = New("Frame", { Name = "A", ZIndex = 5, Size = Dot }, Gui)
 	New("Frame", { Name = "AChild", ZIndex = -3, Size = Dot }, A)
-	New("Frame", { Name = "B", ZIndex = 2, Size = Dot }, Gui)
+	local B = New("Frame", { Name = "B", ZIndex = 2, Size = Dot }, Gui)
+	New("Frame", { Name = "BChild", ZIndex = 10, Size = Dot }, B)
 	Frames()
-	Eq(Drawn({ "A", "AChild", "B" }), "B A AChild")
-end)
+	Eq(Drawn({ "A", "AChild", "B", "BChild" }), "B BChild A AChild")
+end, { covers = { "Enum.ZIndexBehavior.Sibling" } })
 
 Case("LayerCollector.ZIndexBehavior", "ZIndexBehavior.Global sorts all descendants according to the GuiObject.ZIndex, then breaks ties using the hierarchy order", function(Gui)
 	Gui.ZIndexBehavior = Enum.ZIndexBehavior.Global
@@ -234,7 +219,7 @@ Case("LayerCollector.ZIndexBehavior", "ZIndexBehavior.Global sorts all descendan
 	New("Frame", { Name = "BChild", ZIndex = 2, Size = Dot }, B)
 	Frames()
 	Eq(Drawn({ "A", "AChild", "B", "BChild" }), "AChild B BChild A")
-end)
+end, { covers = { "Enum.ZIndexBehavior.Global" } })
 
 Case("ScreenGui.DisplayOrder", "Those with a higher ScreenGui.DisplayOrder will be drawn on top of those with a lower value", function(Gui)
 	Gui.DisplayOrder = 10

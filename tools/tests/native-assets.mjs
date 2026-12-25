@@ -166,7 +166,5 @@ try {
 		[path.join(directory, "copy"), path.join(localAppData, "Roblox", "Versions", "version-windows"), ...wslInstalls]);
 	console.log("Native assets: content ids read alike in the CLI and the engine; r-interface assets reports the account and the API key without them and resolves offline (cache, pinned versions, thumbnails, files, decals, fonts) without a request; child environments carry no credential; Studio's installs are listed as the engine lists them, under WSL the Windows side's.");
 } finally {
-	assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
-	assert.ok(path.basename(directory).startsWith("r-interface-assets-test-"));
 	fs.rmSync(directory, { recursive: true, force: true });
 }

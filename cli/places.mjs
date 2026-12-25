@@ -35,8 +35,6 @@ export function readPlaces(project) {
 	return places;
 }
 
-export const defaultPlace = project => readPlaces(project)[0].name;
-
 // The roots of the named place (the default place when `place` is not given); [] for a place the project
 // does not have
 export function placeRoots(project, place) {
@@ -55,15 +53,4 @@ export function placeOf(project, file) {
 	const places = readPlaces(project);
 	const resolved = path.resolve(String(file));
 	return (places.find(place => place.roots.some(root => inside(root, resolved))) || places[0]).name;
-}
-
-// Every root of the project once, with the first place that lists it: [{ root, place }]
-export function projectRootList(project) {
-	const result = [];
-	for (const place of readPlaces(project)) {
-		for (const root of place.roots) {
-			if (!result.some(item => item.root === root)) result.push({ root, place: place.name });
-		}
-	}
-	return result;
 }

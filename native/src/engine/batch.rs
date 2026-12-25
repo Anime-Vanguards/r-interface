@@ -162,12 +162,7 @@ pub fn run(frozen: bool, threads: usize) -> i32 {
     let mut exit_code = 0;
     for (index, worker) in workers.into_iter().enumerate() {
         if let Err(payload) = worker.join() {
-            let msg = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("non-string panic payload");
-            eprintln!("r-interface engine-batch: worker thread {index} panicked: {msg}");
+            eprintln!("r-interface engine-batch: worker thread {index} panicked: {}", panic_text(&*payload));
             exit_code = 1;
         }
     }
@@ -481,14 +476,14 @@ impl Watchdog {
         if let Some(handle) = self.0.handle.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
             && let Err(payload) = handle.join()
         {
-            let msg = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("non-string panic payload");
-            eprintln!("r-interface engine-batch: watchdog thread panicked: {msg}");
+            eprintln!("r-interface engine-batch: watchdog thread panicked: {}", panic_text(&*payload));
         }
     }
+}
+
+/// What a thread that panicked said
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload.downcast_ref::<&str>().copied().or_else(|| payload.downcast_ref::<String>().map(String::as_str)).unwrap_or("non-string panic payload")
 }
 
 /// Whole lines written to stdout in one piece, so lines of jobs on other threads never start inside them.

@@ -5,8 +5,6 @@
 //                             (native/src/story_render.rs link_or_copy): replaced by a hard link to the
 //                             cache file, or to the first identical copy elsewhere in the tree, when the
 //                             bytes are equal (a frozen copy that differs from today's cache stays)
-//   <render dir>/index.html   the retired Chromium pipeline's page (beside scene.json; a web bundle's
-//                             index.html, beside r-interface-web.js, stays)
 //   frames/NNNNN.{png,json}   a frame identical to one met before (both sides of a pixel-identical A/B,
 //                             a still stretch) saved before captures stored frames by content: linked
 //   .frames/<sha>.*           --save-frames store entries no frames/ file links to any more
@@ -28,7 +26,7 @@ import { OUT_DIR, stateDir } from "./paths.mjs";
 const PROTECTED = new Set(["regress", "golden"]);
 const DAY = 24 * 60 * 60 * 1000;
 
-const list = directory => {
+export const list = directory => {
 	try {
 		return fs.readdirSync(directory, { withFileTypes: true });
 	} catch {
@@ -41,7 +39,7 @@ function sha256(file) {
 }
 
 // Bytes and files under `file` (a file counted once however many links it has: what removing frees)
-function measure(file) {
+export function measure(file) {
 	let bytes = 0;
 	let files = 0;
 	const walk = entry => {
@@ -77,7 +75,7 @@ function relink(source, target) {
 }
 
 export function clean({ root = OUT_DIR, olderThanDays = null, dryRun = false, log = () => {} } = {}) {
-	const result = { linked: { files: 0, bytes: 0 }, frames: { files: 0, bytes: 0 }, retired: { files: 0, bytes: 0 }, expired: { files: 0, bytes: 0 }, store: { files: 0, bytes: 0 }, failed: [] };
+	const result = { linked: { files: 0, bytes: 0 }, frames: { files: 0, bytes: 0 }, expired: { files: 0, bytes: 0 }, store: { files: 0, bytes: 0 }, failed: [] };
 	const cacheAssets = path.join(stateDir(), "assets");
 	const cutoff = olderThanDays === null ? null : Date.now() - olderThanDays * DAY;
 	// sha256 -> the file every identical copy is linked to; sha256 by cache file (hashed when an out copy
@@ -173,9 +171,7 @@ export function clean({ root = OUT_DIR, olderThanDays = null, dryRun = false, lo
 					walk(file, protectedTree || (directory === root && PROTECTED.has(entry.name)));
 				}
 			} else if (entry.isFile()) {
-				if (entry.name === "index.html" && names.has("scene.json") && !names.has("r-interface-web.js")) {
-					remove(file, result.retired);
-				} else if (entry.name === "trace.json" && names.has("benchmark.json") && cutoff !== null && !protectedTree && older(file)) {
+				if (entry.name === "trace.json" && names.has("benchmark.json") && cutoff !== null && !protectedTree && older(file)) {
 					remove(file, result.expired);
 				}
 			}

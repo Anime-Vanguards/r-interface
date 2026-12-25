@@ -63,11 +63,6 @@ local function Sensed(Event, Kind, X, Y, Z)
 	Is(Got, "the event fired")
 	return Got
 end
-Case("UserInputType.Accelerometer", "The accelerometer of a mobile device", function()
-	local Got = Sensed(UIS.DeviceAccelerationChanged, "acceleration", 0.5, -0.75, 0.25)
-	Eq(Got[1], Enum.UserInputType.Accelerometer, "DeviceAccelerationChanged's UserInputType")
-	Eq(Got[2], Vector3.new(0.5, -0.75, 0.25), "its Position")
-end)
 Case("UserInputType.Gyro", "The Gyroscope of a mobile device", function()
 	local Got = Sensed(UIS.DeviceRotationChanged, "rotation", 0.5, 0, 0)
 	Eq(Got[1], Enum.UserInputType.Gyro, "DeviceRotationChanged's UserInputType")

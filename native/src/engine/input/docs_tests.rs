@@ -118,7 +118,7 @@ fn drawing_hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()
             let mut extra = Map::new();
             extra.insert("background".into(), json!([r, g, b]));
             extra.insert("diagnostics".into(), json!({}));
-            let mut scene = export::build(&engine, &[root], &export::Records::default(), extra);
+            let mut scene = export::build(&engine, &[root], extra);
             if let (Some(picture), Some(nodes)) = (rendered, scene["nodes"].as_array_mut()) {
                 for node in nodes {
                     if node["image"]["uri"].as_str().is_some_and(|uri| crate::assets::viewport_slot(uri).is_some()) {
@@ -406,7 +406,7 @@ fn screen_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>) -> Lua
         lua.create_function(move |lua, root: LuaValue| {
             crate::engine::layout::update_all(&e);
             let root = r_engine::lua::instance_id(&root).ok_or_else(|| LuaError::runtime("instance expected"))?;
-            let scene = crate::engine::export::build(&e, &[root], &Default::default(), Default::default());
+            let scene = crate::engine::export::build(&e, &[root], Default::default());
             // (export.rs SELECTION_NODE)
             let node = scene["nodes"].as_array().and_then(|nodes| nodes.iter().find(|node| node["id"] == u32::MAX));
             node.map_or(Ok(LuaValue::Nil), |node| lua.to_value(node))

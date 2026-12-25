@@ -105,9 +105,8 @@ impl Layer for GuiLayer {
         #[cfg(feature = "memtrace")]
         let _ = r_engine::gui::MEMORY_SCOPE.set(|| Box::new(crate::memtrace::scope(crate::memtrace::Tag::Layout)));
         if let Some(layout) = engine.layout().borrow_mut().as_mut() {
-            // (a threaded batch job's own variables: env.rs)
+            // (a threaded batch job's own variable: env.rs)
             layout.print_stats = env::var("R_INTERFACE_LAYOUT_STATS").as_deref() == Some("1");
-            layout.screen_ui_scale = env::var("R_INTERFACE_SCREEN_UISCALE").as_deref() != Some("0");
             // (Roblox's top bar is chrome.rs's: its Unibar moves the band, `chrome::band_start`)
             layout.topbar_start = chrome::band_start(&engine.options, chrome::UNIBAR_EDGE);
             layout.topbar_host = true;
@@ -178,6 +177,31 @@ impl Drop for EndsEngine {
 pub(crate) fn start_for_test(vm: &mlua::Lua, engine: &Rc<Engine>) -> mlua::Result<()> {
     vm.set_app_data(EndsEngine(engine.clone()));
     lua::start(vm, engine)
+}
+
+/// Starts `source` as a unit test's script (a detached ModuleScript named Test) with the globals `extra` adds to its environment:
+/// the environment and the call
+#[cfg(test)]
+pub(crate) fn start_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, extra: &dyn Fn(&mlua::Lua, &mlua::Table) -> mlua::Result<()>) -> (mlua::Table, lua::globals::Call) {
+    let script = {
+        let mut state = engine.state.borrow_mut();
+        let class = engine.reflection.class_id("ModuleScript").unwrap();
+        instance::create_named(&mut state, &engine.reflection, class, "Test")
+    };
+    let env = lua::modules::environment(vm, engine, script).expect("environment");
+    extra(vm, &env).expect("extra globals");
+    let function = vm.load(source).set_name("=Test").set_environment(env.clone()).into_function().expect("compile");
+    (env, lua::globals::call(vm, engine, function, mlua::MultiValue::new()).expect("call"))
+}
+
+/// [`start_script`]'s environment; panics with the script's error after `failed`
+#[cfg(test)]
+pub(crate) fn run_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, failed: &str, extra: &dyn Fn(&mlua::Lua, &mlua::Table) -> mlua::Result<()>) -> mlua::Table {
+    let (env, call) = start_script(vm, engine, source, extra);
+    if let lua::globals::CallOutcome::Failed(message, _) = call.outcome().unwrap() {
+        panic!("{failed}: {message}");
+    }
+    env
 }
 
 /// r-interface as an emulator host: `r-interface record` runs the emulator's recorder with r-interface's engines.
@@ -520,14 +544,7 @@ mod bundle_tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "r-interface-model-{name}-{}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
+        let dir = crate::test_dirs::unique(&format!("r-interface-model-{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

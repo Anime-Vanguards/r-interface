@@ -20,9 +20,9 @@
 // can raise Studio's window, so the foreground is guarded for the whole session (cli/studio.mjs guardStudioFocus).
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { PNG } from "pngjs";
 import { withStudioLock } from "../../cli/lock.mjs";
 import { captureViewport, guardStudioFocus, listStudios, studioCaptureMethod } from "../../cli/studio.mjs";
 
@@ -69,65 +69,8 @@ const clientLuau = (code, studio) => {
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// PNG reading and writing for 8-bit RGB / RGBA, non-interlaced: what the capture and the renderer write
-function readPng(file) {
-	const bytes = fs.readFileSync(file);
-	let offset = 8, header = null;
-	const data = [];
-	while (offset < bytes.length) {
-		const length = bytes.readUInt32BE(offset), type = bytes.toString("latin1", offset + 4, offset + 8);
-		if (type === "IHDR") header = { width: bytes.readUInt32BE(offset + 8), height: bytes.readUInt32BE(offset + 12), depth: bytes[offset + 16], color: bytes[offset + 17] };
-		else if (type === "IDAT") data.push(bytes.subarray(offset + 8, offset + 8 + length));
-		offset += 12 + length;
-	}
-	if (!header || header.depth !== 8 || (header.color !== 2 && header.color !== 6)) throw new Error(`${file}: not an 8-bit RGB or RGBA PNG`);
-	const channels = header.color === 6 ? 4 : 3, stride = header.width * channels;
-	const raw = zlib.inflateSync(Buffer.concat(data));
-	const rgb = Buffer.alloc(header.width * header.height * 3);
-	let previous = Buffer.alloc(stride);
-	for (let y = 0; y < header.height; y++) {
-		const filter = raw[y * (stride + 1)];
-		const line = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
-		for (let x = 0; x < stride; x++) {
-			const a = x >= channels ? line[x - channels] : 0, b = previous[x], c = x >= channels ? previous[x - channels] : 0;
-			let predicted = 0;
-			if (filter === 1) predicted = a;
-			else if (filter === 2) predicted = b;
-			else if (filter === 3) predicted = (a + b) >> 1;
-			else if (filter === 4) {
-				const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
-				predicted = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-			}
-			line[x] = (line[x] + predicted) & 255;
-		}
-		for (let x = 0; x < header.width; x++) line.copy(rgb, (y * header.width + x) * 3, x * channels, x * channels + 3);
-		previous = line;
-	}
-	return { width: header.width, height: header.height, rgb };
-}
-function writePng(file, width, height, rgb) {
-	const table = new Int32Array(256).map((_, n) => {
-		let c = n;
-		for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-		return c;
-	});
-	const chunk = (type, body) => {
-		const head = Buffer.concat([Buffer.from(type, "latin1"), body]);
-		let crc = -1;
-		for (const byte of head) crc = table[(crc ^ byte) & 255] ^ (crc >>> 8);
-		const length = Buffer.alloc(4), sum = Buffer.alloc(4);
-		length.writeUInt32BE(body.length);
-		sum.writeUInt32BE((crc ^ -1) >>> 0);
-		return Buffer.concat([length, head, sum]);
-	};
-	const header = Buffer.alloc(13);
-	header.writeUInt32BE(width, 0);
-	header.writeUInt32BE(height, 4);
-	header.set([8, 2, 0, 0, 0], 8);
-	const raw = Buffer.alloc((width * 3 + 1) * height);
-	for (let y = 0; y < height; y++) rgb.copy(raw, y * (width * 3 + 1) + 1, y * width * 3, (y + 1) * width * 3);
-	fs.writeFileSync(file, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]));
-}
+const readPng = file => PNG.sync.read(fs.readFileSync(file));
+const writePng = (file, width, height, data) => fs.writeFileSync(file, PNG.sync.write({ width, height, data }));
 
 async function capture() {
 	const studios = await listStudios();
@@ -217,26 +160,26 @@ if (render.status !== 0) throw new Error(`r-interface render failed: ${render.st
 const studio = readPng(path.join(out, "studio-viewport.png")), chrome = readPng(path.join(out, "studio-chrome.png")), ours = readPng(path.join(rendered, "render.png"));
 const w = Math.round(width * scale), h = Math.round(height * scale);
 if (ours.width !== w || ours.height !== h) throw new Error(`the render is ${ours.width}x${ours.height}, expected ${w}x${h}`);
-const crop = Buffer.alloc(w * h * 3), diff = Buffer.alloc(w * h * 3);
+const crop = Buffer.alloc(w * h * 4, 255), diff = Buffer.alloc(w * h * 4, 255);
 let over = 0, largest = 0, exact = 0, masked = 0;
 for (let y = 0; y < h; y++) {
 	for (let x = 0; x < w; x++) {
 		let worst = 0, button = false;
-		for (let c = 0; c < 3; c++) button ||= chrome.rgb[(y * chrome.width + x) * 3 + c] !== [255, 0, 255][c];
+		for (let c = 0; c < 3; c++) button ||= chrome.data[(y * chrome.width + x) * 4 + c] !== [255, 0, 255][c];
 		for (let c = 0; c < 3; c++) {
-			const a = studio.rgb[(y * studio.width + x) * 3 + c], b = ours.rgb[(y * w + x) * 3 + c];
-			crop[(y * w + x) * 3 + c] = a;
+			const a = studio.data[(y * studio.width + x) * 4 + c], b = ours.data[(y * w + x) * 4 + c];
+			crop[(y * w + x) * 4 + c] = a;
 			worst = Math.max(worst, Math.abs(a - b));
 		}
 		if (button) {
 			masked++;
-			diff.set([0, 0, 96], (y * w + x) * 3);
+			diff.set([0, 0, 96], (y * w + x) * 4);
 			continue;
 		}
 		if (worst === 0) exact++;
 		if (worst > 2) over++;
 		largest = Math.max(largest, worst);
-		diff.fill(Math.min(255, worst * 8), (y * w + x) * 3, (y * w + x) * 3 + 3);
+		diff.fill(Math.min(255, worst * 8), (y * w + x) * 4, (y * w + x) * 4 + 3);
 	}
 }
 writePng(path.join(out, "studio.png"), w, h, crop);
