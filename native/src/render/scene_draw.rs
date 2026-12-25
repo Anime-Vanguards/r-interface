@@ -3796,14 +3796,15 @@ impl DrawPreparer {
             let dyadic = |v: f64| (v * 1024.).fract() == 0. && v.abs() < 1e9;
             let (ox, oy) = if dyadic(cx) && dyadic(cy) { (x, y) } else { (0., 0.) };
             let (x, y, cx, cy) = (x - ox, y - oy, cx - ox, cy - oy);
+            let scale = self.scale;
             let geometry =
-                super::keys::to_string(&(x, y, cx, cy, width, height, w, h, blur, radii, alpha)).unwrap_or_default();
+                super::keys::to_string(&(x, y, cx, cy, width, height, w, h, blur, radii, alpha, scale)).unwrap_or_default();
             let key = format!("shadow:{}", super::keys::to_string(&(&geometry, rgb)).unwrap_or_default());
             let (x, y) = (x + ox, y + oy);
             let (lx0, ly0) = (x - ox, y - oy);
             // The alpha depends on the geometry alone, the colour is copied in: a recoloured shadow (a tween)
             // is tinted from its kept alpha, and its straight and premultiplied layers share one
-            let alpha = move || shadow_alpha_bytes([lx0, ly0], [cx, cy], [width, height], [w, h], blur, radii, alpha);
+            let alpha = move || shadow_alpha_bytes([lx0, ly0], [cx, cy], [width, height], [w, h], blur, radii, alpha, scale);
             let kept = match self.shadow_alpha.get_mut(&geometry) {
                 Some((cached, used)) => {
                     *used = self.frame;
@@ -3905,8 +3906,8 @@ impl DrawPreparer {
         let sy = component(&shadow["spread"], 1, 0.) * scale;
         // The shadow's shape: the hole of an inner shadow, the grown frame of an outer one
         let (w, h) = if inset { (frame.w - sx, frame.h - sy) } else { (frame.w + sx, frame.h + sy) };
-        let shaped = w > 0. && h > 0.;
-        if !inset && !shaped {
+        // Without one nothing is drawn, but for an inner shadow without blur: it fills the frame
+        if (w <= 0. || h <= 0.) && !(inset && blur <= 0.) {
             return;
         }
         let grow = if inset { -sx.min(sy) / 2. } else { sx.min(sy) / 2. };
@@ -3953,7 +3954,7 @@ impl DrawPreparer {
             super::keys::to_string(&(
                 (x - ox, y - oy, cx - ox, cy - oy, frame.x - ox, frame.y - oy, frame.w, frame.h),
                 (width, height, w, h, blur, radii, shape_radii, limit),
-                (alpha, inset, rgb, about)
+                (alpha, inset, rgb, about, scale)
             ))
             .unwrap_or_default()
         );
@@ -3976,12 +3977,9 @@ impl DrawPreparer {
                 if keep <= 0. {
                     continue;
                 }
-                let share = if shaped {
-                    super::shadows::shadow_share([lx - ox - cx, ly - oy - cy], [w / 2., h / 2.], shape_radii, blur)
-                } else {
-                    0.
-                };
-                let a = super::shadows::shadow_byte(if inset { 1. - share } else { share } * keep, alpha);
+                let share = if inset { super::shadows::hole_share } else { super::shadows::shadow_share };
+                let share = share([lx - ox - cx, ly - oy - cy], [w / 2., h / 2.], shape_radii, blur, scale);
+                let a = super::shadows::shadow_byte(share * keep, alpha);
                 if a > 0 {
                     pixel.copy_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
                 }
@@ -4922,22 +4920,15 @@ fn corner_band_regions(size: [u32; 2], radii: [f64; 4], at: [i32; 2], extent: [u
 }
 
 /// A UIShadow layer's alpha bytes: `size` pixels from the layer's corner `origin`, of the shadow of a `rect` sized box
-/// about `centre`. Without blur and round corners it is a hard box: the pixels whose centre lies in it, one on its left
-/// or top edge too, as Studio's (ui-draw/shadow-zindex: a box from 82.5 to 217.5 px paints pixels 82 to 216 whole)
-fn shadow_alpha_bytes(origin: [f64; 2], centre: [f64; 2], size: [u32; 2], rect: [f64; 2], blur: f64, radii: [f64; 4], opacity: f64) -> Vec<u8> {
+/// about `centre`, `scale` device pixels to a GUI one
+#[allow(clippy::too_many_arguments)]
+fn shadow_alpha_bytes(origin: [f64; 2], centre: [f64; 2], size: [u32; 2], rect: [f64; 2], blur: f64, radii: [f64; 4], opacity: f64, scale: f64) -> Vec<u8> {
     let half = [rect[0] / 2., rect[1] / 2.];
-    let hard = blur <= 0. && radii.iter().all(|r| *r <= 0.);
-    let within = |v: f64, half: f64| (-half..half).contains(&(v + super::edges::TIE));
     let mut alpha = Vec::with_capacity(size[0] as usize * size[1] as usize);
     for py in 0..size[1] {
         for px in 0..size[0] {
             let p = [origin[0] + px as f64 + 0.5 - centre[0], origin[1] + py as f64 + 0.5 - centre[1]];
-            let share = if hard {
-                f64::from(within(p[0], half[0]) && within(p[1], half[1]))
-            } else {
-                super::shadows::shadow_share(p, half, radii, blur)
-            };
-            alpha.push(super::shadows::shadow_byte(share, opacity));
+            alpha.push(super::shadows::shadow_byte(super::shadows::shadow_share(p, half, radii, blur, scale), opacity));
         }
     }
     alpha
@@ -5300,7 +5291,7 @@ mod raster_schedule_tests {
     /// ui-draw/shadow-zindex: a 135 x 90 px box whose sides fall on pixel centres is hard, with its left and top pixels
     #[test]
     fn a_shadow_without_blur_is_a_hard_box() {
-        let bytes = shadow_alpha_bytes([81., 80.], [150., 127.5], [139, 95], [135., 90.], 0., [0.; 4], 1.);
+        let bytes = shadow_alpha_bytes([81., 80.], [150., 127.5], [139, 95], [135., 90.], 0., [0.; 4], 1., 1.);
         for (k, alpha) in bytes.iter().enumerate() {
             let (x, y) = (81 + k % 139, 80 + k / 139);
             let inside = (82..217).contains(&x) && (82..172).contains(&y);
