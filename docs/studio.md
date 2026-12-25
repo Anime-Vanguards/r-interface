@@ -14,8 +14,11 @@ node cli/r-interface.mjs compare --fixture fixtures/corners.luau --viewport 800x
 (`<root>/<Service>/...`: `--roots`, a project's places) or at the instance path that a Rojo project (`--rojo`,
 `--project <file.project.json>`, the one found beside the story) or `--mount` gives its folder. A story that none of them
 holds is an error before Studio is asked (exit 64). When Studio's side fails (the module is not in that Studio, the
-story or a module it requires raises an error there, no capture comes back), nothing is scored: the reason goes to
-stderr and `r-interface compare` exits 2 without a report.
+story or a module it requires raises an error there, no capture comes back, or Studio shows nothing where r-interface has
+GUI objects), nothing is scored: the reason goes to stderr and `r-interface compare` exits 2 without a report.
+
+Every [story format](stories.md#supported-story-formats) compares: Studio mounts the story with the same code as the
+storybook, with the project's storybooks, `--controls` and `--story-entry`. The storybooks must be in that Studio too.
 
 ## Outputs and unstable regions
 

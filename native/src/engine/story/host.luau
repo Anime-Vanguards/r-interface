@@ -197,15 +197,18 @@ end
 -- story: one that names no UI library is Flipbook's story without packages. (The UI Labs plugin mounts no such table:
 -- DefineStoryLibrary in src/UI/StoryPreview/PreviewController/StoryCheck/LibraryDefine.ts lines 190-251,
 -- github.com/PepeElToro41/ui-labs at 1e8f45f, wants a library or `render`.)
+-- `r-interface compare` runs this file in Studio too (cli/compare.mjs MOUNT_LUAU), so a story mounts there as it does here;
+-- it calls what MountStory returns, when that is a function, to take the story down.
 function Host.MountStory(Story, Target, IsModule, State)
 	local Selected, Key = Host.SelectEntry(Story, State)
 	if Key ~= nil then
-		Host.MountRendered(Selected, Target, State, Key)
+		return Host.MountRendered(Selected, Target, State, Key)
 	elseif IsModule and not Host.IsStoryTable(Story) then
 		local Result = if type(Story) == "function" then Story(Target, table.unpack(Host.ModuleArguments(State))) else Story
 		if typeof(Result) == "Instance" and Result.Parent == nil then
 			Result.Parent = Target
 		end
+		return nil
 	elseif type(Story) == "table" and Story.vide ~= nil and type(Story.story) == "function" then
 		local Vide, Component = Story.vide, Host.MappedStory(Story, State)
 		local Controls = ConvertControls(Story.controls, Vide.source)
@@ -214,15 +217,16 @@ function Host.MountStory(Story, Target, IsModule, State)
 		end
 		local Props = { controls = Controls, target = Target, converted = Story.controls }
 		State.StoryControls, State.StoryControlSpecs = Controls, Story.controls
-		Vide.mount(function()
+		return Vide.mount(function()
 			return Component(Props)
 		end, Target)
 	elseif type(Story) == "table" and Story.story ~= nil then
-		Host.MountRendered(Story, Target, State)
+		return Host.MountRendered(Story, Target, State)
 	elseif type(Story) == "table" and Story.render then
-		Host.MountGeneric(Story, Target, State)
+		return Host.MountGeneric(Story, Target, State)
 	elseif type(Story) == "function" then
-		if not Host.MountHoarcekat(Story, Target, State) then Story(Target) end
+		local Mapped, Unmount = Host.MountHoarcekat(Story, Target, State)
+		return if Mapped then Unmount else Story(Target)
 	else
 		error("unsupported story format (expected UI Labs table with story, or a function)", 0)
 	end
@@ -364,7 +368,7 @@ end
 Host.Generic = setmetatable({}, { __mode = "k" })
 
 -- MountStory's generic story (`render`): the plain control values (with --controls applied),
--- kept in State.StoryControls / State.StoryControlSpecs like a story's, and props for render
+-- kept in State.StoryControls / State.StoryControlSpecs like a story's, and props for render, whose cleanup it returns
 function Host.MountGeneric(Story, Target, State)
 	local Controls = ConvertControls(Story.controls, function(Value)
 		return Value
@@ -376,7 +380,7 @@ function Host.MountGeneric(Story, Target, State)
 	local Generic = { Listeners = {}, Converted = Converted }
 	Host.Generic[Controls] = Generic
 	State.StoryControls, State.StoryControlSpecs = Controls, Story.controls
-	Story.render({
+	return Story.render({
 		target = Target,
 		controls = Controls,
 		converted = Converted,
@@ -756,6 +760,7 @@ end
 -- story's own controls and props still make its props); mapStory's component renders with the props (React and Roact:
 -- with the story's element as its children) and is made again for each render of React, Roact and the Manual
 -- renderer, once for Fusion and Vide, whose controls change in place.
+-- Returns the renderer's `Unmount`.
 function Host.MountRendered(Story, Target, State, Key)
 	local Storybook = Host.StorybookOf(State)
 	local Packages = LegacyPackages(Story) or LegacyPackages(Storybook) or {}
@@ -781,8 +786,8 @@ function Host.MountRendered(Story, Target, State, Key)
 	local function Mapped()
 		return if MapStory then MapStory(Definition.story) else Definition.story
 	end
-	-- Each renderer: `Mount` runs the story with the controls' values, `Update` shows new ones
-	local Mount, Update
+	-- Each renderer: `Mount` runs the story with the controls' values, `Update` shows new ones, `Unmount` takes it down
+	local Mount, Update, Unmount
 	if Packages.Roact then
 		local Roact, Tree = Packages.Roact, nil
 		local function Element(Values)
@@ -797,6 +802,9 @@ function Host.MountRendered(Story, Target, State, Key)
 			Tree = if Tree then Roact.update(Tree, Element(Values)) else Roact.mount(Element(Values), Target, "RoactRenderer")
 		end
 		Update = Mount
+		function Unmount()
+			Roact.unmount(Tree)
+		end
 	elseif Packages.React and Packages.ReactRoblox then
 		local React, ReactRoblox = Packages.React, Packages.ReactRoblox
 		local function Element(Values)
@@ -812,6 +820,9 @@ function Host.MountRendered(Story, Target, State, Key)
 			Root:render(Element(Values))
 		end
 		Update = Mount
+		function Unmount()
+			Root:unmount()
+		end
 	elseif Packages.Fusion or Packages.Vide then
 		-- Each control a Fusion Value (0.3: of a scope of its own) or a Vide source, set in place on a change
 		local Fusion, Vide = Packages.Fusion, Packages.Vide
@@ -822,9 +833,10 @@ function Host.MountRendered(Story, Target, State, Key)
 			local Value = Controls[Key]
 			Sources[Key] = if Vide then Vide.source(Value) elseif Scope then Scope:Value(Value) else Fusion.Value(Value)
 		end
+		local Handle, Stop
 		local function Build()
 			local Component = Mapped()
-			local Handle = if typeof(Component) == "Instance" then Component else Component(Props(Sources))
+			Handle = if typeof(Component) == "Instance" then Component else Component(Props(Sources))
 			if typeof(Handle) == "Instance" and Handle.Parent == nil then
 				Handle.Parent = Target
 			end
@@ -832,9 +844,21 @@ function Host.MountRendered(Story, Target, State, Key)
 		end
 		function Mount()
 			if Vide then
-				Vide.mount(Build, Target)
+				Stop = Vide.mount(Build, Target)
 			else
 				Build()
+			end
+		end
+		function Unmount()
+			if Vide then
+				Stop()
+				return
+			end
+			if typeof(Handle) == "Instance" then
+				Handle:Destroy()
+			end
+			if Scope then
+				Scope:doCleanup()
 			end
 		end
 		function Update(Values)
@@ -876,6 +900,13 @@ function Host.MountRendered(Story, Target, State, Key)
 				Changed = true
 				return
 			end
+			Unmount()
+			local Ran, Failure = coroutine.resume(coroutine.create(Mount), Values)
+			if not Ran then
+				error(Failure, 0)
+			end
+		end
+		function Unmount()
 			if Cleanup then
 				local Ok, Failure = xpcall(Cleanup, debug.traceback)
 				if not Ok then
@@ -884,15 +915,12 @@ function Host.MountRendered(Story, Target, State, Key)
 				Cleanup = nil
 			end
 			Target:ClearAllChildren()
-			local Ran, Failure = coroutine.resume(coroutine.create(Mount), Values)
-			if not Ran then
-				error(Failure, 0)
-			end
 		end
 	end
 	Host.Rendered[Controls] = Update
 	State.StoryControls, State.StoryControlSpecs = Controls, Specs
 	Mount(Controls)
+	return Unmount
 end
 
 -- MountStory's UI Labs Vide story: the story function it calls with the UI Labs props. Under a storybook with
@@ -912,18 +940,17 @@ end
 
 -- MountStory's Hoarcekat function: under a storybook with middleware it mounts as Storyteller loads it, a story with
 -- no packages (so the Manual renderer, whatever the storybook's packages) calling the function with the container and
--- the props. Returns false otherwise, and MountStory calls it with the target, as before.
+-- the props. Returns true and its unmount, or false, and MountStory calls it with the target, as before.
 function Host.MountHoarcekat(Story, Target, State)
 	if not HasMiddleware(Host.StorybookOf(State)) then
 		return false
 	end
-	Host.MountRendered({
+	return true, Host.MountRendered({
 		story = function(Props)
 			return Story(Props.container, Props)
 		end,
 		packages = {},
 	}, Target, State)
-	return true
 end
 
 -- A session's control change of a rendered story: the value set in its controls table, then the story shown with

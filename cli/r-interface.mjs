@@ -800,8 +800,8 @@ async function jsonResult(args, work, shape = value => value) {
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	const command = args._[0];
-	if (args["story-entry"] !== undefined && ["compare", "record"].includes(command)) {
-		throw new UsageError(command + " cannot select a Flipbook --story-entry in Studio");
+	if (args["story-entry"] !== undefined && command === "record") {
+		throw new UsageError("record runs a harness, which has no --story-entry");
 	}
 	// `--help` / `-h` on sequence: its usage is the binary's (native/src/story_render.rs), so it is forwarded like sweep's
 	const helpAsked = process.argv.slice(3).some(arg => arg === "--help" || arg === "-h");

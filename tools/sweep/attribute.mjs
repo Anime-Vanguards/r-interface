@@ -84,6 +84,9 @@ function runStory(report, time, outDir, clock = null) {
 	if (options.controls) {
 		args.push("--controls", String(options.controls));
 	}
+	if (options.storyEntry !== undefined) {
+		args.push("--story-entry", String(options.storyEntry));
+	}
 	// Reports made before the rotation rollout option used legacy clipping.
 	args.push("--rotation-clipping", options.rotationClipping || "disabled");
 	// The Studio asset snapshot the compare's offline run loaded (cli/compare.mjs, tools/sweep/studio-assets.mjs)

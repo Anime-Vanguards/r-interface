@@ -713,6 +713,39 @@ export function instancePathOf(file, { roots = [], mounts = [] } = {}) {
 	return null;
 }
 
+// The instance paths of the storybooks (`*.storybook` modules) a run with `roots` and `mounts` mounts, in the order a
+// story's mount tries them (native/src/engine/story.rs storybook_ids: a rule changes here and there together): by path
+// below each root, then below each mounted folder, none in a dot folder, node_modules, Wally's _Index or a linked folder.
+export function storybookPaths({ roots = [], mounts = [] } = {}) {
+	const found = new Map();
+	for (const dir of [...roots, ...mounts.filter(mount => mount.kind === "mount").map(mount => mount.value)]) {
+		const files = [];
+		const walk = (folder, segments) => {
+			let entries = [];
+			try {
+				entries = fs.readdirSync(folder, { withFileTypes: true });
+			} catch {
+				// a mounted file, or a folder that can't be read
+			}
+			for (const entry of entries) {
+				const below = [...segments, entry.name];
+				if (!entry.isDirectory()) {
+					if (/\.storybook\.luau?$/.test(entry.name)) files.push(below);
+				} else if (segments.length < 16 && !entry.name.startsWith(".") && entry.name !== "node_modules" && entry.name !== "_Index") {
+					walk(path.join(folder, entry.name), below);
+				}
+			}
+		};
+		walk(path.resolve(dir), []);
+		for (const segments of files.sort((a, b) => byName([a.join("\0")], [b.join("\0")]))) {
+			const file = path.join(path.resolve(dir), ...segments);
+			const parts = found.has(file) ? null : instancePathOf(file, { roots, mounts });
+			if (parts) found.set(file, parts);
+		}
+	}
+	return [...found.values()];
+}
+
 // Engine arguments for the mounts
 export function mountArgs(mounts) {
 	return mounts.flatMap(mount => [mount.kind === "instance" ? "--instance" : "--mount", `${mount.path}=${mount.value}`]);

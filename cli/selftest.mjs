@@ -35,6 +35,7 @@ export async function selftest() {
 		[process.execPath, ["tools/tests/compare_unstable.mjs"]],
 		[process.execPath, ["tools/tests/compare_reports.mjs"]],
 		[process.execPath, ["tools/tests/compare_project.mjs"]],
+		[process.execPath, ["tools/tests/compare_stories.mjs"]],
 		[process.execPath, ["tools/tests/examples.mjs"]],
 		[process.execPath, ["tools/tests/roster.mjs"]],
 		// r-interface play's flags: a bundle saved and replayed to the same frame (draws with the GPU; not in public CI)

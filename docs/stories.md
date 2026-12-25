@@ -76,7 +76,7 @@ Supported control formats include UI Labs controls (plain values, `{ default, ..
 - For `Select` and `Radio`, a one-based index picks the original typed item, including numbers, booleans, colors, enum items, dates and instances. Use a string label to select a numeric item by value. For `Check` and `MultiSelect`, pass an array of choices such as `[1,3]`. A JSON `false` overrides a true default.
 
 - Inspect controls: `node cli/controls.mjs --story <file> [--story-entry <key>]`
-- Override on CLI: `--controls '{"Group.Name": 2}'` (inline JSON or file path). Paths are dot-separated; choices accept 1-based indices or option labels; colors use `[r, g, b]`. Unknown control paths fail the render. `r-interface compare --controls` sets the same values in Studio's mount before the story mounts, so both pictures show the same state (a UI Labs `story` table's controls; a story compared without `--controls` mounts as before).
+- Override on CLI: `--controls '{"Group.Name": 2}'` (inline JSON or file path). Paths are dot-separated; choices accept 1-based indices or option labels; colors use `[r, g, b]`. Unknown control paths fail the render. `r-interface compare --controls` sets the same values in Studio's mount before the story mounts, so both pictures show the same state.
 
 See [examples/project](../examples/project) for minimal examples of each story type.
 

@@ -1,7 +1,8 @@
 // `r-interface compare` asks Studio for a story where the run's project mounts it, as the offline run mounts it (cli/rojo.mjs
 // instancePathOf, cli/compare.mjs storyInstancePath): Rojo projects (--rojo, --project <file.project.json>, the one
 // found beside the story), --mount, --roots and a project's r-interface.json places. A story no mount holds is refused before
-// Studio is asked (exit 64), and a story that does not mount in Studio is not scored against an empty capture (exit 2).
+// Studio is asked (exit 64), and a story that does not mount in Studio, or shows nothing there, is not scored against an
+// empty capture (exit 2).
 // What a project's globIgnorePaths leave out is in no mount, as rojo build 7.6.1 leaves it out. The names are checked
 // against the engine's own (a render that prints every mounted script), and the command against a stand-in Studio MCP
 // bridge.
@@ -12,8 +13,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { detectRojoProject, instancePathOf, runMounts } from "../../cli/rojo.mjs";
-import { checkStudioMount, StudioFailed, storyInstancePath } from "../../cli/compare.mjs";
+import { PNG } from "pngjs";
+import { detectRojoProject, instancePathOf, runMounts, storybookPaths } from "../../cli/rojo.mjs";
+import { checkStudioMount, checkStudioPicture, StudioFailed, storyInstancePath } from "../../cli/compare.mjs";
 import { UsageError } from "../../cli/actions.mjs";
 import { placeRoots } from "../../cli/places.mjs";
 import { projectRoots } from "../../cli/r-interface.mjs";
@@ -133,12 +135,36 @@ try {
 		&& /Outside\.story\.luau is not in the run's project \(ReplicatedStorage\.Shared = .*\), so Studio has no module of it to mount: name the project that holds it/.test(error.message));
 	assert.throws(() => storyInstancePath(at("stories/Outside.story.luau"), {}), /not in the run's project \(it has no roots or mounts\)/);
 
+	// The run's storybooks, which a story's mount in Studio looks through as the offline one does: by path below each root
+	// and then each mount, without the ones globIgnorePaths leave out, or in a dot folder, node_modules or Wally's _Index
+	for (const file of ["src/shared/Zed.storybook.luau", "src/shared/Kit/lib/Kit.storybook.lua", "src/shared/Skip/Gone.storybook.luau", "src/shared/.hidden/Dot.storybook.luau",
+		"src/shared/_Index/pkg/Wally.storybook.luau", "src/shared/node_modules/Npm.storybook.luau", "src/client/Ui/Ui.storybook.luau", "layout/ReplicatedStorage/Stories/Layout.storybook.luau"]) write(file, "return {}\n");
+	assert.deepEqual(storybookPaths({ roots, mounts: game }).map(parts => parts.join(".")), ["ReplicatedStorage.Stories.Layout.storybook", "ReplicatedStorage.Shared.UiKit.Kit.storybook",
+		"ReplicatedStorage.Shared.Zed.storybook", "StarterPlayer.StarterPlayerScripts.Client.Ui.Ui.storybook"]);
+	assert.deepEqual(storybookPaths({}), []);
+
 	// Studio's answer: only a story that mounted is captured
 	assert.equal(checkStudioMount({ status: "ok", nodes: [] }, { source: "A" }).status, "ok");
 	assert.throws(() => checkStudioMount({ status: "error", failure: "story module not found in Studio: A.B" }, { source: "B.story" }),
 		error => error instanceof StudioFailed && error.message === "Studio could not mount B.story: story module not found in Studio: A.B (is the project synced into that Studio?); nothing was compared");
 	assert.throws(() => checkStudioMount({ status: "error", failure: "boom" }, { source: "B.story" }), { message: "Studio could not mount B.story: boom; nothing was compared" });
 	assert.throws(() => checkStudioMount(undefined, { source: "B.story" }), StudioFailed);
+	// Studio's picture: refused when Studio has no GUI object and shows one colour while the offline run has objects
+	const picture = mark => {
+		const png = new PNG({ width: 20, height: 10 });
+		for (let k = 0; k < png.data.length; k += 4) png.data.set([46, 46, 46, 255], k);
+		if (mark) png.data.set(mark, 4 * 137);
+		return png;
+	};
+	const node = { path: "/Frame", class: "Frame" };
+	const checked = (nodes, png, ourNodes) => checkStudioPicture({ nodes, png }, { ourNodes, source: "B.story", time: 1 });
+	assert.throws(() => checked([], picture(), 3), error => error instanceof StudioFailed
+		&& /^Studio shows nothing of B\.story, where r-interface has 3 GUI objects \(.*--time 1 there.*\); nothing was compared$/.test(error.message));
+	assert.throws(() => checked([], picture([47, 45, 46, 255]), 1), /has 1 GUI object \(/);
+	// (nothing on either side, objects that draw nothing, or a story that put its GUI elsewhere on the screen)
+	checked([], picture(), 0);
+	checked([node], picture(), 1);
+	checked([], picture([200, 46, 46, 255]), 1);
 
 	// The engine mounts each file at the name above (and the unmounted ones nowhere): a story outside the project, run
 	// as a fixture, prints every script in the DataModel
@@ -179,7 +205,7 @@ return function() end
 	// _G.__R_INTERFACE_RESULT): it has the modules `present` names, answers the mount script as Studio's would and captures a
 	// 200 x 100 viewport at scale 1 (cli/studio.mjs captureEngine)
 	const present = new Set([expected["src/client/Ui/Hud.story.luau"], "ReplicatedStorage.Shared.Stories.Card.story"]);
-	const seen = { mounts: [], unmounts: 0, quality: "21" };
+	const seen = { mounts: [], unmounts: 0, quality: "21", empty: false };
 	const answer = code => {
 		if (code.includes("AutoFRMLevel")) return seen.quality;
 		if (code.includes("Input.MouseIconEnabled = false")) return "false";
@@ -201,7 +227,7 @@ return function() end
 			seen.mounts.push(pathParts.join("."));
 			const found = present.has(pathParts.join("."));
 			return JSON.stringify({ status: found ? "ok" : "error", failure: found ? undefined : `story module not found in Studio: ${pathParts.join(".")}`,
-				viewport: [200, 100], placeId: 0, target: [0, 0, 200, 100], nodes: [], frozen: false, probes: {} });
+				viewport: [200, 100], placeId: 0, target: [0, 0, 200, 100], nodes: found && !seen.empty ? [{ path: "/Frame", class: "Frame", x: 0, y: 0, w: 40, h: 20, r: 0, visible: true }] : [], frozen: false, probes: {} });
 		}
 		throw new Error(`the stand-in Studio has no answer for ${code.slice(0, 80)}`);
 	};
@@ -267,6 +293,22 @@ return function() end
 	assert.equal(fs.existsSync(at("out/missing/report.json")), false);
 	assert.equal(fs.existsSync(at("out/missing/studio-capture.json")), false);
 	assert.equal(seen.unmounts, 3, "the failed mount is unmounted");
+	// A story that mounts in Studio and shows nothing there: exit 2, no score printed, no report, and its capture is not kept
+	seen.empty = true;
+	const empty = await compare("empty", "--story", at("auto/src/shared/Stories/Card.story.luau"));
+	assert.equal(empty.status, 2, empty.stderr);
+	assert.match(empty.stderr, /^r-interface compare: Studio shows nothing of Card\.story\.luau, where r-interface has 1 GUI object \(.*\); nothing was compared$/m);
+	assert.doesNotMatch(empty.stderr, /px over 2 levels/);
+	assert.equal(fs.existsSync(at("out/empty/report.json")), false);
+	assert.equal(fs.existsSync(at("out/empty/studio-capture.json")), false);
+	// (nor is one kept from before this check)
+	fs.writeFileSync(at("out/card/studio-nodes.json"), JSON.stringify({ target: [0, 0, 200, 100], nodes: [] }));
+	const kept = await compare("card", "--story", at("auto/src/shared/Stories/Card.story.luau"));
+	assert.equal(kept.status, 2, kept.stderr);
+	assert.match(kept.stderr, /reusing the Studio capture[^]*Studio shows nothing of Card/);
+	const reused = await compare("card", "--story", at("auto/src/shared/Stories/Card.story.luau"), "--reuse-only");
+	assert.equal(reused.status, 3, reused.stderr);
+	seen.empty = false;
 	// A story outside the project: exit 64 before Studio is asked
 	const asked = seen.mounts.length;
 	const outside = await compare("outside", "--rojo", at("game.project.json"), "--story", at("stories/Outside.story.luau"));
@@ -277,4 +319,4 @@ return function() end
 	server?.close();
 	fs.rmSync(dir, { recursive: true, force: true });
 }
-console.log("compare projects: ok (Rojo projects, nested projects, globIgnorePaths, --mount, --roots, places, detection, the engine's names, exit 2 and 64)");
+console.log("compare projects: ok (Rojo projects, nested projects, globIgnorePaths, --mount, --roots, places, detection, storybooks, the engine's names, an empty Studio picture, exit 2 and 64)");

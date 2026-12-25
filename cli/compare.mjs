@@ -17,7 +17,7 @@ import { assetKeyFromUri, withoutCookie } from "./assets.mjs";
 import { execFileSync } from "node:child_process";
 import { render, rosterClients } from "./r-interface.mjs";
 import { CLOCK_LUAU, writeClock, clockSummary, withEnv, withRecordedClock } from "./clock.mjs";
-import { instancePathOf, runMounts } from "./rojo.mjs";
+import { instancePathOf, runMounts, storybookPaths } from "./rojo.mjs";
 import { UsageError } from "./actions.mjs";
 
 // The instance path Studio is asked for a story at: where the run's project mounts the file, as the offline run mounts
@@ -45,6 +45,17 @@ export function checkStudioMount(result, { where = "Studio", source, hint = "is 
 	throw new StudioFailed(`${where} could not mount ${source}: ${failure}${missing}; nothing was compared`);
 }
 
+// Studio's side of a compare, refused when it is empty where the offline run's is not: the story mounted there with no
+// GUI object (`nodes`) and the picture (`png`) is one colour, while r-interface has `ourNodes` objects. Every score against
+// that would only say how much the story draws.
+export function checkStudioPicture({ nodes, png }, { ourNodes, source, time }) {
+	if (nodes.length || !ourNodes) return;
+	for (let k = 4; k < png.data.length; k++) {
+		if (Math.abs(png.data[k] - png.data[k & 3]) > 2) return;
+	}
+	throw new StudioFailed(`Studio shows nothing of ${source}, where r-interface has ${ourNodes} GUI object${ourNodes === 1 ? "" : "s"} (does the story build its UI only after --time ${time} there, or is its module in that Studio an older one?); nothing was compared`);
+}
+
 // The mount script's JSON answer, or a failed mount when it returned something else
 function mountAnswer(text) {
 	try {
@@ -57,56 +68,32 @@ function mountAnswer(text) {
 // Windows display scales tried, in order, when --dpi is not given (1.5 first: the usual one here)
 const DISPLAY_SCALES = [1.5, 1, 1.25, 1.75, 2, 2.25, 2.5, 3, 3.5];
 
-// --controls on the reference's side: the values the offline run gets (cli/r-interface.mjs), set on the story's converted
-// controls before it mounts as the engine sets them (native/src/engine/story/host.luau ApplyControls: choices by
-// 1-based index or label, colours as [r, g, b], an unknown path an error). Added to the mount only when given, so the
-// mount of every compare without them (and the key of its saved capture) stays as it was.
-const APPLY_CONTROLS_LUAU = controls => `
-			do
-				local function Find(Path)
-					local Source, Spec = Controls, Story.controls
-					for _, Key in Path do
-						if type(Source) ~= "table" then
-							return nil, nil
-						end
-						Source = Source[Key]
-						if type(Spec) == "table" then
-							local Next = Spec[Key]
-							if type(Next) == "table" and Next.EntryType == "ControlGroup" then
-								Next = Next.Controls
-							end
-							Spec = Next
-						end
-					end
-					return Source, Spec
-				end
-				for PathText, Value in HttpService:JSONDecode(${luauString(JSON.stringify(controls))}) do
-					local Path = string.split(PathText, ".")
-					local Source, Spec = Find(Path)
-					local Current = if type(Spec) == "table" and Spec.EntryType == "Control" then Spec.ControlValue else Spec
-					local List = if type(Spec) == "table" and Spec.EntryType == "Control" then Spec.List elseif type(Spec) == "table" and #Spec > 0 then Spec else nil
-					if type(List) == "table" and type(Value) == "number" and List[Value] ~= nil then
-						Value = List[Value]
-					elseif type(List) == "table" and type(Value) == "string" then
-						for _, Option in List do
-							if (if typeof(Option) == "EnumItem" then Option.Name else tostring(Option)) == Value then
-								Value = Option
-								break
-							end
-						end
-					elseif typeof(Current) == "Color3" and type(Value) == "table" then
-						Value = Color3.new(Value[1], Value[2], Value[3])
-					end
-					if type(Source) == "function" or (type(Source) == "table" and getmetatable(Source) ~= nil) then
-						Source(Value)
-					elseif Source ~= nil or Spec ~= nil then
-						local Parent = Find({ table.unpack(Path, 1, #Path - 1) })
-						Parent[Path[#Path]] = Value
-					else
-						error("--controls: no control at " .. PathText, 0)
+// The reference mounts a story with the engine's own story host (native/src/engine/story/host.luau, which decides how every
+// kind of story mounts): the same file, run in Studio with what the engine gives it there. `controls`: the values of
+// --controls as the offline run gets them; `entry`: --story-entry; `storybooks`: the instance paths of the run's
+// storybooks (cli/rojo.mjs storybookPaths). The unmount (UNMOUNT_LUAU) calls what the host returns.
+const STORY_LUAU = ({ controls, entry, storybooks }) => `
+		local Host = (function()
+${fs.readFileSync(new URL("../native/src/engine/story/host.luau", import.meta.url), "utf8").replaceAll("\r\n", "\n")}
+		end)()
+		local Story = FreshRequire(Module)
+		__R_INTERFACE_BeginMount()
+		_G.__R_INTERFACE_UNMOUNT = Host.MountStory(Story, Target, false, {
+			Module = Module,
+			Require = FreshRequire,
+			StoryEntry = ${entry === null ? "nil" : luauString(entry)},
+			Controls = ${controls ? `HttpService:JSONDecode(${luauString(JSON.stringify(controls))})` : "nil"},
+			FindStorybooks = function()
+				local Found = {}
+				for _, Parts in HttpService:JSONDecode(${luauString(JSON.stringify(storybooks))}) do
+					local Storybook = InstanceAt(Parts)
+					if Storybook and Storybook:IsA("ModuleScript") then
+						table.insert(Found, Storybook)
 					end
 				end
-			end`;
+				return Found
+			end,
+		})`;
 
 // A compare's --controls (inline JSON or a JSON file, as cli/r-interface.mjs reads them), or null
 export function compareControls(value) {
@@ -117,7 +104,7 @@ export function compareControls(value) {
 	return Object.keys(controls).length ? controls : null;
 }
 
-export const MOUNT_LUAU = ({ pathParts, width, height, background, time, modelB64, fixtureSource, probes = {}, controls = null }) => `
+export const MOUNT_LUAU = ({ pathParts, width, height, background, time, modelB64, fixtureSource, probes = {}, controls = null, entry = null, storybooks = [] }) => `
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
 local ContentProvider = game:GetService("ContentProvider")
@@ -166,10 +153,14 @@ ${CLOCK_LUAU({ time })}
 local Status = "ok"
 local Failure = nil
 local PathParts = HttpService:JSONDecode(${luauString(JSON.stringify(pathParts))})
-local Module = game
-for _, Part in PathParts do
-	Module = Module and Module:FindFirstChild(Part)
+local function InstanceAt(Parts)
+	local Current = game
+	for _, Part in Parts do
+		Current = Current and Current:FindFirstChild(Part)
+	end
+	return Current
 end
+local Module = InstanceAt(PathParts)
 
 -- Studio keeps require() results for the whole session: a module edited or synced after its first
 -- require (a pull) would still mount its old code and state. Every mount loads the story and what it
@@ -239,31 +230,6 @@ function FreshRequire(Target)
 	return Value
 end
 
-local function ConvertControls(Controls, MakeSource)
-	local Result = {}
-	if type(Controls) ~= "table" then
-		return Result
-	end
-	for Key, Control in Controls do
-		local Value = Control
-		if type(Control) == "table" then
-			if Control.EntryType == "ControlGroup" then
-				Result[Key] = ConvertControls(Control.Controls, MakeSource)
-				continue
-			elseif Control.EntryType == "Control" then
-				Value = Control.ControlValue
-				if Control.Type == "Choose" and type(Control.List) == "table" and Value == nil then
-					Value = Control.List[1]
-				end
-			elseif #Control > 0 then
-				Value = Control[1]
-			end
-		end
-		Result[Key] = MakeSource(Value)
-	end
-	return Result
-end
-
 local ModelB64 = ${luauString(modelB64 || "")}
 local FixtureBuilder = ${fixtureSource ? `(function()
 ${fixtureSource}
@@ -329,28 +295,7 @@ elseif not Module or not Module:IsA("ModuleScript") then
 	Status = "error"
 	Failure = "story module not found in Studio: " .. table.concat(PathParts, ".")
 else
-	local Ok, Error = pcall(function()
-		local Story = FreshRequire(Module)
-		__R_INTERFACE_BeginMount()
-		if type(Story) == "table" and Story.story then
-			local Vide = Story.vide
-			local Controls = ConvertControls(Story.controls, if Vide then Vide.source else function(Value)
-				return Value
-			end)${controls ? APPLY_CONTROLS_LUAU(controls) : ""}
-			local Props = { controls = Controls, target = Target, converted = Story.controls }
-			if Vide then
-				_G.__R_INTERFACE_UNMOUNT = Vide.mount(function()
-					return Story.story(Props)
-				end, Target)
-			else
-				local Result = Story.story(Props)
-				if typeof(Result) == "Instance" then
-					Result.Parent = Target
-				end
-			end
-		elseif type(Story) == "function" then
-			_G.__R_INTERFACE_UNMOUNT = Story(Target)
-		end
+	local Ok, Error = pcall(function()${pathParts.length ? STORY_LUAU({ controls, entry, storybooks }) : ""}
 	end)
 	if not Ok then
 		Status = "error"
@@ -1089,18 +1034,25 @@ export async function compare(args) {
 	// The run's roots (cli/r-interface.mjs projectRoots; none beside a Rojo project or --mount)
 	const roots = args.rootsResolved ? String(args.rootsResolved).split(";").filter(Boolean) : [];
 	const source = args.story || args.model || args.fixture;
-	const name = path.basename(String(source)).replace(/\.(story\.)?luau$|\.rbxmx?$|\.rbx$/, "");
+	const entry = args.story && args["story-entry"] !== undefined ? args["story-entry"] : null;
+	if (entry === true) throw new UsageError("--story-entry needs a key");
+	const name = path.basename(String(source)).replace(/\.(story\.)?luau$|\.rbxmx?$|\.rbx$/, "") + (entry === null ? "" : `.${String(entry).replace(/[^\w-]+/g, "-")}`);
+	if (args.capture && args.capture !== "studio") throw new UsageError(`compare: --capture is studio, not ${args.capture}`);
 	if (args.focus) process.stderr.write("r-interface: --focus is ignored: captures never bring Studio to the front (they render the same unfocused)\n");
 	const outDir = path.resolve(args.out || path.join(OUT_DIR, "compare", name));
 	// The report is this run's result or nothing: an earlier one must not outlive a run that stops
 	fs.rmSync(path.join(outDir, "report.json"), { force: true });
 
 	let modelB64 = "";
-	let pathParts = [];
+	let pathParts = [], storybooks = [];
 	let fixtureSource = null;
 	if (args.model) modelB64 = fs.readFileSync(path.resolve(String(args.model))).toString("base64");
 	else if (args.fixture) fixtureSource = fs.readFileSync(path.resolve(String(args.fixture)), "utf8");
-	else pathParts = storyInstancePath(String(args.story), { roots, mounts: runMounts(args, { quiet: true }) });
+	else {
+		const mounts = runMounts(args, { quiet: true });
+		pathParts = storyInstancePath(String(args.story), { roots, mounts });
+		storybooks = storybookPaths({ roots, mounts });
+	}
 	fs.mkdirSync(outDir, { recursive: true });
 
 	// r-interface.json compareProbes: Luau snippets Studio evaluates before mounting, with the value a fresh session
@@ -1114,7 +1066,7 @@ export async function compare(args) {
 	// captureEngine), whose screenshot leaves CoreGui out: the mount goes under StarterGui there, which edit mode draws
 	const captureMethod = studioCaptureMethod(studio);
 	const inContainer = luau => captureMethod === "engine" ? luau.replace('local CoreGui = game:GetService("CoreGui")', 'local CoreGui = game:GetService("StarterGui")') : luau;
-	const mountLuau = inContainer(MOUNT_LUAU({ pathParts, width, height, background, time, modelB64, fixtureSource, probes, controls: args.story ? compareControls(args.controls) : null }));
+	const mountLuau = inContainer(MOUNT_LUAU({ pathParts, width, height, background, time, modelB64, fixtureSource, probes, controls: args.story ? compareControls(args.controls) : null, entry: entry === null ? null : String(entry), storybooks }));
 	const captureKey = sha1(JSON.stringify({ studio, dpi: dpi || "auto", mount: sha1(mountLuau) }));
 	const reuse = args.recapture ? { reason: "--recapture" } : reusableCapture(outDir, captureKey);
 	if (!reuse.record && args["reuse-only"]) throw new CaptureNeeded(reuse.reason);
@@ -1238,6 +1190,14 @@ export async function compare(args) {
 	if (!summary.png) throw new Error(`r-interface drew no picture of ${name}: ${summary.failure || (summary.renderErrors || []).join("; ") || "no png"} (${path.join(outDir, "r-interface", "summary.json")})`);
 	const ours = readPng(summary.png);
 	const scene = readScene(path.join(outDir, "r-interface", "scene.json"));
+	const layout = compareLayout(studioResult.nodes, scene, dpi, [studioResult.target[0], studioResult.target[1]]);
+	try {
+		checkStudioPicture({ nodes: studioResult.nodes, png: studioPng }, { ourNodes: layout.ourNodes, source: path.basename(String(source)), time });
+	} catch (error) {
+		// (a kept capture is not the next compare's either)
+		if (reuse.record) invalidateCapture(outDir, "Studio showed nothing of it");
+		throw error;
+	}
 	const covered = args.mode === "play" ? coverIcons(scene, dpi, ours, studioPng) : [];
 	// (the kept capture too: no file of a comparison holds Roblox's logo)
 	if (covered.length) writePng(studioFile, studioPng);
@@ -1245,8 +1205,6 @@ export async function compare(args) {
 	const pixels = comparePngs(ours, studioPng, path.join(outDir, "diff.png"), unstable, dpi);
 	process.stderr.write(`r-interface compare: ${name}: ${pixelLine(pixels)}\n`);
 	sideBySide(ours, studioPng, path.join(outDir, "side-by-side.png"));
-
-	const layout = compareLayout(studioResult.nodes, scene, dpi, [studioResult.target[0], studioResult.target[1]]);
 
 	// --ideal: the same capture against an offline run on the ideal clock (r-interface-ideal/), i.e. what the
 	// replayed clock changes
@@ -1269,7 +1227,7 @@ export async function compare(args) {
 			...(Object.keys(probes).length ? { probes: studioResult.probes || {}, staleState: staleProbes(probes, studioResult.probes) } : {}) },
 		"r-interface": { status: summary.status, failure: summary.failure, nodes: summary.nodes, scriptErrors: summary.scriptErrors, missingImages: summary.missingImages },
 		// The offline run's options (tools/sweep/attribute.mjs re-runs the story with them)
-		options: { viewport: `${width}x${height}`, scale: dpi, time, background, camera, placeId, place: args.place, controls: args.controls, clock: clockFile || undefined, player: player || undefined, order: orderFile || undefined, snapshotDir, rotationClipping, viewportQuality: quality.level },
+		options: { viewport: `${width}x${height}`, scale: dpi, time, background, camera, placeId, place: args.place, controls: args.controls, storyEntry: entry ?? undefined, clock: clockFile || undefined, player: player || undefined, order: orderFile || undefined, snapshotDir, rotationClipping, viewportQuality: quality.level },
 		// The recorded frame clock (null: ideal clock) and whether Studio's target was frozen for the capture
 		clock: { ...(clockSummary(clockFile) || { replayed: false }), frozen: Boolean(studioResult.frozen), ideal },
 		pixels: covered.length ? { ...pixels, covered } : pixels,
