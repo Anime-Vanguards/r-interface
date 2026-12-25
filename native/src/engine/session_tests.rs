@@ -980,6 +980,91 @@ fn a_flipbook_story_renders_with_its_storybooks_react_and_controls() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Every control the ready reply lists changes its story, by the `control` command and by a frame's `control` event (what
+/// the desktop storybook sends), whatever mounted it: the example project's stories with controls, a `render` story, a
+/// table that names no UI library (Button) and a `stories` group
+#[test]
+fn every_listed_control_changes_an_example_story() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("examples/project/src");
+    for (file, count) in [("Badge.story.luau", 2), ("Button.story.luau", 2), ("Label.story.luau", 4)] {
+        let (lua, engine, mut session) = mount_flipbook(&dir, file, None);
+        let ready = session.ready(&lua).unwrap();
+        let controls = ready["controls"].as_array().unwrap();
+        assert_eq!(controls.len(), count, "{file}: {ready}");
+        for control in controls {
+            let [first, second] = match control["kind"].as_str().unwrap() {
+                "string" => [json!("Go"), json!("Go on")],
+                "boolean" => [json!(control["value"] != json!(true)), control["value"].clone()],
+                "choose" => [json!(2), json!(3)],
+                "color" => [json!([0.0, 0.5, 1.0]), json!([1.0, 0.5, 0.0])],
+                "object" => [json!("ReplicatedStorage"), json!("ReplicatedStorage.Components")],
+                other => panic!("{file}: a value to give a control of kind {other}"),
+            };
+            let path = &control["path"];
+            let command = session.control(&lua, path, &first);
+            let event = session.frame(&lua, 1.0 / 60.0, None, &[json!({ "type": "control", "path": path, "value": second })]);
+            for reply in [command, event] {
+                assert!(reply["type"] == "frame" && reply["unchanged"] != true, "{file}: {path} changes nothing: {reply}");
+            }
+        }
+        if file == "Button.story.luau" {
+            let target = STORY_TARGET;
+            run(&lua, &engine, &format!(r#"assert({target}.Stack.Primary.Text == "Go on" and #{target}:GetChildren() == 1)"#));
+        }
+        drop((session, lua, engine));
+    }
+}
+
+/// A story without packages that waits (task.wait) runs again on a control change, and one made while a run still waits,
+/// the first included, comes after that run: the container never holds two runs' UI. One that fails says so, and the
+/// next change runs it again.
+#[test]
+fn a_story_that_waits_runs_again_on_a_control_change() {
+    let dir = flipbook_root("waits", &[(
+        "Waits.story.luau",
+        r#"return {
+            packages = {},
+            controls = { text = "one" },
+            story = function(props)
+                _G.Runs = (_G.Runs or 0) + 1
+                local Text = props.controls.text
+                Instance.new("Frame", props.container).Name = "Before " .. Text
+                assert(Text ~= "bad", "a bad text")
+                task.wait(0.1)
+                Instance.new("Frame", props.container).Name = "After " .. Text
+            end,
+        }"#,
+    )]);
+    let (lua, engine, mut session) = mount_flipbook(&dir, "Waits.story.luau", None);
+    let shows = |runs: u32, names: &str| {
+        let shown = format!(
+            r#"local Names = {{}}
+            for _, Child in {STORY_TARGET}:GetChildren() do table.insert(Names, Child.Name) end
+            local Shown = table.concat(Names, ", ")
+            assert(_G.Runs == {runs} and Shown == "{names}", `{{_G.Runs}} runs: {{Shown}}`)"#
+        );
+        run(&lua, &engine, &shown);
+    };
+    let _ = session.ready(&lua).unwrap();
+    // (the first run still waits)
+    assert_eq!(session.control(&lua, &json!(["text"]), &json!("two"))["type"], "frame");
+    shows(1, "Before one");
+    session.frame(&lua, 0.15, None, &[]);
+    shows(2, "Before two");
+    // (so does the second)
+    assert_eq!(session.control(&lua, &json!(["text"]), &json!("three"))["type"], "frame");
+    assert_eq!(session.control(&lua, &json!(["text"]), &json!("four"))["type"], "frame");
+    session.frame(&lua, 0.5, None, &[]);
+    shows(3, "Before four, After four");
+    let failed = session.control(&lua, &json!(["text"]), &json!("bad"));
+    assert!(failed["type"] == "error" && failed["message"].as_str().unwrap().contains("a bad text"), "{failed}");
+    assert_eq!(session.control(&lua, &json!(["text"]), &json!("five"))["type"], "frame");
+    session.frame(&lua, 0.5, None, &[]);
+    shows(5, "Before five, After five");
+    drop((session, lua, engine));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The other story shapes Flipbook takes: an element as the story, a story with its own packages (Fusion: a Value per
 /// control, set on a change), one with none (`packages = {}`: story(container, props) for a two-argument function)
 /// and a Hoarcekat function

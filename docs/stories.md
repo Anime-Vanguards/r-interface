@@ -27,7 +27,7 @@ A story module can return:
 
 1. **UI Labs story table:** `{ controls = {...}, story = function(props) ... end }`
    - `props` provides `target` and `controls`.
-   - If `vide = <Vide module>` is present, each control becomes a Vide source and the story mounts via `vide.mount`. Otherwise, controls are plain values and `story` returns or parents the UI directly.
+   - If `vide = <Vide module>` is present, each control becomes a Vide source and the story mounts via `vide.mount`. Otherwise, controls are plain values and `story` returns or parents the UI directly: a Flipbook story without packages (below), which runs again with the new values when a control changes.
    - Modules and fixtures returning this table shape also mount as stories.
 2. **UI Labs generic story:** `{ controls = {...}, render = function(props) ... end }`
    - `props` provides `target`, `controls` (plain values), `converted` (UI Labs-style control objects for `UILabs.CreateControlStates`: primitives wrapped in control descriptors, groups recursively converted, other tables kept as-is, unsupported values dropped with a warning), and `subscribe(listener)` returning an unsubscribe function.
@@ -37,7 +37,7 @@ A story module can return:
 
 ### Flipbook stories and storybooks
 
-`r-interface` supports Flipbook 2.x stories using the [Storyteller 1.19.0 story format](https://github.com/flipbook-labs/storyteller/tree/v1.19.0) (without its Iris renderer). A story table routes through a Flipbook renderer when it has a `stories` group, typed Flipbook controls or `packages`, its `story` is a non-function (React/Roact element or `Instance`), or its owning storybook defines `packages`, `mapStory` or `mapDefinition`:
+`r-interface` supports Flipbook 2.x stories using the [Storyteller 1.19.0 story format](https://github.com/flipbook-labs/storyteller/tree/v1.19.0) (without its Iris renderer). Every table with a `story` or a `stories` group mounts this way, except a UI Labs Vide story (`vide = ...`). Its `packages`, or its owning storybook's, pick the renderer:
 
 | `packages` | Mount behavior | On control change |
 |---|---|---|
@@ -45,7 +45,7 @@ A story module can return:
 | `React` + `ReactRoblox` | `ReactRoblox.createRoot(target):render(React.createElement(story, props))` (supports hooks) | Re-renders root |
 | `Fusion` | Parents `story(props)` to `target`; controls are Fusion `Value`s (own scope in 0.3) | Updates the `Value` |
 | `Vide` | `vide.mount` of `story(props)`; controls are Vide sources | Updates the source |
-| `{}` (none) | Calls `story(target, props)` if 2 args, else `story(props)`; parents returned `Instance` | Runs previous cleanup and remounts |
+| None, or `{}` | Calls `story(target, props)` if 2 args, else `story(props)`; parents returned `Instance` | Runs the cleanup `story` returned, clears the container and calls `story` again |
 
 Legacy lowercase keys (`react`, `reactRoblox`, `roact`, `fusion`) are also accepted (so UI Labs React stories mount the same way). A story's own `packages` overrides its storybook's. `props` includes `controls`, `container` (aliased as `target`), `story`, `theme = "Dark"`, `locale = "en-us"`, and the story's own `props` table. If a Manual cleanup raises an error during an update, the host warns, clears the container and mounts the new version.
 

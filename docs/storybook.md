@@ -18,7 +18,7 @@ The **Stories** panel lists stories across every place in the project, notes whi
 
 The status bar names the open story and what it is drawn without: a `StyleLink` that styles nothing (no `StyleSheet`, or one that is not in the DataModel, as when the project file does not mount the sheet), and how many images failed to load. Hover it to see each one and why.
 
-Drag the preview borders to resize the viewport. Control changes update live without remounting the story. Between engine ticks, the storybook predicts mouse wheel scrolling at display refresh rate using Studio's measured scroll spring.
+Drag the preview borders to resize the viewport. Control changes update live. A story that uses no UI library [runs again](stories.md#flipbook-stories-and-storybooks) with the new values; the others stay mounted. Between engine ticks, the storybook predicts mouse wheel scrolling at display refresh rate using Studio's measured scroll spring.
 
 The interface uses your system's UI font (Segoe UI on Windows, Arial on macOS, DejaVu Sans on Linux). Stories still
 draw their text in the fonts from your Roblox Studio install.

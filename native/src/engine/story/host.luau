@@ -193,7 +193,10 @@ end
 -- MountStory: mounts a loaded story (or module) into the target. `State.Controls` (decoded
 -- --controls) is applied before the mount; the story's control sources and definitions are
 -- kept in State.StoryControls / State.StoryControlSpecs for live sessions.
--- An entry of a group always uses its Flipbook renderer.
+-- An entry of a group always uses its Flipbook renderer, and so does every table with a `story` but a UI Labs Vide
+-- story: one that names no UI library is Flipbook's story without packages. (The UI Labs plugin mounts no such table:
+-- DefineStoryLibrary in src/UI/StoryPreview/PreviewController/StoryCheck/LibraryDefine.ts lines 190-251,
+-- github.com/PepeElToro41/ui-labs at 1e8f45f, wants a library or `render`.)
 function Host.MountStory(Story, Target, IsModule, State)
 	local Selected, Key = Host.SelectEntry(Story, State)
 	if Key ~= nil then
@@ -203,28 +206,21 @@ function Host.MountStory(Story, Target, IsModule, State)
 		if typeof(Result) == "Instance" and Result.Parent == nil then
 			Result.Parent = Target
 		end
-	elseif type(Story) == "table" and Story.story and not Host.NeedsRenderer(Story, State) then
+	elseif type(Story) == "table" and Story.vide ~= nil and type(Story.story) == "function" then
 		local Vide, Component = Story.vide, Host.MappedStory(Story, State)
-		local Controls = ConvertControls(Story.controls, if Vide then Vide.source else function(Value)
-			return Value
-		end)
+		local Controls = ConvertControls(Story.controls, Vide.source)
 		if State.Controls ~= nil then
 			ApplyControls(Controls, Story.controls, State.Controls)
 		end
 		local Props = { controls = Controls, target = Target, converted = Story.controls }
 		State.StoryControls, State.StoryControlSpecs = Controls, Story.controls
-		if Vide then
-			Vide.mount(function()
-				return Component(Props)
-			end, Target)
-		else
-			local Result = Component(Props)
-			if typeof(Result) == "Instance" then
-				Result.Parent = Target
-			end
-		end
-	elseif type(Story) == "table" and (Story.render or Story.story ~= nil or type(Story.stories) == "table") then
-		if Story.render then Host.MountGeneric(Story, Target, State) else Host.MountRendered(Story, Target, State) end
+		Vide.mount(function()
+			return Component(Props)
+		end, Target)
+	elseif type(Story) == "table" and Story.story ~= nil then
+		Host.MountRendered(Story, Target, State)
+	elseif type(Story) == "table" and Story.render then
+		Host.MountGeneric(Story, Target, State)
 	elseif type(Story) == "function" then
 		if not Host.MountHoarcekat(Story, Target, State) then Story(Target) end
 	else
@@ -461,7 +457,7 @@ local function ControlInfos(Converted, Values, OldValues)
 	return Result
 end
 
--- The control definition at Path of a generic story's controls, or nil when the path names a group
+-- The control definition at Path of a generic or rendered story's controls, or nil when the path names a group
 -- or nothing. Any control can be set, whatever its value (a Choose of tables, an RGBA), as in the
 -- plugin's controls panel.
 local function GenericControlSpec(Specs, Path)
@@ -540,10 +536,10 @@ end
 
 -- Flipbook stories and storybooks (github.com/flipbook-labs/flipbook 2.x, which loads them through Storyteller 1.19:
 -- github.com/flipbook-labs/storyteller at v1.19.0, src/loadStoryModuleData.luau, src/createRendererForStory.luau,
--- src/renderers/*, src/render.luau). A story table whose `story` needs a renderer is mounted here: it names `packages`
--- (or the legacy `react` / `reactRoblox` / `roact` / `fusion` keys, as UI Labs React stories do), or its storybook
--- names packages or middleware (`mapStory`, `mapDefinition`), or `story` is an element or an Instance. The storybook is
--- the `*.storybook` ModuleScript whose `storyRoots` hold the story; its middleware runs for every story it owns.
+-- src/renderers/*, src/render.luau). Every table with a `story` but a UI Labs Vide story is mounted here, by the library
+-- that it or its storybook names in `packages` (or in the legacy `react` / `reactRoblox` / `roact` / `fusion` keys, as
+-- UI Labs React stories do), or as a story without packages. The storybook is the `*.storybook` ModuleScript whose
+-- `storyRoots` hold the story; its middleware (`mapStory`, `mapDefinition`) runs for every story it owns.
 
 Host.Rendered = setmetatable({}, { __mode = "k" })
 
@@ -643,42 +639,6 @@ local function Middleware(Story, Storybook, State, Key)
 		return Story, MapStory
 	end
 	return Storybook.mapDefinition(LoadedStory(Story, Storybook, State, Key)), MapStory
-end
-
-local function HasFlipbookControls(Controls)
-	if type(Controls) == "table" then
-		for _, Control in Controls do
-			if type(Control) == "table" then
-				if Control.EntryType == "ControlGroup" and HasFlipbookControls(Control.Controls) then
-					return true
-				elseif Control.EntryType == "Control" and Control.Type == "Object" then
-					return true
-				elseif Control.EntryType == nil and type(Control.type) == "string" then
-					return true
-				end
-			end
-		end
-	end
-	return false
-end
-
--- Whether a story table mounts here (MountRendered) rather than as a UI Labs story: a function story under a storybook
--- with packages or middleware is a Flipbook story, so it gets a Flipbook renderer (without packages, the Manual one)
-function Host.NeedsRenderer(Story, State)
-	if type(Story) ~= "table" then
-		return false
-	end
-	if Story.vide ~= nil and type(Story.story) == "function" then
-		return false
-	end
-	if type(Story.story) ~= "function" or Story.journeys ~= nil or LegacyPackages(Story) ~= nil then
-		return true
-	end
-	if HasFlipbookControls(Story.controls) then
-		return true
-	end
-	local Storybook = Host.StorybookOf(State)
-	return LegacyPackages(Storybook) ~= nil or HasMiddleware(Storybook)
 end
 
 -- A Flipbook controls schema as UI Labs controls, which the rest of the host reads: typed controls
@@ -789,8 +749,9 @@ function Host.SelectEntry(Story, State)
 	return Chosen, Index
 end
 
--- Mounts a story that needs a renderer (Storyteller createRendererForStory: Roact, else React + ReactRoblox, else
--- Fusion, else Vide, else the story itself) and keeps how to render it again with new controls in Host.Rendered.
+-- Mounts a story with its renderer (Storyteller createRendererForStory: Roact, else React + ReactRoblox, else
+-- Fusion, else Vide, else the story itself) and keeps how to show new control values in Host.Rendered, from before the
+-- story runs: every control a session lists can be changed, also while the story still waits or after it failed.
 -- The storybook's middleware runs as each Storyteller 1.19 renderer runs it: mapDefinition once, at the mount (the
 -- story's own controls and props still make its props); mapStory's component renders with the props (React and Roact:
 -- with the story's element as its children) and is made again for each render of React, Roact and the Manual
@@ -806,7 +767,6 @@ function Host.MountRendered(Story, Target, State, Key)
 	if State.Controls ~= nil then
 		ApplyControls(Controls, Specs, State.Controls)
 	end
-	State.StoryControls, State.StoryControlSpecs = Controls, Specs
 	-- render.luau's props: Flipbook's own (theme, locale), the story's props, then container, story and controls
 	-- (and `target`, as UI Labs names the container)
 	local function Props(Values)
@@ -821,9 +781,10 @@ function Host.MountRendered(Story, Target, State, Key)
 	local function Mapped()
 		return if MapStory then MapStory(Definition.story) else Definition.story
 	end
-	local Update
+	-- Each renderer: `Mount` runs the story with the controls' values, `Update` shows new ones
+	local Mount, Update
 	if Packages.Roact then
-		local Roact = Packages.Roact
+		local Roact, Tree = Packages.Roact, nil
 		local function Element(Values)
 			local StoryProps = Props(Values)
 			local Made = if IsRoactElement(Definition.story) then Definition.story else Roact.createElement(Definition.story, StoryProps)
@@ -832,10 +793,10 @@ function Host.MountRendered(Story, Target, State, Key)
 			end
 			return Made
 		end
-		local Tree = Roact.mount(Element(Controls), Target, "RoactRenderer")
-		Update = function(Values)
-			Tree = Roact.update(Tree, Element(Values))
+		function Mount(Values)
+			Tree = if Tree then Roact.update(Tree, Element(Values)) else Roact.mount(Element(Values), Target, "RoactRenderer")
 		end
+		Update = Mount
 	elseif Packages.React and Packages.ReactRoblox then
 		local React, ReactRoblox = Packages.React, Packages.ReactRoblox
 		local function Element(Values)
@@ -847,10 +808,10 @@ function Host.MountRendered(Story, Target, State, Key)
 			return Made
 		end
 		local Root = ReactRoblox.createRoot(Target)
-		Root:render(Element(Controls))
-		Update = function(Values)
+		function Mount(Values)
 			Root:render(Element(Values))
 		end
+		Update = Mount
 	elseif Packages.Fusion or Packages.Vide then
 		-- Each control a Fusion Value (0.3: of a scope of its own) or a Vide source, set in place on a change
 		local Fusion, Vide = Packages.Fusion, Packages.Vide
@@ -861,7 +822,7 @@ function Host.MountRendered(Story, Target, State, Key)
 			local Value = Controls[Key]
 			Sources[Key] = if Vide then Vide.source(Value) elseif Scope then Scope:Value(Value) else Fusion.Value(Value)
 		end
-		local function Mount()
+		local function Build()
 			local Component = Mapped()
 			local Handle = if typeof(Component) == "Instance" then Component else Component(Props(Sources))
 			if typeof(Handle) == "Instance" and Handle.Parent == nil then
@@ -869,12 +830,14 @@ function Host.MountRendered(Story, Target, State, Key)
 			end
 			return Handle
 		end
-		if Vide then
-			Vide.mount(Mount, Target)
-		else
-			Mount()
+		function Mount()
+			if Vide then
+				Vide.mount(Build, Target)
+			else
+				Build()
+			end
 		end
-		Update = function(Values)
+		function Update(Values)
 			for Key, Value in Values do
 				local Source = Sources[Key]
 				if Vide and Source then
@@ -886,9 +849,12 @@ function Host.MountRendered(Story, Target, State, Key)
 		end
 	else
 		-- The Manual renderer: an Instance as it is, else story(container, props) when it takes two arguments, else
-		-- story(props); a returned Instance without a parent goes into the container. A change mounts it again.
-		local Cleanup
-		local function Mount(Values)
+		-- story(props); a returned Instance without a parent goes into the container. A change takes the UI down and
+		-- runs the story again, in a thread of its own, as a story may wait. A change while its last run still waits
+		-- comes after that run: two at once would leave both their UIs in the container.
+		local Cleanup, Running, Changed
+		function Mount(Values)
+			Running, Changed = coroutine.running(), false
 			local Component = Mapped()
 			local Result = Component
 			if type(Component) == "function" then
@@ -899,26 +865,39 @@ function Host.MountRendered(Story, Target, State, Key)
 				Result.Parent = Target
 			end
 			Cleanup = if type(Result) == "function" then Result else nil
+			Running = nil
+			if Changed then
+				Update(Values)
+			end
 		end
-		Mount(Controls)
-		Update = function(Values)
+		function Update(Values)
+			-- (a run that failed left its thread dead)
+			if Running and coroutine.status(Running) == "suspended" then
+				Changed = true
+				return
+			end
 			if Cleanup then
 				local Ok, Failure = xpcall(Cleanup, debug.traceback)
 				if not Ok then
 					warn("Story cleanup failed: " .. tostring(Failure))
 				end
+				Cleanup = nil
 			end
 			Target:ClearAllChildren()
-			Mount(Values)
+			local Ran, Failure = coroutine.resume(coroutine.create(Mount), Values)
+			if not Ran then
+				error(Failure, 0)
+			end
 		end
 	end
-	Host.Rendered[Controls] = { Update = Update, Specs = Specs }
+	Host.Rendered[Controls] = Update
+	State.StoryControls, State.StoryControlSpecs = Controls, Specs
+	Mount(Controls)
 end
 
--- MountStory's UI Labs story table: the story function it calls with the UI Labs props. Under a storybook with
--- middleware (a UI Labs Vide story; any other function story there is a Flipbook one, NeedsRenderer) that is the
--- story mapDefinition made, through mapStory, as Storyteller's Vide renderer runs them: mapDefinition now, at the mount,
--- and mapStory inside vide.mount.
+-- MountStory's UI Labs Vide story: the story function it calls with the UI Labs props. Under a storybook with
+-- middleware that is the story mapDefinition made, through mapStory, as Storyteller's Vide renderer runs them:
+-- mapDefinition now, at the mount, and mapStory inside vide.mount.
 function Host.MappedStory(Story, State)
 	local Storybook = Host.StorybookOf(State)
 	if not HasMiddleware(Storybook) then
@@ -947,27 +926,26 @@ function Host.MountHoarcekat(Story, Target, State)
 	return true
 end
 
--- A session's control change of a rendered story: the value set in its controls table, then the story rendered with
--- them (React and Roact render again, Fusion and Vide set the one value, a Manual story mounts again)
+-- A session's control change of a rendered story: the value set in its controls table, then the story shown with
+-- them (React and Roact render again, Fusion and Vide set the one value, a Manual story runs again)
 local SetOtherControl = Host.SetControl
 function Host.SetControl(Controls, Specs, Path, Value, Strict)
-	local Rendered = Host.Rendered[Controls]
-	if not Rendered then
+	local Update = Host.Rendered[Controls]
+	if not Update then
 		SetOtherControl(Controls, Specs, Path, Value, Strict)
 		return
 	end
 	Path = Path or {}
-	local Name = Path[#Path]
-	local Parent = if #Path > 1 then (FindControl(Controls, Specs, { table.unpack(Path, 1, #Path - 1) })) else Controls
-	local _, ControlSpec = FindControl(Controls, Specs, Path)
-	if Name == nil or type(Parent) ~= "table" or (ControlSpec == nil and Parent[Name] == nil) then
+	local Spec = GenericControlSpec(Specs, Path)
+	if Spec == nil then
 		if Strict then
 			error(`no control at {table.concat(Path, ".")}`, 0)
 		end
 		return
 	end
-	Parent[Name] = ControlValue(ControlSpec, Value)
-	Rendered.Update(Controls)
+	local Parent = FindControl(Controls, Specs, { table.unpack(Path, 1, #Path - 1) })
+	Parent[Path[#Path]] = ControlValue(Spec, Value)
+	Update(Controls)
 end
 
 return Host

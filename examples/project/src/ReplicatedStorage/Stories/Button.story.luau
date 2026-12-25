@@ -1,6 +1,6 @@
 -- A UI Labs story table without Vide: `story` gets { target, controls } and returns the UI it built.
 -- Controls are plain values here; `r-interface render --controls '{"Text": "Go"}'` and the desktop storybook
--- change them.
+-- change them, and the storybook runs `story` again on each change.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Button = require(ReplicatedStorage.Components.Button)
 
