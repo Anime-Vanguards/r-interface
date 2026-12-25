@@ -9,7 +9,6 @@ pub mod images;
 mod keys;
 mod node_records;
 pub mod packet;
-pub mod paint;
 pub mod particles2d;
 pub mod path2d;
 mod raster_ahead;

@@ -1,5 +1,4 @@
 //! Ordered native scene preparation; all raster operations are uber-shader records (packet.rs).
-use super::paint::Paint;
 use super::{geometry::*, node_records::NodePart, packet::*};
 use crate::{assets::AssetStore, scene::{SceneStore, layer_pass}};
 use serde_json::Value;
@@ -2694,17 +2693,13 @@ impl DrawPreparer {
         ctx: &mut BuildContext,
         r: Rect,
         clip: Option<[f64; 4]>,
-        paint: Paint,
+        paint: [f32; 4],
         hole: Option<Rect>,
     ) {
         if r.w <= 0. || r.h <= 0. {
             return;
         }
-        let start = self.begin(r.bounds(), clip, 1);
-        self.packet.texels[start + 2][1] = if hole.is_some() { 1. } else { 0. };
-        self.push(hole.map_or([0.; 4], Rect::bounds));
-        paint.append(&mut self.packet.texels, start);
-        self.emit(ctx, start, DrawBatch::default());
+        self.rect(ctx, r, clip, paint, hole);
     }
     pub(crate) fn rect(
         &mut self,
@@ -2845,6 +2840,7 @@ impl DrawPreparer {
         let (.., id) = self.cached_layer(key, x as i32, y as i32, w, h, Box::new(raster));
         self.image_layer(ctx, Rect::new(x, y, w as f64, h as f64), id, clip);
     }
+    /// A turned fill or border of one colour (under a UIGradient: turned_gradient_fill)
     #[allow(clippy::too_many_arguments)]
     fn rotated_fill(
         &mut self,
@@ -2852,7 +2848,7 @@ impl DrawPreparer {
         (r, radii): (Rect, [f64; 4]),
         m: Transform,
         clip: Option<[f64; 4]>,
-        paint: Paint,
+        paint: [f32; 4],
         hole: f64,
         // Whether a UICorner rounds it, of radius 0 too: its edges then end at its quad, as under a UIGradient
         // (turned_gradient_fill)
@@ -2889,7 +2885,7 @@ impl DrawPreparer {
         // A turned quad as the rasterizer holds it: its corners on the 1/256 px grid, clockwise on the screen from
         // the local top left, in 1/256 px (two texels). A pixel whose centre is within a few thousandths of a
         // pixel of an edge is in or out by the sign of the edge function on these, top and left edges
-        // included: where the coverage has a step there (no anti-aliasing under a UIGradient or a UICorner of radius 0;
+        // included: where the coverage has a step there (no anti-aliasing under a UICorner of radius 0;
         // half and up inside a rounded Frame's straight edge, nothing outside), Studio's pixels follow it
         // (tools/studio/edge-probe-*.luau: 690 of 691 pixel centres within 0.004 px of an edge).
         let origin = ctx.origin;
@@ -2910,20 +2906,6 @@ impl DrawPreparer {
             fits.then_some([[tl[0], tl[1], tr[0], tr[1]], [br[0], br[1], bl[0], bl[1]]])
         };
         let exact = if quarter { None } else { quad(r.x, r.y, r.x + r.w, r.y + r.h) };
-        // A hard border is four quads laid like a pinwheel, each on its own grid corners
-        let strips = if hard && hole > 0. && exact.is_some() {
-            let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.w, r.y + r.h);
-            [
-                quad(x0, y0, x0 + hole, y1 - hole),
-                quad(x0 + hole, y0, x1, y0 + hole),
-                quad(x1 - hole, y0 + hole, x1, y1),
-                quad(x0, y1 - hole, x1 - hole, y1),
-            ]
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-        } else {
-            None
-        };
         let radii_at = self.packet.texels.len();
         self.push(radii);
         match exact {
@@ -2945,15 +2927,7 @@ impl DrawPreparer {
                 });
             }
         }
-        paint.append(&mut self.packet.texels, start);
-        if let Some(strips) = strips {
-            // (a hard fill has no radii: the first holds where the strips start)
-            self.packet.texels[radii_at][0] = (self.packet.texels.len() - start) as f32;
-            for strip in strips {
-                self.push(strip[0]);
-                self.push(strip[1]);
-            }
-        }
+        self.solid(paint);
         self.emit(ctx, start, DrawBatch::default());
     }
     /// `ring`: the border alone (a ViewportFrame whose picture holds its fill, viewport_layer)
@@ -3028,7 +3002,7 @@ impl DrawPreparer {
             &node["gradient"]
         };
         // (a fill or a border without a UIGradient: every one with a gradient is shaded by its GradientMesh)
-        let paint_for = |c: [f64; 3]| Paint::solid(c, a as f64 / 255.);
+        let paint_for = |c: [f64; 3]| solid_paint(c, a as f64 / 255.);
         let border = &node["border"];
         // Measured: BorderMode Middle / Inset shrink the fill by B / 2 / B (re-snapped with snap_device); the
         // border wraps the fill out to the snapped fill edges -/+ B, B = BorderSizePixel x DPI, and shares the

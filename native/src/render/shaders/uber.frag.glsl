@@ -183,8 +183,9 @@ ivec3 unpackRgb(float packed) {
 	return ivec3((p >> 16) & 255, (p >> 8) & 255, p & 255);
 }
 
-// Gradients, as Chrome 153's Skia (Ganesh) shades a canvas linear gradient (GrGradientShader.cpp; the
-// CPU half is paint.rs skia_linear_gradient):
+// No record holds a gradient paint any more: every UIGradient is shaded on the CPU by its field (gradients.rs
+// GradientMesh), so the gradient code below and kind 5 are never reached.
+// Gradients, as Chrome 153's Skia (Ganesh) shades a canvas linear gradient (GrGradientShader.cpp):
 //   - LinearLayout: t = coord.x + 0.00001, coord = the float32 pts-to-unit matrix times the local
 //     coordinate (interpolated from the quad's vertices when the record is the gradient's own quad)
 //   - ClampedGradient: t < 0 -> left border colour, t > 1 -> right border colour (premultiplied)
@@ -193,7 +194,6 @@ ivec3 unpackRgb(float packed) {
 //   - make_interpolated_to_dst: colour.rgb *= colour.a unless every stop is opaque
 //   - dither: the 8x8 table byte (read through the texture unit like Skia's A8 table) - 0.5, times
 //     1/255, added and clamped to [0, alpha], at the pixel of the canvas painted into
-// Block: written by paint.rs push_gradient_block.
 
 const float DITHER_RANGE = 0.003921568859368563;
 
@@ -269,7 +269,7 @@ vec4 gradientColor(int g, vec2 X, vec2 ditherOrigin) {
 	return vec4(clamp(color.rgb + value * DITHER_RANGE, 0.0, color.a), color.a);
 }
 
-// Paint blocks (2 texels, paint.rs Paint::write, which writes modes 0 and 1): mode 0 = solid premultiplied bytes (0, r, g, b),
+// Paint blocks (2 texels, scene_draw.rs solid, which writes mode 0): mode 0 = solid premultiplied bytes (0, r, g, b),
 // (a8, 0, 0, 0); mode 1 = gradient (1, block offset, 0, 0), (0, dither origin, 0).
 
 vec4 paintFloat(int p, vec2 X) {
