@@ -31,7 +31,8 @@
 //              have the same set, so one runner runs them all. An entry that fails runs again in a
 //              process of its own, so its message is the one that process prints; one past --timeout is
 //              stopped by the runner (the others go on), and a runner that cannot stop it is killed and
-//              its other entries run again.
+//              its other entries run again. After the workers finish, timed-out entries run once more,
+//              one at a time, with the same limit and comparison.
 //   --no-threads  the batch workers of before: an `r-interface engine-batch` process per job slot, each
 //              running entry after entry (also what an engine built before --threads gets)
 //   --check-digests  checks the engine's digests of its scenes against this script's: a threaded runner
@@ -338,7 +339,7 @@ async function runEntry(entry, worker, recorded, write = false, hooks = {}) {
 	}
 	if (value === null) value = digestOf(now);
 	const liveMismatch = write ? null : LIVE_MISMATCH.get(now) ?? null;
-	return { now, value, liveMismatch, identical: !write && typeof recorded === "string" && value === recorded && !liveMismatch };
+	return { now, value, liveMismatch, identical: !write && now.status !== "timeout" && typeof recorded === "string" && value === recorded && !liveMismatch };
 }
 
 // Entries
@@ -1784,6 +1785,42 @@ const liveMismatchVerdict = found => (found.afterCloudFonts
 	? "DIFFERS (the engine's digests of a live-session pass were not this script's before its cloud fonts arrived; the run with them matched expected)"
 	: "DIFFERS (first live-session digest pass failed; diagnostic full-scene rerun matched expected)");
 
+async function runGoldenEntries(entries, order, jobs, run, finish, log = console.log) {
+	const badEnds = [];
+	const timeouts = new Map();
+	async function pass(indices, slots, retry) {
+		let next = 0;
+		await Promise.all(Array.from({ length: Math.min(slots, indices.length) }, async () => {
+			const worker = !BATCH ? null : RUNNER ? pooledWorker(slots) : new BatchWorker();
+			try {
+				while (next < indices.length) {
+					const index = indices[next++];
+					const start = performance.now();
+					const result = await run(index, worker);
+					if (!result) continue; // already verified
+					const ms = Math.round(performance.now() - start);
+					if (retry) {
+						log(`${keyOf(entries[index])}: timed out after ${timeouts.get(index)} ms, retry alone took ${ms} ms`);
+					} else if (result.now.status === "timeout" && !result.liveMismatch) {
+						timeouts.set(index, ms);
+						continue;
+					}
+					finish(index, result, ms);
+				}
+			} finally {
+				const end = await worker?.close();
+				if (end) badEnds.push(end);
+			}
+		}));
+		// Let runners flush their module stores before starting the single-slot retry pass.
+		for (const end of await Promise.all([...POOLS.values()].map(pool => pool.close()))) if (end) badEnds.push(end);
+		POOLS.clear();
+	}
+	await pass(order, jobs, false);
+	if (timeouts.size) await pass([...timeouts.keys()], 1, true);
+	return badEnds;
+}
+
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	configurePaths({ inputs: args.inputs, out: args.out, recorded: args.recorded, manifest: args.manifest });
@@ -1830,9 +1867,8 @@ async function main() {
 	// Engine runs are separate processes: about half the cores by default (R_INTERFACE_JOBS / --jobs override)
 	const jobs = Math.max(1, Number(args.jobs) || Number(process.env.R_INTERFACE_JOBS) || Math.max(6, Math.min(16, Math.floor(os.availableParallelism() / 2))));
 	const started = Date.now();
-	let same = 0, differ = 0, missing = 0, unchanged = 0, missingInputs = 0, timedOut = 0, next = 0, printed = 0;
+	let same = 0, differ = 0, missing = 0, unchanged = 0, missingInputs = 0, timedOut = 0, printed = 0;
 	const results = new Array(entries.length);
-	const badEnds = [];
 	const print = () => {
 		while (printed < entries.length && results[printed]) {
 			const { entry, verdict, detail } = results[printed++];
@@ -1851,11 +1887,8 @@ async function main() {
 	const durations = readJson(DURATIONS, null) ?? (INPUTS !== OUT ? readJson(path.join(INPUTS, "durations.json"), {}) : {});
 	const estimate = index => durations[keyOf(entries[index])] ?? (entries[index].live ? Infinity : 0);
 	const order = entries.map((_, index) => index).sort((a, b) => estimate(b) - estimate(a) || a - b);
-	await Promise.all(Array.from({ length: Math.min(jobs, entries.length) }, async () => {
-		const worker = !BATCH ? null : RUNNER ? pooledWorker(jobs) : new BatchWorker();
-		try {
-		while (next < entries.length) {
-			const index = order[next++];
+	const badEnds = await runGoldenEntries(entries, order, jobs,
+		async (index, worker) => {
 			const entry = entries[index];
 			const key = keyOf(entry);
 			if (reuse && digests[index] && verified.entries[key] === digests[index]) {
@@ -1863,12 +1896,15 @@ async function main() {
 				unchanged++;
 				results[index] = { entry, verdict: "same", detail: "" };
 				print();
-				continue;
+				return null;
 			}
-			const t0 = performance.now();
 			const recorded = write ? null : manifest.entries[key]?.digest ?? null;
-			const { now, value, liveMismatch, identical } = await runEntry(entry, worker, recorded, write);
-			durations[key] = Math.round(performance.now() - t0);
+			return runEntry(entry, worker, recorded, write);
+		},
+		(index, { now, value, liveMismatch, identical }, ms) => {
+			const entry = entries[index];
+			const key = keyOf(entry);
+			durations[key] = ms;
 			let verdict, detail = "";
 			delete verified.entries[key];
 			const absent = missingFonts(now).map(id => {
@@ -1879,7 +1915,10 @@ async function main() {
 			});
 			if (now.status === "timeout") timedOut++;
 			if (absent.length) missingInputs++;
-			if (write) {
+			if (write && now.status === "timeout") {
+				differ++;
+				verdict = "timed out again";
+			} else if (write) {
 				fs.mkdirSync(path.dirname(goldenFile(entry)), { recursive: true });
 				fs.writeFileSync(goldenFile(entry), zlib.gzipSync(JSON.stringify(now)));
 				manifest.entries[key] = { digest: value, status: now.status === "scene" ? now.scene.status : now.status };
@@ -1926,13 +1965,7 @@ async function main() {
 			results[index] = { entry, verdict, detail };
 			print();
 		}
-		} finally {
-			const end = await worker?.close();
-			if (end) badEnds.push(end);
-		}
-	}));
-	// (the runners flush the module store as they end)
-	for (const end of await Promise.all([...POOLS.values()].map(pool => pool.close()))) if (end) badEnds.push(end);
+	);
 	if (write) {
 		manifest.recorded = new Date().toISOString();
 		if (frozen()) manifest.frozen = JSON.parse(fs.readFileSync(path.join(INPUTS, "frozen.json"), "utf8"));
@@ -1995,6 +2028,7 @@ export {
 	noteDigestFallback,
 	parseBatchSceneLine,
 	runEntry,
+	runGoldenEntries,
 	runLive,
 	runScene,
 	setDigestCheck,

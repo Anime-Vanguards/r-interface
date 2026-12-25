@@ -24,6 +24,7 @@ import {
 	normalizeValue,
 	noteDigestFallback,
 	runEntry,
+	runGoldenEntries,
 	runLive,
 	runScene,
 	setDigestCheck,
@@ -87,6 +88,41 @@ class FakeChild extends EventEmitter {
 		this.signalCode = signal;
 	}
 }
+
+test("timeouts retry once after the batch, alone, and still need the recorded digest", async () => {
+	const entries = ["late", "changed", "hung", "slow", "different"].map(name => ({ corpus: "live", name, live: true }));
+	const good = { status: "live", frames: [] };
+	const changed = { status: "live", frames: [1] };
+	const timeout = { status: "timeout" };
+	const answers = [[timeout, good], [timeout, changed], [timeout, timeout], [good], [changed]];
+	const results = new Map(), logs = [];
+	let active = 0, finished = 0;
+	const ends = await runGoldenEntries(entries, [0, 1, 2, 3, 4], 3, async index => {
+		if (index < 3 && answers[index].length === 1) {
+			assert.ok(finished >= entries.length);
+			assert.equal(active, 0);
+		}
+		active++;
+		await new Promise(resolve => setImmediate(resolve));
+		const answer = answers[index].shift();
+		assert.ok(answer, "no extra attempt");
+		const result = await runEntry(entries[index], null, digestOf(good), false, { run: () => answer });
+		active--;
+		finished++;
+		return result;
+	}, (index, result) => {
+		assert.ok(!results.has(index));
+		results.set(index, result);
+	}, line => logs.push(line));
+	assert.deepEqual(ends, []);
+	assert.equal(finished, 8);
+	assert.deepEqual(entries.map((_, i) => results.get(i).identical), [true, false, false, true, false]);
+	assert.equal(results.get(2).now.status, "timeout");
+	assert.equal(logs.length, 3);
+	for (const { name } of entries.slice(0, 3)) {
+		assert.match(logs.find(line => line.startsWith(`live/${name}:`)), /timed out after \d+ ms, retry alone took \d+ ms/);
+	}
+});
 
 test("BatchWorker recovers cleanly from a mid-batch timeout and ignores stale child events", async () => {
 	let spawns = 0;
