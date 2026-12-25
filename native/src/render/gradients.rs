@@ -643,6 +643,15 @@ pub fn gradient_mesh(
                 })
                 .collect()
         })
+        // (each followed by its squares, which the colours between two keypoints are mixed from)
+        .map(|mut key: Vec<f64>| {
+            if !key.is_empty() {
+                key.resize(4, 1.);
+                key.extend_from_within(1..);
+                key[4..].iter_mut().for_each(|v| *v *= *v);
+            }
+            key
+        })
         .filter(|v: &Vec<f64>| !v.is_empty())
         .collect();
     let transparency: Vec<Vec<f64>> = array(&g["transparency"])
@@ -697,8 +706,9 @@ pub fn gradient_mesh(
     };
     let mut form = Form { kind, tile, centre, middle: w.max(0.) / 2., slope, turn, ellipse, knots: Vec::new(), table: None, cut: false, colour, alpha };
 
-    // The keypoints of the two sequences merged; a keypoint of one takes the other's value there, which
-    // is interpolated between that one's keypoints without the squaring
+    // The keypoints of the two sequences merged; a keypoint of one takes the other's value there. A colour
+    // there is interpolated in squared space like any other between two keypoints (Studio 0.751.0.7511605,
+    // data/studio/gradient-merged-keypoints.json)
     let mut times: Vec<f64> = colours.iter().chain(transparency.iter()).map(|v| v[0]).filter(|t| (0. ..=1.).contains(t)).collect();
     times.extend([0., 1.]);
     times.sort_by(f64::total_cmp);
@@ -739,11 +749,16 @@ pub fn gradient_mesh(
     }
     let knot = |t: f64, after: bool| {
         let at = if after { sequence_after } else { sequence };
-        let c = at(&colours, t.clamp(0., 1.), 3, 1.);
-        let tr = at(&transparency, t.clamp(0., 1.), 1, 0.);
+        let place = t.clamp(0., 1.);
+        let c = at(&colours, place, 6, 1.);
+        let tr = at(&transparency, place, 1, 0.);
+        let between = colours.windows(2).any(|pair| pair[0][0] < place && place < pair[1][0]);
         // The squared colour is held in 8 bits
-        let squared = |v: f64| (v * v * 255. + 0.5).floor() / 255.;
-        [t, squared(c[0]), squared(c[1]), squared(c[2]), 1. - tr[0]]
+        let squared = |i: usize| {
+            let square = if between { c[i + 3] } else { c[i] * c[i] };
+            (square * 255. + 0.5).floor() / 255.
+        };
+        [t, squared(0), squared(1), squared(2), 1. - tr[0]]
     };
     // Keypoints that share a time are a hard stop: the colour arriving there and the colour leaving, two knots at that t
     // (Studio 0.751.630, ui-draw/gradient-keypoints 2026-12-18: red, red at 0.5, blue at 0.5, blue draws red then blue)
@@ -846,6 +861,43 @@ mod tests {
         assert!(field.chunks_exact(4).all(|p| p[0] == 22. || p[0] == 23.));
         assert!(field.chunks_exact(4).any(|p| p[0] == 23.));
     }
+    /// A keypoint of the transparency alone, and the ends of a list cut to the part shown, take the colour of
+    /// their place in squared space: every pixel recorded in Studio 0.751.0.7511605 of twelve strips on black
+    /// (data/studio/gradient-merged-keypoints.luau) within 1 of 255, 2 where the strip also fades
+    #[test]
+    fn inserted_keypoints_keep_the_gradients_colours() {
+        let data: Value = serde_json::from_str(include_str!("../../../data/studio/gradient-merged-keypoints.json")).expect("the recorded strips");
+        let mut compared = 0;
+        for (index, strip) in array(&data["strips"]).iter().enumerate() {
+            let rect: [f64; 4] = std::array::from_fn(|i| number(&strip["rect"][i], 0.));
+            let mesh = gradient_mesh(&strip["gradient"], rect, [255.; 3], 255., [0.; 4]);
+            let row = number(&strip["row"], 0.);
+            let fades = array(&strip["gradient"]["transparency"]).iter().any(|key| number(&key[1], 0.) > 0.);
+            for pixel in array(&strip["pixels"]) {
+                let x = number(&pixel[0], 0.);
+                let [r, g, b, alpha] = mesh.at([x + 0.5, row + 0.5]);
+                for (channel, value) in [r, g, b].into_iter().enumerate() {
+                    let (drawn, studio) = (value * alpha / 255., number(&pixel[channel + 1], 0.));
+                    let near = if fades { 2. } else { 1. };
+                    assert!((drawn - studio).abs() <= near, "strip {}, x {x}, channel {channel}: {drawn}, Studio {studio}", index + 1);
+                    compared += 1;
+                }
+            }
+        }
+        assert_eq!(compared, 12 * 25 * 3);
+    }
+    /// A Color keypoint's own colour is squared as it is: the square of this red is 15.5 / 255 but for the last bits,
+    /// and a mix of squares would round it up
+    #[test]
+    fn a_colour_keypoint_is_its_own_square() {
+        let red = 0.246544748544693;
+        for transparency in [json!([[0, 0], [1, 0]]), json!([[0, 0], [0.3, 0], [1, 0]])] {
+            let mesh = gradient_mesh(&json!({"color":[[0,red,0,0],[1,red,0,0]],"transparency":transparency}), [0., 0., 100., 1.], [255.; 3], 255., [0.; 4]);
+            for end in [mesh.form.knots[0], mesh.form.knots[mesh.form.knots.len() - 1]] {
+                assert_eq!(end[1], 15. / 255.);
+            }
+        }
+    }
     /// Radial: t is the distance from the centre over a quarter of the rect's width plus height; conical:
     /// the angle from the rotation, clockwise, in turns; Scale divides t about the middle, and TileMode
     /// repeats or mirrors it beyond 0 and 1 (fixtures/gradient-probe-types.luau)
@@ -912,12 +964,12 @@ mod tests {
         near(&moved, [135. + 180. * cos, 60. + 180. * sin], 1.);
         near(&moved, [135. - 120. * sin, 60. + 120. * cos], 1.);
         // Close keypoints under Scale 2: the table spans t 0 to 0.5 (the corners lie at 0.71), and the grey
-        // at 0.5, interpolated plainly from 0.5 at 0.3001 to 0 at 1, holds beyond
+        // at 0.5, interpolated in squared space from 0.5 at 0.3001 to 0 at 1, holds beyond
         let close = form(json!({"type":"Elliptical","scale":2,"color":[[0,0,0,0],[0.3,1,1,1],[0.3001,0.5,0.5,0.5],[1,0,0,0]]}));
         let (lo, hi, _) = close.table.as_ref().expect("a table");
         assert_eq!((*lo, *hi), (0., 0.5));
-        let grey: f64 = 0.5 * (1. - (0.5 - 0.3001) / (1. - 0.3001));
-        assert!((close.value(0.5)[0] - (grey * grey * 255.).round() / 255.).abs() < 1e-9);
+        let grey: f64 = 0.25 * (1. - (0.5 - 0.3001) / (1. - 0.3001));
+        assert!((close.value(0.5)[0] - (grey * 255.).round() / 255.).abs() < 1e-9);
         assert_eq!(close.value(0.7), close.value(0.5));
     }
     /// A radial or elliptical list with keypoints closer than 1 / 256 is cut at 0 and 1 / Scale, not at the
@@ -947,10 +999,10 @@ mod tests {
         ] {
             assert_eq!(cut(kind, scale), Some((0., end)), "{kind} at Scale {scale}");
         }
-        // Radial at Scale 2: the grey of t = 0.5 (interpolated plainly from 0.5 at 0.3001 to 0 at 1) holds beyond
+        // Radial at Scale 2: the grey of t = 0.5 (interpolated in squared space from 0.5 at 0.3001 to 0 at 1) holds beyond
         let radial = form("Radial", 2.);
-        let grey: f64 = 0.5 * (1. - (0.5 - 0.3001) / (1. - 0.3001));
-        assert!((radial.value(0.5)[0] - (grey * grey * 255.).round() / 255.).abs() < 1e-9);
+        let grey: f64 = 0.25 * (1. - (0.5 - 0.3001) / (1. - 0.3001));
+        assert!((radial.value(0.5)[0] - (grey * 255.).round() / 255.).abs() < 1e-9);
         assert_eq!(radial.value(0.74), radial.value(0.5));
         // Below Scale 1 t past 1 reads the last keypoint's black
         assert_eq!(form("Radial", 0.5).value(1.5)[0], 0.);
@@ -1011,7 +1063,7 @@ mod tests {
         assert!(start.value(0.6 / 256. / 511.)[0] > 0.);
     }
     /// A list with keypoints under 1 / 256 apart is cut to the part of the gradient the rect shows (also
-    /// before 0 and past 1), with the colours at that part's ends interpolated without the squaring, and
+    /// before 0 and past 1), with the colours at that part's ends interpolated in squared space, and
     /// drawn like any list: in steps when what is left is evenly spaced, else from the table over that part;
     /// an unevenly spaced list's last keypoint sits 1 / 2048 past 1 (fixtures/gradient-probe-close.luau,
     /// gradient-probe-ends.luau, gradient-probe-ends2.luau strip 7, gradient-probe-lut.luau strip 3)
@@ -1026,7 +1078,7 @@ mod tests {
         // (what is left of this list is its two ends: evenly spaced, so drawn in steps)
         assert!(close.cut && close.table.is_none());
         assert_eq!((close.knots[0][0], close.knots[1][0], close.knots.len()), (0.375, 0.625, 2));
-        assert!((close.value(0.375)[0] - 0.85f64.powi(2)).abs() < 3e-3);
+        assert!((close.value(0.375)[0] - 0.85).abs() < 3e-3);
         // Half as wide as its rect, the list is cut at -0.5 and 1.5 and read from the table there
         let wide = form(json!({"scale":0.5,"color":[[0,0,0,0],[0.3,1,1,1],[0.3001,0.5,0.5,0.5],[1,0,0,0]]}));
         let (lo, hi, entries) = wide.table.as_ref().expect("a table");

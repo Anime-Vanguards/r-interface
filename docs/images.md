@@ -48,6 +48,9 @@ Fixtures: `group-resample`, `group-misc`, `group-blend`, `canvasgroup*`, `group-
 
 Evaluated per pixel (measured in Studio 0.747):
 - Color interpolates between surrounding keypoints in **squared space** (squared keypoint colors stored at 8-bit precision), opacity interpolates linearly, and an ordered 4x4 Bayer dither runs before 8-bit quantization.
+- Where a `Transparency` keypoint lies between two `Color` ones, the color there is interpolated in squared space too, and so
+  are the colors at the ends of a gradient that keypoints closer than `1/256` cut to the part shown (measured in Studio
+  0.751.0.7511605, `data/studio/gradient-merged-keypoints.json`).
 - **Coordinate `t`:**
   - `Linear`: screen-space angle from `Rotation` across the unsnapped rect, shifted by `Offset * size`.
   - `Radial`: distance from shifted center divided by `(width + height) / 4`.
