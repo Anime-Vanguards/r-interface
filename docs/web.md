@@ -1,10 +1,11 @@
 # Browser build (WebAssembly)
 
-`r-interface` compiles the same engine and wgpu renderer to `wasm32-unknown-emscripten` (`--features web`, `native/src/web.rs`). The browser build renders single-threaded onto a WebGL2 canvas through wgpu's GLES backend. Output frames are pixel-identical to native headless replays of the same input.
+`r-interface` compiles the same engine and wgpu renderer to `wasm32-unknown-emscripten` (`--no-default-features --features web`, `native/src/web.rs`). The browser build renders single-threaded onto a WebGL2 canvas through wgpu's GLES backend. Output frames are pixel-identical to native headless replays of the same input.
 
 ## Commands
 
 ```powershell
+node tools/native-app/build.mjs                                           # Native engine for bundling and replay
 node tools/native-app/build.mjs --wasm                                    # Build to <state dir>/native-app/web/
 node tools/web/bundle.mjs --story path/to/Button.story.luau --out ..\my-bundle
 node tools/web/serve.mjs ..\my-bundle                                     # Serve at http://127.0.0.1:4600/
