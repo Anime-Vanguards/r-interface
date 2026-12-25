@@ -1494,12 +1494,17 @@ impl AssetStore {
     /// A glyph page `id` with these atlas rows, as a glyph worker delivers it
     #[cfg(test)]
     pub(crate) fn deliver_glyph_page(&mut self, id: &str, rows: Value) {
-        let id = AssetId(id.into());
-        let texture = TextureAsset { id: id.clone(), width: 4, height: 4, rgba: Arc::from([255u8; 16]), coverage: true };
+        self.deliver_coverage_page(id, rows, 4, &[255; 16]);
+    }
+    /// deliver_glyph_page of a page `width` wide with this coverage
+    #[cfg(test)]
+    pub(crate) fn deliver_coverage_page(&mut self, id: &str, rows: Value, width: u32, coverage: &[u8]) {
+        let (id, height) = (AssetId(id.into()), coverage.len() as u32 / width);
+        let texture = TextureAsset { id: id.clone(), width, height, rgba: Arc::from(coverage), coverage: true };
         let mut events = Vec::new();
         let generation = self.generation;
         self.handle(Completion::Texture(texture, PathBuf::from(&id.0), generation), &mut events);
-        self.handle(Completion::Atlas(id, json!({"width": 4, "height": 4, "glyphs": rows}), generation), &mut events);
+        self.handle(Completion::Atlas(id, json!({"width": width, "height": height, "glyphs": rows}), generation), &mut events);
     }
     /// A change to the assets: to a texture `id` (text_revision advances only for a glyph page), or to the fonts or
     /// glyph table (None)

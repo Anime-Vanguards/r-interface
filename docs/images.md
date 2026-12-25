@@ -83,7 +83,12 @@ A shadow is the frame's shape, with its corners, grown by `Spread`, moved by `Of
   - A round corner is straight segments, 8 of them, or 32 at all four corners if one has a radius above 50 (GUI pixels, after `UIScale` and `Spread`; measured at a device scale of 1.25, `data/studio/shadow-corners.luau` and `shadow-corner-rules.luau`).
   - An `Inset` shadow is what the hole's own shadow leaves of that strength. Once `Spread` has closed the hole nothing is drawn, or without blur the whole frame (`data/studio/shadow-closing.luau`).
   - With `BlurRadius` 0 the edge is hard: a pixel whose center is in the shape is in the shadow. The outer shadow of a turned frame that is shown behind it is the exception: `r-interface` draws its edge about a pixel soft, which Studio does not.
-- **`Mode = Text`:** with `BlurRadius` 0, the shadow is the text's own glyphs in the shadow's color. Above 0, each glyph glows from a distance field of it, faded by the shadow's `Transparency` before the glyphs' glows blend. Color emoji glow from one field per color layer, in the layer's own color. Rich-text underlines and strikethroughs glow like their rect under a Gaussian blur of `σ`, seen through each pixel's box; Studio's fade differently. A `<mark>` highlight does not glow and lies under the glow, which tints it.
+- **`Mode = Text`:** with `BlurRadius` 0, the shadow is the text's own glyphs in the shadow's color. Above 0, each glyph glows from a distance field of it, faded by the shadow's `Transparency` before the glyphs' glows blend. The glow is a smoothstep across the glyph's outline, half its strength on the outline and as wide inside as outside (measured in Studio 0.751.0.7511605 at device scales of 1, 1.25, 2 and 3, `data/studio/text-glow.json`):
+  - It ends `3 BlurRadius / scale` device pixels from the outline, so it is narrower at a higher device scale: 3 pixels for a `BlurRadius` of 1 at 1x, 1 pixel at 3x. `UIScale` doesn't change it.
+  - It goes no further than the glyph's field allows: `22.5 / 56` of the text size, or `22.5 / 34` for a text smaller than 56 device pixels.
+  - Its strength is that of a box in its middle, 0.3 by 0.6 text sizes large and blurred like a frame's shadow (here `BlurRadius` counts as device pixels): 0.9 at a `BlurRadius` of 0.18 text sizes, 0.35 at half a text size. The glyph, its font and its weight don't matter.
+
+  Color emoji glow from one field per color layer, in the layer's own color. Rich-text underlines and strikethroughs glow like their rect under a Gaussian blur of `σ`, seen through each pixel's box; Studio's fade differently. A `<mark>` highlight does not glow and lies under the glow, which tints it.
 
 Fixtures: `shadows*`, `shadow-probe-*`.
 

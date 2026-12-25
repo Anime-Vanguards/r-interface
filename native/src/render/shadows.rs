@@ -1,13 +1,13 @@
 //! What a UIShadow paints: the shadow of a rounded box, blurred by BlurRadius. Every shadow the renderer draws asks these
 //! functions (scene_draw.rs's layers, also the ones their frame cuts), and the shadow of a text (Mode = Text) asks
-//! `glow_share` for its glyphs and `line_glow_share` for its underlines; the shader draws none.
+//! [`Glow`] for its glyphs and `line_glow_share` for its underlines; the shader draws none.
 //!
 //! Measured in Studio 0.751 (data/studio/shadow-shapes.json): a straight side of a large box fades as if blurred by a
 //! Gaussian whose standard deviation is half of BlurRadius (what CSS's box-shadow does with its blur radius), cut off at
 //! 3 standard deviations, taken at each pixel's centre. A whole box is not blurred: Studio scales one outline and gives
 //! each of its copies the strength of a straight side as far out ([`shadow_parts`]). So a shadow is stronger beside a
 //! corner than a blur would make it, a small or thin box's has creases along its middle lines, and a long thin box's is
-//! fainter towards its ends. A text's glow is still a blur, through each pixel's box as well ([`Filter`]).
+//! fainter towards its ends. The glow of a text's underlines is still a blur, through each pixel's box as well ([`Filter`]).
 use super::coverage::quadrant_radius;
 use super::edges::{TIE, corner_edge};
 
@@ -120,23 +120,56 @@ fn outline_scale(p: [f64; 2], size: [f64; 2], radius: f64, segments: &[[f64; 2]]
     segments.iter().map(|[cos, sin]| (x * cos + y * sin) / (a * cos + b * sin + depth)).fold(side, f64::max)
 }
 
-/// How far past a glyph's outline the shadow of a text (Mode = Text) can paint, in device pixels, for a `blur` of
-/// BlurRadius in device pixels: the cut Gaussian's reach and half the pixel.
-pub fn glow_reach(blur: f64) -> f64 {
-    if blur > 0.0 { Filter::new(blur).reach } else { 0.0 }
+/// How wide the glow of a text's glyph is and how strong (Mode = Text), as Studio draws it from a distance field of the
+/// glyph: half its strength on the outline, all of it `reach` device pixels inside and none as far outside.
+///
+/// Measured at device scales of 1, 1.25, 2 and 3 (data/studio/text-glow.json): the reach is 3 BlurRadius divided by the
+/// scale in device pixels, so a glow is narrower at a higher scale, or 0.45 of the distances its field holds if that is
+/// less. The strength is that of a box in its middle, 0.3 by 0.6 text sizes large and blurred as a frame's shadow is (a
+/// standard deviation of half of BlurRadius), whatever the glyph; there Studio takes BlurRadius for device pixels.
+#[derive(Clone, Copy)]
+pub struct Glow {
+    /// How far past the glyph's outline it can paint, in device pixels
+    pub reach: f64,
+    strength: f64,
 }
 
-/// The share of its full strength, 0 to 1, that the shadow of a glyph has at `distance` device pixels from the glyph's
-/// outline (below 0 inside the glyph): the blurred shadow of a straight edge, as a glyph's outline is taken to be near
-/// any one point. `blur`: BlurRadius in device pixels.
-pub fn glow_share(distance: f64, blur: f64) -> f64 {
-    if distance.is_nan() {
-        return 0.0;
+impl Glow {
+    /// `blur`: BlurRadius in GUI pixels, `scale` device pixels each; `size`: the text size in device pixels
+    pub fn new(blur: f64, scale: f64, size: f64) -> Self {
+        if blur.is_nan() || blur <= 0.0 {
+            return Self { reach: 0.0, strength: 1.0 };
+        }
+        // (a font without metrics can give any size)
+        if !size.is_finite() || size <= 0.0 {
+            return Self { reach: 0.0, strength: 0.0 };
+        }
+        let field = 0.45 * GLOW_FIELD_RANGE / crate::glyphs::glow_field_texels(size) * size;
+        let middle = |side: f64| 2.0 * normal_below((side * size / blur).min(6.0)) - 1.0;
+        Self { reach: (3.0 * blur / scale).min(field), strength: middle(0.3) * middle(0.6) }
     }
-    if blur.is_nan() || blur <= 0.0 {
-        return corner_edge(distance, 1.0);
+
+    /// The share of the shadow's full strength, 0 to 1, that the glow has at `distance` device pixels from the glyph's
+    /// outline (below 0 inside the glyph)
+    pub fn share(&self, distance: f64) -> f64 {
+        if distance.is_nan() {
+            return 0.0;
+        }
+        if self.reach <= 0.0 {
+            return self.strength * corner_edge(distance, 1.0);
+        }
+        let t = ((self.reach - distance) / (2.0 * self.reach)).clamp(0.0, 1.0);
+        self.strength * t * t * (3.0 - 2.0 * t)
     }
-    Filter::new(blur).inside(-distance)
+}
+
+/// The distances a glyph's field holds, in its texels: from 25 outside the outline to 25 inside
+pub const GLOW_FIELD_RANGE: f64 = 50.0;
+
+/// How far past an underline's or a strikethrough's rect its glow can paint, in device pixels: the cut Gaussian's reach and
+/// half the pixel.
+pub fn line_glow_reach(blur: f64) -> f64 {
+    if blur > 0.0 { Filter::new(blur).reach } else { 0.0 }
 }
 
 /// The share of its full strength, 0 to 1, that the glow of an underline or a strikethrough has at `p` from the middle of
@@ -151,7 +184,7 @@ pub fn shadow_byte(share: f64, opacity: f64) -> u8 {
     (share * opacity * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// The filter a text's glow is blurred with along one axis: a Gaussian of `sigma` cut off at CUT of them and scaled back
+/// The filter an underline's glow is blurred with along one axis: a Gaussian of `sigma` cut off at CUT of them and scaled back
 /// to a whole, then a pixel wide box. A frame's shadow takes its strengths from the Gaussian alone
 struct Filter {
     sigma: f64,

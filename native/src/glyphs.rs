@@ -313,7 +313,7 @@ pub fn unhinted_style(style: Option<&str>) -> String {
     }
 }
 /// The style token of a glyph's glow field: the 8-bit distance field Studio draws a text shadow's glow from
-/// (render/text.rs text_shadow), rasterized at the field's master size (glow_field_ppem), 56 texels a text size
+/// (render/text.rs text_shadow), rasterized at the field's master size (glow_field_ppem)
 pub const FIELD: &str = "f";
 /// The texels a glow field reaches past the glyph's ink (its bytes saturate 25 texels from the edge)
 pub const FIELD_PAD: i32 = 26;
@@ -324,12 +324,17 @@ pub fn field_style(style: Option<&str>) -> String {
         None => FIELD.to_string(),
     }
 }
-/// The ppem of a font's glow-field master: the glyph at TextSize 56 (the text size + 1 rule of
-/// render/text.rs font_size), whatever the label's size. Studio 0.747 draws every glow from one texture a glyph
-/// at 56 texels a text size (fixtures/shadow-probe-field-l.luau, notes/images.md).
-pub fn glow_field_ppem(font: &Value) -> f64 {
+/// The texels a text size of the field that a glyph of `size` device pixels glows from. 56 in Studio 0.747
+/// (fixtures/shadow-probe-field-l.luau, notes/images.md) and in 0.751 from 56 pixels on; below, the glows of 0.751 end
+/// as far out as from a field of 34 (fitted to data/studio/text-glow.json; 54 pixels do, 56 do not)
+pub fn glow_field_texels(size: f64) -> f64 {
+    if size < 56.0 { 34.0 } else { 56.0 }
+}
+/// The ppem of the field's master for a glyph of `size` device pixels: the glyph at a TextSize of glow_field_texels (the
+/// text size + 1 rule of render/text.rs font_size)
+pub fn glow_field_ppem(font: &Value, size: f64) -> f64 {
     let upem = font.get("unitsPerEm").and_then(Value::as_f64).unwrap_or(1.0);
-    57.0 * upem / crate::render::text::size_units(font)
+    (glow_field_texels(size) + 1.0) * upem / crate::render::text::size_units(font)
 }
 /// The neighbours a field's seeds are looked for at, (row, column) steps in this order (a tie keeps the first)
 const FIELD_NEIGHBOURS: [(i32, i32); 8] = [(0, 1), (1, 0), (1, 1), (1, -1), (0, -1), (-1, 0), (-1, -1), (-1, 1)];
@@ -509,7 +514,7 @@ pub fn atlas_entries(scene: &Value) -> Vec<AtlasEntry> {
                     continue;
                 };
                 // (a glyph over the raster cap: the cap's raster, `raster_ppem`)
-                let (ppem, _) = raster_ppem(font, ppem, scale);
+                let (ppem, enlarged) = raster_ppem(font, ppem, scale);
                 let run = row.get(4).and_then(|position| index(runs, position)).filter(|run| truthy(Some(run)));
                 let bold = text_bold_strength(text, run, font, ppem);
                 let quarter = text_quarter(text, row.get(2), node.get("matrix").is_some_and(Value::is_array));
@@ -531,7 +536,7 @@ pub fn atlas_entries(scene: &Value) -> Vec<AtlasEntry> {
                         style: Some(unhinted_style(text_glyph_style(None, bold, quarter).as_deref())),
                     });
                     // The glow's field, at its master size
-                    let master = glow_field_ppem(font);
+                    let master = glow_field_ppem(font, crate::render::text::font_size(font, ppem) * enlarged);
                     want(AtlasEntry {
                         font_file: file.to_string(),
                         ppem: master,
@@ -1244,10 +1249,13 @@ mod tests {
             })
         };
         let keys = |shadow: Value| atlas_entries(&scene(shadow)).iter().map(AtlasEntry::key).collect::<Vec<String>>();
-        // (and its field at the master size: TextSize 56, 57 x 1000 / 1200 ppem for these metrics)
-        assert_eq!(keys(json!({"mode": "Text", "blur": 4})), ["0|18|5|0|q1", "0|18|5|0|q1+u", "0|47.5|5|0|f"]);
+        // (and its field at the master size: for a text of 21 px TextSize 34, 35 x 1000 / 1200 ppem for these metrics)
+        assert_eq!(keys(json!({"mode": "Text", "blur": 4})), ["0|18|5|0|q1", "0|18|5|0|q1+u", "0|29.166666666666668|5|0|f"]);
         assert_eq!(keys(json!({"mode": "Text", "blur": 0})), ["0|18|5|0|q1"]);
         assert_eq!(keys(json!({"mode": "Shape", "blur": 4})), ["0|18|5|0|q1"]);
+        // (from 56 px on, TextSize 56)
+        let font = json!({"ascender": 900, "descender": -300, "unitsPerEm": 1000});
+        assert_eq!([55.0, 56.0].map(|size| glow_field_ppem(&font, size)), [35.0 / 1.2, 47.5]);
         assert_eq!(unhinted_style(None), "u");
         assert_eq!(unhinted_style(Some("b42+q3")), "b42+q3+u");
         assert_eq!(field_style(Some("b42")), "b42+f");
@@ -1268,7 +1276,7 @@ mod tests {
         assert_eq!(keys(true, json!({})), ["0|13.25|5|0|q2+u", "0|13.25|5|1|q2+u"]);
         assert_eq!(keys(false, json!({})), ["0|13.25|5|0|q2", "0|13.25|5|1|q2"]);
         // (its glow wants the same unhinted glyphs, and the field at the master size)
-        assert_eq!(keys(true, json!({"mode": "Text", "blur": 4})), ["0|13.25|5|0|q2+u", "0|47.5|5|0|f", "0|13.25|5|1|q2+u"]);
+        assert_eq!(keys(true, json!({"mode": "Text", "blur": 4})), ["0|13.25|5|0|q2+u", "0|29.166666666666668|5|0|f", "0|13.25|5|1|q2+u"]);
         assert_eq!(unhinted_style(Some("q2+u")), "q2+u");
         assert!(text_soft(&json!({"soft": true})) && !text_soft(&json!({"soft": false})) && !text_soft(&json!({})));
     }

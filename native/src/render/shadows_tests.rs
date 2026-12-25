@@ -212,31 +212,60 @@ fn a_lines_glow_is_its_rect_under_the_filter() {
             let (share, sum) = (line_glow_share(p, half, blur), along(0) * along(1));
             assert!((share - sum).abs() < 0.25 / 255.0, "blur {blur} at {p:?}: {share}, {sum} added up");
         }
-        assert_eq!(line_glow_share([half[0] + glow_reach(blur), 0.0], half, blur), 0.0);
+        assert_eq!(line_glow_share([half[0] + line_glow_reach(blur), 0.0], half, blur), 0.0);
     }
 }
 
+/// Studio's pixels left of the straight stem of a letter (data/studio/text-glow.json), white on black: the glow at a distance
+/// from the outline at device scales of 1, 1.25, 2 and 3, for text sizes and blurs whose glow the glyph's field holds and
+/// for ones it cuts
 #[test]
-fn a_glow_is_the_shadow_of_a_straight_edge() {
-    for blur in BLURS.into_iter().chain([0.0]) {
-        let reach = glow_reach(blur);
-        let mut last = 1.0;
-        for k in -400..=400 {
-            let d = k as f64 / 400.0 * (reach + 2.0);
-            let share = glow_share(d, blur);
-            assert!((0.0..=1.0).contains(&share) && share <= last + 1e-12, "blur {blur}: {share} at {d} after {last}");
-            if d >= reach.max(0.5) {
-                assert_eq!(share, 0.0, "blur {blur} at {d}");
-            }
-            if d <= -reach.max(0.5) {
-                assert_eq!(share, 1.0, "blur {blur} at {d}");
-            }
-            // As beside a side of a rect much larger than the blur
-            let side = if blur > 0.0 { line_glow_share([500.0 + d, 0.0], [500.0, 500.0], blur) } else { share };
-            assert!((share - side).abs() < 1e-12, "blur {blur} at {d}: {share}, {side} beside a rect");
-            last = share;
+fn a_glow_has_studios_strength() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio/text-glow.json");
+    let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let mut off = std::collections::BTreeMap::new();
+    for stem in recorded["stems"].as_array().unwrap() {
+        let [scale, size, blur] = ["scale", "textSize", "blur"].map(|key| number(&stem[key]));
+        let glow = Glow::new(blur, scale, size);
+        let (squares, count) = off.entry((scale * 100.0) as u32).or_insert((0.0, 0.0));
+        for pixel in stem["pixels"].as_array().unwrap() {
+            let [distance, level] = [0, 1].map(|i| number(&pixel[i]));
+            let drawn = 255.0 * glow.share(distance);
+            assert!((drawn - level).abs() < 7.5, "scale {scale}, size {size}, blur {blur}, {distance} from the outline: {drawn:.1}, Studio {level}");
+            (*squares, *count) = (*squares + (drawn - level).powi(2), *count + 1.0);
         }
-        assert!((glow_share(0.0, blur) - 0.5).abs() < 1e-12, "blur {blur}: half on the outline");
     }
-    assert_eq!(glow_share(f64::NAN, 4.0), 0.0);
+    let off: Vec<(u32, f64)> = off.into_iter().map(|(scale, (squares, count))| (scale, (squares / count).sqrt())).collect();
+    assert_eq!(off.iter().map(|o| o.0).collect::<Vec<_>>(), [100, 125, 200, 300]);
+    // (1.1 to 1.7 levels, root mean square)
+    assert!(off.iter().all(|o| o.1 < 2.0), "levels off by scale: {off:?}");
+}
+
+/// Half the glow's strength lies on the outline, all of it as far inside as nothing is outside, and in between it only falls
+#[test]
+fn a_glow_fades_evenly_out_to_its_reach() {
+    for blur in BLURS.into_iter().filter(|blur| *blur > 0.0) {
+        for (scale, size) in [(1.0, 9.0), (1.25, 55.9), (2.0, 56.0), (3.0, 5000.0)] {
+            let glow = Glow::new(blur, scale, size);
+            let full = glow.share(-glow.reach);
+            assert!(glow.reach > 0.0 && full > 0.0 && full <= 1.0, "blur {blur}, {size} px: {full} out to {}", glow.reach);
+            let mut last = full;
+            for k in -400..=400 {
+                let d = k as f64 / 300.0 * glow.reach;
+                let share = glow.share(d);
+                assert!((0.0..=last + 1e-12).contains(&share), "blur {blur}, {size} px: {share} at {d} after {last}");
+                assert!((share + glow.share(-d) - full).abs() < 1e-12, "blur {blur}, {size} px at {d}: {share}");
+                last = share;
+            }
+            assert_eq!((glow.share(glow.reach), glow.share(f64::NAN)), (0.0, 0.0));
+        }
+    }
+    // Without blur the bare outline, at a size that is none nothing
+    let hard = Glow::new(0.0, 1.0, 20.0);
+    assert_eq!((hard.reach, hard.share(-1.0), hard.share(1.0)), (0.0, 1.0, 0.0));
+    for size in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+        let none = Glow::new(4.0, 1.0, size);
+        assert_eq!((none.reach, none.share(-9.0)), (0.0, 0.0), "size {size}");
+    }
 }
