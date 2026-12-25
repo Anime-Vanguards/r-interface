@@ -58,6 +58,9 @@ pub(crate) mod parity_record;
 /// Unique temporary folder names for the unit tests
 #[cfg(test)]
 pub(crate) mod test_dirs;
+/// A process of its own for a unit test that changes the environment
+#[cfg(all(test, feature = "desktop"))]
+pub(crate) mod test_process;
 pub mod presentation;
 #[cfg(feature = "native")]
 pub mod process;

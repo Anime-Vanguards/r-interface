@@ -270,6 +270,8 @@ pub fn differences(recorded: &Value, replayed: &Value) -> Vec<String> {
 /// The run's engine settings as the profile has them: each `R_INTERFACE_*`, `R_ENGINE_*` and `R_OBJECT_*` variable set to the run's
 /// value, and those the run didn't have removed (the profile's own `R_INTERFACE_PROFILE*` stay). Returns what changed.
 pub(crate) fn apply_env(saved: &Value) -> Vec<String> {
+    #[cfg(test)]
+    assert!(crate::test_process::is_alone(), "this replaces every engine setting of the process: a test that calls it runs in one of its own (test_process)");
     let saved = saved.as_object().cloned().unwrap_or_default();
     let mut changed = Vec::new();
     for (name, value) in std::env::vars() {

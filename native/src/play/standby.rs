@@ -1857,10 +1857,13 @@ end)
 
     /// An update's checks (`--headless`, and `--session` for the window check) ran with the player's own project and wrote
     /// the bundles they imported over the list the player's last visit left, so the next visit decoded ahead what a
-    /// 10 s check had used. Only a place the player opens, cold or woken from standby, writes down what it used now.
+    /// 10 s check had used. Only a place the player opens, cold or woken from standby, writes down what it used now. (In a
+    /// process of its own: every place other tests have open meanwhile asks for the switch.)
     #[test]
     fn only_a_place_the_player_opens_writes_down_what_it_used() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !crate::test_process::alone("play::standby::tests::only_a_place_the_player_opens_writes_down_what_it_used") {
+            return;
+        }
         let dir = crate::test_dirs::unique("remembers");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -1875,7 +1878,7 @@ end)
         };
         let previous = std::env::var_os("R_INTERFACE_PLAY_REMEMBER");
         let set = |switch: Option<&str>| match switch {
-            // SAFETY: serialized via ENV_LOCK; restored below.
+            // SAFETY: this process runs this one test
             Some(value) => unsafe { std::env::set_var("R_INTERFACE_PLAY_REMEMBER", value) },
             None => unsafe { std::env::remove_var("R_INTERFACE_PLAY_REMEMBER") },
         };

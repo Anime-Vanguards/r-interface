@@ -503,10 +503,14 @@ mod tests {
     }
 
     /// A bundle keeps the run's engine settings (a loopback pair's R_ENGINE_LOOPBACK_CLIENT_LATENCY and R_ENGINE_LOOPBACK_THREADS among
-    /// them), and its replay sets them as the run had them, removing one the run did not have
+    /// them), and its replay sets them as the run had them, removing one the run did not have. In a process of its own: the
+    /// replay sets every engine setting of the process, other tests' among them.
     #[test]
     fn a_bundle_replays_with_the_runs_engine_settings() {
-        // SAFETY: this test's own variables, read back on this thread
+        if !crate::test_process::alone("play::flag::tests::a_bundle_replays_with_the_runs_engine_settings") {
+            return;
+        }
+        // SAFETY: this process runs this one test
         unsafe { std::env::set_var("R_ENGINE_FLAG_TEST_LATENCY", "2") };
         let kept = Value::Object(super::super::profile::engine_env());
         assert_eq!(kept["R_ENGINE_FLAG_TEST_LATENCY"], "2");
