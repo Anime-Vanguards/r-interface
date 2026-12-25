@@ -3411,17 +3411,18 @@ fn installed_batch_child_stops_when_the_runner_is_killed() {
         let _ = stderr.read_to_end(&mut bytes);
         let _ = done.send(bytes);
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !state.is_dir() {
+        assert!(runner.0.try_wait().unwrap().is_none(), "the runner ended without its child");
         assert!(Instant::now() < deadline, "batch child did not start");
         std::thread::sleep(Duration::from_millis(10));
     }
     runner.0.kill().unwrap();
     runner.0.wait().unwrap();
     // The child inherits stderr. EOF arrives only once it too has exited, including if it was
-    // busy running virtual time when the runner disappeared.
+    // busy running virtual time when the runner disappeared: a job that survives it runs for hours.
     exited
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("job survived its runner");
     assert!(!install.dir.join("scene.json").exists());
 }
