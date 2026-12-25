@@ -398,8 +398,8 @@ mod tests {
         assert!(marks_under_glow(&label(glow.clone(), json!(null))).is_none(), "no mark");
         assert!(marks_under_glow(&label(glow, json!({"color":[0,1,0],"transparency":1}))).is_none(), "a clear mark");
     }
-    /// The other layers made the size of an element: a UIGradient's border, a UIShadow and one its frame cuts, each
-    /// on a frame wider than a texture can be, keep only the part that shows
+    /// The other layers made the size of an element: a UIGradient's border and its turned fill, a UIShadow and one its
+    /// frame cuts, each on a frame wider than a texture can be, keep only the part that shows
     #[test]
     fn borders_and_shadows_wider_than_a_texture_keep_the_part_that_shows() {
         let wide = |extra: serde_json::Value| {
@@ -415,6 +415,8 @@ mod tests {
             ("hard shadow", wide(json!({"shadows":[{"color":[0,0,0],"spread":[8,8]}]}))),
             ("cut shadow", wide(json!({"corner":4,"shadows":[{"blur":4,"color":[0,0,0],"behind":false}]}))),
             ("inset shadow", wide(json!({"corner":4,"shadows":[{"blur":4,"color":[0,0,0],"inset":true}]}))),
+            // (turned 3.4 degrees about its own (400, 10))
+            ("turned gradient", wide(json!({"corner":4,"matrix":[0.99824,0.0593,-0.0593,0.99824,6.875,-11.6664],"gradient":{"color":[[0,1,0,0],[1,0,1,0]]}}))),
         ] {
             let packet = prepared([400, 200], json!([node]));
             assert!(!packet.textures.is_empty(), "{what}: drawn");
@@ -506,6 +508,63 @@ mod tests {
         assert!((253..=254).contains(&pixels[0]), "{}", pixels[0]);
         assert!((180..=182).contains(&pixels[49 * 4]), "{}", pixels[49 * 4]);
         assert!((15..=16).contains(&pixels[99 * 4]), "{}", pixels[99 * 4]);
+    }
+    /// A rounded frame, a border that leaves its fill no room and a border stroke, turned a quarter, show the colours they
+    /// show unturned (a level apart at most: the dither stays on the screen's pixels), for every Type, Scale and TileMode.
+    /// Turned, they had a gradient of their own: colours mixed without squaring (128 halfway from white to black, not
+    /// 180), always linear at Scale 1, clamped
+    #[test]
+    fn a_turned_shape_keeps_the_gradient_it_has_unturned() {
+        // Turned a quarter about its centre (100, 80), a pixel centre lands on a pixel centre
+        let quarter = json!([0, 1, -1, 0, 180, -20]);
+        let layer = |mut node: serde_json::Value, matrix: Option<&serde_json::Value>| {
+            node["id"] = json!(1);
+            node["rect"] = json!([40, 40, 120, 80]);
+            if let Some(matrix) = matrix {
+                node["matrix"] = matrix.clone();
+            }
+            let packet = prepared([220, 180], json!([node]));
+            assert_eq!(packet.textures.len(), 1, "{node}: one layer, shaded from the gradient's field");
+            let (w, h, bytes) = super::super::tiles::whole(&packet.textures[0]);
+            (w as usize, h as usize, bytes)
+        };
+        let ramp = json!([[0, 1, 1, 1], [1, 0, 0, 0]]);
+        for gradient in [
+            json!({"color": ramp}),
+            json!({"color": ramp, "rotation": 35, "offset": [0.1, -0.2]}),
+            json!({"color": [[0, 1, 0, 0], [0.3, 0, 1, 0], [1, 0, 0, 1]], "transparency": [[0, 0], [1, 0]]}),
+            json!({"color": ramp, "type": "Radial"}),
+            json!({"color": ramp, "type": "Conical", "rotation": 20}),
+            json!({"color": ramp, "type": "Elliptical", "rotation": 20}),
+            json!({"color": ramp, "scale": 0.5, "tile": "Repeat"}),
+            json!({"color": ramp, "scale": 0.4, "tile": "Mirror"}),
+        ] {
+            for (what, node) in [
+                ("rounded frame", json!({"bg": {"color": [1, 1, 1]}, "corner": 12, "gradient": gradient})),
+                ("border alone", json!({"bg": {"color": [0, 0, 0]}, "border": {"size": 40, "color": [1, 1, 1], "mode": "Inset"}, "gradient": gradient})),
+                ("stroke", json!({"strokes": [{"mode": "Border", "joins": "Miter", "thickness": 10, "color": [1, 1, 1], "gradient": gradient}]})),
+                ("rounded stroke", json!({"corner": 12, "strokes": [{"mode": "Border", "thickness": 10, "color": [1, 1, 1], "gradient": gradient}]})),
+            ] {
+                let (w, h, flat) = layer(node.clone(), None);
+                let (tw, th, turned) = layer(node, Some(&quarter));
+                assert_eq!((tw, th), (h, w), "{what}");
+                let mut compared = 0;
+                for j in 0..h {
+                    for i in 0..w {
+                        let (a, b) = (&flat[(j * w + i) * 4..][..4], &turned[(i * h + h - 1 - j) * 4..][..4]);
+                        if a[3] == 255 && b[3] == 255 {
+                            compared += 1;
+                            assert!((0..3).all(|c| a[c].abs_diff(b[c]) <= 1), "{what}, {gradient}, pixel {i}, {j}: {a:?} unturned, {b:?} turned");
+                        }
+                    }
+                }
+                assert!(compared > 3000, "{what}: {compared} pixels compared");
+            }
+        }
+        // and halfway from white to black that is 180
+        let (w, h, bytes) = layer(json!({"bg": {"color": [1, 1, 1]}, "corner": 12, "gradient": {"color": ramp}}), Some(&quarter));
+        let middle = bytes[(h / 2 * w + w / 2) * 4];
+        assert!((178..=182).contains(&middle), "{middle}");
     }
     /// stroke_strip_pixels against the whole field shaded where there is coverage, then premultiplied (the path it
     /// replaces): round and square corners, Inner, Center and Outer, a fading gradient
@@ -2676,7 +2735,9 @@ impl DrawPreparer {
     /// centres lie in the turned rect, without a fringe, each shaded where it lies in the frame's own axes like
     /// an unturned one's: the gradient turns with its frame and keeps its steps, its table and the screen's
     /// dither. `parts` are local rects with the colour the gradient multiplies, a later one over an earlier
-    /// (the border's outer rect, then the fill); None leaves the rect empty.
+    /// (the border's outer rect, then the fill); None leaves the rect empty. `radii` round a fill without a border
+    /// (a UICorner leaves the border out): the same field under a turned solid fill's coverage (uber.frag.glsl
+    /// kindRotated), corners as soft as an unturned fill's that end at the turned rect.
     #[allow(clippy::too_many_arguments)]
     fn turned_gradient_fill(
         &mut self,
@@ -2686,13 +2747,25 @@ impl DrawPreparer {
         m: Transform,
         clip: Option<[f64; 4]>,
         a: u8,
+        radii: [f64; 4],
         parts: &[(Rect, Option<[f64; 3]>)],
     ) {
         let Some(&(outer, _)) = parts.first() else { return };
+        if outer.w <= 0. || outer.h <= 0. {
+            return;
+        }
         let bounds = transformed_bounds(m, outer, 0.);
-        let (x, y) = (bounds[0], bounds[1]);
-        let (w, h) = ((bounds[2] - bounds[0]) as u32, (bounds[3] - bounds[1]) as u32);
-        if w == 0 || h == 0 || Self::culled(ctx, bounds, clip) {
+        if Self::culled(ctx, bounds, clip) {
+            return;
+        }
+        // (a frame wider or taller than a texture can be: the part that shows)
+        let mut shown = Rect::new(bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]);
+        if over_texture_limit(shown) {
+            shown = visible_part(ctx, shown, [0.; 2], clip);
+        }
+        let (x, y) = (shown.x, shown.y);
+        let (w, h) = (shown.w as u32, shown.h as u32);
+        if w == 0 || h == 0 {
             return;
         }
         let meshes: Vec<(Rect, Option<super::gradients::GradientMesh>)> = parts
@@ -2706,7 +2779,7 @@ impl DrawPreparer {
             .collect();
         let key = format!(
             "fill-turned:{}",
-            super::keys::to_string(&(gradient, raw, parts.iter().map(|(r, c)| (r.bounds(), c)).collect::<Vec<_>>(), a, m, [x, y]))
+            super::keys::to_string(&(gradient, raw, parts.iter().map(|(r, c)| (r.bounds(), c)).collect::<Vec<_>>(), a, radii, m, shown.bounds()))
                 .unwrap_or_default()
         );
         let to_local = invert(m);
@@ -2738,9 +2811,23 @@ impl DrawPreparer {
                 _ => vec![grid_quad(m, *rect, origin)],
             })
             .collect();
+        let rounded = radii.iter().any(|v| *v > 0.);
         let raster = move || {
             let mut bytes = vec![0; w as usize * h as usize * 4];
+            let coverage = rounded.then(|| {
+                let half = [outer.w / 2., outer.h / 2.];
+                let radii = radii.map(|v| v.max(0.).min(half[0]).min(half[1]));
+                let place = |i: i64, j: i64| {
+                    let [lx, ly] = apply(to_local, x + i as f64 + 0.5, y + j as f64 + 0.5);
+                    [lx - outer.x - half[0], ly - outer.y - half[1]]
+                };
+                super::coverage::corner_values_at([0, 0], [w as usize, h as usize], half, radii, place, 1., super::coverage::block_place(x, y))
+            });
             for (k, pixel) in bytes.chunks_exact_mut(4).enumerate() {
+                let covered = coverage.as_ref().map_or(1., |coverage| coverage[k]);
+                if covered <= 0. {
+                    continue;
+                }
                 let (px, py) = (x + (k % w as usize) as f64, y + (k / w as usize) as f64);
                 let [lx, ly] = apply(to_local, px + 0.5, py + 0.5);
                 let (ax, ay) = ((px + origin[0]).round() as i64, (py + origin[1]).round() as i64);
@@ -2748,9 +2835,10 @@ impl DrawPreparer {
                 let (_, mesh) = &meshes[index];
                 let Some(mesh) = mesh else { continue };
                 let value = mesh.at_turned([lx, ly], px as i64, py as i64);
-                for c in 0..4 {
+                for c in 0..3 {
                     pixel[c] = gpu8(value[c] as f64 / 255.);
                 }
+                pixel[3] = gpu8(value[3] as f64 / 255. * covered);
             }
             bytes
         };
@@ -2766,7 +2854,8 @@ impl DrawPreparer {
         clip: Option<[f64; 4]>,
         paint: Paint,
         hole: f64,
-        // Whether a UICorner rounds it, of radius 0 too: its edges then end at its quad, as a UIGradient's do
+        // Whether a UICorner rounds it, of radius 0 too: its edges then end at its quad, as under a UIGradient
+        // (turned_gradient_fill)
         cornered: bool,
     ) {
         if r.w <= 0. || r.h <= 0. {
@@ -2786,7 +2875,7 @@ impl DrawPreparer {
         let quarter = !self.group_cache.fringe
             && ((m[1].abs() < 1e-9 && m[2].abs() < 1e-9) || (m[0].abs() < 1e-9 && m[3].abs() < 1e-9));
         let rounded = radii.iter().any(|v| *v > 0.);
-        let hard = (cornered || matches!(paint, Paint::Gradient { .. })) && !rounded;
+        let hard = cornered && !rounded;
         self.push([
             r.w / 2.,
             r.h / 2.,
@@ -2938,21 +3027,8 @@ impl DrawPreparer {
         } else {
             &node["gradient"]
         };
-        let paint_for = |c: [f64; 3], dither: [f64; 2], varying: bool| {
-            if gradient.is_object() {
-                Paint::gradient(
-                    gradient,
-                    p.raw,
-                    c,
-                    a as f64 / 255.,
-                    invert(m),
-                    dither,
-                    varying,
-                )
-            } else {
-                Paint::solid(c, a as f64 / 255.)
-            }
-        };
+        // (a fill or a border without a UIGradient: every one with a gradient is shaded by its GradientMesh)
+        let paint_for = |c: [f64; 3]| Paint::solid(c, a as f64 / 255.);
         let border = &node["border"];
         // Measured: BorderMode Middle / Inset shrink the fill by B / 2 / B (re-snapped with snap_device); the
         // border wraps the fill out to the snapped fill edges -/+ B, B = BorderSizePixel x DPI, and shares the
@@ -2971,8 +3047,9 @@ impl DrawPreparer {
                 0.
             };
             let mut fill = Rect::new(r.x + inset, r.y + inset, r.w - 2. * inset, r.h - 2. * inset);
-            if !p.snapped && gradient.is_object() && fill.w > 0. && fill.h > 0. {
-                // (the border takes the gradient too, as on an unturned frame)
+            if !p.snapped && gradient.is_object() {
+                // (the border takes the gradient too, as on an unturned frame, and is all there is where it leaves the
+                // fill no room)
                 let outer = Rect::new(
                     fill.x - border_size,
                     fill.y - border_size,
@@ -2980,19 +3057,21 @@ impl DrawPreparer {
                     fill.h + 2. * border_size,
                 );
                 let raw = [p.raw.x, p.raw.y, p.raw.w, p.raw.h];
-                let parts = [(outer, Some(color(&border["color"], [0.; 3]))), (fill, ring.is_none().then_some(colour))];
-                self.turned_gradient_fill(ctx, gradient, raw, m, clip, a, &parts);
+                let mut parts = vec![(outer, Some(color(&border["color"], [0.; 3])))];
+                if fill.w > 0. && fill.h > 0. {
+                    parts.push((fill, ring.is_none().then_some(colour)));
+                }
+                self.turned_gradient_fill(ctx, gradient, raw, m, clip, a, [0.; 4], &parts);
                 return Ok(());
             }
             if !p.snapped {
-                let fb = transformed_bounds(m, fill, 2.);
                 if ring.is_none() {
                     self.rotated_fill(
                         ctx,
                         (fill, [0.; 4]),
                         m,
                         clip,
-                        paint_for(colour, [fb[0], fb[1]], false),
+                        paint_for(colour),
                         0.,
                         false,
                     );
@@ -3003,13 +3082,12 @@ impl DrawPreparer {
                     fill.w + 2. * border_size,
                     fill.h + 2. * border_size,
                 );
-                let ob = transformed_bounds(m, outer, 2.);
                 self.rotated_fill(
                     ctx,
                     (outer, [0.; 4]),
                     m,
                     clip,
-                    paint_for(color(&border["color"], [0.; 3]), [ob[0], ob[1]], false),
+                    paint_for(color(&border["color"], [0.; 3])),
                     border_size,
                     false,
                 );
@@ -3122,7 +3200,7 @@ impl DrawPreparer {
                     ctx,
                     outer.translated(m[4], m[5]),
                     clip,
-                    paint_for(color(&border["color"], [0.; 3]), [0., 0.], false),
+                    paint_for(color(&border["color"], [0.; 3])),
                     hole,
                 );
                 if ring.is_none() {
@@ -3130,7 +3208,7 @@ impl DrawPreparer {
                         ctx,
                         fill.translated(m[4], m[5]),
                         clip,
-                        paint_for(colour, [0., 0.], true),
+                        paint_for(colour),
                         None,
                     );
                 }
@@ -3141,10 +3219,9 @@ impl DrawPreparer {
             return Ok(());
         }
         if !p.snapped {
-            let bounds = transformed_bounds(m, r, 2.);
-            if gradient.is_object() && !radii.iter().any(|v| *v > 0.) && r.w > 0. && r.h > 0. {
+            if gradient.is_object() {
                 let raw = [p.raw.x, p.raw.y, p.raw.w, p.raw.h];
-                self.turned_gradient_fill(ctx, gradient, raw, m, clip, a, &[(r, Some(colour))]);
+                self.turned_gradient_fill(ctx, gradient, raw, m, clip, a, radii, &[(r, Some(colour))]);
                 return Ok(());
             }
             self.rotated_fill(
@@ -3152,7 +3229,7 @@ impl DrawPreparer {
                 (r, radii),
                 m,
                 clip,
-                paint_for(colour, [bounds[0], bounds[1]], false),
+                paint_for(colour),
                 0.,
                 !node["corner"].is_null(),
             );
@@ -3963,77 +4040,11 @@ impl DrawPreparer {
             if w == 0 || h == 0 {
                 continue;
             }
-            // Both branches draw one record over this box under node_clip: nothing to draw, nothing
-            // to rasterize
+            // The layer is drawn over this box under node_clip: nothing to draw, nothing to rasterize
             if Self::culled(ctx, [x, y, x + w as f64, y + h as f64], node_clip) {
                 continue;
             }
             let rotated = m[1].abs() > 1e-9 || m[2].abs() > 1e-9;
-            if rotated && stroke["gradient"].is_object() {
-                let round = joins != "Miter" && joins != "Bevel";
-                let bevel = joins == "Bevel";
-                let inner = if position == "Inner" {
-                    thickness
-                } else if position == "Center" {
-                    thickness / 2.
-                } else {
-                    0.
-                };
-                let radii = radii.map(|r| r.max(0.).min(rect.w / 2.).min(rect.h / 2.));
-                let start = self.begin(
-                    [x, y, x + w as f64, y + h as f64],
-                    node_clip,
-                    5,
-                );
-                self.push(rect.bounds());
-                self.push(radii);
-                self.push([
-                    outward,
-                    inner,
-                    self.scale,
-                    ((round as u8)
-                        | ((bevel as u8) << 1)
-                        | (((position == "Inner") as u8) << 2)
-                        | ((!super::coverage::corner_blocks_enabled() as u8) << 5)) as f64,
-                ]);
-                for texel in local_texels(invert(m), [x, y], [0., 0.]) {
-                    self.push(texel)
-                }
-                // The vertex alpha byte
-                self.push([0., 0., 0., alpha8(alpha) as f64]);
-                let quads_at = self.packet.texels.len();
-                self.push([1., 0., 0., 0.]);
-                let outer = Rect::new(
-                    rect.x - outward,
-                    rect.y - outward,
-                    rect.w + outward * 2.,
-                    rect.h + outward * 2.,
-                );
-                Paint::gradient(
-                    &stroke["gradient"],
-                    outer,
-                    color(&stroke["color"], [1.; 3]),
-                    1.,
-                    invert(m),
-                    [x, y],
-                    false,
-                )
-                .append(&mut self.packet.texels, start);
-                // The quads of a square frame's stroke. The shader's integer edge function holds 20 bits a difference (as
-                // rotated_fill's): a longer stroke keeps the edges of a rounded frame's
-                let quads = super::coverage::square_stroke_quads(rect, outward, inner, round, m);
-                let fits = quads.iter().flatten().flatten().all(|v| v.abs() < 4_000_000)
-                    && quads.iter().all(|q| q.iter().all(|c| (c[0] - q[0][0]).abs() < 500_000 && (c[1] - q[0][1]).abs() < 500_000));
-                if square && fits {
-                    self.packet.texels[quads_at][1] = (self.packet.texels.len() - start) as f32;
-                    for [tl, tr, br, bl] in quads {
-                        self.push([tl[0] as f64, tl[1] as f64, tr[0] as f64, tr[1] as f64]);
-                        self.push([br[0] as f64, br[1] as f64, bl[0] as f64, bl[1] as f64]);
-                    }
-                }
-                self.emit(ctx, start, DrawBatch::default());
-                continue;
-            }
             let rgb = color(&stroke["color"], [1.; 3]).map(quantize);
             let limit = limit.unwrap_or((rect.w / 2.).min(rect.h / 2.));
             let position = position.to_string();
@@ -4045,12 +4056,13 @@ impl DrawPreparer {
                 [0, 0]
             };
             let joins = joins.to_string();
-            let gradient = (stroke["gradient"].is_object() && !rotated).then(|| stroke["gradient"].clone());
+            let gradient = stroke["gradient"].is_object().then(|| stroke["gradient"].clone());
             let scale = self.scale;
-            // Under a scale (a resampled CanvasGroup's texture) the gradient spans the stroke in the node's own
-            // space and each texel takes it where the texel lies there (fixtures/group-probe-stroke-gradient.luau)
-            let scaled = m[0] != 1. || m[3] != 1.;
-            let shift = if scaled { [0., 0.] } else { [m[4], m[5]] };
+            // Under a turn, or a scale (a resampled CanvasGroup's texture), the gradient spans the stroke in the node's
+            // own space and each pixel takes it where it lies there, as a turned frame's fill does
+            // (fixtures/group-probe-stroke-gradient.luau)
+            let own_space = rotated || m[0] != 1. || m[3] != 1.;
+            let shift = if own_space { [0., 0.] } else { [m[4], m[5]] };
             let mesh = gradient.as_ref().map(|gradient| {
                 let outer = [
                     rect.x - outward + shift[0],
@@ -4241,14 +4253,14 @@ impl DrawPreparer {
                 let StrokeCoverage { coverage } = &*computed;
                 // A horizontal or vertical gradient: its repeated rows or periods (GradientMesh::field_by_rows) shade the
                 // covered pixels
-                if !scaled
+                if !own_space
                     && stroke_bands_enabled()
                     && let Some(rows) = mesh.field_by_rows([x, y, x + w as f64, y + h as f64])
                 {
                     return stroke_strip_pixels(coverage, &rows, w as usize);
                 }
-                let field = if scaled {
-                    // (dithered by the texel, the pixel of the texture it is drawn into)
+                let field = if own_space {
+                    // (dithered by the pixel of the target it is drawn into)
                     let to_node = invert(m);
                     let mut field = vec![0.; w as usize * h as usize * 4];
                     for (k, texel) in field.chunks_exact_mut(4).enumerate() {
