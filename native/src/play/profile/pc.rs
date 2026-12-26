@@ -361,7 +361,7 @@ mod tests {
         std::fs::write(&status, r#"{"mode":"active"}"#).unwrap();
         let sampler = Sampler::start(move |sample| kept.lock().unwrap().push(sample), Some(status.clone()), Instant::now(), None).unwrap();
         // (two samples, however long a busy machine takes to the first: its GPU query alone can take a third of a second)
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + crate::process::HANGS;
         while samples.lock().unwrap().len() < 2 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }

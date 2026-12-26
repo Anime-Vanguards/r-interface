@@ -235,10 +235,24 @@ mod rule_tests {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use crate::process::HANGS;
     use std::time::{Duration, Instant};
 
+    /// The changes counted so far below `root`, once its watch has started: [`changes`] waits a quarter of a second for that,
+    /// which a busy PC may take longer for
+    fn watched(root: &Path, scope: Scope) -> u64 {
+        let deadline = Instant::now() + HANGS;
+        loop {
+            if let Some(count) = changes(root, scope) {
+                return count;
+            }
+            assert!(Instant::now() < deadline, "{} is not watched", root.display());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn settles(root: &Path, scope: Scope, from: u64) -> u64 {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + HANGS;
         loop {
             let now = changes(root, scope).unwrap();
             if now != from || Instant::now() > deadline {
@@ -256,8 +270,8 @@ mod tests {
         std::fs::write(root.join("a/module.luau"), "return 1").unwrap();
         std::fs::write(root.join("a/init.meta.json"), "{}").unwrap();
         std::fs::write(root.join("a/greeting.txt"), "hello").unwrap();
-        let start = changes(&root, Scope::Structure).expect("watched");
-        let everything = changes(&root, Scope::Everything).expect("watched");
+        let start = watched(&root, Scope::Structure);
+        let everything = watched(&root, Scope::Everything);
         // A script edit: Everything counts it, Structure does not
         std::fs::write(root.join("a/module.luau"), "return 2").unwrap();
         assert!(settles(&root, Scope::Everything, everything) > everything);
@@ -282,7 +296,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("Packages/.pesde")).unwrap();
         std::fs::create_dir_all(root.join(".git/objects")).unwrap();
-        let start = changes(&root, Scope::Structure).expect("watched");
+        let start = watched(&root, Scope::Structure);
         // Git's own files: the engine lists nothing in a .git
         std::fs::create_dir_all(root.join(".git/objects/ab")).unwrap();
         std::fs::write(root.join(".git/objects/ab/cdef"), "x").unwrap();

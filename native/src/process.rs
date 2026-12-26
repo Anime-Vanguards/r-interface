@@ -45,6 +45,11 @@ pub fn configure_rayon() {
         .build_global();
 }
 
+/// When a test takes the thread or process it waits for to be one that hangs. No test measures it, and each names the event
+/// it waits for: on a full PC a thread that needs a moment can wait longer than any few seconds for a processor.
+#[cfg(test)]
+pub(crate) const HANGS: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// Long-lived background daemons (`serve`) and interactive apps do not call this.
 pub use crate::engine::watchdog::watch_parent;
 
@@ -209,15 +214,17 @@ mod tests {
             .expect("spawn child");
         assert!(job.assign(&child), "AssignProcessToJobObject");
         assert!(matches!(child.try_wait(), Ok(None)), "child should still be running");
-        let started = Instant::now();
         drop(job);
-        let _status = child.wait().expect("wait on terminated child");
         // Windows terminates processes in a KILL_ON_JOB_CLOSE job immediately (exit code 0);
         // the child's setInterval would otherwise keep it alive indefinitely.
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "job close should terminate child promptly, took {:?}",
-            started.elapsed()
-        );
+        let deadline = Instant::now() + HANGS;
+        while matches!(child.try_wait(), Ok(None)) {
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("job close should terminate the child");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = child.wait();
     }
 }

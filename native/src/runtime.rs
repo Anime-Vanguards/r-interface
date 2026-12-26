@@ -794,11 +794,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// What `worker` says next
+    fn event(worker: &RuntimeWorker) -> RuntimeEvent {
+        worker.recv_timeout(crate::process::HANGS).expect("worker response timeout")
+    }
+
     fn reply(worker: &RuntimeWorker) -> Value {
-        match worker
-            .recv_timeout(Duration::from_secs(30))
-            .expect("worker response timeout")
-        {
+        match event(worker) {
             RuntimeEvent::Reply(value) => value,
             other => panic!("unexpected worker event: {other:?}"),
         }
@@ -836,7 +838,7 @@ mod tests {
         worker.begin_story(options.clone()).unwrap();
         assert_eq!(reply(&worker)["type"], "ready", "stale previous-session reply escaped");
         worker.stop();
-        assert!(matches!(worker.recv_timeout(Duration::from_secs(10)).unwrap(), RuntimeEvent::Stopped));
+        assert!(matches!(event(&worker), RuntimeEvent::Stopped));
     }
 
     #[test]
@@ -869,10 +871,7 @@ mod tests {
         mismatched.begin_story(elsewhere).unwrap();
         assert_eq!(reply(&mismatched)["type"], "ready");
         mismatched.stop();
-        assert!(matches!(
-            mismatched.recv_timeout(Duration::from_secs(10)).unwrap(),
-            RuntimeEvent::Stopped
-        ));
+        assert!(matches!(event(&mismatched), RuntimeEvent::Stopped));
     }
 
     #[test]
@@ -926,9 +925,6 @@ mod tests {
             Err(mpsc::RecvTimeoutError::Timeout)
         ));
         worker.stop();
-        assert!(matches!(
-            worker.recv_timeout(Duration::from_secs(5)).unwrap(),
-            RuntimeEvent::Stopped
-        ));
+        assert!(matches!(event(&worker), RuntimeEvent::Stopped));
     }
 }

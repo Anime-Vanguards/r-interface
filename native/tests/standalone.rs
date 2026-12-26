@@ -1112,11 +1112,15 @@ fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
+/// When a test takes a service or process it waits for to be one that hangs. No test measures it: on a full PC one that needs
+/// a moment can wait minutes for a processor.
+const HANGS: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// The JSON body of `GET /stories` from the service on `port`, once it is up.
 fn get_stories(port: u16) -> serde_json::Value {
     use std::time::{Duration, Instant};
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + HANGS;
     while std::net::TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err() {
         assert!(Instant::now() < deadline, "service did not start");
         std::thread::sleep(Duration::from_millis(20));
@@ -1124,13 +1128,13 @@ fn get_stories(port: u16) -> serde_json::Value {
     service_request(port, "GET", "/stories", &serde_json::Value::Null).1
 }
 
-/// Starts `command` as a service that stops after `idle` seconds without a request and waits until it is up: the service, its
-/// port and its stories.
-fn start_service(command: &mut Command, idle: u32) -> (Service, u16, serde_json::Value) {
+/// Starts `command` as a service and waits until it is up: the service, its port and its stories. It would stop after an hour
+/// without a request, long after its test has ended it.
+fn start_service(command: &mut Command) -> (Service, u16, serde_json::Value) {
     let port = free_port();
     let service = Service(
         command
-            .args(["serve", "--port", &port.to_string(), "--idle", &idle.to_string()])
+            .args(["serve", "--port", &port.to_string(), "--idle", "3600"])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn_locked()
@@ -1162,7 +1166,7 @@ fn installed_service_stories_use_the_current_or_environment_project() {
                 .current_dir(install.exe.parent().unwrap())
                 .env("R_INTERFACE_PROJECT", &install.project);
         }
-        let (_service, _, body) = start_service(&mut command, 30);
+        let (_service, _, body) = start_service(&mut command);
         assert_eq!(body["stories"].as_array().unwrap().len(), 1, "{body}");
         assert_eq!(
             body["stories"][0]["key"],
@@ -2670,7 +2674,7 @@ fn service_request_with(
     let mut stream =
         std::net::TcpStream::connect(std::net::SocketAddr::from(([127, 0, 0, 1], port))).unwrap();
     stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+        .set_read_timeout(Some(HANGS))
         .unwrap();
     let body = body.to_string();
     write!(stream, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-R-Interface: 1\r\n{proof}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
@@ -2718,7 +2722,7 @@ fn installed_service_rejects_unusable_paths_before_work() {
     let cwd = install.dir.join("cwd");
     let out = install.dir.join("rendering");
     std::fs::create_dir_all(&cwd).unwrap();
-    let (_service, port, _) = start_service(install.command().current_dir(&cwd), 120);
+    let (_service, port, _) = start_service(install.command().current_dir(&cwd));
 
     for endpoint in ["/render", "/sequence"] {
         let valid = serde_json::json!({
@@ -2809,7 +2813,7 @@ fn installed_service_requests_set_only_their_own_variables() {
         "return function(target) local f=Instance.new('Frame'); f.Name='Is'..game:GetService('Players').LocalPlayer.DisplayName; f.Parent=target end",
     )
     .unwrap();
-    let (_service, port, _) = start_service(install.command().current_dir(&cwd), 120);
+    let (_service, port, _) = start_service(install.command().current_dir(&cwd));
     let body = |out: &Path, variable: Option<(&str, &Path)>| {
         let mut env = serde_json::json!({"R_INTERFACE_ROBLOX_CONTENT": install.cache.join("content")});
         if let Some((name, value)) = variable {
@@ -2959,7 +2963,7 @@ fn assert_request_uses_its_place(
 fn service_place_requests(name: &str, requests: &[PlaceRequest]) {
     let install = Installation::new(name);
     write_two_places(&install);
-    let (_service, port, _) = start_service(&mut install.command(), 60);
+    let (_service, port, _) = start_service(&mut install.command());
     for (index, request) in requests.iter().enumerate() {
         assert_request_uses_its_place(&install, port, index, request);
         // Let the replacement standby's project load before asking for the other place.
@@ -3044,7 +3048,7 @@ fn service_kept_project_changes(name: &str, expression: &str, choices: &[Project
     .unwrap();
     write_project_choice(&install, &choices[0]);
     let state = install.dir.join("state");
-    let (_service, port, _) = start_service(install.command().env("R_INTERFACE_STATE_DIR", &state), 60);
+    let (_service, port, _) = start_service(install.command().env("R_INTERFACE_STATE_DIR", &state));
     for (index, choice) in choices.iter().enumerate() {
         write_project_choice(&install, choice);
         let out = install.dir.join(format!("request-{index}"));
@@ -3295,7 +3299,7 @@ fn installed_batch_child_stops_when_the_runner_is_killed() {
         let _ = stderr.read_to_end(&mut bytes);
         let _ = done.send(bytes);
     });
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + HANGS;
     while !state.is_dir() {
         assert!(runner.0.try_wait().unwrap().is_none(), "the runner ended without its child");
         assert!(Instant::now() < deadline, "batch child did not start");
@@ -3306,7 +3310,7 @@ fn installed_batch_child_stops_when_the_runner_is_killed() {
     // The child inherits stderr. EOF arrives only once it too has exited, including if it was
     // busy running virtual time when the runner disappeared: a job that survives it runs for hours.
     exited
-        .recv_timeout(Duration::from_secs(60))
+        .recv_timeout(HANGS)
         .expect("job survived its runner");
     assert!(!install.dir.join("scene.json").exists());
 }

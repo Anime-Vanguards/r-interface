@@ -1465,6 +1465,7 @@ mod tests {
         draw: serde_json::Value,
         font: Option<&str>,
     ) -> crate::render::packet::RenderPacket {
+        use crate::process::HANGS;
         use std::time::{Duration, Instant};
         let fonts = match font {
             Some(file) => serde_json::json!([{"file":file,"weight":400,"style":"normal","ascender":1854,"descender":-434,"lineGap":67,"sizeUnits":2355,"unitsPerEm":2048}]),
@@ -1476,8 +1477,8 @@ mod tests {
         if font.is_some() {
             assets.begin_scene(&scene);
             assets.request_missing(&scene);
-            assets.wait_for_glyphs(Duration::from_secs(10));
-            let deadline = Instant::now() + Duration::from_secs(10);
+            assets.wait_for_glyphs(HANGS);
+            let deadline = Instant::now() + HANGS;
             while assets.pending_count() > 0 && Instant::now() < deadline {
                 assets.poll();
                 std::thread::sleep(Duration::from_millis(1));

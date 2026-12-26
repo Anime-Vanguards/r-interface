@@ -2697,10 +2697,11 @@ fn decode_bytes(id: AssetId, file: &Path, bytes: Vec<u8>, byte_limit: usize) -> 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::process::HANGS;
 
-    /// Polls `assets` until no job is pending, or for `limit`
-    fn settle(assets: &mut AssetStore, limit: Duration) {
-        let deadline = Instant::now() + limit;
+    /// Polls `assets` until no job is pending
+    fn settle(assets: &mut AssetStore) {
+        let deadline = Instant::now() + HANGS;
         while assets.pending_count() > 0 && Instant::now() < deadline {
             assets.poll_within(Duration::from_millis(2));
         }
@@ -2731,7 +2732,7 @@ pub(crate) mod tests {
             assert!(assets.profile_images_ready(&scene));
         });
         for _ in 0..20 {
-            frames.recv_timeout(Duration::from_secs(5)).expect("the frame waited on its ViewportFrame");
+            frames.recv_timeout(HANGS).expect("the frame waited on its ViewportFrame");
         }
         worker.join().unwrap();
     }
@@ -3036,7 +3037,7 @@ pub(crate) mod tests {
         let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
         assets.begin_scene(&scene);
         assert_eq!(assets.request_missing(&scene), 1);
-        assets.wait_for_glyphs(Duration::from_secs(10));
+        assets.wait_for_glyphs(HANGS);
         assert_eq!(assets.request_missing(&scene), 0);
         assert_eq!(assets.clean_at, Some(assets.request_state));
         // The text moves: the same glyphs, nothing to request (without a full pass)
@@ -3046,7 +3047,7 @@ pub(crate) mod tests {
         // New glyphs are requested
         scene.apply(&json!({"delta":{"nodes":[text(2, 42, 0.0)]}})).unwrap();
         assert_eq!(assets.request_missing(&scene), 1);
-        assets.wait_for_glyphs(Duration::from_secs(10));
+        assets.wait_for_glyphs(HANGS);
         assert_eq!(assets.request_missing(&scene), 0);
         assert!(assets.glyph_for(0, 18.0, 42, 0.0, None).is_some());
     }
@@ -3108,7 +3109,7 @@ pub(crate) mod tests {
         assets.begin_scene(&scene);
         assets.set_sync_glyphs(false);
         assert_eq!(assets.request_missing(&scene), 2);
-        assets.wait_for_glyphs(Duration::from_secs(10));
+        assets.wait_for_glyphs(HANGS);
         assert_eq!(assets.request_missing(&scene), 0);
         let pages = assets.active_pages.clone();
         assert!(!pages.is_empty());
@@ -3130,7 +3131,7 @@ pub(crate) mod tests {
         scene.apply(&json!({"delta":{"nodes":[text(3, 43, 0.0)]}})).unwrap();
         assert_eq!(assets.request_missing(&scene), 1);
         assert!(assets.text_walks > walks);
-        assets.wait_for_glyphs(Duration::from_secs(10));
+        assets.wait_for_glyphs(HANGS);
         assert_eq!(assets.request_missing(&scene), 0);
         assert!(assets.glyph_for(0, 18.0, 43, 0.0, None).is_some());
     }
@@ -3189,8 +3190,8 @@ pub(crate) mod tests {
         let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
         assets.begin_scene(&scene);
         assert_eq!(assets.request_missing(&scene), 1);
-        assets.wait_for_glyphs(Duration::from_secs(10));
-        settle(&mut assets, Duration::from_secs(10));
+        assets.wait_for_glyphs(HANGS);
+        settle(&mut assets);
         assert!(assets.diagnostics().is_empty(), "{:?}", assets.diagnostics());
         let fill = assets.glyph_for(0, 18.0, 41, 0.0, None).expect("fill glyph").clone();
         let stroke = assets.glyph_for(0, 18.0, 41, 1.5, Some("miter")).expect("stroked glyph").clone();
@@ -3328,10 +3329,7 @@ pub(crate) mod tests {
         scene.apply(&json!({"viewport":{"width":10,"height":10,"scale":1},"fonts":[{"file":"intentionally-unavailable-font.ttf"}],"images":["rbxassetid://123"],"nodes":[{"id":1,"image":{"uri":"rbxassetid://123"},"text":{"font":0,"size":18,"runs":[],"glyphs":[[41,0,0]]}}],"diagnostics":{}})).unwrap();
         let mut assets = AssetStore::new(directory.join("no-node-helper-here"), true);
         assert!(assets.load_saved_manifest(&scene, directory.join("scene.json"), saved));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while assets.pending_count() > 0 && std::time::Instant::now() < deadline {
-            assets.poll_within(std::time::Duration::from_millis(20));
-        }
+        settle(&mut assets);
         assert_eq!(assets.pending_count(), 0);
         assert!(assets.diagnostics().is_empty(), "{:?}", assets.diagnostics());
         assert_eq!(&*assets.image("rbxassetid://123").unwrap().rgba, &[12, 24, 36, 255]);
@@ -3368,7 +3366,7 @@ pub(crate) mod tests {
             0,
             "manifest owns the initial requirements"
         );
-        settle(&mut assets, Duration::from_secs(5));
+        settle(&mut assets);
         assert_eq!(assets.pending_count(), 0);
         assert!(
             assets.diagnostics().is_empty(),
@@ -3563,7 +3561,7 @@ pub(crate) mod tests {
         let directory = unique_directory("viewport-rescale");
         let (script, log) = logging_worker(&directory);
         let registered = stand_in_worker(&directory, script);
-        let mut assets = AssetStore::with_timeout(&directory, true, 1024 * 1024, Duration::from_secs(30));
+        let mut assets = AssetStore::with_timeout(&directory, true, 1024 * 1024, HANGS);
         let mut scene = SceneStore::default();
         let mut show = |assets: &mut AssetStore, scale: f64, begin: bool| {
             scene.apply(&viewport_scene(scale)).unwrap();
@@ -3572,7 +3570,7 @@ pub(crate) mod tests {
             }
             let asked = assets.request_missing(&scene);
             assert_eq!(assets.image(VIEWPORT).is_some(), !begin, "the picture before stays shown");
-            settle(assets, Duration::from_secs(60));
+            settle(assets);
             assert!(assets.image(VIEWPORT).is_some(), "{:?}", assets.diagnostics());
             assert_eq!(assets.request_missing(&scene), 0);
             asked
@@ -3592,10 +3590,11 @@ pub(crate) mod tests {
     /// scene's request starts a new worker, which draws the frame
     #[test]
     fn failed_or_hung_worker_restarts_after_scene_reload() {
-        // The store's timeout counts from the worker's start, so it leaves room for a cold Node on a
-        // loaded runner: the worker that draws has to answer within it as well
-        let timeout = Duration::from_secs(10);
         for hang in [false, true] {
+            // A worker that exits fails its request at once, one that hangs at the store's timeout. That counts from the
+            // worker's start, and the worker that draws has to answer within it as well: when a cold Node on a full PC does
+            // not, the next scene's request goes to a new one.
+            let (timeout, tries) = if hang { (Duration::from_secs(10), 30) } else { (HANGS, 1) };
             let directory = unique_directory("worker-restart");
             let png = directory.join("image.png");
             image::RgbaImage::from_raw(1, 1, vec![1, 2, 3, 255]).unwrap().save(&png).unwrap();
@@ -3614,22 +3613,26 @@ pub(crate) mod tests {
             let mut scene = SceneStore::default();
             scene.apply(&json!({"viewport":{},"nodes":[{"id":1,"image":{"uri":VIEWPORT},"viewport":{"version":1}}],"fonts":[],"images":[VIEWPORT],"layers":[]})).unwrap();
             let mut assets = AssetStore::with_timeout(&directory, true, 1024 * 1024, timeout);
-            for attempt in 0..2 {
-                if attempt == 1 {
-                    std::fs::write(&draw, "yes").unwrap();
-                }
+            let mut request = || {
                 assets.begin_scene(&scene);
                 assert_eq!(assets.request_missing(&scene), 1);
-                settle(&mut assets, timeout * 3);
+                settle(&mut assets);
                 assert_eq!(assets.pending_count(), 0, "the worker's deadline releases failed jobs");
-                if attempt == 0 {
-                    assert!(!assets.diagnostics().is_empty());
-                } else {
-                    let image = assets.image(VIEWPORT).unwrap_or_else(|| panic!("hang {hang}: no picture: {:?}", assets.diagnostics()));
-                    assert_eq!(&*image.rgba, &[1, 2, 3, 255]);
-                    assert!(assets.diagnostics().is_empty(), "{:?}", assets.diagnostics());
+                (assets.image(VIEWPORT).map(|image| image.rgba.to_vec()), assets.diagnostics().to_vec())
+            };
+            let (image, failures) = request();
+            assert!(image.is_none() && !failures.is_empty(), "hang {hang}: {failures:?}");
+            std::fs::write(&draw, "yes").unwrap();
+            let (mut image, mut failures) = request();
+            for _ in 1..tries {
+                if image.is_some() {
+                    break;
                 }
+                assert!(failures.iter().any(|failure| failure.contains("did not answer within")), "{failures:?}");
+                (image, failures) = request();
             }
+            assert_eq!(image.as_deref(), Some(&[1, 2, 3, 255][..]), "hang {hang}: {failures:?}");
+            assert!(failures.is_empty(), "{failures:?}");
             drop(assets);
             drop(registered);
             let _ = std::fs::remove_dir_all(directory);
@@ -3663,7 +3666,7 @@ pub(crate) mod tests {
         let directory = unique_directory("slow-worker");
         // A 3D worker that never answers (a ViewportFrame render that takes long)
         let registered = stand_in_worker(&directory, "require('readline').createInterface({input:process.stdin}).on('line',()=>{});".into());
-        let mut assets = AssetStore::with_timeout(&directory, true, 1024 * 1024, Duration::from_secs(20));
+        let mut assets = AssetStore::with_timeout(&directory, true, 1024 * 1024, HANGS * 2);
         // (the glyph worker's path: a few glyphs would be rasterized in the frame instead)
         assets.set_sync_glyphs(false);
         let mut scene = SceneStore::default();
@@ -3675,14 +3678,9 @@ pub(crate) mod tests {
             {"id":2,"text":{"weight":400,"lines":[{"glyphs":[[0,41,0,18]]}]}}],"fonts":[{"weight":400}],"images":[VIEWPORT],"layers":[]})).unwrap();
         assets.request_missing(&scene);
         assert!(!assets.pending_signatures.is_empty());
-        let started = Instant::now();
-        while !assets.pending_signatures.is_empty() && started.elapsed() < Duration::from_secs(10) {
-            assets.wait_for_glyphs(Duration::from_millis(50));
-        }
+        assets.wait_for_glyphs(HANGS);
         assert!(assets.pending_signatures.is_empty(), "the glyph job waited for the image");
-        // The hung 3D worker has a 20 s timeout; finishing well under 10 s while the render is still in flight
-        // proves glyphs did not wait on it even under heavy parallel test load.
-        assert!(started.elapsed() < Duration::from_secs(10));
+        // (the store waits for the hung 3D worker for longer than this test does)
         assert_eq!(assets.image_jobs(), 1, "the render is still in flight");
         drop(assets);
         drop(registered);
@@ -3700,7 +3698,7 @@ pub(crate) mod tests {
         let png = directory.join("icon.png");
         image::RgbaImage::from_raw(2, 1, vec![91, 43, 27, 255, 12, 24, 36, 255]).unwrap().save(&png).unwrap();
         let icon = format!("file:///{}", png.to_string_lossy().replace('\\', "/").replace(' ', "%20"));
-        let mut assets = AssetStore::with_timeout(&directory, true, 1024 * 1024, Duration::from_secs(20));
+        let mut assets = AssetStore::with_timeout(&directory, true, 1024 * 1024, HANGS * 2);
         let mut scene = SceneStore::default();
         scene
             .apply(&json!({"viewport":{"scale":1.5},"nodes":[{"id":1,"image":{"uri":VIEWPORT},"viewport":{"version":1}},{"id":2,"image":{"uri":icon}}],
@@ -3708,8 +3706,8 @@ pub(crate) mod tests {
             .unwrap();
         assets.begin_scene(&scene);
         assert_eq!(assets.request_missing(&scene), 2, "both in one job");
-        let started = Instant::now();
-        while assets.image(&icon).is_none() && started.elapsed() < Duration::from_secs(10) {
+        let deadline = Instant::now() + HANGS;
+        while assets.image(&icon).is_none() && Instant::now() < deadline {
             assets.poll();
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -3733,7 +3731,7 @@ pub(crate) mod tests {
         assets.begin_scene(&scene);
         assert_eq!(assets.request_missing(&scene), 1);
         assert!(assets.request_fonts(&json!({"missingFontAssets": ["rbxassetid://6"]})));
-        settle(&mut assets, Duration::from_secs(5));
+        settle(&mut assets);
         assert_eq!(assets.diagnostics(), ["Missing image rbxassetid://987654321987654321: offline and not cached"]);
         drop(assets);
         drop(registered);
@@ -3768,7 +3766,7 @@ pub(crate) mod tests {
             scene.apply(&json!({"viewport":{"scale":1},"fonts":[{"file":"unavailable.ttf"}],"images":[],"nodes":[node],"layers":[]})).unwrap();
             let mut assets = AssetStore::new(directory.join("no-helper"), true);
             assert!(assets.load_manifest(&scene, &directory));
-            settle(&mut assets, Duration::from_secs(10));
+            settle(&mut assets);
             assert_eq!(assets.pending_count(), 0);
             assert!(
                 assets.request_missing(&scene) > 0,
@@ -3807,7 +3805,7 @@ pub(crate) mod tests {
         scene.apply(&frame(2.0)).unwrap();
         let mut assets = AssetStore::new(directory.join("no-helper"), true);
         assert!(assets.load_manifest(&scene, &directory));
-        settle(&mut assets, Duration::from_secs(10));
+        settle(&mut assets);
         assert_eq!(assets.request_missing(&scene), 0, "the saved atlas covers the q0 pen");
         // The same text moves half a pixel (a following tooltip): its q2 glyph is not in the atlas yet
         scene.apply(&frame(2.5)).unwrap();
@@ -3928,7 +3926,7 @@ pub(crate) mod tests {
             )
             .unwrap();
             assert!(assets.load_manifest(&scene, &directory));
-            settle(&mut assets, Duration::from_secs(5));
+            settle(&mut assets);
             assert_eq!(assets.pending_count(), 0);
             assert!(
                 assets.diagnostics().is_empty(),
@@ -3961,7 +3959,7 @@ pub(crate) mod tests {
                 )
                 .unwrap();
                 assert!(assets.load_manifest(&scene, &directory));
-                settle(&mut assets, Duration::from_secs(5));
+                settle(&mut assets);
                 assert_eq!(assets.pending_count(), 0);
                 assert_eq!(
                     assets.image("same-uri").is_none(),

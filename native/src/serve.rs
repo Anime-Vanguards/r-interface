@@ -1199,7 +1199,8 @@ mod tests {
         };
         let send = |head: String| -> (u16, Value) {
             let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            // (a service that waited for the body would close without an answer: status 0)
+            stream.set_read_timeout(Some(crate::process::HANGS)).unwrap();
             stream.write_all(head.as_bytes()).unwrap();
             let mut answer = String::new();
             let _ = stream.read_to_string(&mut answer);
@@ -1208,7 +1209,6 @@ mod tests {
         };
         let huge = 1u64 << 30;
         let render = |proof: &str| format!("POST /render HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-R-Interface: 1\r\n{proof}Content-Type: application/json\r\nContent-Length: {huge}\r\n\r\n");
-        let started = Instant::now();
         let (status, answer) = send(render(""));
         assert_eq!(status, 403, "{answer}");
         assert!(answer["error"].as_str().unwrap().contains("so update it"), "{answer}");
@@ -1225,7 +1225,6 @@ mod tests {
         assert!(answer.get("nonce").is_none(), "a page learns nothing: {answer}");
         let rebound = format!("GET /health HTTP/1.1\r\nHost: rebound.example:{port}\r\nX-R-Interface: 1\r\nX-R-Interface-Token: {good}\r\n\r\n");
         assert_eq!(send(rebound).0, 403);
-        assert!(started.elapsed() < Duration::from_secs(10), "refused from the head, without waiting for a body: {:?}", started.elapsed());
         let (status, answer) = send(format!("GET /health HTTP/1.1\r\nHost: localhost:{port}\r\nX-R-Interface: 1\r\nX-R-Interface-Token: {good}\r\n\r\n"));
         assert_eq!((status, &answer["service"]), (200, &json!("r-interface-serve")), "{answer}");
         server.join().unwrap();

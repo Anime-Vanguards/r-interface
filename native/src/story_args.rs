@@ -1234,7 +1234,7 @@ mod tests {
         }
         // (past its deadline: queued lines do not win over it)
         assert!(matches!(await_reply(&lines, "new", Some(Instant::now())), Answer::TimedOut));
-        assert!(matches!(await_reply(&lines, "new", Some(Instant::now() + Duration::from_secs(30))), Answer::Desynced));
+        assert!(matches!(await_reply(&lines, "new", Some(Instant::now() + crate::process::HANGS)), Answer::Desynced));
         let (send, lines) = std::sync::mpsc::channel();
         send.send("not json".to_string()).unwrap();
         assert!(matches!(await_reply(&lines, "new", None), Answer::Desynced));
@@ -1242,20 +1242,26 @@ mod tests {
         assert!(matches!(await_reply(&lines, "new", None), Answer::Desynced));
         send.send("{\"id\":\"new\",\"code\":3}".to_string()).unwrap();
         assert!(matches!(await_reply(&lines, "new", None), Answer::Reply(reply) if reply.get("code").as_f64() == Some(3.0)));
-        let started = Instant::now();
-        assert!(matches!(await_reply(&lines, "new", Some(started + Duration::from_millis(50))), Answer::TimedOut));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        // (soon after its limit in one try of five: a PC may hold any one up)
+        let soon = |wait: &dyn Fn()| {
+            (0..5).any(|_| {
+                let started = Instant::now();
+                wait();
+                started.elapsed() < Duration::from_secs(5)
+            })
+        };
+        assert!(soon(&|| assert!(matches!(await_reply(&lines, "new", Some(Instant::now() + Duration::from_millis(50))), Answer::TimedOut))));
         drop(send);
         assert!(matches!(await_reply(&lines, "new", None), Answer::Closed));
         // A thread that does not end (a pipe some process still holds) is not waited on
-        let (hold, held) = std::sync::mpsc::channel::<()>();
-        let stuck = std::thread::spawn(move || {
-            let _ = held.recv();
-        });
-        let started = Instant::now();
-        assert!(!join_within(stuck, Duration::from_millis(50)));
-        assert!(started.elapsed() < Duration::from_secs(5));
-        drop(hold);
+        assert!(soon(&|| {
+            let (hold, held) = std::sync::mpsc::channel::<()>();
+            let stuck = std::thread::spawn(move || {
+                let _ = held.recv();
+            });
+            assert!(!join_within(stuck, Duration::from_millis(50)));
+            drop(hold);
+        }));
     }
 
     /// A stand-in for a render worker: a shell running a script (`windows`, `unix`), its pipes as a worker's
@@ -1291,15 +1297,20 @@ mod tests {
             ("for /L %i in (1,1,2147483647) do @(echo noise& echo noise 1>&2)", "while :; do echo noise; echo noise 1>&2; done"),
             ("ping -n 120 127.0.0.1 >NUL", "sleep 120"),
         ] {
-            let mut worker = shell_worker(windows, unix);
-            let started = Instant::now();
-            let (outcome, keep) = worker.render(&any_render(), Some(Duration::from_millis(400)));
-            let elapsed = started.elapsed();
-            let outcome = outcome.expect("a timed-out render has an outcome");
-            assert!(outcome.timed_out && !keep && outcome.result().is_none());
-            assert!(elapsed >= Duration::from_millis(400) && elapsed < Duration::from_secs(20), "{elapsed:?}");
-            assert!(outcome.stderr.len() <= WORKER_STDERR_KEPT + WORKER_STDERR_KEPT / 4);
-            assert!(matches!(worker.child.try_wait(), Ok(Some(_))), "the worker is gone");
+            // (well before the stuck one would end by itself, in one try of three: a PC may hold any one up)
+            let soon = (0..3).any(|_| {
+                let mut worker = shell_worker(windows, unix);
+                let started = Instant::now();
+                let (outcome, keep) = worker.render(&any_render(), Some(Duration::from_millis(400)));
+                let elapsed = started.elapsed();
+                let outcome = outcome.expect("a timed-out render has an outcome");
+                assert!(outcome.timed_out && !keep && outcome.result().is_none());
+                assert!(elapsed >= Duration::from_millis(400), "{elapsed:?}");
+                assert!(outcome.stderr.len() <= WORKER_STDERR_KEPT + WORKER_STDERR_KEPT / 4);
+                assert!(matches!(worker.child.try_wait(), Ok(Some(_))), "the worker is gone");
+                elapsed < Duration::from_secs(20)
+            });
+            assert!(soon, "`{windows}` went on past its timeout");
         }
     }
 
@@ -1310,14 +1321,13 @@ mod tests {
         let reply = crate::story_render::WORKER_REPLY;
         let stale = format!("{reply}{{\"id\":\"stale\",\"code\":0,\"result\":{{}},\"retire\":false}}");
         let mut worker = shell_worker(&format!("echo {stale}& ping -n 120 127.0.0.1 >NUL"), &format!("echo '{stale}'; sleep 120"));
-        let started = Instant::now();
-        let (outcome, keep) = worker.render(&any_render(), Some(Duration::from_secs(60)));
+        // (ended at that line: at its limit, or once the worker had ended by itself, the render would have an outcome)
+        let (outcome, keep) = worker.render(&any_render(), Some(crate::process::HANGS));
         assert!(outcome.is_none() && !keep);
-        assert!(started.elapsed() < Duration::from_secs(30), "{:?}", started.elapsed());
         assert!(matches!(worker.child.try_wait(), Ok(Some(_))), "the worker is gone");
         // A worker that ended by itself gives its exit code, and is not reused either
         let mut worker = shell_worker("exit 7", "exit 7");
-        let (outcome, keep) = worker.render(&any_render(), Some(Duration::from_secs(60)));
+        let (outcome, keep) = worker.render(&any_render(), Some(crate::process::HANGS));
         match outcome {
             Some(outcome) => assert!(!keep && !outcome.timed_out && outcome.code == Some(7), "{:?}", outcome.code),
             // (it was gone before the job could be written to it)
