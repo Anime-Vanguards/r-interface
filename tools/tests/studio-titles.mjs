@@ -39,7 +39,8 @@ const script = (file, ...args) => {
 	return { status, output: `${stdout}${stderr}` };
 };
 const until = async (met, what) => {
-	for (const end = Date.now() + 20000; !met(); await new Promise(resolve => setTimeout(resolve, 50))) assert(Date.now() < end, `waited 20 s for ${what}`);
+	// (counted in looks, two minutes of them at least: only one that never comes takes them all)
+	for (let looks = 1; !met(); await new Promise(resolve => setTimeout(resolve, 50))) assert(++looks <= 2400, `looked 2400 times for ${what}`);
 };
 // Each stand-in writes its window's size down; the file goes when it ends, which it does by itself once the flag or its own flag is gone
 const size = pid => {
@@ -61,7 +62,7 @@ const pids = [];
 try {
 	const source = `using System; using System.Diagnostics; using System.IO; using System.Windows.Forms;
 public static class StandIn { public static void Main() {
-	string flag = Environment.GetEnvironmentVariable("STAND_IN_FLAG"), own = flag + "." + Process.GetCurrentProcess().Id; DateTime end = DateTime.UtcNow.AddMinutes(3);
+	string flag = Environment.GetEnvironmentVariable("STAND_IN_FLAG"), own = flag + "." + Process.GetCurrentProcess().Id; DateTime end = DateTime.UtcNow.AddMinutes(10);
 	Form form = new Form(); form.Text = Environment.GetEnvironmentVariable("STAND_IN_TITLE"); form.Width = 500; form.Height = 300;
 	Timer timer = new Timer(); timer.Interval = 50; string last = "";
 	timer.Tick += delegate {

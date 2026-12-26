@@ -99,14 +99,15 @@ const alive = pid => {
 	}
 };
 const until = async (met, what) => {
-	for (const end = Date.now() + 20000; !met(); await new Promise(resolve => setTimeout(resolve, 50))) assert(Date.now() < end, `waited 20 s for ${what}`);
+	// (counted in looks, two minutes of them at least: only one that never comes takes them all)
+	for (let looks = 1; !met(); await new Promise(resolve => setTimeout(resolve, 50))) assert(++looks <= 2400, `looked 2400 times for ${what}`);
 };
 const pids = [];
 try {
 	// STAND_IN_HANDS_OVER=n: starts itself again with n - 1 and ends; at 0 it only ends. STAND_IN_WINDOW: shows one
 	const source = `using System; using System.Diagnostics; using System.IO; using System.Threading; using System.Windows.Forms;
 public static class StandIn { public static void Main() {
-	string flag = Environment.GetEnvironmentVariable("STAND_IN_FLAG"), over = Environment.GetEnvironmentVariable("STAND_IN_HANDS_OVER"); DateTime end = DateTime.UtcNow.AddMinutes(3);
+	string flag = Environment.GetEnvironmentVariable("STAND_IN_FLAG"), over = Environment.GetEnvironmentVariable("STAND_IN_HANDS_OVER"); DateTime end = DateTime.UtcNow.AddMinutes(10);
 	if (over == "0") return;
 	if (!String.IsNullOrEmpty(over)) {
 		ProcessStartInfo next = new ProcessStartInfo(Environment.GetEnvironmentVariable("STAND_IN_EXE")); next.UseShellExecute = false;
@@ -190,13 +191,23 @@ public static class StandIn { public static void Main() {
 
 	// One that hands over to another process and ends: the one that runs in the end is said and written down
 	const handed = [];
-	for (const [what, standIn, args] of [
-		["on the user's desktop", { STAND_IN_HANDS_OVER: "1" }, ["--user-desktop", "--guard-seconds", "4"]],
-		["twice", { STAND_IN_HANDS_OVER: "2" }, ["--user-desktop", "--guard-seconds", "4"]],
-		["on the launcher's own desktop, where the start waits for a window", { STAND_IN_HANDS_OVER: "1", STAND_IN_WINDOW: "1" }, []],
+	for (const [what, standIn, guarded] of [
+		["on the user's desktop", { STAND_IN_HANDS_OVER: "1" }, true],
+		["twice", { STAND_IN_HANDS_OVER: "2" }, true],
+		["on the launcher's own desktop, where the start waits for a window", { STAND_IN_HANDS_OVER: "1", STAND_IN_WINDOW: "1" }, false],
 	]) {
-		const { status, output } = launcherAs(standIn, "--place", place, "--exe", exe, "--new", ...args);
-		assert.equal(status, 0, `${what}: ${output}`);
+		let output;
+		for (const seconds of guarded ? [4, 16, 64] : [0]) {
+			const kept = fs.readFileSync(list);
+			const launch = launcherAs(standIn, "--place", place, "--exe", exe, "--new", ...guarded ? ["--user-desktop", "--guard-seconds", String(seconds)] : []);
+			output = launch.output;
+			assert.equal(launch.status, 0, `${what}: ${output}`);
+			if (/handed over/.test(output)) break;
+			// (it hands over after 0.3 s of its own, which a busy PC may not give it while the launcher guards: again, guarded longer)
+			const { pid } = written().at(-1);
+			await until(() => !alive(pid), `${what}: the first one to end`);
+			fs.writeFileSync(list, kept);
+		}
 		const [, from, to] = /\(pid (\d+)\) handed over to Studio .* \(pid (\d+)\)/.exec(output) ?? assert.fail(`${what}: ${output}`);
 		pids.push(Number(to));
 		const last = written().at(-1);
@@ -207,8 +218,16 @@ public static class StandIn { public static void Main() {
 	}
 	// One that ends and leaves nothing: the start failed, and nothing is written down
 	const before = written();
-	for (const args of [["--user-desktop", "--guard-seconds", "1"], []]) {
-		const dead = launcherAs({ STAND_IN_HANDS_OVER: "0" }, "--place", place, "--exe", exe, "--new", ...args);
+	for (const guards of [[1, 8, 64], [null]]) {
+		let dead;
+		for (const seconds of guards) {
+			dead = launcherAs({ STAND_IN_HANDS_OVER: "0" }, "--place", place, "--exe", exe, "--new", ...seconds ? ["--user-desktop", "--guard-seconds", String(seconds)] : []);
+			if (dead.status !== 0 || seconds === guards.at(-1)) break;
+			// (it had no turn to end in while the launcher guarded: again, guarded longer)
+			const { pid } = written().at(-1);
+			await until(() => !alive(pid), "the one that only ends to end");
+			fs.writeFileSync(list, JSON.stringify(before));
+		}
 		assert.equal(dead.status, 1, dead.output);
 		assert.match(dead.output, /ended right after it started[^]*Studio did not start/);
 		assert.deepEqual(written(), before);

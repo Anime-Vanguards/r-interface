@@ -46,7 +46,7 @@ async function checkOutput(scratch) {
 		check(await run.send({ cmd: "step" }), 25009, 25009, 0);
 		assert.equal((await run.send({ cmd: "frame" })).output, undefined);
 	} finally {
-		await run.close();
+		assert(await run.close(), "r-interface play did not end after quit");
 	}
 	const replay = session(ENGINE, ["--replay", flag, "--session", "--out", path.join(scratch, "output-replay")]);
 	try {
@@ -55,7 +55,7 @@ async function checkOutput(scratch) {
 		check(ready, 20009, 25008, 20008);
 		assert.equal((await replay.send({ cmd: "step" })).output, undefined);
 	} finally {
-		await replay.close();
+		assert(await replay.close(), "r-interface play did not end after quit");
 	}
 }
 
@@ -77,7 +77,7 @@ try {
 	assert.equal((await run.send({ cmd: "eval", side: "server", source: "local part = Instance.new('Part') part.Name = 'Flagged' part.Size = Vector3.new(4, 12, 4) part.Anchored = true part.Position = Vector3.new(0, 8, -12) part.Parent = workspace return part.Name" })).status, "ok");
 	await run.send({ cmd: "step", frames: 30, events: [{ type: "key", key: "W", down: false }] });
 	const saved = await run.send({ cmd: "flag", note: "selftest", dir: flag });
-	await run.close();
+	assert(await run.close(), "r-interface play did not end after quit");
 	assert.equal(saved.type, "flag", JSON.stringify(saved));
 	assert.equal(saved.moment.frame, 100);
 	for (const file of ["bundle.json", "screenshot.png", "inputs.jsonl", "timings.json", "output.json", "note.txt", "recording/scene.rbxm", "recording/playback.json"]) {

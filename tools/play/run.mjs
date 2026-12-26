@@ -29,7 +29,7 @@ const USAGE = 'usage: run.mjs --engine <r-interface> --out <play.json> [--only <
 const READY_FRAMES = 1800;
 const TIMEOUT_MS = 240_000;
 
-// One r-interface play session: send(command) resolves with its reply
+// One r-interface play session: send(command) resolves with its reply, close() with whether it ended by itself
 export function session(engine, argv, env) {
 	const child = spawn(engine, ['play', ...argv], { cwd: ROOT, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 	let buffer = '', stderr = '';
@@ -63,9 +63,13 @@ export function session(engine, argv, env) {
 		},
 		async close() {
 			try { child.stdin.write('{"cmd":"quit"}\n'); child.stdin.end(); } catch { /* gone already */ }
-			const timer = setTimeout(() => child.kill(), 20_000);
+			// (only ends one that hangs, and says so: a busy PC can take a while over the files it writes at the end)
+			let hung = false;
+			const timer = setTimeout(() => { hung = true; child.kill(); }, 300_000);
 			await exited;
 			clearTimeout(timer);
+			if (hung) console.error('r-interface play did not end after quit');
+			return !hung;
 		},
 	};
 }
