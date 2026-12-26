@@ -644,6 +644,12 @@ export function compareLayout(studioNodes, scene, dpi, targetOffset) {
 			ours.push({ node, relative: path });
 		}
 	}
+	// Both as the area a negative AbsoluteSize covers, which is what a scene's rect is.
+	// node.absolute: AbsolutePosition as scripts see it (differs from the unrotated rect under rotated ancestors)
+	const covered = ([x, y, w, h]) => [Math.min(x, x + w), Math.min(y, y + h), Math.abs(w), Math.abs(h)];
+	const studioRect = studio => covered([studio.x - targetOffset[0], studio.y - targetOffset[1], studio.w, studio.h]);
+	const ourRect = node => covered([...(node.absolute || node.rect).slice(0, 2), ...node.rect.slice(2)]);
+	const rounded = rect => rect.map(v => +v.toFixed(3));
 	const index = new Map();
 	for (const entry of ours) {
 		if (!index.has(entry.relative)) index.set(entry.relative, []);
@@ -652,9 +658,8 @@ export function compareLayout(studioNodes, scene, dpi, targetOffset) {
 	// Same-path siblings (several children with one name) pair by geometry, nearest first: their child
 	// order can differ between Studio and the offline tree while the set of rects is the same
 	const rectError = (studio, node) => {
-		const [x, y] = node.absolute || node.rect;
-		const [, , w, h] = node.rect;
-		return Math.max(Math.abs(x - (studio.x - targetOffset[0])), Math.abs(y - (studio.y - targetOffset[1])), Math.abs(w - studio.w), Math.abs(h - studio.h));
+		const [x, y, w, h] = ourRect(node), [sx, sy, sw, sh] = studioRect(studio);
+		return Math.max(Math.abs(x - sx), Math.abs(y - sy), Math.abs(w - sw), Math.abs(h - sh));
 	};
 	const pairs = new Map();
 	const byPath = new Map();
@@ -686,7 +691,6 @@ export function compareLayout(studioNodes, scene, dpi, targetOffset) {
 
 	const rows = [];
 	let matched = 0, exact = 0, within1 = 0, propMismatches = 0, hidden = 0, contentMismatches = 0;
-	const studioRect = studio => [studio.x - targetOffset[0], studio.y - targetOffset[1], studio.w, studio.h].map(v => +v.toFixed(3));
 	for (const studio of studioNodes) {
 		// Descendants of invisible nodes draw nothing and are not exported offline
 		if (studio.hidden) {
@@ -695,19 +699,14 @@ export function compareLayout(studioNodes, scene, dpi, targetOffset) {
 		}
 		const node = pairs.get(studio);
 		if (!node) {
-			rows.push({ path: studio.path, class: studio.class, missing: true, visible: studio.visible, studio: studioRect(studio) });
+			rows.push({ path: studio.path, class: studio.class, missing: true, visible: studio.visible, studio: rounded(studioRect(studio)) });
 			continue;
 		}
 		matched++;
-		// node.absolute: AbsolutePosition as scripts see it (differs from the unrotated rect under rotated ancestors)
-		const [x, y] = node.absolute || node.rect;
-		const [, , w, h] = node.rect;
-		const dx = Math.max(Math.abs(x - (studio.x - targetOffset[0])), Math.abs(y - (studio.y - targetOffset[1])));
-		const ds = Math.max(Math.abs(w - studio.w), Math.abs(h - studio.h));
-		const error = Math.max(dx, ds);
+		const error = rectError(studio, node);
 		if (error < 0.01) exact++;
 		if (error <= 1) within1++;
-		const row = { path: studio.path, class: studio.class, error: +error.toFixed(3), studio: [studio.x - targetOffset[0], studio.y - targetOffset[1], studio.w, studio.h].map(v => +v.toFixed(3)), ours: [x, y, w, h] };
+		const row = { path: studio.path, class: studio.class, error: +error.toFixed(3), studio: rounded(studioRect(studio)), ours: ourRect(node) };
 		if (studio.tbx !== undefined && node.text) {
 			// TextBounds: the text's logical size rounded up to whole logical px (native/src/engine/text/measure.rs
 			// text_bounds), or the scene's `bounds` where they are not the laid-out size
@@ -741,8 +740,7 @@ export function compareLayout(studioNodes, scene, dpi, targetOffset) {
 			continue;
 		}
 		extra++;
-		const [x, y] = node.absolute || node.rect;
-		rows.push({ path: relative, class: node.class, extra: true, visible: node.visible, hiddenInStudio: hiddenPaths.has(relative) || undefined, ours: [x, y, node.rect[2], node.rect[3]] });
+		rows.push({ path: relative, class: node.class, extra: true, visible: node.visible, hiddenInStudio: hiddenPaths.has(relative) || undefined, ours: ourRect(node) });
 	}
 	const weight = row => row.error || (row.missing || row.extra ? 1e9 : 0);
 	rows.sort((a, b) => weight(b) - weight(a));

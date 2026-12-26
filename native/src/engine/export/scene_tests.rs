@@ -1027,21 +1027,11 @@ fn objects_outside_their_clip_are_left_out_as_in_studio() {
 
 /// The same at the four edges of the screen, in a client (data/studio/screen-edge.json: 1/64 px over the edge, touching it and
 /// 1/64 px off it, unturned, turned by 180, 90, 45 and 30 degrees, in groups, clips, turned parents and parents that are off the
-/// screen themselves). Every recorded object is in each export. The strokes of [`NOT_DRAWN_YET`] aren't left out by this rule, but
-/// the renderer still draws none on an object of a negative size.
+/// screen themselves). Every recorded object is in each export.
 #[test]
 fn objects_off_the_screen_are_left_out_as_in_studio() {
-    let drawn = left_out_as_recorded("data/studio/screen-edge.json", false);
-    for name in NOT_DRAWN_YET {
-        assert!(drawn.contains(name), "{name} is recorded as drawn");
-    }
+    left_out_as_recorded("data/studio/screen-edge.json", false);
 }
-
-/// What Studio draws at the screen's edge and the renderer doesn't, for its negative size alone: left for a change of its own
-const NOT_DRAWN_YET: [&str; 8] = [
-    "Negative left -1/64", "Negative left 0/64", "Negative right -1/64", "Negative right 0/64",
-    "Negative top -1/64", "Negative top 0/64", "Negative bottom -1/64", "Negative bottom 0/64",
-];
 
 /// A picture that is a part of a larger screen (`--camera`) says so, for the screen's edge is where the screen's is
 #[test]
@@ -1058,20 +1048,16 @@ assert({wanted}, if Screen then table.concat(Screen, ", ") else "none")
     assert(options, "Same(Screen, { 800, 600 })");
 }
 
-/// Compares every recorded object with what each export leaves out, and returns the names of those that Studio drew. With
-/// `unsent` the live export may miss objects that Studio doesn't draw.
-fn left_out_as_recorded(file: &str, unsent: bool) -> std::collections::HashSet<String> {
+/// Compares every recorded object with what each export leaves out. With `unsent` the live export may miss objects that Studio
+/// doesn't draw.
+fn left_out_as_recorded(file: &str, unsent: bool) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join(file)).unwrap()).unwrap();
-    let mut all = std::collections::HashSet::new();
     for scene in recorded["scenes"].as_array().unwrap() {
-        all.extend(scene["drawn"].as_object().unwrap().iter().filter(|(_, drawn)| **drawn == true).map(|(name, _)| name.clone()));
         let file = scene["scene"].as_str().unwrap();
         let [width, height] = [0, 1].map(|i| scene["viewport"][i].as_f64().unwrap());
         let drawn = scene["drawn"].as_object().unwrap().iter().map(|(name, drawn)| format!("[{name:?}] = {drawn},")).collect::<String>();
         let build = std::fs::read_to_string(root.join(file)).unwrap();
-        // (the live export still drops an object of a negative size by the wrong edges)
-        let live = !file.contains("negative");
         run(
             Options { clips_descendants_supports_rotation: true, ..options(width, height, recorded["scale"].as_f64().unwrap()) },
             &format!(
@@ -1086,7 +1072,7 @@ Root.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 local Target = Instance.new("Frame", Root)
 Target.Size = UDim2.fromOffset({width}, {height})
 Build(Target)
-local Exports = {{ ["one-shot"] = Fresh(Root).nodes, live = if {live} then Export(Root).nodes else nil }}
+local Exports = {{ ["one-shot"] = Fresh(Root).nodes, live = Export(Root).nodes }}
 Presentation(true)
 Exports.presentation = Export(Root).nodes
 for Way, Nodes in Exports do
@@ -1112,7 +1098,6 @@ end
             &[],
         );
     }
-    all
 }
 
 /// An object in a turned parent is hit where it shows, also when its own unturned rect lies outside the clip; one that is only
@@ -1150,6 +1135,137 @@ for _, Point in {{ {points} }} do
 end
 "#
         ),
+        &[],
+    );
+}
+
+/// An object with a negative width or height is exported as one of the usual size on the area it covers: the same node, bar its
+/// name, id and parent, and the same clip for what it holds (data/studio/negative-sizes.luau, negative-size-kinds.luau: the
+/// four rows of each look alike in Studio)
+#[test]
+fn a_negative_size_exports_the_area_it_covers() {
+    let scene = |name: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("data/studio").join(name)).unwrap();
+    run(
+        options(2240.0, 520.0, 1.25),
+        &format!(
+            r#"
+local Scenes = {{
+	{{ 112, 78, (function()
+{}
+end)() }},
+	{{ 104, 61, (function()
+{}
+end)() }},
+}}
+for Index, Scene in Scenes do
+	local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+	Root.IgnoreGuiInset = true
+	local Target = Instance.new("Frame", Root)
+	Target.Size = UDim2.fromOffset(2240, 520)
+	Scene[3](Target)
+	-- The nodes with the scene moved by (X, Y), by their parent's name and their own
+	local function Nodes(X, Y)
+		Target.Position = UDim2.fromOffset(X, Y)
+		if X == 0 and Y == 0 then Check(Root, "retained") end
+		local List, Names, ByName = Fresh(Root).nodes, {{}}, {{}}
+		for _, Node in List do Names[Node.id] = Node.name end
+		for _, Node in List do
+			ByName[`{{Names[Node.parent] or ""}}/{{Node.name}}`] = Node
+			for _, Key in {{ "id", "name", "path", "parent", "order" }} do Node[Key] = nil end
+			if Node.viewport then
+				-- (they hold the frame's own id and AbsolutePosition)
+				Node.image.uri, Node.viewport.instances = nil, nil
+			end
+		end
+		return ByName
+	end
+	local Usual, Compared = Nodes(0, 0), 0
+	local function Compare(Moved, Name, UsualName)
+		local Node, Other = Moved[Name], Usual[UsualName]
+		assert(Node and Other, Name)
+		if Name:find("/Inner$") then
+			-- (placed by a scale of its parent's own negative size)
+			Node.rect, Other.rect = nil, nil
+		end
+		for Key in Other do assert(Same(Node[Key], Other[Key]), `{{Name}}: {{Key}}`) end
+		for Key in Node do assert(Other[Key] ~= nil, `{{Name}}: {{Key}}`) end
+		Compared += 1
+	end
+	for Row, Sign in {{ "-1 1", "1 -1", "-1 -1" }} do
+		local Moved = Nodes(0, -Row * Scene[1])
+		for UsualName in Usual do
+			if UsualName:find(" 1 1") then
+				Compare(Moved, (UsualName:gsub(" 1 1", " " .. Sign, 1)), UsualName)
+			end
+		end
+	end
+	if Index == 2 then
+		local Moved = Nodes(-100, 0)
+		for _, Kind in {{ "Spread", "Border" }} do
+			Compare(Moved, `Frame/{{Kind}} -44x0`, `Frame/{{Kind}} 44x0`)
+			Compare(Moved, `Frame/{{Kind}} 0x-28`, `Frame/{{Kind}} 0x28`)
+		end
+	end
+	assert(Compared == Scene[2], `{{Compared}} compared`)
+	Root:Destroy()
+end
+"#,
+            scene("negative-sizes.luau"),
+            scene("negative-size-kinds.luau"),
+        ),
+        &[],
+    );
+}
+
+/// A ScrollingFrame of a negative size keeps its rect: its window and bars go by it
+#[test]
+fn a_scrolling_frame_keeps_its_negative_size() {
+    run(
+        options(400.0, 300.0, 1.0),
+        r#"
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+Root.IgnoreGuiInset = true
+local Scroller = Instance.new("ScrollingFrame", Root)
+Scroller.Position = UDim2.fromOffset(200, 50)
+Scroller.Size = UDim2.fromOffset(-100, 80)
+assert(Same(Check(Root, "scroller").nodes[Id(Scroller)].rect, { 200, 50, -100, 80 }))
+"#,
+        &[],
+    );
+}
+
+/// The outline of a selected object of a negative size goes 14 px out from the signed size, so it is smaller than the object,
+/// and a SelectionImageObject's scales take the signed size (data/studio/negative-size-selected.luau in a client)
+#[test]
+fn a_negative_sizes_selection_outline_goes_by_the_signed_size() {
+    run(
+        options(600.0, 300.0, 1.0),
+        r#"
+local GuiService = game:GetService("GuiService")
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+Root.IgnoreGuiInset = true
+local Image = Instance.new("Frame")
+Image.Position = UDim2.new(0.25, 5, 0.25, 0)
+Image.Size = UDim2.new(1, 20, 1, 10)
+for _, Case in {
+	{ 1, 1, { 186, 86, 128, 88 }, { 230, 115, 120, 70 } },
+	{ -1, 1, { 214, 86, 72, 88 }, { 200, 115, 80, 70 } },
+	{ 1, -1, { 186, 114, 128, 32 }, { 230, 95, 120, 50 } },
+	{ -1, -1, { 214, 114, 72, 32 }, { 200, 95, 80, 50 } },
+} do
+	local X, Y, Outline, Custom = table.unpack(Case)
+	local Object = Instance.new("TextButton", Root)
+	Object.Position = UDim2.fromOffset(if X < 0 then 300 else 200, if Y < 0 then 160 else 100)
+	Object.Size = UDim2.fromOffset(100 * X, 60 * Y)
+	GuiService.SelectedObject = Object
+	for _, Rect in { Outline, Custom } do
+		local Node = Check(Root, "selected").nodes[4294967295]
+		assert(Same(Node.rect, Rect), `{X} {Y}: {table.concat(Node.rect, ", ")}`)
+		Object.SelectionImageObject = Image
+	end
+	Object:Destroy()
+end
+"#,
         &[],
     );
 }

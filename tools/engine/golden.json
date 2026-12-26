@@ -9,7 +9,7 @@
 			"status": "ok"
 		},
 		"fast/edit/anim-tweens": {
-			"digest": "c15cf99ca0635ff6caeb299048ae17e5d7d7550cd92184c7b8a425e70766e697",
+			"digest": "009845e8ec08190fdb01ec8dfb32bda6d8a4352f3d35f6a4376ceb96b4470194",
 			"status": "ok"
 		},
 		"fast/edit/canvasgroup": {
@@ -421,7 +421,7 @@
 			"status": "ok"
 		},
 		"fast/edit/layout-autotext-matrix": {
-			"digest": "522c91265a65c56b37eb4dd844dce67b08e28d17ca215f091d9b443301c4fd64",
+			"digest": "44518187bb8ab80128c6657866a36a59c2a77af8c60e0b96e39e9b792c47da89",
 			"status": "ok"
 		},
 		"fast/edit/layout-canvas-basis": {
@@ -545,7 +545,7 @@
 			"status": "ok"
 		},
 		"fast/edit/path2d-layout": {
-			"digest": "09a53011552b9e565b34da7ba76ae448f5e2f77b79cfefb322f490d7a118ffc8",
+			"digest": "6a927626778cd3727b975fcd4259c7498ba613151067749663745f264e98206f",
 			"status": "ok"
 		},
 		"fast/edit/path2d-order": {
@@ -4273,7 +4273,7 @@
 			"status": "live"
 		}
 	},
-	"recorded": "2026-12-23T13:07:35.488Z",
+	"recorded": "2026-12-26T20:34:56.529Z",
 	"fonts": {
 		"frozen": "2026-10-09T23:43:34.099Z",
 		"studio": "version-2366ba214ec740ca",
