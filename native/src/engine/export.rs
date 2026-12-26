@@ -1915,7 +1915,9 @@ fn export_interaction(ctx: &Ctx, id: InstanceId, node: &mut Map<String, Json>) {
 /// The ZInfo fields of a node (draw-related, set by the walk).
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct ZInfo {
-    culled: bool,
+    /// `true`: draws nothing of its own. `false`: draws wherever its rect is, though it is unturned (the renderer leaves out
+    /// an unturned object whose rect lies outside its clip: geometry.rs outside_clip)
+    culled: Option<bool>,
     clip_owners: Option<Rc<[u32]>>,
     /// (owners, baseCulled)
     rotation_cull: Option<(Rc<[u32]>, bool)>,
@@ -1931,8 +1933,8 @@ impl ZInfo {
     /// Returns the DYNAMIC_KEYS bits of the keys it inserted.
     fn write(&self, node: &mut Map<String, Json>) -> u16 {
         let mut keys = 0;
-        if self.culled {
-            node.insert("culled".into(), Json::Bool(true));
+        if let Some(culled) = self.culled {
+            node.insert("culled".into(), Json::Bool(culled));
             keys |= KEY_CULLED;
         }
         if let Some(owners) = &self.clip_owners {
@@ -2212,12 +2214,8 @@ fn auto_culled(ctx: &Ctx, id: InstanceId, record: &Record, clip: Option<[f64; 4]
 
 /// Clipping.Outside: the (unrotated, AbsolutePosition-placed) box is wholly outside the clip.
 fn outside(record: &Record, clip: Option<[f64; 4]>) -> bool {
-    let Some(clip) = clip else { return false };
-    if clip[2] <= 0.0 || clip[3] <= 0.0 {
-        return true;
-    }
     let (x, y) = absolute_position(record);
-    x + record.w <= clip[0] || x >= clip[0] + clip[2] || y + record.h <= clip[1] || y >= clip[1] + clip[3]
+    clip.is_some_and(|clip| crate::render::geometry::rect_outside([x, y, record.w, record.h], clip))
 }
 
 /// Clipping.Rect(Record, true): the node's clip rect (its scroll window when it has one).
@@ -2459,6 +2457,7 @@ pub(crate) struct SubtreeInputs {
     clip: Option<[f64; 4]>,
     cull: Cull,
     scrolled: bool,
+    turned: bool,
     owners: Option<Rc<[u32]>>,
 }
 
@@ -2721,6 +2720,7 @@ impl Walk<'_, '_, '_, '_> {
         clip: Option<[f64; 4]>,
         cull: Cull,
         scrolled: bool,
+        turned: bool,
         owners: Option<&Rc<[u32]>>,
     ) {
         let retained = self.cache.is_some();
@@ -2729,7 +2729,7 @@ impl Walk<'_, '_, '_, '_> {
         // recorded it, visited with the same inputs, adds that build's nodes (all reused), draw
         // entries and ids again without being walked (see `Subtree`)
         let skippable = retained && !self.global && self.canvas.is_none();
-        let inputs = skippable.then(|| SubtreeInputs { parent_id, matrix, clip, cull, scrolled, owners: owners.cloned() });
+        let inputs = skippable.then(|| SubtreeInputs { parent_id, matrix, clip, cull, scrolled, turned, owners: owners.cloned() });
         for &child in children.iter() {
             if self.ctx.is_exactly(child, self.ctx.c.path2d) {
                 self.visit_path(child, id, parent_id, flat, tree, clip, cull != Cull::No, owners);
@@ -2745,7 +2745,7 @@ impl Walk<'_, '_, '_, '_> {
                 }
             }
             let before = (flat.len(), self.sequence, self.cache.as_ref().map_or((0, 0), |c| (c.exported.len(), c.misses)));
-            self.visit_child(child, parent_id, flat, tree, matrix, clip, cull, scrolled, owners);
+            self.visit_child(child, parent_id, flat, tree, matrix, clip, cull, scrolled, turned, owners);
             if let Some(inputs) = &inputs {
                 self.record_subtree(child, inputs, before, flat);
             }
@@ -2780,7 +2780,7 @@ impl Walk<'_, '_, '_, '_> {
         if let Some(canvas) = self.canvas.as_mut().filter(|_| visible && !suppressed) {
             canvas.add_path(ctx, path, record);
         }
-        let z = ZInfo { culled: suppressed, clip_owners: owners, rotation_cull: None, display_order: None, enabled: None };
+        let z = ZInfo { culled: suppressed.then_some(true), clip_owners: owners, rotation_cull: None, display_order: None, enabled: None };
         match self.cache.as_deref_mut() {
             None => {
                 let mut node = path_json(ctx, path, record, parent_id, clip, visible, &z, None, self.world);
@@ -2873,7 +2873,7 @@ impl Walk<'_, '_, '_, '_> {
         self.sequence += 1;
         let serial = ctx.state.dom.at(emitter).serial;
         let visible = record.visible;
-        let z = ZInfo { culled: suppressed, clip_owners: owners.cloned(), rotation_cull: None, display_order: None, enabled: None };
+        let z = ZInfo { culled: suppressed.then_some(true), clip_owners: owners.cloned(), rotation_cull: None, display_order: None, enabled: None };
         match self.cache.as_deref_mut() {
             None => {
                 let mut node = particles_json(ctx, emitter, record, parent_id, clip, visible, &z, None);
@@ -3003,7 +3003,8 @@ impl Walk<'_, '_, '_, '_> {
         }));
     }
 
-    /// One child of `visit` (the node, its clip and draw entries, its subtree).
+    /// One child of `visit` (the node, its clip and draw entries, its subtree). `turned`: an ancestor inside the nearest
+    /// clipping one has a Rotation.
     #[allow(clippy::too_many_arguments)]
     fn visit_child(
         &mut self,
@@ -3015,6 +3016,7 @@ impl Walk<'_, '_, '_, '_> {
         clip: Option<[f64; 4]>,
         cull: Cull,
         scrolled: bool,
+        turned: bool,
         owners: Option<&Rc<[u32]>>,
     ) {
         let ctx = self.ctx;
@@ -3052,8 +3054,13 @@ impl Walk<'_, '_, '_, '_> {
         let own_child = matches!(cull, Cull::Own | Cull::All);
         let cull_self = !suppressed && !scrolled && auto_culled(ctx, child, record, node_clip);
         let base_skip_self = own_child || (cull_self && !is_text) || off_canvas;
-        let rotation_culled = child_rotated && outside(record, clip);
-        let skip_self = base_skip_self || rotation_culled;
+        // Studio leaves out an object whose unturned rect lies outside its clip, but not one with a turned object between it
+        // and the clip, not even when the turns add up to 0 (data/studio/outside-clip.json). Of the others this decides for
+        // those drawn through a matrix, their own or that of a moved clip; the renderer does for the rest (geometry.rs).
+        // Nothing shows in an empty clip, whatever is turned there (one of a scrolled owner can open again)
+        let empty_clip = clip.is_some_and(crate::render::geometry::empty_clip);
+        let matrix_culled = child_matrix.is_some() && if turned { empty_clip && !presentation } else { outside(record, clip) };
+        let skip_self = base_skip_self || matrix_culled;
         // Presentation: the clip owners of this node (an escaping rotated node keeps only the
         // root's) and, for a rotated clipped node, the owners the client culls it against
         // (shared lists: most nodes pass their parent's on unchanged)
@@ -3077,9 +3084,9 @@ impl Walk<'_, '_, '_, '_> {
 
         self.sequence += 1;
         let serial = ctx.state.dom.at(child).serial;
-        // Live sessions skip nodes their clip hides entirely (unrotated; not in presentation
-        // mode, which retains instantiated offscreen nodes)
-        let culled = retained && !presentation && node_clip.is_some() && child_matrix.is_none() && clipped(ctx, child, record, node_clip.unwrap());
+        // Live sessions skip nodes their clip hides entirely (unrotated and not in a turned object there, which may draw
+        // anywhere; not in presentation mode, which retains instantiated offscreen nodes)
+        let culled = retained && !presentation && !turned && child_matrix.is_none() && node_clip.is_some_and(|clip| clipped(ctx, child, record, clip));
         let mut has_scroll = false;
         // (a ViewportFrame whose world the caller draws: where its background is drawn)
         if !retained && let Some(Value::Number(number)) = ctx.state.dom.at(child).attribute(VIEWPORT_ATTRIBUTE) {
@@ -3087,8 +3094,11 @@ impl Walk<'_, '_, '_, '_> {
             self.viewports.push([*number, x, y, w, h, record.scale]);
         }
         if !culled {
-            let rotation_cull = (presentation && child_rotated && clip.is_some()).then(|| (owners.cloned().unwrap_or_else(|| Rc::from(Vec::new())), base_skip_self));
-            let z = ZInfo { culled: skip_self, clip_owners: node_owners.clone(), rotation_cull, display_order: None, enabled: None };
+            let rotation_cull = (presentation && child_matrix.is_some() && !turned && clip.is_some()).then(|| (owners.cloned().unwrap_or_else(|| Rc::from(Vec::new())), base_skip_self));
+            // (said only of those the renderer would leave out, now or after a scroll)
+            let anywhere = turned && child_matrix.is_none() && node_clip.is_some() && (presentation || (!empty_clip && outside(record, node_clip)));
+            let culled = if skip_self { Some(true) } else { anywhere.then_some(false) };
+            let z = ZInfo { culled, clip_owners: node_owners.clone(), rotation_cull, display_order: None, enabled: None };
             let order = (!retained).then_some(self.sequence);
             has_scroll = self.node(child, record, Some(parent_id), &child_matrix, node_clip, z, order);
         }
@@ -3098,8 +3108,10 @@ impl Walk<'_, '_, '_, '_> {
         let mut child_clip = clip;
         let mut child_owners = owners.cloned();
         let clips = if is_group { canvas_group && !self.global } else { matches!(ctx.get(child, K::ClipsDescendants as NameId), Some(Value::Bool(true))) };
+        // (a CanvasGroup counts as a clip here under Global too, though it cuts nothing off there)
+        let child_turned = (turned || rotation != 0.0) && (child_rotated || !(clips || is_group));
         let outer_clip = self.canvas.as_mut().map(|canvas| {
-            if record.visible && !draw_skip_self {
+            if record.visible && !draw_skip_self && (turned || !canvas.cuts_off(record)) {
                 canvas.add(ctx, child, record, &child_matrix, self.out.pixel_scale);
             }
             canvas.enter(child, (clips && !child_rotated).then(|| clip_rect(record)))
@@ -3123,8 +3135,8 @@ impl Walk<'_, '_, '_, '_> {
         }
 
         // An offscreen ordinary ancestor may have visible descendants. Only a culled CanvasGroup's
-        // texture hides its entire subtree.
-        if record.visible && !(canvas_group && (culled || (rotation_culled && !presentation))) {
+        // texture hides its entire subtree (Global draws the content of a turned one that is left out).
+        if record.visible && !(canvas_group && (culled || (matrix_culled && !presentation && !self.global))) {
             if self.global {
                 let mut item = GlobalItem {
                     id: serial,
@@ -3136,7 +3148,7 @@ impl Walk<'_, '_, '_, '_> {
                     children: Vec::new(),
                 };
                 let mut unused = Vec::new();
-                self.visit(child, serial, &mut unused, &mut item.children, child_matrix, child_clip, child_cull, child_scrolled, child_owners.as_ref());
+                self.visit(child, serial, &mut unused, &mut item.children, child_matrix, child_clip, child_cull, child_scrolled, child_turned, child_owners.as_ref());
                 // A subtree that draws nothing is still visited (its nodes are exported) but not listed
                 if !(base_skip_self && child_cull == Cull::All) {
                     tree.push(item);
@@ -3153,7 +3165,7 @@ impl Walk<'_, '_, '_, '_> {
                     }
                 }
                 let mut unused = Vec::new();
-                self.visit(child, serial, target, &mut unused, child_matrix, child_clip, child_cull, child_scrolled, child_owners.as_ref());
+                self.visit(child, serial, target, &mut unused, child_matrix, child_clip, child_cull, child_scrolled, child_turned, child_owners.as_ref());
                 if group && !hidden {
                     flat.push(Draw::Group { group: serial, draw: own });
                 }
@@ -3218,13 +3230,13 @@ fn traverse(ctx: &Ctx, out: &mut Export, roots: &[InstanceId], mut cache: Option
         let world = WorldGui::of(ctx.state, root);
         let canvas = world.and_then(|_| world_canvas::Canvas::of(ctx, root));
         let mut walk = Walk { ctx, out, global, nodes: Vec::new(), sequence: 0, cache: cache.as_deref_mut(), world, canvas, viewports: Vec::new() };
-        let z = ZInfo { culled: false, clip_owners: root_owners.clone(), rotation_cull: None, display_order: Some(display_order), enabled: Some(enabled) };
+        let z = ZInfo { culled: None, clip_owners: root_owners.clone(), rotation_cull: None, display_order: Some(display_order), enabled: Some(enabled) };
         walk.node(root, root_record, None, &None, None, z, None);
         let mut flat = Vec::new();
         let mut tree = Vec::new();
         // (ScreenGui.ClipToDeviceSafeArea, on a screen with cutouts)
         let clip = ctx.layout.safe_clip(ctx.state, root);
-        walk.visit(root, serial, &mut flat, &mut tree, None, clip, Cull::No, false, root_owners.as_ref());
+        walk.visit(root, serial, &mut flat, &mut tree, None, clip, Cull::No, false, false, root_owners.as_ref());
         nodes.append(&mut walk.nodes);
         let reach = walk.canvas.map(|canvas| canvas.reach());
         let viewports = if walk.cache.is_some() { Vec::new() } else { std::mem::take(&mut walk.viewports) };

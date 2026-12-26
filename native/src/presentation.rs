@@ -606,14 +606,7 @@ fn project_one(
             let (r, absolute) = projected_rect(source, m.moved, m.delta[0], m.delta[1]);
             let r = r.ok_or("rotation cull node has no rect")?;
             let a = absolute.unwrap_or([r[0], r[1]]);
-            let outside = cull_clip.is_some_and(|c| {
-                c[2] <= 0.0
-                    || c[3] <= 0.0
-                    || a[0] + r[2] <= c[0]
-                    || a[1] + r[3] <= c[1]
-                    || a[0] >= c[0] + c[2]
-                    || a[1] >= c[1] + c[3]
-            });
+            let outside = cull_clip.is_some_and(|c| crate::render::geometry::rect_outside([a[0], a[1], r[2], r[3]], c));
             let value = cull["baseCulled"].as_bool().unwrap_or(false) || outside;
             if source["culled"].as_bool().unwrap_or(false) != value {
                 culled = Some(value);

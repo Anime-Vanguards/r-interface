@@ -14,7 +14,7 @@
 //!
 //! Culled objects take no part (measured in a 0.747 client, GetGuiObjectsAtPosition and mouse input
 //! agree; notes/interaction.md "Hit-test geometry"): a turned object whose unturned rect lies wholly
-//! outside its clip, and an AutomaticSize object whose centre is not strictly inside its clip (turned
+//! outside its clip (not one inside a turned object there), and an AutomaticSize object whose centre is not strictly inside its clip (turned
 //! or not; not inside a ScrollingFrame scrolled away from (0, 0); a text object keeps itself). Such an
 //! AutomaticSize object's own children are culled with it unless a layout places them or they are
 //! turned; their descendants are not.
@@ -209,12 +209,8 @@ fn clip_rect(record: &Record) -> [f64; 4] {
 
 /// Clipping.Outside
 fn outside(record: &Record, clip: Option<[f64; 4]>) -> bool {
-    let Some(clip) = clip else { return false };
-    if clip[2] <= 0.0 || clip[3] <= 0.0 {
-        return true;
-    }
     let (x, y) = absolute_position(record);
-    x + record.w <= clip[0] || x >= clip[0] + clip[2] || y + record.h <= clip[1] || y >= clip[1] + clip[3]
+    clip.is_some_and(|clip| crate::render::geometry::rect_outside([x, y, record.w, record.h], clip))
 }
 
 /// The export's AutoCulled: an AutomaticSize object whose centre is not strictly inside its clip.
@@ -272,12 +268,13 @@ struct Collect<'a> {
 }
 
 /// What a node's children inherit besides the matrix and clip: whether a ScrollingFrame above is scrolled away
-/// from (0, 0) (no AutomaticSize culling inside it), and whether the node is an AutomaticSize object culled
-/// with its children.
+/// from (0, 0) (no AutomaticSize culling inside it), whether the node is an AutomaticSize object culled
+/// with its children, and whether it or an object between it and the nearest clipping one has a Rotation.
 #[derive(Clone, Copy, Default)]
 struct Inherit {
     scrolled: bool,
     culled_parent: bool,
+    turned: bool,
 }
 
 impl Collect<'_> {
@@ -390,8 +387,10 @@ impl Collect<'_> {
             self.sequence += 1;
             let escapes = child_rotated && !self.rotation_clipping;
             let node_clip = if escapes { None } else { clip };
-            // Measured: a turned object whose unturned rect is wholly outside its clip is culled (both modes)
-            let rotation_culled = child_rotated && outside(record, clip);
+            // Measured: a turned object whose unturned rect is wholly outside its clip is culled (both modes), but not one
+            // with a turned object between it and the clip (Studio 0.751: hit where it is drawn, as the export draws it)
+            let empty_clip = clip.is_some_and(crate::render::geometry::empty_clip);
+            let rotation_culled = child_rotated && if inherit.turned { empty_clip } else { outside(record, clip) };
             let auto = !inherit.scrolled && node_clip.is_some() && auto_culled(self.input, self.state, seen, self.auto_none, child, record, node_clip);
             let entry = Entry {
                 id: child,
@@ -410,11 +409,12 @@ impl Collect<'_> {
                 serial,
             };
             let culled = rotation_culled;
-            let child_inherit = Inherit {
+            let mut child_inherit = Inherit {
                 scrolled: inherit.scrolled
                     || (Some(class) == self.input.c.ScrollingFrame
                         && self.get(child, n.CanvasPosition).and_then(Value::as_vector2).is_some_and(|p| p.x != 0.0 || p.y != 0.0)),
                 culled_parent: auto && !self.has_layout(child),
+                turned: inherit.turned || rotation != 0.0,
             };
             let is_group = Some(class) == self.input.c.CanvasGroup;
 
@@ -431,6 +431,7 @@ impl Collect<'_> {
                     y2 = y2.min(c[1] + c[3]);
                 }
                 child_clip = Some([x1, y1, (x2 - x1).max(0.0), (y2 - y1).max(0.0)]);
+                child_inherit.turned = false;
             }
             let child_groups = if is_group {
                 let mut list = groups.as_ref().map(|g| (**g).clone()).unwrap_or_default();

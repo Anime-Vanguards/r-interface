@@ -221,6 +221,7 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
         })?;
         env.raw_set("GroupCulled", f)?;
     }
+    env.raw_set("LeftOut", lua.create_function(|lua, node: LuaValue| Ok(crate::render::geometry::left_out(&lua.from_value(node)?)))?)?;
     {
         let engine = engine.clone();
         let f = lua.create_function(move |lua, dt: f64| crate::engine::scheduler::step_display_duration(lua, &engine, dt).map(|_| ()))?;
@@ -1046,6 +1047,102 @@ assert(Same(Draw, { "Clip", "PlainGrand", "TurnedGrand", "Text", "TextGrand" }),
     );
 }
 
+/// Which objects outside their clip Studio still draws something of (data/studio/outside-clip.json: UIStrokes, UIShadows, borders
+/// and texts that reach into the clip, by how far the rect is from it, what clips and what is turned): each way of exporting
+/// leaves out the same ones
+#[test]
+fn objects_outside_their_clip_are_left_out_as_in_studio() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio/outside-clip.json")).unwrap()).unwrap();
+    for scene in recorded["scenes"].as_array().unwrap() {
+        let file = scene["scene"].as_str().unwrap();
+        let [width, height] = [0, 1].map(|i| scene["viewport"][i].as_f64().unwrap());
+        let drawn = scene["drawn"].as_object().unwrap().iter().map(|(name, drawn)| format!("[{name:?}] = {drawn},")).collect::<String>();
+        let build = std::fs::read_to_string(root.join(file)).unwrap();
+        // (the live export still drops an object of a negative size by the wrong edges)
+        let live = !file.contains("negative");
+        run(
+            Options { clips_descendants_supports_rotation: true, ..options(width, height, recorded["scale"].as_f64().unwrap()) },
+            &format!(
+                r#"
+local Build = (function()
+{build}
+end)()
+local Drawn = {{ {drawn} }}
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+Root.IgnoreGuiInset = true
+Root.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+local Target = Instance.new("Frame", Root)
+Target.Size = UDim2.fromOffset({width}, {height})
+Build(Target)
+local Exports = {{ ["one-shot"] = Fresh(Root).nodes, live = if {live} then Export(Root).nodes else nil }}
+Presentation(true)
+Exports.presentation = Export(Root).nodes
+for Way, Nodes in Exports do
+	local Off, Missing = {{}}, table.clone(Drawn)
+	for _, Node in Nodes do
+		local Studio = Drawn[Node.name]
+		if Studio ~= nil then
+			Missing[Node.name] = nil
+			if LeftOut(Node) == Studio then
+				table.insert(Off, `{{Node.name}} (drawn in Studio: {{Studio}})`)
+			end
+		end
+	end
+	for Name, Studio in Missing do
+		-- only the live export doesn't send what its clip hides entirely
+		if Studio or Way ~= "live" then
+			table.insert(Off, `{{Name}} (not exported)`)
+		end
+	end
+	assert(#Off == 0, `{file}, {{Way}} export: {{#Off}} objects differ: {{table.concat(Off, ", ")}}`)
+end
+"#
+            ),
+            &[],
+        );
+    }
+}
+
+/// An object in a turned parent is hit where it shows, also when its own unturned rect lies outside the clip; one that is only
+/// turned itself is not (`hits` in data/studio/outside-clip.json: GetGuiObjectsAtPosition in a Studio 0.751 play test's client)
+#[test]
+fn an_object_in_a_turned_parent_is_hit_where_it_shows() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio/outside-clip.json")).unwrap()).unwrap();
+    let build = recorded["hits"]["build"].as_str().unwrap();
+    let listed = |point: &Json| point["listed"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect::<Vec<_>>().join(",");
+    let points = recorded["hits"]["points"].as_array().unwrap().iter();
+    let points = points.map(|point| format!("{{ X = {}, Y = {}, Listed = {:?} }},", point["at"][0], point["at"][1], listed(point))).collect::<String>();
+    run(
+        Options { clips_descendants_supports_rotation: true, ..options(1500.0, 900.0, 1.25) },
+        &format!(
+            r#"
+local Build = (function()
+{build}
+end)()
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+Root.IgnoreGuiInset = true
+Root.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+Build(Root)
+Export(Root)
+for _, Point in {{ {points} }} do
+	-- topmost first: every object here lies on its parent
+	local Hit = {{}}
+	for _, Object in Root:GetDescendants() do
+		if Contains(Object, Point.X, Point.Y) then
+			table.insert(Hit, 1, Object.Name)
+		end
+	end
+	local Listed = table.concat(Hit, ",")
+	assert(Listed == Point.Listed, `{{Point.X}}, {{Point.Y}}: {{Listed}}, in Studio {{Point.Listed}}`)
+end
+"#
+        ),
+        &[],
+    );
+}
+
 /// A whole turn (AbsoluteRotation 360 or -360, 180 under 180, a child of a frame turned 360) is drawn turned: its node says
 /// `turned` beside its translation's matrix; a turn cancelled to AbsoluteRotation 0 says nothing (sim client 0.747,
 /// fixtures/rotation-probe-whole.luau)
@@ -1266,6 +1363,8 @@ fn scene_presentation_header_follows_the_session_mode() {
 const ROTATION_CLIPPING: &str = r#"
 local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
 Root.IgnoreGuiInset = true
+-- (under Global a CanvasGroup that is left out still shows what it holds: data/studio/outside-clip-global.luau)
+Root.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 local function Box(Parent, Name, X, Y, W, H, Angle, Class)
 	local F = Instance.new(Class or "Frame", Parent)
 	F.Name = Name

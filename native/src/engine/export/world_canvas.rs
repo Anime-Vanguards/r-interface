@@ -68,6 +68,12 @@ impl Canvas {
         over[2] - over[0] < TOUCHING || over[3] - over[1] < TOUCHING
     }
 
+    /// Whether an unturned object lies outside what clips it within the canvas (the cell round the canvas doesn't count).
+    pub(super) fn cuts_off(&self, record: &Record) -> bool {
+        let (x, y) = absolute_position(record);
+        self.clip.is_some_and(|[x0, y0, x1, y1]| crate::render::geometry::rect_outside([x, y, record.w, record.h], [x0, y0, x1 - x0, y1 - y0]))
+    }
+
     /// Goes into `id`'s children, which `clip` (x, y, width, height) clips.
     pub(super) fn enter(&mut self, id: InstanceId, clip: Option<[f64; 4]>) -> Outer {
         let outer = Outer { inside: self.inside, clip: self.clip };

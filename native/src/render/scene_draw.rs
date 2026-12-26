@@ -714,6 +714,35 @@ mod tests {
         );
         assert_eq!(packet.texels[64], [4., 5., 10., 12.]);
     }
+    /// An unturned object whose rect touches its clip draws nothing of its own, also not the border that reaches in; its child is
+    /// drawn, on the screen and in a CanvasGroup, and a group is left out in the same way (data/studio/outside-clip.json)
+    #[test]
+    fn an_object_outside_its_clip_draws_only_its_children() {
+        let records = |y: i32, grouped: bool, more: Value, child: bool| {
+            let mut node = json!({"id":1,"rect":[4,y,10,10],"clip":[0,0,32,24],"bg":{"color":[1,0,0]},"border":{"size":4,"color":[1,1,1]}});
+            node.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let mut draw = vec![if node["group"].is_object() { json!({"group":1,"draw":[1]}) } else { json!(1) }];
+            draw.extend(child.then(|| json!(2)));
+            if grouped {
+                draw.insert(0, json!(3));
+                draw = vec![json!({"group":3,"draw":draw})];
+            }
+            let mut scene = SceneStore::default();
+            scene.apply(&json!({"viewport":{"width":32,"height":24,"scale":1},"nodes":[{"id":3,"rect":[0,0,32,24],"group":{"transparency":0,"color":[1,1,1]}},node,{"id":2,"rect":[4,5,6,7],"clip":[0,0,32,24],"bg":{"color":[0,1,0]}}],"layers":[{"draw":draw}],"fonts":[],"images":[]})).unwrap();
+            let assets = AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
+            let packet = DrawPreparer::new().prepare(&scene, &assets).unwrap();
+            packet.passes.iter().flat_map(|pass| &pass.batches).map(|batch| batch.record_offsets.len()).sum::<usize>()
+        };
+        for grouped in [false, true] {
+            let alone = records(-100, grouped, json!({}), true);
+            assert!(alone > records(-100, grouped, json!({}), false), "the child, in a group: {grouped}");
+            for own in [json!({}), json!({"group":{"transparency":0,"color":[1,1,1]}})] {
+                assert_eq!(records(-10, grouped, own.clone(), true), alone, "{own} touching, in a group: {grouped}");
+                assert!(records(-9, grouped, own.clone(), true) > alone, "{own} a pixel inside, in a group: {grouped}");
+            }
+            assert!(records(-10, grouped, json!({"culled":false}), true) > alone, "in a turn taken back, in a group: {grouped}");
+        }
+    }
 }
 
 /// Whether a ViewportFrame's fill is drawn as part of its image: Studio draws the frame's world into a target
@@ -2109,7 +2138,7 @@ impl DrawPreparer {
                 continue;
             };
             let node = owner.as_ref();
-            if node["culled"] == true {
+            if left_out(node) {
                 continue;
             }
             if id < 0 {
@@ -5242,7 +5271,7 @@ fn exact_shadow_boxes(scene: &SceneStore, scale: f64) -> HashMap<(u64, usize), [
     let empty = |b: [f64; 4]| b[0] >= b[2] || b[1] >= b[3];
     let mut visit = |node: &Value, group: bool| {
         let shadows = array(&node["shadows"]);
-        if node["culled"] == true || node["matrix"].is_array() || shadows.is_empty() {
+        if shadows.is_empty() || node["matrix"].is_array() || left_out(node) {
             return;
         }
         let rect = physical_rect(node, scale).rect;
