@@ -2785,7 +2785,7 @@ mod tests {
         let lean = super::TEXT_ITALIC_SKEW * 9.0;
         assert!((turned.bounds[0] - (100.0 - lean)).abs() < 1e-9 && (turned.x - (101.0 - lean)).abs() < 1e-9, "{:?}", turned.bounds);
         let m = [0.9, 0.4, -0.4, 0.9, 3.0, 7.0];
-        let images = super::rotated(&[turned.clone()], m);
+        let images = super::rotated(std::slice::from_ref(&turned), m);
         assert_eq!((images[0].width, images[0].height), (12, 20), "the padded bitmap, not a skewed cover box");
         assert_eq!(images[0].shear, Some([super::TEXT_ITALIC_SKEW, turned.bounds[3]]));
     }

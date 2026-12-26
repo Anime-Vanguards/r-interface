@@ -1311,7 +1311,7 @@ end
         let base_full = make_base(w, h);
         let base_crop = make_base(crop_region[2], crop_region[3]);
 
-        let mut resolver = Resolver::new(&crate::engine::default_repo(), true);
+        let mut resolver = Resolver::new(crate::engine::default_repo(), true);
         let mut renderer = crate::cursor::CursorRenderer::new();
         let composite_seq = |draw_cursor: bool, region: [u32; 4], base: &Arc<Vec<u8>>, renderer: &mut crate::cursor::CursorRenderer, resolver: &mut Resolver| -> Vec<Arc<Vec<u8>>> {
             let mut out = Vec::with_capacity(frames.len());
