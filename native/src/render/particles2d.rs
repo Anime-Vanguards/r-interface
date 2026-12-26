@@ -291,10 +291,15 @@ mod tests {
             let mut assets = AssetStore::new(directory.join("no-node-helper-here"), true);
             let saved = SavedManifest { images: json!({"rbxassetid://1": {"src": "white.png"}}).as_object().unwrap().clone(), atlas: None };
             assert!(assets.load_saved_manifest(&scene, directory.join("scene.json"), saved));
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while assets.pending_count() > 0 && std::time::Instant::now() < deadline {
+            // The loader's thread can wait longer than any few seconds for its turn on a busy PC: the test counts
+            // its own looks, and says so when the texture never came
+            for _ in 0..3000 {
+                if assets.pending_count() == 0 {
+                    break;
+                }
                 assets.poll_within(std::time::Duration::from_millis(20));
             }
+            assert_eq!(assets.pending_count(), 0, "the particle's texture was not loaded");
             let packet = DrawPreparer::new().prepare(&scene, &assets)?;
             gpu.reset_scene_resources();
             gpu.render(&packet)?;
