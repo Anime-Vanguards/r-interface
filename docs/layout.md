@@ -67,6 +67,7 @@ A `ScreenGui` parented to a `GuiObject` (also through `Folder`s, in a `Model`, i
 - Under rotated ancestors, `AbsolutePosition` is the rotated center of the unrotated box minus half of `AbsoluteSize`; an object's own `Rotation` does not shift `AbsolutePosition`, and `AbsoluteSize` stays unrotated.
 - Items laid out by `UIListLayout` or `UIGridLayout` ignore their own `Rotation`.
 - Modern rotation clipping (`--rotation-clipping enabled`, default) clips rotated descendants against unrotated clipping ancestors with a coarse cull; `--rotation-clipping disabled` restores legacy behavior.
+- **Objects outside their clip:** An object whose own unrotated rect lies outside its clip, or only touches it, draws nothing of its own (a negative size counts as the area it covers), also not the `UIStroke`, `UIShadow`, border or text that would reach in; 1/64 px inside, it draws them all. Its children are judged by their own rects. An object with a rotated ancestor inside the clip is exempt (`Rotation` 360 counts, and so do turns that add up to 0): it draws wherever it is. A `CanvasGroup` counts as a clip for that, under `Global` too, and under `Sibling` the clips around it count for what it holds as well (`data/studio/outside-clip.json`, Studio 0.751).
 
 ## Path2D
 
