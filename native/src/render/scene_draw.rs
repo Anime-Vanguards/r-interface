@@ -883,10 +883,8 @@ const SHADOW_ALPHA_BUDGET: usize = 16 << 20;
 fn tint_stroke(coverage: &StrokeCoverage, rgb: [u8; 3], a: u8) -> Vec<u8> {
     // Premultiplied as it goes; a pixel without coverage (the stroke's hole) stays transparent black
     let mut bytes = vec![0; coverage.coverage.len() * 4];
-    for (k, p) in bytes.chunks_exact_mut(4).enumerate() {
-        if coverage.coverage[k] <= 0. {
-            continue;
-        }
+    for k in covered(&coverage.coverage) {
+        let p = &mut bytes[k * 4..k * 4 + 4];
         let alpha = super::coverage::stroke_alpha_byte(coverage.coverage[k] as f64, a as f64);
         for c in 0..3 {
             p[c] = super::geometry::mul_div255(rgb[c], alpha);
@@ -894,6 +892,12 @@ fn tint_stroke(coverage: &StrokeCoverage, rgb: [u8; 3], a: u8) -> Vec<u8> {
         p[3] = alpha;
     }
     bytes
+}
+/// The pixels of a stroke's layer that have coverage, in order: 16 without any are passed over at once (the hole)
+fn covered(coverage: &[f32]) -> impl Iterator<Item = usize> + '_ {
+    let some = |run: &[f32]| run.iter().fold(false, |some, v| some | (*v > 0.));
+    let runs = coverage.chunks(16).enumerate().filter(move |(_, run)| some(run));
+    runs.flat_map(|(n, run)| (0..run.len()).filter(|i| run[*i] > 0.).map(move |i| n * 16 + i))
 }
 /// A node's records as drawn in a frame. `node` is the address of the scene's node: last_scene holds
 /// that scene (and so the node) until these entries are replaced or cleared (reset_resources), so the
@@ -4438,26 +4442,24 @@ impl DrawPreparer {
                     mesh.field_where([x, y, x + w as f64, y + h as f64], |k| coverage[k] > 0.)
                 };
                 let mut bytes = vec![0; w as usize * h as usize * 4];
-                let shade = |k: usize, p: &mut [u8]| {
-                    // No coverage: alpha byte 0, transparent black once premultiplied (left zero)
-                    if coverage[k] <= 0. {
-                        return;
-                    }
-                    // coverage::stroke_alpha_byte: the gradient's interpolated vertex alpha times coverage
-                    p[3] = super::coverage::stroke_alpha_byte(coverage[k] as f64, field[k * 4 + 3] as f64);
-                    for c in 0..3 {
-                        p[c] = gpu8(field[k * 4 + c] as f64 / 255.);
+                // The pixels from `first` on. One without coverage has the alpha byte 0: transparent black, left zero
+                let shade = |first: usize, bytes: &mut [u8]| {
+                    for k in covered(&coverage[first..first + bytes.len() / 4]) {
+                        let (field, p) = (&field[(first + k) * 4..][..4], &mut bytes[k * 4..k * 4 + 4]);
+                        // coverage::stroke_alpha_byte: the gradient's interpolated vertex alpha times coverage
+                        p[3] = super::coverage::stroke_alpha_byte(coverage[first + k] as f64, field[3] as f64);
+                        for c in 0..3 {
+                            p[c] = mul_div255(gpu8(field[c] as f64 / 255.), p[3]);
+                        }
                     }
                 };
                 if super::sampling::parallel_rows(w as usize * h as usize) {
                     use rayon::prelude::*;
-                    bytes.par_chunks_exact_mut(4).enumerate().for_each(|(k, p)| shade(k, p));
+                    let band = super::sampling::PARALLEL_PIXELS;
+                    bytes.par_chunks_mut(band * 4).enumerate().for_each(|(n, bytes)| shade(n * band, bytes));
                 } else {
-                    for (k, p) in bytes.chunks_exact_mut(4).enumerate() {
-                        shade(k, p);
-                    }
+                    shade(0, &mut bytes);
                 }
-                premultiply(&mut bytes);
                 bytes
             };
             // On probation: shading the kept coverage again is cheap, and an animated gradient's layers are one-offs
@@ -5071,10 +5073,8 @@ fn stroke_bands_enabled() -> bool {
 /// then premultiply), a pixel without coverage left transparent black
 fn stroke_strip_pixels(coverage: &[f32], rows: &super::gradients::FieldRows, w: usize) -> Vec<u8> {
     let mut bytes = vec![0; coverage.len() * 4];
-    for (k, p) in bytes.chunks_exact_mut(4).enumerate() {
-        if coverage[k] <= 0. {
-            continue;
-        }
+    for k in covered(coverage) {
+        let p = &mut bytes[k * 4..k * 4 + 4];
         let field = rows.at(k % w, k / w, w);
         p[3] = super::coverage::stroke_alpha_byte(coverage[k] as f64, field[3] as f64);
         for c in 0..3 {

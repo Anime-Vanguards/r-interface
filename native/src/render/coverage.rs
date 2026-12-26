@@ -152,9 +152,21 @@ pub fn border_stroke_alpha(
     let most = stroke_hole(half, inward, bevel && inner);
     let quads = (radii == [0.0; 4]).then(|| square_stroke_quads(rect, outward, inward, round, invert(to_local)));
     let blocks = corner_blocks_enabled();
-    let mut out = vec![0.0; size[0] as usize * size[1] as usize];
-    for (k, value) in out.iter_mut().enumerate() {
-        let (i, j) = (k % size[0] as usize, k / size[0] as usize);
+    let [w, h] = size.map(|v| v as usize);
+    let mut out = vec![0.0; w * h];
+    // A row's pixels near the stroke: none of its hole, nor of the empty corners around a turned one. Both runs stay a unit
+    // and a pixel on the safe side, and a row is taken whole where a sum could round by more
+    let sure = to_local.iter().chain(&centre).chain(&half).chain(&[deep, outward]).all(|v| v.abs() < 1e9) && !whole_rows();
+    let near = (0..h).flat_map(|j| {
+        let start = apply(to_local, grid[0] as f64 + 0.5, grid[1] as f64 + j as f64 + 0.5);
+        let within = |reach: f64| columns_within([start[0] - centre[0], start[1] - centre[1]], [to_local[0], to_local[1]], half.map(|v| v + reach), w);
+        let (hole, all) = if sure { (within(-deep - 1.0), within(outward + 4.0)) } else { (0..0, 0..w) };
+        let all = all.start.saturating_sub(1)..(all.end + 1).min(w);
+        let hole = if hole.len() > 2 { hole.start + 1..hole.end - 1 } else { all.end..all.end };
+        (all.start..hole.start).chain(hole.end..all.end).map(move |i| (i, j))
+    });
+    for (i, j) in near {
+        let value = &mut out[j * w + i];
         let [x, y] = apply(to_local, grid[0] as f64 + i as f64 + 0.5, grid[1] as f64 + j as f64 + 0.5);
         let p = [x - centre[0], y - centre[1]];
         // How far inside the rect's sides the pixel is
@@ -206,6 +218,37 @@ pub fn border_stroke_alpha(
         }
     }
     out
+}
+
+/// Of a row of `count` pixels, the first one's centre at `start` from a box's centre and each next one `step` on: those in
+/// the box of `half` size, which are one run. Empty at 0 when there are none.
+fn columns_within(start: [f64; 2], step: [f64; 2], half: [f64; 2], count: usize) -> std::ops::Range<usize> {
+    let (mut from, mut to) = (0.0, count as f64);
+    for axis in 0..2 {
+        let (start, step, half) = (start[axis], step[axis], half[axis]);
+        if half <= 0.0 || step == 0.0 && start.abs() >= half {
+            return 0..0;
+        }
+        if step != 0.0 {
+            let ends = [(-half - start) / step, (half - start) / step];
+            from = ends[0].min(ends[1]).max(from);
+            to = (ends[0].max(ends[1]) + 1.0).min(to);
+        }
+    }
+    let [from, to] = [from.ceil(), to.floor()];
+    if from < to { from as usize..to as usize } else { 0..0 }
+}
+
+/// Whether [`border_stroke_alpha`] looks at every pixel of its rows: in the test that compares it with itself
+#[cfg(not(test))]
+fn whole_rows() -> bool {
+    false
+}
+#[cfg(test)]
+thread_local!(static WHOLE_ROWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+#[cfg(test)]
+fn whole_rows() -> bool {
+    WHOLE_ROWS.get()
 }
 
 /// The hole of a border stroke around the square frame `rect` and the box it is drawn in, each as the rasterizer holds its
@@ -287,6 +330,46 @@ mod tests {
             }
         }
         assert!(corner_coverage_region(57, 43, [3.0; 4], 4, 4, 0, 8).is_empty());
+    }
+    /// The pixels a stroke's rows leave out are ones without coverage: every pixel looked at gives the same values
+    #[test]
+    fn a_rows_left_out_pixels_have_no_coverage() {
+        let mut painted = 0;
+        let mut same = |rect: Rect, radii: [f64; 4], limit: f64, thickness: f64, grid: [i32; 2], size: [u32; 2], to_local: Transform| {
+            for (position, joins) in ["Inner", "Center", "Outer"].into_iter().flat_map(|p| ["Round", "Miter", "Bevel"].map(|j| (p, j))) {
+                let [rows, whole] = [false, true].map(|whole| {
+                    WHOLE_ROWS.set(whole);
+                    border_stroke_alpha(rect, radii, limit, thickness, position, joins, grid, size, to_local, 1.25)
+                });
+                let apart = rows.iter().zip(&whole).position(|(a, b)| a.to_bits() != b.to_bits());
+                assert_eq!(apart, None, "{position} {joins} {rect:?} {radii:?} {thickness} {grid:?} {to_local:?}");
+                painted += whole.iter().filter(|v| **v > 0.0).count();
+            }
+        };
+        for (turn, scale) in [0.0, 1e-9, 7.0, 45.0, 90.0, 133.0, 180.0, 269.9_f64].into_iter().flat_map(|t| [0.02, 0.4, 1.0, 2.5, 300.0].map(|s| (t, s))) {
+            let (sin, cos) = turn.to_radians().sin_cos();
+            let to_local = invert([cos * scale, sin * scale, -sin * scale, cos * scale, 41.3, 37.0]);
+            for (rect, radii) in [
+                (Rect::new(-30.0, -20.0, 60.0, 40.0), [0.0; 4]),
+                (Rect::new(-31.7, -22.4, 61.3, 40.9), [9.0, 0.0, 4.5, 20.0]),
+                (Rect::new(-1500.0, -900.0, 3000.0, 1800.0), [12.0; 4]),
+                (Rect::new(-3.0, -20.0, 0.0, 40.0), [0.0; 4]),
+            ] {
+                for thickness in [0.3, 1.0, 4.0, 26.0] {
+                    same(rect, radii, rect.w.min(rect.h) / 2.0, thickness, [-3, -5], [90, 80], to_local);
+                }
+            }
+        }
+        // A pixel exactly on the hole's edge, a translation no sum keeps the places of, and a size past every number
+        same(Rect::new(0.0, 0.0, 32.0, 32.0), [0.0; 4], 16.0, 1.0, [0, 26], [1, 1], [32768.0, 0.0, 0.0, 1.0, -16357.0, 0.0]);
+        let far = 2.0_f64.powi(56);
+        for step in [1.0, 3.0, 8.0] {
+            same(Rect::new(far, 0.0, 64.0, 40.0), [0.0; 4], 20.0, 2.0, [-8, -4], [90, 48], [step, 0.0, 0.0, 1.0, far, 0.0]);
+        }
+        for size in [f64::INFINITY, 1e300] {
+            same(Rect::new(0.0, 0.0, size, 40.0), [0.0; 4], 20.0, 2.0, [-8, -4], [40, 48], super::super::geometry::IDENTITY);
+        }
+        assert!(painted > 100_000, "{painted}");
     }
     #[test]
     fn inner_stroke_has_a_hole() {
