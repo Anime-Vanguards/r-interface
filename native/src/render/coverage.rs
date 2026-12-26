@@ -122,6 +122,24 @@ pub fn border_stroke_alpha(
     to_local: Transform,
     scale: f64,
 ) -> Vec<f32> {
+    border_stroke_rows(rect, radii, limit, thickness, position, joins, grid, size, to_local, scale, false)
+}
+
+/// [`border_stroke_alpha`]; `whole`: every pixel of its rows looked at, for the test that compares the two
+#[allow(clippy::too_many_arguments)]
+fn border_stroke_rows(
+    rect: Rect,
+    radii: [f64; 4],
+    limit: f64,
+    thickness: f64,
+    position: &str,
+    joins: &str,
+    grid: [i32; 2],
+    size: [u32; 2],
+    to_local: Transform,
+    scale: f64,
+    whole: bool,
+) -> Vec<f32> {
     let radii = radii.map(|r| r.max(0.0).min(limit));
     let half = [rect.w / 2.0, rect.h / 2.0];
     let centre = [rect.x + half[0], rect.y + half[1]];
@@ -141,7 +159,7 @@ pub fn border_stroke_alpha(
     let mut out = vec![0.0; w * h];
     // A row's pixels near the stroke: none of its hole, nor of the empty corners around a turned one. Both runs stay a unit
     // and a pixel on the safe side, and a row is taken whole where a sum could round by more
-    let sure = to_local.iter().chain(&centre).chain(&half).chain(&[deep, outward]).all(|v| v.abs() < 1e9) && !whole_rows();
+    let sure = to_local.iter().chain(&centre).chain(&half).chain(&[deep, outward]).all(|v| v.abs() < 1e9) && !whole;
     let near = (0..h).flat_map(|j| {
         let start = apply(to_local, grid[0] as f64 + 0.5, grid[1] as f64 + j as f64 + 0.5);
         let within = |reach: f64| columns_within([start[0] - centre[0], start[1] - centre[1]], [to_local[0], to_local[1]], half.map(|v| v + reach), w);
@@ -222,18 +240,6 @@ fn columns_within(start: [f64; 2], step: [f64; 2], half: [f64; 2], count: usize)
     }
     let [from, to] = [from.ceil(), to.floor()];
     if from < to { from as usize..to as usize } else { 0..0 }
-}
-
-/// Whether [`border_stroke_alpha`] looks at every pixel of its rows: in the test that compares it with itself
-#[cfg(not(test))]
-fn whole_rows() -> bool {
-    false
-}
-#[cfg(test)]
-thread_local!(static WHOLE_ROWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-#[cfg(test)]
-fn whole_rows() -> bool {
-    WHOLE_ROWS.get()
 }
 
 /// The hole of a border stroke around the square frame `rect` and the box it is drawn in, each as the rasterizer holds its
@@ -325,10 +331,7 @@ mod tests {
         let mut painted = 0;
         let mut same = |rect: Rect, radii: [f64; 4], limit: f64, thickness: f64, grid: [i32; 2], size: [u32; 2], to_local: Transform| {
             for (position, joins) in ["Inner", "Center", "Outer"].into_iter().flat_map(|p| ["Round", "Miter", "Bevel"].map(|j| (p, j))) {
-                let [rows, whole] = [false, true].map(|whole| {
-                    WHOLE_ROWS.set(whole);
-                    border_stroke_alpha(rect, radii, limit, thickness, position, joins, grid, size, to_local, 1.25)
-                });
+                let [rows, whole] = [false, true].map(|whole| border_stroke_rows(rect, radii, limit, thickness, position, joins, grid, size, to_local, 1.25, whole));
                 let apart = rows.iter().zip(&whole).position(|(a, b)| a.to_bits() != b.to_bits());
                 assert_eq!(apart, None, "{position} {joins} {rect:?} {radii:?} {thickness} {grid:?} {to_local:?}");
                 painted += whole.iter().filter(|v| **v > 0.0).count();
