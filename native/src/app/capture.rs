@@ -13,6 +13,7 @@
 //!   `{"t": 1.5, "key": "Ctrl+4"}` (a key pressed and released, with any of Ctrl, Shift and Alt), `{"t": 2, "shot": "<png>"}`
 //!   (the window's frame), `{"t": 2, "png": "<png>"}` (the preview's pixels, as Export PNG saves
 //!   them), `{"t": 3, "settle": true}` (the script waits, frames unrecorded, until the story has loaded and settled again),
+//!   `{"t": 1, "wait": "<path>"}` (it waits so until that file is there: whoever started the app has done its part),
 //!   `{"t": 1, "hover": ["<path>", ...]}` (files dragged over the window until the next `hover`; `[]` they leave),
 //!   `{"t": 2, "drop": ["<path>", ...]}` (files dropped on the window, which ends their drag), `{"t": 2, "window": [w, h]}`
 //!   (the window's inner size in UI points, as a drag of its edge leaves it), and the app's own steps
@@ -65,6 +66,8 @@ struct Script {
     frame: u64,
     /// Waiting for the story to settle (`settle`)
     settling: bool,
+    /// Waiting for this file (`wait`)
+    waiting: Option<PathBuf>,
     /// A press to release on the next frame (a click)
     release: Option<Pos2>,
     /// A key to release on the next frame
@@ -104,7 +107,7 @@ impl Capture {
         let screenshot = given("R_INTERFACE_TEST_SCREENSHOT");
         let record = given("R_INTERFACE_TEST_RECORD");
         let script = given("R_INTERFACE_TEST_UI").map(|path| match load_script(&path) {
-            Ok(steps) => Script { steps, next: 0, frame: 0, settling: false, release: None, release_key: None, end: None },
+            Ok(steps) => Script { steps, next: 0, frame: 0, settling: false, waiting: None, release: None, release_key: None, end: None },
             Err(error) => {
                 eprintln!("r-interface: R_INTERFACE_TEST_UI {}: {error}", path.display());
                 std::process::exit(2);
@@ -153,9 +156,9 @@ impl Capture {
         Some(size * density.unwrap_or(1.0))
     }
 
-    /// Whether time runs on the fixed clock: the script has begun and is not waiting to settle
+    /// Whether time runs on the fixed clock: the script has begun and is not waiting (to settle, or for a file)
     pub fn fixed(&self) -> bool {
-        self.script.as_ref().is_some_and(|script| self.settled_once() && !script.settling)
+        self.script.as_ref().is_some_and(|script| self.settled_once() && !script.settling && script.waiting.is_none())
     }
 
     fn settled_once(&self) -> bool {
@@ -282,6 +285,10 @@ impl Capture {
             }
             script.settling = false;
         }
+        if script.waiting.as_ref().is_some_and(|path| !path.exists()) {
+            return false;
+        }
+        script.waiting = None;
         let now = script.frame as f64 * FRAME;
         if let Some(position) = script.release.take() {
             self.events.push(button(position, false));
@@ -338,6 +345,9 @@ impl Capture {
                 script.settling = true;
                 // (the frames while it settles are not recorded, and its clock stands still)
                 self.settled = None;
+                return false;
+            } else if let Some(path) = step["wait"].as_str() {
+                script.waiting = Some(path.into());
                 return false;
             } else {
                 self.app_steps.push_back(AppStep::Other(step));
@@ -559,7 +569,7 @@ mod tests {
     /// plays (never back: a jump back flips egui's animations)
     #[test]
     fn the_fixed_clock_never_runs_back() {
-        let script = Script { steps: Vec::new(), next: 0, frame: 0, settling: false, release: None, release_key: None, end: None };
+        let script = Script { steps: Vec::new(), next: 0, frame: 0, settling: false, waiting: None, release: None, release_key: None, end: None };
         let mut capture = Capture {
             screenshot: None,
             window: None,

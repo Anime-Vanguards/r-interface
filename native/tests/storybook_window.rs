@@ -10,15 +10,16 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc,
+    sync::mpsc::{self, RecvTimeoutError},
     time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 
 const PREFIX: &str = "@@R-INTERFACE ";
-/// How long a test waits for a line it expects (a cold engine start under a busy machine included)
-const PATIENCE: Duration = Duration::from_secs(120);
+/// When a window that shows no line or picture is taken for one that hangs (one that ends is noticed at once): no test
+/// measures it, and on a full machine a cold engine start can wait minutes for a processor
+const PATIENCE: Duration = Duration::from_secs(600);
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -88,29 +89,38 @@ impl Running {
         self.stdin.flush().unwrap();
     }
 
-    /// The next line that `wanted` matches (the lines before it are kept in `seen`)
+    /// The next line that `wanted` matches (the lines before it are kept in `seen`); the test fails at once when the child
+    /// ends without it
     fn next(&mut self, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + PATIENCE;
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match self.lines.recv_timeout(left) {
+            match self.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(line) => {
                     self.seen.push(line.clone());
                     if wanted(&line) {
                         return line;
                     }
                 }
-                Err(_) => {
+                Err(RecvTimeoutError::Timeout) => {
                     let _ = self.child.kill();
                     let _ = self.child.wait();
-                    panic!(
-                        "no {what} within {PATIENCE:?}; lines: {:#?}\nstderr:\n{}",
-                        self.seen,
-                        std::fs::read_to_string(&self.stderr).unwrap_or_default()
-                    );
+                    self.fail(&format!("no {what} within {PATIENCE:?}"));
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    // (it ended, or a line of it was no JSON: then it runs on, and Drop ends it)
+                    let ending = Instant::now() + Duration::from_secs(5);
+                    while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < ending {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    let ended = self.child.try_wait();
+                    self.fail(&format!("r-interface's lines ended ({ended:?}) before {what}"));
                 }
             }
         }
+    }
+
+    fn fail(&self, why: &str) -> ! {
+        panic!("{why}; lines: {:#?}\nstderr:\n{}", self.seen, std::fs::read_to_string(&self.stderr).unwrap_or_default())
     }
 }
 
@@ -283,17 +293,15 @@ fn same_pixels(window: &Path, preview: &Path) {
     assert_eq!(apart, 0, "{} pixels of {} differ from the story's {}", apart, window.display(), preview.display());
 }
 
-/// Waits for a file the window writes (a script's shot or png)
+/// Waits for a PNG the window writes (a script's shot or png), to its last chunk
 fn written(path: &Path, storybook: &mut Running) {
     let deadline = Instant::now() + PATIENCE;
-    while !path.exists() || std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0) == 0 {
+    while !std::fs::read(path).is_ok_and(|bytes| bytes.ends_with(b"IEND\xAE\x42\x60\x82")) {
         if Instant::now() > deadline || storybook.child.try_wait().ok().flatten().is_some() {
-            panic!("{} was never written; stderr:\n{}", path.display(), std::fs::read_to_string(&storybook.stderr).unwrap_or_default());
+            storybook.fail(&format!("{} was never written whole", path.display()));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(20));
     }
-    // (the file is written whole before the next frame; give the writer a moment)
-    std::thread::sleep(Duration::from_millis(200));
 }
 
 /// `--app`: the window is the story's pixels and nothing else (its frame equals the preview's Export PNG, pixel for
@@ -307,6 +315,8 @@ fn app_mode_draws_the_story_alone_and_follows_the_window() {
     let dir = scratch("app");
     let shot = |name: &str| dir.join(name).to_string_lossy().into_owned();
     let script = json!([
+        // (the control is set before the first pictures and the resize, however long this test takes to send it)
+        { "t": 0.05, "wait": shot("control-set") },
         { "t": 0.1, "shot": shot("window-1.png") },
         { "t": 0.1, "png": shot("story-1.png") },
         { "t": 0.2, "window": [360, 240] },
@@ -319,6 +329,7 @@ fn app_mode_draws_the_story_alone_and_follows_the_window() {
     storybook.next("the mount's print", printed("mounted with Start"));
     storybook.send(r#"{"cmd":"control","path":["Label"],"value":"Changed"}"#);
     storybook.next("the control's print", printed("label Changed"));
+    std::fs::write(dir.join("control-set"), "").unwrap();
     // The window's first size: 480 x 300 points at 2 pixels a point, the story's viewport 480 x 300 at --scale 2
     written(&dir.join("story-1.png"), &mut storybook);
     written(&dir.join("window-1.png"), &mut storybook);
