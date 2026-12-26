@@ -280,10 +280,32 @@ fn lighting_sky_orientation(ctx: &Ctx) -> [f32; 3] {
         .unwrap_or([0.0; 3])
 }
 
+/// The field of view in degrees that a ViewportFrame's CameraFieldOfView holds, None for 0. Files hold radians, as Studio writes them.
+/// The recordings of r-engine 0.37.0 and older hold degrees, and 0 for a frame without a CurrentCamera: a Camera takes 1 to 120 degrees,
+/// and 120 are 2.0944 radians, so a value above that is one of theirs. Their views of 1 to 2.0944 degrees can't be told apart and are read
+/// as radians.
+fn kept_field_of_view(value: f64) -> Option<f64> {
+    let degrees = if value > 2.0944 { value } else { value.to_degrees() };
+    (value > 0.0).then(|| degrees.clamp(1.0, 120.0))
+}
+
 pub(super) fn export(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Record, node: &mut Map<String, Json>) {
     let get = |id, name| ctx.get_opt(id, ctx.reflection.name_id(name));
     let camera = get(id, "CurrentCamera").and_then(Value::as_instance).filter(|id| ctx.state.dom.get(*id).is_some());
-    let camera_value = camera.and_then(|camera| get(camera, "CFrame")).or_else(|| get(id, "CameraCFrame"));
+    // Without a CurrentCamera, which files don't keep, a frame shows its world through the view it keeps, and one that keeps none
+    // through a new frame's: from the origin along -Z, 70 degrees. One that holds a CameraCFrame alone keeps that (the property's own
+    // default here is 0, so what the frame holds is asked for)
+    let own = ctx.reflection.name_id("CameraFieldOfView").and_then(|name| ctx.state.dom.at(id).props().get(name));
+    let kept = own.and_then(Value::as_number).map(kept_field_of_view);
+    let fov = match camera {
+        Some(camera) => get(camera, "FieldOfView").and_then(Value::as_number),
+        None => kept.flatten(),
+    }
+    .unwrap_or(70.0);
+    let camera_value = match camera {
+        Some(camera) => get(camera, "CFrame"),
+        None => get(id, "CameraCFrame").filter(|_| kept != Some(None)),
+    };
     let components = match camera_value {
         Some(Value::Dom(v)) => match v.as_ref() {
             Variant::CFrame(v) => {
@@ -366,7 +388,7 @@ pub(super) fn export(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Recor
     descriptor.insert("height".into(), Json::from(dimension(record.h)));
     descriptor.insert(
         "camera".into(),
-        json!({"mode":"cFrame","components":components,"fov":camera.and_then(|c| get(c,"FieldOfView")).or_else(|| get(id,"CameraFieldOfView")).and_then(Value::as_number).unwrap_or(70.0)}),
+        json!({"mode":"cFrame","components":components,"fov":fov}),
     );
     descriptor.insert("instances".into(), Json::Array(instances));
     // "If you utilize a Sky within a ViewportFrame, it will reflect the global SkyboxOrientation values. You cannot
