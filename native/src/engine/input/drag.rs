@@ -28,10 +28,11 @@ use rbx_dom_weak::types as dom;
 
 use super::{Cx, Input, clamp, method, vector2, walk::Ranks};
 use crate::engine::{
-    ClassId, Engine, InstanceId,
+    ClassId, Engine, InstanceId, NameId, State, instance as core,
     lua::{Flow, convert, globals, none, raise, types, values},
     services::{Behaviors, SetterFn},
     signal::{ConnectionId, SignalId},
+    styled,
     value::Value,
 };
 
@@ -47,8 +48,6 @@ pub struct Active {
     start_box: Space,
     /// The whole target has been inside the BoundingUI (BoundingBehavior Automatic)
     contained: bool,
-    /// Where the target was when the drag began: its parent, and the instance its ancestors end in
-    home: (Option<InstanceId>, InstanceId),
     /// Where the mouse last dragged it
     last: (f64, f64),
 }
@@ -137,17 +136,6 @@ pub(crate) struct Functions {
     signal: Option<SignalId>,
 }
 
-/// The parent of `id` and the instance its ancestors end in
-fn home(cx: &Cx, id: InstanceId) -> (Option<InstanceId>, InstanceId) {
-    let state = cx.engine.state.borrow();
-    let parent = |id: InstanceId| state.dom.get(id).and_then(|instance| instance.parent);
-    let mut top = id;
-    while let Some(up) = parent(top) {
-        top = up;
-    }
-    (parent(id), top)
-}
-
 fn draggable(cx: &Cx, id: InstanceId) -> bool {
     cx.is_true(id, cx.i.n.Draggable) && cx.is_true(id, cx.i.n.Active)
 }
@@ -155,7 +143,7 @@ fn draggable(cx: &Cx, id: InstanceId) -> bool {
 fn begin(cx: &Cx, id: InstanceId, x: f64, y: f64) {
     let start = cx.get(id, cx.i.n.Position);
     let start_position = udim2_of(start.clone());
-    cx.i.drag.borrow_mut().push(Active { target: id, detector: None, start_x: x, start_y: y, start_position, start_rotation: 0.0, start_box: Space::NONE, contained: false, home: home(cx, id), last: (x, y) });
+    cx.i.drag.borrow_mut().push(Active { target: id, detector: None, start_x: x, start_y: y, start_position, start_rotation: 0.0, start_box: Space::NONE, contained: false, last: (x, y) });
     cx.fire(id, cx.i.n.DragBegin, vec![start.unwrap_or(Value::Nil)]);
 }
 
@@ -173,7 +161,7 @@ pub(crate) fn start(cx: &Cx, id: InstanceId, x: f64, y: f64) -> bool {
     let start_position = udim2_of(cx.get(id, cx.i.n.Position));
     let start_rotation = cx.number(id, cx.i.n.Rotation).unwrap_or(0.0);
     let start_box = Space::of(cx, id).unwrap_or(Space::NONE);
-    *cx.i.detecting.borrow_mut() = Some(Active { target: id, detector: Some(detector), start_x: x, start_y: y, start_position, start_rotation, start_box, contained: false, home: home(cx, id), last: (x, y) });
+    *cx.i.detecting.borrow_mut() = Some(Active { target: id, detector: Some(detector), start_x: x, start_y: y, start_position, start_rotation, start_box, contained: false, last: (x, y) });
     cx.fire(detector, cx.i.n.DragStart, vec![vector2(x, y)]);
     true
 }
@@ -204,22 +192,26 @@ pub(crate) fn detected(cx: &Cx, ranks: &Ranks) -> Option<(InstanceId, usize)> {
     (!cx.is_false(root, cx.i.n.Enabled)).then_some((target, rank))
 }
 
-/// Ends a UIDragDetector's drag at (x, y) that cannot go on (measured, T2): the detector was disabled or left its object, the
-/// object was hidden or given another parent, or left the DataModel with an ancestor. (A client fires DragEnd as it happens;
-/// here it comes with the next frame or input. An ancestor hidden, or a property of the detector changed, ends nothing.)
-pub(crate) fn settle(cx: &Cx, x: f64, y: f64) {
-    let Some(active) = *cx.i.detecting.borrow() else { return };
-    let n = &cx.i.n;
-    let Some(detector) = active.detector.filter(|&detector| cx.alive(detector) && cx.alive(active.target)) else {
-        *cx.i.detecting.borrow_mut() = None;
-        return;
+/// Ends the UIDragDetector's drag if the write of `id`'s `name` leaves it nothing to go on with (measured, T2): the detector's
+/// Enabled off, its object's Visible off, or another parent for the detector, its object or an ancestor of that, in the
+/// DataModel or out of it. (An ancestor hidden, a ScreenGui turned off or another property of the detector ends nothing.) The
+/// engine's property hook calls it inside the write, so a value written back in the same step has ended the drag all the same,
+/// as in a client (data/studio/drag-writes.json), and no input or frame has to look again. Such a DragEnd gives (0, 0).
+pub(crate) fn written_under(state: &mut State, input: &Input, id: InstanceId, name: NameId) {
+    let Some(active) = *input.detecting.borrow() else { return };
+    let Some(detector) = active.detector else { return };
+    let n = &input.n;
+    let ends = if name == n.Parent {
+        let parent = |&at: &InstanceId| state.dom.get(at).and_then(|instance| instance.parent);
+        id == detector || std::iter::successors(Some(active.target), parent).any(|at| at == id)
+    } else {
+        let written = (name == n.Enabled && id == detector) || (name == n.Visible && id == active.target);
+        written && matches!(styled::get(state, id, name), Some(Value::Bool(false)))
     };
-    let kept = cx.engine.state.borrow().dom.get(detector).is_some_and(|instance| instance.parent == Some(active.target));
-    if kept && !cx.is_false(detector, n.Enabled) && !cx.is_false(active.target, n.Visible) && home(cx, active.target) == active.home {
-        return;
+    if ends {
+        *input.detecting.borrow_mut() = None;
+        core::fire_event(state, detector, n.DragEnd, vec![vector2(0.0, 0.0)]);
     }
-    *cx.i.detecting.borrow_mut() = None;
-    cx.fire(detector, n.DragEnd, vec![vector2(x, y)]);
 }
 
 /// `motion` kept inside the BoundingUI's box: the object as a whole (BoundingBehavior EntireObject; an axis it is longer on is left
@@ -274,7 +266,7 @@ pub(crate) fn move_to(cx: &Cx, id: InstanceId, x: f64, y: f64) -> LuaResult<()> 
     Ok(())
 }
 
-/// A move of the UIDragDetector's drag ([`settle`] first): its object meets the pointer where it lies now (`retake_drawn`)
+/// A move of the UIDragDetector's drag: its object meets the pointer where it lies now (`retake_drawn`)
 pub(crate) fn detect(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
     let result = detect_move(cx, x, y);
     cx.i.retake_drawn(cx.engine);
@@ -486,7 +478,13 @@ fn detect_move(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
     *cx.i.detecting.borrow_mut() = Some(active);
     let n = &cx.i.n;
     let spaces = Spaces::of(cx, active.target, detector);
-    let Some(mut motion) = proposed(cx, &active, detector, &spaces, x, y)? else {
+    // (a style or constraint function may write what ends the drag, [`written_under`]: the move it was working out is dropped)
+    let ended = || cx.i.detecting.borrow().is_none();
+    let proposal = proposed(cx, &active, detector, &spaces, x, y)?;
+    if ended() {
+        return Ok(());
+    }
+    let Some(mut motion) = proposal else {
         cx.fire(detector, n.DragContinue, vec![vector2(x, y)]);
         return Ok(());
     };
@@ -504,8 +502,7 @@ fn detect_move(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
             motion = returned(cx, &active, detector, &spaces, &results, motion).unwrap_or(motion);
         }
     }
-    // (a function may have ended the drag)
-    if cx.i.detecting.borrow().is_none() || !cx.alive(active.target) || !cx.alive(detector) {
+    if ended() {
         return Ok(());
     }
 

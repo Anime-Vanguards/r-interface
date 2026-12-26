@@ -5892,6 +5892,8 @@ fn stacked_case_of(data: &Json, name: &str) -> Result<(), String> {
     let case = &data[name];
     let device = (case["device"] == "touch").then_some(r_engine::client_profile::DeviceKind::Touch);
     let (lua, engine) = start_with(800.0, 600.0, "play", device);
+    // `signals`: the place's Workspace.SignalBehavior, a template's Deferred without it
+    crate::engine::signals::settle(&engine, case["signals"].as_str(), false);
     // `drop`: one substring (P6d) or several (P6e)
     let drops: Vec<String> = match &case["drop"] {
         Json::String(d) => vec![d.clone()],
@@ -6031,6 +6033,141 @@ fn the_wheel_over_stacks_matches_a_client() {
 #[test]
 fn detector_drags_meet_the_mouse_as_in_a_client() {
     stacked_cases(&["jump1", "jump2", "jump3", "jumpr2"]);
+}
+
+/// What ends a UIDragDetector's drag at the write, though the same step writes it back, and what ends nothing (an ancestor's
+/// Visible, the ScreenGui's Enabled, a value written again, another detector); then a second press with the button still down.
+/// Every scene of data/studio/drag-writes.json with Deferred and with Immediate signals, line by line.
+#[test]
+fn drags_end_at_the_write_as_in_a_client() {
+    let data: Json = serde_json::from_str(include_str!("../../../../data/studio/drag-writes.json")).expect("drag-writes.json");
+    let lines = |value: &Json| value.as_array().unwrap().iter().map(|line| line.as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let mut failures = Vec::new();
+    for part in ["writes", "after"] {
+        let body = format!("{}\n{}", lines(&data["common"]).join("\n"), lines(&data[part]["body"]).join("\n"));
+        for signals in ["Deferred", "Immediate"] {
+            let mut client = lines(&data[part][signals]);
+            // Not as in a client yet: it queues DragEnd before the Changed handlers of the Enabled or Visible written, r-interface
+            // after them (r-engine runs its property hooks once those are queued)
+            let mut i = 1;
+            while i < client.len() {
+                let changed = ["  Enabled changed", "  Visible changed"].contains(&client[i].as_str());
+                if changed && client[i - 1].starts_with("  DragEnd -150,-150") {
+                    client.swap(i - 1, i);
+                    i += 1;
+                }
+                i += 1;
+            }
+            // Nor this: with Immediate signals a client's DragEnd runs inside a Destroy, before the detector has lost its parent,
+            // r-interface's when the Destroy returns
+            if signals == "Immediate" {
+                let mut destroyed = false;
+                for line in &mut client {
+                    if let Some(title) = line.strip_prefix("== ") {
+                        destroyed = title.ends_with(" destroyed");
+                    }
+                    if destroyed && line.starts_with("  DragEnd") {
+                        *line = line.replace(" in T in ", " in nil in ");
+                    }
+                }
+            }
+            let name = format!("{part}, {signals}");
+            let mut cases = json!({});
+            cases[&name] = json!({ "device": "mouse", "signals": signals, "body": &body, "client": client });
+            failures.extend(stacked_case_of(&cases, &name).err());
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The write that ends the drag comes from a function of the same drag (no client's recording: r-interface's own rule): one
+/// DragEnd, a move a constraint or style function was working out dropped, no move after it, and the next press drags again.
+#[test]
+fn a_drag_ends_inside_its_own_functions() {
+    for signals in ["Deferred", "Immediate"] {
+        let (lua, engine) = start_with(800.0, 600.0, "play", None);
+        crate::engine::signals::settle(&engine, Some(signals), false);
+        run(
+            &lua,
+            &engine,
+            r##"
+local PlayerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+local function Send(Type, X)
+	Dispatch({ type = Type, x = X, y = 150, button = 1 })
+	StepDisplay(1 / 60)
+	Flush()
+	UpdateAll()
+end
+local function Case(Name, Prepare, Expected, At, Again)
+	local Root = Instance.new("ScreenGui")
+	Root.IgnoreGuiInset = true
+	local T = Instance.new("Frame")
+	T.Position = UDim2.fromOffset(100, 100)
+	T.Size = UDim2.fromOffset(100, 100)
+	T.Parent = Root
+	local D = Instance.new("UIDragDetector")
+	local Log = {}
+	local function Is(Wanted)
+		local Got = table.concat(Log, ",")
+		assert(Got == Wanted, `{Name}: {Got}, not {Wanted}`)
+		table.clear(Log)
+	end
+	local Done = false
+	local function Once(Act)
+		return function(...)
+			if not Done then
+				Done = true
+				Act(...)
+			end
+			return ...
+		end
+	end
+	Prepare(D, T, Once, function()
+		D.Enabled = false
+		D.Enabled = true
+	end)
+	-- (after Prepare's: Immediate runs the handler connected last first)
+	D.DragStart:Connect(function() table.insert(Log, "start") end)
+	D.DragContinue:Connect(function() table.insert(Log, "continue") end)
+	D.DragEnd:Connect(function(P) table.insert(Log, `end {P.X}`) end)
+	D.Parent = T
+	Root.Parent = PlayerGui
+	-- (what a script makes meets the mouse from the next frame on)
+	StepDisplay(1 / 60)
+	Flush()
+	UpdateAll()
+	Send("down", 150)
+	Send("move", 160)
+	Send("move", 170)
+	Send("up", 170)
+	Is(Expected)
+	assert(T.Position == UDim2.fromOffset(At, 100), `{Name}: {T.Position}`)
+	Send("down", At + 50)
+	Send("move", At + 60)
+	Send("up", At + 60)
+	Is(Again or `start,continue,end {At + 60}`)
+	Root:Destroy()
+end
+Case("DragStart", function(D, _, Once, Toggle) D.DragStart:Connect(Once(Toggle)) end, "start,end 0", 100)
+Case("DragContinue", function(D, _, Once, Toggle) D.DragContinue:Connect(Once(Toggle)) end, "start,continue,end 0", 110)
+Case("DragEnd", function(D, _, Once, Toggle) D.DragEnd:Connect(Once(Toggle)) end, "start,continue,continue,end 170", 120)
+Case("a constraint", function(D, _, Once, Toggle) D:AddConstraintFunction(1, Once(Toggle)) end, "start,end 0", 100)
+Case("a constraint, left off", function(D, _, Once) D:AddConstraintFunction(1, Once(function() D.Enabled = false end)) end, "start,end 0", 100, "")
+Case("a constraint, the object hidden and shown", function(D, T, Once)
+	D:AddConstraintFunction(1, Once(function()
+		T.Visible = false
+		T.Visible = true
+	end))
+end, "start,end 0", 100)
+Case("a constraint, the detector destroyed", function(D, _, Once) D:AddConstraintFunction(1, Once(function() D:Destroy() end)) end, "start,end 0", 100, "")
+Case("the style", function(D, _, Once, Toggle)
+	D.DragStyle = Enum.UIDragDetectorDragStyle.Scriptable
+	local Run = Once(Toggle)
+	D:SetDragStyleFunction(function() Run() end)
+end, "start,end 0", 100)
+"##,
+        );
+    }
 }
 
 /// Draggable objects under the mouse (T2): each in its turn, several under one press, not activated; a focused TextBox (asked

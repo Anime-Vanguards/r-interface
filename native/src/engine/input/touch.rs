@@ -557,9 +557,6 @@ fn finger_moved(cx: &Cx, id: u32, x: f64, y: f64, frame: u64, last: bool) -> Lua
     let (position, delta) = position_delta(cx, object, x, y);
     cx.set_input(object, "Change", position, Some(delta));
     let holds = cx.i.touches.holder.get() == Some(id);
-    if holds {
-        drag::settle(cx, x, y);
-    }
     let Met { list, met, ghosts } = Met::at(cx, x, y);
     let point = || event_point(x, y);
 
@@ -982,7 +979,6 @@ pub(crate) fn up(cx: &Cx, id: u32, x: f64, y: f64) -> LuaResult<()> {
     let holds = cx.i.touches.holder.get() == Some(id);
     let mut dragged = Vec::new();
     if holds {
-        drag::settle(cx, x, y);
         cx.i.touches.holder.set(None);
         scrolling::release(cx);
         dragged = drag::release(cx, x, y);

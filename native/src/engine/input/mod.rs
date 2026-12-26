@@ -116,6 +116,7 @@ names!(
     AddSelectionParent, AddSelectionTuple, RemoveSelectionGroup,
     CurrentPage, FillDirection,
     Face, ToolPunchThroughDistance,
+    Parent,
 );
 
 macro_rules! classes {
@@ -1317,7 +1318,6 @@ fn move_to_with(cx: &Cx, x: f64, y: f64, delta: Option<(f64, f64)>) -> LuaResult
     cx.update_legacy_mouse()?;
     cx.set_input(movement, if begins { "Begin" } else { "Change" }, vector3(x - cx.left(), y - cx.inset(), 0.0), Some(vector3(dx, dy, 0.0)));
     let primary = cx.i.presses.borrow().iter().any(|(key, _)| *key == 1.0);
-    drag::settle(cx, x, y);
     let ranks = walk::Ranks::new(cx);
     let Hovered { met, kept, processed } = match drag::detected(cx, &ranks).filter(|_| primary) {
         Some((target, _)) => detector_move(cx, &ranks, target, x, y, movement)?,
@@ -2071,7 +2071,6 @@ fn held_thumb(cx: &Cx, button: f64, under: &[Under], x: f64, y: f64) -> Option<I
 fn button_down(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<bool> {
     ensure_at(cx, x, y)?;
     cx.i.clicked_this_frame.set(true);
-    drag::settle(cx, x, y);
     let n = &cx.i.n;
     let type_name = button_type(button);
     let object = cx.input_object(if bound { BOUND_CLICK } else { type_name }, type_name);
@@ -2294,7 +2293,6 @@ fn button_up(cx: &Cx, button: f64, x: f64, y: f64, bound: bool) -> LuaResult<boo
         }
         index.map(|index| presses.remove(index).1)
     };
-    drag::settle(cx, x, y);
     if button == 1.0 {
         // (the prompt the press holds is let go wherever the release is: prompts.rs)
         crate::engine::prompts::release(cx.engine, crate::engine::prompts::Pointer::Mouse);
@@ -3330,8 +3328,6 @@ impl Input {
             let mut mouse = self.mouse.get();
             mouse.frame_delta = (0.0, 0.0);
             self.mouse.set(mouse);
-            let (x, y) = self.mouse_location();
-            drag::settle(&cx, x, y);
             let result = profiled("pointer", || process_move(&cx));
             self.sync_pins(engine);
             result?;
@@ -3399,8 +3395,6 @@ impl Input {
             }
             // (a mouse's move was taken at the input phase: take_movement)
             if cx.touch_device() {
-                let (x, y) = self.mouse_location();
-                drag::settle(&cx, x, y);
                 touch::frame_start(&cx);
                 profiled("pointer", || process_move(&cx))?;
             }
@@ -3681,6 +3675,10 @@ fn install_hooks(engine: &Rc<Engine>, input: &Rc<Input>) {
             input.scroll.bump_snapshot();
             input.modal_stale.set(true);
             visibility_changed(&engine, &input, state, id);
+        }
+        // (a new parent comes here before the move's own events, a destroy's too)
+        if name == n.Enabled || name == n.Visible || name == n.Parent {
+            drag::written_under(state, &input, id, name);
         }
         if name == n.Enabled && input.class_is(class, input.c.LayerCollector) {
             input.scroll.bump_snapshot();
