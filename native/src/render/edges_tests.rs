@@ -2,7 +2,7 @@
 use super::super::coverage::{
     border_stroke_alpha, corner_coverage, corner_values, corner_values_at, quadrant_radius, square_stroke_quads, stroke_alpha_byte,
 };
-use super::super::geometry::{IDENTITY, Rect, Transform, grid_inside, invert};
+use super::super::geometry::{IDENTITY, Rect, Transform, grid_inside, grid_span, invert};
 use super::super::shader_eval::{Shader, Value};
 use super::*;
 
@@ -686,4 +686,29 @@ fn a_shader_stroke_looks_like_the_cpus() {
         }
     }
     assert!(compared > 100_000 && soft > 5_000 && cut < 20, "{compared} pixels compared, {soft} of them soft, {cut} on a cut");
+}
+
+/// The shader's count of an outline's edges beside a pixel centre holds the same pixels as the spans the CPU fills: up to the
+/// largest corners its numbers take, with centres exactly on edges and corners
+#[test]
+fn the_shader_holds_an_outlines_pixels() {
+    let shader = Shader::fragment();
+    let turned = |[cx, cy]: [i64; 2], [a, b]: [i64; 2]| vec![[cx - a, cy - b], [cx + b, cy - a], [cx + a, cy + b], [cx - b, cy + a]];
+    let mut outlines: Vec<Vec<[i64; 2]>> = vec![turned([2560, 2560], [1280, 1280]), turned([2688, 2688], [640, 1280]), turned([2561, 2700], [700, 1301])];
+    outlines.push(turned([128, 128], [7_999_999, 3_000_001]));
+    outlines.push(vec![[-7_999_999, -7_999_872], [-7_999_000, -8_000_000], [7_999_999, 7_999_743], [7_998_000, 8_000_000]]);
+    outlines.push(super::super::shadows::bare_outline([40.0, 25.0], [12.0, 0.0, 25.0, 3.0], 1.0).iter().map(|p| p.map(|v| (v * 256.0 + 0.5).floor() as i64)).collect());
+    for outline in &outlines {
+        let ends = |f: fn(i64, i64) -> i64| outline.iter().map(|c| c[1]).reduce(f).unwrap().div_euclid(256);
+        let (top, bottom) = (ends(i64::min), ends(i64::max));
+        for row in (0..=40).map(|k| top + (bottom - top) * k / 40).chain([top - 1, bottom + 1]) {
+            let span = grid_span(outline, row);
+            for x in [span.start - 1, span.start, (span.start + span.end) / 2, span.end - 1, span.end] {
+                let whole = |v: [i64; 2]| Value::Int(v.into_iter().map(|v| v as i32).collect());
+                let edges = (0..outline.len()).map(|i| [outline[i], outline[(i + 1) % outline.len()]]);
+                let passed = edges.filter(|[a, b]| shader.call("edgeLeftOf", &[whole(*a), whole(*b), whole([x * 256 + 128, row * 256 + 128])]) == true.into());
+                assert_eq!(passed.count() % 2 == 1, span.contains(&x), "{outline:?} at ({x}, {row})");
+            }
+        }
+    }
 }

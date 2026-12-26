@@ -272,6 +272,25 @@ pub fn grid_inside(q: &[[i64; 2]; 4], px: i64, py: i64) -> bool {
         v > 0 || (v == 0 && ((e[1] == 0 && e[0] > 0) || e[1] < 0))
     })
 }
+/// The pixels of row `row` whose centres lie in an outline, its corners (in order) in 1/256 px from the corner of pixel
+/// (0, 0): grid_inside's rule, for a shape with any number of corners that a row crosses once on each side.
+pub fn grid_span(outline: &[[i64; 2]], row: i64) -> std::ops::Range<i64> {
+    let at = row * 256 + 128;
+    let (mut start, mut end) = (i64::MAX, i64::MIN);
+    for (i, a) in outline.iter().enumerate() {
+        let b = &outline[(i + 1) % outline.len()];
+        let (a, b) = if a[1] <= b[1] { (a, b) } else { (b, a) };
+        if at < a[1] || at >= b[1] {
+            continue;
+        }
+        // The first pixel whose centre is not left of the edge
+        let (run, rise) = ((b[0] - a[0]) as i128, (b[1] - a[1]) as i128);
+        let left = (a[0] - 128) as i128 * rise + run * (at - a[1]) as i128;
+        let x = -(-left).div_euclid(256 * rise) as i64;
+        (start, end) = (start.min(x), end.max(x));
+    }
+    if start < end { start..end } else { 0..0 }
+}
 pub fn node_transform(node: &Value, origin: [f64; 2], scale: f64) -> Transform {
     let base = [1., 0., 0., 1., -origin[0], -origin[1]];
     if !node["matrix"].is_array() {
@@ -500,6 +519,23 @@ mod tests {
             let p = apply(map, screen[0], screen[1]);
             assert!((p[0] - local[0]).abs() < 0.01 && (p[1] - local[1]).abs() < 0.01);
         }
+    }
+    #[test]
+    fn a_grid_spans_pixels_are_those_inside() {
+        // The two decide the same, centres on an edge or a corner too, whichever way the outline runs
+        let square = |[cx, cy]: [i64; 2], [a, b]: [i64; 2]| [[cx - a, cy - b], [cx + b, cy - a], [cx + a, cy + b], [cx - b, cy + a]];
+        for (centre, side) in [([2560, 2560], [1280, 1280]), ([2688, 2560], [1152, 1152]), ([2561, 2700], [700, 1301]), ([2560, 2688], [0, 1536]), ([2688, 2688], [640, 1280])] {
+            let quad = square(centre, side);
+            let mut back = quad;
+            back.reverse();
+            for y in -2..24 {
+                let inside: Vec<i64> = (-2..24).filter(|x| grid_inside(&quad, *x, y)).collect();
+                for outline in [quad, back] {
+                    assert_eq!(grid_span(&outline, y).collect::<Vec<_>>(), inside, "{quad:?} at row {y}");
+                }
+            }
+        }
+        assert_eq!(grid_span(&[], 0), 0..0);
     }
     #[test]
     fn device_ties() {
