@@ -314,6 +314,32 @@ pub fn clip_rect(node: &Value, origin: [f64; 2], scale: f64) -> Option<[f64; 4]>
         t.max(b) - origin[1],
     ])
 }
+/// Whether a rect (x, y, width and height, either of which can be negative) lies outside a clip or only touches it; everything
+/// lies outside an empty clip
+pub fn rect_outside([x, y, w, h]: [f64; 4], clip: [f64; 4]) -> bool {
+    // (what adding up the places of a list's rows, or turning and turning back, can leave of a touch; 1/64 px is inside)
+    const TOUCH: f64 = 1e-3;
+    let out = |x: f64, w: f64, cx: f64, cw: f64| x.max(x + w) <= cx + TOUCH || x.min(x + w) >= cx + cw - TOUCH;
+    empty_clip(clip) || out(x, w, clip[0], clip[2]) || out(y, h, clip[1], clip[3])
+}
+/// Whether nothing is inside a clip
+pub fn empty_clip([_, _, w, h]: [f64; 4]) -> bool {
+    w <= 0. || h <= 0.
+}
+/// Whether an unturned object draws nothing of its own, no UIStroke, UIShadow, border or text either, because its rect lies
+/// outside its clip or only touches it (data/studio/outside-clip.json: one 1/64 px inside draws them all). Its children are
+/// judged by their own rects. The export decides for turned objects, and says `culled: false` of one that has a turned
+/// ancestor inside the clip and takes its turn back: it draws wherever it is. Path2Ds and particles have no rect of their own.
+fn outside_clip(node: &Value) -> bool {
+    let four = |value: &Value| value.as_array().filter(|v| v.len() >= 4).map(|v| std::array::from_fn::<f64, 4, _>(|i| number(&v[i], 0.)));
+    let Some(clip) = four(&node["clip"]) else { return false };
+    let elsewhere = node["matrix"].is_array() || node["path2d"].is_object() || node["particles2d"].is_object();
+    !elsewhere && four(&node["rect"]).is_some_and(|rect| rect_outside(rect, clip))
+}
+/// Whether a node draws nothing of its own: the export says so, or it lies outside its clip
+pub fn left_out(node: &Value) -> bool {
+    node["culled"].as_bool().unwrap_or_else(|| outside_clip(node))
+}
 /// The clip of a node's text: its clip, cut by its own rect when the object clips its descendants
 /// (`text.clip`, measured on fixtures/text-probe-selfclip.luau: the own rect, axis-aligned in screen space
 /// at `absolute` when present, also for rotated labels; a zero-size own rect draws nothing). Under a turn (a node with

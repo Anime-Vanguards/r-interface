@@ -182,7 +182,7 @@ impl DrawPreparer {
         let Some(node) = node_id(&entry["group"]).and_then(|id| scene.node(id)) else {
             return Ok(());
         };
-        if node["culled"].as_bool().unwrap_or(false) {
+        if left_out(node) {
             return Ok(());
         }
         // The group's matrix on the screen, before it is taken into an outer turned group's space
@@ -411,6 +411,9 @@ impl DrawPreparer {
         for item in array(&entry["draw"]) {
             if item.is_object() {
                 let inner = node_id(&item["group"]).and_then(|id| scene.node(id));
+                if inner.is_some_and(left_out) {
+                    continue;
+                }
                 let local = inner.and_then(|inner| self.localized(inner));
                 let inner = local.as_ref().or(inner);
                 // Descendants keep only the clips inside the group (texture_clip_node)
@@ -418,7 +421,6 @@ impl DrawPreparer {
                 let inner = owned.as_ref().or(inner);
                 if let Some(inner) = inner.filter(|inner| {
                     resampled
-                        && !inner["culled"].as_bool().unwrap_or(false)
                         && !inner["matrix"].is_array()
                         && !inner["gradient"].is_object()
                         && array(&inner["shadows"]).is_empty()
@@ -438,6 +440,11 @@ impl DrawPreparer {
             let Some(child) = scene.node(id.unsigned_abs()) else {
                 continue;
             };
+            // The clips around the group count here too, though they cut the finished picture and not its texture
+            // (data/studio/outside-clip-groups.luau, Studio 0.751: also of a faded, nested or off-grid group)
+            if left_out(child) {
+                continue;
+            }
             // The group's own background fills its texture over whole texels, as an unturned frame's does, also
             // when the group is turned (tools/studio/group-probe-content.luau: a 121 x 91 group turned 90 degrees,
             // 181.5 x 136.5 px in a 182 x 137 texture, 499 px > 2 -> 0)
@@ -446,9 +453,6 @@ impl DrawPreparer {
             let child = if in_group { node } else { local.as_ref().unwrap_or(child) };
             let owned = texture_clip_node(child, node, self.scale, resampled);
             let child = owned.as_ref().unwrap_or(child);
-            if child["culled"].as_bool().unwrap_or(false) {
-                continue;
-            }
             if id < 0 {
                 self.on_screen(&mut segment, texture, space, empty, |this, screen| this.draw_post(screen, child, assets))?;
             } else if resampled
