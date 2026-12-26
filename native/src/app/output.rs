@@ -571,8 +571,8 @@ mod tests {
     /// own steps (app.rs `receive`, `request_frame`, `open_story`) drive a real engine worker.
     #[test]
     fn the_panel_receives_each_kind_from_a_story_and_starts_over_when_it_reopens() {
-        use crate::runtime::{RuntimeEvent, RuntimeOptions, RuntimeWorker};
-        use std::{path::PathBuf, time::Duration};
+        use crate::runtime::{RuntimeOptions, RuntimeWorker, tests::reply};
+        use std::path::PathBuf;
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let roots = repo.join("native/tests/fixtures");
         let options = RuntimeOptions {
@@ -591,10 +591,6 @@ mod tests {
             device: Default::default(),
             no_snapshots: true,
             offline: true,
-        };
-        let reply = |worker: &RuntimeWorker| match worker.recv_timeout(Duration::from_secs(30)).expect("worker reply") {
-            RuntimeEvent::Reply(value) => value,
-            other => panic!("unexpected worker event: {other:?}"),
         };
         let mut panel = Output { open: true, ..Default::default() };
         let open = |panel: &mut Output, worker: &RuntimeWorker| {

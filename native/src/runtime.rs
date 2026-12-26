@@ -709,7 +709,7 @@ fn run_engine_worker(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -799,7 +799,7 @@ mod tests {
         worker.recv_timeout(crate::process::HANGS).expect("worker response timeout")
     }
 
-    fn reply(worker: &RuntimeWorker) -> Value {
+    pub(crate) fn reply(worker: &RuntimeWorker) -> Value {
         match event(worker) {
             RuntimeEvent::Reply(value) => value,
             other => panic!("unexpected worker event: {other:?}"),
