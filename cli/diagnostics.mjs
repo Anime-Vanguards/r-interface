@@ -3,7 +3,7 @@
 //
 //   culled nodes     `culled: true` (native export.rs): Studio's AutomaticSize culling (an AutomaticSize
 //                    object whose centre is not strictly inside its clip is not drawn, nor its subtree),
-//                    or a rotated node wholly outside its clip
+//                    or a node wholly outside its clip that is rotated or lies in a clip that a rotation moved
 //   dropped lines    `text.droppedLines`: wrapped lines the box height left out (Studio drops them;
 //                    TextBounds counts only the lines shown)
 //   missing glyphs   glyph id 0 (.notdef, drawn as an empty box): the character is in neither the
@@ -70,6 +70,10 @@ export function cullReason(node, byId) {
 	const [x, y, w, h] = node.rect || [];
 	const clip = node.clip;
 	if (clip && x !== undefined) {
+		// (in a clip that a rotation moved: by the AbsolutePosition, as the export decides; geometry.rs rect_outside)
+		const [ax, ay] = node.absolute || [x, y];
+		const out = (at, size, from, length) => Math.max(at, at + size) <= from + 1e-3 || Math.min(at, at + size) >= from + length - 1e-3;
+		if (node.matrix && (clip[2] <= 0 || clip[3] <= 0 || out(ax, w, clip[0], clip[2]) || out(ay, h, clip[1], clip[3]))) return { root: true, text: "outside its clip" };
 		const cx = x + w / 2, cy = y + h / 2;
 		const inside = cx > clip[0] && cx < clip[0] + clip[2] && cy > clip[1] && cy < clip[1] + clip[3];
 		if (!inside) return { root: true, text: "AutomaticSize, centre outside clip" };

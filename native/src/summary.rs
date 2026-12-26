@@ -3,8 +3,8 @@
 //! draw. The Node CLI's `r-interface render` writes the same summary (cli/r-interface.mjs render, cli/diagnostics.mjs).
 //!
 //!   culled nodes     `culled: true` (export.rs): Studio's AutomaticSize culling (an AutomaticSize object whose centre
-//!                    is not strictly inside its clip is not drawn, nor its subtree), or a rotated node wholly outside
-//!                    its clip
+//!                    is not strictly inside its clip is not drawn, nor its subtree), or a node wholly outside its clip
+//!                    that is rotated or lies in a clip that a rotation moved
 //!   dropped lines    `text.droppedLines`: wrapped lines the box height left out
 //!   missing glyphs   glyph id 0 (.notdef, drawn as an empty box): a character in neither the label's font nor any
 //!                    fallback font
@@ -126,6 +126,12 @@ fn cull_reason(node: &Json, nodes: &[Json], ids: &HashMap<String, usize>) -> Opt
         let number = |value: Option<&Json>| value.and_then(Json::as_f64).unwrap_or(f64::NAN);
         let [x, y, w, h] = [0, 1, 2, 3].map(|index| number(rect.get(index)));
         let [cx0, cy0, cw, ch] = [0, 1, 2, 3].map(|index| number(clip.items().get(index)));
+        // (in a clip that a rotation moved: by the AbsolutePosition, as the export decides)
+        let absolute = node.get("absolute").items();
+        let [ax, ay] = if absolute.is_empty() { [x, y] } else { [0, 1].map(|index| number(absolute.get(index))) };
+        if node.get("matrix").truthy() && crate::render::geometry::rect_outside([ax, ay, w, h], [cx0, cy0, cw, ch]) {
+            return Some((true, "outside its clip"));
+        }
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
         let inside = cx > cx0 && cx < cx0 + cw && cy > cy0 && cy < cy0 + ch;
         if !inside {
@@ -486,16 +492,17 @@ mod tests {
                 {"id": 3, "parent": 2, "name": "Row", "culled": true, "rect": [200, 0, 10, 10], "clip": [0, 0, 100, 100]},
                 {"id": 4, "parent": 3, "name": "Inner", "culled": true, "rect": [200, 0, 10, 10]},
                 {"id": 5, "parent": 1, "name": "Label", "rect": [0, 0, 10, 10], "text": {"droppedLines": 2, "lines": [{"glyphs": []}]}},
-                {"id": 6, "name": "Odd.Root", "path": "CoreGui.Odd.Root", "rect": [0, 0, 1, 1]}
+                {"id": 6, "name": "Odd.Root", "path": "CoreGui.Odd.Root", "rect": [0, 0, 1, 1]},
+                {"id": 7, "parent": 1, "name": "Moved", "culled": true, "rect": [20, 0, 10, 10], "absolute": [20, 120], "matrix": [1, 0, 0, 1, 0, 120], "clip": [0, 0, 100, 100]}
             ], "diagnostics": {"output": [{"kind": "print", "message": "hello\nsecond"}, {"kind": "warn", "message": "careful"}]}}"#,
         )
         .unwrap();
         let diagnostics = scene_diagnostics(&scene);
-        assert_eq!(diagnostics.paths, ["CoreGui.Gui", "CoreGui.Gui[\"Item.Name\"]", "CoreGui.Gui[\"Item.Name\"].Row", "CoreGui.Gui[\"Item.Name\"].Row.Inner", "CoreGui.Gui.Label", "CoreGui[\"Odd.Root\"]"]);
+        assert_eq!(diagnostics.paths, ["CoreGui.Gui", "CoreGui.Gui[\"Item.Name\"]", "CoreGui.Gui[\"Item.Name\"].Row", "CoreGui.Gui[\"Item.Name\"].Row.Inner", "CoreGui.Gui.Label", "CoreGui[\"Odd.Root\"]", "CoreGui.Gui.Moved"]);
         assert_eq!(
             diagnostics.summary.stringify(0),
             concat!(
-                r#"{"culled":{"count":1,"nodes":2,"examples":["CoreGui.Gui[\"Item.Name\"].Row (AutomaticSize, centre outside clip)"]},"#,
+                r#"{"culled":{"count":2,"nodes":3,"examples":["CoreGui.Gui[\"Item.Name\"].Row (AutomaticSize, centre outside clip)","CoreGui.Gui.Moved (outside its clip)"]},"#,
                 r#""textLinesDropped":{"count":1,"examples":["CoreGui.Gui.Label (2 of 3 lines dropped)"]},"missingGlyphs":[],"#,
                 r#""output":{"total":2,"lines":["print: hello","warn: careful"]}}"#
             )

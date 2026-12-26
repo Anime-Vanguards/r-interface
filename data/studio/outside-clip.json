@@ -10,7 +10,7 @@
 		"and in outside-clip-global, the whole window, which it has to itself. Everything is white, or white under a GroupTransparency of 0.4, on black.",
 		"The PC's Preferred Text Size was Large, which draws every text 4 px larger than its TextSize. That changes no entry.",
 		"",
-		"hits: build makes the objects in a ScreenGui with IgnoreGuiInset; listed is what GetGuiObjectsAtPosition gave at each point in the",
+		"hits: scene makes the objects in a ScreenGui with IgnoreGuiInset; listed is what GetGuiObjectsAtPosition gave at each point in the",
 		"play test's client (two sessions identical), topmost first. The points count from the screen's corner, above the top bar.",
 		"",
 		"Used by engine::export::scene_tests: objects_outside_their_clip_are_left_out_as_in_studio (scenes) and",
@@ -27,7 +27,7 @@
 		{"scene":"data/studio/outside-clip-global.luau","viewport":[1500,640],"drawn":{"In a turned group":true,"In a turned frame":true,"Turned in a group turned back":false,"Turned in a clip turned back":false,"Turned in a frame turned back":true,"Border in a frame turned back":true,"Over a moved clip":true,"Touching a moved clip":false,"Above a moved clip":false,"Far above a moved clip":false,"Below a moved clip":false,"Right of a moved clip":false}}
 	],
 	"hits": {
-		"build": "return function(Screen)\n\t-- a 160 x 20 bar that stands upright, its center 20 px above a clip of 200 x 200: turned itself, turned by its parent, and\n\t-- turned back in a turned parent\n\tfor Index, Kind in { \"Own\", \"Parent\", \"Back\" } do\n\t\tlocal Clip = Instance.new(\"Frame\")\n\t\tClip.Name = \"Clip\"\n\t\tClip.ClipsDescendants = true\n\t\tClip.Position = UDim2.fromOffset(300 * Index, 300)\n\t\tClip.Size = UDim2.fromOffset(200, 200)\n\t\tClip.Parent = Screen\n\t\tlocal Parent = Clip\n\t\tif Kind ~= \"Own\" then\n\t\t\tParent = Instance.new(\"Frame\")\n\t\t\tParent.Name = \"Turned\"\n\t\t\tParent.Rotation = 90\n\t\t\tParent.Position = UDim2.fromOffset(20, 20)\n\t\t\tParent.Size = UDim2.fromOffset(160, 160)\n\t\t\tParent.Parent = Clip\n\t\tend\n\t\tlocal Bar = Instance.new(\"Frame\")\n\t\tBar.Name = Kind\n\t\tBar.AnchorPoint = Vector2.new(0.5, 0.5)\n\t\tBar.Position = if Kind == \"Own\" then UDim2.fromOffset(100, -20) else UDim2.fromOffset(-40, 80)\n\t\tBar.Size = if Kind == \"Back\" then UDim2.fromOffset(20, 160) else UDim2.fromOffset(160, 20)\n\t\tBar.Rotation = if Kind == \"Own\" then 90 elseif Kind == \"Back\" then -90 else 0\n\t\tBar.Parent = Parent\n\tend\nend\n",
+		"scene": "data/studio/outside-clip-hits.luau",
 		"points": [
 			{"at":[400,330],"listed":["Clip"]},
 			{"at":[700,330],"listed":["Parent","Turned","Clip"]},

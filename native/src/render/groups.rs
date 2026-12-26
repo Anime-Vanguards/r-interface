@@ -1090,6 +1090,8 @@ impl DrawPreparer {
 /// clipping frames inside it but not by the group's ancestors (their clip applies to the composite): a clip edge
 /// that coincides with the group's inherited clip edge inside the group's rect is widened to the rect's edge
 /// (a spring-animated button's last Wrapper: 34 px -> 0; notes/images.md round 7). None when nothing changes.
+/// Whether an object is drawn at all is decided before this, by its rect against every clip, the group's ancestors' too
+/// (`left_out`; data/studio/outside-clip-groups.luau).
 fn texture_clip_node(node: &Value, group: &Value, scale: f64, resampled: bool) -> Option<Value> {
     if !resampled || node["id"] == group["id"] {
         return None;

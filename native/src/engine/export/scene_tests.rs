@@ -1077,7 +1077,7 @@ end
 fn an_object_in_a_turned_parent_is_hit_where_it_shows() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio/outside-clip.json")).unwrap()).unwrap();
-    let build = recorded["hits"]["build"].as_str().unwrap();
+    let build = std::fs::read_to_string(root.join(recorded["hits"]["scene"].as_str().unwrap())).unwrap();
     let listed = |point: &Json| point["listed"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect::<Vec<_>>().join(",");
     let points = recorded["hits"]["points"].as_array().unwrap().iter();
     let points = points.map(|point| format!("{{ X = {}, Y = {}, Listed = {:?} }},", point["at"][0], point["at"][1], listed(point))).collect::<String>();

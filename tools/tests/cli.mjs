@@ -434,6 +434,24 @@ diagnostics: {
 	Arrow.Size = UDim2.fromScale(1, 1)
 	Arrow.Text = "Sort \\u{25BE}"
 	Arrow.Parent = Dotted
+	-- a clip that takes its parent's turn back round another centre is upright but moved: Beside lies above it
+	local Turned = Instance.new("Frame")
+	Turned.Name = "Turned"
+	Turned.Position = UDim2.fromOffset(300, 150)
+	Turned.Size = UDim2.fromOffset(40, 40)
+	Turned.Rotation = 90
+	Turned.Parent = Target
+	local Moved = Instance.new("Frame")
+	Moved.Name = "Moved"
+	Moved.Size = UDim2.fromOffset(20, 20)
+	Moved.Rotation = -90
+	Moved.ClipsDescendants = true
+	Moved.Parent = Turned
+	local Beside = Instance.new("Frame")
+	Beside.Name = "Beside"
+	Beside.Position = UDim2.fromOffset(5, -15)
+	Beside.Size = UDim2.fromOffset(10, 10)
+	Beside.Parent = Moved
 end
 `);
 	const result = spawnSync(process.execPath, ["cli/r-interface.mjs", "render", "--fixture", path.join(dir, "diag.luau"), "--viewport", "400x200", "--no-png", "--offline", "--json", "--out", path.join(dir, "out")],
@@ -442,9 +460,10 @@ end
 	const summary = JSON.parse(result.stdout);
 	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "out", "summary.json"), "utf8")).culled, summary.culled);
 	// Rows 3 and 4 (centres below the 60 px clip) and their labels
-	assert.equal(summary.culled.count, 2);
-	assert.equal(summary.culled.nodes, 4);
+	assert.equal(summary.culled.count, 3);
+	assert.equal(summary.culled.nodes, 5);
 	assert.match(summary.culled.examples[0], /Holder\.Row3 \(AutomaticSize/);
+	assert.match(summary.culled.examples[2], /Turned\.Moved\.Beside \(outside its clip\)/);
 	assert.equal(summary.textLinesDropped.count, 1);
 	assert.match(summary.textLinesDropped.examples[0], /\.Wrapped \(\d+ of \d+ lines dropped\)/);
 	assert.equal(summary.missingGlyphs.length, 1);
@@ -466,7 +485,7 @@ end
 	assert.equal(summary.missingGlyphs[0].code, "U+25BE");
 	assert.equal(summary.missingGlyphs[0].paths[0], 'CoreGui.RInterfaceStory.StoryTarget["Item.Name"].Arrow');
 	assert.deepEqual(summary.output, { total: 2, lines: ["print: hello", "warn: careful"] });
-	assert.match(result.stderr, /r-interface: culled: 2 \(4 nodes;/);
+	assert.match(result.stderr, /r-interface: culled: 3 \(5 nodes;/);
 	assert.match(result.stderr, /r-interface: text lines dropped: 1/);
 	assert.match(result.stderr, /r-interface: missing glyphs: '▾' U\+25BE in /);
 	assert.match(result.stderr, /r-interface: {3}print: hello/);
@@ -474,6 +493,7 @@ end
 	const out = path.join(dir, "out");
 	const tree = treeLines(out).join("\n");
 	assert.match(tree, /Frame Row3 .*\[culled, not drawn: AutomaticSize, centre outside clip\]/);
+	assert.match(tree, /Frame Beside .*\[culled, not drawn: outside its clip\]/);
 	assert.match(tree, /TextLabel Wrapped .*\[\d+ wrapped lines? dropped/);
 	assert.match(tree, /TextLabel Arrow .*\[missing glyph '▾' U\+25BE in /);
 	assert.match(tree, /Frame "Item\.Name" /);
