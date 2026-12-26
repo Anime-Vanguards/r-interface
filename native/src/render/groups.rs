@@ -183,7 +183,7 @@ impl DrawPreparer {
         let Some(node) = node_id(&entry["group"]).and_then(|id| scene.node(id)) else {
             return Ok(());
         };
-        if left_out(node) {
+        if left_out(node, self.screen) {
             return Ok(());
         }
         // The group's matrix on the screen, before it is taken into an outer turned group's space
@@ -408,10 +408,11 @@ impl DrawPreparer {
         let mut segment = None;
         let mut empty = true;
         let resampled = space.nw != space.w || space.nh != space.h;
+        let screen = self.screen;
         for item in array(&entry["draw"]) {
             if item.is_object() {
                 let inner = node_id(&item["group"]).and_then(|id| scene.node(id));
-                if inner.is_some_and(left_out) {
+                if inner.is_some_and(|inner| left_out(inner, screen)) {
                     continue;
                 }
                 let local = inner.and_then(|inner| self.localized(inner));
@@ -442,7 +443,7 @@ impl DrawPreparer {
             };
             // The clips around the group count here too, though they cut the finished picture and not its texture
             // (data/studio/outside-clip-groups.luau, Studio 0.751: also of a faded, nested or off-grid group)
-            if left_out(child) {
+            if left_out(child, screen) {
                 continue;
             }
             // The group's own background fills its texture over whole texels, as an unturned frame's does, also

@@ -766,23 +766,79 @@ mod tests {
             assert!(records(-10, grouped, json!({"culled":false}), true) > alone, "in a turn taken back, in a group: {grouped}");
         }
     }
-    /// An object that stays outside its clip isn't read again every frame, and draws once it is back inside
+    /// An object that stays outside its clip or off the screen isn't read again every frame, and draws once it is back inside
     #[test]
     fn what_draws_nothing_is_kept_like_the_rest() {
         let assets = AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
         let mut scene = SceneStore::default();
-        scene.apply(&json!({"viewport":{"width":40,"height":24,"scale":1},"nodes":[{"id":1,"rect":[2,14,6,6],"clip":[0,0,40,12],"bg":{"color":[1,0,0]}},{"id":2,"rect":[2,4,6,6],"bg":{"color":[1,0,0]}}],"layers":[{"draw":[1,2]}],"fonts":[],"images":[]})).unwrap();
+        scene.apply(&json!({"viewport":{"width":40,"height":24,"scale":1},"nodes":[{"id":1,"rect":[2,14,6,6],"clip":[0,0,40,12],"bg":{"color":[1,0,0]}},{"id":2,"rect":[2,4,6,6],"bg":{"color":[1,0,0]}},{"id":3,"rect":[50,4,6,6],"bg":{"color":[0,1,0]}}],"layers":[{"draw":[1,2,3]}],"fonts":[],"images":[]})).unwrap();
         let mut draw = DrawPreparer::new();
         draw.prepare(&scene, &assets).unwrap();
         for x in 3..5 {
             scene.apply(&json!({"delta":{"nodes":[{"id":2,"rect":[x,4,6,6],"bg":{"color":[1,0,0]}}]}})).unwrap();
             draw.prepare(&scene, &assets).unwrap();
-            assert_eq!(draw.last_stats().retained_walk_hits, 1);
+            assert_eq!(draw.last_stats().retained_walk_hits, 2);
         }
         // back in its clip it draws again
         scene.apply(&json!({"delta":{"nodes":[{"id":1,"rect":[2,4,6,6],"clip":[0,0,40,12],"bg":{"color":[1,0,0]}}]}})).unwrap();
         let count = |packet: &RenderPacket| packet.passes.iter().flat_map(|pass| &pass.batches).map(|batch| batch.record_offsets.len()).sum::<usize>();
         assert_eq!(count(&draw.prepare(&scene, &assets).unwrap()), 2);
+    }
+    /// An object that a narrower screen leaves outside is not drawn from the last frame's records, also in a CanvasGroup, whose
+    /// texture is as large as before (data/studio/screen-edge.json)
+    #[test]
+    fn a_narrower_screen_leaves_out_what_lies_off_it() {
+        for draw in [json!([1, 2]), json!([{"group":3,"draw":[3,1,2]}])] {
+            let mut scene = SceneStore::default();
+            scene.apply(&json!({"viewport":{"width":40,"height":24,"scale":1},"nodes":[{"id":3,"rect":[0,0,60,24],"group":{"transparency":0,"color":[1,1,1]}},{"id":1,"rect":[2,4,6,6],"bg":{"color":[0,1,0]}},{"id":2,"rect":[40,4,10,10],"bg":{"color":[1,0,0]},"border":{"size":6,"color":[1,1,1]}}],"layers":[{"draw":draw}],"fonts":[],"images":[]})).unwrap();
+            let assets = AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
+            let count = |packet: &RenderPacket| packet.passes.iter().flat_map(|pass| &pass.batches).map(|batch| batch.record_offsets.len()).sum::<usize>();
+            let mut kept = DrawPreparer::new();
+            let touching = count(&kept.prepare(&scene, &assets).unwrap());
+            // (the picture's size in device pixels stays 40 x 24, so that alone redraws nothing)
+            let mut resize = |width: f64| {
+                scene.apply(&json!({"delta":{"header":{"viewport":{"width":width,"height":24,"scale":1}}}})).unwrap();
+                let records = count(&kept.prepare(&scene, &assets).unwrap());
+                assert_eq!(records, count(&DrawPreparer::new().prepare(&scene, &assets).unwrap()), "{draw} at {width}");
+                records
+            };
+            let off = resize(39.75);
+            assert!(off < touching, "{draw}: {off} of {touching} records");
+            assert_eq!(resize(40.), touching, "{draw}: wide again");
+        }
+    }
+    /// The screen's edge leaves out nothing in a world GUI's layer, whose canvas ends elsewhere: a turned object and a group whose
+    /// drawn bounds end 4 px off the left edge draw the border that reaches 4 px in, on the canvas, in a CanvasGroup and as a
+    /// CanvasGroup; on the screen they draw nothing. Nor does it in a picture cut out of a larger screen.
+    #[test]
+    fn only_the_screens_own_edge_leaves_objects_out() {
+        let assets = AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
+        let prepared = |layer: Value, viewport: Value, node: Value| {
+            let mut scene = SceneStore::default();
+            scene.apply(&json!({"viewport":viewport,"nodes":[{"id":3,"rect":[0,0,100,40],"group":{"transparency":0,"color":[1,1,1]}},node],"layers":[layer],"fonts":[],"images":[]})).unwrap();
+            let shadows = exact_shadow_boxes(&scene, 1.).len();
+            let packet = DrawPreparer::new().prepare(&scene, &assets).unwrap();
+            (packet.passes.iter().flat_map(|pass| &pass.batches).map(|batch| batch.record_offsets.len()).sum::<usize>(), shadows)
+        };
+        let canvas = json!({"width":100,"height":40,"scale":1});
+        // a quarter turn about its center, (-9, 15)
+        let turned = json!({"id":1,"rect":[-19,10,20,10],"matrix":[0,1,-1,0,6,24],"bg":{"color":[1,0,0]},"border":{"size":8,"color":[1,1,1]}});
+        let mut group = turned.clone();
+        group["group"] = json!({"transparency":0,"color":[1,1,1]});
+        let shadow = json!({"color":[1,1,1],"transparency":0,"spread":[16,16],"offset":[0,0],"blur":0});
+        let shaded = json!({"id":1,"rect":[-24,10,20,10],"shadows":[shadow,shadow,shadow]});
+        let gone = json!({"id":2,"rect":[0,0,1,1]});
+        for (draw, node) in [(json!([1]), &turned), (json!([{"group":3,"draw":[3,1]}]), &turned), (json!([{"group":1,"draw":[1]}]), &group), (json!([{"group":3,"draw":[3,{"group":1,"draw":[1]}]}]), &group)] {
+            let without = prepared(json!({"draw":draw}), canvas.clone(), gone.clone()).0;
+            assert_eq!(prepared(json!({"draw":draw}), canvas.clone(), node.clone()).0, without, "{draw} off the screen");
+            assert!(prepared(json!({"draw":draw,"world":"BillboardGui"}), canvas.clone(), node.clone()).0 > without, "{draw} past a canvas");
+        }
+        assert_eq!(prepared(json!({"draw":[1]}), canvas.clone(), shaded.clone()).1, 0, "shadows off the screen");
+        assert!(prepared(json!({"draw":[1],"world":"BillboardGui"}), canvas.clone(), shaded).1 > 0, "shadows past a canvas");
+        // 5 px of a border of 6 px, of an object 1 px right of the picture
+        let right = json!({"id":1,"rect":[101,10,10,10],"bg":{"color":[1,0,0]},"border":{"size":6,"color":[1,1,1]}});
+        assert_eq!(prepared(json!({"draw":[1]}), canvas, right.clone()).0, 0, "off the screen");
+        assert!(prepared(json!({"draw":[1]}), json!({"width":100,"height":40,"scale":1,"screen":[200,80]}), right).0 > 0, "on a larger screen");
     }
 }
 
@@ -891,6 +947,9 @@ pub struct DrawPreparer {
     /// whether the walk may take unchanged nodes' records by id
     changed_nodes: rustc_hash::FxHashSet<u64>,
     walk_retained: bool,
+    /// The width and height of the screen whose edge leaves out what lies off it (geometry.rs left_out); None in a world GUI's
+    /// layer
+    pub(crate) screen: Option<[f64; 2]>,
     /// Record texels of the last packet (the next one is allocated at that size)
     texel_capacity: usize,
     /// emit drops records that draw nothing (off by record-format tests only)
@@ -1074,6 +1133,7 @@ impl DrawPreparer {
             drawn_cursor: 0,
             changed_nodes: Default::default(),
             walk_retained: false,
+            screen: None,
             texel_capacity: 0,
             cull_records: true,
             texture_bytes: 0,
@@ -1251,7 +1311,7 @@ impl DrawPreparer {
         // The previous scene lives until this frame is prepared (drawn_before holds its nodes' addresses),
         // then its own nodes are freed off this thread
         let previous_scene = last;
-        let scale_same = self.scale == view.scale && self.text_scale == view.glyph_scale;
+        let view_same = previous_scene.as_ref().is_some_and(|(last, _)| last.viewport() == view);
         self.scale = view.scale;
         self.text_scale = view.glyph_scale;
         self.frame += 1;
@@ -1296,7 +1356,7 @@ impl DrawPreparer {
         };
         self.textures_stable = self.packet.retire_textures.is_empty() && !assets_changed;
         self.drawn.reserve(self.drawn_before.len());
-        // Nodes with shadows; the exact shadow boxes again when one of them, the draw order or the scale changed
+        // Nodes with shadows; the exact shadow boxes again when one of them, the draw order or the viewport changed
         let mut shadows_changed = !diffed || !self.shadowed_known;
         if shadows_changed {
             self.shadowed = scene
@@ -1318,7 +1378,7 @@ impl DrawPreparer {
         }
         self.shadowed_known = true;
         let layers_id = scene.layers() as *const Value as usize;
-        if shadows_changed || layers_id != self.shadows_layers || !scale_same {
+        if shadows_changed || layers_id != self.shadows_layers || !view_same {
             self.exact_shadows = if self.shadowed.is_empty() {
                 HashMap::new()
             } else {
@@ -1327,7 +1387,7 @@ impl DrawPreparer {
         }
         self.shadows_layers = layers_id;
         // Unchanged nodes are drawn from last frame's records by id when nothing else shaped them: the
-        // same assets and no exact shadow boxes (they key records); the scale is in the record context
+        // same assets and no exact shadow boxes (they key records); the scale and the screen are in the record context
         self.walk_retained = diffed && !records_changed && self.exact_shadows.is_empty();
         self.stats.changed_nodes = self.changed_nodes.len() as u64;
         self.stats.assets_changed = assets_changed;
@@ -1346,6 +1406,7 @@ impl DrawPreparer {
         self.stats.setup_ms = prepare_started.elapsed().as_secs_f64() * 1000.;
         let walk_started = Instant::now();
         for layer in layers {
+            self.screen = layer_screen(layer, scene);
             if let Err(error) =
                 self.draw_entries(&mut main, array(&layer["draw"]), scene, assets, None)
             {
@@ -2123,7 +2184,7 @@ impl DrawPreparer {
                 continue;
             };
             let node = owner.as_ref();
-            if left_out(node) {
+            if left_out(node, self.screen) {
                 // (kept like the others, so that one that stays out isn't read again every frame)
                 if id > 0 {
                     let context = self.whole_node(ctx, skip_group == Some(id as u64));
@@ -2149,6 +2210,7 @@ impl DrawPreparer {
             scale: self.scale,
             text_scale: self.text_scale,
             in_group,
+            screen: self.screen,
             part: NodePart::All,
             shadows: 0,
         }
@@ -2213,6 +2275,7 @@ impl DrawPreparer {
             scale: self.scale,
             text_scale: self.text_scale,
             in_group,
+            screen: self.screen,
             part,
             shadows: if ctx.target == FRAME_TARGET && !in_group { self.exact_shadows_hash(node) } else { 0 },
         };
@@ -5095,6 +5158,12 @@ fn shadow_layer_box(r: Rect, shadow: &Value, scale: f64) -> Option<[f64; 4]> {
     (b[2] > b[0] && b[3] > b[1]).then_some(b)
 }
 
+/// The screen whose edge leaves out what lies off it in a layer: none for a world GUI's, whose canvas ends elsewhere
+/// (engine/export/world_canvas.rs)
+fn layer_screen(layer: &Value, scene: &SceneStore) -> Option<[f64; 2]> {
+    layer["world"].is_null().then(|| scene.viewport().screen)
+}
+
 /// The screen-level shadows whose layer box meets two earlier ones' boxes where those also meet each other,
 /// each with the box around those triple overlaps (blended straight there, BlendMode::Image: three overlapping
 /// halos drift 3-4 levels under the premultiplied blend, shadow-probe-p)
@@ -5103,9 +5172,9 @@ fn exact_shadow_boxes(scene: &SceneStore, scale: f64) -> HashMap<(u64, usize), [
     let mut boxes: Vec<[f64; 4]> = Vec::new();
     let meet = |a: [f64; 4], b: [f64; 4]| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
     let empty = |b: [f64; 4]| b[0] >= b[2] || b[1] >= b[3];
-    let mut visit = |node: &Value, group: bool| {
+    let mut visit = |node: &Value, group: bool, screen: Option<[f64; 2]>| {
         let shadows = array(&node["shadows"]);
-        if shadows.is_empty() || node["matrix"].is_array() || left_out(node) {
+        if shadows.is_empty() || node["matrix"].is_array() || left_out(node, screen) {
             return;
         }
         let rect = physical_rect(node, scale).rect;
@@ -5141,15 +5210,16 @@ fn exact_shadow_boxes(scene: &SceneStore, scale: f64) -> HashMap<(u64, usize), [
     let mut layers: Vec<_> = array(scene.layers()).iter().collect();
     layers.sort_by(|a, b| layer_pass(a).cmp(&layer_pass(b)).then(number(&a["displayOrder"], 0.).total_cmp(&number(&b["displayOrder"], 0.))));
     for layer in layers {
+        let screen = layer_screen(layer, scene);
         for entry in array(&layer["draw"]) {
             if entry.is_object() {
                 if let Some(node) = crate::scene::node_id(&entry["group"]).and_then(|id| scene.node(id)) {
-                    visit(node, true);
+                    visit(node, true, screen);
                 }
             } else if let Some(id) = entry.as_i64().filter(|id| *id > 0)
                 && let Some(node) = scene.node(id as u64)
             {
-                visit(node, false);
+                visit(node, false, screen);
             }
         }
     }

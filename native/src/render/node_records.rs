@@ -34,6 +34,8 @@ pub struct RecordContext {
     /// The scale text is laid out and rasterized at (scene.rs Viewport::glyph_scale)
     pub text_scale: f64,
     pub in_group: bool,
+    /// The screen whose edge leaves objects out (DrawPreparer::screen): what lay off it kept empty records
+    pub screen: Option<[f64; 2]>,
     pub part: NodePart,
     /// Hash of the node's exactly blended shadow boxes (DrawPreparer::exact_shadows), 0 without any
     pub shadows: u64,
@@ -320,6 +322,7 @@ mod tests {
             scale: 1.5,
             text_scale: 1.5,
             in_group: false,
+            screen: None,
             part: NodePart::All,
             shadows: 0,
         }

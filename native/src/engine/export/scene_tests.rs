@@ -188,7 +188,9 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
         })?;
         env.raw_set("GroupCulled", f)?;
     }
-    env.raw_set("LeftOut", lua.create_function(|lua, node: LuaValue| Ok(crate::render::geometry::left_out(&lua.from_value(node)?)))?)?;
+    env.raw_set("LeftOut", lua.create_function(|lua, (node, width, height): (LuaValue, f64, f64)| {
+        Ok(crate::render::geometry::left_out(&lua.from_value(node)?, Some([width, height])))
+    })?)?;
     {
         let engine = engine.clone();
         let f = lua.create_function(move |lua, dt: f64| crate::engine::scheduler::step_display_duration(lua, &engine, dt).map(|_| ()))?;
@@ -1019,9 +1021,51 @@ assert(Same(Draw, { "Clip", "PlainGrand", "TurnedGrand", "Text", "TextGrand" }),
 /// leaves out the same ones
 #[test]
 fn objects_outside_their_clip_are_left_out_as_in_studio() {
+    // (the live export doesn't send what its clip hides entirely)
+    left_out_as_recorded("data/studio/outside-clip.json", true);
+}
+
+/// The same at the four edges of the screen, in a client (data/studio/screen-edge.json: 1/64 px over the edge, touching it and
+/// 1/64 px off it, unturned, turned by 180, 90, 45 and 30 degrees, in groups, clips, turned parents and parents that are off the
+/// screen themselves). Every recorded object is in each export. The strokes of [`NOT_DRAWN_YET`] aren't left out by this rule, but
+/// the renderer still draws none on an object of a negative size.
+#[test]
+fn objects_off_the_screen_are_left_out_as_in_studio() {
+    let drawn = left_out_as_recorded("data/studio/screen-edge.json", false);
+    for name in NOT_DRAWN_YET {
+        assert!(drawn.contains(name), "{name} is recorded as drawn");
+    }
+}
+
+/// What Studio draws at the screen's edge and the renderer doesn't, for its negative size alone: left for a change of its own
+const NOT_DRAWN_YET: [&str; 8] = [
+    "Negative left -1/64", "Negative left 0/64", "Negative right -1/64", "Negative right 0/64",
+    "Negative top -1/64", "Negative top 0/64", "Negative bottom -1/64", "Negative bottom 0/64",
+];
+
+/// A picture that is a part of a larger screen (`--camera`) says so, for the screen's edge is where the screen's is
+#[test]
+fn a_part_of_a_screen_says_its_size() {
+    let mut options = options(400.0, 300.0, 1.0);
+    let assert = |options, wanted: &str| run(options, &format!(r#"
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+Export(Root)
+local Screen = Fresh(Root).viewport.screen
+assert({wanted}, if Screen then table.concat(Screen, ", ") else "none")
+"#), &[]);
+    assert(options.clone(), "Screen == nil");
+    options.profile.device.camera = Some((800.0, 600.0));
+    assert(options, "Same(Screen, { 800, 600 })");
+}
+
+/// Compares every recorded object with what each export leaves out, and returns the names of those that Studio drew. With
+/// `unsent` the live export may miss objects that Studio doesn't draw.
+fn left_out_as_recorded(file: &str, unsent: bool) -> std::collections::HashSet<String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio/outside-clip.json")).unwrap()).unwrap();
+    let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join(file)).unwrap()).unwrap();
+    let mut all = std::collections::HashSet::new();
     for scene in recorded["scenes"].as_array().unwrap() {
+        all.extend(scene["drawn"].as_object().unwrap().iter().filter(|(_, drawn)| **drawn == true).map(|(name, _)| name.clone()));
         let file = scene["scene"].as_str().unwrap();
         let [width, height] = [0, 1].map(|i| scene["viewport"][i].as_f64().unwrap());
         let drawn = scene["drawn"].as_object().unwrap().iter().map(|(name, drawn)| format!("[{name:?}] = {drawn},")).collect::<String>();
@@ -1051,14 +1095,13 @@ for Way, Nodes in Exports do
 		local Studio = Drawn[Node.name]
 		if Studio ~= nil then
 			Missing[Node.name] = nil
-			if LeftOut(Node) == Studio then
+			if LeftOut(Node, {width}, {height}) == Studio then
 				table.insert(Off, `{{Node.name}} (drawn in Studio: {{Studio}})`)
 			end
 		end
 	end
 	for Name, Studio in Missing do
-		-- only the live export doesn't send what its clip hides entirely
-		if Studio or Way ~= "live" then
+		if Studio or Way ~= "live" or not {unsent} then
 			table.insert(Off, `{{Name}} (not exported)`)
 		end
 	end
@@ -1069,6 +1112,7 @@ end
             &[],
         );
     }
+    all
 }
 
 /// An object in a turned parent is hit where it shows, also when its own unturned rect lies outside the clip; one that is only
