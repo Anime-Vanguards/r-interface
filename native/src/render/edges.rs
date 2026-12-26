@@ -55,6 +55,7 @@ pub fn box_slope(p: [f64; 2], half: [f64; 2], radii: [f64; 4], across: [f64; 2],
 
 /// The coverage of the rounded box (`half`, `radii`) at `p`, the pixel centre in the box's units, unturned and unscaled
 /// (one unit a device pixel)
+#[cfg(test)]
 pub fn rounded_box_edge(p: [f64; 2], half: [f64; 2], radii: [f64; 4]) -> f64 {
     corner_edge(rounded_box_distance(p, half, radii), box_slope(p, half, radii, [1.0, 0.0], [0.0, 1.0], 1.0))
 }

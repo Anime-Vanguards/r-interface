@@ -1,6 +1,5 @@
-//! Shadows: their strength over a box, round its corners and past its reach, against a plain sum of the filter.
+//! Shadows: their strength over a box, round its corners and past its reach, against Studio's pixels.
 use super::super::coverage::corner_coverage;
-use super::super::edges::rounded_box_distance;
 use super::*;
 
 const BLURS: [f64; 7] = [0.25, 0.8, 1.5, 4.0, 10.0, 24.0, 60.0];
@@ -14,15 +13,14 @@ fn a_shadow_is_whole_inside_nothing_outside_and_weaker_further_out() {
             // Out along rays from the middle, to past the reach
             for k in 0..16 {
                 let (sin, cos) = (k as f64 * std::f64::consts::TAU / 16.0 + 0.1).sin_cos();
-                // (with unlike corners the strongest point is a little off the middle: a ray may climb to it, once)
-                let (mut last, mut climbing) = if radii[0] == radii[1] { (1.0, false) } else { (0.0, true) };
-                for step in 0..400 {
+                // (not from the middle itself: with unlike corners each quarter has its own strength there)
+                let mut last = 1.0;
+                for step in 1..400 {
                     let t = step as f64 * 0.5;
-                    let share = shadow_share([cos * t, sin * t], half, radii, blur);
+                    let share = shadow_share([cos * t, sin * t], half, radii, blur, 1.0);
                     assert!((0.0..=1.0).contains(&share), "{name}: {share}");
-                    // (the corners are integrated to a few hundred-millionths)
-                    climbing &= share >= last && t < half[1];
-                    assert!(climbing || share <= last + 1e-6, "{name}: {share} at {t} along ray {k} after {last} nearer");
+                    // (a strength comes from a table, exact to about 1e-12)
+                    assert!(share <= last + 1e-9, "{name}: {share} at {t} along ray {k} after {last} nearer");
                     last = share;
                 }
                 assert_eq!(last, 0.0, "{name}: ray {k} ends outside");
@@ -32,7 +30,7 @@ fn a_shadow_is_whole_inside_nothing_outside_and_weaker_further_out() {
             for out in [0.0, 1e-6, 0.5, 40.0] {
                 for along in [-60.0, -46.0, -20.0, 0.0, 33.0, 80.0] {
                     for p in [[half[0] + reach + out, along], [-half[0] - reach - out, along], [along, half[1] + reach + out], [along, -half[1] - reach - out]] {
-                        assert_eq!(shadow_share(p, half, radii, blur), 0.0, "{name} at {p:?}");
+                        assert_eq!(shadow_share(p, half, radii, blur, 1.0), 0.0, "{name} at {p:?}");
                     }
                 }
             }
@@ -45,10 +43,10 @@ fn a_shadow_is_whole_inside_nothing_outside_and_weaker_further_out() {
 fn a_shadow_fades_out_before_its_reach() {
     for blur in BLURS {
         let half = [200.0, 150.0];
-        let share = shadow_share([half[0] + shadow_reach(blur) - 1e-3, 0.0], half, [12.0; 4], blur);
+        let share = shadow_share([half[0] + shadow_reach(blur) - 1e-3, 0.0], half, [12.0; 4], blur, 1.0);
         assert_eq!(shadow_byte(share, 1.0), 0, "blur {blur}: {share}");
         // (and half the blur out it still shows, so the reach is not simply far too wide)
-        let share = shadow_share([half[0] + blur / 2.0, 0.0], half, [12.0; 4], blur);
+        let share = shadow_share([half[0] + blur / 2.0, 0.0], half, [12.0; 4], blur, 1.0);
         assert!(shadow_byte(share, 1.0) > 10, "blur {blur}: {share}");
     }
 }
@@ -56,50 +54,82 @@ fn a_shadow_fades_out_before_its_reach() {
 #[test]
 fn a_shadow_is_the_same_on_all_four_sides() {
     for blur in BLURS.into_iter().chain([0.0]) {
+        // (without blur a point on an edge belongs to one side only: these lie off them)
+        let aside = if blur > 0.0 { 0.0 } else { 0.013 };
         for (size, radius) in [(40.0, 0.0), (40.0, 12.0), (17.5, 8.75)] {
             for out in [-9.0, -2.5, -0.25, 0.0, 0.5, 3.0, 11.0, 37.0] {
                 for along in [0.0, size * 0.4, size * 0.5, size * 0.55] {
-                    let d = size / 2.0 + out;
-                    let at = |p: [f64; 2]| shadow_share(p, [size / 2.0; 2], [radius; 4], blur);
+                    let (d, along) = (size / 2.0 + out + aside, along + aside);
+                    let at = |p: [f64; 2]| shadow_share(p, [size / 2.0; 2], [radius; 4], blur, 1.0);
                     let sides = [at([d, along]), at([-d, along]), at([along, d]), at([along, -d]), at([-along, d]), at([d, -along])];
                     let name = format!("blur {blur} size {size} radius {radius}, {out} out, {along} along: {sides:?}");
-                    // (left and right to the bit; a side and the next are summed along other axes)
+                    // (left and right to the bit; the next side's corners are asked from their other end)
                     assert_eq!(sides[0], sides[1], "{name}");
                     assert_eq!(sides[2], sides[3], "{name}");
-                    assert!(sides.iter().all(|s| (s - sides[0]).abs() < 1e-6), "{name}");
+                    assert!(sides.iter().all(|s| (s - sides[0]).abs() < 1e-9), "{name}");
                 }
             }
         }
         // A mirrored or turned shadow of mixed corners
         let (half, [tl, tr, br, bl]) = ([22.0, 15.0], [3.0, 0.0, 15.0, 8.0]);
         for k in 0..400 {
-            let p = [(k % 20) as f64 * 3.1 - 30.0, (k / 20) as f64 * 2.7 - 26.0];
-            let share = shadow_share(p, half, [tl, tr, br, bl], blur);
-            assert_eq!(share, shadow_share([-p[0], p[1]], half, [tr, tl, bl, br], blur), "mirrored, blur {blur} at {p:?}");
-            let turned = shadow_share([-p[1], p[0]], [half[1], half[0]], [bl, tl, tr, br], blur);
-            assert!((share - turned).abs() < 1e-6, "turned, blur {blur} at {p:?}: {turned} for {share}");
+            let p = [(k % 20) as f64 * 3.1 - 30.0 + aside, (k / 20) as f64 * 2.7 - 26.0 + aside];
+            let share = shadow_share(p, half, [tl, tr, br, bl], blur, 1.0);
+            assert_eq!(share, shadow_share([-p[0], p[1]], half, [tr, tl, bl, br], blur, 1.0), "mirrored, blur {blur} at {p:?}");
+            let turned = shadow_share([-p[1], p[0]], [half[1], half[0]], [bl, tl, tr, br], blur, 1.0);
+            assert!((share - turned).abs() < 1e-9, "turned, blur {blur} at {p:?}: {turned} for {share}");
         }
     }
 }
 
+/// As Spread closes a hole its shadow stays whole, then fades away at once, whatever the blur: also where the hole is
+/// smaller than a pixel and its corners larger than the blur
+#[test]
+fn a_closing_hole_leaves_no_jump() {
+    for blur in [0.02, 0.1, 0.4, 1.25, 5.0, 25.0] {
+        for round in [0.0, 0.5, 1.0] {
+            let mut last = 1.0;
+            for size in [100.0, 20.0, 2.0, 1.2, 1.0, 0.8, 0.5, 0.2, 0.05, 0.01, 1e-4, 0.0, -1.0] {
+                let half = size / 2.0;
+                let at = |p| hole_share(p, [half; 2], [half * round; 4], blur, 1.0);
+                // Far from the hole all of the strength is left, and it only falls as the hole gets smaller
+                let far = at([half.max(0.0) + 80.0, half.max(0.0) + 80.0]);
+                let name = format!("blur {blur}, a hole of {size}, round {round}: {far} after {last}");
+                assert!((0.0..=last + 1e-9).contains(&far), "{name}");
+                if size > 6.0 * blur {
+                    assert!(far > 0.999, "{name}");
+                }
+                if size <= 0.0 {
+                    assert_eq!(far, 0.0, "{name}");
+                }
+                for p in [[10.5, 10.5], [0.5, 0.5], [0.0, 0.0], [-0.5, 3.0]] {
+                    assert!((0.0..=far + 1e-9).contains(&at(p)), "{name}, {} at {p:?}", at(p));
+                }
+                last = far;
+            }
+            assert_eq!(hole_share([3.0, 1.0], [0.0, 5.0], [0.0; 4], 0.0, 1.0), 1.0);
+        }
+    }
+}
+
+/// Without blur a pixel is in the shadow or it is not, at round corners too
 #[test]
 fn a_shadow_without_blur_is_the_bare_shape() {
     let (w, h, radii) = (41u32, 26u32, [13.0, 0.0, 6.5, 2.0]);
     let half = [w as f64 / 2.0, h as f64 / 2.0];
-    // The same pixels as a frame of that shape
     let frame = corner_coverage(w, h, radii);
     for (k, covered) in frame.iter().enumerate() {
         let p = [(k as u32 % w) as f64 + 0.5 - half[0], (k as u32 / w) as f64 + 0.5 - half[1]];
-        assert_eq!(shadow_share(p, half, radii, 0.0), *covered, "at {p:?}");
+        let share = shadow_share(p, half, radii, 0.0, 1.0);
+        assert!(share == 0.0 || share == 1.0, "{share} at {p:?}");
+        // Its frame's own soft edge is about the same line (the corner's segments lie up to 0.05 px inside its arc here)
+        assert!((share - covered).abs() < 0.65, "{share} at {p:?}, the frame {covered}");
+        assert_eq!(hole_share(p, half, radii, 0.0, 1.0), 1.0 - share);
     }
-    assert!(frame.iter().any(|v| *v > 0.0 && *v < 1.0));
     assert_eq!(shadow_reach(0.0), 0.0);
-    // A little blur is a little away from it
-    for k in 0..600 {
-        let p = [(k % 30) as f64 * 1.7 - 25.0, (k / 30) as f64 * 1.9 - 18.0];
-        let (bare, soft) = (shadow_share(p, half, radii, 0.0), shadow_share(p, half, radii, 0.02));
-        assert!((bare - soft).abs() < 0.08, "{soft} at {p:?}, {bare} without blur");
-    }
+    // A centre on the left or top edge is in it, one on the right or bottom edge is not
+    let at = |p| shadow_share(p, [67.5, 45.0], [0.0; 4], 0.0, 1.0);
+    assert_eq!([[-67.5, 0.0], [67.5, 0.0], [0.0, -45.0], [0.0, 45.0]].map(at), [1.0, 0.0, 1.0, 0.0]);
 }
 
 #[test]
@@ -109,16 +139,60 @@ fn a_shadow_far_larger_than_its_blur_is_whole_in_the_middle() {
         for radius in [0.0, 5.0, 20.0] {
             let half = [reach + radius + 41.0, reach + radius + 2.0];
             for p in [[0.0, 0.0], [30.0, 0.0], [-40.0, 1.0], [12.5, -1.0]] {
-                let share = shadow_share(p, half, [radius; 4], blur);
+                let share = shadow_share(p, half, [radius; 4], blur, 1.0);
                 assert_eq!(share, 1.0, "blur {blur} radius {radius} at {p:?}");
                 assert_eq!(shadow_byte(share, 1.0), 255);
             }
         }
         // And one far smaller than its blur is weak everywhere
         if blur >= 10.0 {
-            let share = shadow_share([0.0, 0.0], [1.0, 1.0], [0.0; 4], blur);
+            let share = shadow_share([0.0, 0.0], [1.0, 1.0], [0.0; 4], blur, 1.0);
             assert!(share > 0.0 && share < 0.1, "blur {blur}: {share}");
         }
+    }
+}
+
+/// Studio's pixels (data/studio/shadow-shapes.json): white shadows of boxes without their frames on a grey (20, or the
+/// shape's `ground`), in device pixels about each box's centre: large, small and thin boxes, unlike corners, corners of
+/// 8 and of 32 segments, inner shadows, also ones whose hole Spread has closed, no blur. And boxes a hair less and a hair
+/// more deep than twice the shadow's reach, between which Studio's shadow jumps, at a device scale of 2 as well
+#[test]
+fn a_shadow_has_studios_strength() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio/shadow-shapes.json");
+    let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    for shape in recorded["shapes"].as_array().unwrap() {
+        let half = [0, 1].map(|i| number(&shape["size"][i]) / 2.0);
+        let radii = [0, 1, 2, 3].map(|i| number(&shape["radii"][i]));
+        let blur = number(&shape["blur"]);
+        let scale = number(shape.get("scale").unwrap_or(&recorded["scale"]));
+        let ground = shape["ground"].as_f64().unwrap_or(20.0);
+        let (mut off, pixels) = (0.0, shape["pixels"].as_array().unwrap());
+        for pixel in pixels {
+            let [x, y, level] = [0, 1, 2].map(|i| number(&pixel[i]));
+            let share = if shape["inset"] == true { hole_share([x, y], half, radii, blur, scale) } else { shadow_share([x, y], half, radii, blur, scale) };
+            let drawn = ground + (255.0 - ground) / 255.0 * f64::from(shadow_byte(share, 1.0));
+            assert!((drawn - level).abs() <= 3.0, "{half:?} {radii:?} blur {blur} at {x}, {y}: {drawn:.1}, Studio {level}");
+            off += (drawn - level).abs();
+        }
+        assert!(off / (pixels.len() as f64) < 1.4, "{half:?} {radii:?} blur {blur}: {:.2} levels off on average", off / pixels.len() as f64);
+    }
+}
+
+/// cargo test --release shadow_speed -- --ignored --nocapture
+#[test]
+#[ignore = "a measurement"]
+fn shadow_speed() {
+    for (half, radius, blur) in [([150.0, 100.0], 12.0, 10.0), ([150.0, 100.0], 0.0, 10.0), ([450.0, 300.0], 36.0, 60.0)] {
+        let reach = shadow_reach(blur);
+        let size = [0, 1].map(|axis: usize| 2 * (half[axis] + reach).ceil() as usize);
+        let started = std::time::Instant::now();
+        let mut sum = 0.0;
+        for k in 0..size[0] * size[1] {
+            let p = [(k % size[0]) as f64 + 0.5 - size[0] as f64 / 2.0, (k / size[0]) as f64 + 0.5 - size[1] as f64 / 2.0];
+            sum += shadow_share(p, half, [radius; 4], blur, 1.0);
+        }
+        println!("{}x{} px, radius {radius}, blur {blur}: {:?} ({sum:.0} px^2)", size[0], size[1], started.elapsed());
     }
 }
 
@@ -142,43 +216,20 @@ fn weights(blur: f64, step: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// An underline's glow is its rect under that filter
 #[test]
-fn a_shadow_is_its_shape_under_the_filter() {
-    let (half, radii) = ([14.0, 9.0], [9.0, 0.0, 3.0, 6.0]);
+fn a_lines_glow_is_its_rect_under_the_filter() {
+    let half = [14.0, 1.5];
     for blur in [2.0, 6.0, 15.0] {
-        // (cells of a sixteenth or a thirty-second of a pixel, so the box's straight sides lie between cells)
+        // (cells of a sixteenth or a thirty-second of a pixel, so the rect's sides lie between cells)
         let filter = weights(blur, if blur > 10.0 { 1.0 / 16.0 } else { 1.0 / 32.0 });
         let whole: f64 = filter.iter().map(|w| w.1).sum();
-        assert!((whole - 1.0).abs() < 0.01, "{whole}");
-        for p in [[0.0, 0.0], [-13.0, -8.0], [-10.0, -9.5], [13.5, -8.5], [13.0, 8.0], [-12.0, 7.5], [-15.0, -2.0], [3.0, 10.5], [17.0, 11.0]] {
-            let mut sum = 0.0;
-            for (dy, wy) in &filter {
-                for (dx, wx) in &filter {
-                    if rounded_box_distance([p[0] + dx, p[1] + dy], half, radii) < 0.0 {
-                        sum += wx * wy;
-                    }
-                }
-            }
-            let (share, sum) = (shadow_share(p, half, radii, blur), sum / whole / whole);
+        for p in [[0.0, 0.0], [-13.0, -1.0], [13.5, 0.5], [-15.0, 2.0], [3.0, 4.5], [17.0, -3.0], [-14.0, 1.5]] {
+            let along = |axis: usize| filter.iter().filter(|(d, _)| (p[axis] + d).abs() < half[axis]).map(|w| w.1).sum::<f64>() / whole;
+            let (share, sum) = (line_glow_share(p, half, blur), along(0) * along(1));
             assert!((share - sum).abs() < 0.25 / 255.0, "blur {blur} at {p:?}: {share}, {sum} added up");
         }
-    }
-}
-
-/// cargo test --release shadow_speed -- --ignored --nocapture
-#[test]
-#[ignore = "a measurement"]
-fn shadow_speed() {
-    for (half, radius, blur) in [([150.0, 100.0], 12.0, 10.0), ([150.0, 100.0], 0.0, 10.0), ([450.0, 300.0], 36.0, 60.0)] {
-        let reach = shadow_reach(blur);
-        let size = [0, 1].map(|axis: usize| 2 * (half[axis] + reach).ceil() as usize);
-        let started = std::time::Instant::now();
-        let mut sum = 0.0;
-        for k in 0..size[0] * size[1] {
-            let p = [(k % size[0]) as f64 + 0.5 - size[0] as f64 / 2.0, (k / size[0]) as f64 + 0.5 - size[1] as f64 / 2.0];
-            sum += shadow_share(p, half, [radius; 4], blur);
-        }
-        println!("{}x{} px, radius {radius}, blur {blur}: {:?} ({sum:.0} px^2)", size[0], size[1], started.elapsed());
+        assert_eq!(line_glow_share([half[0] + glow_reach(blur), 0.0], half, blur), 0.0);
     }
 }
 
@@ -197,9 +248,9 @@ fn a_glow_is_the_shadow_of_a_straight_edge() {
             if d <= -reach.max(0.5) {
                 assert_eq!(share, 1.0, "blur {blur} at {d}");
             }
-            // As beside a side of a box much larger than the blur
-            let side = shadow_share([500.0 + d, 0.0], [500.0, 500.0], [0.0; 4], blur);
-            assert!((share - side).abs() < 1e-12, "blur {blur} at {d}: {share}, {side} beside a box");
+            // As beside a side of a rect much larger than the blur
+            let side = if blur > 0.0 { line_glow_share([500.0 + d, 0.0], [500.0, 500.0], blur) } else { share };
+            assert!((share - side).abs() < 1e-12, "blur {blur} at {d}: {share}, {side} beside a rect");
             last = share;
         }
         assert!((glow_share(0.0, blur) - 0.5).abs() < 1e-12, "blur {blur}: half on the outline");

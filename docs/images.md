@@ -72,7 +72,15 @@ Fixtures: `corners`, `strokes`, `stroke-*`.
 
 A shadow is the frame's shape, with its corners, grown by `Spread`, moved by `Offset` and blurred by `BlurRadius`. Sibling shadows composite sequentially. `Inset`, `ShowBehindParent` and `Mode = Text` are drawn:
 
-- **`Mode = Text`:** with `BlurRadius` 0, the shadow is the text's own glyphs in the shadow's color. Above 0, each glyph glows from a distance field of it, faded by the shadow's `Transparency` before the glyphs' glows blend. Color emoji glow from one field per color layer, in the layer's own color. Rich-text underlines and strikethroughs glow like a shadow of their rect. A `<mark>` highlight does not glow and lies under the glow, which tints it.
+- **Strength** (measured in Studio 0.751.0.7511605, `data/studio/shadow-shapes.json`): Studio does not blur the shape. With `σ = BlurRadius / 2`:
+  - A straight side of a large box fades by the normal distribution's share, as under a Gaussian blur, up to `3σ` out.
+  - The outline is the box grown by `3σ`, its corner radii too. Smaller copies of it, down to the middle of the box, are the lines of equal strength. On an axis where the box is deeper than `max(3σ, radius)` they shrink to the line that far inside the side instead. On an axis no deeper than `3σ` the one GUI pixel in the middle stays, unless the radius is above `3σ`. So the shadow jumps where half the box's side passes `3σ`, by up to 67 of 255 levels with a `BlurRadius` of 1, and Studio's does too (`data/studio/shadow-limit.luau`, at device scales of 1.25 and 2).
+  - The strength falls by the same distribution from `Φ(depth / σ)` in the middle to `Φ(-3)` at the outline, evenly with the copies' scale; `depth` is half the box's shorter side, at most that `max`.
+  - All of it is times `(2Φ(h / σ) - 1) / Φ(h / σ)` per axis, `h` half the box's side there: a small or thin box's shadow is weaker. Below `1.04σ` it is weaker still, by `0.25 (1.04 - h / σ)²` (fitted).
+  - A round corner is straight segments, 8 of them, or 32 at all four corners if one has a radius above 50 (GUI pixels, after `UIScale` and `Spread`; measured at a device scale of 1.25, `data/studio/shadow-corners.luau` and `shadow-corner-rules.luau`).
+  - An `Inset` shadow is what the hole's own shadow leaves of that strength. Once `Spread` has closed the hole nothing is drawn, or without blur the whole frame (`data/studio/shadow-closing.luau`).
+  - With `BlurRadius` 0 the edge is hard: a pixel whose center is in the shape is in the shadow. The outer shadow of a turned frame that is shown behind it is the exception: `r-interface` draws its edge about a pixel soft, which Studio does not.
+- **`Mode = Text`:** with `BlurRadius` 0, the shadow is the text's own glyphs in the shadow's color. Above 0, each glyph glows from a distance field of it, faded by the shadow's `Transparency` before the glyphs' glows blend. Color emoji glow from one field per color layer, in the layer's own color. Rich-text underlines and strikethroughs glow like their rect under a Gaussian blur of `σ`, seen through each pixel's box; Studio's fade differently. A `<mark>` highlight does not glow and lies under the glow, which tints it.
 
 Fixtures: `shadows*`, `shadow-probe-*`.
 

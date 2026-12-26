@@ -1,14 +1,15 @@
 //! What a UIShadow paints: the shadow of a rounded box, blurred by BlurRadius. Every shadow the renderer draws asks these
-//! functions (scene_draw.rs's layers, also the ones their frame cuts, and text.rs's underlines), and the shadow of a
-//! text's glyphs (Mode = Text) asks `glow_share`; the shader draws none.
+//! functions (scene_draw.rs's layers, also the ones their frame cuts), and the shadow of a text (Mode = Text) asks
+//! `glow_share` for its glyphs and `line_glow_share` for its underlines; the shader draws none.
 //!
-//! A shadow is its shape blurred by a Gaussian whose standard deviation is half of BlurRadius (what CSS's box-shadow
-//! does with its blur radius), cut off at 3 standard deviations, and seen through each pixel's box filter. Both
-//! filters work along x and along y apart, so a box's share is a closed product of the two axes' shares. A round
-//! corner takes away from that: the rows it shortens are integrated over the corner, each row's share along x still
-//! closed (E. Wallace, "Fast Rounded Rectangle Shadows"). Past the cut a shadow is exactly 0, and a box larger than the
-//! filter on every side is exactly 1 in its middle.
-use super::edges::{corner_edge, rounded_box_edge};
+//! Measured in Studio 0.751 (data/studio/shadow-shapes.json): a straight side of a large box fades as if blurred by a
+//! Gaussian whose standard deviation is half of BlurRadius (what CSS's box-shadow does with its blur radius), cut off at
+//! 3 standard deviations, taken at each pixel's centre. A whole box is not blurred: Studio scales one outline and gives
+//! each of its copies the strength of a straight side as far out ([`shadow_parts`]). So a shadow is stronger beside a
+//! corner than a blur would make it, a small or thin box's has creases along its middle lines, and a long thin box's is
+//! fainter towards its ends. A text's glow is still a blur, through each pixel's box as well ([`Filter`]).
+use super::coverage::quadrant_radius;
+use super::edges::{TIE, corner_edge};
 
 /// How many standard deviations the Gaussian reaches before it is cut off: what lies past them on one side is 0.13 %
 /// of it, a third of a level of an 8-bit alpha
@@ -18,45 +19,110 @@ const TAIL: f64 = 0.001_349_898_031_630_094_6;
 const KEPT: f64 = 1.0 - 2.0 * TAIL;
 
 /// How far past its box's sides a shadow of `blur` (BlurRadius in device pixels) can paint, in device pixels: its layer
-/// is this much larger on every side. The cut Gaussian's reach and half the pixel; without blur nothing (the bare
-/// shape's layer holds the pixels its edges touch).
+/// is this much larger on every side. The cut Gaussian's reach; without blur nothing (the bare shape's layer holds the
+/// pixels its edges touch).
 pub fn shadow_reach(blur: f64) -> f64 {
-    if blur > 0.0 { Filter::new(blur).reach } else { 0.0 }
+    if blur > 0.0 { CUT * blur / 2.0 } else { 0.0 }
 }
 
 /// The share of its full strength, 0 to 1, that a shadow has at the point `p` from its box's centre. `half`: half the
 /// box's size; `radii`: its corner radii (top left, top right, bottom right, bottom left), at most half its short side
-/// (a larger one is a pill's, as UICorner's are); `blur`: BlurRadius. All in device pixels. An inner shadow paints what
-/// this leaves: 1 less the share of its hole.
-pub fn shadow_share(p: [f64; 2], half: [f64; 2], radii: [f64; 4], blur: f64) -> f64 {
+/// (a larger one is a pill's, as UICorner's are); `blur`: BlurRadius. All in device pixels, `scale` of them a GUI one.
+pub fn shadow_share(p: [f64; 2], half: [f64; 2], radii: [f64; 4], blur: f64, scale: f64) -> f64 {
+    let (strength, share) = shadow_parts(p, half, radii, blur, scale);
+    strength * share
+}
+
+/// The share of its full strength that an inner shadow has at `p`, its hole the box that [`shadow_share`] takes: what
+/// the hole's own shadow leaves of the strength it has in all, so in a small hole it is weaker everywhere. A hole that
+/// Spread has closed has no such strength; without blur nothing is left out (data/studio/shadow-closing.luau)
+pub fn hole_share(p: [f64; 2], half: [f64; 2], radii: [f64; 4], blur: f64, scale: f64) -> f64 {
+    if half[0] <= 0.0 || half[1] <= 0.0 {
+        return if blur > 0.0 { 0.0 } else { 1.0 };
+    }
+    let (strength, share) = shadow_parts(p, half, radii, blur, scale);
+    strength * (1.0 - share)
+}
+
+/// How strong the shadow of a box is in all, and its share of that at `p`.
+///
+/// The outline is the box grown by the shadow's reach, its corners rounded by that much more. Its copies shrink towards
+/// the middle of the box, or on an axis where the box is deeper than `deep` (the reach, or the corner's radius if
+/// larger) towards the line that far inside the side; on an axis no deeper than the reach the GUI pixel in the middle
+/// stays. So the shadow jumps where a side passes twice the reach, as Studio's does: data/studio/shadow-limit.luau.
+/// A copy scaled by `size` is as strong as the point that lies `depth - size * (depth + reach)` inside a straight side,
+/// `depth` the smaller of the two axes' depths: 0 where the copy touches that axis's side, the reach outside it at the
+/// outline.
+fn shadow_parts(p: [f64; 2], half: [f64; 2], radii: [f64; 4], blur: f64, scale: f64) -> (f64, f64) {
     let radii = radii.map(|r| r.max(0.0).min(half[0].min(half[1])));
+    let segments = corner_segments(radii, scale);
     if blur.is_nan() || blur <= 0.0 {
-        // The bare shape, as its frame's own edge paints it
-        return rounded_box_edge(p, half, radii);
+        // The bare shape without soft edges: the pixels whose centres lie in it, one on its left or top edge as well
+        return (1.0, f64::from(in_bare_shape(p.map(|v| v + TIE), half, radii, segments)));
     }
-    let filter = Filter::new(blur);
-    let (x, y) = (p[0].abs(), p[1].abs());
-    if x >= half[0] + filter.reach || y >= half[1] + filter.reach {
-        return 0.0;
+    let (filter, reach) = (Filter::new(blur), shadow_reach(blur));
+    let strength = filter.strength(half[0]) * filter.strength(half[1]);
+    let radius = quadrant_radius(p[0], p[1], radii);
+    let deep = reach.max(radius);
+    let depth = deep.min(half[0]).min(half[1]);
+    // Half the middle that the copies shrink to. (A box thinner than that pixel: no more than keeps an outline around it)
+    let middle = half.map(|h| if h > deep || radius > reach { h - deep } else { (h + 0.6 * reach - 0.4 * radius).min(0.5 * scale) });
+    let [x, y] = [0, 1].map(|axis| (p[axis].abs() - middle[axis]).max(0.0));
+    let [a, b] = [0, 1].map(|axis| half[axis] - middle[axis] + reach);
+    let size = outline_scale([x, y], [a, b], radius + reach, segments);
+    (strength, filter.gaussian_below(depth - size * (depth + reach)))
+}
+
+/// The directions that the straight segments of a round corner face, from one side to the next: Studio draws a shadow's
+/// corners with 8 each, or all four with 32 if one has a radius above 50 GUI pixels (of what is drawn: after UIScale and
+/// Spread). By data/studio/shadow-corners.luau, radii of 4 to 200 at a device scale of 1.25
+fn corner_segments(radii: [f64; 4], scale: f64) -> &'static [[f64; 2]] {
+    static FACING: std::sync::OnceLock<[Vec<[f64; 2]>; 2]> = std::sync::OnceLock::new();
+    let facing = FACING.get_or_init(|| {
+        [8, 32].map(|count| {
+            let step = std::f64::consts::FRAC_PI_2 / f64::from(count);
+            (0..count).map(|k| ((f64::from(k) + 0.5) * step).sin_cos()).map(|(sin, cos)| [cos, sin]).collect()
+        })
+    });
+    // (the slack: a radius of 50 may come out of a UIScale a little larger)
+    &facing[usize::from(radii.into_iter().any(|r| r > 50.0 * scale + 1e-3))]
+}
+
+/// How far from its corner's middle a segment lies, of the radius: its ends are on the arc
+fn segment_depth(segments: &[[f64; 2]]) -> f64 {
+    (std::f64::consts::FRAC_PI_4 / segments.len() as f64).cos()
+}
+
+/// Whether `p` lies in the shape that a shadow without blur draws: the box, each round corner of it straight segments from
+/// side to side (data/studio/shadow-hard.luau: 1969 of the 1972 pixels within 1 px of the corners of 9 shadows, the other
+/// three with their centres on the edge; 64 are wrong by the arc itself)
+fn in_bare_shape(p: [f64; 2], half: [f64; 2], radii: [f64; 4], segments: &[[f64; 2]]) -> bool {
+    let radius = quadrant_radius(p[0], p[1], radii);
+    let [u, v] = [0, 1].map(|axis| p[axis].abs() - half[axis] + radius);
+    if u <= 0.0 || v <= 0.0 {
+        return u.max(v) < radius;
     }
-    let mut share = filter.span(x, half[0]) * filter.span(y, half[1]);
-    // What each round corner takes away, as the corner in the box's quarter of x > 0 and y > 0. In order of size, so a
-    // mirrored shape's shadow sums to the same bits
-    let mut cut = [
-        filter.corner([-p[0], -p[1]], half, radii[0]),
-        filter.corner([p[0], -p[1]], half, radii[1]),
-        filter.corner([p[0], p[1]], half, radii[2]),
-        filter.corner([-p[0], p[1]], half, radii[3]),
-    ];
-    cut.sort_by(f64::total_cmp);
-    share += cut.iter().sum::<f64>();
-    share.clamp(0.0, 1.0)
+    let depth = radius * segment_depth(segments);
+    segments.iter().all(|[cos, sin]| u * cos + v * sin < depth)
+}
+
+/// How much the quarter outline of half size `size` and corner radius `radius`, its corner made of `segments`, is scaled
+/// about the origin for `p` (x and y not below 0) to lie on it. The corner's middle may lie up to 0.6 of the radius
+/// beyond the origin
+fn outline_scale(p: [f64; 2], size: [f64; 2], radius: f64, segments: &[[f64; 2]]) -> f64 {
+    let ([x, y], [a, b]) = (p, [size[0] - radius, size[1] - radius]);
+    let side = (x / size[0]).max(y / size[1]);
+    if x <= side * a || y <= side * b {
+        return side;
+    }
+    let depth = radius * segment_depth(segments);
+    segments.iter().map(|[cos, sin]| (x * cos + y * sin) / (a * cos + b * sin + depth)).fold(side, f64::max)
 }
 
 /// How far past a glyph's outline the shadow of a text (Mode = Text) can paint, in device pixels, for a `blur` of
-/// BlurRadius in device pixels.
+/// BlurRadius in device pixels: the cut Gaussian's reach and half the pixel.
 pub fn glow_reach(blur: f64) -> f64 {
-    shadow_reach(blur)
+    if blur > 0.0 { Filter::new(blur).reach } else { 0.0 }
 }
 
 /// The share of its full strength, 0 to 1, that the shadow of a glyph has at `distance` device pixels from the glyph's
@@ -67,10 +133,16 @@ pub fn glow_share(distance: f64, blur: f64) -> f64 {
         return 0.0;
     }
     if blur.is_nan() || blur <= 0.0 {
-        // (as a straight side of a box: the same edge, its slope 1, so a glow is the shadow of a straight edge)
         return corner_edge(distance, 1.0);
     }
     Filter::new(blur).inside(-distance)
+}
+
+/// The share of its full strength, 0 to 1, that the glow of an underline or a strikethrough has at `p` from the middle of
+/// the line's rect, `half` its size: the rect blurred. (Studio's is another one: neither this nor a frame's shadow fits it)
+pub fn line_glow_share(p: [f64; 2], half: [f64; 2], blur: f64) -> f64 {
+    let filter = Filter::new(blur);
+    filter.span(p[0].abs(), half[0]) * filter.span(p[1].abs(), half[1])
 }
 
 /// A shadow's alpha byte at a pixel: its share there (cut by its frame's edge if it is) times its opacity
@@ -78,8 +150,8 @@ pub fn shadow_byte(share: f64, opacity: f64) -> u8 {
     (share * opacity * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// The filter a shadow is blurred with along one axis: a Gaussian of `sigma` cut off at CUT of them and scaled back to
-/// a whole, then a pixel wide box
+/// The filter a text's glow is blurred with along one axis: a Gaussian of `sigma` cut off at CUT of them and scaled back
+/// to a whole, then a pixel wide box. A frame's shadow takes its strengths from the Gaussian alone
 struct Filter {
     sigma: f64,
     /// How far from its middle the filter reaches
@@ -128,12 +200,6 @@ impl Filter {
         a * s * s * (1.0 + 2.0 * t) + b * t * t * (1.0 + 2.0 * s) + STEP * s * t * (da * s - db * t)
     }
 
-    /// The filter's weight at `t` from its middle (the same on both sides)
-    fn weight(&self, t: f64) -> f64 {
-        let t = t.abs();
-        if t >= self.reach { 0.0 } else { self.gaussian_below(t + 0.5) - self.gaussian_below(t - 0.5) }
-    }
-
     /// The share of the filter about a point `t` inside a straight edge (below 0: outside it) that the edge's side
     /// takes: 0.5 on the edge, and what is missing on one side of it is there on the other
     fn inside(&self, t: f64) -> f64 {
@@ -151,57 +217,15 @@ impl Filter {
         (self.inside(half - t) + self.inside(half + t) - 1.0).max(0.0)
     }
 
-    /// What the round corner of radius `r` of the quarter x > 0, y > 0 of a box takes from the share of its square one
-    /// at `p`, 0 or less: over the corner's rows, the weight of each times what its shorter end leaves out along x
-    fn corner(&self, p: [f64; 2], half: [f64; 2], r: f64) -> f64 {
-        // The corner's circle has its centre at `centre`
-        let centre = [half[0] - r, half[1] - r];
-        let d = [p[0] - centre[0], p[1] - centre[1]];
-        if r <= 0.0 || d[0] <= -self.reach || d[1] <= -self.reach || d[0] >= r + self.reach || d[1] >= r + self.reach {
-            return 0.0;
-        }
-        // A row is an angle of the circle, from 0 at its side to a quarter turn at the box's edge: then the rows near
-        // the edge, where the ends move fastest, are as smooth as the others
-        let at = |row: f64| (row / r).clamp(0.0, 1.0).asin();
-        let (from, to) = (at(d[1] - self.reach), at(d[1] + self.reach));
-        // Where the filter along y or along x bends, so each piece between two of them is smooth
-        let mut bends = [from; 14];
-        let bend = [0.5 - CUT * self.sigma, 0.5 + CUT * self.sigma, 0.5];
-        for (k, b) in bend.into_iter().flat_map(|b| [b, -b]).enumerate() {
-            bends[1 + k] = at(d[1] + b);
-            bends[7 + k] = ((d[0] + b) / r).clamp(0.0, 1.0).acos();
-        }
-        bends[13] = to;
-        bends.iter_mut().for_each(|b| *b = b.clamp(from, to));
-        bends.sort_by(f64::total_cmp);
-        let square = self.inside(half[0] - p[0]);
-        let mut out = 0.0;
-        for pair in bends.windows(2) {
-            let (middle, reach) = ((pair[0] + pair[1]) / 2.0, (pair[1] - pair[0]) / 2.0);
-            if reach <= 0.0 {
-                continue;
-            }
-            for (x, weight) in GAUSS {
-                for angle in [middle - x * reach, middle + x * reach] {
-                    let (sin, cos) = angle.sin_cos();
-                    let row = self.weight(d[1] - r * sin);
-                    if row > 0.0 {
-                        out += weight * reach * r * cos * row * (self.inside(r * cos - d[0]) - square);
-                    }
-                }
-            }
-        }
-        out.min(0.0)
+    /// How strong the shadow of a box is that is `half` deep on one of its axes: such that a long bar of that half height
+    /// is in its middle as strong as the blurred one. Below 1.04 standard deviations Studio's is up to a quarter weaker
+    /// than that: fitted to 18 square boxes of 0.05 to 1.2 of them, within 1 level of 255
+    fn strength(&self, half: f64) -> f64 {
+        let inside = self.gaussian_below(half);
+        let thin = (1.04 - half / self.sigma).max(0.0);
+        (2.0 * inside - 1.0) / inside * (1.0 - 0.25 * thin * thin)
     }
 }
-
-/// Gauss-Legendre's 8 points and weights over -1 to 1, the half above 0
-const GAUSS: [(f64, f64); 4] = [
-    (0.183_434_642_495_649_8, 0.362_683_783_378_362),
-    (0.525_532_409_916_329, 0.313_706_645_877_887_3),
-    (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
-    (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
-];
 
 /// The normal distribution at one place: its share below it, its density, and the integral of the share up to it
 struct Normal {
@@ -213,7 +237,7 @@ struct Normal {
 /// How far apart the table's entries are, in standard deviations: its cubics are exact to about 1e-12
 const STEP: f64 = 1.0 / 128.0;
 
-/// The normal distribution from -CUT to CUT: a shadow asks for it some hundred times a pixel at a round corner
+/// The normal distribution from -CUT to CUT: a shadow asks for it up to three times a pixel, a line's glow eight
 fn normal_table() -> &'static [Normal] {
     static TABLE: std::sync::OnceLock<Vec<Normal>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {

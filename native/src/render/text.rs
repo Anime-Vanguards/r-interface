@@ -2245,15 +2245,15 @@ fn field_quad(x: f64, baseline: f64, bitmap: &GlyphBitmap, k: f64, exact: bool) 
     let quad = [x0, y0, x0 + bitmap.w as f64 * k, y0 + bitmap.h as f64 * k];
     if exact { quad } else { quad.map(snap) }
 }
-/// An underline's or a strikethrough's glow under a text shadow of blur `width` (device px): a shadow of the line's exact
-/// rect (shadows.rs) at `alpha` (0 to 255). The alpha bytes over the rect and the shadow's reach on
+/// An underline's or a strikethrough's glow under a text shadow of blur `width` (device px): the line's exact rect,
+/// blurred (shadows.rs line_glow_share), at `alpha` (0 to 255). The alpha bytes over the rect and the glow's reach on
 /// whole pixels, as (x, y, w, h, bytes).
 fn decoration_glow(exact: [f64; 4], width: f64, alpha: u32) -> (i64, i64, usize, usize, Vec<u8>) {
     let [l, t, r, b] = exact;
     if r <= l || b <= t || alpha == 0 || width <= 0.0 {
         return (0, 0, 0, 0, Vec::new());
     }
-    let reach = super::shadows::shadow_reach(width);
+    let reach = super::shadows::glow_reach(width);
     let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
     let (x0, y0) = ((l - reach).floor() as i64, (t - reach).floor() as i64);
     let (w, h) = (((r + reach).ceil() as i64 - x0) as usize, ((b + reach).ceil() as i64 - y0) as usize);
@@ -2261,7 +2261,7 @@ fn decoration_glow(exact: [f64; 4], width: f64, alpha: u32) -> (i64, i64, usize,
     for py in y0..y0 + h as i64 {
         for px in x0..x0 + w as i64 {
             let p = [px as f64 + 0.5 - cx, py as f64 + 0.5 - cy];
-            let share = super::shadows::shadow_share(p, [(r - l) / 2.0, (b - t) / 2.0], [0.0; 4], width);
+            let share = super::shadows::line_glow_share(p, [(r - l) / 2.0, (b - t) / 2.0], width);
             bytes.push(super::shadows::shadow_byte(share, alpha as f64 / 255.0));
         }
     }
@@ -2348,7 +2348,7 @@ fn field_glow(
             None => points,
         }
     };
-    let reach = super::shadows::shadow_reach(width);
+    let reach = super::shadows::glow_reach(width);
     let bounds = fields.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, f| {
         corners(f).iter().fold(b, |b, [x, y]| [b[0].min(*x), b[1].min(*y), b[2].max(*x), b[3].max(*y)])
     });
