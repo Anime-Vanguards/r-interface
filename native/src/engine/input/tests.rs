@@ -8544,6 +8544,71 @@ CAS:UnbindAllActions()
     context_action_case("nav4", &body);
 }
 
+/// A Cancel's handler that writes the selection itself: both writes' events fire, the outer write's first, and a selection
+/// made anew cancels again (two 0.751 sessions alike, r-engine's probe selection_cancel_writes)
+#[test]
+fn a_selection_written_by_a_cancels_handler_keeps_both_writes_events() {
+    let (lua, engine) = start(800.0, 600.0);
+    run(
+        &lua,
+        &engine,
+        r##"
+local GuiService = game:GetService("GuiService")
+local CAS = game:GetService("ContextActionService")
+local Gui = Instance.new("ScreenGui")
+Gui.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+local A, B = Instance.new("TextButton"), Instance.new("TextButton")
+A.Name, B.Name, B.Position = "A", "B", UDim2.fromOffset(300, 0)
+A.Size, B.Size = UDim2.fromOffset(100, 100), UDim2.fromOffset(100, 100)
+A.Parent, B.Parent = Gui, Gui
+UpdateAll()
+local Lines, OnCancel = {}, nil
+local function Note(Text)
+	table.insert(Lines, `{Text} [{GuiService.SelectedObject and GuiService.SelectedObject.Name}]`)
+end
+for _, Button in { A, B } do
+	Button.SelectionGained:Connect(function() Note(`{Button.Name}.Gained`) end)
+	Button.SelectionLost:Connect(function() Note(`{Button.Name}.Lost`) end)
+end
+GuiService:GetPropertyChangedSignal("SelectedObject"):Connect(function() Note("signal") end)
+CAS:BindAction("Probe", function(_, State)
+	if State == Enum.UserInputState.Cancel then
+		Note("Cancel")
+		local Run = OnCancel
+		OnCancel = nil
+		if Run then
+			Run()
+		end
+	end
+	return Enum.ContextActionResult.Pass
+end, false, Enum.KeyCode.ButtonA)
+local function Case(Handler, Want)
+	OnCancel = nil
+	GuiService.SelectedObject = nil
+	Flush()
+	table.clear(Lines)
+	OnCancel = Handler
+	GuiService.SelectedObject = A
+	Note("written")
+	Flush()
+	local Got = table.concat(Lines, ", ")
+	assert(Got == Want, `got {Got}, want {Want}`)
+end
+Case(nil, "Cancel [A], written [A], A.Gained [A], signal [A]")
+Case(function()
+	GuiService.SelectedObject = nil
+end, "Cancel [A], written [nil], A.Gained [nil], signal [nil], A.Lost [nil], signal [nil]")
+Case(function()
+	GuiService.SelectedObject = nil
+	GuiService.SelectedObject = A
+end, "Cancel [A], Cancel [A], written [A], A.Gained [A], signal [A], A.Lost [A], signal [A], A.Gained [A], signal [A]")
+Case(function()
+	GuiService.SelectedObject = B
+end, "Cancel [A], written [B], A.Gained [B], signal [B], A.Lost [B], B.Gained [B], signal [B]")
+"##,
+    );
+}
+
 /// U-CAS-NAV-CANCEL's nav5 (two 0.747 sessions): every KeyCode bound alone shows the navigation's 18 keys in their order; each
 /// UserInputType, PlayerActions item and string bound alone gets a Cancel for each key it covers; GuiNavigationEnabled switched
 /// during a selection starts no Cancels either way, and the navigation holds the stick and the D-pad only while it is true.

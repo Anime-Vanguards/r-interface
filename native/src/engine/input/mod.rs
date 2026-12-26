@@ -3901,9 +3901,6 @@ fn select(cx: &Cx, gui_service: InstanceId, target: Option<InstanceId>, directio
     if i.key_pressed.get().is_some() && i.key_pressed.get() != target {
         i.key_pressed.set(None);
     }
-    if starts {
-        services::context_actions::selection_started(cx.lua, cx.engine)?;
-    }
     // (a hovered object deselected is Idle until the mouse moves: measured in a 0.747 client with native mouse input, two
     // sessions, ST4b st4_select2's last case, a button selected while hovered; not measured with the D-pad)
     if let Some(old) = old
@@ -3941,6 +3938,11 @@ fn select(cx: &Cx, gui_service: InstanceId, target: Option<InstanceId>, directio
             reached.push(id);
             cx.fire(id, i.n.SelectionChanged, vec![Value::Bool(Some(id) == target), as_value(left), as_value(target)]);
         }
+    }
+    // (last: a Cancel's handler may write the selection itself, and a client fires this write's events before that one's:
+    // two 0.751 sessions alike, r-engine's probe selection_cancel_writes)
+    if starts {
+        services::context_actions::selection_started(cx.lua, cx.engine)?;
     }
     i.sync_pins(cx.engine);
     Ok(())
