@@ -766,6 +766,24 @@ mod tests {
             assert!(records(-10, grouped, json!({"culled":false}), true) > alone, "in a turn taken back, in a group: {grouped}");
         }
     }
+    /// An object that stays outside its clip isn't read again every frame, and draws once it is back inside
+    #[test]
+    fn what_draws_nothing_is_kept_like_the_rest() {
+        let assets = AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
+        let mut scene = SceneStore::default();
+        scene.apply(&json!({"viewport":{"width":40,"height":24,"scale":1},"nodes":[{"id":1,"rect":[2,14,6,6],"clip":[0,0,40,12],"bg":{"color":[1,0,0]}},{"id":2,"rect":[2,4,6,6],"bg":{"color":[1,0,0]}}],"layers":[{"draw":[1,2]}],"fonts":[],"images":[]})).unwrap();
+        let mut draw = DrawPreparer::new();
+        draw.prepare(&scene, &assets).unwrap();
+        for x in 3..5 {
+            scene.apply(&json!({"delta":{"nodes":[{"id":2,"rect":[x,4,6,6],"bg":{"color":[1,0,0]}}]}})).unwrap();
+            draw.prepare(&scene, &assets).unwrap();
+            assert_eq!(draw.last_stats().retained_walk_hits, 1);
+        }
+        // back in its clip it draws again
+        scene.apply(&json!({"delta":{"nodes":[{"id":1,"rect":[2,4,6,6],"clip":[0,0,40,12],"bg":{"color":[1,0,0]}}]}})).unwrap();
+        let count = |packet: &RenderPacket| packet.passes.iter().flat_map(|pass| &pass.batches).map(|batch| batch.record_offsets.len()).sum::<usize>();
+        assert_eq!(count(&draw.prepare(&scene, &assets).unwrap()), 2);
+    }
 }
 
 /// Whether a ViewportFrame's fill is drawn as part of its image: Studio draws the frame's world into a target
@@ -2083,15 +2101,7 @@ impl DrawPreparer {
             let id = entry.as_i64().unwrap_or(0);
             // A node the same as when last frame drew it here: its records again, without reading it
             if id > 0 && self.walk_retained && !self.changed_nodes.contains(&(id as u64)) {
-                let context = super::node_records::RecordContext {
-                    origin: ctx.origin,
-                    target_size: [ctx.width, ctx.height],
-                    scale: self.scale,
-                    text_scale: self.text_scale,
-                    in_group: skip_group == Some(id as u64),
-                    part: NodePart::All,
-                    shadows: 0,
-                };
+                let context = self.whole_node(ctx, skip_group == Some(id as u64));
                 if let Some(index) = self.drawn_id_hit(id as u64, &context, assets) {
                     let before = &self.drawn_before[index];
                     before.records.append_to(&mut self.packet.texels, &mut ctx.batches);
@@ -2114,6 +2124,11 @@ impl DrawPreparer {
             };
             let node = owner.as_ref();
             if left_out(node) {
+                // (kept like the others, so that one that stays out isn't read again every frame)
+                if id > 0 {
+                    let context = self.whole_node(ctx, skip_group == Some(id as u64));
+                    self.draws_nothing(id as u64, owner, context);
+                }
                 continue;
             }
             if id < 0 {
@@ -2125,6 +2140,34 @@ impl DrawPreparer {
             }
         }
         Ok(())
+    }
+    /// The context of a whole node's records in the walk, without exact shadow boxes
+    fn whole_node(&self, ctx: &BuildContext, in_group: bool) -> super::node_records::RecordContext {
+        super::node_records::RecordContext {
+            origin: ctx.origin,
+            target_size: [ctx.width, ctx.height],
+            scale: self.scale,
+            text_scale: self.text_scale,
+            in_group,
+            part: NodePart::All,
+            shadows: 0,
+        }
+    }
+    /// Keeps empty records for a node that draws nothing
+    fn draws_nothing(&mut self, id: u64, owner: &std::sync::Arc<Value>, context: super::node_records::RecordContext) {
+        use super::node_records::RecordedNode;
+        static EMPTY: std::sync::OnceLock<std::sync::Arc<RecordedNode>> = std::sync::OnceLock::new();
+        let records = EMPTY
+            .get_or_init(|| std::sync::Arc::new(RecordedNode::capture(&[], &[], 0).expect("empty records")))
+            .clone();
+        self.stats.offscreen_nodes += 1;
+        self.drawn.push(DrawnNode {
+            id,
+            node: std::sync::Arc::as_ptr(owner) as usize,
+            context,
+            records,
+            asset_dependent: false,
+        });
     }
     pub(crate) fn draw_node(
         &mut self,
@@ -2183,18 +2226,7 @@ impl DrawPreparer {
             && ctx.origin == [0., 0.]
             && node_offscreen(node, self.scale, ctx.width, ctx.height)
         {
-            static EMPTY: std::sync::OnceLock<std::sync::Arc<RecordedNode>> = std::sync::OnceLock::new();
-            let records = EMPTY
-                .get_or_init(|| std::sync::Arc::new(RecordedNode::capture(&[], &[], 0).expect("empty records")))
-                .clone();
-            self.stats.offscreen_nodes += 1;
-            self.drawn.push(DrawnNode {
-                id,
-                node: std::sync::Arc::as_ptr(owner) as usize,
-                context,
-                records,
-                asset_dependent: false,
-            });
+            self.draws_nothing(id, owner, context);
             self.stats.node_cache_ms += cache_started.elapsed().as_secs_f64() * 1000.;
             return Ok(());
         }
