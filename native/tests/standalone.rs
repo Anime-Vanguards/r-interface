@@ -729,7 +729,7 @@ fn checkout_sweep_reports_renderer_startup_once_per_worker() {
         let mut command = install.command();
         command
             .env_remove("R_INTERFACE_SWEEP_ISOLATED")
-            .args(["sweep", "--offline", "--jobs", "1", "--project"])
+            .args(["sweep", "--offline", "--jobs", "1", "--timeout", "3600", "--project"])
             .arg(&install.project)
             .arg("--roots")
             .arg(&roots)
@@ -778,7 +778,7 @@ fn installed_sweep_and_diff_run_without_node() {
     let out = install.dir.join("sweep");
     let output = install
         .command()
-        .args(["sweep", "--no-png", "--offline", "--jobs", "2", "--out"])
+        .args(["sweep", "--no-png", "--offline", "--jobs", "2", "--timeout", "3600", "--out"])
         .arg(&out)
         .output_locked()
         .unwrap();
