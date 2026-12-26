@@ -65,7 +65,8 @@ fn shadow_parts(p: [f64; 2], half: [f64; 2], radii: [f64; 4], blur: f64, scale: 
     let radius = quadrant_radius(p[0], p[1], radii);
     let deep = reach.max(radius);
     let depth = deep.min(half[0]).min(half[1]);
-    // Half the middle that the copies shrink to. (A box thinner than that pixel: no more than keeps an outline around it)
+    // Half the middle that the copies shrink to. (A box thinner than that pixel: no more than keeps an outline around it.
+    // No recording settles its 0.6 and 0.4: they only matter for a box about a pixel thin with a very small blur)
     let middle = half.map(|h| if h > deep || radius > reach { h - deep } else { (h + 0.6 * reach - 0.4 * radius).min(0.5 * scale) });
     let [x, y] = [0, 1].map(|axis| (p[axis].abs() - middle[axis]).max(0.0));
     let [a, b] = [0, 1].map(|axis| half[axis] - middle[axis] + reach);
@@ -219,7 +220,8 @@ impl Filter {
 
     /// How strong the shadow of a box is that is `half` deep on one of its axes: such that a long bar of that half height
     /// is in its middle as strong as the blurred one. Below 1.04 standard deviations Studio's is up to a quarter weaker
-    /// than that: fitted to 18 square boxes of 0.05 to 1.2 of them, within 1 level of 255
+    /// than that: fitted to 18 square boxes of 0.05 to 1.2 of them, within 1 level of 255. data/studio/shadow-shapes.json
+    /// holds 16 boxes thinner than 1.04, 7 of them square or nearly
     fn strength(&self, half: f64) -> f64 {
         let inside = self.gaussian_below(half);
         let thin = (1.04 - half / self.sigma).max(0.0);
