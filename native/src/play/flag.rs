@@ -507,7 +507,7 @@ mod tests {
     /// replay sets every engine setting of the process, other tests' among them.
     #[test]
     fn a_bundle_replays_with_the_runs_engine_settings() {
-        if !crate::test_process::alone("play::flag::tests::a_bundle_replays_with_the_runs_engine_settings") {
+        if !crate::play::test_process::alone("play::flag::tests::a_bundle_replays_with_the_runs_engine_settings") {
             return;
         }
         // SAFETY: this process runs this one test

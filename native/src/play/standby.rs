@@ -1861,7 +1861,7 @@ end)
     /// process of its own: every place other tests have open meanwhile asks for the switch.)
     #[test]
     fn only_a_place_the_player_opens_writes_down_what_it_used() {
-        if !crate::test_process::alone("play::standby::tests::only_a_place_the_player_opens_writes_down_what_it_used") {
+        if !crate::play::test_process::alone("play::standby::tests::only_a_place_the_player_opens_writes_down_what_it_used") {
             return;
         }
         let dir = crate::test_dirs::unique("remembers");

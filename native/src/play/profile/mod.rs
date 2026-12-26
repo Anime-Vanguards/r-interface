@@ -1200,7 +1200,7 @@ mod tests {
     /// (in a process of its own: its variables would stay for the tests that come after)
     #[test]
     fn the_engine_env_leaves_out_the_profiles_own_and_secrets() {
-        if !crate::test_process::alone("play::profile::tests::the_engine_env_leaves_out_the_profiles_own_and_secrets") {
+        if !crate::play::test_process::alone("play::profile::tests::the_engine_env_leaves_out_the_profiles_own_and_secrets") {
             return;
         }
         // SAFETY: this process runs this one test
