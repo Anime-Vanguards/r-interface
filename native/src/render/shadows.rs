@@ -1,6 +1,7 @@
 //! What a UIShadow paints: the shadow of a rounded box, blurred by BlurRadius. Every shadow the renderer draws asks these
 //! functions (scene_draw.rs's layers, also the ones their frame cuts), and the shadow of a text (Mode = Text) asks
-//! [`Glow`] for its glyphs and `line_glow_share` for its underlines; the shader draws none.
+//! [`Glow`] for its glyphs and `line_glow_share` for its underlines; the shader draws only a turned frame's shadow without
+//! blur, from [`bare_outline`].
 //!
 //! Measured in Studio 0.751 (data/studio/shadow-shapes.json): a straight side of a large box fades as if blurred by a
 //! Gaussian whose standard deviation is half of BlurRadius (what CSS's box-shadow does with its blur radius), cut off at

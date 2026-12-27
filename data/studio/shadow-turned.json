@@ -1,4 +1,16 @@
 {
+	"_about": [
+		"What Studio draws at the edges of a turned UIShadow without blur. shapes: a shadow's scene and cell (scenes names the files), the",
+		"degrees it is turned (\"-90 in 90\": in a holder turned back) and whether it is Inset or cut (ShowBehindParent off); node: its frame as",
+		"r-interface exports it, without a fill; pixels: each is [x, y, level], a device pixel from the scene's top left corner and",
+		"how bright Studio draws it, 254 in the shadow (white on black) and 0 beside it.",
+		"",
+		"Read from captures of an unmodified Studio (graphics quality level 21): two Edit mode takes from separate sessions and one of a",
+		"play test's client. The pixels are picked, at most 73 a shape: most lie within 2 px of an edge of the shadow or its frame, many",
+		"with their centre on it, and the rest further in or out. Those on a frame's own soft edge, which have levels in between, are left out.",
+		"",
+		"Used by render::scene_draw::tests::a_turned_shadow_has_studios_edges."
+	],
 	"studio": "Roblox Studio 0.751.0.7511605",
 	"scale": 1.25,
 	"scenes": "shadow-hard.luau (cells) and shadow-turns.luau (rows and columns)",

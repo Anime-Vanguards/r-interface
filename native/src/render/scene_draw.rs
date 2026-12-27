@@ -4147,8 +4147,7 @@ impl DrawPreparer {
         // pixel whose centre lies in one is in it
         let hard = (blur <= 0. && !p.snapped).then(|| {
             let on_grid = |[cx, cy]: [f64; 2], outline: Vec<[f64; 2]>| -> Vec<[i64; 2]> {
-                let grid = |at: f64| (at * 256. + 0.5).floor() as i64;
-                outline.iter().map(|p| apply(about, cx + p[0], cy + p[1])).map(|p| [grid(p[0] - x), grid(p[1] - y)]).collect()
+                outline.iter().map(|p| apply(about, cx + p[0], cy + p[1])).map(|p| [grid_place(p[0] - x), grid_place(p[1] - y)]).collect()
             };
             let half = [frame.w / 2., frame.h / 2.];
             let shape = super::shadows::bare_outline([w / 2., h / 2.], shape_radii, scale);

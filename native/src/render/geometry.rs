@@ -272,6 +272,12 @@ pub fn grid_inside(q: &[[i64; 2]; 4], px: i64, py: i64) -> bool {
         v > 0 || (v == 0 && ((e[1] == 0 && e[0] > 0) || e[1] < 0))
     })
 }
+/// A place on the 1/256 px grid, for the corners of an outline: held to 2^40 (2^32 px), far past any target, so the
+/// differences and products of two of them stay whole numbers
+pub fn grid_place(at: f64) -> i64 {
+    const FAR: f64 = (1i64 << 40) as f64;
+    (at * 256. + 0.5).floor().clamp(-FAR, FAR) as i64
+}
 /// The pixels of row `row` whose centres lie in an outline, its corners (in order) in 1/256 px from the corner of pixel
 /// (0, 0): grid_inside's rule, for a shape with any number of corners that a row crosses once on each side.
 pub fn grid_span(outline: &[[i64; 2]], row: i64) -> std::ops::Range<i64> {
@@ -551,6 +557,19 @@ mod tests {
             }
         }
         assert_eq!(grid_span(&[], 0), 0..0);
+    }
+    #[test]
+    fn an_outlines_corners_lie_on_the_grid_however_far_they_are() {
+        assert_eq!([0.0, 1.0, -1.0, 0.001, 0.002, 31250.5].map(grid_place), [0, 256, -256, 0, 1, 8_000_128]);
+        for far in [1e10, 1e17, f64::MAX, f64::INFINITY] {
+            assert_eq!([far, -far].map(grid_place), [1 << 40, -1 << 40]);
+            // a square on its corner about the pixels: its middle rows hold them
+            let outline = [[0., -far], [far, 0.], [0., far], [-far, 0.]].map(|p| p.map(grid_place));
+            for row in [-1000, 0, 1000] {
+                let span = grid_span(&outline, row);
+                assert!(span.start < -20_000 && span.end > 20_000, "{far}: {span:?} in row {row}");
+            }
+        }
     }
     #[test]
     fn device_ties() {
