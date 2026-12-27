@@ -565,6 +565,24 @@ mod tests {
         let middle = bytes[(h / 2 * w + w / 2) * 4];
         assert!((178..=182).contains(&middle), "{middle}");
     }
+    /// A stroke's layer holds the pixels past its box that its soft edge can reach, which grow with the scale
+    #[test]
+    fn a_strokes_layer_holds_its_margin() {
+        let assets = AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
+        for (scale, pad) in [(1., 2.), (8., 2.), (24., 4.), (64., 8.)] {
+            for matrix in [Value::Null, json!([0, 1, -1, 0, 14, 0])] {
+                let mut scene = SceneStore::default();
+                let node = json!({"id":1,"rect":[4,4,6,6],"matrix":matrix,"corner":1,"strokes":[{"thickness":2,"color":[1,1,1],"position":"Outer","joins":"Round"}]});
+                scene.apply(&json!({"viewport":{"width":14,"height":14,"scale":scale},"nodes":[node],"layers":[{"draw":[1]}],"fonts":[],"images":[]})).unwrap();
+                let packet = DrawPreparer::new().prepare(&scene, &assets).unwrap();
+                let records: Vec<_> = packet.passes.iter().flat_map(|pass| &pass.batches).flat_map(|batch| &batch.record_offsets).collect();
+                let [at] = records[..] else { panic!("{} records at {scale}x", records.len()) };
+                let bounds = packet.texels[*at as usize].map(f64::from);
+                assert_eq!(bounds, [2. * scale - pad, 2. * scale - pad, 12. * scale + pad, 12. * scale + pad], "at {scale}x, {matrix}");
+                assert!(pad > super::super::edges::stroke_margin(scale) + 0.5);
+            }
+        }
+    }
     /// stroke_strip_pixels against the whole field shaded where there is coverage, then premultiplied (the path it
     /// replaces): round and square corners, Inner, Center and Outer, a fading gradient
     #[test]
@@ -4028,16 +4046,10 @@ impl DrawPreparer {
                 Some((transform, _)) => transform,
                 None => node_transform(node, ctx.origin, self.scale),
             };
-            let extent = transformed_extent(
-                m,
-                Rect::new(
-                    rect.x - outward - 2.,
-                    rect.y - outward - 2.,
-                    rect.w + 2. * outward + 4.,
-                    rect.h + 2. * outward + 4.,
-                ),
-            );
-            // The stroke's device-space layer, 2 px past the stroke, clamped to the canvas drawn into
+            // The stroke's device-space layer, at least 2 px past the stroke and a pixel past its margin, clamped to the canvas
+            // drawn into
+            let reach = outward + 1. + super::edges::stroke_margin(self.scale).ceil().max(1.);
+            let extent = transformed_extent(m, Rect::new(rect.x - reach, rect.y - reach, rect.w + 2. * reach, rect.h + 2. * reach));
             let x = extent[0].floor().max(-2.);
             let y = extent[1].floor().max(-2.);
             let w = (extent[2].ceil().min(ctx.width as f64 + 2.) - x).max(0.) as u32;
@@ -4053,9 +4065,10 @@ impl DrawPreparer {
             let rgb = color(&stroke["color"], [1.; 3]).map(quantize);
             let limit = limit.unwrap_or((rect.w / 2.).min(rect.h / 2.));
             let position = position.to_string();
-            // A soft Round join takes its slope per 2 x 2 block of screen pixels (coverage::square_stroke_alpha): its layer
-            // depends on which of the four places in a block it starts at
-            let parity = if square && joins == "Round" && outward > 0. && super::coverage::corner_blocks_enabled() {
+            // A soft outer edge can take its slope per 2 x 2 block of screen pixels: its layer then depends on which of the
+            // four places in a block it starts at
+            let reach = [outward, thickness - outward];
+            let parity = if super::coverage::stroke_follows_blocks(radii, limit, reach, &position, joins) {
                 [x, y].map(|v| (v as i64).rem_euclid(2))
             } else {
                 [0, 0]
@@ -4978,7 +4991,7 @@ fn node_extent(node: &Value, scale: f64) -> Option<[f64; 4]> {
     let mut pad: f64 = 4. + number(&node["border"]["size"], 0.).abs() * scale;
     let mut stroke_pad: f64 = 0.;
     for stroke in array(&node["strokes"]) {
-        let grow = (number(&stroke["thickness"], 0.).abs() + number(&stroke["borderOffset"], 0.).abs()) * scale;
+        let grow = (number(&stroke["thickness"], 0.).abs() + number(&stroke["borderOffset"], 0.).abs()) * scale + super::edges::stroke_margin(scale);
         stroke_pad = stroke_pad.max(grow);
     }
     pad += stroke_pad + 4.;

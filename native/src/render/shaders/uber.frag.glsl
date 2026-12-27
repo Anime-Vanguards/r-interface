@@ -8,7 +8,7 @@
 // calibrated arithmetic and its evaluation order as they are.
 #version 450
 // Variants (gpu.rs Pipelines: one pipeline per variant, all from this source). R_INTERFACE_KINDS_CORE keeps the kinds 1, 15
-// and 18 in main, R_INTERFACE_KINDS_IMAGE 6 and 7, R_INTERFACE_KINDS_EFFECTS 3 and 5, R_INTERFACE_KINDS_COMPOSITE 11 and 17; with
+// and 18 in main, R_INTERFACE_KINDS_IMAGE 6 and 7, R_INTERFACE_KINDS_EFFECTS 3, R_INTERFACE_KINDS_COMPOSITE 11 and 17; with
 // none defined main draws every kind. What a variant leaves out is whole kinds: the arithmetic of the kinds it
 // keeps is the text below, the same in every variant. R_INTERFACE_DATA_BUFFER reads the records from a storage buffer
 // (desktop) in place of the record texture (WebGL2, GLES).
@@ -184,7 +184,7 @@ ivec3 unpackRgb(float packed) {
 }
 
 // No record holds a gradient paint any more: every UIGradient is shaded on the CPU by its field (gradients.rs
-// GradientMesh), so the gradient code below and kind 5 are never reached.
+// GradientMesh), so the gradient code below is never reached.
 // Gradients, as Chrome 153's Skia (Ganesh) shades a canvas linear gradient (GrGradientShader.cpp):
 //   - LinearLayout: t = coord.x + 0.00001, coord = the float32 pts-to-unit matrix times the local
 //     coordinate (interpolated from the quad's vertices when the record is the gradient's own quad)
@@ -283,41 +283,14 @@ vec4 paintFloat(int p, vec2 X) {
 // The paint as a canvas layer stores it (8-bit premultiplied) is conv12(paintFloat): exact bytes / 255
 // convert back to the same bytes
 
-// Edges: how much of a pixel the edge of a rounded shape or a border stroke covers, one function per kind of edge, the
-// same as edges.rs (its comments say what each is given and why). `d` is in device pixels from the pixel's centre
-// to the edge, below 0 on the painted side. The answer is the share of the pixel a box filter puts on the painted
-// side: a ramp from 1 at d = -0.5 to 0 at d = 0.5.
-
-float edgeRamp(float d) {
-	return clamp(0.5 - d, 0.0, 1.0);
-}
+// Edges: how much of a pixel the edge of a rounded shape covers, the same as edges.rs (its comments say why). `d` is in
+// device pixels from the pixel's centre to the edge, below 0 on the painted side.
 
 // A filled rounded shape's edge: a smoothstep over the distance's slope across one pixel and down one (fwidth), as edges.rs's
 float cornerEdge(float d, float slope) {
 	float s = slope > 0.0 ? slope : 1.0;
 	float t = clamp(0.5 - d / s, 0.0, 1.0);
 	return t * t * (3.0 - 2.0 * t);
-}
-
-float strokeOuterEdge(float d, float radius, float width, float pixelScale) {
-	return edgeRamp(d);
-}
-
-float strokeInnerEdge(float d, float radius, float width, float pixelScale) {
-	return edgeRamp(d);
-}
-
-// A stroke's coverage: the outer shape's share of the pixel less the hole's, which is strokeHole's at most
-float strokeCover(float outer, float inner, float hole) {
-	return max(outer - min(1.0 - inner, hole), 0.0);
-}
-
-// The most of one pixel that a stroke's whole hole can fill (cutCorners: its inner corners are bevelled)
-float strokeHole(vec2 halfSize, float inward, bool cutCorners) {
-	vec2 side = clamp(2.0 * (halfSize - inward), vec2(0.0), vec2(1.0));
-	float most = side.x * side.y;
-	float gap = clamp((halfSize.x + halfSize.y - 3.0 * inward) * 1.4142135623730951, 0.0, 1.0);
-	return cutCorners ? min(most, gap * gap) : most;
 }
 
 float quadrantRadius(vec2 p, vec4 radii) {
@@ -509,100 +482,6 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 	}
 	ivec4 layer = conv12(gPaint);
 	return fromBytes(mulDiv255(layer, mask));
-}
-
-// The distance of the screen's point X from the outline of a box about the centre c of a border stroke's rect
-float strokeDistance(vec4 m, vec4 t, vec2 X, vec2 c, vec2 halfSize, float r) {
-	return boxDistance(toLocal(m, t, X) - c, halfSize, r);
-}
-
-// The coverage of a border stroke around a square frame at the screen pixel centred on X: coverage.rs
-// square_stroke_alpha, whose comments say why (a bevel's ties: 1/4096 px down, twice that to the right). inHole, inOuter:
-// whether the quads of its hole and of its outer box, on the 1/256 px grid, hold the pixel (gridQuad)
-float squareStroke(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 prm, bool inHole, bool inOuter) {
-	float outward = prm.x, inward = prm.y;
-	int flags = int(prm.w);
-	bool roundJoin = (flags & 1) != 0, bevel = (flags & 2) != 0, inner = (flags & 4) != 0;
-	vec2 p = toLocal(m, t, X + vec2(0.00048828125, 0.000244140625)) - c;
-	vec2 q = halfSize - abs(p);
-	if (!inOuter || (inHole && !(bevel && inner && q.x + q.y < 3.0 * inward))) {
-		return 0.0;
-	}
-	if (bevel && outward > 0.0 && q.x + q.y + outward < 0.0) {
-		return 0.0;
-	}
-	if (!roundJoin || outward <= 0.0) {
-		return 1.0;
-	}
-	vec2 outer = halfSize + outward;
-	float r = outward + 0.5;
-	float slope;
-	if ((flags & 32) != 0) {
-		vec2 g = boxGradient(toLocal(m, t, X) - c, outer, r);
-		slope = abs(g.x * m.x + g.y * m.y) + abs(g.x * m.z + g.y * m.w);
-	} else {
-		vec2 b = floor(X * 0.5) * 2.0 + 0.5;
-		float corner = strokeDistance(m, t, b, c, outer, r);
-		float across = strokeDistance(m, t, b + vec2(1.0, 0.0), c, outer, r);
-		float down = strokeDistance(m, t, b + vec2(0.0, 1.0), c, outer, r);
-		slope = abs(across - corner) + abs(down - corner);
-	}
-	return cornerEdge(strokeDistance(m, t, X, c, outer, r), slope);
-}
-
-// The coverage of a border stroke at the screen pixel centred on X, which toLocal (m, t) takes to the space of its rect
-// (centre c, half size halfSize, corner radii (tl, tr, br, bl), all 0 only for a stroke too long for squareStroke)), prm =
-// (outward, inward, device px per GUI px, flags: 1 round joins, 2 bevel, 4 inner, 32 the exact slope): the steps of
-// coverage.rs border_stroke_alpha (edges.rs's tests hold the two together)
-float strokeCoverage(vec2 X, vec4 m, vec4 t, vec2 c, vec2 halfSize, vec4 radii, vec4 prm) {
-	vec2 p = toLocal(m, t, X) - c;
-	float outward = prm.x, inward = prm.y, width = outward + inward;
-	int flags = int(prm.w);
-	bool roundJoin = (flags & 1) != 0, bevel = (flags & 2) != 0, inner = (flags & 4) != 0;
-	float r = quadrantRadius(p, radii);
-	float outerRadius = roundJoin || inner ? r + outward : 0.0;
-	float innerRadius = roundJoin || !inner ? max(r - inward, 0.0) : 0.0;
-	float outside = boxDistance(p, halfSize + outward, outerRadius);
-	float hole = boxDistance(p, halfSize - inward, innerRadius);
-	if (bevel) {
-		// How far inside the rect's sides the pixel is, both added
-		float within = halfSize.x - abs(p.x) + halfSize.y - abs(p.y);
-		if (outward > 0.0) {
-			float legs = r == 0.0 && inward > 0.0 ? outward : width;
-			float past = legs - within - 2.0 * outward;
-			if (r > 0.0) {
-				if (past > 0.000244140625) {
-					return 0.0;
-				}
-			} else {
-				outside = max(outside, past * 0.7071067811865476);
-			}
-		}
-		if (inner) {
-			hole = max(hole, (3.0 * inward - within) * 0.7071067811865476);
-		}
-	}
-	float most = strokeHole(halfSize, inward, bevel && inner);
-	return strokeCover(strokeOuterEdge(outside, outerRadius, width, prm.z), strokeInnerEdge(-hole, innerRadius, width, prm.z), most);
-}
-
-// STROKE (a turned border stroke with a UIGradient; every other one is a layer from coverage.rs border_stroke_alpha,
-// whose geometry this repeats): rect edges (X0, Y0, X1, Y1) in local space, radii, (outward, inward, device px per GUI
-// px, flags: 1 round joins, 2 bevel, 4 inner, 32 exact slope), inverse (a, b, c, d), (e, f, ox, oy) to local space, (0, 0, 0,
-// vertex alpha byte alpha8), (1, a square frame's quads: the record's texel where the hole's corners start, then
-// the outer box's, two texels each, 0: none; 0, 0), gradient paint (source-in over the stroke layer)
-vec4 kindStroke(ivec2 P, vec2 X) {
-	vec4 edges = rec(3), radii = rec(4), prm = rec(5), style = rec(8);
-	vec2 halfSize = (edges.zw - edges.xy) * 0.5;
-	int quads = int(rec(9).y);
-	float a = quads > 0 ? squareStroke(X, rec(6), rec(7), edges.xy + halfSize, halfSize, prm, gridQuad(quads, P), gridQuad(quads + 2, P))
-		: strokeCoverage(X, rec(6), rec(7), edges.xy + halfSize, halfSize, radii, prm);
-	int a8 = int(floor(a * style.w + 0.5));
-	if (a8 <= 0) {
-		DISCARD
-	}
-	ivec4 g = conv12(gPaint);
-	return fromBytes(mulDiv255(g, a8));
 }
 
 // Correctly rounded float32 division x / y for x >= 0, y > 0 (normal numbers), as the CPU's
@@ -1233,8 +1112,6 @@ void main() {
 #ifndef R_INTERFACE_NO_EFFECTS
 	if (kind == 3) {
 		paintAt = 9;
-	} else if (kind == 5 && rec(9).x > 0.5) {
-		paintAt = 10;
 	}
 #endif
 	if (paintAt > 0) {
@@ -1248,7 +1125,6 @@ void main() {
 #endif
 #ifndef R_INTERFACE_NO_EFFECTS
 		case 3: outColor = kindRotated(P, X); break;
-		case 5: outColor = kindStroke(P, X); break;
 #endif
 #ifndef R_INTERFACE_NO_IMAGE
 		case 6: outColor = kindImage(P, X); break;
