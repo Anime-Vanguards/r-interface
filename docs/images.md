@@ -17,7 +17,7 @@ Every rect, clip region, border, and image quad snaps to physical device pixels 
 An element turned a whole turn (`Rotation` 360, -360, 720, or 180 under a parent turned 180) is drawn as a turned one
 instead: its edges stay where they are, and a pixel whose centre is on its left or top edge is drawn and one on its right
 or bottom edge is not (`fixtures/rotation-probe-whole.luau`). A turn that cancels to an `AbsoluteRotation` of 0 draws
-unturned.
+unturned, also a `CanvasGroup`'s (`data/studio/group-turned-back.luau`).
 
 Fixtures: `image-probe-ties`, `snap-probe-ties1x`.
 

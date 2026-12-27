@@ -188,7 +188,7 @@ impl DrawPreparer {
         }
         // The group's matrix on the screen, before it is taken into an outer turned group's space
         let turn: Transform = std::array::from_fn(|i| component(&node["matrix"], i, IDENTITY[i]));
-        let local = self.localized(node);
+        let local = self.unturned(node);
         let node = local.as_ref().unwrap_or(node);
         // The group's own UIShadows are drawn on the target outside its texture (not tinted, faded or cut
         // by the group) and before the opacity test: a group whose alpha8(1 - GroupTransparency) is 0 still
@@ -415,7 +415,7 @@ impl DrawPreparer {
                 if inner.is_some_and(|inner| left_out(inner, screen)) {
                     continue;
                 }
-                let local = inner.and_then(|inner| self.localized(inner));
+                let local = inner.and_then(|inner| self.unturned(inner));
                 let inner = local.as_ref().or(inner);
                 // Descendants keep only the clips inside the group (texture_clip_node)
                 let owned = inner.and_then(|inner| texture_clip_node(inner, node, self.scale, resampled));
@@ -1044,6 +1044,13 @@ impl DrawPreparer {
         Some(moved)
     }
 
+    /// A group as it is composited: inside a turned group in that one's axes (`localized`), and one whose turn its parents
+    /// cancel as the unturned group at its place on the screen, snapped to whole pixels and not filtered
+    /// (data/studio/group-turned-back.luau). None: the group as it is.
+    fn unturned(&self, group: &Value) -> Option<Value> {
+        self.localized(group).or_else(|| super::images::translated_image_node(group))
+    }
+
     /// The texture of a turned group over its unturned rect (`level`), drawn through the group's matrix as a
     /// turned image is (image_records.rs turned_quads_record): GroupColor3 as the tint, the opacity as the fade,
     /// the UIGradient and the corner radii as an image's
@@ -1563,6 +1570,32 @@ mod tests {
         let packet = prepared(nodes, serde_json::json!([{"group":1,"draw":[1]}]), None);
         let texture = records(&packet, pass_of(&packet, 182, 137));
         assert_eq!(texture.first().map(|r| (r.0, r.1)), Some((1, [0.0, 0.0, 182.0, 137.0])), "{texture:?}");
+    }
+
+    /// data/studio/group-turned-back.luau: a CanvasGroup whose turn its parents cancel is drawn as the unturned group at its
+    /// place, also inside another group (it was filtered like a turned one: 2,384 px > 2 -> 7 of the group turned -20 in 20, 5 of one never turned)
+    #[test]
+    fn a_group_that_its_parents_turn_back_is_an_unturned_group() {
+        let nodes = |matrix: Option<[f64; 6]>| {
+            let [dx, dy] = matrix.map_or([30.3, -4.6], |_| [0.0, 0.0]);
+            let mut nodes = serde_json::json!([
+                {"id":1,"rect":[20.0 + dx,30.0 + dy,120,80],"group":{"color":[1,1,1],"transparency":0},"bg":{"color":[0.1,0.2,0.4],"transparency":0}},
+                {"id":2,"rect":[31.0 + dx,41.0 + dy,53,37],"group":{"color":[1,1,1],"transparency":0.5},"bg":{"color":[1,1,1],"transparency":0}},
+                {"id":3,"rect":[42.0 + dx,52.0 + dy,20,10],"bg":{"color":[1,0,0],"transparency":0}}
+            ]);
+            for node in nodes.as_array_mut().unwrap().iter_mut().filter(|_| matrix.is_some()) {
+                node["matrix"] = serde_json::json!(matrix);
+            }
+            nodes
+        };
+        let draw = serde_json::json!([{"group":1,"draw":[1,{"group":2,"draw":[2,3]}]}]);
+        let [back, never] = [Some([1.0, 0.0, 0.0, 1.0, 30.3, -4.6]), None].map(|matrix| prepared(nodes(matrix), draw.clone(), None));
+        assert_eq!(back.passes.len(), never.passes.len());
+        for pass in 0..never.passes.len() {
+            assert_eq!([back.passes[pass].width, back.passes[pass].height], [never.passes[pass].width, never.passes[pass].height]);
+            assert_eq!(records(&back, pass), records(&never, pass), "pass {pass}");
+        }
+        assert!(records(&back, back.passes.len() - 1).iter().any(|r| r.0 == GROUP));
     }
 
     /// fixtures/group-blend.luau: Studio blends a CanvasGroup's composite once, round((c A + D (255 - A)) / 255): the
