@@ -23,7 +23,7 @@ has none unless given. With an inset, scripts read `AbsolutePosition` in Roblox 
 
 - An object with a negative width or height draws and clips like one of the usual size on the area it covers, from `AbsolutePosition` to the left or up: its background, image, text, `ViewportFrame` picture and `UIGradient` aren't mirrored, and scales of its size (`UICorner`, `UIStroke`, `UIShadow`) take the size without its sign. `AbsoluteSize` stays negative, and what sits in the object is placed by the negative size (`data/studio/negative-sizes.luau`, `negative-size-kinds.luau`, Studio 0.751). A scene's `rect` is the area covered.
 - The gamepad's selection outline goes by the negative size: 14 px out from it on each side, so it is smaller than the object (`data/studio/negative-size-selected.luau`, a 0.751 client).
-- Different here: a `ScrollingFrame` of a negative size draws a plain background and none of what it holds, and the text of a label with a `UIPadding` starts at the edge of a negative width or height.
+- Different here: a `ScrollingFrame` of a negative size draws a plain background and none of what it holds, and a `UIPadding` moves the text of a label of a negative width or height out of the covered area, not in.
 
 ## AutomaticSize
 
@@ -74,7 +74,7 @@ A `ScreenGui` parented to a `GuiObject` (also through `Folder`s, in a `Model`, i
 - Items laid out by `UIListLayout` or `UIGridLayout` ignore their own `Rotation`.
 - Modern rotation clipping (`--rotation-clipping enabled`, default) clips rotated descendants against unrotated clipping ancestors with a coarse cull; `--rotation-clipping disabled` restores legacy behavior.
 - **Objects outside their clip:** An object whose own unrotated rect lies outside its clip, or only touches it, draws nothing of its own (a negative size counts as the area it covers), also not the `UIStroke`, `UIShadow`, border or text that would reach in; 1/64 px inside, it draws them all. Its children are judged by their own rects. An object with a rotated ancestor inside the clip is exempt (`Rotation` 360 counts, and so do turns that add up to 0): it draws wherever it is. A `CanvasGroup` counts as a clip for that, under `Global` too, and under `Sibling` the clips around it count for what it holds as well (`data/studio/outside-clip.json`, Studio 0.751).
-- **Objects off the screen:** An object whose drawn (rotated) bounds lie off the screen by 1/64 px or more draws nothing of its own either, whatever its own rotation or its ancestors'. One that touches the screen's edge still draws what reaches in, and children are judged by their own bounds (`data/studio/screen-edge.json`, a Studio 0.751 client). With `--camera`, which `compare` passes, the screen is the camera's size and the picture its top left part. A world GUI's canvas has no such edge. `Path2D`s and particles have no rect and are drawn as before. A `UIStroke` on an object of negative size isn't drawn yet, on the screen or at its edge; Studio draws it.
+- **Objects off the screen:** An object whose drawn (rotated) bounds lie off the screen by 1/64 px or more draws nothing of its own either, whatever its own rotation or its ancestors'. One that touches the screen's edge still draws what reaches in, and children are judged by their own bounds (`data/studio/screen-edge.json`, a Studio 0.751 client). With `--camera`, which `compare` passes, the screen is the camera's size and the picture its top left part. A world GUI's canvas has no such edge. `Path2D`s and particles have no rect and are drawn as before.
 
 ## Path2D
 

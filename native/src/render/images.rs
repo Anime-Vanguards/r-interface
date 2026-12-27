@@ -667,7 +667,7 @@ pub fn image_quads(
             // repeats its edge texel (the sampler's clamp), and a SliceCenter past the rect shows the texels beside it.
             // Studio 0.751, ui-image/image-rect (a 4 to 12 centre in an 8 x 4 rect; a rect half past the texture) and
             // slice-edge-cases (a centre of -4 to 20 on 16 texels): 37,031 px of 7 labels more than 2/255 off -> 0 in the
-            // model. (A rect of negative size, which flips, keeps the cut.)
+            // model.
             // (only a rect that reaches past the texture takes this path: one inside keeps the cut path's numbers to the bit)
             let uncut = |start: f64, length: f64, extent: f64, cut: [f64; 3]| {
                 if length > 0.0 && (start < 0.0 || start + length > extent) { [start / extent, (start + length) / extent, length] } else { cut }
