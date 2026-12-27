@@ -373,6 +373,57 @@ mod tests {
         assert_eq!(layer(&prepared([400, 200], json!([clipped]))).0, 300);
         assert!(prepared([400, 200], json!([path(-1000.0, 8100.0, 400.0)])).textures.is_empty());
     }
+    /// Whatever sizes a file gives a stroke, its layer is at most 2 px larger than the canvas on each side, every number the GPU gets
+    /// is finite, and no sum of them panics
+    #[test]
+    fn a_stroke_of_any_size_stays_on_the_canvas() {
+        let mut layers = 0;
+        for (size, thickness, offset) in [[0., 0.], [0., 20.], [30., 20.], [1e30, 20.]].into_iter().flat_map(|size| {
+            [3., 40., 1e30, 1e300].into_iter().flat_map(move |t| [0., -2., 6., -1e30, 1e30, -1e308, 1e308].map(|offset| (size, t, offset)))
+        }) {
+            let mut nodes = Vec::new();
+            for (joins, position) in ["Round", "Miter", "Bevel"].into_iter().flat_map(|j| ["Outer", "Center", "Inner"].map(|p| (j, p))) {
+                for (corner, gradient, matrix) in [0., 5., 1e30].into_iter().flat_map(|c| [(c, false, false), (c, true, false), (c, false, true), (c, true, true)]) {
+                    let mut stroke = json!({"thickness":thickness,"borderOffset":offset,"color":[1,1,1],"position":position,"joins":joins});
+                    if gradient {
+                        stroke["gradient"] = json!({"color":[[0,1,0,0],[1,0,1,0]],"rotation":30});
+                    }
+                    let mut node = json!({"id":nodes.len() + 1,"rect":[12,9,size[0],size[1]],"corner":corner,"strokes":[stroke]});
+                    if matrix {
+                        node["matrix"] = json!([0.8, 0.6, -0.6, 0.8, 15, -9]);
+                    }
+                    nodes.push(node);
+                }
+            }
+            let packet = prepared([48, 40], Value::Array(nodes));
+            assert!(packet.texels.iter().flatten().all(|v| v.is_finite()), "{size:?} {thickness} {offset}");
+            for level in packet.textures.iter().flat_map(|texture| &texture.levels) {
+                assert!(level.width <= 52 && level.height <= 44, "{size:?} {thickness} {offset}: {} x {}", level.width, level.height);
+                layers += 1;
+            }
+        }
+        assert!(layers > 1000, "{layers}");
+    }
+    /// An Inner stroke far thicker than its square frame, or infinitely thick in float32, has the four bars of one that is only
+    /// too thick: each keeps the frame's side that it starts from, and all end at the same place past the canvas
+    #[test]
+    fn a_far_too_thick_strokes_bars_keep_the_frames_sides() {
+        let texels = |thickness: f64, turned: bool| {
+            let mut node = json!({"id":1,"rect":[12,9,30,20],"strokes":[{"thickness":thickness,"color":[1,1,1],"position":"Inner"}]});
+            if turned {
+                node["matrix"] = json!([0.8, 0.6, -0.6, 0.8, 15, -9]);
+            }
+            prepared([48, 40], json!([node])).texels
+        };
+        let plain = texels(1e6, false);
+        for bar in [[12., -4096., 4144., 9.], [42., 9., 4144., 4136.], [-4096., 29., 42., 4136.], [-4096., -4096., 12., 29.]] {
+            assert!(plain.contains(&bar), "{bar:?}");
+        }
+        for thickness in [1e18, 1e30, 1e300] {
+            assert!(texels(thickness, false) == plain, "{thickness}");
+            assert!(texels(thickness, true) == texels(1e6, true), "{thickness} turned");
+        }
+    }
     /// A label with a text glow draws its rich-text marks before the glow and the rest of its text after it
     /// (fixtures/shadow-probe-glow-marks.luau's mark cell: Studio's glow tints the mark): the marks alone (every fill,
     /// stroke and line clear, no selection) and the text without them; a label without a glow, or without marks,
@@ -711,7 +762,7 @@ mod tests {
             let (x, y, w, h) = (10., 22., 260u32, 90u32);
             let rect = Rect::new(x + 6.3, y + 6.6, 247.2, 77.5);
             let coverage = super::super::coverage::border_stroke_alpha(
-                rect, radii, 38., thickness, position, "Round", [x as i32, y as i32], [w, h], invert(IDENTITY), 1.5,
+                rect, radii, 38., thickness, super::super::coverage::stroke_reach(position, thickness), "Round", [x as i32, y as i32], [w, h], invert(IDENTITY), 1.5,
             );
             assert!(coverage.iter().any(|c| *c > 0.) && coverage.iter().any(|c| *c <= 0.));
             let mesh = super::super::gradients::gradient_mesh(&g, [rect.x, rect.y, rect.w, rect.h], [240., 220., 255.], 200., [0.; 4]);
@@ -3197,6 +3248,56 @@ impl DrawPreparer {
         self.solid(paint);
         self.emit(ctx, start, DrawBatch::default());
     }
+    /// A border stroke inside a square frame, `r` its outer box and `width` its thickness: four bars like those of the frame's old
+    /// border, laid like a pinwheel. Unturned they lie on whole pixels, which `m` may then scale into a resampled CanvasGroup's
+    /// texture; turned each has a soft edge, so that a see-through stroke shows the seams. In a frame less than two strokes wide or
+    /// high they lap over each other or leave a gap, and one that is narrower than the stroke has bars of a negative length, which
+    /// reach out of it (data/studio/stroke-border-offset.json)
+    #[allow(clippy::too_many_arguments)]
+    fn stroke_bars(&mut self, ctx: &mut BuildContext, r: Rect, width: f64, m: Transform, snapped: bool, clip: Option<[f64; 4]>, paint: [f32; 4]) {
+        // The edges of the bars from the frame's own sides, so that a thickness far larger than the frame keeps them
+        let edges = |from: f64, to: f64| [from, from + width, to - width, to];
+        let (x, y) = (edges(r.x, r.x + r.w), edges(r.y, r.y + r.h));
+        let open = x[1] < x[2] && y[1] < y[2];
+        // A bar ends this far past the canvas at the latest: float32 holds that to 1/1024 px. It is the same for a thickness that
+        // is infinite in float32 (`max` and `min` leave out a NaN, for which nothing is drawn)
+        const PAST: f64 = 4096.;
+        let canvas = [ctx.width, ctx.height].map(|side| [-PAST, side as f64 + PAST]);
+        let cut = |v: f64, [from, to]: [f64; 2]| v.max(from).min(to);
+        let (x, y) = if snapped {
+            let scaled = m[0] != 1. || m[3] != 1.;
+            let edge = |v: f64, axis: usize| {
+                let v = snap_device(v, self.scale);
+                let v = if scaled { super::geometry::texel_edge(v * m[3 * axis] + m[4 + axis]) } else { v + m[4 + axis] };
+                cut(v, canvas[axis])
+            };
+            (x.map(|v| edge(v, 0)), y.map(|v| edge(v, 1)))
+        } else {
+            let back = invert(m);
+            let corners = [[0, 0], [0, 1], [1, 0], [1, 1]].map(|[i, j]| apply(back, canvas[0][i], canvas[1][j]));
+            let room = [0, 1].map(|axis| {
+                corners.iter().fold([f64::INFINITY, f64::NEG_INFINITY], |[from, to], corner| [from.min(corner[axis]), to.max(corner[axis])])
+            });
+            (x.map(|v| cut(v, room[0])), y.map(|v| cut(v, room[1])))
+        };
+        let between = |[x0, x1]: [f64; 2], [y0, y1]: [f64; 2]| Rect::new(x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs());
+        if snapped && open {
+            self.rect_paint(ctx, between([x[0], x[3]], [y[0], y[3]]), clip, paint, Some(between([x[1], x[2]], [y[1], y[2]])));
+            return;
+        }
+        for bar in [
+            between([x[0], x[1]], [y[0], y[2]]),
+            between([x[1], x[3]], [y[0], y[1]]),
+            between([x[2], x[3]], [y[1], y[3]]),
+            between([x[0], x[2]], [y[2], y[3]]),
+        ] {
+            if snapped {
+                self.rect_paint(ctx, bar, clip, paint, None);
+            } else if bar.w > 0. && bar.h > 0. {
+                self.rotated_fill(ctx, (bar, [0.; 4]), m, clip, paint, 0., false);
+            }
+        }
+    }
     /// `ring`: the border alone (a ViewportFrame whose picture holds its fill, viewport_layer)
     fn background_part(
         &mut self,
@@ -4306,56 +4407,29 @@ impl DrawPreparer {
             } else {
                 None
             };
-            let mut radii = radius(&node["corner"], self.scale);
-            let mut position = stroke["position"].as_str().unwrap_or("Outer");
-            let offset = number(&stroke["borderOffset"], 0.) * self.scale;
-            if offset != 0. {
-                let inner = offset
-                    - if position == "Inner" {
-                        thickness
-                    } else if position == "Center" {
-                        thickness / 2.
-                    } else {
-                        0.
-                    };
-                let grow = if inner >= 0. {
-                    position = "Outer";
-                    inner
-                } else {
-                    offset
-                };
-                rect = Rect::new(
-                    rect.x - grow,
-                    rect.y - grow,
-                    rect.w + 2. * grow,
-                    rect.h + 2. * grow,
-                );
-                if radii.iter().any(|v| *v > 0.) {
-                    radii = radii.map(|v| (v + grow).max(0.));
-                }
+            let super::coverage::PlacedStroke { grow, radii, outward, joins, bars } = super::coverage::place_stroke(
+                radius(&node["corner"], self.scale),
+                stroke["position"].as_str().unwrap_or("Outer"),
+                stroke["joins"].as_str().unwrap_or("Round"),
+                thickness,
+                number(&stroke["borderOffset"], 0.) * self.scale,
+            );
+            if grow != 0. {
+                rect = Rect::new(rect.x - grow, rect.y - grow, rect.w + 2. * grow, rect.h + 2. * grow);
                 limit = limit.map(|v| (v + grow).max(0.));
             }
             if rect.w <= 0. || rect.h <= 0. {
                 continue;
             }
-            let outward = if position == "Inner" {
-                0.
-            } else if position == "Center" {
-                thickness / 2.
-            } else {
-                thickness
-            };
-            // A stroke that BorderOffset puts wholly inside a square frame has square corners, whatever a Round join does
-            // around one (ui-draw/stroke-position-sizing's OffsetMinus6)
-            let square = radii.iter().all(|v| *v <= 0.);
-            let joins = match stroke["joins"].as_str().unwrap_or("Round") {
-                "Round" if square && offset < 0. && offset + outward <= 0. => "Miter",
-                joins => joins,
-            };
             let m = match space {
                 Some((transform, _)) => transform,
                 None => node_transform(node, ctx.origin, self.scale),
             };
+            if bars && !stroke["gradient"].is_object() {
+                let paint = solid_paint(color(&stroke["color"], [1.; 3]), alpha8(alpha) as f64 / 255.);
+                self.stroke_bars(ctx, rect, thickness, m, physical.snapped, node_clip, paint);
+                continue;
+            }
             // The stroke's device-space layer, at least 2 px past the stroke and a pixel past its margin, clamped to the canvas
             // drawn into
             let reach = outward + 1. + super::edges::stroke_margin(self.scale).ceil().max(1.);
@@ -4374,11 +4448,10 @@ impl DrawPreparer {
             let rotated = m[1].abs() > 1e-9 || m[2].abs() > 1e-9;
             let rgb = color(&stroke["color"], [1.; 3]).map(quantize);
             let limit = limit.unwrap_or((rect.w / 2.).min(rect.h / 2.));
-            let position = position.to_string();
             // A soft outer edge can take its slope per 2 x 2 block of screen pixels: its layer then depends on which of the
             // four places in a block it starts at
             let reach = [outward, thickness - outward];
-            let parity = if super::coverage::stroke_follows_blocks(radii, limit, reach, &position, joins) {
+            let parity = if super::coverage::stroke_follows_blocks(radii, limit, reach, joins) {
                 [x, y].map(|v| (v as i64).rem_euclid(2))
             } else {
                 [0, 0]
@@ -4434,7 +4507,6 @@ impl DrawPreparer {
                         radii,
                         limit,
                         thickness,
-                        &position,
                         &joins,
                         [w, h],
                         scale,
@@ -4454,7 +4526,6 @@ impl DrawPreparer {
                     radii,
                     limit,
                     thickness,
-                    &position,
                     &joins,
                     [x, y],
                     [w, h],
@@ -4470,7 +4541,6 @@ impl DrawPreparer {
                 )
             };
             let coverage = {
-                let position = position.clone();
                 let joins = joins.clone();
                 move || StrokeCoverage {
                     coverage: super::coverage::border_stroke_alpha(
@@ -4478,7 +4548,7 @@ impl DrawPreparer {
                         radii,
                         limit,
                         thickness,
-                        &position,
+                        outward,
                         &joins,
                         [x as i32, y as i32],
                         [w, h],
@@ -4495,7 +4565,6 @@ impl DrawPreparer {
                         radii,
                         limit,
                         thickness,
-                        &position,
                         &joins,
                         [w, h],
                         scale,
@@ -4512,7 +4581,6 @@ impl DrawPreparer {
                         radii,
                         limit,
                         thickness,
-                        &position,
                         &joins,
                         [x, y],
                         [w, h],

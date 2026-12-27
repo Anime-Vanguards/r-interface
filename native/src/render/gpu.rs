@@ -3418,6 +3418,10 @@ pub(crate) mod tests {
 
     /// Draws each shape of data/studio/`file` (its nodes, white on black) and compares the pixels Studio's picture has there
     fn recorded_shapes(draw_packet: Draw, file: &str) -> Result<()> {
+        // (R_INTERFACE_CORNER_BLOCKS=0 takes another slope than Studio's)
+        if !super::super::coverage::corner_blocks_enabled() {
+            return Ok(());
+        }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio").join(file))?)?;
         let mut off = Vec::new();
@@ -3450,10 +3454,7 @@ pub(crate) mod tests {
 
     /// Also the CPU's (cpu.rs)
     pub(crate) fn turned_corners(draw_packet: Draw) -> Result<()> {
-        // (R_INTERFACE_CORNER_BLOCKS=0 takes another slope than Studio's)
-        if super::super::coverage::corner_blocks_enabled() {
-            recorded_shapes(draw_packet, "turned-corners.json")?;
-        }
+        recorded_shapes(draw_packet, "turned-corners.json")?;
         // A plain white UIGradient, whose fill the CPU rasterizes, leaves a turned frame's pixels as they are: where a 2 x 2 block lies
         // across two quarters, on the lines between them, and where a frame too large for those functions has a side through pixel
         // centres (its half sides 3000 and 50 px divided by the square root of 2, at 45 degrees)
@@ -3475,6 +3476,19 @@ pub(crate) mod tests {
             }
         }
         Ok(())
+    }
+
+    /// Studio's edge pixels of white strokes on black, drawn whole: with a BorderOffset, around square, round and mixed corners,
+    /// and inside square frames, turned, see-through and under a UIGradient
+    #[test]
+    fn a_strokes_border_offset_is_studios() -> Result<()> {
+        let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
+        let draw_packet: Draw = &mut |packet| {
+            gpu.reset_scene_resources();
+            gpu.render(packet)?;
+            gpu.readback_rgba()
+        };
+        recorded_shapes(draw_packet, "stroke-border-offset.json")
     }
 
     /// A turned text layer (TEXT_QUAD mode 4: one glyph quad's padded image) whose record asks for hard edges is
