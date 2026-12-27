@@ -854,9 +854,12 @@ fn validate_record(texels: &[[f32; 4]], r: usize, pass_width: u32, pass_height: 
                 bail!("Invalid rotated image mip count {levels}");
             }
             let count = nonneg_index(texels[r + 7][1], "rotated image quad count")?;
+            // (after the strips' levels, the grid corners of a rounded quad that isn't a quarter turn)
+            let flags = texels[r + 7][2] as i32;
+            let tail = if (flags & 4) != 0 && (flags & 2) == 0 { 18 } else { 16 };
             let extra = count
                 .checked_mul(3)
-                .and_then(|v| v.checked_add(16))
+                .and_then(|v| v.checked_add(tail))
                 .ok_or_else(|| anyhow::anyhow!("Rotated image quad count overflow"))?;
             require_texels(texels, r, 0, extra)?;
             for i in 0..count {
@@ -1378,13 +1381,6 @@ fn box_gradient(p: [f32; 2], half_size: [f32; 2], r: f32) -> [f32; 2] {
 }
 
 #[inline]
-fn corner_coverage(p: [f32; 2], half_size: [f32; 2], radii: [f32; 4]) -> f32 {
-    let r = quadrant_radius(p, radii);
-    let g = box_gradient(p, half_size, r);
-    corner_edge(box_distance(p, half_size, r), g[0].abs() + g[1].abs())
-}
-
-#[inline]
 fn to_local(m: [f32; 4], t: [f32; 4], x: [f32; 2]) -> [f32; 2] {
     let dx = x[0] - t[2];
     let dy = x[1] - t[3];
@@ -1392,24 +1388,56 @@ fn to_local(m: [f32; 4], t: [f32; 4], x: [f32; 2]) -> [f32; 2] {
     [m[0].mul_add(dx, m[2] * dy) + t[0], m[1].mul_add(dx, m[3] * dy) + t[1]]
 }
 
+/// The shader's ownSide: on which side of a pixel centre, on each of a turned box's axes, the part lies that a centre on the
+/// line between two of them belongs to (the one on its right on the screen, or below it if the line is level)
 #[inline]
-fn rounded_box_distance(p: [f32; 2], half_size: [f32; 2], radii: [f32; 4]) -> f32 {
-    box_distance(p, half_size, quadrant_radius(p, radii))
+fn own_side(m: [f32; 4]) -> [f32; 2] {
+    [0, 1].map(|k| {
+        let v = if m[k].abs() > 1e-6 { m[k] } else { m[k + 2] };
+        if v == 0.0 { 0.0 } else { v.signum() }
+    })
+}
+
+/// The radius of the corner in whose quarter of the turned box the pixel lies
+#[inline]
+fn own_radius(p: [f32; 2], m: [f32; 4], radii: [f32; 4]) -> f32 {
+    let side = own_side(m);
+    quadrant_radius([p[0] + side[0] * 0.004, p[1] + side[1] * 0.004], radii)
+}
+
+/// The quarter of a corner of radius 0: covered whole, the caller cuts it at the quad
+#[inline]
+fn square_corner(p: [f32; 2], half_size: [f32; 2]) -> f32 {
+    if box_distance(p, half_size, 0.0) < 0.5 { 1.0 } else { 0.0 }
+}
+
+/// The shader's inBox: whether the turned box holds the point p of its axes
+#[inline]
+fn in_box(p: [f32; 2], m: [f32; 4], half_size: [f32; 2]) -> bool {
+    let (side, step) = (own_side(m), half_size[0].max(half_size[1]) * 2.4e-7);
+    (0..2).all(|k| (p[k] + side[k] * step).abs() < half_size[k])
 }
 
 #[inline]
 fn corner_coverage_block(p: [f32; 2], m: [f32; 4], t: [f32; 4], x: [f32; 2], half_size: [f32; 2], radii: [f32; 4]) -> f32 {
+    let r = own_radius(p, m, radii);
+    if r <= 0.0 {
+        return square_corner(p, half_size);
+    }
     let bx = (x[0] * 0.5).floor() * 2.0 + 0.5;
     let by = (x[1] * 0.5).floor() * 2.0 + 0.5;
-    let corner = rounded_box_distance(to_local(m, t, [bx, by]), half_size, radii);
-    let across = rounded_box_distance(to_local(m, t, [bx + 1.0, by]), half_size, radii);
-    let down = rounded_box_distance(to_local(m, t, [bx, by + 1.0]), half_size, radii);
-    corner_edge(rounded_box_distance(p, half_size, radii), (across - corner).abs() + (down - corner).abs())
+    let corner = box_distance(to_local(m, t, [bx, by]), half_size, r);
+    let across = box_distance(to_local(m, t, [bx + 1.0, by]), half_size, r);
+    let down = box_distance(to_local(m, t, [bx, by + 1.0]), half_size, r);
+    corner_edge(box_distance(p, half_size, r), (across - corner).abs() + (down - corner).abs())
 }
 
 #[inline]
 fn corner_coverage_screen(p: [f32; 2], m: [f32; 4], half_size: [f32; 2], radii: [f32; 4]) -> f32 {
-    let r = quadrant_radius(p, radii);
+    let r = own_radius(p, m, radii);
+    if r <= 0.0 {
+        return square_corner(p, half_size);
+    }
     let g = box_gradient(p, half_size, r);
     corner_edge(
         box_distance(p, half_size, r),
@@ -2335,6 +2363,8 @@ fn draw_kind_rotated(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]]) {
         for px in x0..x1 {
             let fx = px as f32 + 0.5;
             let p = to_local(m, tr, [fx, fy]);
+            // (by its grid corners, or by the centre's place where the box is too large for the shader's integers)
+            let turned_box = || if exact { grid_quad(texels, r, 7, px as i32, py as i32) } else { in_box(p, m, half_size) };
             let mut a = if (flags & 64) != 0 {
                 if in_outline(texels, r, [px as i32, py as i32], p, half_size, radii) { 1.0 } else { 0.0 }
             } else if quarter && !(fx >= screen[0] && fx < screen[2] && fy >= screen[1] && fy < screen[3]) {
@@ -2342,15 +2372,10 @@ fn draw_kind_rotated(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]]) {
             } else if quarter && !rounded {
                 1.0
             } else if hard {
-                let inside = if exact {
-                    grid_quad(texels, r, 7, px as i32, py as i32)
-                } else {
-                    p[0] >= -half_size[0] && p[0] < half_size[0] && p[1] >= -half_size[1] && p[1] < half_size[1]
-                };
-                if inside { 1.0 } else { 0.0 }
+                if turned_box() { 1.0 } else { 0.0 }
             } else if !rounded {
                 turned_quad(p, half_size)
-            } else if exact && !grid_quad(texels, r, 7, px as i32, py as i32) {
+            } else if !quarter && !turned_box() {
                 0.0
             } else if screen_slope {
                 corner_coverage_screen(p, m, half_size, radii)
@@ -2445,6 +2470,8 @@ fn draw_kind_image_rotated(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]], 
     let premul_tex = (flags & 8) != 0;
     let hard_edges = (flags & 16) != 0;
     let grad_field = (flags & 32) != 0;
+    let screen_slope = (flags & 64) != 0;
+    let large = (flags & 128) != 0;
 
     let run_row = |py: u32, row: &mut [u8]| {
         let fy = py as f32 + 0.5;
@@ -2459,7 +2486,9 @@ fn draw_kind_image_rotated(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]], 
             if diagonal[3] > 0.0 {
                 l = owned_local(l, bounds, diagonal[3] as i32);
             }
-            let cl = [l[0].clamp(bounds[0], bounds[2]), l[1].clamp(bounds[1], bounds[3])];
+            // (a centre on the seam of two parts belongs to the one that own_side gives, under a quarter or a half turn)
+            let step = if quarter { own_side(m).map(|side| side * 0.004) } else { [0.0; 2] };
+            let cl = [(l[0] + step[0]).clamp(bounds[0], bounds[2]), (l[1] + step[1]).clamp(bounds[1], bounds[3])];
             let mut found = -1;
             for i in 0..count {
                 let qb = rec(texels, r, 14 + i * 3);
@@ -2474,14 +2503,38 @@ fn draw_kind_image_rotated(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]], 
             let mut qb = rec(texels, r, 14 + found * 3);
             let mut uv = rec(texels, r, 15 + found * 3);
             let mut qs = rec(texels, r, 16 + found * 3);
+            let on_screen = || fx >= screen[0] && fx < screen[2] && fy >= screen[1] && fy < screen[3];
+            let within = || {
+                let half_size = [(bounds[2] - bounds[0]) * 0.5, (bounds[3] - bounds[1]) * 0.5];
+                in_box([l[0] - (bounds[0] + bounds[2]) * 0.5, l[1] - (bounds[1] + bounds[3]) * 0.5], m, half_size)
+            };
             let coverage = if rounded {
-                let half_size = [(qb[2] - qb[0]) * 0.5, (qb[3] - qb[1]) * 0.5];
-                let rad = if qs[2] > 0.5 { [0.0; 4] } else { r9 };
-                corner_coverage([l[0] - qb[0] - half_size[0], l[1] - qb[1] - half_size[1]], half_size, rad)
+                // A UICorner's soft edge is a turned frame's: its slope the screen's, and nothing outside the quad
+                let inside = if quarter {
+                    on_screen()
+                } else if large {
+                    within()
+                } else {
+                    grid_quad(texels, r, 16 + count * 3, px as i32, py as i32)
+                };
+                if inside {
+                    let half_size = [(qb[2] - qb[0]) * 0.5, (qb[3] - qb[1]) * 0.5];
+                    let centre = [qb[0] + half_size[0], qb[1] + half_size[1]];
+                    let radii = if qs[2] > 0.5 { [0.0; 4] } else { r9 };
+                    let p = [l[0] - centre[0], l[1] - centre[1]];
+                    if screen_slope {
+                        corner_coverage_screen(p, m, half_size, radii)
+                    } else {
+                        corner_coverage_block(p, m, [tr[0] - centre[0], tr[1] - centre[1], tr[2], tr[3]], [fx, fy], half_size, radii)
+                    }
+                } else {
+                    0.0
+                }
             } else if quarter {
-                if fx >= screen[0] && fx < screen[2] && fy >= screen[1] && fy < screen[3] { 1.0 } else { 0.0 }
+                if on_screen() { 1.0 } else { 0.0 }
             } else if hard_edges {
-                if grid_corners(screen, r9, px as i32, py as i32) { 1.0 } else { 0.0 }
+                let inside = if large { within() } else { grid_corners(screen, r9, px as i32, py as i32) };
+                if inside { 1.0 } else { 0.0 }
             } else {
                 let half_size = [(bounds[2] - bounds[0]) * 0.5, (bounds[3] - bounds[1]) * 0.5];
                 turned_quad([l[0] - bounds[0] - half_size[0], l[1] - bounds[1] - half_size[1]], half_size)
@@ -2944,6 +2997,17 @@ mod tests {
             let gpu_rgba = gpu.readback_png_rgba().expect("GPU readback");
             assert_eq!(cpu_rgba, gpu_rgba, "CpuRenderer must match hardware GpuRenderer byte-for-byte");
         }
+    }
+
+    /// gpu.rs a_turned_shapes_corners_are_studios without a GPU, so that every machine checks the records' offsets too
+    #[test]
+    fn a_turned_shapes_corners_are_studios_on_the_cpu() -> Result<()> {
+        let mut cpu = CpuRenderer::new(None);
+        crate::render::gpu::tests::turned_corners(&mut |packet| {
+            cpu.reset_scene_resources();
+            cpu.render(packet)?;
+            cpu.readback_rgba()
+        })
     }
 
     #[test]

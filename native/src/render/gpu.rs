@@ -2798,7 +2798,7 @@ fn note_submission(queue: &wgpu::Queue) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     /// The record buffer grows by doubling up to what the device binds, which need not be a power of two: the
     /// whole buffer is bound, so it is never made larger than that
@@ -3399,8 +3399,11 @@ mod tests {
         }
     }
 
+    /// Draws a packet, on the GPU or on the CPU (cpu.rs), and reads the frame back
+    type Draw<'a> = &'a mut dyn FnMut(&RenderPacket) -> Result<Vec<u8>>;
+
     /// The red bytes of a black 1200 x 1030 canvas at `scale` with `nodes` on it, the first one's image white
-    fn drawn_shape(gpu: &mut GpuRenderer, scale: f64, nodes: &serde_json::Value) -> Result<Vec<u8>> {
+    fn drawn_shape(draw_packet: Draw, scale: f64, nodes: &serde_json::Value) -> Result<Vec<u8>> {
         let node = &nodes[0];
         let draw = if node.get("group").is_some() { serde_json::json!([{"draw":[1, 2],"group":1}]) } else { serde_json::json!([1]) };
         let mut scene = crate::scene::SceneStore::default();
@@ -3409,19 +3412,17 @@ mod tests {
         if let Some(uri) = node["image"]["uri"].as_str() {
             assets.deliver_white_image(uri, 64);
         }
-        gpu.reset_scene_resources();
-        gpu.render(&super::super::scene_draw::DrawPreparer::new().prepare(&scene, &assets).unwrap())?;
-        Ok(gpu.readback_rgba()?.iter().step_by(4).copied().collect())
+        let packet = super::super::scene_draw::DrawPreparer::new().prepare(&scene, &assets).unwrap();
+        Ok(draw_packet(&packet)?.iter().step_by(4).copied().collect())
     }
 
     /// Draws each shape of data/studio/`file` (its nodes, white on black) and compares the pixels Studio's picture has there
-    fn recorded_shapes(file: &str) -> Result<()> {
-        let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
+    fn recorded_shapes(draw_packet: Draw, file: &str) -> Result<()> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio").join(file))?)?;
         let mut off = Vec::new();
         for shape in recorded["shapes"].as_array().unwrap() {
-            let drawn = drawn_shape(&mut gpu, recorded["scale"].as_f64().unwrap(), &shape["nodes"])?;
+            let drawn = drawn_shape(draw_packet, recorded["scale"].as_f64().unwrap(), &shape["nodes"])?;
             let wrong = shape["pixels"].as_array().unwrap().iter().filter(|pixel| {
                 let [x, y, level] = [0, 1, 2].map(|i| pixel[i].as_i64().unwrap());
                 (drawn[(y * 1500 + x) as usize] as i64 - level).abs() > 2
@@ -3439,14 +3440,23 @@ mod tests {
     /// centres on their parts' seams; and shapes too large for the shader's integer edge functions
     #[test]
     fn a_turned_shapes_corners_are_studios() -> Result<()> {
+        let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
+        turned_corners(&mut |packet| {
+            gpu.reset_scene_resources();
+            gpu.render(packet)?;
+            gpu.readback_rgba()
+        })
+    }
+
+    /// Also the CPU's (cpu.rs)
+    pub(crate) fn turned_corners(draw_packet: Draw) -> Result<()> {
         // (R_INTERFACE_CORNER_BLOCKS=0 takes another slope than Studio's)
         if super::super::coverage::corner_blocks_enabled() {
-            recorded_shapes("turned-corners.json")?;
+            recorded_shapes(draw_packet, "turned-corners.json")?;
         }
         // A plain white UIGradient, whose fill the CPU rasterizes, leaves a turned frame's pixels as they are: where a 2 x 2 block lies
         // across two quarters, on the lines between them, and where a frame too large for those functions has a side through pixel
         // centres (its half sides 3000 and 50 px divided by the square root of 2, at 45 degrees)
-        let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
         let small = [8f64.recip().atan().to_degrees(), 30., 45., 90., 101., 180., 200.].map(|turn| (turn, [7., 6.], [6., 1., 0., 5.]));
         let large = [[0.; 4], [10., 0., 10., 10.]].map(|radii| (45., [3000., 50.].map(|v| v * std::f64::consts::FRAC_1_SQRT_2), radii));
         for (turn, half, radii) in small.into_iter().chain(large) {
@@ -3456,9 +3466,9 @@ mod tests {
                     "id": 1, "rect": [x - half[0], y - half[1], 2. * half[0], 2. * half[1]], "matrix": [c, s, -s, c, x - c * x + s * y, y - s * x - c * y],
                     "corner": radii, "bg": {"color": [1, 1, 1], "transparency": 0},
                 });
-                let plain = drawn_shape(&mut gpu, 1., &serde_json::json!([node]))?;
+                let plain = drawn_shape(draw_packet, 1., &serde_json::json!([node]))?;
                 node["gradient"] = serde_json::json!({"color": [[0, 1, 1, 1], [1, 1, 1, 1]]});
-                let shaded = drawn_shape(&mut gpu, 1., &serde_json::json!([node]))?;
+                let shaded = drawn_shape(draw_packet, 1., &serde_json::json!([node]))?;
                 let off = plain.iter().zip(&shaded).filter(|(a, b)| a.abs_diff(**b) > 1).count();
                 assert_eq!(off, 0, "pixels that the gradient changes: turned {turn} at {x}, {y}, corners {radii:?}");
                 assert!(plain.contains(&255), "turned {turn} at {x}, {y}");
