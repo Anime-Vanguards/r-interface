@@ -283,7 +283,7 @@ fn lighting_sky_orientation(ctx: &Ctx) -> [f32; 3] {
 /// The field of view in degrees that a ViewportFrame's CameraFieldOfView holds, None for 0. Files hold radians, as Studio writes them.
 /// The recordings of r-engine 0.37.0 and older hold degrees, and 0 for a frame without a CurrentCamera: a Camera takes 1 to 120 degrees,
 /// and 120 are 2.0944 radians, so a value above that is one of theirs. Their views of 1 to 2.0944 degrees can't be told apart and are read
-/// as radians.
+/// as radians. r-object has the same rule for the frames it draws itself (`nonfinite::viewport_field_of_view`): a change here is one there.
 fn kept_field_of_view(value: f64) -> Option<f64> {
     let degrees = if value > 2.0944 { value } else { value.to_degrees() };
     (value > 0.0).then(|| degrees.clamp(1.0, 120.0))
@@ -420,6 +420,16 @@ pub(super) fn export(ctx: &Ctx, out: &mut Export, id: InstanceId, record: &Recor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a frame holds that no picture of Studio's covers: a view under a Camera's 1 degree, and values that are no view
+    #[test]
+    fn a_kept_field_of_view_is_a_cameras_or_none() {
+        let read = [0.01, 0.0174, 2.0944, 2.1, 500.0, f64::INFINITY].map(|value| kept_field_of_view(value).unwrap());
+        for (read, degrees) in read.into_iter().zip([1.0, 1.0, 120.0, 2.1, 120.0, 120.0]) {
+            assert!((read - degrees).abs() < 1e-3, "{read} degrees, not {degrees}");
+        }
+        assert_eq!([0.0, -1.0, f64::NAN, f64::NEG_INFINITY].map(kept_field_of_view), [None; 4]);
+    }
 
     /// A snapshot object made of moved maps is the JSON `json!` made of the same values, byte for byte (the digest, and
     /// so the picture's URI, are the same).
