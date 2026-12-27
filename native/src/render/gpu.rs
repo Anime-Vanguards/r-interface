@@ -182,16 +182,31 @@ impl HeadlessGpu {
         let adapter = match hardware {
             Some(adapter) => adapter,
             None => {
-                let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-                match instance.request_adapter(&options).await {
-                    Ok(adapter) => adapter,
-                    Err(_) => instance
-                        .request_adapter(&wgpu::RequestAdapterOptions {
-                            force_fallback_adapter: true,
-                            ..options
-                        })
-                        .await
-                        .context("No native GPU or software WGPU adapter is available")?,
+                // On Windows, a forced software adapter is DX12 WARP: avoid initializing Vulkan and GL backends.
+                let dx12 = if software && cfg!(windows) {
+                    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                        backends: wgpu::Backends::DX12,
+                        ..Default::default()
+                    });
+                    instance.request_adapter(&options).await.ok()
+                } else {
+                    None
+                };
+                match dx12 {
+                    Some(adapter) => adapter,
+                    None => {
+                        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+                        match instance.request_adapter(&options).await {
+                            Ok(adapter) => adapter,
+                            Err(_) => instance
+                                .request_adapter(&wgpu::RequestAdapterOptions {
+                                    force_fallback_adapter: true,
+                                    ..options
+                                })
+                                .await
+                                .context("No native GPU or software WGPU adapter is available")?,
+                        }
+                    }
                 }
             }
         };
@@ -469,6 +484,7 @@ struct Draw {
 struct Group {
     state: DrawBatch,
     bare: bool,
+    variant: Option<usize>,
     offsets: Vec<u32>,
     area: [u32; 4],
 }
@@ -490,15 +506,61 @@ enum Damage {
     Rect([u32; 4]),
 }
 
-/// The draw pipelines. One fragment source (uber.frag.glsl) gives five shaders: every record kind, and one per
-/// family of kinds (its R_INTERFACE_KINDS_* define), which leaves the other families out of the shader. A draw whose
-/// records are all of one family is drawn with that family's pipeline, any other with the whole one; the order and
-/// the blending of the draws are as they were. The whole shader's pipelines are made with the device. The families'
-/// are made on a thread of their own from the second frame on (a process that draws one frame, `r-interface render`, makes
-/// none), and a draw takes its family's pipeline once it is there: no frame waits for a shader to compile.
-const VARIANTS: usize = 5;
-const VARIANT_DEFINES: [Option<&str>; VARIANTS] =
-    [None, Some("R_INTERFACE_KINDS_CORE"), Some("R_INTERFACE_KINDS_IMAGE"), Some("R_INTERFACE_KINDS_EFFECTS"), Some("R_INTERFACE_KINDS_COMPOSITE")];
+/// The draw pipelines. One fragment source (uber.frag.glsl) gives the whole shader (0), four family variants
+/// (1..FAMILY_VARIANTS, compiled in the background on hardware GPUs from frame 2), and per-kind variants
+/// (FAMILY_VARIANTS..VARIANTS, compiled lazily on demand on software adapters so FXC and WARP never compile
+/// the whole uber-shader up front). The arithmetic of every kept kind is the same in every variant.
+const FAMILY_VARIANTS: usize = 5;
+const VARIANT_KIND_RECT_SOLID: usize = 5;
+const VARIANT_KIND_RECT: usize = 6;
+const VARIANT_KIND_ROTATED: usize = 7;
+const VARIANT_KIND_STROKE: usize = 8;
+const VARIANT_KIND_IMAGE: usize = 9;
+const VARIANT_KIND_IMAGE_ROTATED: usize = 10;
+const VARIANT_KIND_GROUP: usize = 11;
+const VARIANT_KIND_TEXT_QUAD: usize = 12;
+const VARIANT_KIND_SEGMENT: usize = 13;
+const VARIANT_KIND_LAYER: usize = 14;
+const VARIANTS: usize = 15;
+const VARIANT_DEFINES: [&[&str]; VARIANTS] = [
+    &[],
+    &["R_INTERFACE_KINDS_CORE"],
+    &["R_INTERFACE_KINDS_IMAGE"],
+    &["R_INTERFACE_KINDS_EFFECTS"],
+    &["R_INTERFACE_KINDS_COMPOSITE"],
+    &["R_INTERFACE_KIND_1", "R_INTERFACE_SOLID_PAINT"],
+    &["R_INTERFACE_KIND_1"],
+    &["R_INTERFACE_KIND_3"],
+    &["R_INTERFACE_KIND_5"],
+    &["R_INTERFACE_KIND_6"],
+    &["R_INTERFACE_KIND_7"],
+    &["R_INTERFACE_KIND_11"],
+    &["R_INTERFACE_KIND_15"],
+    &["R_INTERFACE_KIND_17"],
+    &["R_INTERFACE_KIND_18"],
+];
+
+fn record_kind_variant(texels: &[[f32; 4]], offset: u32) -> usize {
+    let o = offset as usize;
+    match texels[o + 2][0] as u32 {
+        1 => {
+            if texels.get(o + 4).is_some_and(|p0| p0[0] < 0.5) {
+                VARIANT_KIND_RECT_SOLID
+            } else {
+                VARIANT_KIND_RECT
+            }
+        }
+        3 => VARIANT_KIND_ROTATED,
+        5 => VARIANT_KIND_STROKE,
+        6 => VARIANT_KIND_IMAGE,
+        7 => VARIANT_KIND_IMAGE_ROTATED,
+        11 => VARIANT_KIND_GROUP,
+        15 => VARIANT_KIND_TEXT_QUAD,
+        17 => VARIANT_KIND_SEGMENT,
+        18 => VARIANT_KIND_LAYER,
+        _ => 0,
+    }
+}
 
 struct Pipelines {
     vertex: wgpu::ShaderModule,
@@ -507,6 +569,8 @@ struct Pipelines {
     data_buffer: bool,
     /// Draws of one family use its pipeline (false: every draw uses the whole shader)
     variants: bool,
+    /// Software adapters split draws by single record kind and compile each kind lazily on demand
+    per_kind: bool,
     fragments: [Option<wgpu::ShaderModule>; VARIANTS],
     /// By variant, then blend (premultiplied, straight image)
     made: [[Option<wgpu::RenderPipeline>; 2]; VARIANTS],
@@ -550,13 +614,13 @@ fn record_limit(device: &wgpu::Device) -> u64 {
     u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size)
 }
 
-/// The fragment shader of `variant` (uber.frag.glsl with its define)
+/// The fragment shader of `variant` (uber.frag.glsl with its defines)
 fn fragment_module(device: &wgpu::Device, data_buffer: bool, variant: usize) -> wgpu::ShaderModule {
     let mut defines: Vec<(&str, &str)> = Vec::new();
     if data_buffer {
         defines.push(("R_INTERFACE_DATA_BUFFER", "1"));
     }
-    if let Some(define) = VARIANT_DEFINES[variant] {
+    for &define in VARIANT_DEFINES[variant] {
         defines.push((define, "1"));
     }
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -650,7 +714,7 @@ impl Pipelines {
     /// the second frame
     fn begin_frame(&mut self, device: &Arc<wgpu::Device>) {
         self.frames = self.frames.saturating_add(1);
-        if !self.variants {
+        if !self.variants || self.per_kind {
             return;
         }
         if let Some(building) = &self.building {
@@ -678,7 +742,7 @@ impl Pipelines {
         let (send, building) = std::sync::mpsc::channel();
         let (device, layout, vertex, data_buffer, scopes, cache) = (device.clone(), self.layout.clone(), self.vertex.clone(), self.data_buffer, self.scopes.clone(), self.pipeline_cache.clone());
         let started = std::thread::Builder::new().name("r-interface-pipelines".into()).spawn(move || {
-            for variant in 1..VARIANTS {
+            for variant in 1..FAMILY_VARIANTS {
                 // (validated as [`Self::ensure`] validates: a family's two pipelines are given only when the device
                 // took its shader and both of them)
                 let made = validated(&device, &scopes, || {
@@ -703,7 +767,7 @@ impl Pipelines {
     #[cfg(test)]
     fn make_all(&mut self, device: &wgpu::Device) -> Result<()> {
         if self.variants {
-            for variant in 1..VARIANTS {
+            for variant in 1..FAMILY_VARIANTS {
                 self.ensure(device, variant, false)?;
                 self.ensure(device, variant, true)?;
             }
@@ -834,7 +898,8 @@ pub struct GpuRenderer {
 impl GpuRenderer {
     pub async fn headless() -> Result<Self> {
         let gpu = HeadlessGpu::new().await?;
-        let mut renderer = Self::new(gpu.device, gpu.queue)?;
+        let per_kind = gpu.adapter_info.device_type == wgpu::DeviceType::Cpu && shader_variants();
+        let mut renderer = Self::new_inner(gpu.device, gpu.queue, None, per_kind)?;
         renderer.adapter_info = Some(gpu.adapter_info);
         Ok(renderer)
     }
@@ -873,6 +938,10 @@ impl GpuRenderer {
     }
 
     pub fn new_with_cache(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>, pipeline_cache: Option<&wgpu::PipelineCache>) -> Result<Self> {
+        Self::new_inner(device, queue, pipeline_cache, false)
+    }
+
+    fn new_inner(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>, pipeline_cache: Option<&wgpu::PipelineCache>, per_kind: bool) -> Result<Self> {
         if device.limits().max_sampled_textures_per_shader_stage < 12 {
             bail!("The adapter needs at least 12 sampled textures per shader stage");
         }
@@ -954,6 +1023,7 @@ impl GpuRenderer {
                 layout,
                 data_buffer,
                 variants: shader_variants(),
+                per_kind,
                 fragments: Default::default(),
                 made: Default::default(),
                 frames: 0,
@@ -962,8 +1032,13 @@ impl GpuRenderer {
                 scopes: Default::default(),
                 pipeline_cache: pipeline_cache.cloned(),
             };
-            // (the whole shader in both blends now: what every device draws with first)
-            let made = pipelines.ensure(&device, 0, false).and_then(|_| pipelines.ensure(&device, 0, true));
+            // On hardware GPUs build the whole shader in both blends now; on a software adapter validate with
+            // the small solid-rect shader and compile other kinds lazily on demand so FXC/WARP never pay 20+ s up front.
+            let made = if per_kind {
+                pipelines.ensure(&device, VARIANT_KIND_RECT_SOLID, false)
+            } else {
+                pipelines.ensure(&device, 0, false).and_then(|_| pipelines.ensure(&device, 0, true))
+            };
             let error = pollster::block_on(device.pop_error_scope());
             made?;
             if let Some(error) = error {
@@ -1372,8 +1447,9 @@ impl GpuRenderer {
                         .record_offsets
                         .iter()
                         .all(|&o| matches!(packet.texels[o as usize + 2][0], 1.0 | 3.0 | 5.0));
-                let join = |group: &Group| {
-                    group.state.blend == state.blend
+                let join = |group: &Group, variant: Option<usize>| {
+                    group.variant == variant
+                        && group.state.blend == state.blend
                         && (bare || group.bare || same_state(&group.state, &state))
                 };
                 for (k, &offset) in batch.record_offsets.iter().enumerate() {
@@ -1392,11 +1468,12 @@ impl GpuRenderer {
                     } else {
                         None
                     };
+                    let rec_variant = self.pipelines.per_kind.then(|| record_kind_variant(&packet.texels, offset));
                     let mut target = None;
                     match area {
                         Some(a) => {
                             for (index, group) in groups.iter().enumerate().rev() {
-                                if join(group) {
+                                if join(group, rec_variant) {
                                     target = Some(index);
                                     break;
                                 }
@@ -1407,7 +1484,7 @@ impl GpuRenderer {
                             }
                         }
                         None => {
-                            if groups.last().is_some_and(|group| join(group)) {
+                            if groups.last().is_some_and(|group| join(group, rec_variant)) {
                                 target = Some(groups.len() - 1);
                             }
                         }
@@ -1433,6 +1510,7 @@ impl GpuRenderer {
                                 ..state.clone()
                             },
                             bare,
+                            variant: rec_variant,
                             offsets: vec![offset],
                             area: a,
                         }),
@@ -1446,8 +1524,11 @@ impl GpuRenderer {
             for group in groups {
                 let start = offsets.len() as u32;
                 offsets.extend_from_slice(&group.offsets);
+                let variant = group.variant.unwrap_or_else(|| {
+                    self.pipelines.variant(group.offsets.iter().map(|&offset| packet.texels[offset as usize + 2][0]))
+                });
                 list.push(Draw {
-                    variant: self.pipelines.variant(group.offsets.iter().map(|&offset| packet.texels[offset as usize + 2][0])),
+                    variant,
                     state: group.state,
                     range: start..offsets.len() as u32,
                     binding: None,
@@ -2699,10 +2780,11 @@ mod tests {
     /// the whole shader, and the error scope of the thread that made it is the one that reports it
     #[test]
     fn a_family_the_device_refused_draws_with_the_whole_shader() {
-        let Ok(mut gpu) = pollster::block_on(GpuRenderer::headless()) else {
+        let Ok(headless) = pollster::block_on(HeadlessGpu::new()) else {
             eprintln!("skipped: no GPU adapter");
             return;
         };
+        let mut gpu = GpuRenderer::new_inner(headless.device, headless.queue, None, false).expect("family renderer");
         let device = gpu.device.clone();
         let scopes = gpu.pipelines.scopes.clone();
         let broken = |device: &wgpu::Device| {
@@ -2766,11 +2848,11 @@ mod tests {
     /// The defines of every shader the renderer makes from a source: the records in the texture or the buffer,
     /// and for the fragment stage every variant (Pipelines)
     fn define_sets(stage: wgpu::naga::ShaderStage, data_buffer: bool) -> Vec<Vec<&'static str>> {
-        let variants: Vec<Option<&str>> = if stage == wgpu::naga::ShaderStage::Fragment { VARIANT_DEFINES.to_vec() } else { vec![None] };
+        let variants: Vec<&'static [&'static str]> = if stage == wgpu::naga::ShaderStage::Fragment { VARIANT_DEFINES.to_vec() } else { vec![&[]] };
         let buffers: &[bool] = if data_buffer { &[false, true] } else { &[false] };
         variants
             .into_iter()
-            .flat_map(|variant| buffers.iter().map(move |buffer| variant.into_iter().chain(buffer.then_some("R_INTERFACE_DATA_BUFFER")).collect()))
+            .flat_map(|variant| buffers.iter().map(move |buffer| variant.iter().copied().chain(buffer.then_some("R_INTERFACE_DATA_BUFFER")).collect()))
             .collect()
     }
 
@@ -2806,12 +2888,106 @@ mod tests {
         }
     }
 
+    /// A software adapter's per-kind pipelines split overlapping mixed-kind records without
+    /// changing draw order, match the whole shader on every frame, and never start the family thread
+    #[test]
+    fn software_per_kind_pipelines_match_whole_shader() -> Result<()> {
+        let Ok(gpu) = pollster::block_on(HeadlessGpu::new()) else {
+            return Ok(());
+        };
+        let mut whole = GpuRenderer::new_inner(gpu.device.clone(), gpu.queue.clone(), None, false)?;
+        let mut split = GpuRenderer::new_inner(gpu.device.clone(), gpu.queue.clone(), None, true)?;
+        assert!(split.pipelines.made[0].iter().all(Option::is_none), "software startup must not compile the whole shader");
+        assert!(split.pipelines.made[VARIANT_KIND_RECT_SOLID][0].is_some());
+
+        let build_packet = |red: f32| {
+            let mut records = rect([0., 0., 16., 16.], [10., 20., 30.], 255.);
+            let layer_premul_offset = 64 + records.len() as u32;
+            records.extend_from_slice(&[
+                [2., 2., 4., 4.],
+                [0., 0., 16., 16.],
+                [18., 0., 0., 0.],
+                [0.; 4],
+                [0.; 4],
+            ]);
+            let rotated_offset = 64 + records.len() as u32;
+            let (s, c) = 0.4f32.sin_cos();
+            records.extend_from_slice(&[
+                [1., 1., 14., 14.],
+                [0., 0., 16., 16.],
+                [3., 0., 0., 0.],
+                [c, -s, s, c],
+                [0., 0., 7.5, 7.5],
+                [4., 3., 0., 0.],
+                [0.; 4],
+                [1., 1., 14., 14.],
+                [0.; 4],
+                [0., 20., 180., 60.],
+                [160., 0., 0., 0.],
+            ]);
+            let rect_after_layer = 64 + records.len() as u32;
+            records.extend(rect([3., 3., 10., 10.], [red, 0., 0.], 128.));
+            let layer_img_offset = 64 + records.len() as u32;
+            records.extend_from_slice(&[
+                [4., 4., 6., 6.],
+                [0., 0., 16., 16.],
+                [18., 0., 0., 0.],
+                [0.; 4],
+                [0.; 4],
+            ]);
+            let mut p = packet(&records, 16, 16, DrawBatch::default());
+            p.passes[0].clear = Some([1, 2, 3, 255]);
+            // Overlapping mixed kinds in one batch sharing blend and bindings force per-kind splitting
+            p.passes[0].batches = vec![
+                DrawBatch {
+                    record_offsets: vec![64, layer_premul_offset, rotated_offset, rect_after_layer],
+                    image_slots: [Some(TextureId(8)), None, None, None, None, None, None, None],
+                    blend: BlendMode::Premultiplied,
+                    ..Default::default()
+                },
+                DrawBatch {
+                    record_offsets: vec![layer_img_offset],
+                    image_slots: [Some(TextureId(8)), None, None, None, None, None, None, None],
+                    blend: BlendMode::Image,
+                    ..Default::default()
+                },
+            ];
+            p.textures.push(TextureUpload {
+                id: TextureId(8),
+                revision: 1,
+                format: TextureFormat::Rgba8,
+                class: Default::default(),
+                tiled: None,
+                levels: vec![TextureLevel {
+                    width: 2,
+                    height: 2,
+                    bytes: vec![255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 64, 32, 0, 200].into(),
+                }],
+            });
+            p
+        };
+
+        for red in [90.0f32, 180.0f32] {
+            let p = build_packet(red);
+            whole.render(&p)?;
+            split.render(&p)?;
+            assert_eq!(split.readback_rgba()?, whole.readback_rgba()?);
+        }
+        assert!(split.pipelines.made[0].iter().all(Option::is_none), "drawing known kinds must not compile the whole shader");
+        assert!(split.pipelines.made[VARIANT_KIND_LAYER][0].is_some());
+        assert!(split.pipelines.made[VARIANT_KIND_LAYER][1].is_some());
+        assert!(split.pipelines.made[VARIANT_KIND_ROTATED][0].is_some());
+        assert!(split.pipelines.building.is_none(), "software mode must not start the family pipeline thread after frame two");
+        Ok(())
+    }
+
     /// A draw of one family of kinds takes that family's pipeline, any other the whole shader
     #[test]
     fn a_draw_takes_the_pipeline_of_its_kinds() {
-        let Ok(mut gpu) = pollster::block_on(GpuRenderer::headless()) else {
+        let Ok(headless) = pollster::block_on(HeadlessGpu::new()) else {
             return;
         };
+        let mut gpu = GpuRenderer::new_inner(headless.device, headless.queue, None, false).expect("family renderer");
         // (a family whose pipelines are not made yet is drawn with the whole shader)
         assert_eq!(gpu.pipelines.variant([1.0, 18.0].into_iter()), 0);
         let device = gpu.device.clone();

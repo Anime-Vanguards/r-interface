@@ -8,29 +8,87 @@
 // calibrated arithmetic and its evaluation order as they are.
 #version 450
 // Variants (gpu.rs Pipelines: one pipeline per variant, all from this source). R_INTERFACE_KINDS_CORE keeps the kinds 1, 15
-// and 18 in main, R_INTERFACE_KINDS_IMAGE 6 and 7, R_INTERFACE_KINDS_EFFECTS 3 and 5, R_INTERFACE_KINDS_COMPOSITE 11 and 17; with
-// none defined main draws every kind. What a variant leaves out is whole kinds: the arithmetic of the kinds it
-// keeps is the text below, the same in every variant. R_INTERFACE_DATA_BUFFER reads the records from a storage buffer
-// (desktop) in place of the record texture (WebGL2, GLES).
+// and 18 in main, R_INTERFACE_KINDS_IMAGE 6 and 7, R_INTERFACE_KINDS_EFFECTS 3 and 5, R_INTERFACE_KINDS_COMPOSITE 11 and 17;
+// R_INTERFACE_KIND_<n> keeps only that single kind (with R_INTERFACE_SOLID_PAINT omitting the unreachable gradient paint
+// branch for solid rects); with none defined main draws every kind. What a variant leaves out is whole kinds: the arithmetic
+// of the kinds it keeps is the text below, the same in every variant. R_INTERFACE_DATA_BUFFER reads the records from a storage
+// buffer (desktop) in place of the record texture (WebGL2, GLES).
 #ifdef R_INTERFACE_KINDS_CORE
-#define R_INTERFACE_NO_IMAGE
-#define R_INTERFACE_NO_EFFECTS
-#define R_INTERFACE_NO_COMPOSITE
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_1
+#define R_INTERFACE_KEEP_KIND_15
+#define R_INTERFACE_KEEP_KIND_18
 #endif
 #ifdef R_INTERFACE_KINDS_IMAGE
-#define R_INTERFACE_NO_CORE
-#define R_INTERFACE_NO_EFFECTS
-#define R_INTERFACE_NO_COMPOSITE
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_6
+#define R_INTERFACE_KEEP_KIND_7
 #endif
 #ifdef R_INTERFACE_KINDS_EFFECTS
-#define R_INTERFACE_NO_CORE
-#define R_INTERFACE_NO_IMAGE
-#define R_INTERFACE_NO_COMPOSITE
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_3
+#define R_INTERFACE_KEEP_KIND_5
 #endif
 #ifdef R_INTERFACE_KINDS_COMPOSITE
-#define R_INTERFACE_NO_CORE
-#define R_INTERFACE_NO_IMAGE
-#define R_INTERFACE_NO_EFFECTS
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_11
+#define R_INTERFACE_KEEP_KIND_17
+#endif
+#ifdef R_INTERFACE_KIND_1
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_1
+#endif
+#ifdef R_INTERFACE_KIND_3
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_3
+#endif
+#ifdef R_INTERFACE_KIND_5
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_5
+#endif
+#ifdef R_INTERFACE_KIND_6
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_6
+#endif
+#ifdef R_INTERFACE_KIND_7
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_7
+#endif
+#ifdef R_INTERFACE_KIND_11
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_11
+#endif
+#ifdef R_INTERFACE_KIND_15
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_15
+#endif
+#ifdef R_INTERFACE_KIND_17
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_17
+#endif
+#ifdef R_INTERFACE_KIND_18
+#define R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_18
+#endif
+#ifndef R_INTERFACE_ONLY_KINDS
+#define R_INTERFACE_KEEP_KIND_1
+#define R_INTERFACE_KEEP_KIND_3
+#define R_INTERFACE_KEEP_KIND_5
+#define R_INTERFACE_KEEP_KIND_6
+#define R_INTERFACE_KEEP_KIND_7
+#define R_INTERFACE_KEEP_KIND_11
+#define R_INTERFACE_KEEP_KIND_15
+#define R_INTERFACE_KEEP_KIND_17
+#define R_INTERFACE_KEEP_KIND_18
+#endif
+#ifdef R_INTERFACE_KEEP_KIND_1
+#define R_INTERFACE_NEEDS_PAINT
+#endif
+#ifdef R_INTERFACE_KEEP_KIND_3
+#define R_INTERFACE_NEEDS_PAINT
+#endif
+#ifdef R_INTERFACE_KEEP_KIND_5
+#define R_INTERFACE_NEEDS_PAINT
 #endif
 layout(set=1,binding=12) uniform sampler uPointSampler;
 
@@ -274,10 +332,14 @@ vec4 gradientColor(int g, vec2 X, vec2 ditherOrigin) {
 
 vec4 paintFloat(int p, vec2 X) {
 	vec4 p0 = rec(p), p1 = rec(p + 1);
+#ifdef R_INTERFACE_SOLID_PAINT
+	return vec4(p0.yzw, p1.x) / 255.0;
+#else
 	if (p0.x < 0.5) {
 		return vec4(p0.yzw, p1.x) / 255.0;
 	}
 	return gradientColor(int(p0.y), X, p1.yz);
+#endif
 }
 
 // The paint as a canvas layer stores it (8-bit premultiplied) is conv12(paintFloat): exact bytes / 255
@@ -1223,39 +1285,54 @@ void main() {
 		discard;
 	}
 	int kind = int(rec(2).x);
+#ifdef R_INTERFACE_NEEDS_PAINT
 	// The paints of the kinds that use them, once
 	int paintAt = 0;
-#ifndef R_INTERFACE_NO_CORE
+#ifdef R_INTERFACE_KEEP_KIND_1
 	if (kind == 1) {
 		paintAt = 4;
 	}
 #endif
-#ifndef R_INTERFACE_NO_EFFECTS
+#ifdef R_INTERFACE_KEEP_KIND_3
 	if (kind == 3) {
 		paintAt = 9;
-	} else if (kind == 5 && rec(9).x > 0.5) {
+	}
+#endif
+#ifdef R_INTERFACE_KEEP_KIND_5
+	if (kind == 5 && rec(9).x > 0.5) {
 		paintAt = 10;
 	}
 #endif
 	if (paintAt > 0) {
 		gPaint = paintFloat(paintAt, X);
 	}
+#endif
 	switch (kind) {
-#ifndef R_INTERFACE_NO_CORE
+#ifdef R_INTERFACE_KEEP_KIND_1
 		case 1: outColor = kindRect(P, X); break;
+#endif
+#ifdef R_INTERFACE_KEEP_KIND_15
 		case 15: outColor = kindTextQuad(P, X); break;
+#endif
+#ifdef R_INTERFACE_KEEP_KIND_18
 		case 18: outColor = kindLayer(P, X); break;
 #endif
-#ifndef R_INTERFACE_NO_EFFECTS
+#ifdef R_INTERFACE_KEEP_KIND_3
 		case 3: outColor = kindRotated(P, X); break;
+#endif
+#ifdef R_INTERFACE_KEEP_KIND_5
 		case 5: outColor = kindStroke(P, X); break;
 #endif
-#ifndef R_INTERFACE_NO_IMAGE
+#ifdef R_INTERFACE_KEEP_KIND_6
 		case 6: outColor = kindImage(P, X); break;
+#endif
+#ifdef R_INTERFACE_KEEP_KIND_7
 		case 7: outColor = kindImageRotated(P, X); break;
 #endif
-#ifndef R_INTERFACE_NO_COMPOSITE
+#ifdef R_INTERFACE_KEEP_KIND_11
 		case 11: outColor = kindGroup(P, X); break;
+#endif
+#ifdef R_INTERFACE_KEEP_KIND_17
 		case 17: outColor = kindSegment(P, X); break;
 #endif
 		default: gDiscard = true; break;

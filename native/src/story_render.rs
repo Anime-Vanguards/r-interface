@@ -972,7 +972,11 @@ fn worker() -> i32 {
         println!("{WORKER_REPLY}{reply}");
         let _ = std::io::stdout().flush();
     }
-    0
+    // Every reply is flushed: exit without tearing down the GPU device and caches one by one
+    // (on DX12 WARP, device teardown can exceed RenderWorker::drop's 2 s wait and trigger taskkill).
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    std::process::exit(0)
 }
 
 /// One job of [`worker`]: `r-interface render <argv>` with `renderer` (replaced when the job's repo is another).
