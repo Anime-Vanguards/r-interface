@@ -1,6 +1,6 @@
 //! UICorner and UIStroke coverage in device space. How an edge covers a pixel is edges.rs's; shadows are shadows.rs's.
 use super::edges::{
-    TIE, box_distance, box_slope, corner_edge, rounded_box_distance, soft_stroke_margin, stroke_cover, stroke_edge, stroke_hole, stroke_margin,
+    TIE, box_distance, box_slope, corner_edge, soft_stroke_margin, stroke_cover, stroke_edge, stroke_hole, stroke_margin,
 };
 use super::geometry::{Rect, Transform, apply, grid_inside, grid_quad, invert};
 
@@ -75,26 +75,28 @@ pub fn corner_values(from: [i64; 2], size: [usize; 2], half: [f64; 2], radii: [f
 }
 
 /// How far from a pixel's centre, in the axes of a turned box, a point of the quarter it belongs to is when it lies on the line
-/// between two: the one on its right on the screen, or below it if the line is level (data/studio/turned-corners.json;
-/// uber.frag.glsl ownSide)
+/// between two: the one on its right on the screen, or below it if the line is level (data/studio/turned-corners.json,
+/// slice-corners.json; uber.frag.glsl ownSide)
 pub fn own_side(to_local: Transform) -> [f64; 2] {
     [0, 1].map(|k| 0.004_f64.copysign(if to_local[k].abs() > 1e-6 { to_local[k] } else { to_local[k + 2] }))
 }
 
-/// The coverage of the pixel `at` by a turned box, its edge that of a corner of `radius` alone: [`corner_values_at`]'s, but with that
-/// one radius in the whole 2 x 2 block, as the shader takes it (cornerCoverageBlock)
-pub fn turned_corner_value(at: [i64; 2], half: [f64; 2], radius: f64, place: impl Fn(i64, i64) -> [f64; 2], origin: Option<[i64; 2]>) -> f64 {
+/// The coverage of the pixel `at`, whose quarter's corner has `radius`: [`corner_values_at`]'s, for a turned box too, as the
+/// shader takes it (cornerCoverageBlock)
+pub fn corner_value(at: [i64; 2], half: [f64; 2], radius: f64, place: impl Fn(i64, i64) -> [f64; 2], unit: f64, origin: Option<[i64; 2]>) -> f64 {
     let [i, j] = at;
-    let distance = |i: i64, j: i64| box_distance(place(i, j), half, radius);
+    let distance = |i: i64, j: i64| box_distance(place(i, j), half, radius) / unit;
     let slope = match origin {
+        // (the block's top left pixel, and the differences to its neighbours across and down)
         Some(o) => {
             let (bi, bj) = (i - (i + o[0]).rem_euclid(2), j - (j + o[1]).rem_euclid(2));
             let corner = distance(bi, bj);
             (distance(bi + 1, bj) - corner).abs() + (distance(bi, bj + 1) - corner).abs()
         }
+        // (the slope from where the next pixel across and the next one down land in the box's units)
         None => {
             let (p, right, below) = (place(i, j), place(i + 1, j), place(i, j + 1));
-            box_slope(p, half, [radius; 4], [right[0] - p[0], right[1] - p[1]], [below[0] - p[0], below[1] - p[1]], 1.0)
+            box_slope(p, half, [radius; 4], [right[0] - p[0], right[1] - p[1]], [below[0] - p[0], below[1] - p[1]], unit)
         }
     };
     corner_edge(distance(i, j), slope)
@@ -104,32 +106,26 @@ pub fn turned_corner_value(at: [i64; 2], half: [f64; 2], radius: f64, place: imp
 /// coarse derivative: one for each 2 x 2 block of the screen's pixels, the blocks starting at even pixels, each the
 /// differences from the block's top left pixel to the one beside it and the one below. On ui-draw/corner-radius-sweep
 /// (radii 1 to 32 at 1.5x) that leaves 12 pixels more than 2/255 off where the exact slope leaves 60, and blocks starting
-/// at odd pixels 80 to 152. None: the exact slope ([`box_slope`]).
+/// at odd pixels 80 to 152. All three distances are taken with the radius of the quarter that the pixel itself is in, also
+/// where its block reaches into another one, and in the quarter of a corner of radius 0 the box's edge is hard
+/// (data/studio/slice-corners.json). None: the exact slope ([`box_slope`]).
 #[allow(clippy::too_many_arguments)]
 pub fn corner_values_at(from: [i64; 2], size: [usize; 2], half: [f64; 2], radii: [f64; 4], place: impl Fn(i64, i64) -> [f64; 2], unit: f64, origin: Option<[i64; 2]>) -> Vec<f64> {
     let deep = radii.iter().fold(0.0, |most: f64, r| most.max(*r)) + 3.0 * unit;
-    let distance = |i: i64, j: i64| rounded_box_distance(place(i, j), half, radii) / unit;
+    // (a pixel centre on the line between two corners is the right or lower one's, whichever side a sum's rounding puts it on)
+    let [first, right, below] = [[0, 0], [1, 0], [0, 1]].map(|[i, j]| place(i, j));
+    let side = own_side([right[0] - first[0], right[1] - first[1], below[0] - first[0], below[1] - first[1], 0.0, 0.0]);
     let mut out = Vec::with_capacity(size[0] * size[1]);
     for j in from[1]..from[1] + size[1] as i64 {
         for i in from[0]..from[0] + size[0] as i64 {
             let p = place(i, j);
+            let radius = quadrant_radius(p[0] + side[0], p[1] + side[1], radii);
             out.push(if half[0] - p[0].abs() > deep && half[1] - p[1].abs() > deep {
                 1.0
+            } else if origin.is_some() && radius <= 0.0 {
+                if box_distance(p, half, 0.0) <= 0.0 { 1.0 } else { 0.0 }
             } else {
-                let slope = match origin {
-                    // (the block's top left pixel, and the differences to its neighbours across and down)
-                    Some(o) => {
-                        let (bi, bj) = (i - (i + o[0]).rem_euclid(2), j - (j + o[1]).rem_euclid(2));
-                        let corner = distance(bi, bj);
-                        (distance(bi + 1, bj) - corner).abs() + (distance(bi, bj + 1) - corner).abs()
-                    }
-                    // (the slope from where the next pixel across and the next one down land in the box's units)
-                    None => {
-                        let (right, below) = (place(i + 1, j), place(i, j + 1));
-                        box_slope(p, half, radii, [right[0] - p[0], right[1] - p[1]], [below[0] - p[0], below[1] - p[1]], unit)
-                    }
-                };
-                corner_edge(rounded_box_distance(p, half, radii) / unit, slope)
+                corner_value([i, j], half, radius, &place, unit, origin)
             });
         }
     }

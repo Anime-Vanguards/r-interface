@@ -395,7 +395,7 @@ vec2 ownSide(vec4 m) {
 // The corner coverage of a turned rounded box at the local point p of the screen pixel X, its slope a GPU's coarse
 // derivative: the differences of the distance from the top left pixel of X's 2 x 2 block of screen pixels (blocks at even
 // pixels) to the pixel beside it and the one below, each taken to the box's space by toLocal (m, t), as coverage.rs's
-// corner_values_at takes it for a snapped fill, but all with the radius of X's own quarter. In the quarter of a corner of
+// corner_values_at takes it for a snapped fill, all with the radius of X's own quarter. In the quarter of a corner of
 // radius 0 the edge is hard, as that of a box under a UICorner of radius 0: the caller leaves out what is outside the box
 // (data/studio/turned-corners.json)
 float cornerCoverageBlock(vec2 p, vec4 m, vec4 t, vec2 X, vec2 halfSize, vec4 radii) {
