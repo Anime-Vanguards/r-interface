@@ -43,7 +43,7 @@ mod magnified_tests {
     /// A text layer made at the glyph scale is drawn k times as large, its selection and synthetic-italic pivot with it
     #[test]
     fn a_magnified_layer_keeps_its_texels() {
-        let mut q = super::super::text::layer_quad(super::super::text::TextLayout { x: 2.0, y: 3.0, w: 10.0, h: 5.0, width: 10, height: 5 }, std::sync::Arc::from(vec![0u8; 200]));
+        let mut q = super::super::text::layer_quad(super::super::text::TextLayout { x: 2.0, y: 3.0, w: 10.0, h: 5.0, width: 10, height: 5, pixels: super::super::text::Pixels::of(10, 5).unwrap() }, std::sync::Arc::from(vec![0u8; 200]));
         q.selection_rects = vec![[1.0, 1.0, 4.0, 2.0]];
         q.shear = Some([0.25, 7.0]);
         let big = super::magnified(q.clone(), 6.0);

@@ -573,23 +573,41 @@ struct GlyphLayer {
     color: [u8; 4],
     foreground: bool,
 }
+/// The pixels of a bitmap of a text, counted before it is allocated: `of` refuses more than a text may have, and every
+/// pixel buffer of this file is made by `filled`, so none is made without that check.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pixels(usize);
+impl Pixels {
+    const MOST: usize = 64 * 1024 * 1024;
+    pub fn of(w: usize, h: usize) -> Result<Self, TextError> {
+        w.checked_mul(h)
+            .filter(|pixels| *pixels <= Self::MOST)
+            .map(Self)
+            .ok_or_else(|| TextError("text layer exceeds allocation limit".into()))
+    }
+    /// A buffer of them, `channels` values a pixel
+    fn filled<T: Clone>(self, channels: usize, value: T) -> Vec<T> {
+        vec![value; self.0 * channels]
+    }
+}
 /// The coverage (alpha) of a page's w x h texels at (x, y)
 fn page_coverage(page: &crate::assets::TextureAsset, x: u32, y: u32, w: u32, h: u32) -> Result<Arc<[u8]>, TextError> {
     if x + w > page.width || y + h > page.height {
         return Err(TextError("glyph lies outside atlas page".into()));
     }
-    let mut coverage = Vec::with_capacity((w * h) as usize);
+    let mut coverage = Pixels::of(w as usize, h as usize)?.filled(1, 0u8);
+    let rows = coverage.chunks_exact_mut((w as usize).max(1)).zip(y..);
     if page.coverage {
         // (a page rasterized here: its bytes are the coverage)
-        for y in y..y + h {
+        for (row, y) in rows {
             let start = (y * page.width + x) as usize;
-            coverage.extend_from_slice(&page.rgba[start..start + w as usize]);
+            row.copy_from_slice(&page.rgba[start..start + w as usize]);
         }
         return Ok(coverage.into());
     }
-    for y in y..y + h {
-        for x in x..x + w {
-            coverage.push(page.rgba[((y * page.width + x) * 4 + 3) as usize]);
+    for (row, y) in rows {
+        for (value, x) in row.iter_mut().zip(x..) {
+            *value = page.rgba[((y * page.width + x) * 4 + 3) as usize];
         }
     }
     Ok(coverage.into())
@@ -829,15 +847,15 @@ fn rect_quad(
     alpha: f64,
     gradient: &Value,
     rect: [f64; 4],
-) -> Quad {
+) -> Result<Quad, TextError> {
     let w = (bounds[2] - bounds[0]).max(0.0) as usize;
     let h = (bounds[3] - bounds[1]).max(0.0) as usize;
-    Quad {
+    Ok(Quad {
         x: bounds[0],
         y: bounds[1],
         w,
         h,
-        coverage: vec![255; w * h].into(),
+        coverage: Pixels::of(w, h)?.filled(1, 255u8).into(),
         bounds,
         scaled: false,
         skew: 0.0,
@@ -850,7 +868,7 @@ fn rect_quad(
             None
         },
         margin: f64::INFINITY,
-    }
+    })
 }
 fn run_paint(text: &Value, run: Option<&Value>) -> ([f64; 3], f64) {
     let c = color(&text["color"], [255.0; 3]);
@@ -951,12 +969,12 @@ fn quads_memo(
     for d in decorations(text, fonts, &lines, scale) {
         let run = &text["runs"][d.run];
         if d.kind == Decoration::Mark {
-            marks.push(rect_quad(d.rect, color(&run["mark"]["color"], [0.0; 3]), alpha(&run["mark"]), gradient, rect));
+            marks.push(rect_quad(d.rect, color(&run["mark"]["color"], [0.0; 3]), alpha(&run["mark"]), gradient, rect)?);
             continue;
         }
         let (c, a) = run_paint(text, Some(run));
         if a > 0.0 {
-            decor.push(rect_quad(d.rect, c, a, gradient, rect));
+            decor.push(rect_quad(d.rect, c, a, gradient, rect)?);
         }
     }
     let mut out = marks;
@@ -1059,12 +1077,7 @@ fn composite_layout(quads: &[Quad]) -> Result<Option<TextLayout>, TextError> {
     if w == 0 || h == 0 {
         return Ok(None);
     }
-    if w.checked_mul(h)
-        .filter(|p| *p <= 64 * 1024 * 1024)
-        .is_none()
-    {
-        return Err(TextError("text layer exceeds allocation limit".into()));
-    }
+    let pixels = Pixels::of(w, h)?;
     Ok(Some(TextLayout {
         x,
         y,
@@ -1072,6 +1085,7 @@ fn composite_layout(quads: &[Quad]) -> Result<Option<TextLayout>, TextError> {
         h: b - y,
         width: w as u32,
         height: h as u32,
+        pixels,
     }))
 }
 /// composite()'s straight pixels over `layout` (composite_layout).
@@ -1085,7 +1099,7 @@ fn composite_layout(quads: &[Quad]) -> Result<Option<TextLayout>, TextError> {
 /// layer stays within a level of that (285 of 285 overlap pixels).
 fn composite_pixels(quads: &[Quad], layout: TextLayout) -> Vec<u8> {
     let layer = composite_layer(quads, layout);
-    let mut rgba = vec![0; layer.len()];
+    let mut rgba = layout.pixels.filled(4, 0u8);
     for k in (0..rgba.len()).step_by(4) {
         let a = snap(layer[k + 3]).clamp(0.0, 255.0);
         rgba[k + 3] = a as u8;
@@ -1101,7 +1115,7 @@ fn composite_pixels(quads: &[Quad], layout: TextLayout) -> Vec<u8> {
 fn composite_layer(quads: &[Quad], layout: TextLayout) -> Vec<f64> {
     let (x, y) = (layout.x, layout.y);
     let (w, h) = (layout.width as usize, layout.height as usize);
-    let mut layer = vec![0.0; w * h * 4];
+    let mut layer = layout.pixels.filled(4, 0.0);
     for q in quads {
         let box_w = (q.bounds[2] - q.bounds[0]) as usize;
         let (qx, qy, qw, qh) = if q.resampled() {
@@ -1143,11 +1157,11 @@ fn composite_layer(quads: &[Quad], layout: TextLayout) -> Vec<f64> {
 /// quad, and the vertex colour and alpha interpolated there. Baking the colour per texel and resampling the image
 /// mixed neighbouring texels' colours by their coverage (a rotated "Mythic" label: 39 px off by 3-4 levels, notes/text.md
 /// Round 8). A translation-only layer: x, y are device px minus m's translation.
-fn rotated_shaded(q: &Quad, m: [f64; 6]) -> Option<TextQuad> {
+fn rotated_shaded(q: &Quad, m: [f64; 6]) -> Result<Option<TextQuad>, TextError> {
     let [bl, bt, br, bb] = q.bounds;
     let (bw, bh) = (br - bl, bb - bt);
     if q.shade.is_none() || !(bw > 0.0 && bh > 0.0) {
-        return None;
+        return Ok(None);
     }
     let cover = q.cover();
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -1162,11 +1176,11 @@ fn rotated_shaded(q: &Quad, m: [f64; 6]) -> Option<TextQuad> {
     let (x0, y0) = (x0.floor(), y0.floor());
     let (w, h) = (x1.ceil() - x0, y1.ceil() - y0);
     if !(w > 0.0 && h > 0.0) {
-        return None;
+        return Ok(None);
     }
     let det = m[0] * m[3] - m[1] * m[2];
     if det == 0.0 {
-        return None;
+        return Ok(None);
     }
     let (ia, ib, ic, id) = (m[3] / det, -m[1] / det, -m[2] / det, m[0] / det);
     let ie = -(ia * m[4] + ic * m[5]);
@@ -1181,7 +1195,7 @@ fn rotated_shaded(q: &Quad, m: [f64; 6]) -> Option<TextQuad> {
     let su = (q.w + 2) as f64 / bw;
     let sv = (q.h + 2) as f64 / bh;
     let (width, height) = (w as usize, h as usize);
-    let mut rgba = vec![0u8; width * height * 4];
+    let mut rgba = Pixels::of(width, height)?.filled(4, 0u8);
     let mut any = false;
     for j in 0..height {
         for i in 0..width {
@@ -1218,25 +1232,28 @@ fn rotated_shaded(q: &Quad, m: [f64; 6]) -> Option<TextQuad> {
         }
     }
     if !any {
-        return None;
+        return Ok(None);
     }
     let mut out = image(x0 - m[4], y0 - m[5], w, h, width, height, rgba, 1.0);
     out.translation_only = true;
-    Some(out)
+    Ok(Some(out))
 }
 /// Rotated text's quads as images drawn under the node's transform; gradient quads become device-space
 /// layers shaded per pixel under the node's device matrix `m` (rotated_shaded).
-fn rotated(quads: &[Quad], m: [f64; 6]) -> Vec<TextQuad> {
+fn rotated(quads: &[Quad], m: [f64; 6]) -> Result<Vec<TextQuad>, TextError> {
     quads
         .iter()
         .filter(|q| q.w > 0 && q.h > 0)
         .filter_map(|q| {
             if q.shade.is_some() {
-                return rotated_shaded(q, m);
+                return rotated_shaded(q, m).transpose();
             }
             let width = q.w + 2;
             let height = q.h + 2;
-            let mut rgba = vec![0; width * height * 4];
+            let mut rgba = match Pixels::of(width, height) {
+                Ok(pixels) => pixels.filled(4, 0u8),
+                Err(error) => return Some(Err(error)),
+            };
             for j in 0..q.h {
                 for i in 0..q.w {
                     let coverage = q.coverage[j * q.w + i];
@@ -1275,7 +1292,7 @@ fn rotated(quads: &[Quad], m: [f64; 6]) -> Vec<TextQuad> {
             if q.skew != 0.0 {
                 quad.shear = Some([q.skew, q.bounds[3] + q.pivot]);
             }
-            Some(quad)
+            Some(Ok(quad))
         })
         .collect()
 }
@@ -1349,7 +1366,7 @@ pub fn texture_text_layers(
         };
         let su = (q.w as f64 + 2.0 * pad as f64) / bw;
         let sv = (q.h as f64 + 2.0 * pad as f64) / bh;
-        let mut rgba = vec![0u8; w * h * 4];
+        let mut rgba = Pixels::of(w, h)?.filled(4, 0u8);
         let mut any = false;
         for j in 0..h {
             let y = t + (y0 + j as f64 + 0.5) / sy;
@@ -1456,6 +1473,8 @@ pub struct TextLayout {
     pub h: f64,
     pub width: u32,
     pub height: u32,
+    /// width x height, checked (Pixels)
+    pub pixels: Pixels,
 }
 struct LayerEntry {
     key: Vec<u64>,
@@ -2060,7 +2079,7 @@ impl TextLayerCache {
                 exact: Some(Box::new(ExactInputs { gradient: node["gradient"].clone(), rect: node["rect"].clone() })),
             }),
         };
-        let empty_layout = TextLayout { x: 0.0, y: 0.0, w: 0.0, h: 0.0, width: 0, height: 0 };
+        let empty_layout = TextLayout { x: 0.0, y: 0.0, w: 0.0, h: 0.0, width: 0, height: 0, pixels: Pixels(0) };
         if quads.is_empty() {
             let mut store = TextStore { layer: None, node: node_entry(true), existing: None, layout: empty_layout };
             self.store_node(&mut store, NodeLayer::Empty);
@@ -2170,29 +2189,24 @@ fn lit_quad([x0, y0, x1, y1]: [f64; 4], bitmap: &GlyphBitmap, k: f64, reach: f64
 }
 /// An underline's or a strikethrough's glow under a text shadow of blur `width` (device px): the line's exact rect,
 /// blurred (shadows.rs line_glow_share), at `alpha` (0 to 255). The alpha bytes over the rect and the glow's reach on
-/// whole pixels, as (x, y, w, h, bytes).
-fn decoration_glow(exact: [f64; 4], width: f64, alpha: u32) -> (i64, i64, usize, usize, Vec<u8>) {
+/// whole pixels, as (x, y, w, h, bytes). None for a line that is nowhere (a font without metrics).
+fn decoration_glow(exact: [f64; 4], width: f64, alpha: u32) -> Result<(i64, i64, usize, usize, Vec<u8>), TextError> {
     let [l, t, r, b] = exact;
-    if r <= l || b <= t || alpha == 0 || width <= 0.0 {
-        return (0, 0, 0, 0, Vec::new());
+    if r <= l || b <= t || alpha == 0 || width <= 0.0 || exact.iter().any(|v| !v.is_finite()) {
+        return Ok((0, 0, 0, 0, Vec::new()));
     }
     let reach = super::shadows::line_glow_reach(width);
     let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
     let (x0, y0) = ((l - reach).floor() as i64, (t - reach).floor() as i64);
     let (w, h) = (((r + reach).ceil() as i64 - x0) as usize, ((b + reach).ceil() as i64 - y0) as usize);
-    let mut bytes = Vec::with_capacity(w * h);
-    for py in y0..y0 + h as i64 {
-        for px in x0..x0 + w as i64 {
-            let p = [px as f64 + 0.5 - cx, py as f64 + 0.5 - cy];
-            let share = super::shadows::line_glow_share(p, [(r - l) / 2.0, (b - t) / 2.0], width);
-            bytes.push(super::shadows::shadow_byte(share, alpha as f64 / 255.0));
-        }
+    let mut bytes = Pixels::of(w, h)?.filled(1, 0u8);
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        let (px, py) = (x0 + (i % w) as i64, y0 + (i / w) as i64);
+        let p = [px as f64 + 0.5 - cx, py as f64 + 0.5 - cy];
+        let share = super::shadows::line_glow_share(p, [(r - l) / 2.0, (b - t) / 2.0], width);
+        *byte = super::shadows::shadow_byte(share, alpha as f64 / 255.0);
     }
-    (x0, y0, w, h, bytes)
-}
-/// The pixels of a glow's layer or of one glyph's distances, `w` x `h`; an error past what a text shadow may allocate
-fn glow_pixels(w: usize, h: usize) -> Result<usize, TextError> {
-    w.checked_mul(h).filter(|pixels| *pixels <= 64 * 1024 * 1024).ok_or_else(|| TextError("text shadow exceeds allocation limit".into()))
+    Ok((x0, y0, w, h, bytes))
 }
 /// A text shadow's glow from each glyph's distance field (glyphs.rs glow_field): the field drawn as a quad at the
 /// glyph's pen, the text size / glow_field_texels device px a texel, sampled bilinearly. A field's value (0 to 255) is the
@@ -2293,8 +2307,8 @@ fn field_glow(
     if lw == 0 || lh == 0 {
         return Ok(Some(Vec::new()));
     }
-    glow_pixels(lw, lh)?;
-    let mut layer = vec![0.0f64; lw * lh * 4];
+    let pixels = Pixels::of(lw, lh)?;
+    let mut layer = pixels.filled(4, 0.0f64);
     fn blend(layer: &mut [f64], lw: usize, lh: usize, x: i64, y: i64, rgb: [f64; 3], a: f64) {
         if a <= 0.0 || x < 0 || y < 0 || x >= lw as i64 || y >= lh as i64 {
             return;
@@ -2305,13 +2319,14 @@ fn field_glow(
         }
         layer[k + 3] = a + layer[k + 3] * (1.0 - a);
     }
-    let line_glow = |layer: &mut [f64], d: &DecorationRect| {
+    let line_glow = |layer: &mut [f64], d: &DecorationRect| -> Result<(), TextError> {
         let va = (255.0 * opacity).round().max(0.0) as u32;
-        let (x0, y0, w, _, bytes) = decoration_glow(d.exact, width, va);
+        let (x0, y0, w, _, bytes) = decoration_glow(d.exact, width, va)?;
         for (i, a) in bytes.iter().enumerate() {
             let (x, y) = (x0 + (i % w) as i64, y0 + (i / w) as i64);
             blend(layer, lw, lh, x - lx as i64, y - ly as i64, rgb, *a as f64 / 255.0);
         }
+        Ok(())
     };
     for f in &fields {
         let (w, h) = (f.bitmap.w as usize, f.bitmap.h as usize);
@@ -2347,9 +2362,9 @@ fn field_glow(
     }
     // (over the glyphs' glows, as quads_memo draws the lines over the glyphs)
     for d in decor.iter().copied() {
-        line_glow(&mut layer, d);
+        line_glow(&mut layer, d)?;
     }
-    let mut rgba = vec![0u8; lw * lh * 4];
+    let mut rgba = pixels.filled(4, 0u8);
     for k in (0..rgba.len()).step_by(4) {
         let a = snap(layer[k + 3] * 255.0).clamp(0.0, 255.0);
         if a > 0.0 {
@@ -2391,8 +2406,9 @@ fn turned_pixels(quad: [f64; 4], m: [f64; 6], mut each: impl FnMut(i64, i64, f64
 }
 /// Signed distances (px, outside positive) to the edge of a coverage bitmap (0..255, `w` x `h`), over
 /// the bitmap padded by `pad` px on every side. An edge pixel's coverage places the edge within it.
-fn coverage_distances(coverage: &[f64], w: usize, h: usize, pad: usize) -> Vec<f64> {
-    let (gw, gh) = (w + 2 * pad, h + 2 * pad);
+fn coverage_distances(coverage: &[f64], w: usize, h: usize, pad: usize) -> Result<Vec<f64>, TextError> {
+    let (gw, gh) = (w.saturating_add(2 * pad), h.saturating_add(2 * pad));
+    let pixels = Pixels::of(gw, gh)?;
     let at = |x: i64, y: i64| -> f64 {
         let (x, y) = (x - pad as i64, y - pad as i64);
         if x < 0 || y < 0 || x >= w as i64 || y >= h as i64 {
@@ -2402,7 +2418,7 @@ fn coverage_distances(coverage: &[f64], w: usize, h: usize, pad: usize) -> Vec<f
         }
     };
     // Seeds: every pixel on the edge, with the edge's signed offset from its centre
-    let mut offset = vec![f64::NAN; gw * gh];
+    let mut offset = pixels.filled(1, f64::NAN);
     for y in 0..gh as i64 {
         for x in 0..gw as i64 {
             let c = at(x, y);
@@ -2421,10 +2437,10 @@ fn coverage_distances(coverage: &[f64], w: usize, h: usize, pad: usize) -> Vec<f
             }
         }
     }
-    let mut out = vec![0.0; gw * gh];
+    let mut out = pixels.filled(1, 0.0);
     for inside in [false, true] {
         let sign = if inside { -1.0 } else { 1.0 };
-        let mut seed: Vec<u32> = vec![u32::MAX; gw * gh];
+        let mut seed: Vec<u32> = pixels.filled(1, u32::MAX);
         for (i, o) in offset.iter().enumerate() {
             if !o.is_nan() {
                 seed[i] = i as u32;
@@ -2486,7 +2502,7 @@ fn coverage_distances(coverage: &[f64], w: usize, h: usize, pad: usize) -> Vec<f
             }
         }
     }
-    out
+    Ok(out)
 }
 /// A UIShadow with Mode = Text (Studio 0.747, fixtures/shadow-probe-text.luau and -text2): the label's
 /// glyphs in the shadow's colour and transparency, whatever the text's own colour, transparency, gradient
@@ -2594,8 +2610,8 @@ pub fn text_shadow(
             [b[0].min(l - pad), b[1].min(t - pad), b[2].max(r + pad), b[3].max(e + pad)]
         });
     let (lw, lh) = ((right - left) as usize, (bottom - top) as usize);
-    glow_pixels(lw, lh)?;
-    let mut layer = vec![0.0f64; lw * lh * 4];
+    let pixels = Pixels::of(lw, lh)?;
+    let mut layer = pixels.filled(4, 0.0f64);
     for ((q, glow), pad) in glyphs.iter().zip(glows).zip(pads) {
         let box_w = (q.bounds[2] - q.bounds[0]) as usize;
         let (qx, qy, qw, qh) = if q.resampled() {
@@ -2607,14 +2623,13 @@ pub fn text_shadow(
         if qw == 0 || qh == 0 {
             continue;
         }
-        glow_pixels(qw.saturating_add(2 * pad), qh.saturating_add(2 * pad))?;
-        let mut coverage = vec![0.0; qw * qh];
+        let mut coverage = Pixels::of(qw, qh)?.filled(1, 0.0);
         for j in 0..qh {
             for i in 0..qw {
                 coverage[j * qw + i] = coverage_at(q, i, j, box_w, qh);
             }
         }
-        let field = coverage_distances(&coverage, qw, qh, pad);
+        let field = coverage_distances(&coverage, qw, qh, pad)?;
         let gw = qw + 2 * pad;
         let (ox, oy) = ((qx - left) as i64 - pad as i64, (qy - top) as i64 - pad as i64);
         for j in 0..qh + 2 * pad {
@@ -2635,7 +2650,7 @@ pub fn text_shadow(
             }
         }
     }
-    let mut rgba = vec![0u8; lw * lh * 4];
+    let mut rgba = pixels.filled(4, 0u8);
     for k in (0..rgba.len()).step_by(4) {
         let a = snap(layer[k + 3] * opacity * 255.0).clamp(0.0, 255.0);
         if a > 0.0 {
@@ -2669,7 +2684,7 @@ pub fn prep_text(
     let prepare = |node: &Value| -> Result<Vec<TextQuad>, TextError> {
         let q = quads(node, fonts, assets, scale)?;
         if node["matrix"].is_array() {
-            Ok(rotated(&q, super::geometry::node_transform(node, [0.0; 2], scale)))
+            rotated(&q, super::geometry::node_transform(node, [0.0; 2], scale))
         } else {
             composite(&q)
         }
@@ -2818,7 +2833,7 @@ mod tests {
         let lean = super::TEXT_ITALIC_SKEW * 9.0;
         assert!((turned.bounds[0] - (100.0 - lean)).abs() < 1e-9 && (turned.x - (101.0 - lean)).abs() < 1e-9, "{:?}", turned.bounds);
         let m = [0.9, 0.4, -0.4, 0.9, 3.0, 7.0];
-        let images = super::rotated(std::slice::from_ref(&turned), m);
+        let images = super::rotated(std::slice::from_ref(&turned), m).unwrap();
         assert_eq!((images[0].width, images[0].height), (12, 20), "the padded bitmap, not a skewed cover box");
         assert_eq!(images[0].shear, Some([super::TEXT_ITALIC_SKEW, turned.bounds[3]]));
     }
@@ -3133,7 +3148,7 @@ mod tests {
             assert_eq!(hash, expected[seed], "composited layer mismatch, case {seed}");
             // (a shaded quad is rotated_shaded's: rotated_gradient_quads_match_javascript_pixels)
             quads.retain(|q| q.shade.is_none());
-            let images = rotated(&quads, [0.9, 0.4, -0.4, 0.9, 3.0, 7.0]);
+            let images = rotated(&quads, [0.9, 0.4, -0.4, 0.9, 3.0, 7.0]).unwrap();
             assert_eq!(images.len(), quads.len());
             let hash = images
                 .iter()
@@ -3194,7 +3209,7 @@ mod tests {
                     shade: Some(gradient_mesh(&gradient, [0.3, 0.7, 12.25, 9.5], color, alpha, bounds)),
                     margin: f64::INFINITY,
                 };
-                let Some(layer) = rotated_shaded(&q, m) else { continue };
+                let Some(layer) = rotated_shaded(&q, m).unwrap() else { continue };
                 assert!(layer.translation_only);
                 for v in [layer.x + m[4], layer.y + m[5], layer.w, layer.h] {
                     mix((v as i64 as u32) & 0xff);
@@ -3375,13 +3390,38 @@ mod tests {
         assert_eq!(alone.len(), 1);
         assert_eq!(glow(&[[0, 43, 0], [1, 44, 40]]).unwrap(), alone);
         assert_eq!(glow(&[[1, 44, 40]]).unwrap(), []);
-        assert_eq!(glow(&[[2, 45, 0]]).unwrap_err().0, "text shadow exceeds allocation limit");
+        assert_eq!(glow(&[[2, 45, 0]]).unwrap_err().0, "text layer exceeds allocation limit");
     }
     /// No glow for an empty line or a clear shadow
     #[test]
     fn an_empty_line_or_a_clear_shadow_has_no_glow() {
-        assert!(decoration_glow([0.0, 0.0, 0.0, 3.0], 4.0, 255).4.is_empty());
-        assert!(decoration_glow([0.0, 0.0, 30.0, 3.0], 4.0, 0).4.is_empty());
+        assert!(decoration_glow([0.0, 0.0, 0.0, 3.0], 4.0, 255).unwrap().4.is_empty());
+        assert!(decoration_glow([0.0, 0.0, 30.0, 3.0], 4.0, 0).unwrap().4.is_empty());
+    }
+    /// A line with an end that is nowhere has no glow, and one past what a text may have is an error
+    #[test]
+    fn a_line_that_is_nowhere_has_no_glow() {
+        for (side, value) in [(1, f64::NAN), (3, f64::NEG_INFINITY), (3, f64::INFINITY), (0, f64::NEG_INFINITY), (2, f64::NAN)] {
+            let mut rect = [0.0, 0.0, 31.0, 3.0];
+            rect[side] = value;
+            assert!(decoration_glow(rect, 4.0, 255).unwrap().4.is_empty(), "{side}: {value}");
+        }
+        assert!(decoration_glow([0.0, 0.0, 1e12, 1e12], 4.0, 255).is_err());
+    }
+    /// No bitmap larger than a text may have is allocated: not a buffer's, and not a mark's, an underline's or a
+    /// strikethrough's of a font so large that its lines alone are past it
+    #[test]
+    fn a_bitmap_past_the_limit_is_an_error() {
+        assert_eq!(Pixels::of(1 << 13, 1 << 13).unwrap().filled(1, 1u8).len(), 1 << 26);
+        for (w, h) in [((1 << 13) + 1, 1 << 13), (usize::MAX, 2), (1 << 40, 1 << 40)] {
+            assert_eq!(Pixels::of(w, h).unwrap_err().0, "text layer exceeds allocation limit");
+        }
+        let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"lineGap":0,"weight":400}]);
+        for run in [serde_json::json!({"mark":{"color":[0,1,0]}}), serde_json::json!({"underline":true}), serde_json::json!({"strike":true})] {
+            let node = serde_json::json!({"rect":[0,0,10,10],"text":{"runs":[run],"lines":[{"x":0,"top":0,"glyphs":[[0,2,0,1e9,0]],"runs":[[0,0,1e9]]}]}});
+            let error = quads(&node, &fonts, &AssetStore::new(std::env::temp_dir(), true), 1.0).map(|quads| quads.len()).unwrap_err();
+            assert_eq!(error.0, "text layer exceeds allocation limit");
+        }
     }
     /// A line's glow takes its exact thickness: at 1.5x a 30 px text's lines are 1.5 px, the underline drawn 1 px
     /// thick and the strikethrough 2 (fixtures/shadow-probe-glow-marks.luau, TextSize 20 and 50)
@@ -3404,7 +3444,7 @@ mod tests {
     }
     #[test]
     fn coverage_distances_place_the_edge_within_a_pixel() {
-        let d = coverage_distances(&[255.0; 16], 4, 4, 3);
+        let d = coverage_distances(&[255.0; 16], 4, 4, 3).unwrap();
         let at = |x: usize, y: usize| d[y * 10 + x];
         assert_eq!(at(0, 4), 2.5);
         assert_eq!(at(3, 4), -0.5);
@@ -3415,7 +3455,7 @@ mod tests {
         for row in 0..4 {
             soft[row * 4] = 63.75;
         }
-        let d = coverage_distances(&soft, 4, 4, 3);
+        let d = coverage_distances(&soft, 4, 4, 3).unwrap();
         assert!((d[4 * 10 + 3] - 0.25).abs() < 1e-9);
         assert!((d[4 * 10 + 1] - 2.25).abs() < 1e-9);
         assert!((d[4 * 10 + 4] + 0.75).abs() < 1e-9);
