@@ -1,6 +1,8 @@
 pub mod coverage;
 #[cfg(feature = "native")]
 pub mod cpu;
+#[cfg(all(test, feature = "native"))]
+mod cpu_shader_parity;
 pub mod edges;
 pub mod geometry;
 pub mod gpu;
