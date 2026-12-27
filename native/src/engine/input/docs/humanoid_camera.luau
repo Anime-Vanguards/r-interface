@@ -786,27 +786,30 @@ Free("Humanoid.Climbing", "Humanoids can climb up ladders made out of Parts or T
 	Is(#Got >= 1, "Climbing fires")
 	Near(Got[#Got][1], 7, "the speed it gives", 0.5)
 end, { "Humanoid.WalkSpeed", "Enum.HumanoidStateType.Climbing" })
+-- (an R6 character swims slower than the page says, at 83% of its WalkSpeed: 6.6 at 8, 26.5 at 32 and 82.9 at 100, on the client and on
+-- the server, recordings automation/client/studio_humanoid_swim/20261223T154459Z-b513 and
+-- automation/server/studio_humanoid_swim/20261223T154442Z-dd91. Swimming gives a speed within 6% of the swimmer's)
 Free("Humanoid.Swimming", "This event fires when the speed at which a Humanoid is swimming in Terrain water changes. ... Humanoids swim at 87.5% of their Humanoid.WalkSpeed", function(Humanoid, Root, Model, At)
 	local Got = Log(Humanoid.Swimming, {})
 	local Pool, Size = CFrame.new(At + Vector3.new(0, 16, 0)), Vector3.new(80, 32, 80)
 	workspace.Terrain:FillBlock(Pool, Size, Enum.Material.Water)
 	local Ok, Message = pcall(function()
-		Humanoid.WalkSpeed = 10
+		Humanoid.WalkSpeed = 8
 		Frames(60)
 		Eq(Humanoid:GetState(), Enum.HumanoidStateType.Swimming, "its state in the water")
 		Humanoid:Move(Vector3.xAxis)
 		Frames(60)
 		local From = Root.Position
 		Frames(60)
-		Near(Root.Position.X - From.X, 8.75, "studs swum in a second at WalkSpeed 10", 0.4)
+		Near(Root.Position.X - From.X, 6.6, "studs swum in a second at WalkSpeed 8", 0.1)
 		Is(#Got >= 1, "Swimming fires")
-		Near(Got[#Got][1], 8.75, "the speed it gives", 0.6)
+		Near(Got[#Got][1], 6.6, "the speed it gives", 0.4)
 	end)
 	workspace.Terrain:FillBlock(Pool, Size, Enum.Material.Air)
 	if not Ok then
 		error(Message, 0)
 	end
-end, { "Humanoid.WalkSpeed" }, "The character doesn't swim: in water its state stays Running")
+end, { "Humanoid.WalkSpeed" })
 Free("Humanoid.HipHeight", "For R6 rigs, HipHeight instead describes a relative offset. The overall height of the humanoid can be described in the following formula ... Height = LeftLeg.Size.Y + (0.5 * RootPart.Size.Y) + HipHeight", function(Humanoid, Root, Model, At)
 	for _, Hip in { 0, 1.5 } do
 		Humanoid.HipHeight = Hip
