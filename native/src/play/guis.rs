@@ -1,6 +1,8 @@
 //! r-object's world GUIs drawn by r-interface in this process (r-object's `render::r_interface::InProcess`): the SurfaceGuis, BillboardGuis and name
 //! tags of the world, laid out and drawn as r-interface's render service draws r-object's atlases, on a thread of their own with a
-//! [`StoryRenderer`] kept warm on the play run's GPU device.
+//! [`StoryRenderer`] kept warm on the play run's GPU device. An atlas stays on the GPU, but for one with a text whose letters
+//! r-object places one by one: those are read from the files beside its rows ([`crate::world_letters`]), and one left on the GPU
+//! would show the text as one flat image.
 
 use std::{
     path::{Path, PathBuf},
@@ -11,18 +13,21 @@ use std::{
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
-use crate::story_render::{Pixels, RenderOptions, StoryRenderer};
+use crate::{
+    engine::cli::{Args, SceneOutput},
+    story_render::{Pixels, RenderOptions, StoryRenderer},
+};
 
-/// Where an atlas's answer goes; a model held in memory's is None when it needs the engine's full run (a file then).
-type Answer = mpsc::Sender<Result<(Value, Pixels)>>;
-type ModelAnswer = mpsc::Sender<Option<Result<(Value, Pixels)>>>;
+/// Where an atlas's answer goes: None for one asked for on the GPU whose letters r-object places (it asks for the rows then),
+/// or for a model held in memory that needs the engine's full run (a file then).
+type Answer = mpsc::Sender<Option<Result<(Value, Pixels)>>>;
 
 /// One atlas to draw.
 enum Job {
     /// A model file named on the command line: the engine arguments, the output directory, offline, left on the GPU
     File(Vec<String>, PathBuf, bool, bool, Answer),
     /// A model held in memory, left on the GPU: its bytes, the engine arguments but the model, offline
-    Model(Vec<u8>, Vec<String>, bool, ModelAnswer),
+    Model(Vec<u8>, Vec<String>, bool, Answer),
 }
 
 /// What an atlas held in memory is called in its scene's `source` and its load notes (no file has it).
@@ -61,28 +66,30 @@ impl r_object::render::r_interface::InProcess for Drawer {
     }
 
     fn render(&self, argv: &[String], out: &Path, offline: bool) -> Result<(Value, Vec<u8>)> {
-        self.draw(argv, out, offline, false).map(|(result, pixels)| (result, pixels.rgba))
+        let drawn = self.draw(argv, out, offline, false).unwrap_or_else(|| Err(anyhow!("r-interface drew no rows")));
+        drawn.map(|(result, pixels)| (result, pixels.rgba))
     }
 
     fn render_texture(&self, argv: &[String], out: &Path, offline: bool) -> Option<Result<(Value, wgpu::Texture)>> {
-        Some(self.draw(argv, out, offline, true).and_then(|(result, pixels)| Ok((result, pixels.texture.ok_or_else(|| anyhow!("r-interface drew no texture"))?))))
+        Some(self.draw(argv, out, offline, true)?.and_then(texture))
     }
 
     fn render_model_texture(&self, model: &[u8], args: &[String], offline: bool) -> Option<Result<(Value, wgpu::Texture)>> {
         let args = self.with_repo(args);
-        let drawn = match self.ask(|answer| Job::Model(model.to_vec(), args, offline, answer)) {
-            Ok(drawn) => drawn?,
-            Err(error) => Err(error),
-        };
-        Some(drawn.and_then(|(result, pixels)| Ok((result, pixels.texture.ok_or_else(|| anyhow!("r-interface drew no texture"))?))))
+        Some(self.ask(|answer| Job::Model(model.to_vec(), args, offline, answer))?.and_then(texture))
     }
 }
 
+/// An atlas left on the GPU, as r-object takes it.
+fn texture((result, pixels): (Value, Pixels)) -> Result<(Value, wgpu::Texture)> {
+    Ok((result, pixels.texture.ok_or_else(|| anyhow!("r-interface drew no texture"))?))
+}
+
 impl Drawer {
-    /// One atlas drawn on the drawer's thread ([`render`]).
-    fn draw(&self, argv: &[String], out: &Path, offline: bool, texture: bool) -> Result<(Value, Pixels)> {
+    /// One atlas drawn on the drawer's thread ([`Atlases::file`]).
+    fn draw(&self, argv: &[String], out: &Path, offline: bool, texture: bool) -> Option<Result<(Value, Pixels)>> {
         let args = self.with_repo(argv);
-        self.ask(|answer| Job::File(args, out.to_path_buf(), offline, texture, answer))?
+        self.ask(|answer| Job::File(args, out.to_path_buf(), offline, texture, answer))
     }
 
     /// `argv` with this build as the repo (r-object names its checkout of r-interface as the repo).
@@ -101,10 +108,13 @@ impl Drawer {
     }
 
     /// The job `job` makes of its answer's sender drawn on the drawer's thread, and its answer.
-    fn ask<T>(&self, job: impl FnOnce(mpsc::Sender<T>) -> Job) -> Result<T> {
+    fn ask(&self, job: impl FnOnce(Answer) -> Job) -> Option<Result<(Value, Pixels)>> {
+        let stopped = || Some(Err(anyhow!("the GUI drawer stopped")));
         let (answer, answered) = mpsc::channel();
-        self.jobs.lock().map_err(|_| anyhow!("the GUI drawer stopped"))?.send(job(answer)).map_err(|_| anyhow!("the GUI drawer stopped"))?;
-        answered.recv().map_err(|_| anyhow!("the GUI drawer stopped"))
+        if !self.jobs.lock().is_ok_and(|jobs| jobs.send(job(answer)).is_ok()) {
+            return stopped();
+        }
+        answered.recv().unwrap_or_else(|_| stopped())
     }
 }
 
@@ -135,13 +145,14 @@ pub fn install(repo: &Path, gpu: Arc<r_object::render::gpu::Gpu>) {
             },
             |_| {},
         );
+        let mut atlases = Atlases { renderer, declined: None };
         for job in taken {
             match job {
                 Job::File(argv, out, offline, texture, answer) => {
-                    let _ = answer.send(render(&mut renderer, &argv, &out, offline, texture));
+                    let _ = answer.send(atlases.file(&argv, &out, offline, texture));
                 }
                 Job::Model(model, args, offline, answer) => {
-                    let _ = answer.send(render_model(&mut renderer, &model, &args, offline));
+                    let _ = answer.send(atlases.model(model, args, offline));
                 }
             }
         }
@@ -151,46 +162,146 @@ pub fn install(repo: &Path, gpu: Arc<r_object::render::gpu::Gpu>) {
     }
 }
 
-/// One atlas, as the render service draws a `/render` with `"pixels": "rgba"` and `"files": false` (serve.rs); left on the
-/// GPU with `texture`.
-fn render(renderer: &mut StoryRenderer, argv: &[String], out: &Path, offline: bool, texture: bool) -> Result<(Value, Pixels)> {
-    let mut args = crate::engine::cli::parse(argv).map_err(anyhow::Error::msg)?;
-    args.offline |= offline;
-    let options = RenderOptions { png: true, offline, pixels: true, no_files: true, texture, ..Default::default() };
-    let output = match crate::engine::cli::try_run_static_model(&args, false) {
-        Ok(Some(output)) => Ok(output),
-        Ok(None) => crate::engine::cli::run_once(&args),
-        Err(error) => Err(error),
-    };
-    let (mut result, pixels) = renderer.render(&args, out, options, move |_| output, || {})?;
-    super::gui_images::note_world(&result["summary"]);
-    let pixels = pixels.ok_or_else(|| anyhow!("r-interface drew no pixels"))?;
-    result["width"] = json!(pixels.width);
-    result["height"] = json!(pixels.height);
-    Ok((result, pixels))
+/// What an atlas is drawn of: its model's bytes, the engine arguments but the model, offline.
+type Atlas = (Vec<u8>, Vec<String>, bool);
+
+/// What the drawer's thread draws the atlases with.
+struct Atlases {
+    renderer: StoryRenderer,
+    /// The run of the last atlas [`Atlases::declines`] left to its rows, which r-object asks for next: laid out once
+    declined: Option<(Atlas, SceneOutput)>,
 }
 
-/// One atlas held in memory ([`Job::Model`]), as [`render`] draws its file with `texture`: nothing read or written on disk
-/// for it (no output directory: the scene, glyphs and images stay in memory). None when the model needs the engine's full
-/// run (`try_run_static_model` declines it: a profile, a dump), which reads it from a file.
-fn render_model(renderer: &mut StoryRenderer, model: &[u8], args: &[String], offline: bool) -> Option<Result<(Value, Pixels)>> {
-    let argv: Vec<String> = ["--model".to_string(), IN_MEMORY.to_string()].into_iter().chain(args.iter().cloned()).collect();
-    let mut args = match crate::engine::cli::parse(&argv) {
-        Ok(args) => args,
-        Err(error) => return Some(Err(anyhow::Error::msg(error))),
-    };
-    args.offline |= offline;
-    let output = match crate::engine::cli::try_run_static_model_bytes(&args, model, false) {
-        Ok(Some(output)) => Ok(output),
-        Ok(None) => return None,
-        Err(error) => Err(error),
-    };
-    let options = RenderOptions { png: true, offline, pixels: true, no_files: true, texture: true, ..Default::default() };
-    Some(renderer.render(&args, Path::new(""), options, move |_| output, || {}).and_then(|(mut result, pixels)| {
+impl Atlases {
+    /// One atlas, as the render service draws a `/render` with `"pixels": "rgba"` and `"files": false` (serve.rs); left on the
+    /// GPU with `texture`, or None ([`Atlases::declines`]).
+    fn file(&mut self, argv: &[String], out: &Path, offline: bool, texture: bool) -> Option<Result<(Value, Pixels)>> {
+        let mut args = match crate::engine::cli::parse(argv) {
+            Ok(args) => args,
+            Err(error) => return Some(Err(anyhow::Error::msg(error))),
+        };
+        args.offline |= offline;
+        let atlas = atlas_of(argv, offline);
+        let output = match self.declined.take() {
+            Some((declined, output)) if atlas.as_ref() == Some(&declined) => Ok(output),
+            _ => match crate::engine::cli::try_run_static_model(&args, false) {
+                Ok(Some(output)) => Ok(output),
+                Ok(None) => crate::engine::cli::run_once(&args),
+                Err(error) => Err(error),
+            },
+        };
+        if texture {
+            self.declines(atlas, output).map(|output| self.draw(&args, out, offline, true, output))
+        } else {
+            Some(self.draw(&args, out, offline, false, output))
+        }
+    }
+
+    /// One atlas held in memory ([`Job::Model`]), as [`Atlases::file`] draws its file with `texture`: nothing read or written on
+    /// disk for it (no output directory: the scene, glyphs and images stay in memory). None when the model needs the engine's
+    /// full run (`try_run_static_model` declines it: a profile, a dump), which reads it from a file, or ([`Atlases::declines`]).
+    fn model(&mut self, model: Vec<u8>, arguments: Vec<String>, offline: bool) -> Option<Result<(Value, Pixels)>> {
+        let argv: Vec<String> = ["--model".to_string(), IN_MEMORY.to_string()].into_iter().chain(arguments.iter().cloned()).collect();
+        let mut args = match crate::engine::cli::parse(&argv) {
+            Ok(args) => args,
+            Err(error) => return Some(Err(anyhow::Error::msg(error))),
+        };
+        args.offline |= offline;
+        let output = match crate::engine::cli::try_run_static_model_bytes(&args, &model, false) {
+            Ok(Some(output)) => Ok(output),
+            Ok(None) => return None,
+            Err(error) => Err(error),
+        };
+        self.declines(Some((model, arguments, offline)), output).map(|output| self.draw(&args, Path::new(""), offline, true, output))
+    }
+
+    /// The run of an atlas asked for on the GPU, back to be drawn; None, and the run kept for its rows, when r-object places the
+    /// letters of a text in it: left on the GPU, that text would be one flat image.
+    fn declines(&mut self, atlas: Option<Atlas>, output: Result<SceneOutput, String>) -> Option<Result<SceneOutput, String>> {
+        match output {
+            Ok(output) if crate::world_letters::alone_on_a_surface(&output.scene) => {
+                self.declined = atlas.map(|atlas| (atlas, output));
+                None
+            }
+            output => Some(output),
+        }
+    }
+
+    /// The atlas of a run's `output`.
+    fn draw(&mut self, args: &Args, out: &Path, offline: bool, texture: bool, output: Result<SceneOutput, String>) -> Result<(Value, Pixels)> {
+        let options = RenderOptions { png: true, offline, pixels: true, no_files: true, texture, ..Default::default() };
+        let (mut result, pixels) = self.renderer.render(args, out, options, move |_| output, || {})?;
         super::gui_images::note_world(&result["summary"]);
         let pixels = pixels.ok_or_else(|| anyhow!("r-interface drew no pixels"))?;
         result["width"] = json!(pixels.width);
         result["height"] = json!(pixels.height);
         Ok((result, pixels))
-    }))
+    }
+}
+
+/// The atlas of a model file named in `argv`, as [`Atlases::model`] is given one; None without a model file.
+fn atlas_of(argv: &[String], offline: bool) -> Option<Atlas> {
+    let at = argv.iter().position(|word| word == "--model")?;
+    let model = std::fs::read(argv.get(at + 1)?).ok()?;
+    let arguments = argv[..at].iter().chain(&argv[at + 2..]).cloned().collect();
+    Some((model, arguments, offline))
+}
+
+#[cfg(test)]
+mod tests {
+    use rbx_dom_weak::{InstanceBuilder, WeakDom, types::Attributes};
+
+    use super::*;
+
+    /// An atlas of one GUI marked as a `kind`'s content, showing "Hi" on a background of `transparency`.
+    fn model(kind: &str, transparency: f32) -> Vec<u8> {
+        let mark = Attributes::new().with("RInterfaceWorldGui", kind.to_string());
+        let label = InstanceBuilder::new("TextLabel")
+            .with_property("Size", rbx_dom_weak::types::UDim2::new(rbx_dom_weak::types::UDim::new(0.0, 60), rbx_dom_weak::types::UDim::new(0.0, 30)))
+            .with_property("BackgroundTransparency", transparency)
+            .with_property("Text", "Hi")
+            .with_property("TextSize", 14.0f32);
+        let gui = InstanceBuilder::new("ScreenGui").with_property("IgnoreGuiInset", true).with_property("Attributes", mark).with_child(label);
+        let dom = WeakDom::new(InstanceBuilder::new("DataModel").with_child(gui));
+        let mut bytes = Vec::new();
+        rbx_binary::to_writer(&mut bytes, &dom, dom.root().children()).unwrap();
+        bytes
+    }
+
+    /// A text whose letters r-object places is never left on the GPU, where it would be one flat image: asked for there, in
+    /// memory or by its file, it is declined, and its rows come with the scene and the glyphs.
+    #[test]
+    fn a_surface_guis_text_is_answered_with_its_letters() {
+        let dir = crate::test_dirs::unique("r-interface-play-letters");
+        let empty = dir.join("empty-root");
+        std::fs::create_dir_all(&empty).unwrap();
+        let mut atlases = Atlases { renderer: StoryRenderer::new(crate::engine::default_repo()), declined: None };
+        let words = |words: &[&str]| words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+        let roots = empty.to_string_lossy().into_owned();
+        let view = words(&["--roots", &roots, "--viewport", "64x32", "--scale", "1.5", "--glyph-scale", "1.5", "--time", "0", "--background", "transparent", "--no-snapshots"]);
+
+        let text = model("SurfaceGui", 1.0);
+        assert!(atlases.model(text.clone(), view.clone(), true).is_none(), "a text left on the GPU is one flat image");
+        let file = dir.join("atlas.rbxm");
+        std::fs::write(&file, &text).unwrap();
+        let mut argv = view.clone();
+        argv.splice(2..2, words(&["--model", &file.to_string_lossy()]));
+        let out = dir.join("out");
+        assert_eq!(atlases.declined.as_ref().map(|(atlas, _)| atlas), atlas_of(&argv, true).as_ref(), "the same atlas by its file, laid out once");
+        assert!(atlases.file(&argv, &out, true, true).is_none());
+        assert!(!out.exists(), "nothing is written for an atlas declined");
+        let (result, pixels) = atlases.file(&argv, &out, true, false).unwrap().unwrap();
+        assert_eq!((pixels.width, pixels.height, pixels.rgba.len()), (96, 48, 96 * 48 * 4));
+        assert_eq!(result["summary"]["worldLetters"], json!(true));
+        let glyphs: Value = serde_json::from_slice(&std::fs::read(out.join("glyphs.json")).unwrap()).unwrap();
+        assert_eq!(glyphs["glyphs"].as_array().unwrap().len(), 2, "H and i");
+        assert!(out.join("glyphs.png").is_file() && out.join("scene.json").is_file());
+
+        // (one on a background, and a BillboardGui's: r-object takes their pictures whole, and they stay on the GPU)
+        for (kind, transparency) in [("SurfaceGui", 0.0), ("BillboardGui", 1.0)] {
+            let (_, pixels) = atlases.model(model(kind, transparency), view.clone(), true).expect(kind).unwrap();
+            assert!(pixels.texture.is_some(), "{kind}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

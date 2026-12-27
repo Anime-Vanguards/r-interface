@@ -31,7 +31,9 @@
 //!                                 a newline, then width x height straight-alpha RGBA8 rows, the pixels
 //!                                 render.png would hold (Content-Type application/x-r-interface-pixels); with
 //!                                 `files: false` too, nothing is written into `out` (required all the same),
-//!                                 unless `placeholders` are drawn
+//!                                 unless `placeholders` are drawn or a world GUI shows text: then the scene and
+//!                                 the glyph atlas are, which a caller places its letters by (world_letters.rs;
+//!                                 `worldLetters` in the summary)
 //!   POST /sequence                { argv, out, offline, env, sequence: { from, to | frames | duration,
 //!                                 fps, crop, pad, png, scenes, video } } -> { result }: the story captured
 //!                                 frame by frame at exact moments (sequence.rs), mounted once
@@ -1296,6 +1298,48 @@ mod tests {
         assert_eq!(starts.load(Ordering::Acquire), 1);
         let log = std::fs::read_to_string(dir.join("state/serve.log")).unwrap();
         assert!(log.contains("GPU start failed: test GPU start failed"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A world GUI's text asked for as pixels alone (`files: false`) comes with its scene and its glyphs all the same: a caller
+    /// that finds none can only show the text as one flat image. One that can't be written fails the render.
+    #[test]
+    fn a_world_guis_text_comes_with_its_letters_or_fails() {
+        use rbx_dom_weak::{InstanceBuilder, WeakDom, types::{Attributes, UDim, UDim2}};
+
+        let repo = crate::engine::default_repo();
+        let dir = crate::test_dirs::unique("r-interface-serve-world-letters");
+        let empty = dir.join("empty-root");
+        std::fs::create_dir_all(&empty).unwrap();
+        let service = Arc::new(Service::new(repo, dir.join("state"), 0, String::new(), String::new(), String::new()));
+        let render = |kind: &str, text: &str, out: &Path| {
+            let label = InstanceBuilder::new("TextLabel")
+                .with_property("Size", UDim2::new(UDim::new(0.0, 60), UDim::new(0.0, 30)))
+                .with_property("Text", text)
+                .with_property("TextSize", 14.0f32);
+            let gui = InstanceBuilder::new("ScreenGui").with_property("Attributes", Attributes::new().with("RInterfaceWorldGui", kind.to_string())).with_child(label);
+            let dom = WeakDom::new(InstanceBuilder::new("DataModel").with_child(gui));
+            let model = dir.join("atlas.rbxm");
+            rbx_binary::to_writer(std::fs::File::create(&model).unwrap(), &dom, dom.root().children()).unwrap();
+            let argv = json!(["--roots", empty, "--model", model, "--viewport", "64x32", "--scale", "1.5", "--glyph-scale", "1.5", "--time", "0", "--background", "transparent", "--no-snapshots"]);
+            service.render(&json!({ "argv": argv, "out": out, "png": true, "pixels": "rgba", "files": false, "offline": true, "env": service.env }))
+        };
+        for kind in ["SurfaceGui", "BillboardGui"] {
+            let out = dir.join(kind);
+            let (result, pixels) = render(kind, "Hi", &out).unwrap().unwrap();
+            assert!(pixels.is_some_and(|pixels| !pixels.rgba.is_empty()), "{kind}");
+            assert_eq!(result["summary"]["worldLetters"], json!(true), "{kind}");
+            let mut left: Vec<String> = std::fs::read_dir(&out).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+            left.sort();
+            assert_eq!(left, ["glyphs.json", "glyphs.png", "scene.json"], "{kind}");
+        }
+        // (nothing to place, nothing written)
+        let (result, _) = render("SurfaceGui", "", &dir.join("bare")).unwrap().unwrap();
+        assert!(result["summary"]["worldLetters"].is_null() && !dir.join("bare").exists());
+        // (a file where the output directory goes)
+        std::fs::write(dir.join("taken"), "").unwrap();
+        let error = render("SurfaceGui", "Hi", &dir.join("taken")).err().expect("a flat picture without a word");
+        assert!(error.contains("letters of a world GUI"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

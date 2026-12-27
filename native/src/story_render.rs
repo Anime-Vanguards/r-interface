@@ -47,10 +47,31 @@ pub struct RenderOptions {
     /// instead of encoding render.png
     pub pixels: bool,
     /// Skip writing output directory files (scene.json, dependencies.json, glyphs.png/json, assets/,
-    /// manifest.json) when returning RGBA pixels directly without placeholders
+    /// manifest.json) when returning RGBA pixels directly without placeholders; but for the letters of world GUIs, which
+    /// such rows come with ([`crate::world_letters`])
     pub no_files: bool,
     /// With `pixels`: leave them on the GPU instead (Pixels::texture), for a caller drawing on the same device
     pub texture: bool,
+}
+
+/// What of its output directory a render writes ([`RenderOptions::files`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Files {
+    All,
+    /// The letters of world GUIs that show text, and nothing without any ([`crate::world_letters`])
+    Letters,
+    /// Nothing: what it drew stays on the GPU
+    None,
+}
+
+impl RenderOptions {
+    fn files(&self) -> Files {
+        match self.pixels && self.no_files && !self.placeholders {
+            false => Files::All,
+            true if self.texture => Files::None,
+            true => Files::Letters,
+        }
+    }
 }
 
 /// A frame as straight-alpha RGBA8 rows (render.png's pixels); or left on the GPU (RenderOptions::texture): the
@@ -267,11 +288,15 @@ impl StoryRenderer {
         fonts_changed: impl FnMut(),
     ) -> Result<(Value, Option<Pixels>)> {
         self.placeholders = options.placeholders;
-        let write_files = !(options.pixels && options.no_files && !options.placeholders);
-        let (mut result, scene, images, _) = self.write_outputs(args, out, options.offline, true, write_files, first, fonts_changed)?;
+        let files = options.files();
+        let (mut result, scene, images, _) = self.write_outputs(args, out, options.offline, true, files, first, fonts_changed)?;
         let mut pixels = None;
         if options.pixels {
             result["summary"] = pixels_summary(&scene, &images);
+            // (the caller finds what it places a world GUI's letters by in `out`)
+            if files != Files::None && crate::world_letters::any(&scene) {
+                result["summary"]["worldLetters"] = Value::Bool(true);
+            }
             pixels = self.png_into(&mut result, &scene, out, false, options.texture);
         } else if options.png {
             self.png_into(&mut result, &scene, out, true, false);
@@ -283,9 +308,9 @@ impl StoryRenderer {
 
     /// Everything but render.png: the run, scene.json, dependencies.json, the glyph atlas, the
     /// images and manifest.json. Returns the result and the scene. `runs`: false for a saved scene
-    /// (`first` returns it; nothing runs again and there is no dependencies.json). `write_files`:
-    /// false skips all output-directory writes and hands the in-memory atlas and resolved source
-    /// image paths straight to `draw_png` (`pixels: "rgba"`, `files: false`).
+    /// (`first` returns it; nothing runs again and there is no dependencies.json). `files`: any but
+    /// [`Files::All`] hands the in-memory atlas and resolved source image paths straight to `draw_png`
+    /// (`pixels: "rgba"`, `files: false`).
     #[allow(clippy::too_many_arguments)]
     fn write_outputs(
         &mut self,
@@ -293,10 +318,11 @@ impl StoryRenderer {
         out: &Path,
         offline: bool,
         runs: bool,
-        write_files: bool,
+        files: Files,
         first: impl FnOnce(&Args) -> Result<SceneOutput, String>,
         mut fonts_changed: impl FnMut(),
     ) -> Result<Outputs> {
+        let write_files = files == Files::All;
         if write_files {
             std::fs::create_dir_all(out).with_context(|| format!("Creating {}", out.display()))?;
         }
@@ -376,6 +402,9 @@ impl StoryRenderer {
             };
             (manifest.remove("atlas"), images)
         } else {
+            if files == Files::Letters && crate::world_letters::any(&output.scene) {
+                crate::world_letters::write(&output, page.as_ref(), out)?;
+            }
             let mut images = self.resolve_images(&output.scene);
             self.sky_failure(&output.scene, &mut images);
             let atlas = page.as_ref().map(crate::glyphs::Atlas::manifest);
@@ -1029,8 +1058,8 @@ fn worker_render(renderer: &mut Option<StoryRenderer>, argv: &[String]) -> (i32,
     }
     let started = Instant::now();
     let result = match &saved {
-        Some(file) => saved_scene(Path::new(file)).map_err(|error| anyhow!(error)).and_then(|output| renderer.write_outputs(&args, &out, options.offline, false, true, move |_| Ok(output), || {})),
-        None => renderer.write_outputs(&args, &out, options.offline, true, true, crate::engine::cli::run_once, || {}),
+        Some(file) => saved_scene(Path::new(file)).map_err(|error| anyhow!(error)).and_then(|output| renderer.write_outputs(&args, &out, options.offline, false, Files::All, move |_| Ok(output), || {})),
+        None => renderer.write_outputs(&args, &out, options.offline, true, Files::All, crate::engine::cli::run_once, || {}),
     };
     let result = result.map(|(mut result, scene, _, _)| {
         for (print, text) in problem_lines(&scene, &printed, source_file(&args).as_deref().map(Path::new)) {
@@ -1123,13 +1152,13 @@ pub fn cli(argv: &[String]) -> i32 {
     let mut clock = (0, 0.0, 0.0);
     let result = match &saved {
         // --scene <scene.json>: draw a saved (possibly hand-edited) scene, nothing runs
-        Some(file) => saved_scene(Path::new(file)).map_err(|error| anyhow!(error)).and_then(|output| renderer.write_outputs(&args, &out, options.offline, false, true, move |_| Ok(output), || {})),
+        Some(file) => saved_scene(Path::new(file)).map_err(|error| anyhow!(error)).and_then(|output| renderer.write_outputs(&args, &out, options.offline, false, Files::All, move |_| Ok(output), || {})),
         None => renderer.write_outputs(
             &args,
             &out,
             options.offline,
             true,
-            true,
+            Files::All,
             crate::engine::cli::run_once,
             || restart_profile(&mut session, profile.as_ref()),
         ),

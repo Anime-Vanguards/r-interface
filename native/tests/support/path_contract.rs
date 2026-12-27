@@ -286,12 +286,12 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
     // `r-interface render --worker` (a flag) reads its renders from stdin, each the words of a render's command
     // line: story_render.rs `worker` checks them with `validate_arguments` before any of it runs, as startup
     // checks a render's own, and has no positionals either. A render's own command line always writes its output
-    // folder (`write_outputs` with `write_files` true); only a service request can leave it unwritten (`files`)
+    // folder (`write_outputs` with `Files::All`); only a service request can leave it unwritten (`files`), and names it all the same
     (
         Crate::Native,
         "src/story_render.rs",
         "pub fn cli(",
-        0x4e577bd429b9e0f1,
+        0x49d12c00b1fd6329,
     ),
     (
         Crate::Native,

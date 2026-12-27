@@ -90,6 +90,9 @@ pub mod sweep;
 pub mod viewports;
 #[cfg(feature = "native")]
 pub mod watch;
+/// The letters of world GUIs, for a caller that draws their 3D scene
+#[cfg(feature = "native")]
+pub mod world_letters;
 /// The browser host (wasm32-unknown-emscripten): one story, driven frame by frame from JavaScript
 #[cfg(feature = "web")]
 pub mod web;

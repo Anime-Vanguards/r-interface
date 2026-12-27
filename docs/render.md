@@ -146,6 +146,11 @@ aspect ratio, AutomaticSize and UIScale) and the UIScale over it (`"viewports": 
 draws each world in that rect, so a world and its backdrop can't come apart. The render service's summary lists them by
 `DisplayOrder` (`viewports`). Only a one-shot build lists them, which is how every render of a model is built.
 
+A client draws each letter of a world GUI's text by itself, so a caller that wants the same places the letters in its scene
+instead of showing the text as one image. It finds them in the output directory: each glyph's pen in `scene.json`, its bitmap in
+`glyphs.png` and `glyphs.json`. The render service writes these three even when it was asked for the pixels alone
+(`"files": false`) and says so in the summary (`"worldLetters": true`); if it can't, the render fails.
+
 ```lua
 local screen = Instance.new("ScreenGui")
 screen:SetAttribute("RInterfaceWorldGui", "BillboardGui") -- a billboard's content, laid out at the billboard's size

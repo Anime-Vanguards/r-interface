@@ -64,7 +64,7 @@ The service's first start in a state directory makes `<state dir>/services/servi
 | `GET /health` | — | `{ service, root, stateDir, pid, port, code, executable, renders }` |
 | `GET /stories?project=<dir>` | — | `[{ file, place, key, slug }]` |
 | `POST /render` | `{ argv, out, png, offline, env }` | `{ result }` (files written to `out`) |
-| `POST /render` (`"pixels": "rgba"`) | Same as above + `"pixels": "rgba"` | `Content-Type: application/x-r-interface-pixels`: one JSON line (`result`, `width`, `height`, `summary`), `\n`, then raw straight-alpha RGBA8 bytes |
+| `POST /render` (`"pixels": "rgba"`) | Same as above + `"pixels": "rgba"` | `Content-Type: application/x-r-interface-pixels`: one JSON line (`result`, `width`, `height`, `summary`), `\n`, then raw straight-alpha RGBA8 bytes. A world GUI's text always leaves its letters in `out`, also with `"files": false` ([render.md](render.md#world-guis)) |
 | `POST /sequence` | `{ argv, out, offline, env, sequence: { from, to, frames, duration, fps, crop, pad, png, scenes, video } }` | `{ result }` |
 | `GET /memory[?collect=1]` | — | Process memory breakdown |
 | `POST /shutdown` | — | Stops the service |
