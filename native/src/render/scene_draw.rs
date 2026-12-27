@@ -4418,7 +4418,9 @@ impl DrawPreparer {
                 rect = Rect::new(rect.x - grow, rect.y - grow, rect.w + 2. * grow, rect.h + 2. * grow);
                 limit = limit.map(|v| (v + grow).max(0.));
             }
-            if rect.w <= 0. || rect.h <= 0. {
+            // (an object without a width or a height has its strokes too: data/studio/stroke-empty.json; one that an offset
+            // moved past the middle has none)
+            if rect.w < 0. || rect.h < 0. || (grow < 0. && (rect.w == 0. || rect.h == 0.)) {
                 continue;
             }
             let m = match space {

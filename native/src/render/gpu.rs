@@ -3495,6 +3495,24 @@ pub(crate) mod tests {
         recorded_shapes(draw_packet, "stroke-border-offset.json")
     }
 
+    /// Studio's edge pixels of the strokes of frames and CanvasGroups without a width, a height or both, by thickness, place, joins,
+    /// corner, turn and gradient, and by BorderOffset
+    #[test]
+    fn an_empty_objects_strokes_are_studios() -> Result<()> {
+        let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
+        empty_strokes(&mut |packet| {
+            gpu.reset_scene_resources();
+            gpu.render(packet)?;
+            gpu.readback_rgba()
+        })
+    }
+
+    /// Also the CPU's (cpu.rs)
+    pub(crate) fn empty_strokes(draw_packet: Draw) -> Result<()> {
+        recorded_shapes(draw_packet, "stroke-empty.json")?;
+        recorded_shapes(draw_packet, "stroke-empty-offset.json")
+    }
+
     /// A turned text layer (TEXT_QUAD mode 4: one glyph quad's padded image) whose record asks for hard edges is
     /// sampled up to the quad's own edge, as a client's rasterizer draws a glyph quad; without the flag (a turned
     /// glow or shadow layer) its edge ramps over a pixel. Measured: the faint outer pixel of a turned stem was 12
