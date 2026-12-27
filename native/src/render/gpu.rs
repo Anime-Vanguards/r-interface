@@ -3483,11 +3483,15 @@ pub(crate) mod tests {
     #[test]
     fn a_strokes_border_offset_is_studios() -> Result<()> {
         let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
-        let draw_packet: Draw = &mut |packet| {
+        offset_strokes(&mut |packet| {
             gpu.reset_scene_resources();
             gpu.render(packet)?;
             gpu.readback_rgba()
-        };
+        })
+    }
+
+    /// Also the CPU's (cpu.rs)
+    pub(crate) fn offset_strokes(draw_packet: Draw) -> Result<()> {
         recorded_shapes(draw_packet, "stroke-border-offset.json")
     }
 

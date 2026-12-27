@@ -166,7 +166,7 @@ pub struct PlacedStroke<'a> {
 /// square corner a Round or Bevel join is as large as the stroke's reach out of the frame, at most its thickness.
 ///
 /// With Miter or Bevel joins a round corner shows on the hole while the stroke counts as Outer or Center, and on the outer edge
-/// once it counts as Inner: a Center one does from the first pixel of a negative offset on.
+/// once it counts as Inner: a Center one does with a negative offset (recorded from -2 px).
 pub fn place_stroke<'a>(radii: [f64; 4], position: &str, joins: &'a str, thickness: f64, offset: f64) -> PlacedStroke<'a> {
     let reach = offset + stroke_reach(position, thickness);
     // (the size of a join at a square corner)

@@ -3010,6 +3010,17 @@ mod tests {
         })
     }
 
+    /// gpu.rs a_strokes_border_offset_is_studios without a GPU
+    #[test]
+    fn a_strokes_border_offset_is_studios_on_the_cpu() -> Result<()> {
+        let mut cpu = CpuRenderer::new(None);
+        crate::render::gpu::tests::offset_strokes(&mut |packet| {
+            cpu.reset_scene_resources();
+            cpu.render(packet)?;
+            cpu.readback_rgba()
+        })
+    }
+
     #[test]
     fn cpu_renderer_rejects_conflicting_pass_extents() {
         let mut cpu = CpuRenderer::new(None);
