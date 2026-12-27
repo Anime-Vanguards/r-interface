@@ -214,7 +214,7 @@ impl DrawPreparer {
             let level = physical_rect(&flat, self.scale);
             let rect = level.rect;
             if rect.w <= 0.0 || rect.h <= 0.0 {
-                return Ok(());
+                return self.group_strokes(pass, node);
             }
             let dims = group_texture_dims(rect.x, rect.y, rect.w, rect.h, self.scale);
             let space = GroupSpace { l: rect.x, t: rect.y, w: rect.w as u32, h: rect.h as u32, nw: dims.0, nh: dims.1 };
@@ -231,7 +231,7 @@ impl DrawPreparer {
             self.group_border(pass, node, physical, radii, opacity)?;
         } else {
             if rect.w <= 0.0 || rect.h <= 0.0 {
-                return Ok(());
+                return self.group_strokes(pass, node);
             }
             let space = GroupSpace {
                 l: rect.x,
