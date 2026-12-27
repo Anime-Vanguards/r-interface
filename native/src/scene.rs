@@ -12,6 +12,9 @@ pub struct Viewport {
     /// The device scale the scene's text was laid out and its glyphs rasterized at (`glyphScale`, `--glyph-scale`);
     /// `scale` when the scene has none. Its text is drawn at that scale and magnified to `scale`.
     pub glyph_scale: f64,
+    /// The width and height of the screen this is the top left part of (`screen`, `--camera`: a picture that is compared with
+    /// a part of Studio's viewport); its own when the scene has none, and never less
+    pub screen: [f64; 2],
 }
 
 impl Viewport {
@@ -25,11 +28,14 @@ impl Viewport {
                 .unwrap_or(fallback)
         };
         let scale = positive("scale", d.scale);
+        let own = [positive("width", d.width), positive("height", d.height)];
+        let screen = v.and_then(|v| v.get("screen"));
         Viewport {
-            width: positive("width", d.width),
-            height: positive("height", d.height),
+            width: own[0],
+            height: own[1],
             scale,
             glyph_scale: positive("glyphScale", scale),
+            screen: std::array::from_fn(|i| screen.and_then(|v| v.get(i)).and_then(Value::as_f64).filter(|n| n.is_finite()).map_or(own[i], |n| n.max(own[i]))),
         }
     }
     /// The frame's size in device pixels, as the renderer draws it
@@ -45,6 +51,7 @@ impl Default for Viewport {
             height: 900.0,
             scale: 1.5,
             glyph_scale: 1.5,
+            screen: [1200.0, 900.0],
         }
     }
 }
@@ -496,11 +503,20 @@ mod tests {
     fn the_viewport_reads_its_glyph_scale() {
         let mut scene = SceneStore::default();
         scene.apply(&json!({"viewport":{"width":64,"height":40,"scale":12,"glyphScale":1},"nodes":[],"layers":[],"fonts":[],"images":[]})).unwrap();
-        assert_eq!(scene.viewport(), Viewport { width: 64.0, height: 40.0, scale: 12.0, glyph_scale: 1.0 });
+        assert_eq!(scene.viewport(), Viewport { width: 64.0, height: 40.0, scale: 12.0, glyph_scale: 1.0, screen: [64.0, 40.0] });
         scene.apply(&json!({"viewport":{"width":64,"height":40,"scale":3},"nodes":[],"layers":[],"fonts":[],"images":[]})).unwrap();
         assert_eq!(scene.viewport().glyph_scale, 3.0);
         scene.apply(&json!({"viewport":{"width":64,"height":40,"scale":3,"glyphScale":-1},"nodes":[],"layers":[],"fonts":[],"images":[]})).unwrap();
         assert_eq!(scene.viewport().glyph_scale, 3.0);
+    }
+
+    /// `screen` (`--camera`): the screen a part of which is drawn; one smaller than the picture counts as the picture's size
+    #[test]
+    fn the_viewport_reads_the_screen_it_is_a_part_of() {
+        let screen = |screen: Value| Viewport::of(Some(&json!({"width": 400, "height": 300, "scale": 1, "screen": screen}))).screen;
+        assert_eq!(screen(json!([800, 600.5])), [800.0, 600.5]);
+        assert_eq!(screen(json!([200, 600])), [400.0, 600.0]);
+        assert_eq!(screen(Value::Null), [400.0, 300.0]);
     }
 
     #[test]

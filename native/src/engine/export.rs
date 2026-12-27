@@ -3393,15 +3393,20 @@ pub fn build(engine: &Rc<Engine>, roots: &[InstanceId], extra: Map<String, Json>
 
 /// The scene header's `viewport`.
 /// With `--glyph-scale` the engine lays out at the glyph scale (`glyphScale`) and the picture is drawn at `scale`
-/// (cli.rs `draw_scale`).
+/// (cli.rs `draw_scale`). `screen`: the camera's size where one is given (`--camera`), the screen this is the top left part of.
 pub(crate) fn viewport_json(engine: &Engine) -> Json {
     let options = &engine.options;
     // (the screen as it is now: a resized window's, layout/install.rs resize_screen)
-    let (width, height) = engine.profile().device.viewport();
-    match engine.gui().draw_scale.get() {
+    let profile = engine.profile();
+    let (width, height) = profile.device.viewport();
+    let mut viewport = match engine.gui().draw_scale.get() {
         Some(scale) => json!({ "width": number(width), "height": number(height), "scale": number(scale), "glyphScale": number(options.pixel_scale) }),
         None => json!({ "width": number(width), "height": number(height), "scale": number(options.pixel_scale) }),
+    };
+    if let Some((width, height)) = profile.device.camera {
+        viewport["screen"] = json!([number(width), number(height)]);
     }
+    viewport
 }
 
 #[cfg(test)]
