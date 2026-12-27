@@ -125,8 +125,9 @@ fn outline_scale(p: [f64; 2], size: [f64; 2], radius: f64, segments: &[[f64; 2]]
 ///
 /// Measured at device scales of 1, 1.25, 2 and 3 (data/studio/text-glow.json): the reach is 3 BlurRadius divided by the
 /// scale in device pixels, so a glow is narrower at a higher scale, or 0.45 of the distances its field holds if that is
-/// less. The strength is that of a box in its middle, 0.3 by 0.6 text sizes large and blurred as a frame's shadow is (a
-/// standard deviation of half of BlurRadius), whatever the glyph; there Studio takes BlurRadius for device pixels.
+/// less. The strength is that of a box in its middle, blurred as a frame's shadow is (a standard deviation of half of
+/// BlurRadius), whatever the glyph; there Studio takes BlurRadius for device pixels. The box's size, 0.3 by 0.6 text sizes,
+/// is fitted to the recording.
 #[derive(Clone, Copy)]
 pub struct Glow {
     /// How far past the glyph's outline it can paint, in device pixels

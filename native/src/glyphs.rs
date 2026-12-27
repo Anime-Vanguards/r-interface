@@ -513,9 +513,9 @@ pub fn atlas_entries(scene: &Value) -> Vec<AtlasEntry> {
                 ) else {
                     continue;
                 };
-                // (a glyph over the raster cap: the cap's raster, `raster_ppem`)
-                let (ppem, enlarged) = raster_ppem(font, ppem, scale);
                 let run = row.get(4).and_then(|position| index(runs, position)).filter(|run| truthy(Some(run)));
+                // (a glyph over the raster cap: the cap's raster, `raster_ppem`)
+                let (ppem, enlarged) = crate::render::text::drawn_ppem(text, run, font, ppem, scale);
                 let bold = text_bold_strength(text, run, font, ppem);
                 let quarter = text_quarter(text, row.get(2), node.get("matrix").is_some_and(Value::is_array));
                 want(AtlasEntry {
@@ -1256,6 +1256,12 @@ mod tests {
         // (from 56 px on, TextSize 56)
         let font = json!({"ascender": 900, "descender": -300, "unitsPerEm": 1000});
         assert_eq!([55.0, 56.0].map(|size| glow_field_ppem(&font, size)), [35.0 / 1.2, 47.5]);
+        // (at the size its quad is drawn at: 50 px times a quadScale of 1.2)
+        let mut scaled = scene(json!({"mode": "Text", "blur": 4}));
+        scaled["nodes"][0]["text"]["quadScale"] = json!(1.2);
+        scaled["nodes"][0]["text"]["lines"][0]["glyphs"][0][3] = json!(42.5);
+        let entries = atlas_entries(&scaled).iter().map(AtlasEntry::key).collect::<Vec<String>>();
+        assert!(entries.contains(&"0|47.5|5|0|f".to_string()), "{entries:?}");
         assert_eq!(unhinted_style(None), "u");
         assert_eq!(unhinted_style(Some("b42+q3")), "b42+q3+u");
         assert_eq!(field_style(Some("b42")), "b42+f");

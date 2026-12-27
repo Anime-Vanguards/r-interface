@@ -203,6 +203,16 @@ fn line_face<'a>(text: &'a Value, run: Option<usize>, font: &'a Value, ppem: f64
     let scaled = (size + 1.0) * n(metrics, "unitsPerEm", 1.0) / size_units(metrics);
     (metrics, (scaled * 1e5).round() / 1e5)
 }
+/// The ppem a glyph's bitmap is rasterized at and the factor its quad is drawn larger by: a `quadScale` of its run or its
+/// text, and what glyphs.rs raster_ppem's cap leaves out. The atlas (glyphs.rs atlas_entries) and the drawing both take a
+/// glyph's size from here, so the glow field one asks for is the one the other looks up.
+pub(crate) fn drawn_ppem(text: &Value, run: Option<&Value>, font: &Value, ppem: f64, device_scale: f64) -> (f64, f64) {
+    let base = n(text, "quadScale", 1.0);
+    let base = if base > 0.0 { base } else { 1.0 };
+    let scale = run.map(|r| n(r, "quadScale", base)).filter(|r| *r > 0.0).unwrap_or(base);
+    let (raster, factor) = crate::glyphs::raster_ppem(font, ppem, device_scale);
+    (raster, scale * factor)
+}
 fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> (Vec<Placement>, Vec<Line>) {
     let mut out = Vec::new();
     let mut lines = Vec::new();
@@ -257,16 +267,10 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
                 .and_then(|r| r["face"]["italic"].as_bool())
                 .unwrap_or(font["style"] == "italic");
             let size = font_size(font, ppem);
-            let base = n(text, "quadScale", 1.0);
-            let base = if base > 0.0 { base } else { 1.0 };
-            let scale = info
-                .map(|r| n(r, "quadScale", base))
-                .filter(|r| *r > 0.0)
-                .unwrap_or(base);
             // A glyph larger than the client rasterizes is drawn from its raster at that size, its quad scaled up
             // (glyphs.rs raster_ppem); its line keeps the glyph's own size
-            let (raster_ppem, factor) = crate::glyphs::raster_ppem(font, ppem, device_scale);
-            let (raster_size, scale) = (font_size(font, raster_ppem), scale * factor);
+            let (raster_ppem, scale) = drawn_ppem(text, info, font, ppem, device_scale);
+            let raster_size = font_size(font, raster_ppem);
             let p = Placement {
                 font: fi as u32,
                 glyph: num(&glyph[1], 0.0) as u32,
@@ -2156,6 +2160,14 @@ fn field_quad(x: f64, baseline: f64, bitmap: &GlyphBitmap, k: f64, exact: bool) 
     let quad = [x0, y0, x0 + bitmap.w as f64 * k, y0 + bitmap.h as f64 * k];
     if exact { quad } else { quad.map(snap) }
 }
+/// The part of a glyph field's `quad` that its glow can light: the glyph's ink, which lies FIELD_PAD texels inside the
+/// bitmap, grown by the glow's reach (half a pixel more for an edge that isn't blurred) and a texel for the sampling
+fn lit_quad([x0, y0, x1, y1]: [f64; 4], bitmap: &GlyphBitmap, k: f64, reach: f64) -> [f64; 4] {
+    let cut = crate::glyphs::FIELD_PAD as f64 - (reach + 0.5) / k - 1.0;
+    let (cx, cy) = (cut * (x1 - x0) / bitmap.w as f64, cut * (y1 - y0) / bitmap.h as f64);
+    // (f64::max passes over a NaN: a glyph without a size keeps its quad)
+    [x0.max(x0 + cx), y0.max(y0 + cy), x1.min(x1 - cx), y1.min(y1 - cy)]
+}
 /// An underline's or a strikethrough's glow under a text shadow of blur `width` (device px): the line's exact rect,
 /// blurred (shadows.rs line_glow_share), at `alpha` (0 to 255). The alpha bytes over the rect and the glow's reach on
 /// whole pixels, as (x, y, w, h, bytes).
@@ -2185,7 +2197,7 @@ fn glow_pixels(w: usize, h: usize) -> Result<usize, TextError> {
 /// A text shadow's glow from each glyph's distance field (glyphs.rs glow_field): the field drawn as a quad at the
 /// glyph's pen, the text size / glow_field_texels device px a texel, sampled bilinearly. A field's value (0 to 255) is the
 /// distance from the outline over 50 texels, 127.5 on it and more inside; shadows.rs Glow turns the distance into the glow.
-/// Each quad lies on whole device pixels (field_quad). Glyphs over each other blend. A colour glyph glows from a
+/// Each quad lies on whole device pixels (field_quad) and is drawn as far as its glow goes (lit_quad). Glyphs over each other blend. A colour glyph glows from a
 /// field per layer, each in its layer's colour (the shadow's for a foreground layer), bottom first. Underlines and
 /// strikethroughs glow over the glyphs' glows (decoration_glow). None when a glyph has no field in the atlas (the
 /// coverage glow of text_shadow draws the label then).
@@ -2205,6 +2217,8 @@ fn field_glow(
         y0: f64,
         x1: f64,
         y1: f64,
+        /// The part of it that is drawn (lit_quad)
+        lit: [f64; 4],
         /// Device px a texel
         k: f64,
         glow: Glow,
@@ -2245,7 +2259,8 @@ fn field_glow(
         let pen = p.exact.unwrap_or_else(|| p.x + p.quarter.map_or(0.0, |quarter| quarter as f64 / 4.0));
         for (bitmap, rgb, alpha) in layers {
             let [x0, y0, x1, y1] = field_quad(pen, p.baseline, &bitmap, k, p.unsnapped);
-            fields.push(Field { x0, y0, x1, y1, k, glow, rgb, alpha, bitmap });
+            let lit = lit_quad([x0, y0, x1, y1], &bitmap, k, glow.reach);
+            fields.push(Field { x0, y0, x1, y1, lit, k, glow, rgb, alpha, bitmap });
         }
     }
     // Underlines and strikethroughs glow (decoration_glow); a mark (highlight) does not, and Studio draws it under
@@ -2259,7 +2274,8 @@ fn field_glow(
     // the label's space, so a turned label with lines keeps that path.
     let turned = matrix.filter(|m| decor.is_empty() && m[0] * m[3] - m[1] * m[2] != 0.0);
     let corners = |f: &Field| -> [[f64; 2]; 4] {
-        let points = [[f.x0, f.y0], [f.x1, f.y0], [f.x0, f.y1], [f.x1, f.y1]];
+        let [x0, y0, x1, y1] = f.lit;
+        let points = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]];
         match turned {
             Some(m) => points.map(|[x, y]| [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]),
             None => points,
@@ -2316,14 +2332,13 @@ fn field_glow(
             f.glow.share(distance) * opacity * f.alpha
         };
         if let Some(m) = turned {
-            turned_pixels([f.x0, f.y0, f.x1, f.y1], m, |px, py, x, y| {
+            turned_pixels(f.lit, m, |px, py, x, y| {
                 blend(&mut layer, lw, lh, px - lx as i64, py - ly as i64, f.rgb, glow(x, y));
             });
             continue;
         }
-        // The quad's pixels: centres inside it
-        let (first_x, last_x) = ((f.x0 - 0.5).ceil() as i64, (f.x1 - 0.5).ceil() as i64);
-        let (first_y, last_y) = ((f.y0 - 0.5).ceil() as i64, (f.y1 - 0.5).ceil() as i64);
+        // The lit part's pixels: centres inside it
+        let [first_x, first_y, last_x, last_y] = f.lit.map(|edge| (edge - 0.5).ceil() as i64);
         for py in first_y..last_y {
             for px in first_x..last_x {
                 blend(&mut layer, lw, lh, px - lx as i64, py - ly as i64, f.rgb, glow(px as f64 + 0.5, py as f64 + 0.5));
@@ -3237,6 +3252,33 @@ mod tests {
         assert!((exact[0] - (15.0 - 22.0 * k)).abs() < 1e-12 && (exact[3] - (176.0 + 82.0 * k)).abs() < 1e-12);
         // TextSize 56 at 1.5x: 1.5 px a texel puts every corner on a whole pixel already
         assert_eq!(field_quad(15.0, 236.0, &field, 1.5, false), field_quad(15.0, 236.0, &field, 1.5, true));
+    }
+    /// The part of a field's quad that is drawn (lit_quad) leaves out dark pixels only: every texel past it, and the one the
+    /// sampling mixes in at its edge, is past the glow's reach
+    #[test]
+    fn a_glow_field_is_dark_outside_its_lit_quad() {
+        let ink = crate::glyphs::GlyphBitmap { width: 9, rows: 21, left: 0, top: 21, coverage: vec![255; 9 * 21].into(), layers: Vec::new() };
+        let made = crate::glyphs::glow_field(&ink);
+        let (w, h) = (made.width as usize, made.rows as usize);
+        let field = GlyphBitmap { coverage: Arc::from(&made.coverage[..]), w: made.width, h: made.rows, left: made.left, top: made.top, slanted: false, layers: Vec::new() };
+        for size in [14.0, 54.0, 56.0, 180.0] {
+            for blur in [0.5, 4.0, 16.0, 200.0] {
+                let (k, glow) = (size / crate::glyphs::glow_field_texels(size), Glow::new(blur, 1.0, size));
+                // (the quad in texels, so a pixel is a texel)
+                let [x0, y0, x1, y1] = lit_quad([0.0, 0.0, w as f64, h as f64], &field, k, glow.reach);
+                assert!(x0 > 0.0 && y0 > 0.0 && x0 < 26.0 && x1 > w as f64 - 26.0 && (x0 - y0).abs() < 1e-9, "size {size}, blur {blur}: {x0}");
+                let mut lit = 0;
+                for (i, byte) in field.coverage.iter().enumerate() {
+                    let (x, y) = ((i % w) as f64 + 0.5, (i / w) as f64 + 0.5);
+                    let share = glow.share((0.5 - *byte as f64 / 255.0) * super::super::shadows::GLOW_FIELD_RANGE * k);
+                    if x < x0 + 1.0 || y < y0 + 1.0 || x > x1 - 1.0 || y > y1 - 1.0 {
+                        assert_eq!(share, 0.0, "size {size}, blur {blur}, texel {x}, {y}");
+                    }
+                    lit += (share > 0.0) as usize;
+                }
+                assert!(lit > 0);
+            }
+        }
     }
     /// A turned label's glow quads are drawn in device space (field_glow): each pixel whose centre lies in the turned
     /// quad samples the field once at that centre (shadow-probe-text's turned label, sim client 0.747: 14 px > 2
