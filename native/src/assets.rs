@@ -1494,6 +1494,13 @@ impl AssetStore {
         let generation = self.generation;
         self.handle(Completion::Texture(texture, PathBuf::from("image.png"), generation), &mut events);
     }
+    /// A white image `uri`, `side` texels wide and tall, as the image worker delivers it
+    #[cfg(test)]
+    pub(crate) fn deliver_white_image(&mut self, uri: &str, side: u32) {
+        let texture = TextureAsset { id: AssetId(uri.into()), width: side, height: side, rgba: vec![255; (side * side * 4) as usize].into(), coverage: false };
+        let generation = self.generation;
+        self.handle(Completion::Texture(texture, PathBuf::from("image.png"), generation), &mut Vec::new());
+    }
     /// A glyph page `id` with these atlas rows, as a glyph worker delivers it
     #[cfg(test)]
     pub(crate) fn deliver_glyph_page(&mut self, id: &str, rows: Value) {

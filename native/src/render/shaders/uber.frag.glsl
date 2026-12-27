@@ -363,13 +363,6 @@ vec2 boxGradient(vec2 p, vec2 halfSize, float r) {
 	return vec2(p.x < 0.0 ? -g.x : g.x, p.y < 0.0 ? -g.y : g.y);
 }
 
-// The corner coverage of the rounded box (per-quadrant radii) at the point p from its centre, in device pixels unturned
-float cornerCoverage(vec2 p, vec2 halfSize, vec4 radii) {
-	float r = quadrantRadius(p, radii);
-	vec2 g = boxGradient(p, halfSize, r);
-	return cornerEdge(boxDistance(p, halfSize, r), abs(g.x) + abs(g.y));
-}
-
 // Kinds
 
 // RECT: (1, hole, 0, 0), hole rect (L, T, R, B), paint
@@ -391,28 +384,40 @@ vec2 toLocal(vec4 m, vec4 t, vec2 X) {
 	return vec2(m.x * d.x + m.z * d.y + t.x, m.y * d.x + m.w * d.y + t.y);
 }
 
-// The rounded box's distance at the point p from its centre (the quarter's own radius)
-float roundedBoxDistance(vec2 p, vec2 halfSize, vec4 radii) {
-	return boxDistance(p, halfSize, quadrantRadius(p, radii));
+// A pixel centre on the line between two corners' quarters of a turned box, or between two parts of a turned 9-slice, belongs to
+// the one on its right on the screen, or below it if the line is level (data/studio/turned-corners.json): on which side of
+// the centre that one is on each of the box's axes (m: toLocal's), as 1 or -1, whatever the slope; coverage.rs's own_side
+// is the same
+vec2 ownSide(vec4 m) {
+	return sign(vec2(abs(m.x) > 1e-6 ? m.x : m.z, abs(m.y) > 1e-6 ? m.y : m.w));
 }
 
 // The corner coverage of a turned rounded box at the local point p of the screen pixel X, its slope a GPU's coarse
 // derivative: the differences of the distance from the top left pixel of X's 2 x 2 block of screen pixels (blocks at even
 // pixels) to the pixel beside it and the one below, each taken to the box's space by toLocal (m, t), as coverage.rs's
-// corner_values_at takes it for a snapped fill
+// corner_values_at takes it for a snapped fill, but all with the radius of X's own quarter. In the quarter of a corner of
+// radius 0 the edge is hard, as that of a box under a UICorner of radius 0: the caller leaves out what is outside the box
+// (data/studio/turned-corners.json)
 float cornerCoverageBlock(vec2 p, vec4 m, vec4 t, vec2 X, vec2 halfSize, vec4 radii) {
+	float r = quadrantRadius(p + ownSide(m) * 0.004, radii);
+	if (r <= 0.0) {
+		return boxDistance(p, halfSize, 0.0) < 0.5 ? 1.0 : 0.0;
+	}
 	vec2 b = floor(X * 0.5) * 2.0 + 0.5;
-	float corner = roundedBoxDistance(toLocal(m, t, b), halfSize, radii);
-	float across = roundedBoxDistance(toLocal(m, t, b + vec2(1.0, 0.0)), halfSize, radii);
-	float down = roundedBoxDistance(toLocal(m, t, b + vec2(0.0, 1.0)), halfSize, radii);
-	return cornerEdge(roundedBoxDistance(p, halfSize, radii), abs(across - corner) + abs(down - corner));
+	float corner = boxDistance(toLocal(m, t, b), halfSize, r);
+	float across = boxDistance(toLocal(m, t, b + vec2(1.0, 0.0)), halfSize, r);
+	float down = boxDistance(toLocal(m, t, b + vec2(0.0, 1.0)), halfSize, r);
+	return cornerEdge(boxDistance(p, halfSize, r), abs(across - corner) + abs(down - corner));
 }
 
 // The corner coverage of a turned rounded box with the exact slope of its distance in the screen's axes: the distance's
 // gradient in the box's axes carried by toLocal's columns, one for a pixel across and one for a pixel down (edges.rs's
 // box_slope; flag 32, R_INTERFACE_CORNER_BLOCKS=0)
 float cornerCoverageScreen(vec2 p, vec4 m, vec2 halfSize, vec4 radii) {
-	float r = quadrantRadius(p, radii);
+	float r = quadrantRadius(p + ownSide(m) * 0.004, radii);
+	if (r <= 0.0) {
+		return boxDistance(p, halfSize, 0.0) < 0.5 ? 1.0 : 0.0;
+	}
 	vec2 g = boxGradient(p, halfSize, r);
 	return cornerEdge(boxDistance(p, halfSize, r), abs(g.x * m.x + g.y * m.y) + abs(g.x * m.z + g.y * m.w));
 }
@@ -513,6 +518,19 @@ bool inOutline(ivec2 P, vec2 p, vec2 halfSize, vec4 at) {
 	return inside;
 }
 
+// Whether a turned box holds the point p of its axes (m: toLocal's): one on the box's edge counts for a left edge or a level
+// top one, as gridEdge counts it. The step to its own side is about a float's precision at the box's size
+bool inBox(vec2 p, vec4 m, vec2 halfSize) {
+	vec2 q = abs(p + ownSide(m) * max(halfSize.x, halfSize.y) * 2.4e-7);
+	return q.x < halfSize.x && q.y < halfSize.y;
+}
+
+// Whether a turned box holds pixel P's centre: by its grid corners (`exact`, texels 7 and 8), or by the centre's place p in
+// its axes (m: toLocal's) where the box is too large for gridQuad's integers
+bool turnedBox(bool exact, ivec2 P, vec2 p, vec4 m, vec2 halfSize) {
+	return exact ? gridQuad(7, P) : inBox(p, m, halfSize);
+}
+
 vec4 kindRotated(ivec2 P, vec2 X) {
 	vec4 m = rec(3), tr = rec(4), shape = rec(5);
 	vec2 p = toLocal(m, tr, X);
@@ -536,13 +554,13 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 	} else if (quarter && !rounded) {
 		a = 1.0;
 	} else if (hard) {
-		a = (exact ? gridQuad(7, P) : p.x >= -halfSize.x && p.x < halfSize.x && p.y >= -halfSize.y && p.y < halfSize.y) ? 1.0 : 0.0;
+		a = turnedBox(exact, P, p, m, halfSize) ? 1.0 : 0.0;
 	} else if (!rounded) {
 		// Past a corner the coverage follows the nearer edge's ramp alone (a mitred corner), not the distance
 		// to the corner point
 		vec2 q = abs(p) - halfSize;
 		a = clamp(1.0 - max(q.x, q.y), 0.0, 1.0);
-	} else if (exact && !gridQuad(7, P)) {
+	} else if (!quarter && !turnedBox(exact, P, p, m, halfSize)) {
 		// A rounded fill's soft edge ends at its quad: pixels centred outside it are empty (ui-draw/corner-rotated)
 		a = 0.0;
 	} else {
@@ -758,10 +776,13 @@ vec4 kindImage(ivec2 P, vec2 X) {
 }
 
 // IMAGE_ROTATED: inverse, (e, f, ox, oy) to local space, bounds (x0, y0, x1, y1), screen rect,
-// (slot, quads, flags: 1 pixelated, 2 quarter turn, 4 rounded, 8 premultiplied texture, 16 hard edges, 32 gradient field, levels), tint + fade, radii,
+// (slot, quads, flags: 1 pixelated, 2 quarter turn, 4 rounded, 8 premultiplied texture, 16 hard edges, 32 gradient field, 64 the corners' slope
+// exact and not per 2 x 2 block, 128 too large for gridCorners' integers, levels), tint + fade, radii,
 // (0, 0, 0, 0), the second triangle's inverse and (e, f, ox, oy), the diagonal (a, b, c: the first triangle
 // where a (x - ox) + b (y - oy) + c >= 0; geometry.rs snapped_quad_maps), then from texel 14 per quad
-// (x0, y0, x1, y1), (u0, v0, u1, v1), (lod, wrap, unrounded, 0)
+// (x0, y0, x1, y1), (u0, v0, u1, v1), (lod, wrap, unrounded, 0), then the strips' levels (top, right), (bottom, left), and for a
+// rounded quad that isn't a quarter turn its corners on the 1/256 px grid (top left, top right), (bottom right, bottom left);
+// those of a hard one are in place of the screen rect and the radii
 // (unrounded: a 9-slice part without texels on an axis, which UICorner leaves square: images.rs ImageQuad::unrounded)
 // Wrap / clamp an index into [0, n) (GLSL's % is undefined for negative operands)
 int wrapIndex(int i, int n) {
@@ -885,9 +906,9 @@ vec4 kindImageRotated(ivec2 P, vec2 X) {
 	if (diagonal.w > 0.0) {
 		l = ownedLocal(l, bounds, int(diagonal.w));
 	}
-	vec2 cl = clamp(l, bounds.xy, bounds.zw);
 	int slot = int(info.x), count = int(info.y), flags = int(info.z), levels = int(info.w);
 	bool pixelated = (flags & 1) != 0, quarter = (flags & 2) != 0, rounded = (flags & 4) != 0;
+	vec2 cl = clamp(quarter ? l + ownSide(m) * 0.004 : l, bounds.xy, bounds.zw);
 	int found = -1;
 	for (int i = 0; i < count; i++) {
 		vec4 qb = rec(14 + i * 3);
@@ -901,15 +922,24 @@ vec4 kindImageRotated(ivec2 P, vec2 X) {
 	}
 	vec4 qb = rec(14 + found * 3), uv = rec(15 + found * 3), qs = rec(16 + found * 3);
 	float coverage;
+	bool large = (flags & 128) != 0, within = inBox(l - (bounds.xy + bounds.zw) * 0.5, m, (bounds.zw - bounds.xy) * 0.5);
 	if (rounded) {
-		vec2 halfSize = (qb.zw - qb.xy) * 0.5;
-		coverage = cornerCoverage(l - qb.xy - halfSize, halfSize, qs.z > 0.5 ? vec4(0.0) : rec(9));
+		// A UICorner's soft edge is a turned Frame's (kindRotated): its slope the screen's, and nothing outside the quad
+		if (quarter ? !(X.x >= screen.x && X.x < screen.z && X.y >= screen.y && X.y < screen.w) : !(large ? within : gridQuad(16 + count * 3, P))) {
+			coverage = 0.0;
+		} else {
+			vec2 halfSize = (qb.zw - qb.xy) * 0.5, centre = qb.xy + halfSize;
+			vec4 radii = qs.z > 0.5 ? vec4(0.0) : rec(9);
+			vec4 centred = tr - vec4(centre, 0.0, 0.0);
+			coverage = (flags & 64) != 0 ? cornerCoverageScreen(l - centre, m, halfSize, radii)
+				: cornerCoverageBlock(l - centre, m, centred, X, halfSize, radii);
+		}
 	} else if (quarter) {
 		coverage = X.x >= screen.x && X.x < screen.z && X.y >= screen.y && X.y < screen.w ? 1.0 : 0.0;
 	} else if ((flags & 16) != 0) {
-		// Flag 16: a CanvasGroup under a UIGradient has no anti-aliased edge (groups.rs composite_turned_group); a
+		// Flag 16: an image or a CanvasGroup under a UIGradient, or a UICorner of radius 0, has no anti-aliased edge; a
 		// pixel centre is in it by the edge functions on its grid corners (texels 6 and 9, as gridQuad reads them)
-		coverage = gridCorners(screen, rec(9), P) ? 1.0 : 0.0;
+		coverage = (large ? within : gridCorners(screen, rec(9), P)) ? 1.0 : 0.0;
 	} else {
 		vec2 halfSize = (bounds.zw - bounds.xy) * 0.5;
 		coverage = turnedQuad(l - bounds.xy - halfSize, halfSize);

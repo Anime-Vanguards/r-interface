@@ -74,6 +74,32 @@ pub fn corner_values(from: [i64; 2], size: [usize; 2], half: [f64; 2], radii: [f
     corner_values_at(from, size, half, radii, place, unit, None)
 }
 
+/// How far from a pixel's centre, in the axes of a turned box, a point of the quarter it belongs to is when it lies on the line
+/// between two: the one on its right on the screen, or below it if the line is level (data/studio/turned-corners.json;
+/// uber.frag.glsl ownSide)
+pub fn own_side(to_local: Transform) -> [f64; 2] {
+    [0, 1].map(|k| 0.004_f64.copysign(if to_local[k].abs() > 1e-6 { to_local[k] } else { to_local[k + 2] }))
+}
+
+/// The coverage of the pixel `at` by a turned box, its edge that of a corner of `radius` alone: [`corner_values_at`]'s, but with that
+/// one radius in the whole 2 x 2 block, as the shader takes it (cornerCoverageBlock)
+pub fn turned_corner_value(at: [i64; 2], half: [f64; 2], radius: f64, place: impl Fn(i64, i64) -> [f64; 2], origin: Option<[i64; 2]>) -> f64 {
+    let [i, j] = at;
+    let distance = |i: i64, j: i64| box_distance(place(i, j), half, radius);
+    let slope = match origin {
+        Some(o) => {
+            let (bi, bj) = (i - (i + o[0]).rem_euclid(2), j - (j + o[1]).rem_euclid(2));
+            let corner = distance(bi, bj);
+            (distance(bi + 1, bj) - corner).abs() + (distance(bi, bj + 1) - corner).abs()
+        }
+        None => {
+            let (p, right, below) = (place(i, j), place(i + 1, j), place(i, j + 1));
+            box_slope(p, half, [radius; 4], [right[0] - p[0], right[1] - p[1]], [below[0] - p[0], below[1] - p[1]], 1.0)
+        }
+    };
+    corner_edge(distance(i, j), slope)
+}
+
 /// [`corner_values`] for pixels of which (0, 0) is the screen's pixel `origin`. Studio takes a pixel's slope as a GPU's
 /// coarse derivative: one for each 2 x 2 block of the screen's pixels, the blocks starting at even pixels, each the
 /// differences from the block's top left pixel to the one beside it and the one below. On ui-draw/corner-radius-sweep
