@@ -1,5 +1,6 @@
 //! Exported, FreeType-shaped text. No native font substitution or reshaping occurs here.
 //! Arithmetic and draw order follow Studio's measured text pipeline (notes/text.md).
+use super::shadows::Glow;
 use crate::assets::{AssetStore, GlyphKey};
 use serde_json::Value;
 use std::{fmt, sync::Arc};
@@ -167,7 +168,7 @@ pub(crate) fn size_units(font: &Value) -> f64 {
     n(font, "sizeUnits", n(font, "ascender", 0.0) - n(font, "descender", 0.0))
 }
 /// The pixel size S of a glyph's ppem.
-fn font_size(font: &Value, ppem: f64) -> f64 {
+pub(crate) fn font_size(font: &Value, ppem: f64) -> f64 {
     snap(ppem * size_units(font) / n(font, "unitsPerEm", 1.0)) - 1.0
 }
 /// The baseline below the line top: the ascender's share of the S + 1 px line, line gap included
@@ -2163,7 +2164,7 @@ fn decoration_glow(exact: [f64; 4], width: f64, alpha: u32) -> (i64, i64, usize,
     if r <= l || b <= t || alpha == 0 || width <= 0.0 {
         return (0, 0, 0, 0, Vec::new());
     }
-    let reach = super::shadows::glow_reach(width);
+    let reach = super::shadows::line_glow_reach(width);
     let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
     let (x0, y0) = ((l - reach).floor() as i64, (t - reach).floor() as i64);
     let (w, h) = (((r + reach).ceil() as i64 - x0) as usize, ((b + reach).ceil() as i64 - y0) as usize);
@@ -2177,9 +2178,13 @@ fn decoration_glow(exact: [f64; 4], width: f64, alpha: u32) -> (i64, i64, usize,
     }
     (x0, y0, w, h, bytes)
 }
+/// The pixels of a glow's layer or of one glyph's distances, `w` x `h`; an error past what a text shadow may allocate
+fn glow_pixels(w: usize, h: usize) -> Result<usize, TextError> {
+    w.checked_mul(h).filter(|pixels| *pixels <= 64 * 1024 * 1024).ok_or_else(|| TextError("text shadow exceeds allocation limit".into()))
+}
 /// A text shadow's glow from each glyph's distance field (glyphs.rs glow_field): the field drawn as a quad at the
-/// glyph's pen, the text size / 56 device px a texel, sampled bilinearly. A field's value (0 to 255) is the distance
-/// from the outline over 50 texels, 127.5 on it and more inside; shadows.rs glow_share turns the distance into the glow.
+/// glyph's pen, the text size / glow_field_texels device px a texel, sampled bilinearly. A field's value (0 to 255) is the
+/// distance from the outline over 50 texels, 127.5 on it and more inside; shadows.rs Glow turns the distance into the glow.
 /// Each quad lies on whole device pixels (field_quad). Glyphs over each other blend. A colour glyph glows from a
 /// field per layer, each in its layer's colour (the shadow's for a foreground layer), bottom first. Underlines and
 /// strikethroughs glow over the glyphs' glows (decoration_glow). None when a glyph has no field in the atlas (the
@@ -2189,7 +2194,7 @@ fn field_glow(
     text: &Value,
     fonts: &Value,
     assets: &AssetStore,
-    (rgb, opacity, width): ([f64; 3], f64, f64),
+    (rgb, opacity, width, scale): ([f64; 3], f64, f64, f64),
     decor: &[DecorationRect],
     matrix: Option<[f64; 6]>,
 ) -> Result<Option<Vec<TextQuad>>, TextError> {
@@ -2200,8 +2205,9 @@ fn field_glow(
         y0: f64,
         x1: f64,
         y1: f64,
-        /// Device px a texel (the text size / 56)
+        /// Device px a texel
         k: f64,
+        glow: Glow,
         /// The glow's colour and opacity (a colour glyph's layer: its palette colour)
         rgb: [f64; 3],
         alpha: f64,
@@ -2210,7 +2216,8 @@ fn field_glow(
     let mut fields = Vec::new();
     for p in placed.iter().filter(|p| p.shown) {
         let font = &fonts[p.font as usize];
-        let master = crate::glyphs::glow_field_ppem(font);
+        let size = font_size(font, p.ppem) * p.scale;
+        let master = crate::glyphs::glow_field_ppem(font, size);
         let run = p.run.and_then(|index| runs.get(index)).filter(|run| run.is_object());
         let bold = crate::glyphs::text_bold_strength(text, run, font, master);
         let style = crate::glyphs::field_style(crate::glyphs::text_glyph_style(None, bold, None).as_deref());
@@ -2230,15 +2237,15 @@ fn field_glow(
                 })
                 .collect()
         };
-        // Device px a texel: the text size / 56
-        let k = font_size(font, p.ppem) * p.scale / 56.0;
+        let k = size / crate::glyphs::glow_field_texels(size);
+        let glow = Glow::new(width / scale, scale, size);
         // The pen: a quarter-pixel text's glow lies at the line's whole pixel plus the glyph's exact pen, not at its
         // quarter (shadow-probe-glow-pens with quarter-pixel text); a scene without `pens` (saved
         // before them, or a line MaxVisibleGraphemes cuts) has the quarter, within 1/8 px of it
         let pen = p.exact.unwrap_or_else(|| p.x + p.quarter.map_or(0.0, |quarter| quarter as f64 / 4.0));
         for (bitmap, rgb, alpha) in layers {
             let [x0, y0, x1, y1] = field_quad(pen, p.baseline, &bitmap, k, p.unsnapped);
-            fields.push(Field { x0, y0, x1, y1, k, rgb, alpha, bitmap });
+            fields.push(Field { x0, y0, x1, y1, k, glow, rgb, alpha, bitmap });
         }
     }
     // Underlines and strikethroughs glow (decoration_glow); a mark (highlight) does not, and Studio draws it under
@@ -2258,7 +2265,7 @@ fn field_glow(
             None => points,
         }
     };
-    let reach = super::shadows::glow_reach(width);
+    let reach = super::shadows::line_glow_reach(width);
     let bounds = fields.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, f| {
         corners(f).iter().fold(b, |b, [x, y]| [b[0].min(*x), b[1].min(*y), b[2].max(*x), b[3].max(*y)])
     });
@@ -2270,9 +2277,7 @@ fn field_glow(
     if lw == 0 || lh == 0 {
         return Ok(Some(Vec::new()));
     }
-    if lw.checked_mul(lh).filter(|p| *p <= 64 * 1024 * 1024).is_none() {
-        return Err(TextError("text shadow exceeds allocation limit".into()));
-    }
+    glow_pixels(lw, lh)?;
     let mut layer = vec![0.0f64; lw * lh * 4];
     fn blend(layer: &mut [f64], lw: usize, lh: usize, x: i64, y: i64, rgb: [f64; 3], a: f64) {
         if a <= 0.0 || x < 0 || y < 0 || x >= lw as i64 || y >= lh as i64 {
@@ -2306,9 +2311,9 @@ fn field_glow(
             let (su, sv) = (((u - i as f64) * 256.0 + 0.5).floor() / 256.0, ((v - j as f64) * 256.0 + 0.5).floor() / 256.0);
             let top = texel(i, j) + (texel(i + 1, j) - texel(i, j)) * su;
             let bottom = texel(i, j + 1) + (texel(i + 1, j + 1) - texel(i, j + 1)) * su;
-            let distance = (0.5 - (top + (bottom - top) * sv) / 255.0) * 50.0 * f.k;
+            let distance = (0.5 - (top + (bottom - top) * sv) / 255.0) * super::shadows::GLOW_FIELD_RANGE * f.k;
             // (each glyph's glow is faded by the shadow's Transparency before they blend)
-            super::shadows::glow_share(distance, width) * opacity * f.alpha
+            f.glow.share(distance) * opacity * f.alpha
         };
         if let Some(m) = turned {
             turned_pixels([f.x0, f.y0, f.x1, f.y1], m, |px, py, x, y| {
@@ -2472,7 +2477,8 @@ fn coverage_distances(coverage: &[f64], w: usize, h: usize, pad: usize) -> Vec<f
 /// glyphs in the shadow's colour and transparency, whatever the text's own colour, transparency, gradient
 /// and strokes. `width` 0 (BlurRadius 0) is the text's own raster; above 0 each glyph glows from its distance
 /// field texture and each underline and strikethrough from its rect (field_glow), or, while a glyph's field is
-/// not in the atlas, from the glyphs' coverage, through shadows.rs glow_share alike. The quads are placed like prep_text's; a glow is one unrotated layer.
+/// not in the atlas, from the glyphs' coverage, through shadows.rs Glow alike. The quads are placed like prep_text's; a glow
+/// is one unrotated layer.
 pub fn text_shadow(
     node: &Value,
     fonts: &Value,
@@ -2534,10 +2540,12 @@ pub fn text_shadow(
     let decor = decorations(&node["text"], fonts, &lines, scale);
     // (a turned label's device matrix, as prep_text draws its glyphs under)
     let matrix = node["matrix"].is_array().then(|| super::geometry::node_transform(node, [0.0; 2], scale));
-    if let Some(quads) = field_glow(&placed, &plain["text"], fonts, assets, (rgb, opacity, width), &decor, matrix)? {
+    if let Some(quads) = field_glow(&placed, &plain["text"], fonts, assets, (rgb, opacity, width, scale), &decor, matrix)? {
         return Ok(quads);
     }
     let mut glyphs = Vec::new();
+    // (each glyph's glow is as wide as its own size makes it)
+    let mut glows = Vec::new();
     for p in placed.iter().filter(|p| p.shown) {
         let bitmap = match glyph_bitmap_of(&unhinted_keys(p), assets) {
             Ok(bitmap) => bitmap,
@@ -2554,17 +2562,26 @@ pub fn text_shadow(
                 glyphs.push(placed_quad(p, layer.bitmap, [0.0; 2], own, 255.0, &Value::Null, [0.0; 4], scale));
             }
         }
+        // (a font without metrics can put a glyph nowhere)
+        if glyphs[glows.len()..].iter().any(|q: &Quad| q.cover().iter().any(|v| !v.is_finite())) {
+            glyphs.truncate(glows.len());
+        }
+        glows.resize(glyphs.len(), Glow::new(width / scale, scale, font_size(&fonts[p.font as usize], p.ppem) * p.scale));
     }
-    let Some(layout) = composite_layout(&glyphs)? else {
+    if composite_layout(&glyphs)?.is_none() {
         return Ok(Vec::new());
-    };
-    let pad = super::shadows::glow_reach(width).ceil() as usize + 1;
-    let (lw, lh) = (layout.width as usize + 2 * pad, layout.height as usize + 2 * pad);
-    if lw.checked_mul(lh).filter(|p| *p <= 64 * 1024 * 1024).is_none() {
-        return Err(TextError("text shadow exceeds allocation limit".into()));
     }
+    // Each glyph's cover, grown by as far as its own glow goes (past the limit below at the most)
+    let pads: Vec<usize> = glows.iter().map(|glow| glow.reach.ceil().min(65536.0) as usize + 1).collect();
+    let [left, top, right, bottom] =
+        glyphs.iter().zip(&pads).fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, (q, pad)| {
+            let ([l, t, r, e], pad) = (q.cover(), *pad as f64);
+            [b[0].min(l - pad), b[1].min(t - pad), b[2].max(r + pad), b[3].max(e + pad)]
+        });
+    let (lw, lh) = ((right - left) as usize, (bottom - top) as usize);
+    glow_pixels(lw, lh)?;
     let mut layer = vec![0.0f64; lw * lh * 4];
-    for q in &glyphs {
+    for ((q, glow), pad) in glyphs.iter().zip(glows).zip(pads) {
         let box_w = (q.bounds[2] - q.bounds[0]) as usize;
         let (qx, qy, qw, qh) = if q.resampled() {
             let cover = q.cover();
@@ -2575,6 +2592,7 @@ pub fn text_shadow(
         if qw == 0 || qh == 0 {
             continue;
         }
+        glow_pixels(qw.saturating_add(2 * pad), qh.saturating_add(2 * pad))?;
         let mut coverage = vec![0.0; qw * qh];
         for j in 0..qh {
             for i in 0..qw {
@@ -2583,10 +2601,10 @@ pub fn text_shadow(
         }
         let field = coverage_distances(&coverage, qw, qh, pad);
         let gw = qw + 2 * pad;
-        let (ox, oy) = ((qx - layout.x) as i64, (qy - layout.y) as i64);
+        let (ox, oy) = ((qx - left) as i64 - pad as i64, (qy - top) as i64 - pad as i64);
         for j in 0..qh + 2 * pad {
             for i in 0..gw {
-                let a = super::shadows::glow_share(field[j * gw + i], width);
+                let a = glow.share(field[j * gw + i]);
                 if a <= 0.0 {
                     continue;
                 }
@@ -2613,8 +2631,8 @@ pub fn text_shadow(
         }
     }
     Ok(vec![image(
-        layout.x - pad as f64,
-        layout.y - pad as f64,
+        left,
+        top,
         lw as f64,
         lh as f64,
         lw,
@@ -3250,6 +3268,72 @@ mod tests {
         };
         let brute = (-40..80).flat_map(|py| (-40..80).map(move |px| (px, py))).filter(|(px, py)| inside(*px as f64 + 0.5, *py as f64 + 0.5)).count();
         assert_eq!(seen.len(), brute);
+    }
+    /// What a white glow draws: by the edge of a glyph's ink it is lit, past the end of the glyph's field it is dark. From
+    /// the field (data/studio/text-glow.json has the strength), and while there is none from the coverage of glyphs of two
+    /// sizes, each with its own field's end
+    #[test]
+    fn a_glow_ends_where_its_glyphs_field_does() {
+        let fonts = serde_json::json!([{"file":"Arimo-Regular.ttf","ascender":1854,"descender":-434,"lineGap":67,"sizeUnits":2355,"unitsPerEm":2048,"weight":400}]);
+        let ppem = |size: f64| (size + 1.0) * 2048.0 / 2355.0;
+        let glow = |glyphs: Value, assets: &AssetStore, blur: f64| {
+            let node = serde_json::json!({"text":{"size":64,"lines":[{"x":0,"px":10,"top":0,"glyphs":glyphs}]}});
+            let quads = text_shadow(&node, &fonts, assets, 1.0, [255.0; 3], 1.0, blur).unwrap();
+            assert_eq!(quads.len(), 1);
+            quads.into_iter().next().unwrap()
+        };
+        // The level of the pixel at `x` in the layer's middle row, or in the row the glyphs share
+        let level = |quad: &TextQuad, x: usize, row: usize| {
+            let k = (row * quad.width as usize + (x as f64 - quad.x) as usize) * 4;
+            assert_eq!(quad.rgba[k], quad.rgba[k + 3], "white, premultiplied");
+            quad.rgba[k] as f64
+        };
+        // A field of a straight edge: ink left of texel 28, at 112 px 2 px a texel. The glow ends 45 px from the edge
+        let mut assets = AssetStore::new(std::env::temp_dir(), true);
+        let field: Vec<u8> = (0..56 * 16).map(|k| (128.0 + 5.1 * (27.5 - (k % 56) as f64)).floor().clamp(0.0, 255.0) as u8).collect();
+        let key = GlyphKey::new(0, crate::glyphs::glow_field_ppem(&fonts[0], 112.0), 43, 0.0, Some(&crate::glyphs::field_style(None)));
+        assets.deliver_coverage_page("glyph-page:0:1", serde_json::json!([{"key":[key.0],"x":0,"y":0,"w":56,"h":16,"left":0,"top":16}]), 56, &field);
+        let quad = glow(serde_json::json!([[0, 43, 0, ppem(112.0)]]), &assets, 40.0);
+        for x in [60, 70, 90, 110] {
+            let expected = 255.0 * Glow::new(40.0, 1.0, 112.0).share(x as f64 + 0.5 - 66.0);
+            assert!((level(&quad, x, 16) - expected).abs() <= 3.0, "{x}: {} for {expected}", level(&quad, x, 16));
+        }
+        assert!(level(&quad, 66, 16) > 60.0 && level(&quad, 112, 16) == 0.0);
+        // Solid glyphs 4 px wide of texts of 7 and 64 px, whose glows can go 4.6 and 25.7 px far
+        let mut assets = AssetStore::new(std::env::temp_dir(), true);
+        let glyphs = serde_json::json!([[0, 43, 0, ppem(7.0)], [0, 44, 100, ppem(64.0)]]);
+        let (placed, _) = placements(&serde_json::json!({"size":64,"lines":[{"x":0,"px":10,"top":0,"glyphs":glyphs}]}), &fonts, false, 1.0);
+        let rows: Vec<Value> = placed.iter().map(|p| serde_json::json!({"key":[unhinted_keys(p)[0].0],"x":0,"y":0,"w":4,"h":4,"left":0,"top":4})).collect();
+        assets.deliver_glyph_page("glyph-page:0:1", Value::Array(rows));
+        let quad = glow(glyphs, &assets, 12.0);
+        let row = quad.height as usize / 2;
+        assert!(level(&quad, 14, row) > 0.0 && level(&quad, 20, row) == 0.0, "the small glyph");
+        assert!(quad.x > 0.0, "the layer starts where the small glyph's glow ends, not the large one's: {}", quad.x);
+        assert!(level(&quad, 104, row) > 0.0, "the large glyph");
+    }
+    /// A font row without metrics puts its glyphs nowhere and makes them huge: under a blur past any limit they are left out,
+    /// and the text's other glyph glows as it does alone. A glyph of a font that is only huge is an error
+    #[test]
+    fn a_glyph_that_is_nowhere_has_no_glow() {
+        let fonts = serde_json::json!([
+            {"file":"Arimo-Regular.ttf","ascender":1854,"descender":-434,"lineGap":67,"sizeUnits":2355,"unitsPerEm":2048,"weight":400},
+            {"file":"Broken.ttf","ascender":0,"descender":0,"lineGap":0,"sizeUnits":2355,"weight":400},
+            {"file":"Huge.ttf","ascender":1,"descender":0,"lineGap":0,"sizeUnits":2355,"weight":400}
+        ]);
+        let glow = |glyphs: &[[u32; 3]]| {
+            let lines: Vec<Value> = glyphs.iter().map(|[font, glyph, top]| serde_json::json!({"x":0,"px":10,"top":top,"glyphs":[[font, glyph, 0, 20.0]]})).collect();
+            let node = serde_json::json!({"text":{"size":20,"lines":lines}});
+            let (placed, _) = placements(&node["text"], &fonts, false, 1.0);
+            let rows: Vec<Value> = placed.iter().map(|p| serde_json::json!({"key":[unhinted_keys(p)[0].0],"x":0,"y":0,"w":4,"h":4,"left":0,"top":4})).collect();
+            let mut assets = AssetStore::new(std::env::temp_dir(), true);
+            assets.deliver_glyph_page("glyph-page:0:1", Value::Array(rows));
+            text_shadow(&node, &fonts, &assets, 1.0, [255.0; 3], 1.0, 100_000.0).map(|quads| quads.iter().map(|q| (q.x, q.y, q.width, q.height, q.rgba.to_vec())).collect::<Vec<_>>())
+        };
+        let alone = glow(&[[0, 43, 0]]).unwrap();
+        assert_eq!(alone.len(), 1);
+        assert_eq!(glow(&[[0, 43, 0], [1, 44, 40]]).unwrap(), alone);
+        assert_eq!(glow(&[[1, 44, 40]]).unwrap(), []);
+        assert_eq!(glow(&[[2, 45, 0]]).unwrap_err().0, "text shadow exceeds allocation limit");
     }
     /// No glow for an empty line or a clear shadow
     #[test]
