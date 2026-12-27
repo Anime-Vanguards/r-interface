@@ -513,13 +513,16 @@ impl DrawPreparer {
         let rounded = radii.iter().any(|v| *v > 0.);
         let premultiplied = matches!(source, TurnedSource::Layer(..));
         let gradient_node = node.get("gradient").filter(|v| v.is_object());
-        let hard = gradient_node.is_some();
+        // A UICorner of radius 0 takes the soft edge away too, as a turned Frame's (data/studio/turned-corners.json)
+        let hard = gradient_node.is_some() || !rounded && !node["corner"].is_null();
         let flags = pixelated as u8
             | ((quarter as u8) << 1)
             | ((rounded as u8) << 2)
             | ((premultiplied as u8) << 3)
-            | ((hard as u8) << 4);
-        let origin_grid = (hard && !quarter && !rounded).then(|| ctx.origin.map(|v| (v * 256.).round() as i64));
+            | ((hard as u8) << 4)
+            // (flag 64: the round corners' slope exact, not per 2 x 2 block: corner_blocks_enabled; 32 is a gradient's field)
+            | (((rounded && !super::coverage::corner_blocks_enabled()) as u8) << 6);
+        let origin_grid = ((hard || rounded) && !quarter).then(|| ctx.origin.map(|v| (v * 256.).round() as i64));
         // Which strip owns a pixel centre on a corner's mitre line (uber.frag.glsl ownedLocal): the left or right
         // edge's when it lies to the right of the line on the screen, or straight below it. From the line that
         // strip lies towards (ox, -oy) in local space, (ox, oy) the corner's outward directions
@@ -642,11 +645,21 @@ impl DrawPreparer {
             // A hard quad (flag 16) is the pixels whose centres are in it by the edge functions on its grid corners
             // (geometry.rs grid_quad), in texels 6 and 9 (which only a quarter turn and a UICorner read), in 1/256 px
             // of the target, as the fragment stage's pixel coordinate counts
-            if let Some(o) = origin_grid {
+            // A rounded one's corners go after the strips
+            let corners = origin_grid.map(|o| {
                 let q = grid_quad(m, Rect::new(bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]), ctx.origin);
-                let rel = q.map(|c| [(c[0] - o[0]) as f32, (c[1] - o[1]) as f32]);
-                self.packet.texels[start + 6] = [rel[0][0], rel[0][1], rel[1][0], rel[1][1]];
-                self.packet.texels[start + 9] = [rel[2][0], rel[2][1], rel[3][0], rel[3][1]];
+                let rel = q.map(|c| [0, 1].map(|k| c[k].saturating_sub(o[k])));
+                // The shader's integer edge function holds 20 bits a difference: flag 128 of a larger quad has it take the
+                // pixels by their place in the quad
+                if rel.iter().any(|c| (0..2).any(|k| c[k].unsigned_abs() >= 4_000_000 || c[k].abs_diff(rel[0][k]) >= 500_000)) {
+                    self.packet.texels[start + 7][2] += 128.;
+                }
+                let rel = rel.map(|c| c.map(|v| v as f32));
+                [[rel[0][0], rel[0][1], rel[1][0], rel[1][1]], [rel[2][0], rel[2][1], rel[3][0], rel[3][1]]]
+            });
+            if let Some(corners) = corners.filter(|_| !rounded) {
+                self.packet.texels[start + 6] = corners[0];
+                self.packet.texels[start + 9] = corners[1];
             }
             // The strips' levels, quantized: (top, right) then (bottom, left), each edge's first and second triangle
             // (images.rs strip_lod; uber.frag.glsl fringeLod picks one), from the first quad's texels (a record with a strip
@@ -677,6 +690,9 @@ impl DrawPreparer {
             debug_assert_eq!(self.packet.texels.len() - start, 14 + 3 * count);
             self.push(strips[0]);
             self.push(strips[1]);
+            if let Some(corners) = corners.filter(|_| rounded) {
+                self.packet.texels.extend(corners);
+            }
             if let Some(bits) = corner_bits {
                 self.packet.texels[start + 13][3] = bits;
             }
@@ -1235,7 +1251,10 @@ mod tests {
                 writeln!(file, "h{i} {}", serde_json::to_string(&mips).unwrap()).unwrap();
                 continue;
             }
-            assert_eq!(actual, expected, "record case {i}");
+            // (R_INTERFACE_CORNER_BLOCKS=0 sets flag 64 on the rounded ones)
+            if super::super::coverage::corner_blocks_enabled() {
+                assert_eq!(actual, expected, "record case {i}");
+            }
             for (level, expected) in draw.packet.textures[0]
                 .levels
                 .iter()

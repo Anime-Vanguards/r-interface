@@ -51,13 +51,6 @@ pub fn box_slope(p: [f64; 2], half: [f64; 2], radii: [f64; 4], across: [f64; 2],
     ((g[0] * across[0] + g[1] * across[1]).abs() + (g[0] * down[0] + g[1] * down[1]).abs()) / unit
 }
 
-/// The coverage of the rounded box (`half`, `radii`) at `p`, the pixel centre in the box's units, unturned and unscaled
-/// (one unit a device pixel)
-#[cfg(test)]
-pub fn rounded_box_edge(p: [f64; 2], half: [f64; 2], radii: [f64; 4]) -> f64 {
-    corner_edge(rounded_box_distance(p, half, radii), box_slope(p, half, radii, [1.0, 0.0], [0.0, 1.0], 1.0))
-}
-
 /// How far right of and below its centre a pixel is tested against a hard edge that is no side of a quad (a bevel's cut;
 /// geometry.rs grid_inside decides the sides), in device pixels (twice this to the right), so that a centre on a left or
 /// top edge is inside the shape and one on a right or bottom edge is not

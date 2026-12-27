@@ -3068,17 +3068,25 @@ impl DrawPreparer {
         let rounded = radii.iter().any(|v| *v > 0.);
         let raster = move || {
             let mut bytes = vec![0; w as usize * h as usize * 4];
-            let coverage = rounded.then(|| {
-                let half = [outer.w / 2., outer.h / 2.];
-                let radii = radii.map(|v| v.max(0.).min(half[0]).min(half[1]));
-                let place = |i: i64, j: i64| {
-                    let [lx, ly] = apply(to_local, x + i as f64 + 0.5, y + j as f64 + 0.5);
-                    [lx - outer.x - half[0], ly - outer.y - half[1]]
-                };
-                super::coverage::corner_values_at([0, 0], [w as usize, h as usize], half, radii, place, 1., super::coverage::block_place(x, y))
-            });
+            let half = [outer.w / 2., outer.h / 2.];
+            let radii = radii.map(|v| v.max(0.).min(half[0]).min(half[1]));
+            // (farther in than this no corner reaches)
+            let deep = radii.iter().fold(0., |most: f64, r| most.max(*r)) + 3.;
+            let place = |i: i64, j: i64| {
+                let [lx, ly] = apply(to_local, x + i as f64 + 0.5, y + j as f64 + 0.5);
+                [lx - outer.x - half[0], ly - outer.y - half[1]]
+            };
+            let (side, block) = (super::coverage::own_side(to_local), super::coverage::block_place(x, y));
             for (k, pixel) in bytes.chunks_exact_mut(4).enumerate() {
-                let covered = coverage.as_ref().map_or(1., |coverage| coverage[k]);
+                let at = [(k % w as usize) as i64, (k / w as usize) as i64];
+                let p = place(at[0], at[1]);
+                // The quarter of a square corner beside round ones has a hard edge, as the shader's (cornerCoverageBlock)
+                let radius = super::coverage::quadrant_radius(p[0] + side[0], p[1] + side[1], radii);
+                let covered = if !rounded || radius <= 0. || half[0] - p[0].abs() > deep && half[1] - p[1].abs() > deep {
+                    1.
+                } else {
+                    super::coverage::turned_corner_value(at, half, radius, place, block)
+                };
                 if covered <= 0. {
                     continue;
                 }

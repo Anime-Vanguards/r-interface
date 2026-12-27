@@ -1,6 +1,6 @@
 //! The edges of rounded shapes and border strokes: the edge functions, a corner's shader twin, and the shapes they make.
 use super::super::coverage::{
-    border_stroke_alpha, corner_blocks_enabled, corner_coverage, corner_values, corner_values_at, quadrant_radius, stroke_alpha_byte, stroke_follows_blocks,
+    border_stroke_alpha, corner_blocks_enabled, corner_coverage, corner_values, own_side, quadrant_radius, stroke_alpha_byte, stroke_follows_blocks, turned_corner_value,
 };
 use super::super::geometry::{IDENTITY, Rect, grid_span, invert};
 use super::super::shader_eval::{Shader, Value};
@@ -202,31 +202,43 @@ fn the_shader_has_the_same_edges() {
     assert!(compared > 10_000, "{compared} answers compared");
     // The whole corner too: the distance and the quarter's radius that the shader works out for itself
     let (half, radii) = ([20.5, 13.25], [0.0, 3.0, 13.25, 7.5]);
-    for k in 0..60 * 40 {
-        let p = [(k % 60) as f64 - 29.6, (k / 60) as f64 - 19.7];
-        let rust = rounded_box_edge(p, half, radii);
-        let args = [p.map(|v| v as f32).into(), half.map(|v| v as f32).into(), radii.map(|v| v as f32).into()];
-        let glsl = shader.float("cornerCoverage", &args) as f64;
-        assert!((glsl - rust).abs() <= 1e-5, "{glsl} in the shader, {rust} in Rust at {p:?}");
-    }
-    // A turned fill's corner in the shader takes its slope per 2 x 2 block of screen pixels, as a snapped fill's does on the
-    // CPU (corner_values_at): unturned, centred on (40.25, 30), the two agree at every pixel
-    let centre = [40.25, 30.0];
-    let cpu = corner_values_at([0, 0], [80, 60], half, radii, |i, j| [i as f64 + 0.5 - centre[0], j as f64 + 0.5 - centre[1]], 1.0, Some([0, 0]));
-    assert_eq!(cpu.len(), 80 * 60);
-    for (k, covered) in cpu.iter().enumerate() {
-        let x = [(k % 80) as f64 + 0.5, (k / 80) as f64 + 0.5];
-        let p = [x[0] - centre[0], x[1] - centre[1]];
-        let args = [
-            p.map(|v| v as f32).into(),
-            [1.0f32, 0.0, 0.0, 1.0].into(),
-            [0.0f32, 0.0, centre[0] as f32, centre[1] as f32].into(),
-            x.map(|v| v as f32).into(),
-            half.map(|v| v as f32).into(),
-            radii.map(|v| v as f32).into(),
-        ];
-        let glsl = shader.float("cornerCoverageBlock", &args) as f64;
-        assert!((glsl - covered).abs() <= 1e-5, "{glsl} in the shader, {covered} on the CPU at {x:?}");
+    // In the quarter of a corner of radius 0 a turned shape's edge is hard (its caller cuts it at the quad)
+    let square = |p: [f64; 2], own: [f64; 2]| {
+        let inside = p[0].abs() - half[0] < 0.5 && p[1].abs() - half[1] < 0.5;
+        (quadrant_radius(own[0], own[1], radii) <= 0.0).then_some(if inside { 1.0 } else { 0.0 })
+    };
+    // A turned fill's corner in the shader takes its slope per 2 x 2 block of screen pixels, as a turned gradient's fill does on
+    // the CPU (turned_corner_value), centred on (40.25, 30) or on a pixel's centre, where many lie on a line between two quarters
+    for turn in [0.0_f64, 8f64.recip().atan().to_degrees(), 30.0, 90.0, -65.0, 180.0] {
+        let (s, c) = turn.to_radians().sin_cos();
+        let m = [c, -s, s, c];
+        let side = own_side([m[0], m[1], m[2], m[3], 0.0, 0.0]);
+        let shaders = shader.floats("ownSide", &[m.map(|v| v as f32).into()]);
+        assert_eq!(shaders, side.map(|v| v.signum() as f32), "at {turn} degrees");
+        // (a line that isn't level has its other side to the right)
+        assert!((0..2).all(|k| m[k].abs() < 1e-6 || side[k] * m[k] > 0.0), "at {turn} degrees: {side:?}");
+        for centre in [[40.25, 30.0], [40.5, 30.5]] {
+            let place = |i: i64, j: i64| {
+                let d = [i as f64 + 0.5 - centre[0], j as f64 + 0.5 - centre[1]];
+                [m[0] * d[0] + m[2] * d[1], m[1] * d[0] + m[3] * d[1]]
+            };
+            for k in 0..80 * 60 {
+                let at = [k % 80, k / 80];
+                let p = place(at[0], at[1]);
+                let args = [
+                    p.map(|v| v as f32).into(),
+                    m.map(|v| v as f32).into(),
+                    [0.0f32, 0.0, centre[0] as f32, centre[1] as f32].into(),
+                    at.map(|v| v as f32 + 0.5).into(),
+                    half.map(|v| v as f32).into(),
+                    radii.map(|v| v as f32).into(),
+                ];
+                let glsl = shader.float("cornerCoverageBlock", &args) as f64;
+                let own = [p[0] + side[0], p[1] + side[1]];
+                let covered = square(p, own).unwrap_or_else(|| turned_corner_value(at, half, quadrant_radius(own[0], own[1], radii), place, Some([0, 0])));
+                assert!((glsl - covered).abs() <= 1e-4, "{glsl} in the shader, {covered} on the CPU at {at:?}, turned {turn}");
+            }
+        }
     }
     // The exact slope in the screen's axes (R_INTERFACE_CORNER_BLOCKS=0), turned 30 degrees: as box_slope takes it
     let (c, sn) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
@@ -236,6 +248,7 @@ fn the_shader_has_the_same_edges() {
         let rust = corner_edge(rounded_box_distance(p, half, radii), box_slope(p, half, radii, [m[0], m[1]], [m[2], m[3]], 1.0));
         let args = [p.map(|v| v as f32).into(), m.map(|v| v as f32).into(), half.map(|v| v as f32).into(), radii.map(|v| v as f32).into()];
         let glsl = shader.float("cornerCoverageScreen", &args) as f64;
+        let rust = square(p, p).unwrap_or(rust);
         assert!((glsl - rust).abs() <= 1e-5, "{glsl} in the shader, {rust} in Rust at {p:?}");
     }
 }

@@ -129,9 +129,14 @@ impl Shader {
 
     /// A function's single float
     pub fn float(&self, name: &str, args: &[Value]) -> f32 {
-        let value = self.call(name, args);
-        assert_eq!(value.floats().len(), 1, "{name} gives one float");
-        value.floats()[0]
+        let floats = self.floats(name, args);
+        assert_eq!(floats.len(), 1, "{name} gives one float");
+        floats[0]
+    }
+
+    /// A function's floats
+    pub fn floats(&self, name: &str, args: &[Value]) -> Vec<f32> {
+        self.call(name, args).floats().to_vec()
     }
 
     fn run(&self, function: &Function, args: Vec<Value>) -> Option<Value> {
@@ -327,6 +332,7 @@ fn math(fun: MathFunction, arg: Value, more: [Option<Value>; 2]) -> Value {
         MathFunction::Clamp => v.max(at(0, i)).min(at(1, i)),
         MathFunction::Floor => v.floor(),
         MathFunction::Sqrt => v.sqrt(),
+        MathFunction::Sign => if *v == 0.0 { 0.0 } else { v.signum() },
         other => panic!("a function these functions do not need: {other:?}"),
     });
     Value::Float(each.collect())
