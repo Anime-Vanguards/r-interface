@@ -161,17 +161,8 @@ fn border_stroke_rows(
     let (round, bevel, inner) = (joins != "Miter" && joins != "Bevel", joins == "Bevel", position == "Inner");
     // Pixels farther in than this are in the hole whatever the corners do
     let deep = inward + radii.iter().fold(0.0, |most: f64, r| most.max(*r)) + 3.0 + if bevel { inward } else { 0.0 };
-    let shape = RoundedStroke::new(half, radii, [outward, inward], (round, bevel, inner), scale);
-    // How far past its box a stroke around a square frame goes: a Center one with Bevel joins too, its straight sides hard
-    let margin = match joins {
-        "Miter" => 0.0,
-        "Bevel" if inner || inward <= 0.0 => 0.0,
-        "Bevel" => stroke_margin(scale),
-        _ => soft_stroke_margin(outward, scale),
-    };
-    let square = radii == [0.0; 4];
-    let margins = if square { [margin; 4] } else { shape.margins };
-    let (hole, outers) = stroke_quads(rect, outward, inward, margins, invert(to_local));
+    let shape = FrameStroke::new(half, radii, [outward, inward], (round, bevel, inner), scale);
+    let (hole, outers) = stroke_quads(rect, outward, inward, shape.margins, invert(to_local));
     let blocks = corner_blocks_enabled();
     let [w, h] = size.map(|v| v as usize);
     let mut out = vec![0.0; w * h];
@@ -218,17 +209,13 @@ fn border_stroke_rows(
             if within.abs() > ON_SIDE { within > 0.0 } else { grid_inside(quad, px, py) }
         };
         let quarter = quadrant(p[0], p[1]);
-        let holds = [held(&hole, -inward), held(&outers[quarter], outward + margins[quarter])];
+        let holds = [held(&hole, -inward), held(&outers[quarter], outward + shape.margins[quarter])];
         let screen = [px as f64 + 0.5, py as f64 + 0.5];
         let at = |x: f64, y: f64| {
             let [x, y] = apply(to_local, x, y);
             [x - centre[0], y - centre[1]]
         };
-        *value = if square {
-            square_stroke_alpha(half, [outward, inward], (round, bevel, inner), holds, screen, at, blocks, clear)
-        } else {
-            shape.alpha(holds, screen, at, blocks, clear)
-        } as f32;
+        *value = shape.alpha(holds, screen, at, blocks, clear) as f32;
     }
     out
 }
@@ -258,7 +245,7 @@ fn columns_within(start: [f64; 2], step: [f64; 2], half: [f64; 2], count: usize)
     if from < to { from as usize..to as usize } else { 0..0 }
 }
 
-/// A border stroke around a frame with a UICorner, in device pixels: `half` its half size, `radii` its corner radii, the
+/// A border stroke around a frame, in device pixels: `half` its half size, `radii` its corner radii, the
 /// stroke reaching `outward` out of it and `inward` into it. `scale`: device pixels per GUI pixel.
 ///
 /// Each quarter of the frame is one of two kinds, by whether the hole's own corner in it is round (data/studio/
@@ -266,11 +253,13 @@ fn columns_within(start: [f64; 2], step: [f64; 2], half: [f64; 2], count: usize)
 /// - Round, the corner's radius larger than `inward`: both edges are the plain ramp ([`stroke_edge`]), multiplied. Beside a
 ///   quarter of the other kind the hole's straight sides are cut hard on top.
 /// - Square, and always for an Inner stroke of Miter or Bevel joins: the hole is cut hard, and the outer edge is that of a
-///   stroke around a square frame, a fill's smoothstep over a corner with half a pixel more radius.
+///   stroke around a square frame, a fill's smoothstep over a corner with half a pixel more radius. Around square frames that
+///   leaves no pixel of ui-draw/stroke-border-thickness, stroke-linejoin, stroke-position-sizing and basic-draw (1.5x) more
+///   than 2/255 off.
 ///
 /// A Miter's or Bevel's outer side is hard in both. A pixel is on one side of a hard edge by its centre ([`stroke_quads`]), one on
 /// the edge counting for a left or top one.
-struct RoundedStroke {
+struct FrameStroke {
     half: [f64; 2],
     radii: [f64; 4],
     outward: f64,
@@ -287,7 +276,7 @@ struct RoundedStroke {
     most: f64,
 }
 
-impl RoundedStroke {
+impl FrameStroke {
     fn new(half: [f64; 2], radii: [f64; 4], [outward, inward]: [f64; 2], (round, bevel, inner): (bool, bool, bool), scale: f64) -> Self {
         let holes = radii.map(|r| if round || !inner { (r - inward).max(0.0) } else { 0.0 });
         let margin = |radius: f64, soft: bool| {
@@ -342,9 +331,11 @@ impl RoundedStroke {
             return stroke_cover(outside, hole, self.most);
         }
         if in_hole {
-            // An inner Bevel cuts the hole's corner off, as long as the stroke is wide, at most to the middle of the hole's side
-            let legs = inward.min(half[0] - inward).min(half[1] - inward);
-            if !(bevel && inner && radius > 0.0 && u + v < 2.0 * inward + legs) {
+            // An inner Bevel cuts the hole's corner off, as long as the stroke is wide: in a frame with a UICorner at most to the
+            // middle of the hole's side, and not at a square corner beside round ones
+            let square = self.radii == [0.0; 4];
+            let legs = if square { inward } else { inward.min(half[0] - inward).min(half[1] - inward) };
+            if !(bevel && inner && (square || radius > 0.0) && u + v < 2.0 * inward + legs) {
                 return 0.0;
             }
         }
@@ -395,42 +386,6 @@ fn stroke_quads(rect: Rect, outward: f64, inward: f64, margins: [f64; 4], to_scr
         grid_quad(to_screen, Rect::new(rect.x - by, rect.y - by, w, h), [0.0; 2])
     };
     (grown(-inward), margins.map(|margin| grown(outward + margin)))
-}
-
-/// The coverage of a border stroke around a square frame (`half` size) that reaches `[outward, inward]` device px out of
-/// it and into it, at the screen pixel centred on `screen`; `at` takes a point of the screen to one from the frame's
-/// centre, `joins` is (round, bevel, inner position), `holds` whether the hole's quad and the outer one hold the pixel
-/// ([`stroke_quads`]), `blocks` [`corner_blocks_enabled`] and `clear` [`smooth_outer_edge`]'s.
-///
-/// Studio cuts such a stroke hard: a pixel is in the hole, or past a Miter's or Bevel's outer edge, or not, by its centre,
-/// and a centre on an edge counts for a left or top one. Only a Round join's outer edge is soft: a fill's smoothstep over
-/// the slope in the pixel's 2 x 2 block (corner_values_at), around a box whose corners have the reach and half a pixel more
-/// as their radius, cut [`soft_stroke_margin`] past the box. On ui-draw/stroke-border-thickness, stroke-linejoin,
-/// stroke-position-sizing and basic-draw (1.5x) that leaves no pixel more than 2/255 off.
-#[allow(clippy::too_many_arguments)]
-fn square_stroke_alpha(
-    half: [f64; 2],
-    [outward, inward]: [f64; 2],
-    (round, bevel, inner): (bool, bool, bool),
-    [in_hole, in_outer]: [bool; 2],
-    screen: [f64; 2],
-    at: impl Fn(f64, f64) -> [f64; 2],
-    blocks: bool,
-    clear: f64,
-) -> f64 {
-    let p = at(screen[0] + 2.0 * TIE, screen[1] + TIE);
-    let (u, v) = (half[0] - p[0].abs(), half[1] - p[1].abs());
-    if !in_outer || in_hole && !(bevel && inner && u + v < 3.0 * inward) {
-        return 0.0;
-    }
-    // (a Center bevel's legs are the outer half of the stroke, an Outer one's the whole)
-    if bevel && outward > 0.0 && u + v + outward < 0.0 {
-        return 0.0;
-    }
-    if !round || outward <= 0.0 {
-        return 1.0;
-    }
-    smooth_outer_edge(screen, at, [half[0] + outward, half[1] + outward], outward + 0.5, blocks, clear)
 }
 
 /// A border UIStroke's alpha byte of a pixel from its coverage and vertex alpha `a` (0 to 255)

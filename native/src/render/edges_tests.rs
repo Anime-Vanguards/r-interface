@@ -107,7 +107,7 @@ impl Stroke {
         }
         out
     }
-    /// Whether the stroke goes round a square frame, whose strokes Studio cuts by pixel centres (square_stroke_alpha)
+    /// Whether the stroke goes round a square frame, whose strokes Studio cuts by pixel centres (coverage.rs FrameStroke)
     fn is_square(&self) -> bool {
         self.radii == [0.0; 4]
     }
@@ -465,6 +465,16 @@ fn a_stroke_covers_what_its_shape_does() {
             let around = |share: f64| (0..9).all(|n| counted[(j + n / 3 - 1) * w + i + n % 3 - 1] == share);
             assert!(!around(1.0) || *a == 1.0, "{name}: {a} inside it at {i}, {j}");
             assert!(!around(0.0) || *a == 0.0, "{name}: {a} away from it at {i}, {j}");
+        }
+        // A straight side between soft edges adds up to the stroke's width, less the pixel past the margin that is cut off it
+        let ((outward, inward), radius) = (stroke.reach(), stroke.radii[0]);
+        if stroke.joins == "Round" && stroke.radii == [radius; 4] && inward < radius && stroke.width >= 1.0 {
+            let row = ((stroke.rect.y + stroke.rect.h / 2.0) as i32 - stroke.grid[1]) as usize * w;
+            let across: f64 = alpha[row..row + w / 2].iter().map(|a| *a as f64).sum();
+            let side = stroke.rect.x - outward;
+            let past = side - ((side - 0.5).floor() + 0.5);
+            let cut = if past > stroke_margin(stroke.scale) { (0.5 - past).max(0.0) } else { 0.0 };
+            assert!((across - stroke.width + cut).abs() < 1e-5, "{name}: {across} px across its left side");
         }
     }
 }

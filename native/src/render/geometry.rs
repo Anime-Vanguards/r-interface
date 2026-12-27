@@ -251,7 +251,7 @@ pub fn snapped_quad_maps(m: Transform, b: [f64; 4], origin: [f64; 2], anchor: [f
 pub fn grid_quad(m: Transform, r: Rect, origin: [f64; 2]) -> [[i64; 2]; 4] {
     let corner = |x: f64, y: f64| {
         let p = apply(m, x, y);
-        [((p[0] + origin[0]) * 256.).round() as i64, ((p[1] + origin[1]) * 256.).round() as i64]
+        [p[0] + origin[0], p[1] + origin[1]].map(|v| (v * 256.).round().clamp(-GRID_FAR, GRID_FAR) as i64)
     };
     let (tl, mut tr, br, mut bl) = (corner(r.x, r.y), corner(r.x + r.w, r.y), corner(r.x + r.w, r.y + r.h), corner(r.x, r.y + r.h));
     if m[0] * m[3] - m[1] * m[2] < 0. {
@@ -267,16 +267,18 @@ pub fn grid_inside(q: &[[i64; 2]; 4], px: i64, py: i64) -> bool {
     let c = [px * 256 + 128, py * 256 + 128];
     (0..4).all(|i| {
         let (a, b) = (q[i], q[(i + 1) % 4]);
-        let e = [b[0] - a[0], b[1] - a[1]];
-        let v = e[0] as i128 * (c[1] - a[1]) as i128 - e[1] as i128 * (c[0] - a[0]) as i128;
+        let less = |p: [i64; 2]| [p[0] as i128 - a[0] as i128, p[1] as i128 - a[1] as i128];
+        let (e, d) = (less(b), less(c));
+        let v = e[0] * d[1] - e[1] * d[0];
         v > 0 || (v == 0 && ((e[1] == 0 && e[0] > 0) || e[1] < 0))
     })
 }
-/// A place on the 1/256 px grid, for the corners of an outline: held to 2^40 (2^32 px), far past any target, so the
-/// differences and products of two of them stay whole numbers
+/// The farthest place on the 1/256 px grid that a corner is given: 2^40 (2^32 px), far past any target, so the differences
+/// and products of two of them stay whole numbers
+const GRID_FAR: f64 = (1i64 << 40) as f64;
+/// A place on the 1/256 px grid, for the corners of an outline, within GRID_FAR
 pub fn grid_place(at: f64) -> i64 {
-    const FAR: f64 = (1i64 << 40) as f64;
-    (at * 256. + 0.5).floor().clamp(-FAR, FAR) as i64
+    (at * 256. + 0.5).floor().clamp(-GRID_FAR, GRID_FAR) as i64
 }
 /// The pixels of row `row` whose centres lie in an outline, its corners (in order) in 1/256 px from the corner of pixel
 /// (0, 0): grid_inside's rule, for a shape with any number of corners that a row crosses once on each side.

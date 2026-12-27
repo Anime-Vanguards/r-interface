@@ -514,14 +514,13 @@ const FAMILY_VARIANTS: usize = 5;
 const VARIANT_KIND_RECT_SOLID: usize = 5;
 const VARIANT_KIND_RECT: usize = 6;
 const VARIANT_KIND_ROTATED: usize = 7;
-const VARIANT_KIND_STROKE: usize = 8;
-const VARIANT_KIND_IMAGE: usize = 9;
-const VARIANT_KIND_IMAGE_ROTATED: usize = 10;
-const VARIANT_KIND_GROUP: usize = 11;
-const VARIANT_KIND_TEXT_QUAD: usize = 12;
-const VARIANT_KIND_SEGMENT: usize = 13;
-const VARIANT_KIND_LAYER: usize = 14;
-const VARIANTS: usize = 15;
+const VARIANT_KIND_IMAGE: usize = 8;
+const VARIANT_KIND_IMAGE_ROTATED: usize = 9;
+const VARIANT_KIND_GROUP: usize = 10;
+const VARIANT_KIND_TEXT_QUAD: usize = 11;
+const VARIANT_KIND_SEGMENT: usize = 12;
+const VARIANT_KIND_LAYER: usize = 13;
+const VARIANTS: usize = 14;
 const VARIANT_DEFINES: [&[&str]; VARIANTS] = [
     &[],
     &["R_INTERFACE_KINDS_CORE"],
@@ -531,7 +530,6 @@ const VARIANT_DEFINES: [&[&str]; VARIANTS] = [
     &["R_INTERFACE_KIND_1", "R_INTERFACE_SOLID_PAINT"],
     &["R_INTERFACE_KIND_1"],
     &["R_INTERFACE_KIND_3"],
-    &["R_INTERFACE_KIND_5"],
     &["R_INTERFACE_KIND_6"],
     &["R_INTERFACE_KIND_7"],
     &["R_INTERFACE_KIND_11"],
@@ -551,7 +549,6 @@ fn record_kind_variant(texels: &[[f32; 4]], offset: u32) -> usize {
             }
         }
         3 => VARIANT_KIND_ROTATED,
-        5 => VARIANT_KIND_STROKE,
         6 => VARIANT_KIND_IMAGE,
         7 => VARIANT_KIND_IMAGE_ROTATED,
         11 => VARIANT_KIND_GROUP,
@@ -1446,7 +1443,7 @@ impl GpuRenderer {
                     && batch
                         .record_offsets
                         .iter()
-                        .all(|&o| matches!(packet.texels[o as usize + 2][0], 1.0 | 3.0 | 5.0));
+                        .all(|&o| matches!(packet.texels[o as usize + 2][0], 1.0 | 3.0));
                 let join = |group: &Group, variant: Option<usize>| {
                     group.variant == variant
                         && group.state.blend == state.blend
