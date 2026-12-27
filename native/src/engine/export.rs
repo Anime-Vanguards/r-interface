@@ -1281,13 +1281,10 @@ fn text_lines(
         entry.insert("width".into(), number(line_width));
         if let Some(ascent) = line.ascent {
             entry.insert("ascent".into(), number(ascent));
-        } else if rich {
-            if let Some(space) = tallest_space(line, size) {
-                let (space_size, face, run) = space;
-                let font_index = registry.font_index(text, face);
-                let face_ppem = ppem(&text.face(face).font, space_size);
-                entry.insert("space".into(), json!([font_index, number(round(face_ppem, 5)), run]));
-            }
+        } else if rich && let Some((space_size, face, run)) = tallest_space(line, size) {
+            let font_index = registry.font_index(text, face);
+            let face_ppem = ppem(&text.face(face).font, space_size);
+            entry.insert("space".into(), json!([font_index, number(round(face_ppem, 5)), run]));
         }
         let cut = reveal.as_ref().and_then(|reveal| reveal.lines[index]);
         // Measured (fixtures/shadow-probe-glow-pens.luau with quarter-pixel text, 1.5x): a glyph's

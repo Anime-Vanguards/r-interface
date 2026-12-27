@@ -722,12 +722,11 @@ impl FontRegistry {
                 break;
             }
         }
-        if result.is_none() {
-            if let Some(path) = self.resolve_uri("rbxasset://fonts/SourceSansPro-Regular.ttf") {
-                if let Some(font) = self.load_file(&path) {
-                    result = Some(self.add_face(path, font, (400.0, "normal"), (weight, style), family, true));
-                }
-            }
+        if result.is_none()
+            && let Some(path) = self.resolve_uri("rbxasset://fonts/SourceSansPro-Regular.ttf")
+            && let Some(font) = self.load_file(&path)
+        {
+            result = Some(self.add_face(path, font, (400.0, "normal"), (weight, style), family, true));
         }
         if result.is_none() {
             // (in the place of load_family's "using Source Sans Pro metrics": there is no Source Sans Pro either)

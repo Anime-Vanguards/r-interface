@@ -638,9 +638,12 @@ pub struct Font {
     pub name: String,
     gsub: OnceLock<LayoutTable>,
     gpos: OnceLock<LayoutTable>,
-    gsub_extra: Mutex<HashMap<(Script, String), std::sync::Arc<Vec<u32>>>>,
+    gsub_extra: Mutex<GsubLookups>,
     legacy_kern: OnceLock<Vec<IntMap<u64, i32>>>,
 }
+
+/// The GSUB lookups a script's extra features ask for, by the script and those features
+type GsubLookups = HashMap<(Script, String), std::sync::Arc<Vec<u32>>>;
 
 impl std::fmt::Debug for Font {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

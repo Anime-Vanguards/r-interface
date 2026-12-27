@@ -499,6 +499,7 @@ impl TextEngine {
     ///  * a start that does not fit (notes/text.md rounds 6 and 7; -richscaled8/10/12/14/16/17 and
     ///    fixtures/text-probe-richscaled.luau): bisect lo = 0, hi = 2 E (so E itself is tried first),
     ///    and whenever mid fits, hi also drops to S0 if it is above it.
+    ///
     /// Returns lo.
     /// None when nothing tried fits (the caller takes the largest fitting drawable size) or when there
     /// is nothing to estimate from (empty text or box).
