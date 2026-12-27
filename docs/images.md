@@ -68,6 +68,11 @@ Fixtures: `gradients`, `gradient-edges`, `gradient-probe-*` (`gradient-probe-ell
 
 - **Rounded fills:** The corner radius clamps to half of the unsnapped shorter side. A corner of radius 0 beside rounded ones (the per-corner radii) is square.
 - **Borders & strokes:** `Outline`, `Middle`, and `Inset` borders and `UIStroke` (`Center` / `Inner` / `Outer` + joins) follow Studio's per-side geometry. Thickness under `UIScale` and fractional sizes uses Studio's rounding (`render/text.rs` `stroke_radius` for text strokes).
+- **Edges of a `UIStroke`** (Studio 0.751.0.7511605 at 1.25x, `data/studio/stroke-corners.json`): each corner's quarter of the frame is drawn in one of two ways.
+  - Where the corner's radius is larger than the stroke's reach into the frame, the hole has a round corner: both edges are a ramp a pixel wide, `0.5 - distance`, and multiply. Next to a quarter of the other kind, the hole's straight sides are cut hard as well.
+  - Otherwise, around square frames, and for `Inner` strokes with `Miter` or `Bevel` joins, the hole is cut hard at pixel centers. The outer edge is a rounded fill's, around corners half a pixel rounder than the stroke's.
+  - The outer edge of `Miter` and `Bevel` joins is hard, except where an `Inner` stroke follows the frame's own corners.
+  - A soft edge stops at most 0.1 GUI px past the stroke's box, not scaled by `UIScale`. Where the hole is cut hard, one whose outer corner has a radius below `1 + sqrt(1/2)` = 1.707 GUI px (around a square corner, that is the stroke's reach) stops at the box (the same at 1x, 1.25x and 2x: `data/studio/stroke-square-limit.luau`). `Inner` strokes with `Bevel` joins around round corners don't have this limit. A `Center` stroke with `Bevel` joins goes as far past it with a hard edge around a square corner.
 
 Fixtures: `corners`, `strokes`, `stroke-*`.
 

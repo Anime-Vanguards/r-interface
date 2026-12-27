@@ -791,7 +791,7 @@ impl Pipelines {
             let variant = match kind as u32 {
                 1 | 15 | 18 => 1,
                 6 | 7 => 2,
-                3 | 5 => 3,
+                3 => 3,
                 11 | 17 => 4,
                 _ => 0,
             };
@@ -1438,7 +1438,7 @@ impl GpuRenderer {
                         }
                     }
                 }
-                // A batch sampling no texture (solid, gradient and stroke kinds read only the records and the
+                // A batch sampling no texture (the solid kinds read only the records and the
                 // lookup table) draws the same under any other textures
                 let bare = state.image_slots.iter().all(Option::is_none)
                     && state.glyphs.is_none()
@@ -2995,7 +2995,7 @@ mod tests {
         let variant = |kinds: &[f32]| gpu.pipelines.variant(kinds.iter().copied());
         assert_eq!(variant(&[1.0, 18.0, 15.0, 1.0]), 1);
         assert_eq!(variant(&[6.0, 7.0]), 2);
-        assert_eq!(variant(&[3.0, 5.0]), 3);
+        assert_eq!(variant(&[3.0]), 3);
         assert_eq!(variant(&[11.0, 17.0]), 4);
         assert_eq!(variant(&[1.0, 6.0]), 0);
         assert_eq!(variant(&[18.0, 3.0]), 0);

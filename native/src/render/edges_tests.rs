@@ -1,8 +1,8 @@
-//! The edges of rounded shapes and border strokes: each edge function, its shader twin, and the shapes they make.
+//! The edges of rounded shapes and border strokes: the edge functions, a corner's shader twin, and the shapes they make.
 use super::super::coverage::{
-    border_stroke_alpha, corner_coverage, corner_values, corner_values_at, quadrant_radius, square_stroke_quads, stroke_alpha_byte,
+    border_stroke_alpha, corner_blocks_enabled, corner_coverage, corner_values, corner_values_at, quadrant_radius, stroke_alpha_byte, stroke_follows_blocks,
 };
-use super::super::geometry::{IDENTITY, Rect, Transform, grid_inside, grid_span, invert};
+use super::super::geometry::{IDENTITY, Rect, grid_span, invert};
 use super::super::shader_eval::{Shader, Value};
 use super::*;
 
@@ -13,17 +13,6 @@ const SCALES: [f64; 4] = [1.0, 1.5, 2.0, 3.0];
 /// Distances from 4 px inside an edge to 4 px outside it
 fn distances() -> impl Iterator<Item = f64> {
     (-1024..=1024).map(|k| k as f64 / 256.0)
-}
-
-/// A radius, a width and a scale that a stroke's edge may be given
-fn settings() -> Vec<(f64, f64, f64)> {
-    let mut out = Vec::new();
-    for radius in [0.0, 0.3, 1.0, 6.5, 40.0] {
-        for width in [0.2, 0.75, 1.0, 3.0, 25.0] {
-            out.extend(SCALES.map(|scale| (radius, width, scale)));
-        }
-    }
-    out
 }
 
 /// A border stroke's shape in device pixels, and the pixels it is asked for
@@ -51,13 +40,10 @@ impl Stroke {
     fn limit(&self) -> f64 {
         self.rect.w.min(self.rect.h) / 2.0
     }
-    fn alpha_through(&self, to_local: Transform) -> Vec<f32> {
-        border_stroke_alpha(
-            self.rect, self.radii, self.limit(), self.width, self.position, self.joins, self.grid, self.size, to_local, self.scale,
-        )
-    }
     fn alpha(&self) -> Vec<f32> {
-        self.alpha_through(IDENTITY)
+        border_stroke_alpha(
+            self.rect, self.radii, self.limit(), self.width, self.position, self.joins, self.grid, self.size, IDENTITY, self.scale,
+        )
     }
     /// How far the stroke reaches out of its rect and into it
     fn reach(&self) -> (f64, f64) {
@@ -66,32 +52,6 @@ impl Stroke {
             "Center" => (self.width / 2.0, self.width / 2.0),
             _ => (self.width, 0.0),
         }
-    }
-    /// The shader's answer at the screen pixel centred on `at`, which `to_local` takes to the rect's space
-    fn shader_alpha(&self, shader: &Shader, at: [f64; 2], to_local: Transform) -> f32 {
-        let half = [self.rect.w / 2.0, self.rect.h / 2.0];
-        let centre = [self.rect.x + half[0], self.rect.y + half[1]];
-        let [a, b, c, d, e, f] = to_local.map(|v| v as f32);
-        let radii = self.radii.map(|r| r.min(self.limit()) as f32);
-        let (outward, inward) = self.reach();
-        let flags = match self.joins {
-            "Round" => 1.0,
-            "Bevel" => 2.0,
-            _ => 0.0,
-        } + if self.position == "Inner" { 4.0 } else { 0.0 };
-        let prm = [outward as f32, inward as f32, self.scale as f32, flags];
-        let single = |v: [f64; 2]| v.map(|v| v as f32).into();
-        let mut args = vec![single(at), [a, b, c, d].into(), [e, f, 0.0, 0.0].into(), single(centre), single(half)];
-        if self.is_square() {
-            // (the record holds the quads' corners, the CPU's own)
-            let quads = square_stroke_quads(self.rect, outward, inward, self.joins == "Round", invert(to_local));
-            let held = quads.map(|quad| Value::from(grid_inside(&quad, at[0].floor() as i64, at[1].floor() as i64)));
-            args.push(prm.into());
-            args.extend(held);
-            return shader.float("squareStroke", &args);
-        }
-        args.extend([Value::from(radii), Value::from(prm)]);
-        shader.float("strokeCoverage", &args)
     }
     /// The share of each pixel that the shape covers, counted on 16 x 16 points of it: whether a point is in the
     /// stroke is drawn from what Position and LineJoinMode mean, without the code under test
@@ -124,7 +84,16 @@ impl Stroke {
                         // An inner stroke's outside is the frame's own edge, its joins are the hole's
                         ("Miter", "Inner") => (in_box(0.0, r), in_box(-inward, 0.0)),
                         ("Miter", _) => (in_box(outward, 0.0), in_box(-inward, (r - inward).max(0.0))),
-                        ("Bevel", "Inner") => (in_box(0.0, r), in_box(-inward, 0.0) && u + v > 3.0 * inward),
+                        // (its bevels are as long as the stroke is wide, and beside a round frame at most half the hole's side;
+                        // a square corner beside round ones has none)
+                        ("Bevel", "Inner") => {
+                            let legs = match r > 0.0 {
+                                true => inward.min(hw - inward).min(hh - inward),
+                                false if self.is_square() => inward,
+                                false => 0.0,
+                            };
+                            (in_box(0.0, r), in_box(-inward, 0.0) && u + v > 2.0 * inward + legs)
+                        }
                         // The bevel cuts the stroke's outer corner off
                         _ => {
                             let legs = if r == 0.0 && self.position == "Center" { outward } else { self.width };
@@ -183,17 +152,7 @@ fn assert_ramp(name: &str, edge: impl Fn(f64) -> f64) {
 
 #[test]
 fn an_edge_covers_all_inside_nothing_outside_and_never_less_farther_in() {
-    for (radius, width, scale) in settings() {
-        let name = format!("radius {radius} width {width} scale {scale}");
-        assert_ramp(&format!("outer, {name}"), |d| stroke_outer_edge(d, radius, width, scale));
-        assert_ramp(&format!("inner, {name}"), |d| stroke_inner_edge(d, radius, width, scale));
-    }
-    for outer in distances() {
-        for inner in [-3.0, -0.5, -0.2, 0.0, 0.1, 0.5, 2.0] {
-            let covered = stroke_cover(corner_edge(outer, 0.0), corner_edge(inner, 0.0), 1.0);
-            assert!((0.0..=1.0).contains(&covered), "{covered} from {outer} and {inner}");
-        }
-    }
+    assert_ramp("a stroke's edge", stroke_edge);
     // A filled shape's edge over every slope a distance can have across a pixel: 1 along a row, sqrt 2 at 45 degrees
     for slope in [1.0, 1.1, 1.25, std::f64::consts::SQRT_2] {
         assert_ramp(&format!("corner, slope {slope}"), |d| corner_edge(d, slope));
@@ -235,23 +194,12 @@ fn the_shader_has_the_same_edges() {
         assert!((glsl - rust).abs() <= 1e-6, "{name}{args:?}: {glsl} in the shader, {rust} in Rust");
         compared += 1;
     };
-    for (radius, width, scale) in settings() {
-        let numbers = [radius, width, scale].map(|v| v as f32);
-        let [r, w, s] = numbers;
-        for d in distances().step_by(5).chain([-0.3, -0.1, 0.1, 0.7]).map(|d| d as f32) {
-            same("cornerEdge", &[d, r], corner_edge(d as f64, r as f64));
-            same("strokeOuterEdge", &[d, r, w, s], stroke_outer_edge(d as f64, r as f64, w as f64, s as f64));
-            same("strokeInnerEdge", &[d, r, w, s], stroke_inner_edge(d as f64, r as f64, w as f64, s as f64));
+    for slope in [0.0f32, 0.3, 1.0, 1.25, 1.4, 6.5] {
+        for d in distances().chain([-0.3, -0.1, 0.1, 0.7]).map(|d| d as f32) {
+            same("cornerEdge", &[d, slope], corner_edge(d as f64, slope as f64));
         }
     }
-    for outer in (0..=20).map(|k| k as f32 / 20.0) {
-        for inner in (0..=20).map(|k| k as f32 / 20.0) {
-            for hole in [0.0f32, 0.3, 1.0] {
-                same("strokeCover", &[outer, inner, hole], stroke_cover(outer as f64, inner as f64, hole as f64));
-            }
-        }
-    }
-    assert!(compared > 100_000, "{compared} answers compared");
+    assert!(compared > 10_000, "{compared} answers compared");
     // The whole corner too: the distance and the quarter's radius that the shader works out for itself
     let (half, radii) = ([20.5, 13.25], [0.0, 3.0, 13.25, 7.5]);
     for k in 0..60 * 40 {
@@ -327,17 +275,19 @@ fn a_mirrored_or_turned_shape_has_the_same_edges() {
     }
     for position in POSITIONS {
         for joins in JOINS {
-            for radii in [[0.0; 4], [7.0, 0.0, 2.5, 4.0]] {
-                // (a square frame's Round outer edge follows the screen's 2 x 2 blocks, which a mirror does not keep)
-                if radii == [0.0; 4] && joins == "Round" && position != "Inner" {
+            for radii in [[0.0; 4], [7.0, 0.0, 2.5, 4.0], [7.0, 4.0, 5.5, 6.0]] {
+                // (a soft outer edge beside a square corner of the hole follows the screen's 2 x 2 blocks, which a mirror does
+                // not keep)
+                let inward = [0.0, 1.25, 2.5][POSITIONS.iter().position(|p| *p == position).unwrap()];
+                if stroke_follows_blocks(radii, 13.0, [2.5 - inward, inward], position, joins) {
                     continue;
                 }
-                // (a 50 x 40 field with the rect at (6.25, 5.5), 31.5 x 26.25: every edge on sixteenths; a square frame's at
-                // (6.1875, 5.375), where no hard edge or cut goes through a pixel's centre)
+                // (a 50 x 40 field with the rect at (6.1875, 5.375), 31.5 x 25.25: no hard edge, cut or middle goes through a pixel's
+                // centre)
                 let alpha = |rect: Rect, radii: [f64; 4], size: [u32; 2]| {
                     border_stroke_alpha(rect, radii, 13.0, 2.5, position, joins, [0, 0], size, IDENTITY, 1.0)
                 };
-                let (x, y, w, h) = if radii == [0.0; 4] { (6.1875, 5.375, 31.5, 26.25) } else { (6.25, 5.5, 31.5, 26.25) };
+                let (x, y, w, h) = (6.1875, 5.375, 31.5, 25.25);
                 let plain = alpha(Rect::new(x, y, w, h), radii, [50, 40]);
                 let mirror = alpha(Rect::new(50.0 - x - w, y, w, h), mirrored_radii(radii), [50, 40]);
                 assert_eq!(mirror, mirrored(&plain, 50), "{position} {joins} {radii:?} mirrored");
@@ -351,6 +301,8 @@ fn a_mirrored_or_turned_shape_has_the_same_edges() {
 #[test]
 fn moving_a_shape_by_whole_pixels_moves_its_edges() {
     let radii = [5.0, 0.0, 9.5, 2.0];
+    // (strokes of which moving by one pixel changes the edges, and those it doesn't)
+    let mut moved = [0, 0];
     for [fx, fy] in [[0.0, 0.0], [0.375, 0.5], [0.0625, 0.8125]] {
         let half = [17.25, 12.0];
         let at = |move_x: f64, move_y: f64| {
@@ -358,7 +310,7 @@ fn moving_a_shape_by_whole_pixels_moves_its_edges() {
             let from = [move_x as i64, move_y as i64];
             corner_values(from, [48, 36], half, radii, |i, j| [i as f64 + 0.5 - centre[0], j as f64 + 0.5 - centre[1]], 1.0)
         };
-        let stroke = |move_x: f64, move_y: f64, position: &str, joins: &str| {
+        let stroke = |radii: [f64; 4], move_x: f64, move_y: f64, position: &str, joins: &str| {
             let rect = Rect::new(8.0 + fx + move_x, 7.0 + fy + move_y, 30.5, 21.0);
             let grid = [move_x as i32, move_y as i32];
             border_stroke_alpha(rect, radii, 10.5, 1.5, position, joins, grid, [48, 36], IDENTITY, 1.5)
@@ -369,25 +321,23 @@ fn moving_a_shape_by_whole_pixels_moves_its_edges() {
             assert_eq!(at(mx, my), still, "a fill at {fx}, {fy} moved by {mx}, {my}");
             for position in POSITIONS {
                 for joins in JOINS {
-                    let name = format!("{position} {joins} stroke at {fx}, {fy} moved by {mx}, {my}");
-                    assert_eq!(stroke(mx, my, position, joins), stroke(0.0, 0.0, position, joins), "{name}");
+                    for radii in [radii, [5.0, 3.0, 9.5, 2.0], [0.0; 4]] {
+                        let name = format!("{position} {joins} stroke of {radii:?} at {fx}, {fy} moved by {mx}, {my}");
+                        let still = stroke(radii, 0.0, 0.0, position, joins);
+                        // By whole 2 x 2 blocks of pixels, and by the pixel where it doesn't follow them
+                        assert_eq!(stroke(radii, 2.0 * mx, 2.0 * my, position, joins), still, "{name}, twice");
+                        let same = stroke(radii, mx, my, position, joins) == still;
+                        let inward = [0.0, 0.75, 1.5][POSITIONS.iter().position(|p| *p == position).unwrap()];
+                        let follows = stroke_follows_blocks(radii, 10.5, [1.5 - inward, inward], position, joins);
+                        assert!(same || follows, "{name}");
+                        moved[usize::from(same)] += 1;
+                    }
                 }
             }
         }
     }
+    assert!((moved[0] > 40 || !corner_blocks_enabled()) && moved[1] > 100, "{moved:?}");
 }
-
-/// How far a stroke's total coverage may be from its area, in square pixels: 0.3 for each of its four corners (a stroke's
-/// edges are the plain ramp).
-///
-/// The ramp along the distance is exact beside a straight side. At a corner it is off for two reasons. It counts too
-/// much: the outer half of the ramp lies on a longer arc than the inner half, worth pi/48 = 0.065 for a quarter circle of
-/// any radius above half a pixel, and 1/24 + pi/96 = 0.074 for a square corner between pixels (CORNER_BIAS; the next test
-/// holds the average to it). And it is added up at pixel centres only, so a corner's sum goes up and down with its
-/// place between pixels: a square one's is up to 0.25 off (its point on a pixel's centre: half of it by the ramp, a
-/// quarter by its area), and a round one's up to 0.29 at a 20 px radius, where a stretch of its arc runs at 45 degrees
-/// and the ramp is farthest from a pixel's true share (0.043 of it).
-const AREA_TOLERANCE: f64 = 4.0 * 0.3;
 
 /// How far a filled rounded shape's total coverage may be from its area, in square pixels: for each corner of radius r,
 /// 0.25 + 0.009 r. Its edge (corner_edge: a smoothstep over the slope) counts pi/80 + 1/40 = 0.064 too much a round corner
@@ -499,36 +449,99 @@ fn a_square_corner_beside_round_ones_stays_square() {
     }
 }
 
+/// A stroke around a rounded frame is whole where it covers a pixel and all around it, and empty where it reaches none of them
 #[test]
 fn a_stroke_covers_what_its_shape_does() {
     for stroke in strokes().into_iter().filter(|stroke| !stroke.is_square()) {
-        let name = stroke.name();
+        let (name, w, h) = (stroke.name(), stroke.size[0] as usize, stroke.size[1] as usize);
         let (alpha, counted) = (stroke.alpha(), stroke.counted());
-        let w = stroke.size[0] as usize;
-        for (k, (a, b)) in alpha.iter().zip(&counted).enumerate() {
+        for (k, a) in alpha.iter().enumerate() {
+            let (i, j) = (k % w, k / w);
             assert!((0.0..=1.0).contains(a), "{name}: {a}");
-            // (a bevel round a round corner is a hard cut: half a pixel more where it goes through a pixel's centre)
-            let hard = if stroke.joins == "Bevel" && stroke.position != "Inner" { 0.5 } else { 0.0 };
-            // (the ramp is farthest from a pixel's true share at a right-angled point: by 0.25 at a square corner on the
-            // pixel's centre, by up to 0.28 at one turned by 45 degrees, where an inner stroke's bevels meet)
-            assert!((*a as f64 - b).abs() <= 0.28 + hard, "{name}: {a} of pixel {}, {}, which has {b}", k % w, k / w);
+            if i == 0 || j == 0 || i + 1 == w || j + 1 == h {
+                assert_eq!(*a, 0.0, "{name}: the layer's outermost pixels stay clear");
+                continue;
+            }
+            let around = |share: f64| (0..9).all(|n| counted[(j + n / 3 - 1) * w + i + n % 3 - 1] == share);
+            assert!(!around(1.0) || *a == 1.0, "{name}: {a} inside it at {i}, {j}");
+            assert!(!around(0.0) || *a == 0.0, "{name}: {a} away from it at {i}, {j}");
         }
-        // Its edge pixels add up to its area, each edge within a fill's tolerance. A bevel's cuts run at 45 degrees,
-        // where the ramp at pixel centres is up to 0.061 px^2 off for each pixel of length, and a hard cut that goes through
-        // the centre of one pixel every sqrt 2 px half of each of them: 0.354
-        let cuts = if stroke.joins == "Bevel" { 4.0 * std::f64::consts::SQRT_2 * stroke.width } else { 0.0 };
-        let cuts = cuts * if stroke.position == "Inner" { 0.061 } else { 0.5 * std::f64::consts::FRAC_1_SQRT_2 };
-        let (total, area) = (alpha.iter().map(|a| *a as f64).sum::<f64>(), counted.iter().sum::<f64>());
-        assert!((total - area).abs() <= 2.0 * AREA_TOLERANCE + cuts, "{name}: {total} px^2 of {area}");
-        // Beside a straight side, the pixels across it add up to its width, however thin (an inner bevel starts twice the
-        // width from its corner: past the middle of the side, there is no straight side left)
-        let straight = stroke.joins != "Bevel" || stroke.position != "Inner" || 2.0 * stroke.width + 1.0 < stroke.rect.h / 2.0;
-        let row = ((stroke.rect.y + stroke.rect.h / 2.0) as i32 - stroke.grid[1]) as usize;
-        let across: f64 = alpha[row * w..row * w + w / 2].iter().map(|a| *a as f64).sum();
-        assert!(!straight || (across - stroke.width).abs() < 1e-5, "{name}: {across} px across its left side");
-        // The layer's outermost pixels stay clear
-        let h = stroke.size[1] as usize;
-        assert!((0..w * h).filter(|k| k % w == 0 || k % w == w - 1 || k / w == 0 || k / w == h - 1).all(|k| alpha[k] == 0.0), "{name}");
+    }
+}
+
+/// Studio's pixels (data/studio/stroke-corners.json): Round, Miter and Bevel strokes around frames with a UICorner, corners alike
+/// and not, wider and narrower than their radii, their sides at every kind of place between pixels, and Round ones around turned
+/// frames, just below and just above the reach from which they draw past their box
+#[test]
+fn a_recorded_stroke_is_studios() {
+    if !corner_blocks_enabled() {
+        return;
+    }
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio/stroke-corners.json");
+    let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let numbers = |v: &serde_json::Value| v.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
+    let (mut pixels, mut off, mut soft) = (0, 0, 0);
+    for stroke in recorded["strokes"].as_array().unwrap() {
+        let [rect, radii, grid] = ["rect", "radii", "grid"].map(|key| numbers(&stroke[key]));
+        let rows: Vec<&str> = stroke["rows"].as_array().unwrap().iter().map(|row| row.as_str().unwrap()).collect();
+        let (w, position, joins) = (rows[0].len() / 2, stroke["position"].as_str().unwrap(), stroke["joins"].as_str().unwrap());
+        let rect = Rect::new(rect[0], rect[1], rect[2], rect[3]);
+        let turn = stroke["rotation"].as_f64().unwrap_or(0.0);
+        let to_local = if turn == 0.0 {
+            IDENTITY
+        } else {
+            let ((s, c), [x, y]) = (turn.to_radians().sin_cos(), [rect.x + rect.w / 2.0, rect.y + rect.h / 2.0]);
+            invert([c, s, -s, c, x - c * x + s * y, y - s * x - c * y])
+        };
+        let alpha = border_stroke_alpha(
+            rect, [0, 1, 2, 3].map(|k| radii[k]), f64::INFINITY, stroke["width"].as_f64().unwrap(), position, joins,
+            [grid[0] as i32, grid[1] as i32], [w as u32, rows.len() as u32], to_local, stroke["scale"].as_f64().unwrap_or(1.25),
+        );
+        let mut wrong = 0;
+        for (k, a) in alpha.iter().enumerate() {
+            let level = u8::from_str_radix(&rows[k / w][k % w * 2..][..2], 16).unwrap();
+            wrong += usize::from(stroke_alpha_byte(*a as f64, 255.0).abs_diff(level) > 2);
+            soft += usize::from(level > 0 && level < 255);
+        }
+        // (a bevel's cut, a corner of the box or a turned side may go through a pixel's centre)
+        let limit = stroke["name"].as_str().unwrap().starts_with("Limit");
+        assert!(wrong <= if joins == "Round" && (turn == 0.0 || limit) { 2 } else { 8 }, "{}: {wrong} pixels off", stroke["name"]);
+        (pixels, off) = (pixels + alpha.len(), off + wrong);
+    }
+    assert!(pixels > 40_000 && soft > 3_000 && off <= 80, "{off} of {pixels} pixels off, {soft} of them soft");
+}
+
+/// The hard edges of a stroke around a rounded frame lie on the screen's 1/256 px grid like those around a square one: a Miter
+/// stroke that covers the frame's small corners is the same around both, whatever the turn. At a quarter turn its outer side is at
+/// 8.501, which the grid takes to the pixels' centres at 8.5
+#[test]
+fn a_small_corner_keeps_a_strokes_hard_edges() {
+    for (turn, at, first) in [(90.0_f64, 10.501, Some(8)), (90.0, 10.503, Some(9)), (30.0, 10.501, None), (137.0, 11.25, None)] {
+        let (s, c) = if turn == 90.0 { (1.0, 0.0) } else { turn.to_radians().sin_cos() };
+        // (the frame's centre at (21, 21 + at - 10.5), 21 px wide on the screen's vertical axis at a quarter turn)
+        let to_local = invert([c, s, -s, c, 21.0, 10.5 + at]);
+        for radius in [0.5, 1.0] {
+            let [round, square] = [radius, 0.0].map(|r| {
+                border_stroke_alpha(Rect::new(-10.5, -8.0, 21.0, 16.0), [r; 4], 8.0, 4.0, "Center", "Miter", [0, 0], [44, 44], to_local, 1.0)
+            });
+            assert_eq!(round, square, "{radius} px corners turned {turn} at {at}");
+            if let Some(first) = first {
+                assert_eq!((0..44).find(|j| round[j * 44 + 21] > 0.0), Some(first), "{at}");
+            }
+        }
+    }
+}
+
+/// Where the hole is cut hard, a soft edge whose outer corner has a radius under 1 + sqrt(1/2) GUI px stops at the box, but for that
+/// of an Inner stroke with Bevel joins
+#[test]
+fn a_small_corners_inner_stroke_stops_at_the_box() {
+    for joins in JOINS {
+        for (radius, past) in [(1.0, false), (1.7, false), (1.75, true)] {
+            // (the pixels at x = 4 and 20 have their centres 0.0625 px outside the box)
+            let alpha = border_stroke_alpha(Rect::new(4.5625, 5.0, 15.875, 14.0), [radius; 4], 7.0, 2.0, "Inner", joins, [0, 0], [25, 24], IDENTITY, 1.0);
+            assert_eq!([4, 20].map(|x| alpha[12 * 25 + x] > 0.0), [past || joins == "Bevel"; 2], "{joins} {radius}");
+        }
     }
 }
 
@@ -578,7 +591,9 @@ fn a_square_frames_stroke_is_cut_at_pixel_centres() {
                     }
                     let straight = joins != "Bevel" || position != "Inner" || 2.0 * stroke.width + 1.0 < stroke.rect.h / 2.0;
                     // (the soft edge reaches half a pixel in from the outer side, past the frame's own in a thin Center stroke)
-                    let expected = square_side(stroke.width, stroke_margin(outward), soft);
+                    // (a Center stroke with Bevel joins is drawn past its box as well, there wholly)
+                    let past = if joins == "Bevel" && position == "Center" { stroke_margin(scale) } else { 0.0 };
+                    let expected = square_side(stroke.width, soft_stroke_margin(outward, scale), soft) + past;
                     assert!(!straight || (across - expected).abs() < 0.01, "{name}: {across} px across its left side, {expected} expected");
                 }
             }
@@ -608,17 +623,18 @@ fn a_square_frames_round_stroke_is_studios() {
     assert_eq!(at(0, 0), at(-84, 1080));
 }
 
-/// A stroke as thick as its frame is deep has no hole, and one that leaves a slit narrower than a pixel leaves that slit
-/// (around a rounded frame: a square one's hole is cut at pixel centres)
+/// A stroke as thick as its frame is deep has no hole. One that leaves a slit narrower than a pixel leaves that slit's share of
+/// it where the slit's ends are round, and a whole pixel or none where they are square (cut at pixel centres)
 #[test]
 fn a_stroke_that_closes_its_hole_is_whole() {
-    for joins in JOINS {
+    for (radius, joins) in [(3.0, "Round"), (3.0, "Miter"), (3.0, "Bevel"), (9.5, "Round")] {
         for (width, slit) in [(9.5, 0.0), (9.6, 0.0), (12.0, 0.0), (9.25, 0.5), (9.4, 0.2)] {
             let rect = Rect::new(2.0, 2.0, 60.0, 19.0);
-            let alpha = border_stroke_alpha(rect, [3.0; 4], 9.5, width, "Inner", joins, [2, 2], [60, 19], IDENTITY, 1.0);
+            let alpha = border_stroke_alpha(rect, [radius; 4], 9.5, width, "Inner", joins, [2, 2], [60, 19], IDENTITY, 1.0);
             let column: Vec<f64> = (0..19).map(|j| alpha[j * 60 + 30] as f64).collect();
-            assert!((column.iter().sum::<f64>() - 19.0 + slit).abs() < 1e-5, "{joins} {width}: {column:?}");
-            assert!((column[9] - 1.0 + slit).abs() < 1e-6, "{joins} {width}: {column:?}");
+            let open = if radius == 9.5 { slit } else { f64::from(slit > 0.0) };
+            assert!((column.iter().sum::<f64>() - 19.0 + open).abs() < 1e-5, "{joins} {width}: {column:?}");
+            assert!((column[9] - 1.0 + open).abs() < 1e-6, "{joins} {width}: {column:?}");
         }
     }
 }
@@ -644,48 +660,6 @@ fn a_strokes_joins_differ_at_its_corner() {
         };
         assert_eq!([at("Miter"), at("Round"), at("Bevel")], [1.0, 1.0, 0.0]);
     }
-}
-
-/// The CPU's stroke and the shader's, pixel by pixel: the same byte, or the next one where a value lies between two
-#[test]
-fn a_shader_stroke_looks_like_the_cpus() {
-    let shader = Shader::fragment();
-    let (mut soft, mut compared, mut cut) = (0, 0, 0);
-    for stroke in strokes() {
-        let half = [stroke.rect.x + stroke.rect.w / 2.0, stroke.rect.y + stroke.rect.h / 2.0];
-        // Unturned, and turned about its middle as the shader's are
-        let (sin, cos) = 0.4f64.sin_cos();
-        let turn = [cos, -sin, sin, cos, half[0] - cos * half[0] - sin * half[1], half[1] + sin * half[0] - cos * half[1]];
-        for to_local in [IDENTITY, turn] {
-            let alpha = stroke.alpha_through(to_local);
-            let step = (alpha.len() / 400).max(1) | 1;
-            for (k, cpu) in alpha.iter().enumerate().step_by(step) {
-                let (i, j) = (k % stroke.size[0] as usize, k / stroke.size[0] as usize);
-                let at = [stroke.grid[0] as f64 + i as f64 + 0.5, stroke.grid[1] as f64 + j as f64 + 0.5];
-                let gpu = stroke.shader_alpha(&shader, at, to_local);
-                // A hard cut within single precision of a turned pixel's centre may fall on either side of it
-                if to_local != IDENTITY && (gpu - cpu).abs() > 1e-4 {
-                    let near = [-1e-3, 1e-3].map(|d| {
-                        let moved = [to_local[0], to_local[1], to_local[2], to_local[3], to_local[4] + d, to_local[5] + 2.0 * d];
-                        let one = border_stroke_alpha(
-                            stroke.rect, stroke.radii, stroke.limit(), stroke.width, stroke.position, stroke.joins,
-                            [stroke.grid[0] + i as i32, stroke.grid[1] + j as i32], [1, 1], moved, stroke.scale,
-                        );
-                        one[0]
-                    });
-                    assert!((near[0] - near[1]).abs() > 1e-2, "{}: {gpu} in the shader, {cpu} on the CPU at {at:?}", stroke.name());
-                    cut += 1;
-                    continue;
-                }
-                assert!((gpu - cpu).abs() <= 1e-4, "{}: {gpu} in the shader, {cpu} on the CPU at {at:?}", stroke.name());
-                let bytes = [gpu, *cpu].map(|v| stroke_alpha_byte(v as f64, 255.0));
-                assert!(bytes[0].abs_diff(bytes[1]) <= 1, "{}: {bytes:?}", stroke.name());
-                compared += 1;
-                soft += usize::from(*cpu > 0.0 && *cpu < 1.0);
-            }
-        }
-    }
-    assert!(compared > 100_000 && soft > 5_000 && cut < 20, "{compared} pixels compared, {soft} of them soft, {cut} on a cut");
 }
 
 /// The shader's count of an outline's edges beside a pixel centre holds the same pixels as the spans the CPU fills: up to the

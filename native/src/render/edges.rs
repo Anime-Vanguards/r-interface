@@ -1,16 +1,14 @@
 //! How much of a pixel the edge of a rounded shape or a border stroke covers: one function per kind of edge.
 //!
 //! Everything the CPU rasterizes asks these (coverage.rs, groups.rs, images.rs, scene_draw.rs); uber.frag.glsl has the
-//! same, `cornerEdge`, `strokeOuterEdge`, `strokeInnerEdge`, `strokeCover` and `strokeHole`, for what the GPU draws. A
-//! pair must agree.
+//! same `cornerEdge` for what the GPU draws, and the pair must agree. Border strokes are drawn by the CPU alone.
 //!
 //! `distance` is in device pixels, from the pixel's centre to the nearest point of the edge: below 0 on the painted
 //! side, above 0 on the other side. The answer is the covered share of the pixel, 0 to 1.
 //!
-//! A stroke's edges are a unit square seen through a box filter: the share of it on the painted side of a straight edge
-//! along a pixel row or column is exactly `0.5 - distance`, clamped to 0 to 1, and the same ramp along the distance is
-//! the estimate at any other angle or on a curve. A filled shape's edge is Studio's: a smoothstep over the distance's
-//! slope across the pixels ([`corner_edge`]). Over a curved edge it counts pi/20 + 1/10 px^2 more than the shape's
+//! A stroke's edges are a ramp along the distance ([`stroke_edge`]) or cut hard, and its outer one can be a filled shape's
+//! (coverage.rs says when). A filled shape's edge is a smoothstep over the distance's slope across the pixels
+//! ([`corner_edge`]). Over a curved edge it counts pi/20 + 1/10 px^2 more than the shape's
 //! area per full turn of the outline: the outer half of the ramp lies on a longer arc than the inner half.
 use super::coverage::quadrant_radius;
 
@@ -60,60 +58,46 @@ pub fn rounded_box_edge(p: [f64; 2], half: [f64; 2], radii: [f64; 4]) -> f64 {
     corner_edge(rounded_box_distance(p, half, radii), box_slope(p, half, radii, [1.0, 0.0], [0.0, 1.0], 1.0))
 }
 
-
-/// The outer edge of a border stroke. `radius`: the outer edge's own corner radius in the pixel's quadrant, in device
-/// pixels (0: square, mitred or bevelled); `width`: the stroke's width in device pixels; `pixel_scale`: device pixels
-/// per GUI pixel. Each edge of a stroke is the plain ramp: a stroke thinner than a pixel keeps its true area through
-/// [`stroke_cover`], which takes the hole away from the outer shape.
-pub fn stroke_outer_edge(distance: f64, radius: f64, width: f64, pixel_scale: f64) -> f64 {
-    let _ = (radius, width, pixel_scale);
-    ramp(distance)
-}
-
 /// How far right of and below its centre a pixel is tested against a hard edge that is no side of a quad (a bevel's cut;
 /// geometry.rs grid_inside decides the sides), in device pixels (twice this to the right), so that a centre on a left or
 /// top edge is inside the shape and one on a right or bottom edge is not
 pub const TIE: f64 = 1.0 / 4096.0;
 
-/// How far past its outer box a Round border stroke around a square frame may draw, in device pixels, when it reaches
-/// `outward` of them out of the frame. Measured at 1.5x: a reach of 0.75 to 2.25 px stops at the box, one of 4.5 px or
-/// more goes past it, and one of 3 px fits both. With the box's corners on the 1/256 px grid, every fringe pixel of the two
-/// 30 degree squares in ui-draw/stroke-linejoin and rotation-nested fits 0.1505 to 0.1525 px: this is the middle
-pub fn stroke_margin(outward: f64) -> f64 {
-    if outward < 2.625 { 0.0 } else { 0.1515 }
+/// How far past its outer box a border stroke may draw where it draws past it at all, in device pixels for `scale` of them per
+/// GUI pixel (UIScale leaves it as it is). At 1.25x the last pixel centre drawn lies 0.1248 px outside and the first one not
+/// drawn 0.1271 px (turned square frames, data/studio/stroke-corners.json); at 1.5x every fringe pixel of the two 30 degree
+/// squares in ui-draw/stroke-linejoin and rotation-nested fits 0.1505 to 0.1525 px; at 2x turned round frames stop short of 0.202
+/// (data/studio/stroke-round-limit.luau)
+pub fn stroke_margin(scale: f64) -> f64 {
+    0.1005 * scale
 }
 
-/// The inner edge of a border stroke, arguments as [`stroke_outer_edge`]'s (`radius`: the inner edge's own). The
-/// painted side is the stroke's, so `distance` is above 0 in the hole.
-pub fn stroke_inner_edge(distance: f64, radius: f64, width: f64, pixel_scale: f64) -> f64 {
-    let _ = (radius, width, pixel_scale);
-    ramp(distance)
+/// [`stroke_margin`] for a border stroke with a square hole corner and a round outer one, whose radius is `radius` device
+/// pixels (around a square frame, the stroke's reach). One of less than 1 + sqrt(1/2) GUI px, whose arc bows out less than
+/// half a GUI pixel past its corner cut straight, stops at its box: around turned square frames at 1x, 1.25x and 2x those
+/// of 1.690 to 1.706 GUI px do and those of 1.708 to 1.736 do not (data/studio/stroke-square-limit.luau). A stroke whose hole
+/// has a round corner there has no such limit
+pub fn soft_stroke_margin(radius: f64, scale: f64) -> f64 {
+    if radius < (1.0 + std::f64::consts::FRAC_1_SQRT_2) * scale { 0.0 } else { stroke_margin(scale) }
 }
 
-/// A stroke's coverage from its outer edge's answer and its inner edge's: the outer shape's share of the pixel less
-/// the hole's (`1 - inner`). Where the two edges run side by side this is the band's exact share however thin it is
-/// (their product, which it replaces, gave a quarter-pixel line centred on a pixel 0.39 of it); where the hole reaches
-/// past the outer shape (a square hole in a round corner) it stops at 0. `hole`: the most of a pixel that the whole hole
-/// can fill ([`stroke_hole`]): beside a hole narrower than a pixel, or one that the stroke has closed, the ramp alone
-/// would still see half a pixel of it.
-pub fn stroke_cover(outer: f64, inner: f64, hole: f64) -> f64 {
-    (outer - (1.0 - inner).min(hole)).max(0.0)
+/// The outer and the inner edge of a border stroke whose hole has round corners: the box filter's share of a pixel whose
+/// centre is `distance` outside a straight edge, and the same ramp on a curve (0 for a distance that is not a number)
+pub fn stroke_edge(distance: f64) -> f64 {
+    if distance.is_nan() { 0.0 } else { (0.5 - distance).clamp(0.0, 1.0) }
+}
+
+/// A stroke's coverage from its outer shape's share of the pixel and its hole's, as Studio multiplies them. `most`: the most
+/// of a pixel that the whole hole can fill ([`stroke_hole`]): beside a hole narrower than a pixel the ramp alone would
+/// still see half a pixel of it.
+pub fn stroke_cover(outer: f64, hole: f64, most: f64) -> f64 {
+    outer * (1.0 - hole.min(most))
 }
 
 /// The most of one pixel, 0 to 1, that the hole of a border stroke can fill: the stroke reaches `inward` device pixels
-/// into a box of half size `half`, and with `cut` its inner corners are bevelled (a hole that the cuts have made a
-/// diamond is as wide as the gap between two of them)
-pub fn stroke_hole(half: [f64; 2], inward: f64, cut: bool) -> f64 {
-    let side = |h: f64| (2.0 * (h - inward)).clamp(0.0, 1.0);
-    let most = side(half[0]) * side(half[1]);
-    let gap = ((half[0] + half[1] - 3.0 * inward) * std::f64::consts::SQRT_2).clamp(0.0, 1.0);
-    if cut { most.min(gap * gap) } else { most }
-}
-
-/// The box filter's share of a pixel whose centre is `distance` from a straight edge (0 for a distance that is not a
-/// number)
-fn ramp(distance: f64) -> f64 {
-    if distance.is_nan() { 0.0 } else { (0.5 - distance).clamp(0.0, 1.0) }
+/// into a box of half size `half`
+pub fn stroke_hole(half: [f64; 2], inward: f64) -> f64 {
+    half.iter().map(|h| (2.0 * (h - inward)).clamp(0.0, 1.0)).product()
 }
 
 /// The signed distance from the point `p` to the outline of a box centred on the origin with half size `half` and
