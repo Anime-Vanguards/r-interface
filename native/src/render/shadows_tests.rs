@@ -190,7 +190,7 @@ fn a_glow_has_studios_strength() {
     let mut off = std::collections::BTreeMap::new();
     for stem in recorded["stems"].as_array().unwrap() {
         let [scale, size, blur] = ["scale", "textSize", "blur"].map(|key| number(&stem[key]));
-        let glow = Glow::new(blur, scale, size);
+        let glow = Glow::new(blur, scale, size, size);
         let (squares, count) = off.entry((scale * 100.0) as u32).or_insert((0.0, 0.0));
         for pixel in stem["pixels"].as_array().unwrap() {
             let [distance, level] = [0, 1].map(|i| number(&pixel[i]));
@@ -210,7 +210,7 @@ fn a_glow_has_studios_strength() {
 fn a_glow_fades_evenly_out_to_its_reach() {
     for blur in BLURS.into_iter().filter(|blur| *blur > 0.0) {
         for (scale, size) in [(1.0, 9.0), (1.25, 55.9), (2.0, 56.0), (3.0, 5000.0)] {
-            let glow = Glow::new(blur, scale, size);
+            let glow = Glow::new(blur, scale, size, size);
             let full = glow.share(-glow.reach);
             assert!(glow.reach > 0.0 && full > 0.0 && full <= 1.0, "blur {blur}, {size} px: {full} out to {}", glow.reach);
             let mut last = full;
@@ -225,10 +225,34 @@ fn a_glow_fades_evenly_out_to_its_reach() {
         }
     }
     // Without blur the bare outline, at a size that is none nothing
-    let hard = Glow::new(0.0, 1.0, 20.0);
+    let hard = Glow::new(0.0, 1.0, 20.0, 20.0);
     assert_eq!((hard.reach, hard.share(-1.0), hard.share(1.0)), (0.0, 1.0, 0.0));
     for size in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
-        let none = Glow::new(4.0, 1.0, size);
-        assert_eq!((none.reach, none.share(-9.0)), (0.0, 0.0), "size {size}");
+        for none in [Glow::new(4.0, 1.0, size, 20.0), Glow::new(4.0, 1.0, 20.0, size)] {
+            assert_eq!((none.reach, none.share(-9.0)), (0.0, 0.0), "size {size}");
+        }
+    }
+}
+
+/// A `<font size>` run's glow is as wide as its own size makes it and as strong as its label's. The peaks are a bold "I"'s at a
+/// device scale of 1 in Studio 0.751 (the scene text-glow-runs of notes/images.md): the label's size, the run's, BlurRadius, the
+/// level there, and the one that we drew with the strength of the run's own size
+#[test]
+fn a_runs_glow_is_as_strong_as_its_labels_size() {
+    for [label, run, blur, recorded, own] in [
+        [40.0, 80.0, 8.0, 140.0, 161.0],
+        [80.0, 40.0, 8.0, 143.0, 124.0],
+        [24.0, 120.0, 8.0, 104.0, 176.0],
+        [120.0, 24.0, 8.0, 140.0, 82.0],
+        [40.0, 80.0, 16.0, 72.0, 132.0],
+        [80.0, 40.0, 16.0, 123.0, 67.0],
+        [24.0, 120.0, 16.0, 33.0, 149.0],
+        [40.0, 80.0, 32.0, 24.0, 72.0],
+        [24.0, 120.0, 32.0, 9.0, 110.0],
+    ] {
+        let (alone, mixed) = (Glow::new(blur, 1.0, run, run), Glow::new(blur, 1.0, run, label));
+        assert_eq!(mixed.reach, alone.reach);
+        let drawn = own * mixed.share(-mixed.reach) / alone.share(-alone.reach);
+        assert!((drawn - recorded).abs() < 2.0, "{run} in {label}, blur {blur}: {drawn:.1}, Studio {recorded}");
     }
 }

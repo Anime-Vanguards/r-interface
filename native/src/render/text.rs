@@ -215,6 +215,11 @@ pub(crate) fn drawn_ppem(text: &Value, run: Option<&Value>, font: &Value, ppem: 
     let (raster, factor) = crate::glyphs::raster_ppem(font, ppem, device_scale);
     (raster, scale * factor)
 }
+/// The size a label's text is drawn at, in device pixels, whatever the sizes of its runs (None: a text without one)
+fn label_size(text: &Value) -> Option<f64> {
+    let size = n(text, "size", 0.0) * n(text, "quadScale", 1.0);
+    (size > 0.0).then_some(size)
+}
 fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> (Vec<Placement>, Vec<Line>) {
     let mut out = Vec::new();
     let mut lines = Vec::new();
@@ -2242,6 +2247,7 @@ fn field_glow(
         alpha: f64,
     }
     let runs = arr(&text["runs"]);
+    let label = label_size(text);
     let mut fields = Vec::new();
     for p in placed.iter().filter(|p| p.shown) {
         let font = &fonts[p.font as usize];
@@ -2267,7 +2273,7 @@ fn field_glow(
                 .collect()
         };
         let k = size / crate::glyphs::glow_field_texels(size);
-        let glow = Glow::new(width / scale, scale, size);
+        let glow = Glow::new(width / scale, scale, size, label.unwrap_or(size));
         // The pen: a quarter-pixel text's glow lies at the line's whole pixel plus the glyph's exact pen, not at its
         // quarter (shadow-probe-glow-pens with quarter-pixel text); a scene without `pens` (saved
         // before them, or a line MaxVisibleGraphemes cuts) has the quarter, within 1/8 px of it
@@ -2580,6 +2586,7 @@ pub fn text_shadow(
     let mut glyphs = Vec::new();
     // (each glyph's glow is as wide as its own size makes it)
     let mut glows = Vec::new();
+    let label = label_size(&plain["text"]);
     for p in placed.iter().filter(|p| p.shown) {
         let bitmap = match glyph_bitmap_of(&unhinted_keys(p), assets) {
             Ok(bitmap) => bitmap,
@@ -2600,7 +2607,8 @@ pub fn text_shadow(
         if glyphs[glows.len()..].iter().any(|q: &Quad| q.cover().iter().any(|v| !v.is_finite())) {
             glyphs.truncate(glows.len());
         }
-        glows.resize(glyphs.len(), Glow::new(width / scale, scale, font_size(&fonts[p.font as usize], p.ppem) * p.scale));
+        let size = font_size(&fonts[p.font as usize], p.ppem) * p.scale;
+        glows.resize(glyphs.len(), Glow::new(width / scale, scale, size, label.unwrap_or(size)));
     }
     if composite_layout(&glyphs)?.is_none() {
         return Ok(Vec::new());
@@ -3281,7 +3289,7 @@ mod tests {
         let field = GlyphBitmap { coverage: Arc::from(&made.coverage[..]), w: made.width, h: made.rows, left: made.left, top: made.top, slanted: false, layers: Vec::new() };
         for size in [14.0, 54.0, 56.0, 180.0] {
             for blur in [0.5, 4.0, 16.0, 200.0] {
-                let (k, glow) = (size / crate::glyphs::glow_field_texels(size), Glow::new(blur, 1.0, size));
+                let (k, glow) = (size / crate::glyphs::glow_field_texels(size), Glow::new(blur, 1.0, size, size));
                 // (the quad in texels, so a pixel is a texel)
                 let [x0, y0, x1, y1] = lit_quad([0.0, 0.0, w as f64, h as f64], &field, k, glow.reach);
                 assert!(x0 > 0.0 && y0 > 0.0 && x0 < 26.0 && x1 > w as f64 - 26.0 && (x0 - y0).abs() < 1e-9, "size {size}, blur {blur}: {x0}");
@@ -3336,9 +3344,9 @@ mod tests {
     fn a_glow_ends_where_its_glyphs_field_does() {
         let fonts = serde_json::json!([{"file":"Arimo-Regular.ttf","ascender":1854,"descender":-434,"lineGap":67,"sizeUnits":2355,"unitsPerEm":2048,"weight":400}]);
         let ppem = |size: f64| (size + 1.0) * 2048.0 / 2355.0;
-        let glow = |glyphs: Value, assets: &AssetStore, blur: f64| {
-            let node = serde_json::json!({"text":{"size":64,"lines":[{"x":0,"px":10,"top":0,"glyphs":glyphs}]}});
-            let quads = text_shadow(&node, &fonts, assets, 1.0, [255.0; 3], 1.0, blur).unwrap();
+        let glow = |size: f64, glyphs: Value, assets: &AssetStore, blur: f64, scale: f64| {
+            let node = serde_json::json!({"text":{"size":size,"lines":[{"x":0,"px":10,"top":0,"glyphs":glyphs}]}});
+            let quads = text_shadow(&node, &fonts, assets, scale, [255.0; 3], 1.0, blur).unwrap();
             assert_eq!(quads.len(), 1);
             quads.into_iter().next().unwrap()
         };
@@ -3353,11 +3361,15 @@ mod tests {
         let field: Vec<u8> = (0..56 * 16).map(|k| (128.0 + 5.1 * (27.5 - (k % 56) as f64)).floor().clamp(0.0, 255.0) as u8).collect();
         let key = GlyphKey::new(0, crate::glyphs::glow_field_ppem(&fonts[0], 112.0), 43, 0.0, Some(&crate::glyphs::field_style(None)));
         assets.deliver_coverage_page("glyph-page:0:1", serde_json::json!([{"key":[key.0],"x":0,"y":0,"w":56,"h":16,"left":0,"top":16}]), 56, &field);
-        let quad = glow(serde_json::json!([[0, 43, 0, ppem(112.0)]]), &assets, 40.0);
-        for x in [60, 70, 90, 110] {
-            let expected = 255.0 * Glow::new(40.0, 1.0, 112.0).share(x as f64 + 0.5 - 66.0);
-            assert!((level(&quad, x, 16) - expected).abs() <= 3.0, "{x}: {} for {expected}", level(&quad, x, 16));
-        }
+        // (a text's size is in device pixels at every device scale, its glow's strength too)
+        let [_, quad] = [1.5, 1.0].map(|scale| {
+            let quad = glow(112.0, serde_json::json!([[0, 43, 0, ppem(112.0)]]), &assets, 40.0 * scale, scale);
+            for x in [60, 70, 90, 110] {
+                let expected = 255.0 * Glow::new(40.0, scale, 112.0, 112.0).share(x as f64 + 0.5 - 66.0);
+                assert!((level(&quad, x, 16) - expected).abs() <= 3.0, "{x} at {scale}: {} for {expected}", level(&quad, x, 16));
+            }
+            quad
+        });
         assert!(level(&quad, 66, 16) > 60.0 && level(&quad, 112, 16) == 0.0);
         // Solid glyphs 4 px wide of texts of 7 and 64 px, whose glows can go 4.6 and 25.7 px far
         let mut assets = AssetStore::new(std::env::temp_dir(), true);
@@ -3365,7 +3377,7 @@ mod tests {
         let (placed, _) = placements(&serde_json::json!({"size":64,"lines":[{"x":0,"px":10,"top":0,"glyphs":glyphs}]}), &fonts, false, 1.0);
         let rows: Vec<Value> = placed.iter().map(|p| serde_json::json!({"key":[unhinted_keys(p)[0].0],"x":0,"y":0,"w":4,"h":4,"left":0,"top":4})).collect();
         assets.deliver_glyph_page("glyph-page:0:1", Value::Array(rows));
-        let quad = glow(glyphs, &assets, 12.0);
+        let quad = glow(64.0, glyphs, &assets, 12.0, 1.0);
         let row = quad.height as usize / 2;
         assert!(level(&quad, 14, row) > 0.0 && level(&quad, 20, row) == 0.0, "the small glyph");
         assert!(quad.x > 0.0, "the layer starts where the small glyph's glow ends, not the large one's: {}", quad.x);

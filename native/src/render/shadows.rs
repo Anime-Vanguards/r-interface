@@ -158,17 +158,19 @@ pub struct Glow {
 }
 
 impl Glow {
-    /// `blur`: BlurRadius in GUI pixels, `scale` device pixels each; `size`: the text size in device pixels
-    pub fn new(blur: f64, scale: f64, size: f64) -> Self {
+    /// `blur`: BlurRadius in GUI pixels, `scale` device pixels each; `size`: the glyph's text size and `label`: its label's,
+    /// both in device pixels. Only a rich text's `<font size>` makes them differ: its glow is as wide as its own size makes
+    /// it, but as strong as the label's (notes/images.md, a `<font size>` run)
+    pub fn new(blur: f64, scale: f64, size: f64, label: f64) -> Self {
         if blur.is_nan() || blur <= 0.0 {
             return Self { reach: 0.0, strength: 1.0 };
         }
         // (a font without metrics can give any size)
-        if !size.is_finite() || size <= 0.0 {
+        if ![size, label].iter().all(|size| size.is_finite() && *size > 0.0) {
             return Self { reach: 0.0, strength: 0.0 };
         }
         let field = 0.45 * GLOW_FIELD_RANGE / crate::glyphs::glow_field_texels(size) * size;
-        let middle = |side: f64| 2.0 * normal_below((side * size / blur).min(6.0)) - 1.0;
+        let middle = |side: f64| 2.0 * normal_below((side * label / blur).min(6.0)) - 1.0;
         Self { reach: (3.0 * blur / scale).min(field), strength: middle(0.3) * middle(0.6) }
     }
 
@@ -208,7 +210,7 @@ pub struct LineGlow {
 impl LineGlow {
     /// `blur`: BlurRadius in GUI pixels, `scale` device pixels each; `size`: the run's text size in device pixels
     pub fn new(blur: f64, scale: f64, size: f64) -> Self {
-        Self { blur: 3.0 * blur / scale, scale, strength: Glow::new(blur, scale, size).strength }
+        Self { blur: 3.0 * blur / scale, scale, strength: Glow::new(blur, scale, size, size).strength }
     }
 
     /// How far past the line's rect it can paint, in device pixels
