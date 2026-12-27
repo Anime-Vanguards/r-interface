@@ -1973,10 +1973,14 @@ impl DrawPreparer {
                 self.layer_textures.insert(bytes.as_ptr() as usize, (bytes.clone(), id));
             }
             if let Some((cache_key, x, y, source, probation)) = image {
-                // (a layer of an image is kept by its image's address, which means nothing in another scene; where a layer
-                // stands is not part of what is kept: a Path2D that moved draws the same layer elsewhere)
+                // (a layer of an image is kept by its image's address, which means nothing in another scene: the image's
+                // pixels name it here. Where a layer stands is not part of what is kept: a Path2D that moved draws the
+                // same layer elsewhere)
                 if source.is_empty() {
                     super::carried::made("layer", &cache_key, |hash| hash.write_u64(content_hash(width, height, &bytes)));
+                } else if super::carried::remembering() {
+                    let named = super::carried::image_key(&cache_key, source.as_ptr() as usize, content_hash(0, 0, &source));
+                    super::carried::made("image layer", &named, |hash| hash.write_u64(content_hash(width, height, &bytes)));
                 }
                 let layer = super::images::ImageLayer {
                     x,

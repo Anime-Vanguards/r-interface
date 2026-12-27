@@ -8,6 +8,9 @@ use std::hash::{Hash, Hasher};
 #[derive(Default)]
 struct Carried {
     pixels: FxHashMap<(&'static str, u64), u64>,
+    /// How often each kind was made again under a key an earlier draw used, and so compared
+    compared: std::collections::BTreeMap<&'static str, u64>,
+    differed_ever: u64,
     differed: Vec<String>,
 }
 thread_local! {
@@ -19,9 +22,25 @@ pub fn remember() {
     CARRIED.with(|carried| *carried.borrow_mut() = Some(Carried::default()));
 }
 
+/// Whether this thread's draws are remembered
+pub(crate) fn remembering() -> bool {
+    CARRIED.with(|carried| carried.borrow().is_some())
+}
+
 /// The keys that gave other pixels than an earlier draw's, since the last call
 pub fn take_differed() -> Vec<String> {
     CARRIED.with(|carried| carried.borrow_mut().as_mut().map(|carried| std::mem::take(&mut carried.differed)).unwrap_or_default())
+}
+
+/// Since [`remember`]: the comparisons with an earlier draw's pixels by kind, and how many found other pixels
+pub fn compared() -> (std::collections::BTreeMap<&'static str, u64>, u64) {
+    CARRIED.with(|carried| carried.borrow().as_ref().map(|carried| (carried.compared.clone(), carried.differed_ever)).unwrap_or_default())
+}
+
+/// The key of a layer made from an image, which names the image by its address, with `content` (a hash of the image's
+/// pixels) in the address's place: the same image has another address in another scene.
+pub(crate) fn image_key(key: &str, address: usize, content: u64) -> String {
+    key.replace(&address.to_string(), &format!("image {content:x}"))
 }
 
 /// `pixels` (hashed by the closure) were just made under `key`, which names all that shapes them
@@ -35,8 +54,17 @@ pub(crate) fn made<K: Hash + ?Sized>(kind: &'static str, key: &K, pixels: impl F
         let mut hasher = FxHasher::default();
         key.hash(&mut hasher);
         let key = hasher.finish();
-        if *carried.pixels.entry((kind, key)).or_insert(hash) != hash {
-            carried.differed.push(format!("{kind} {key:x}"));
+        match carried.pixels.entry((kind, key)) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(hash);
+            }
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                *carried.compared.entry(kind).or_default() += 1;
+                if *entry.get() != hash {
+                    carried.differed_ever += 1;
+                    carried.differed.push(format!("{kind} {key:x}"));
+                }
+            }
         }
     });
 }
@@ -58,5 +86,14 @@ mod tests {
         draw("layer", "b", &[3, 2, 2]);
         assert_eq!(take_differed().len(), 1);
         assert!(take_differed().is_empty(), "each is told once");
+        let (compared, differed) = compared();
+        assert_eq!((compared.get("layer"), compared.get("mask"), differed), (Some(&2), None, 1));
+    }
+
+    #[test]
+    fn a_layer_of_an_image_is_compared_wherever_the_image_lies() {
+        let key = |address: usize| format!("[\"image-local\",{address},[1.0,2.0]]");
+        assert_eq!(image_key(&key(140_000_001), 140_000_001, 7), image_key(&key(150_000_002), 150_000_002, 7));
+        assert_ne!(image_key(&key(140_000_001), 140_000_001, 7), image_key(&key(140_000_001), 140_000_001, 8), "another image at the same address");
     }
 }

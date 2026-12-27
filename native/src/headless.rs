@@ -135,6 +135,13 @@ pub fn run(options: NativeOptions) -> Result<()> {
                 crate::render::LAYER_CACHE_VERIFIED.load(Ordering::Relaxed),
                 crate::render::LAYER_CACHE_MISMATCHES.load(Ordering::Relaxed)
             );
+            // (a batch whose scenes keep nothing of one another has no hits: what a hit would have shown is made again
+            // and compared with what an earlier scene made, always)
+            if !whole_images {
+                let (compared, differed) = crate::render::carried::compared();
+                let kinds: Vec<String> = compared.iter().map(|(kind, count)| format!("{kind} {count}")).collect();
+                eprintln!("Made again and compared with an earlier scene's: {} ({}), {differed} differed", compared.values().sum::<u64>(), kinds.join(", "));
+            }
         }
         let again = crate::render::sampling::DECODED_AGAIN.load(std::sync::atomic::Ordering::Relaxed);
         if again > 0 {
