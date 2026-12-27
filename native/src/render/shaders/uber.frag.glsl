@@ -494,6 +494,61 @@ bool gridQuad(int at, ivec2 P) {
 	return gridEdge(tl, tr, c) && gridEdge(tr, br, c) && gridEdge(br, bl, c) && gridEdge(bl, tl, c);
 }
 
+// Whether the edge of an outline between its corners a and b passes left of the pixel centre c, or through it, in c's row (a
+// row holds the edge's upper end, not its lower one), all in 1/256 px and exactly for differences below 2^24: the products
+// are put together from ten bits at a time. The outline holds the centres that an odd number of its edges pass so, those on
+// a top or a left edge too (geometry.rs grid_span)
+bool edgeLeftOf(ivec2 a, ivec2 b, ivec2 c) {
+	if ((a.y <= c.y) == (b.y <= c.y)) {
+		return false;
+	}
+	ivec2 e = b - a, d = c - a;
+	if (b.y < a.y) {
+		e = a - b;
+		d = c - b;
+	}
+	ivec2 eh = e >> 10, el = e & 1023, dh = d >> 10, dl = d & 1023;
+	int low = dl.x * el.y - dl.y * el.x;
+	int middle = dh.x * el.y + dl.x * eh.y - dh.y * el.x - dl.y * eh.x + (low >> 10);
+	return dh.x * eh.y - dh.y * eh.x + (middle >> 10) >= 0;
+}
+
+// Where the point p from the middle of a box (half size, largest corner radius r) is by the box alone: 1 inside, -1
+// outside, 0 within a pixel of a side or at a corner, where the outline's edges decide
+float outlineSide(vec2 p, vec2 halfSize, float r) {
+	vec2 q = abs(p) - halfSize;
+	float side = max(q.x, q.y);
+	if (side > 1.0) {
+		return -1.0;
+	}
+	return side < -1.0 && min(q.x, q.y) < -r - 1.0 ? 1.0 : 0.0;
+}
+
+// Whether pixel P's centre, at p in the box around the outline, is in it: `at` holds the texel its corners start at (two a
+// texel in 1/256 px, the first one again at the end), how many edges it has and its largest corner radius
+bool inOutline(ivec2 P, vec2 p, vec2 halfSize, vec4 at) {
+	float side = outlineSide(p, halfSize, at.z);
+	if (side != 0.0) {
+		return side > 0.0;
+	}
+	int first = int(at.x), count = int(at.y);
+	ivec2 c = P * 256 + 128;
+	vec4 two = rec(first);
+	ivec2 a = ivec2(two.xy);
+	bool inside = false;
+	for (int i = 1; i <= count; i++) {
+		if ((i & 1) == 0) {
+			two = rec(first + (i >> 1));
+		}
+		ivec2 b = (i & 1) == 0 ? ivec2(two.xy) : ivec2(two.zw);
+		if (edgeLeftOf(a, b, c)) {
+			inside = !inside;
+		}
+		a = b;
+	}
+	return inside;
+}
+
 vec4 kindRotated(ivec2 P, vec2 X) {
 	vec4 m = rec(3), tr = rec(4), shape = rec(5);
 	vec2 p = toLocal(m, tr, X);
@@ -509,7 +564,10 @@ vec4 kindRotated(ivec2 P, vec2 X) {
 	bool exact = (flags & 8) != 0;
 	vec4 screen = rec(7);
 	float a;
-	if (quarter && !(X.x >= screen.x && X.x < screen.z && X.y >= screen.y && X.y < screen.w)) {
+	// Flag 64: a hard edge along an outline whose corners the record holds (a turned UIShadow without blur)
+	if ((flags & 64) != 0) {
+		a = inOutline(P, p, halfSize, rec(6)) ? 1.0 : 0.0;
+	} else if (quarter && !(X.x >= screen.x && X.x < screen.z && X.y >= screen.y && X.y < screen.w)) {
 		a = 0.0;
 	} else if (quarter && !rounded) {
 		a = 1.0;

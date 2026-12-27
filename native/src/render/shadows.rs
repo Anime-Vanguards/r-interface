@@ -107,6 +107,27 @@ fn in_bare_shape(p: [f64; 2], half: [f64; 2], radii: [f64; 4], segments: &[[f64;
     segments.iter().all(|[cos, sin]| u * cos + v * sin < depth)
 }
 
+/// The outline of that shape, about its middle, clockwise from its top left corner: what the rasterizer gets for a turned
+/// one (data/studio/shadow-turned.json, shadow-turns.luau: every pixel of 66 shadows, but beside their frames' soft edges)
+pub fn bare_outline(half: [f64; 2], radii: [f64; 4], scale: f64) -> Vec<[f64; 2]> {
+    if half[0] <= 0.0 || half[1] <= 0.0 {
+        return Vec::new();
+    }
+    let radii = radii.map(|r| r.max(0.0).min(half[0].min(half[1])));
+    let segments = corner_segments(radii, scale).len();
+    let mut outline = Vec::new();
+    for (corner, [right, down]) in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].into_iter().enumerate() {
+        let radius = radii[corner];
+        let steps = if radius > 0.0 { segments } else { 0 };
+        for step in 0..=steps {
+            let quarters = (corner + 2) as f64 + step as f64 / steps.max(1) as f64;
+            let (sin, cos) = (quarters * std::f64::consts::FRAC_PI_2).sin_cos();
+            outline.push([right * (half[0] - radius) + radius * cos, down * (half[1] - radius) + radius * sin]);
+        }
+    }
+    outline
+}
+
 /// How much the quarter outline of half size `size` and corner radius `radius`, its corner made of `segments`, is scaled
 /// about the origin for `p` (x and y not below 0) to lie on it. The corner's middle may lie up to 0.6 of the radius
 /// beyond the origin

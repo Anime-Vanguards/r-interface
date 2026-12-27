@@ -565,6 +565,119 @@ mod tests {
         let middle = bytes[(h / 2 * w + w / 2) * 4];
         assert!((178..=182).contains(&middle), "{middle}");
     }
+    /// The alpha that the shader gives the pixel (x, y) of an outline's record: uber.frag.glsl's inOutline, whose functions
+    /// are called one by one, and its paint
+    fn outline_pixel(shader: &super::super::shader_eval::Shader, record: &[[f32; 4]], x: i64, y: i64) -> i64 {
+        use super::super::shader_eval::Value as Arg;
+        let whole = |v: [f64; 2]| Arg::Int(v.into_iter().map(|v| v as i32).collect());
+        let [half_w, half_h, ..] = record[5];
+        let [first, edges, ..] = record[6].map(|v| v as usize);
+        let place = shader.call("toLocal", &[record[3].into(), record[4].into(), [x as f32 + 0.5, y as f32 + 0.5].into()]);
+        let side = shader.float("outlineSide", &[place, [half_w, half_h].into(), record[6][2].into()]);
+        let corner = |i: usize| {
+            let two = record[first + i / 2];
+            [two[i % 2 * 2] as f64, two[i % 2 * 2 + 1] as f64]
+        };
+        let centre = [x * 256 + 128, y * 256 + 128].map(|v| v as f64);
+        let passed = (0..edges).filter(|&i| shader.call("edgeLeftOf", &[whole(corner(i)), whole(corner(i + 1)), whole(centre)]) == true.into());
+        let inside = passed.count() % 2 == 1;
+        assert!(side == 0. || inside == (side > 0.), "({x}, {y}): {side} by the box, {inside} by the edges");
+        if inside { record[10][0] as i64 } else { 0 }
+    }
+    /// Studio's edge pixels (data/studio/shadow-turned.json): a turned UIShadow without blur has a hard edge, an Inset one
+    /// at its frame's box too, also on a half or a whole turn; one whose turn is cancelled is an unturned frame's
+    #[test]
+    fn a_turned_shadow_has_studios_edges() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let file = std::fs::read_to_string(root.join("data/studio/shadow-turned.json")).unwrap();
+        let recorded: Value = serde_json::from_str(&file).unwrap();
+        let shader = &super::super::shader_eval::Shader::fragment();
+        let mut wrong = Vec::new();
+        for shape in recorded["shapes"].as_array().unwrap() {
+            let mut scene = SceneStore::default();
+            scene.apply(&json!({"viewport":{"width":1200,"height":800,"scale":recorded["scale"]},"nodes":[shape["node"]],"layers":[{"draw":[1]}],"fonts":[],"images":[]})).unwrap();
+            let packet = DrawPreparer::new().prepare(&scene, &AssetStore::new(root, true)).unwrap();
+            // The one record: an outline the shader fills (kind 3, flag 64), a layer (kind 18) whose texels are the screen's
+            // pixels, or a texture drawn through the turn
+            let at = packet.passes[0].batches[0].record_offsets[0] as usize;
+            let [left, top, right, bottom] = packet.texels[at].map(|v| v as i64);
+            let drawn_at: Box<dyn Fn(i64, i64) -> i64> = if packet.texels[at + 2][0] == 3. && packet.texels[at + 5][3] == 64. {
+                let record = packet.texels[at..].to_vec();
+                Box::new(move |x, y| outline_pixel(shader, &record, x, y))
+            } else {
+                let (width, height, bytes) = super::super::tiles::whole(&packet.textures[0]);
+                if packet.texels[at + 2][0] != 18. || [width as i64, height as i64] != [right - left, bottom - top] {
+                    wrong.push(format!("{}: not a layer of whole screen pixels, so its edges are soft", shape["shape"]));
+                    continue;
+                }
+                Box::new(move |x, y| bytes[((y - top) * (right - left) + x - left) as usize * 4 + 3] as i64)
+            };
+            let pixels = shape["pixels"].as_array().unwrap().iter().map(|pixel| [0, 1, 2].map(|i| pixel[i].as_i64().unwrap()));
+            let off: Vec<_> = pixels
+                .map(|[x, y, level]| {
+                    let held = (left..right).contains(&x) && (top..bottom).contains(&y);
+                    (x, y, if held { drawn_at(x, y) } else { 0 }, level)
+                })
+                .filter(|(_, _, drawn, level)| (drawn - level).abs() > 2)
+                .collect();
+            if !off.is_empty() {
+                wrong.push(format!("{}: {} pixels (x, y, drawn, Studio's), the first {:?}", shape["shape"], off.len(), &off[..off.len().min(4)]));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+    /// The layer of a long thin turned shadow holds what shows of it, not its whole box on the screen, which is far larger
+    #[test]
+    fn a_long_turned_shadows_layer_is_no_larger_than_the_target() {
+        let layer_of = |length: f64, shadow: Value| {
+            let c = std::f64::consts::FRAC_1_SQRT_2;
+            let mut node = json!({"id":1,"rect":[100. - length / 2.,296,length,8],"matrix":[c,c,-c,c,100. - 100. * c + 300. * c,300. - 100. * c - 300. * c]});
+            node["shadows"] = json!([shadow]);
+            let mut scene = SceneStore::default();
+            scene.apply(&json!({"viewport":{"width":400,"height":600,"scale":1},"nodes":[node],"layers":[{"draw":[1]}],"fonts":[],"images":[]})).unwrap();
+            let packet = DrawPreparer::new().prepare(&scene, &AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true)).unwrap();
+            let (width, height, bytes) = super::super::tiles::whole(packet.textures.last().expect("the shadow is drawn"));
+            assert!(width <= 400 && height <= 600, "{width}x{height} for a length of {length}: {shadow}");
+            // Its middle, on the frame's own at (100, 300)
+            let [left, top, ..] = packet.texels[packet.passes[0].batches[0].record_offsets[0] as usize].map(|v| v as u32);
+            bytes[(((300 - top) * width + 100 - left) * 4 + 3) as usize]
+        };
+        // (past what the shader's numbers hold, and longer still)
+        let shadow = |inset: bool, behind: bool, blur: f64| json!({"behind":behind,"blur":blur,"color":[1,1,1],"inset":inset,"mode":"Shape","offset":[0,0],"spread":[0,0],"transparency":0});
+        assert_eq!([90000., 200000.].map(|length| layer_of(length, shadow(false, true, 0.))), [255, 255]);
+        // (past the texture limit, and within it)
+        let layer = |shadow: Value| {
+            let drawn = [60000., 4000.].map(|length| layer_of(length, shadow.clone()));
+            assert_eq!(drawn[0], drawn[1], "{shadow}");
+            drawn[0]
+        };
+        // (the frame leaves nothing of the one it cuts, the hole nothing of the Inset one; without a hole that one is whole)
+        assert_eq!(layer(shadow(false, false, 0.)), 0);
+        assert_eq!(layer(shadow(true, true, 0.)), 0);
+        assert_eq!(layer(shadow(false, false, 6.)), 0);
+        let mut closed = shadow(true, true, 0.);
+        closed["spread"] = json!([20, 20]);
+        assert_eq!(layer(closed), 255);
+    }
+    /// A turned shadow without blur that its frame doesn't cut makes no texture, however it turns, moves or grows
+    #[test]
+    fn a_turned_shadow_without_blur_makes_no_layer() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let assets = AssetStore::new(root, true);
+        let mut preparer = DrawPreparer::new();
+        let mut scene = SceneStore::default();
+        scene.apply(&json!({"viewport":{"width":600,"height":400,"scale":1},"nodes":[],"layers":[{"draw":[1]}],"fonts":[],"images":[]})).unwrap();
+        for (x, turn, w, corner) in [(100.375, 20., 120.5, 10), (105.375, 20., 120.5, 10), (105.375, 21., 120.5, 10), (105.375, 180., 120.5, 0), (105.375, 21., 130., 60)] {
+            let (sin, cos) = f64::to_radians(turn).sin_cos();
+            let (cx, cy) = (x + w / 2., 150.625);
+            let shadow = json!({"behind":true,"blur":0,"color":[1,1,1],"inset":false,"mode":"Shape","offset":[0,0],"spread":[8,8],"transparency":0});
+            let node = json!({"id":1,"rect":[x,120.625,w,60],"corner":corner,"matrix":[cos,sin,-sin,cos,cx - cos * cx + sin * cy,cy - sin * cx - cos * cy],"shadows":[shadow]});
+            scene.apply(&json!({"delta":{"nodes":[node]}})).unwrap();
+            let packet = preparer.prepare(&scene, &assets).unwrap();
+            let records: Vec<u32> = packet.passes.iter().flat_map(|pass| &pass.batches).flat_map(|batch| batch.record_offsets.iter().copied()).collect();
+            assert_eq!((packet.textures.len(), records.len()), (0, 1), "at {x}, turned {turn}");
+        }
+    }
     /// stroke_strip_pixels against the whole field shaded where there is coverage, then premultiplied (the path it
     /// replaces): round and square corners, Inner, Center and Outer, a fading gradient
     #[test]
@@ -3746,9 +3859,7 @@ impl DrawPreparer {
         node: &Value,
         inset: bool,
     ) -> Result<(), DrawError> {
-        let p = physical_rect(node, self.scale);
-        let r = p.rect;
-        let m = node_transform(node, ctx.origin, self.scale);
+        let moved = super::images::translated_image_node(node);
         let radii = radius(&node["corner"], self.scale);
         let mut shadows: Vec<_> = array(&node["shadows"]).iter().enumerate().collect();
         // UIShadows draw below the element in ZIndex order (child order among equals), Inset ones over its
@@ -3767,13 +3878,18 @@ impl DrawPreparer {
             if alpha <= 0. || shadow["mode"] == "Text" || inset_shadow(shadow) != inset {
                 continue;
             }
+            let blur = number(&shadow["blur"], 0.).max(0.) * self.scale;
+            // (a turn that an ancestor's cancels: without blur on snapped edges, like the node's fill)
+            let node = moved.as_ref().filter(|_| blur <= 0.).unwrap_or(node);
+            let p = physical_rect(node, self.scale);
+            let r = p.rect;
+            let m = node_transform(node, ctx.origin, self.scale);
             if inset || shadow["behind"] == false {
-                self.cut_shadow(ctx, node, shadow, p, m, radii, alpha, inset);
+                self.cut_shadow(ctx, node, shadow, p, m, radii, alpha, inset, true);
                 continue;
             }
             // The shadow's box: the snapped element rect grown by Spread (the total per axis, not per side) and
             // moved by Offset; corner radii above 0 grow by half the smaller spread
-            let blur = number(&shadow["blur"], 0.).max(0.) * self.scale;
             let sx = component(&shadow["spread"], 0, 0.) * self.scale;
             let sy = component(&shadow["spread"], 1, 0.) * self.scale;
             let w = r.w + sx;
@@ -3783,6 +3899,7 @@ impl DrawPreparer {
             }
             let cx = r.x + r.w / 2. + component(&shadow["offset"], 0, 0.) * self.scale;
             let cy = r.y + r.h / 2. + component(&shadow["offset"], 1, 0.) * self.scale;
+            let frame_radii = radii;
             let radii = radii.map(|v| {
                 if v > 0. {
                     (v + sx.min(sy) / 2.).max(0.)
@@ -3790,6 +3907,16 @@ impl DrawPreparer {
                     0.
                 }
             });
+            // A turned shadow without blur has a hard edge on the screen (data/studio/shadow-turned.json)
+            if blur <= 0. && !p.snapped {
+                let [r, g, b] = color(&shadow["color"], [0.; 3]).map(stop_byte);
+                let mut fill = [r, g, b, super::shadows::shadow_byte(1., alpha)];
+                premultiply(&mut fill);
+                if !self.outline_shadow(ctx, [cx, cy], [w / 2., h / 2.], radii, m, clip_rect(node, ctx.origin, self.scale), fill) {
+                    self.cut_shadow(ctx, node, shadow, p, m, frame_radii, alpha, inset, false);
+                }
+                continue;
+            }
             let pad = super::shadows::shadow_reach(blur);
             let x = (cx - w / 2. - pad).floor();
             let y = (cy - h / 2. - pad).floor();
@@ -3899,13 +4026,66 @@ impl DrawPreparer {
         }
         Ok(())
     }
-    /// A UIShadow that the frame's shape cuts, rasterized in device space through the node's transform:
+    /// A turned shadow without blur, `fill` (premultiplied) in every pixel whose centre lies in the shape of half size `half`
+    /// about `centre`: the shader decides that on the shape's corners as the rasterizer holds them, so a shadow that turns,
+    /// moves or changes its size makes no layer. False, and nothing drawn, for one that reaches too far for the shader's
+    /// numbers.
+    #[allow(clippy::too_many_arguments)]
+    fn outline_shadow(
+        &mut self,
+        ctx: &mut BuildContext,
+        centre: [f64; 2],
+        half: [f64; 2],
+        radii: [f64; 4],
+        m: Transform,
+        clip: Option<[f64; 4]>,
+        fill: [u8; 4],
+    ) -> bool {
+        // (the translation's whole part apart, as cut_shadow has it: a shadow that moves by whole pixels keeps its shape)
+        let shift = [m[4].floor(), m[5].floor()];
+        let about = [m[0], m[1], m[2], m[3], m[4] - shift[0], m[5] - shift[1]];
+        let mut corners: Vec<[f64; 2]> = super::shadows::bare_outline(half, radii, self.scale)
+            .into_iter()
+            .map(|p| apply(about, centre[0] + p[0], centre[1] + p[1]))
+            .map(|p| [0, 1].map(|i| (p[i] * 256. + 0.5).floor() + shift[i] * 256.))
+            .collect();
+        if !corners.iter().flatten().all(|v| v.abs() <= 8_000_000.) {
+            return false;
+        }
+        let Some(&first) = corners.first() else { return true };
+        let edges = corners.len();
+        corners.push(first);
+        let r = Rect::new(centre[0] - half[0], centre[1] - half[1], 2. * half[0], 2. * half[1]);
+        let bounds = transformed_bounds(m, r, 2.);
+        let start = self.begin(bounds, clip, 3);
+        for t in local_texels(invert(m), [bounds[0], bounds[1]], centre) {
+            self.push(t)
+        }
+        // Flag 64: the texels after the paint hold the outline (uber.frag.glsl inOutline)
+        self.push([half[0], half[1], 0., 64.]);
+        let radius = radii.iter().fold(0., |a: f64, r| a.max(*r)).min(half[0]).min(half[1]);
+        let at = self.packet.texels.len();
+        self.push([0., edges as f64, radius, 0.]);
+        self.push([0.; 4]);
+        self.push([0.; 4]);
+        self.solid(fill.map(f32::from));
+        self.packet.texels[at][0] = (self.packet.texels.len() - start) as f32;
+        for two in corners.chunks(2) {
+            let (a, b) = (two[0], two.get(1).copied().unwrap_or_default());
+            self.push([a[0], a[1], b[0], b[1]]);
+        }
+        self.emit(ctx, start, DrawBatch::default());
+        true
+    }
+    /// A UIShadow rasterized in device space through the node's transform, as the frame's shape cuts it (`cut`; else whole):
     /// - Inset: what the shadow of the hole leaves, inside the frame only. The hole is the frame shrunk by Spread (the
     ///   total per axis) and moved by Offset; its corner radii above 0 shrink by half the smaller spread.
     /// - ShowBehindParent = false: the outer shadow, outside the frame only.
     ///
     /// The frame cuts with its own corner edge (edges.rs corner_edge): a pixel is the shadow times the frame's
-    /// coverage, or times what that leaves.
+    /// coverage, or times what that leaves. A turned frame's Inset shadow without blur ends at the frame's box, which its corner
+    /// edge would go past (data/studio/shadow-turned.json); a blurred one does go past it
+    /// (fixtures/shadow-probe-inset2.luau).
     #[allow(clippy::too_many_arguments)]
     fn cut_shadow(
         &mut self,
@@ -3917,6 +4097,7 @@ impl DrawPreparer {
         radii: [f64; 4],
         alpha: f64,
         inset: bool,
+        cut: bool,
     ) {
         let frame = p.rect;
         let scale = self.scale;
@@ -3945,20 +4126,14 @@ impl DrawPreparer {
         let shift = [m[4].floor(), m[5].floor()];
         let about = [m[0], m[1], m[2], m[3], m[4] - shift[0], m[5] - shift[1]];
         let e = transformed_extent(about, local);
-        let x = (e[0] - 1.).floor();
-        let y = (e[1] - 1.).floor();
-        let width = ((e[2] + 1.).ceil() - x) as u32;
-        let height = ((e[3] + 1.).ceil() - y) as u32;
-        // Unturned and wider or taller than a texture can be: the layer holds the part that shows (each of its
-        // pixels is computed from where it lies)
-        let (x, y, width, height) = if about[..4] == [1., 0., 0., 1.]
-            && over_texture_limit(Rect::new(x, y, width as f64, height as f64))
-        {
-            let shown = visible_part(ctx, Rect::new(x, y, width as f64, height as f64), shift, clip_rect(node, ctx.origin, scale));
-            (shown.x, shown.y, shown.w as u32, shown.h as u32)
-        } else {
-            (x, y, width, height)
-        };
+        let (x, y) = ((e[0] - 1.).floor(), (e[1] - 1.).floor());
+        let whole = Rect::new(x, y, (e[2] + 1.).ceil() - x, (e[3] + 1.).ceil() - y);
+        // Wider or taller than a texture can be, or turned and larger than the target: the layer holds the part that shows,
+        // each of its pixels computed from where it lies. (The box of a long thin shadow is mostly empty, and a turned one's
+        // layer is made anew when it turns or moves)
+        let large = over_texture_limit(whole) || !p.snapped && whole.w * whole.h > ctx.width as f64 * ctx.height as f64;
+        let layer = if large { visible_part(ctx, whole, shift, clip_rect(node, ctx.origin, scale)) } else { whole };
+        let (x, y, width, height) = (layer.x, layer.y, layer.w as u32, layer.h as u32);
         if width == 0 || height == 0 || width > 16384 || height > 16384 {
             return;
         }
@@ -3968,12 +4143,23 @@ impl DrawPreparer {
         let translation = about[..4] == [1., 0., 0., 1.];
         // (an unturned shadow is keyed about its layer's corner, as the outer shadows are)
         let (ox, oy) = if translation && [cx, cy, frame.x, frame.y].into_iter().all(dyadic) { (x, y) } else { (0., 0.) };
+        // Turned and without blur, the shape and the frame's box as the rasterizer holds them, about the layer's corner: a
+        // pixel whose centre lies in one is in it
+        let hard = (blur <= 0. && !p.snapped).then(|| {
+            let on_grid = |[cx, cy]: [f64; 2], outline: Vec<[f64; 2]>| -> Vec<[i64; 2]> {
+                let grid = |at: f64| (at * 256. + 0.5).floor() as i64;
+                outline.iter().map(|p| apply(about, cx + p[0], cy + p[1])).map(|p| [grid(p[0] - x), grid(p[1] - y)]).collect()
+            };
+            let half = [frame.w / 2., frame.h / 2.];
+            let shape = super::shadows::bare_outline([w / 2., h / 2.], shape_radii, scale);
+            (on_grid([cx, cy], shape), on_grid([frame.x + half[0], frame.y + half[1]], super::shadows::bare_outline(half, [0.; 4], scale)))
+        });
         let key = format!(
             "cut-shadow:{}",
             super::keys::to_string(&(
                 (x - ox, y - oy, cx - ox, cy - oy, frame.x - ox, frame.y - oy, frame.w, frame.h),
                 (width, height, w, h, blur, radii, shape_radii, limit),
-                (alpha, inset, rgb, about, scale)
+                (alpha, inset, cut, p.snapped, rgb, about, scale)
             ))
             .unwrap_or_default()
         );
@@ -3984,23 +4170,45 @@ impl DrawPreparer {
             let to_local = invert(about);
             let radii = radii.map(|r| r.max(0.).min(limit));
             let mut bytes = vec![0; (width * height) as usize * 4];
-            for (k, pixel) in bytes.chunks_exact_mut(4).enumerate() {
-                let (px, py) = (k % width as usize, k / width as usize);
-                let [lx, ly] = apply(to_local, x + ox + px as f64 + 0.5, y + oy + py as f64 + 0.5);
-                let p = [lx - ox - fx, ly - oy - fy];
-                let coverage = super::edges::corner_edge(
-                    super::edges::rounded_box_distance(p, half, radii),
-                    super::edges::box_slope(p, half, radii, [to_local[0], to_local[1]], [to_local[2], to_local[3]], 1.0),
-                );
-                let keep = if inset { coverage } else { 1. - coverage };
-                if keep <= 0. {
-                    continue;
-                }
-                let share = if inset { super::shadows::hole_share } else { super::shadows::shadow_share };
-                let share = share([lx - ox - cx, ly - oy - cy], [w / 2., h / 2.], shape_radii, blur, scale);
-                let a = super::shadows::shadow_byte(share * keep, alpha);
-                if a > 0 {
-                    pixel.copy_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
+            for (py, row) in bytes.chunks_exact_mut(width as usize * 4).enumerate() {
+                let within = |outline: &[[i64; 2]]| {
+                    let span = grid_span(outline, py as i64);
+                    span.start.clamp(0, width as i64) as usize..span.end.clamp(0, width as i64) as usize
+                };
+                let spans = hard.as_ref().map(|(shape, frame)| (within(shape), within(frame)));
+                let painted = match &spans {
+                    Some((_, frame)) if inset => frame.clone(),
+                    Some((shape, _)) => shape.clone(),
+                    None => 0..width as usize,
+                };
+                for px in painted {
+                    let [lx, ly] = apply(to_local, x + ox + px as f64 + 0.5, y + oy + py as f64 + 0.5);
+                    let p = [lx - ox - fx, ly - oy - fy];
+                    let coverage = || {
+                        super::edges::corner_edge(
+                            super::edges::rounded_box_distance(p, half, radii),
+                            super::edges::box_slope(p, half, radii, [to_local[0], to_local[1]], [to_local[2], to_local[3]], 1.0),
+                        )
+                    };
+                    let keep = match (inset, cut) {
+                        (true, _) => coverage(),
+                        (false, true) => 1. - coverage(),
+                        (false, false) => 1.,
+                    };
+                    if keep <= 0. {
+                        continue;
+                    }
+                    let share = match &spans {
+                        Some((shape, _)) => f64::from(!inset || !shape.contains(&px)),
+                        None => {
+                            let share = if inset { super::shadows::hole_share } else { super::shadows::shadow_share };
+                            share([lx - ox - cx, ly - oy - cy], [w / 2., h / 2.], shape_radii, blur, scale)
+                        }
+                    };
+                    let a = super::shadows::shadow_byte(share * keep, alpha);
+                    if a > 0 {
+                        row[px * 4..px * 4 + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
+                    }
                 }
             }
             premultiply(&mut bytes);

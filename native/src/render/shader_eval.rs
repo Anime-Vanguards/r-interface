@@ -264,6 +264,8 @@ impl Frame<'_> {
                 Literal::AbstractFloat(v) | Literal::F64(v) => Value::Float(Few::one(v as f32)),
                 Literal::I32(v) => Value::Int(Few::one(v)),
                 Literal::AbstractInt(v) => Value::Int(Few::one(v as i32)),
+                // (how far a shift goes)
+                Literal::U32(v) => Value::Int(Few::one(v as i32)),
                 Literal::Bool(v) => Value::Bool(Few::one(v)),
                 other => panic!("a literal these functions do not need: {other:?}"),
             },
@@ -296,7 +298,7 @@ impl Frame<'_> {
             Expression::As { expr, kind, .. } => match (kind, value(*expr)) {
                 (ScalarKind::Sint, Value::Float(v)) => Value::Int(v.iter().map(|v| *v as i32).collect()),
                 (ScalarKind::Float, Value::Int(v)) => Value::Float(v.iter().map(|v| *v as f32).collect()),
-                (ScalarKind::Float, v @ Value::Float(_)) | (ScalarKind::Sint, v @ Value::Int(_)) => v,
+                (ScalarKind::Float, v @ Value::Float(_)) | (ScalarKind::Sint | ScalarKind::Uint, v @ Value::Int(_)) => v,
                 (kind, v) => panic!("{v:?} as {kind:?}"),
             },
             Expression::Math { fun, arg, arg1, arg2, .. } => {
@@ -351,7 +353,12 @@ fn binary(op: Op, left: Value, right: Value) -> Value {
         (Value::Int(a), Value::Int(b)) => match op {
             Op::Add => Value::Int(pairs(a, b, |a, b| a + b)),
             Op::Subtract => Value::Int(pairs(a, b, |a, b| a - b)),
+            Op::Multiply => Value::Int(pairs(a, b, |a, b| a * b)),
             Op::And => Value::Int(pairs(a, b, |a, b| a & b)),
+            Op::ShiftRight => Value::Int(pairs(a, b, |a, b| a >> b)),
+            Op::Less => Value::Bool(pairs(a, b, |a, b| a < b)),
+            Op::LessEqual => Value::Bool(pairs(a, b, |a, b| a <= b)),
+            Op::GreaterEqual => Value::Bool(pairs(a, b, |a, b| a >= b)),
             Op::Equal => Value::Bool(pairs(a, b, |a, b| a == b)),
             Op::NotEqual => Value::Bool(pairs(a, b, |a, b| a != b)),
             other => panic!("{other:?} of whole numbers"),
