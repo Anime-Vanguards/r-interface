@@ -3,7 +3,7 @@ use super::{
     geometry::*,
     images::{dims, image_quads, quad_corner_mask_region},
     packet::*,
-    sampling::{asset_levels, mip_levels, pixelated_level},
+    sampling::{asset_levels_from, mip_levels, pixelated_level},
     scene_draw::{BuildContext, DrawPreparer, over_texture_limit, visible_part},
 };
 use crate::assets::{AssetId, TextureAsset};
@@ -41,8 +41,9 @@ struct SourceTexture {
 }
 #[derive(Default)]
 pub(crate) struct GpuImageCache {
-    entries: HashMap<AssetId, SourceTexture>,
-    ids: rustc_hash::FxHashMap<TextureId, AssetId>,
+    /// By the image and the mip level its texture starts at (0, but for a drawer that keeps only what it draws)
+    entries: HashMap<(AssetId, usize), SourceTexture>,
+    ids: rustc_hash::FxHashMap<TextureId, (AssetId, usize)>,
     bytes: usize,
     masks: rustc_hash::FxHashMap<MaskKey, MaskTexture>,
     mask_ids: rustc_hash::FxHashMap<TextureId, MaskKey>,
@@ -128,6 +129,39 @@ const LONG_QUAD: f64 = 4096.;
 /// A rounded quad of more pixels than this keeps a corner mask of the part that shows
 const LARGE_MASK: f64 = 1048576.;
 
+/// How many levels `asset`'s mip chain has (asset_levels)
+fn source_chain(asset: &TextureAsset) -> usize {
+    if super::sampling::editable_image(&asset.id.0) { 1 } else { super::sampling::chain_length(asset.width, asset.height) }
+}
+/// The level a quad of `size` pixels samples and the 8-bit weight of the one below it, of a chain of `levels`
+fn quad_level(q: &super::images::ImageQuad, asset: &TextureAsset, levels: usize, pixelated: bool, [width, height]: [f64; 2]) -> (usize, u16) {
+    let lod = (asset.width as f64 * (q.u1 - q.u0).abs() / width)
+        .max(asset.height as f64 * (q.v1 - q.v0).abs() / height)
+        .log2();
+    if pixelated { (pixelated_level(levels, lod), 0) } else { mip_levels(levels, lod) }
+}
+/// The first level any of an unturned image's `quads` samples (the last one of the chain when none has a pixel)
+fn first_level(quads: &[super::images::ImageQuad], asset: &TextureAsset, levels: usize, pixelated: bool, scale: f64) -> usize {
+    let level = |q: &super::images::ImageQuad| {
+        let [x0, y0, x1, y1] = [q.x0, q.y0, q.x1, q.y1].map(|v| snap_device(v, scale));
+        let size = [x1 - x0, y1 - y0];
+        (size[0] > 0. && size[1] > 0.).then(|| quad_level(q, asset, levels, pixelated, size).0)
+    };
+    quads.iter().filter_map(level).min().unwrap_or(levels.saturating_sub(1))
+}
+/// The first level of `asset` that drawing `node`'s image samples at `scale`: the first of all, unless the image is drawn
+/// by snapped_image_records
+pub(crate) fn node_first_level(node: &Value, asset: &TextureAsset, scale: f64) -> usize {
+    let physical = physical_rect(node, scale);
+    if !physical.snapped || node["gradient"].is_object() || node["image"]["resample"] == "Pixelated" {
+        return 0;
+    }
+    let ui_scale = number(&node["scale"], 1.);
+    let raw = [physical.raw.x, physical.raw.y, physical.raw.w, physical.raw.h];
+    let quads = image_quads(&node["image"], [asset.width, asset.height], raw, scale, if ui_scale == 0. { 1. } else { ui_scale });
+    first_level(&quads, asset, source_chain(asset), false, scale)
+}
+
 impl DrawPreparer {
     /// The corner mask of a `width` x `height` quad, its `region` alone (x, y, width, height in the quad; the shader
     /// reads it at the quad pixel less the region's corner)
@@ -191,17 +225,24 @@ impl DrawPreparer {
     }
 
     fn image_source_texture(&mut self, asset: &TextureAsset) -> Option<(TextureId, usize)> {
-        if let Some(entry) = self.gpu_image_cache.entries.get_mut(&asset.id) {
-            if entry.width == asset.width
+        self.image_source_texture_from(asset, 0).map(|(id, _, levels)| (id, levels))
+    }
+
+    /// The texture of `asset`'s levels from `need` down, or from one above it that is resident already: its id, the level
+    /// it starts at and how many it holds
+    fn image_source_texture_from(&mut self, asset: &TextureAsset, need: usize) -> Option<(TextureId, usize, usize)> {
+        for from in (0..=need).rev() {
+            if let Some(entry) = self.gpu_image_cache.entries.get_mut(&(asset.id.clone(), from))
+                && entry.width == asset.width
                 && entry.height == asset.height
                 && Arc::ptr_eq(&entry.source, &asset.rgba)
             {
                 entry.last = self.frame;
                 self.stats.upload_cache_hits += 1;
-                return Some((entry.id, entry.levels));
+                return Some((entry.id, from, entry.levels));
             }
         }
-        let levels = asset_levels(asset);
+        let levels = asset_levels_from(asset, need);
         if levels.is_empty() {
             return None;
         }
@@ -225,7 +266,7 @@ impl DrawPreparer {
         });
         self.stats.pixel_bytes_processed += bytes as u64;
         if let Some(old) = self.gpu_image_cache.entries.insert(
-            asset.id.clone(),
+            (asset.id.clone(), need),
             SourceTexture {
                 id,
                 source: asset.rgba.clone(),
@@ -240,9 +281,9 @@ impl DrawPreparer {
             self.gpu_image_cache.ids.remove(&old.id);
             self.retired.push(old.id);
         }
-        self.gpu_image_cache.ids.insert(id, asset.id.clone());
+        self.gpu_image_cache.ids.insert(id, (asset.id.clone(), need));
         self.gpu_image_cache.bytes += bytes;
-        Some((id, count))
+        Some((id, need, count))
     }
     /// An image that cannot be drawn is left out of the frame, said once for each texture, and the rest is drawn: an error
     /// here ended the whole frame's draw, and the window kept the frame before (owner profile 150646: four frames)
@@ -292,16 +333,19 @@ impl DrawPreparer {
         if quads.is_empty() {
             return Ok(());
         }
-        let Some((texture, levels)) = self.image_source_texture(asset) else {
+        let pixelated = image["resample"] == "Pixelated";
+        let s = self.scale;
+        // (the texture starts at the first level a quad below samples)
+        let need = if self.drawn_levels_only { first_level(&quads, asset, source_chain(asset), pixelated, s) } else { 0 };
+        let Some((texture, base, held)) = self.image_source_texture_from(asset, need) else {
             return Ok(());
         };
+        let levels = base + held;
         let m = node_transform(node, ctx.origin, self.scale);
         let [tx, ty] = [m[4], m[5]];
         let clip = clip_rect(node, ctx.origin, self.scale);
-        let pixelated = image["resample"] == "Pixelated";
         let rounded = radii.iter().any(|r| *r > 0.);
         let tint = color(&image["color"], [1.; 3]).map(|v| quantize(v) as f64 / 255.);
-        let s = self.scale;
         // What the image may cover: its rect, and a sliced image's far corner drawn out past it at a negative
         // SliceScale (images.rs image_quads)
         let mut area = [p.rect.x, p.rect.y, p.rect.x + p.rect.w, p.rect.y + p.rect.h];
@@ -325,14 +369,7 @@ impl DrawPreparer {
             if visible[2] <= visible[0] || visible[3] <= visible[1] {
                 continue;
             }
-            let lod = (asset.width as f64 * (q.u1 - q.u0).abs() / width)
-                .max(asset.height as f64 * (q.v1 - q.v0).abs() / height)
-                .log2();
-            let (l0, fraction) = if pixelated {
-                (pixelated_level(levels, lod), 0)
-            } else {
-                mip_levels(levels, lod)
-            };
+            let (l0, fraction) = quad_level(&q, asset, levels, pixelated, [width, height]);
             // A quad far longer than a screen is recorded as the part of it that shows, with that part's taps; a
             // rounded one so large, or past what a texture can be, also keeps a mask of that part alone
             let long = parts && (width > LONG_QUAD || height > LONG_QUAD);
@@ -381,7 +418,7 @@ impl DrawPreparer {
             self.push([area[0] + tx, area[1] + ty, area[2] + tx, area[3] + ty]);
             self.push([
                 0.,
-                l0 as f64,
+                (l0 - base) as f64,
                 fraction as f64,
                 (pixelated as u8 | ((rounded as u8) << 2)) as f64,
             ]);
@@ -749,7 +786,7 @@ mod tests {
                     assert!(draw.gpu_image_cache.masks.keys().all(|key| key.region[2] <= 300 && key.region[3] <= 200), "its mask is what shows");
                     // Every pixel the clip leaves reads the taps and the mask place the whole quad's record would
                     let lod = (64. / w).max(32. / h).log2();
-                    let levels = asset_levels(&asset).len();
+                    let levels = super::super::sampling::asset_levels(&asset).len();
                     let (l0, fraction) = if pixelated { (pixelated_level(levels, lod), 0) } else { mip_levels(levels, lod) };
                     let (quad, taps, corner) = (texels[3], texels[6], texels[8]);
                     for (axis, from, size, count, at) in [(0, 20., 64usize, w, x), (1, 10., 32, h, y)] {
@@ -1262,6 +1299,55 @@ mod tests {
         assert_eq!(record(9255), (vec![(400, 5)], 1., [0., 100.]));
         assert_eq!(record(8000), (vec![(8000, 5)], 1., [-200., 100.]));
         assert_eq!(record(900), (vec![(900, 5)], 1., [-200., 100.]));
+    }
+    /// An image kept no larger than its node draws it, and its texture, give the record the whole image gives: the same
+    /// texels sampled from the same levels, whatever the size and the scale type, with nothing read from its file again
+    #[test]
+    fn an_image_kept_at_its_drawn_size_draws_the_same_record() {
+        let rgba: Vec<u8> = (0..256u32 * 128 * 4).map(|i| (i * 53 % 251) as u8).collect();
+        let whole = TextureAsset { id: AssetId("drawn-size".into()), width: 256, height: 128, rgba: rgba.into(), coverage: false };
+        let mut smaller = 0;
+        for scale in [1., 1.25, 2.] {
+            for (w, h) in [(300., 300.), (100., 50.), (33.4, 90.), (20., 20.), (7., 3.), (1., 1.)] {
+                for image in [
+                    serde_json::json!({"uri":"drawn-size","scaleType":"Stretch"}),
+                    serde_json::json!({"uri":"drawn-size","scaleType":"Fit"}),
+                    serde_json::json!({"uri":"drawn-size","scaleType":"Crop"}),
+                    serde_json::json!({"uri":"drawn-size","scaleType":"Slice","sliceCenter":[40,30,200,90],"sliceScale":0.1}),
+                    serde_json::json!({"uri":"drawn-size","scaleType":"Tile","tileSize":[0.5,0,0.5,0]}),
+                    serde_json::json!({"uri":"drawn-size","scaleType":"Stretch","resample":"Pixelated"}),
+                ] {
+                    let node = serde_json::json!({"id":1,"rect":[3.3,4.6,w,h],"image":image});
+                    let record = |asset: &TextureAsset, once: bool| {
+                        let mut draw = if once { DrawPreparer::new().drawing_once() } else { DrawPreparer::new() };
+                        draw.scale = scale;
+                        draw.frame = 1;
+                        let mut ctx = BuildContext::new(FRAME_TARGET, 800, 800, [0., 0.]);
+                        draw.snapped_image_records(&mut ctx, &node, asset, physical_rect(&node, scale), [0.; 4]).unwrap();
+                        let textures: Vec<_> = draw.packet.textures.iter().map(|t| t.levels.clone()).collect();
+                        (draw.packet.texels.clone(), textures)
+                    };
+                    let from = node_first_level(&node, &whole, scale);
+                    // (a file that isn't there: a level it had to be read again for would be missing from the record)
+                    let kept = super::super::sampling::keep_drawn_levels(whole.clone(), std::path::Path::new("no-such-file"), from);
+                    let ((texels, textures), (lean, held)) = (record(&whole, false), record(&kept, true));
+                    assert_eq!((texels.len(), textures.len()), (lean.len(), held.len()), "{node}");
+                    let base = textures.first().map_or(0, |levels| levels.len() - held[0].len());
+                    for (levels, held) in textures.iter().zip(&held) {
+                        for (level, kept) in levels[base..].iter().zip(held) {
+                            assert_eq!((level.width, level.height, &*level.bytes), (kept.width, kept.height, &*kept.bytes), "{node}");
+                        }
+                    }
+                    for (i, (a, b)) in texels.iter().zip(&lean).enumerate() {
+                        // (a record's fourth texel after its area names the level)
+                        let level = a != b;
+                        assert!(!level || (a[0], a[1] - base as f32, a[2], a[3]) == (b[0], b[1], b[2], b[3]), "{node} texel {i}: {a:?} {b:?}");
+                    }
+                    smaller += usize::from(base > 0 && from > 0);
+                }
+            }
+        }
+        assert!(smaller > 40, "{smaller} draws kept less than the whole image");
     }
     /// quad_corner_mask_region's pixels are the whole mask's there
     #[test]

@@ -624,8 +624,12 @@ struct LayoutTable {
 }
 
 pub struct Font {
-    pub data: std::sync::Arc<[u8]>,
-    sha256: OnceLock<String>,
+    /// What `tables` points into: the whole file, or only its [`LAYOUT_TABLES`] ([`Font::parse_file`])
+    data: std::sync::Arc<[u8]>,
+    /// The file `data` holds only the layout tables of, read again whole for the few texts HarfBuzz shapes
+    file: Option<std::path::PathBuf>,
+    whole: OnceLock<Option<std::sync::Arc<[u8]>>>,
+    sha256: OnceLock<Option<String>>,
     tables: HashMap<[u8; 4], (usize, usize)>,
     pub units_per_em: f64,
     pub ascender: f64,
@@ -668,6 +672,10 @@ pub struct GlyphInfo {
 const DEFAULT_GSUB: [&[u8; 4]; 8] = [b"ccmp", b"locl", b"rlig", b"liga", b"clig", b"calt", b"rclt", b"rvrn"];
 const DEFAULT_GPOS: [&[u8; 4]; 4] = [b"kern", b"mark", b"mkmk", b"dist"];
 
+/// The tables [`Font`] reads after it is parsed, when a text first needs them. The rest of a font file is nearly all
+/// outlines, which layout never reads.
+const LAYOUT_TABLES: [&[u8; 4]; 3] = [b"GSUB", b"GPOS", b"kern"];
+
 impl Font {
     /// `OpenType.Parse`; Err when a read falls outside the file or a required table is missing.
     pub fn parse(data: Vec<u8>, name: &str) -> Result<Font, String> {
@@ -703,6 +711,8 @@ impl Font {
                 name: name.to_string(),
                 tables: HashMap::new(),
                 data: std::sync::Arc::from([]),
+                file: None,
+                whole: OnceLock::new(),
                 sha256: OnceLock::new(),
                 gsub: OnceLock::new(),
                 gpos: OnceLock::new(),
@@ -736,9 +746,51 @@ impl Font {
         Ok(font)
     }
 
-    /// Cached SHA-256 hex digest of this font's raw bytes.
-    pub fn sha256(&self) -> &str {
-        self.sha256.get_or_init(|| super::digest::sha256_hex(&self.data))
+    /// [`Font::parse`] of a font file, keeping only its [`LAYOUT_TABLES`] in memory.
+    /// `R_INTERFACE_WHOLE_FONTS=1` keeps the whole file.
+    pub fn parse_file(path: &str) -> Result<Font, String> {
+        let bytes = std::fs::read(path).map_err(|error| format!("failed to parse font {path}: {error}"))?;
+        let mut font = Font::parse(bytes, path)?;
+        static WHOLE: OnceLock<bool> = OnceLock::new();
+        if !*WHOLE.get_or_init(|| std::env::var_os("R_INTERFACE_WHOLE_FONTS").is_some_and(|value| value == "1")) {
+            font.keep_layout_tables(path);
+        }
+        Ok(font)
+    }
+
+    fn keep_layout_tables(&mut self, path: &str) {
+        let mut kept = Vec::new();
+        let mut tables = HashMap::new();
+        for tag in LAYOUT_TABLES {
+            let Some(&(offset, length)) = self.tables.get(tag) else { continue };
+            // (a table that runs past the end of the file: the font stays as it is)
+            let Some(bytes) = offset.checked_add(length).and_then(|end| self.data.get(offset..end)) else { return };
+            tables.insert(*tag, (kept.len(), length));
+            kept.extend_from_slice(bytes);
+        }
+        self.tables = tables;
+        self.data = std::sync::Arc::from(kept);
+        self.file = Some(path.into());
+    }
+
+    /// The whole file: `data`, or the file read again and then kept. `None` when it can't be read any more or its
+    /// layout tables are no longer the ones this font was parsed from.
+    fn whole(&self) -> Option<&[u8]> {
+        let Some(file) = &self.file else { return Some(&self.data) };
+        self.whole
+            .get_or_init(|| {
+                let bytes = std::fs::read(file).ok()?;
+                let mut now = Font::parse(bytes, &self.name).ok()?;
+                let whole = now.data.clone();
+                now.keep_layout_tables(&self.name);
+                (now.data == self.data && now.advances == self.advances).then_some(whole)
+            })
+            .as_deref()
+    }
+
+    /// Cached SHA-256 hex digest of this font's raw bytes, `None` when its file is gone or changed.
+    pub fn sha256(&self) -> Option<&str> {
+        self.sha256.get_or_init(|| self.whole().map(super::digest::sha256_hex)).as_deref()
     }
 
     #[inline]
@@ -1042,7 +1094,7 @@ impl Font {
     /// in NotoSansDevanagariUI at 22 px and device scale 1.5 is 32 wide, 5 glyphs; shaped glyph by glyph it was 36.
     /// Advances and offsets in font units, GPOS included; `None` when rustybuzz cannot read the font.
     fn shape_harfbuzz(&self, codepoints: &[(u32, u32)], extra: Option<&[&str]>) -> Option<Vec<GlyphInfo>> {
-        let face = rustybuzz::Face::from_slice(&self.data, 0)?;
+        let face = rustybuzz::Face::from_slice(self.whole()?, 0)?;
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         for &(code, cluster) in codepoints {
             buffer.add(char::from_u32(code).unwrap_or('\u{FFFD}'), cluster);
@@ -1359,6 +1411,39 @@ mod tests {
             }
             index += 1;
         }
+    }
+
+    /// A font that kept only its layout tables shapes as the whole file does, on the test font and on every font of an
+    /// installed Studio: each default and optional feature, kerning, and the texts HarfBuzz shapes, which read the file again
+    #[test]
+    fn a_font_with_only_its_layout_tables_shapes_as_the_whole_file() {
+        let mut files: Vec<std::path::PathBuf> = crate::assets::tests::test_font().into_iter().map(Into::into).collect();
+        if let Some(found) = crate::studio::content_folder() {
+            files.extend(std::fs::read_dir(found.content.join("fonts")).into_iter().flatten().flatten().map(|entry| entry.path()));
+        }
+        let texts = [
+            "AVATAR To. Wave office fjord affluent 1/2 0123456789 (To) \"Ty\" L'Y r. P,",
+            "e\u{301}a\u{308} x\u{302}\u{303} \u{645}\u{631}\u{62D}\u{628}\u{627} \u{939}\u{93F}\u{928}\u{94D}\u{926}\u{940}",
+            "\u{416}\u{443}\u{43A} \u{391}\u{3A5} \u{4F60}\u{597D} \u{D55C} \u{E01}\u{E33} \u{1F600}\u{1F3FD}",
+        ];
+        let extras: [Option<&[&str]>; 3] = [None, Some(&["smcp", "tnum", "ss01"]), Some(&["zero", "frac", "onum"])];
+        let mut compared = 0;
+        for file in files {
+            let name = file.to_string_lossy();
+            let Ok(whole) = std::fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| Font::parse(bytes, &name)) else { continue };
+            let mut kept = Font::parse(std::fs::read(&file).unwrap(), &name).unwrap();
+            kept.keep_layout_tables(&name);
+            assert!(kept.file.is_some() && kept.data.len() < whole.data.len(), "{name} was kept whole");
+            for text in texts {
+                let codes: Vec<(u32, u32)> = text.chars().enumerate().map(|(index, c)| (c as u32, index as u32)).collect();
+                for (extra, script) in extras.into_iter().flat_map(|extra| [Script::Latin, Script::Greek, Script::Cyrillic].map(|script| (extra, script))) {
+                    assert_eq!(format!("{:?}", kept.shape(&codes, extra, script)), format!("{:?}", whole.shape(&codes, extra, script)), "{name} {text} {script:?}");
+                }
+            }
+            assert_eq!(kept.sha256(), whole.sha256(), "{name}");
+            compared += 1;
+        }
+        assert!(compared > 0, "no font to compare: set R_INTERFACE_TEST_FONT");
     }
 
     /// The linked ligature pass gives the glyphs the reference pass gives (random runs with marks between components,

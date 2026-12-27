@@ -1107,6 +1107,8 @@ pub struct DrawPreparer {
     pub(crate) group_cache: super::groups::GroupCache,
     pub(crate) image_cache: super::images::ImageCache,
     pub(crate) gpu_image_cache: super::image_records::GpuImageCache,
+    /// An image's texture holds the mip levels its quads sample and those below, not the whole chain ([`Self::drawing_once`])
+    pub(crate) drawn_levels_only: bool,
     /// The textures of images left out of a frame, each said once (image_left_out)
     pub(crate) images_left_out: std::collections::HashSet<String>,
     /// Layers whose pixels are rasterized at the end of prepare, all in parallel (texture ids are
@@ -1314,6 +1316,7 @@ impl DrawPreparer {
             group_cache: Default::default(),
             image_cache: Default::default(),
             gpu_image_cache: Default::default(),
+            drawn_levels_only: false,
             images_left_out: Default::default(),
             pending: Vec::new(),
             rasters_ahead: None,
@@ -1392,6 +1395,13 @@ impl DrawPreparer {
             "lastScene": self.last_scene.is_some(),
             "texelCapacity": self.texel_capacity * 16,
         })
+    }
+    /// A preparer of scenes drawn for one frame each (a batch of captures): an image's texture holds no level larger than
+    /// the scene samples. (An image that grows on the screen would be uploaded again at each level, so a window's
+    /// preparer uploads the whole chain once.)
+    pub fn drawing_once(mut self) -> Self {
+        self.drawn_levels_only = true;
+        self
     }
     pub fn reset_resources(&mut self) {
         self.retired
@@ -1956,10 +1966,18 @@ impl DrawPreparer {
                 LevelBytes::Owned(bytes) => bytes.into(),
             };
             if let Some((store, pixels)) = text {
+                if let Some((_, quads)) = super::text::TextLayerCache::queued_key(&store) {
+                    super::carried::made("text", quads, |hash| hash.write_u64(content_hash(width, height, &bytes)));
+                }
                 self.text_cache.store(store, &pixels, bytes.clone());
                 self.layer_textures.insert(bytes.as_ptr() as usize, (bytes.clone(), id));
             }
             if let Some((cache_key, x, y, source, probation)) = image {
+                // (a layer of an image is kept by its image's address, which means nothing in another scene; where a layer
+                // stands is not part of what is kept: a Path2D that moved draws the same layer elsewhere)
+                if source.is_empty() {
+                    super::carried::made("layer", &cache_key, |hash| hash.write_u64(content_hash(width, height, &bytes)));
+                }
                 let layer = super::images::ImageLayer {
                     x,
                     y,
@@ -2114,6 +2132,7 @@ impl DrawPreparer {
             let Some(alpha) = slot.get() else {
                 continue;
             };
+            super::carried::made("shadow", &key, |hash| hash.write_u64(content_hash(0, 0, alpha)));
             if self.shadow_alpha.contains_key(&key) || alpha.len() > SHADOW_ALPHA_BUDGET / 4 {
                 continue;
             }
@@ -2138,6 +2157,7 @@ impl DrawPreparer {
             let Some(coverage) = slot.get() else {
                 continue;
             };
+            super::carried::made("stroke", &key, |hash| coverage.coverage.iter().for_each(|v| hash.write_u32(v.to_bits())));
             if self.stroke_coverage.contains_key(&key) || coverage.bytes() > STROKE_COVERAGE_BUDGET / 4 {
                 continue;
             }

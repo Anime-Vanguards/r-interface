@@ -78,8 +78,111 @@ fn prewarmed_levels(asset: &crate::assets::TextureAsset) -> Option<Vec<MipLevel>
     Some(levels)
 }
 
+/// What is kept of an image drawn small everywhere in its scene (keep_drawn_levels), by the address of its pixels, which
+/// are then those of level `from`: the levels below that one, and the file every level comes from.
+struct DrawnLevels {
+    pixels: std::sync::Weak<[u8]>,
+    file: std::path::PathBuf,
+    from: usize,
+    below: Vec<MipLevel>,
+}
+static DRAWN_LEVELS: std::sync::Mutex<Option<HashMap<usize, DrawnLevels>>> = std::sync::Mutex::new(None);
+/// Images whose larger levels were wanted after all and that were decoded again for them
+pub static DECODED_AGAIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many levels a `width` x `height` image's mip chain has (texture_levels)
+pub fn chain_length(width: u32, height: u32) -> usize {
+    32 - width.max(height).leading_zeros() as usize
+}
+
+/// `asset`, decoded from `file`, with its mip chain kept from level `from` down and nothing larger: its scene draws it at
+/// that size or smaller. A 1024 x 1024 icon drawn 70 px wide keeps 85 KB of its 5.3 MB. asset_levels still gives every
+/// level, decoding the file again.
+pub fn keep_drawn_levels(asset: crate::assets::TextureAsset, file: &std::path::Path, from: usize) -> crate::assets::TextureAsset {
+    if from == 0 || asset.coverage || editable_image(&asset.id.0) {
+        return asset;
+    }
+    let mut levels = texture_levels(asset.width as usize, asset.height as usize, asset.rgba.clone());
+    if from >= levels.len() {
+        return asset;
+    }
+    let mut kept = levels.split_off(from).into_iter();
+    drop(levels);
+    let first = kept.next().expect("the level was checked above");
+    // (an allocation of its own: a halved side of one texel hands the level above on, and the address is the key)
+    let pixels: Arc<[u8]> = Arc::from(&first.data[..]);
+    let entry = DrawnLevels { pixels: Arc::downgrade(&pixels), file: file.to_owned(), from, below: kept.collect() };
+    let mut map = DRAWN_LEVELS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let map = map.get_or_insert_with(HashMap::new);
+    map.retain(|_, entry| entry.pixels.strong_count() > 0);
+    map.insert(pixels.as_ptr() as usize, entry);
+    crate::assets::TextureAsset { rgba: pixels, ..asset }
+}
+
+/// Reads what is kept of `asset`, if keep_drawn_levels made it smaller
+fn with_drawn_levels<T>(asset: &crate::assets::TextureAsset, read: impl FnOnce(&mut DrawnLevels) -> T) -> Option<T> {
+    // (its pixels are a whole image's otherwise: nothing to look up)
+    let texel = if asset.coverage { 1 } else { 4 };
+    if asset.rgba.len() == asset.width as usize * asset.height as usize * texel {
+        return None;
+    }
+    let mut map = DRAWN_LEVELS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = map.as_mut()?.get_mut(&(asset.rgba.as_ptr() as usize))?;
+    (entry.pixels.strong_count() > 0).then(|| read(entry))
+}
+
+/// Whether `resident` can stand for `decoded`, the same image read anew from `file`: every level kept of `decoded` is
+/// kept of `resident`, with the same texels. The levels above come from `file` from then on.
+pub fn stands_for(resident: &crate::assets::TextureAsset, decoded: &crate::assets::TextureAsset, file: &std::path::Path) -> bool {
+    if resident.width != decoded.width || resident.height != decoded.height {
+        return false;
+    }
+    let from = with_drawn_levels(decoded, |entry| entry.from).unwrap_or(0);
+    let Some((resident_from, below)) = with_drawn_levels(resident, |entry| (entry.from, entry.below.clone())) else {
+        return if from == 0 { resident.rgba == decoded.rgba } else { asset_levels(resident).get(from).is_some_and(|level| level.data == decoded.rgba) };
+    };
+    let same = match from.checked_sub(resident_from) {
+        None => false,
+        Some(0) => resident.rgba == decoded.rgba,
+        Some(lower) => below.get(lower - 1).is_some_and(|level| level.data == decoded.rgba),
+    };
+    if same {
+        with_drawn_levels(resident, |entry| entry.file = file.to_owned());
+    }
+    same
+}
+
+/// `asset`'s levels from `need` down
+pub fn asset_levels_from(asset: &crate::assets::TextureAsset, need: usize) -> Vec<MipLevel> {
+    let kept = with_drawn_levels(asset, |entry| {
+        (entry.from <= need).then(|| {
+            let side = |side: u32| (side as usize >> entry.from).max(1);
+            let first = MipLevel { width: side(asset.width), height: side(asset.height), data: asset.rgba.clone() };
+            std::iter::once(first).chain(entry.below.iter().cloned()).skip(need - entry.from).collect::<Vec<_>>()
+        })
+    });
+    match kept.flatten() {
+        Some(levels) => levels,
+        None => {
+            let mut levels = asset_levels(asset);
+            levels.drain(..need.min(levels.len()));
+            levels
+        }
+    }
+}
+
 /// A texture's levels as Studio samples it: an EditableImage's content has no mip chain (asset_levels)
 pub fn asset_levels(asset: &crate::assets::TextureAsset) -> Vec<MipLevel> {
+    if let Some(file) = with_drawn_levels(asset, |entry| entry.file.clone()) {
+        DECODED_AGAIN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return match crate::assets::decode_whole(asset.id.clone(), &file) {
+            Ok(whole) => texture_levels(whole.width as usize, whole.height as usize, whole.rgba),
+            Err(error) => {
+                eprintln!("r-interface: {error}");
+                Vec::new()
+            }
+        };
+    }
     if let Some(levels) = prewarmed_levels(asset) {
         return levels;
     }
@@ -802,6 +905,43 @@ mod mip_chain_tests {
         assert!(Arc::ptr_eq(&a[0].data, &asset.rgba) && Arc::ptr_eq(&a[1].data, &b[1].data), "taken from the prewarmed chain");
         let other = crate::assets::TextureAsset { rgba: rgba.into(), ..asset.clone() };
         assert!(!Arc::ptr_eq(&asset_levels(&other)[1].data, &a[1].data));
+    }
+    /// An image kept from a level down gives that level and every one below as the whole chain has them, and the larger
+    /// ones too, from its file
+    #[test]
+    fn an_image_kept_at_its_drawn_size_gives_the_whole_images_levels() {
+        let directory = crate::test_dirs::unique("r-interface-drawn-levels");
+        std::fs::create_dir(&directory).unwrap();
+        for (width, height) in [(64u32, 64u32), (37, 23), (300, 2), (1, 9), (1, 1)] {
+            let pixels: Vec<u8> = (0..width * height * 4).map(|i| (i * 53 % 251) as u8).collect();
+            let file = directory.join(format!("{width}x{height}.png"));
+            image::RgbaImage::from_raw(width, height, pixels).unwrap().save(&file).unwrap();
+            let id = crate::assets::AssetId(format!("rbxassetid://drawn-{width}-{height}"));
+            let whole = crate::assets::decode_whole(id, &file).unwrap();
+            let chain = texture_levels(width as usize, height as usize, whole.rgba.clone());
+            assert_eq!(chain.len(), chain_length(width, height));
+            let same = |levels: &[MipLevel], from: usize| {
+                assert_eq!(levels.len(), chain.len().saturating_sub(from), "{width}x{height} from {from}");
+                for (level, made) in levels.iter().zip(&chain[from..]) {
+                    assert_eq!((level.width, level.height, &*level.data), (made.width, made.height, &*made.data));
+                }
+            };
+            for from in 0..chain.len() {
+                let kept = keep_drawn_levels(whole.clone(), &file, from);
+                assert_eq!((kept.width, kept.height), (width, height));
+                assert_eq!(&*kept.rgba, &*chain[from].data);
+                for need in 0..chain.len() {
+                    same(&asset_levels_from(&kept, need), need);
+                }
+                same(&asset_levels(&kept), 0);
+                // It stands for the image read again at the same size or a smaller one, not for a larger one
+                for other in 0..chain.len() {
+                    let decoded = keep_drawn_levels(whole.clone(), &file, other);
+                    assert_eq!(stands_for(&kept, &decoded, &file), other >= from, "{from} for {other}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&directory);
     }
     #[test]
     fn an_odd_side_steps_in_sixteen_bit_fixed_point() {

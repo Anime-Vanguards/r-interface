@@ -360,6 +360,9 @@ impl ImageCache {
     /// Keeps `values` (a quad's samples or mask) under `key` within the samples' budget, least recently used out first.
     /// `source`: what the samples were taken from, whose address is in their key (a mask has none)
     fn keep_source_values(&mut self, key: String, values: Arc<[f32]>, source: Option<Arc<[u8]>>) {
+        if source.is_none() {
+            super::carried::made("mask", &key, |hash| values.iter().for_each(|v| std::hash::Hasher::write_u32(hash, v.to_bits())));
+        }
         const BUDGET: usize = 64 * 1024 * 1024;
         let bytes = values.len() * 4;
         if bytes <= BUDGET {

@@ -56,7 +56,7 @@ impl Default for Viewport {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApplyOutcome {
     pub changed: bool,
     pub changed_nodes: Vec<NodeId>,
@@ -183,10 +183,10 @@ impl SceneStore {
     pub fn apply(&mut self, reply: &Value) -> Result<ApplyOutcome, String> {
         let _memory = crate::memtrace::scope(crate::memtrace::Tag::Scene);
         if let Some(full) = reply.get("scene") {
-            return self.replace(full);
+            return self.replace(full, None);
         }
         if reply.get("viewport").is_some() && reply.get("nodes").is_some() {
-            return self.replace(reply);
+            return self.replace(reply, None);
         }
         let Some(delta) = reply.get("delta") else {
             return Ok(ApplyOutcome::default());
@@ -203,10 +203,21 @@ impl SceneStore {
     /// scene instead of being copied. Other reply fields are left in place.
     pub fn apply_owned(&mut self, reply: &mut Value) -> Result<ApplyOutcome, String> {
         let _memory = crate::memtrace::scope(crate::memtrace::Tag::Scene);
-        if reply.get("scene").is_some()
-            || (reply.get("viewport").is_some() && reply.get("nodes").is_some())
-            || !reply.pointer("/delta/nodes").is_some_and(Value::is_array)
-        {
+        let whole = if reply.get("scene").is_some() {
+            reply.get_mut("scene")
+        } else if reply.get("viewport").is_some() && reply.get("nodes").is_some() {
+            Some(&mut *reply)
+        } else {
+            None
+        };
+        if let Some(full) = whole {
+            let nodes = match full.get_mut("nodes") {
+                Some(Value::Array(nodes)) => Some(std::mem::take(nodes)),
+                _ => None,
+            };
+            return self.replace(full, nodes);
+        }
+        if !reply.pointer("/delta/nodes").is_some_and(Value::is_array) {
             return self.apply(reply);
         }
         let Some(Value::Array(nodes)) = reply.pointer_mut("/delta/nodes").map(std::mem::take)
@@ -399,9 +410,13 @@ impl SceneStore {
         Ok(outcome)
     }
 
-    fn replace(&mut self, full: &Value) -> Result<ApplyOutcome, String> {
+    /// `owned`: the nodes, taken out of `full` by a caller that needs them no more
+    fn replace(&mut self, full: &Value, owned: Option<Vec<Value>>) -> Result<ApplyOutcome, String> {
         let object = full.as_object().ok_or("scene is not an object")?;
-        let nodes = array(object.get("nodes").ok_or("scene has no nodes")?)?;
+        let nodes: Vec<Cow<'_, Value>> = match owned {
+            Some(nodes) => nodes.into_iter().map(Cow::Owned).collect(),
+            None => array(object.get("nodes").ok_or("scene has no nodes")?)?.iter().map(Cow::Borrowed).collect(),
+        };
         let mut next = Self::default();
         for node in nodes {
             let id = node
@@ -414,13 +429,13 @@ impl SceneStore {
             Arc::make_mut(&mut next.order).push(id);
             let retained = self
                 .node_arc(id)
-                .filter(|old| old.as_ref() == node)
+                .filter(|old| old.as_ref() == node.as_ref())
                 .cloned()
-                .unwrap_or_else(|| Arc::new(node.clone()));
+                .unwrap_or_else(|| Arc::new(node.into_owned()));
             Arc::make_mut(&mut next.nodes).insert(id, retained);
         }
-        let mut header = object.clone();
-        header.remove("nodes");
+        let mut header: Map<String, Value> =
+            object.iter().filter(|(key, _)| *key != "nodes").map(|(key, value)| (key.clone(), value.clone())).collect();
         for key in ["layers", "fonts", "images"] {
             if let Some(value) = header.remove(key) {
                 array(&value)?;
@@ -459,6 +474,30 @@ impl SceneStore {
         scene.insert("fonts".into(), self.fonts.as_ref().clone());
         scene.insert("images".into(), Value::Array(self.images.as_ref().clone()));
         Value::Object(scene)
+    }
+
+    /// Writes what `to_value` gives as JSON, without making it
+    pub fn write_json(&self, out: impl std::io::Write) -> serde_json::Result<()> {
+        struct Nodes<'a>(&'a SceneStore);
+        impl serde::Serialize for Nodes<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_seq(self.0.ordered_nodes())
+            }
+        }
+        #[derive(serde::Serialize)]
+        #[serde(untagged)]
+        enum Part<'a> {
+            Value(&'a Value),
+            Images(&'a [Value]),
+            Nodes(Nodes<'a>),
+        }
+        let mut parts: std::collections::BTreeMap<&str, Part<'_>> =
+            self.header.iter().map(|(key, value)| (key.as_str(), Part::Value(value))).collect();
+        parts.insert("nodes", Part::Nodes(Nodes(self)));
+        parts.insert("layers", Part::Value(&self.layers));
+        parts.insert("fonts", Part::Value(&self.fonts));
+        parts.insert("images", Part::Images(&self.images));
+        serde_json::to_writer(out, &parts)
     }
 
     pub(crate) fn replace_projected_arc(&mut self, id: NodeId, node: Arc<Value>) {
@@ -517,6 +556,31 @@ mod tests {
         assert_eq!(screen(json!([800, 600.5])), [800.0, 600.5]);
         assert_eq!(screen(json!([200, 600])), [400.0, 600.0]);
         assert_eq!(screen(Value::Null), [400.0, 300.0]);
+    }
+
+    /// A whole scene handed over is the scene a borrowed one gives, and written as JSON it is what its value is
+    #[test]
+    fn a_scene_handed_over_and_written_is_the_same_as_one_copied() {
+        let first = json!({"viewport":{"width":10,"height":10,"scale":1},"background":[0,0.5,1],"nodes":[
+            {"id":2,"rect":[0,0,5,5],"text":{"lines":["a \u{e9}"]}},{"id":1,"rect":[1,1,2.5,2]}
+        ],"layers":[{"draw":[2,1]}],"fonts":[{"file":"a.ttf"}],"images":["rbxassetid://1"]});
+        let mut second = first.clone();
+        second["nodes"][1]["rect"][0] = json!(4);
+        for wrapped in [false, true] {
+            let (mut copied, mut owned) = (SceneStore::default(), SceneStore::default());
+            for scene in [&first, &second] {
+                let mut reply = if wrapped { json!({"scene": scene}) } else { scene.clone() };
+                let outcome = copied.apply(&reply).unwrap();
+                assert_eq!(owned.apply_owned(&mut reply).unwrap(), outcome);
+                assert_eq!(owned.to_value(), copied.to_value());
+                assert_eq!(&owned.to_value(), scene);
+                let mut written = Vec::new();
+                owned.write_json(&mut written).unwrap();
+                assert_eq!(String::from_utf8(written).unwrap(), serde_json::to_string(&owned.to_value()).unwrap());
+            }
+        }
+        assert!(SceneStore::default().apply_owned(&mut json!({"scene": {"viewport": {}}})).is_err());
+        assert!(SceneStore::default().apply_owned(&mut json!({"scene": {"nodes": 3}})).is_err());
     }
 
     #[test]

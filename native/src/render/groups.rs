@@ -109,6 +109,7 @@ impl DrawPreparer {
             return field.id;
         }
         let bytes = make();
+        super::carried::made("field", &key, |hash| std::hash::Hash::hash(&(width, height, format as u8, &bytes), hash));
         self.stats.pixel_bytes_processed += bytes.len() as u64;
         let size = bytes.len() + key.len();
         let id = self.texture_id();

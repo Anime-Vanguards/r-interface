@@ -134,22 +134,15 @@ fn main() -> anyhow::Result<()> {
     unsafe {
         r_interface_mimalloc_cpp_new_init();
     }
-    // Retain freed pages briefly between runs (MIMALLOC_PURGE_DELAY still overrides this default). A batch
-    // runner (`engine-batch`: the golden check's) keeps them 5 s: its next job, an engine and a VM of
-    // the same size as the last, starts at once and takes the same pages again, where the short delay
-    // had every job fault them in anew. Measured on the whole golden check in one threaded runner
-    // (2088 entries on 12 job slots, medians of 3 runs): 3.13 million page faults and 10.0 s of kernel
-    // time at 100 ms, 0.89 million and 8.0 s at 5 s, for 260 MB more in the runner's peak working set
-    // (840 MB to 1.10 GB; at 1 s: 1.22 million, 8.2 s, 974 MB). On 12 runners side by side
-    // (tools/resources "batch-stress", held to 4 CPUs, medians of 6 runs; page faults, the runners' peak
-    // working sets and private bytes summed): 1.13 million, 1,068 MB, 1,571 MB at 100 ms; 0.68 million,
-    // 1,134 MB, 1,612 MB at 1 s; 0.51 million, 1,178 MB, 1,634 MB at 2 s; 0.47 million, 1,190 MB, 1,653 MB
-    // at 5 s. Faults fall as memory rises all the way: no delay keeps the 5 s faults for less memory. A
-    // service, the app and a one-shot run keep the short delay: they sit idle between runs, or exit.
+    // Retain freed pages briefly between runs (MIMALLOC_PURGE_DELAY still overrides this default), a batch
+    // runner (`engine-batch`: the golden check's) too. It kept them 5 s until 2026-12-27, for fewer page faults: its next
+    // job takes the pages of the last. Measured over the 833 story entries, mean and peak private memory: 271 and
+    // 332 MB at 5 s, 168 and 267 MB at 100 ms on 2 job slots; 286 and 346 MB against 258 and 310 MB on 6 (means of
+    // 2 runs). The processor time was the same within the noise (89.1 and 87.5 s; 58.4 and 60.6 s); an earlier count
+    // on 12 slots had 2 s more kernel time over 2,088 entries at 100 ms, and 260 MB less.
     #[cfg(not(feature = "memtrace"))]
     unsafe {
-        let batch_runner = std::env::args().nth(1).as_deref() == Some("engine-batch");
-        heap::mi_option_set_default(heap::MI_OPTION_PURGE_DELAY, if batch_runner { 5000 } else { 100 });
+        heap::mi_option_set_default(heap::MI_OPTION_PURGE_DELAY, 100);
     }
     #[cfg(not(feature = "memtrace"))]
     let _ = r_engine::alloc::set_controls(heap::controls());

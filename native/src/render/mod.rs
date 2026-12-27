@@ -1,3 +1,4 @@
+pub mod carried;
 pub mod coverage;
 #[cfg(feature = "native")]
 pub mod cpu;
@@ -8,7 +9,7 @@ pub mod geometry;
 pub mod gpu;
 pub mod gradients;
 mod groups;
-mod image_records;
+pub(crate) mod image_records;
 pub mod images;
 mod keys;
 mod node_records;

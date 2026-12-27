@@ -418,10 +418,7 @@ fn load_family_file(path: &str) -> Option<Arc<Family>> {
 }
 
 fn load_parsed_font(path: &str) -> Result<Arc<Font>, String> {
-    let read_and_parse = || match std::fs::read(path) {
-        Ok(bytes) => Font::parse(bytes, path).map(Arc::new),
-        Err(error) => Err(format!("failed to parse font {path}: {error}")),
-    };
+    let read_and_parse = || Font::parse_file(path).map(Arc::new);
     if !keeping() {
         return read_and_parse();
     }

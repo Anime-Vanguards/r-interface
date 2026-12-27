@@ -9,8 +9,11 @@
 //   --only dir1,dir2   renders just those (with --write: re-records just those, keeping the others)
 //   --png <dir>        keeps each frame as <dir>/<scene>.png
 //   --shuffle <seed>   renders in another order (the result must not depend on it)
-//   --cold             every scene starts with cold draw caches (R_INTERFACE_BATCH_RESET=1); by default the
-//                      caches carry over from scene to scene as in the render service, and both must
+//   --cold             every scene starts with cold draw caches, with --carry too (R_INTERFACE_BATCH_RESET=1); the
+//                      default starts them cold as well
+//   --carry            the caches carry over from scene to scene as in the render service, and images keep every size
+//                      (R_INTERFACE_WHOLE_IMAGES=1, several times the memory). By default a cache key that gives other
+//                      pixels than it gave an earlier scene fails that scene (native/src/render/carried.rs); all must
 //                      give the same hashes
 //   --jobs N           batch processes (R_INTERFACE_JOBS; default from the core count)
 //   --baseline <file>  default out/regress/renderer.json
@@ -58,6 +61,7 @@ function listDirs() {
 
 const dirs = listDirs();
 if (args.cold) process.env.R_INTERFACE_BATCH_RESET = "1";
+if (args.carry) process.env.R_INTERFACE_WHOLE_IMAGES = "1";
 if (args.shuffle) {
 	// Seeded Fisher-Yates (mulberry32)
 	let seed = Number(args.shuffle) >>> 0 || 1;

@@ -56,8 +56,18 @@ pub fn run(options: NativeOptions) -> Result<()> {
         _ => None,
     };
     let mut assets = AssetStore::new(options.repo.clone(), options.offline);
+    // A saved scene is drawn for one frame, so of each image only the sizes that frame samples are kept (the same frames
+    // in a tenth of the memory; R_INTERFACE_WHOLE_IMAGES=1 keeps every size, as the desktop app does)
+    let whole_images = std::env::var("R_INTERFACE_WHOLE_IMAGES").as_deref() == Ok("1");
+    if options.batch.is_some() && !whole_images {
+        assets = assets.keeping_drawn_levels();
+    }
     let mut gpu = pollster::block_on(HeadlessRenderer::headless())?;
     let mut preparer = DrawPreparer::new();
+    if options.batch.is_some() && !whole_images {
+        preparer = preparer.drawing_once();
+        crate::render::carried::remember();
+    }
     if let Some(batch) = &options.batch {
         let manifest = match checked_manifest {
             Some(manifest) => manifest,
@@ -79,15 +89,32 @@ pub fn run(options: NativeOptions) -> Result<()> {
                 capture.batch = None;
                 capture.scene = Some(base.join(scene));
                 capture.out = base.join(out);
-                // The draw caches carry over from scene to scene (as in the render service): they are
-                // keyed by what shapes the pixels. R_INTERFACE_BATCH_RESET=1 starts every scene cold instead
-                // (tools/regress/renderer.mjs --cold compares the two).
-                if std::env::var("R_INTERFACE_BATCH_RESET").as_deref() == Ok("1") {
+                // The draw caches are keyed by what shapes the pixels, so they could carry over from scene to scene
+                // (as in the render service). Every scene starts without them instead, and a key that gives other
+                // pixels than it gave an earlier scene fails this one (render/carried.rs).
+                // R_INTERFACE_WHOLE_IMAGES=1 carries the caches over, unless R_INTERFACE_BATCH_RESET=1 starts every scene
+                // cold (tools/regress/renderer.mjs --cold compares the two).
+                if whole_images && std::env::var("R_INTERFACE_BATCH_RESET").as_deref() == Ok("1") {
                     preparer.reset_resources();
                     gpu.reset_scene_resources();
                 }
-                capture_scene(&capture, &mut assets, &mut gpu, &mut preparer)
+                let captured = capture_scene(&capture, &mut assets, &mut gpu, &mut preparer);
+                if !whole_images {
+                    preparer.reset_resources();
+                    gpu.release_scene_textures();
+                    gpu.wait_idle()?;
+                    let differed = crate::render::carried::take_differed();
+                    if captured.is_ok() && !differed.is_empty() {
+                        bail!("{} cache keys gave other pixels than in an earlier scene: {}", differed.len(), differed.join(", "));
+                    }
+                }
+                captured
             })();
+            if !whole_images {
+                // (the pages the scene's buffers were in, which its raster threads hold too)
+                rayon::broadcast(|_| crate::engine::alloc::collect());
+                crate::engine::alloc::collect();
+            }
             results.push(match result {
                 Ok(frame) => json!({"scene":entry["scene"],"out":entry["out"],"ok":true,"width":frame.width,"height":frame.height,"fnv1a":frame.fnv1a}),
                 Err(error) => {
@@ -108,6 +135,10 @@ pub fn run(options: NativeOptions) -> Result<()> {
                 crate::render::LAYER_CACHE_VERIFIED.load(Ordering::Relaxed),
                 crate::render::LAYER_CACHE_MISMATCHES.load(Ordering::Relaxed)
             );
+        }
+        let again = crate::render::sampling::DECODED_AGAIN.load(std::sync::atomic::Ordering::Relaxed);
+        if again > 0 {
+            eprintln!("{again} images were decoded again for a size their scene was not expected to draw");
         }
         let failures = results.iter().filter(|row| row["ok"] == false).count();
         if failures > 0 {
@@ -197,10 +228,11 @@ fn capture_scene(
             .scene
             .as_ref()
             .context("A story or scene is required")?;
-        let value: Value = serde_json::from_slice(
+        let mut value: Value = serde_json::from_slice(
             &fs::read(path).with_context(|| format!("Reading {}", path.display()))?,
         )?;
-        scene.apply(&value).map_err(anyhow::Error::msg)?;
+        scene.apply_owned(&mut value).map_err(anyhow::Error::msg)?;
+        drop(value);
         assets.load_manifest(&scene, path);
         wait_assets(assets)?;
         None
@@ -320,6 +352,10 @@ fn capture_scene(
         let project_ms = draw_at.elapsed().as_secs_f64() * 1000.0;
         let packet = preparer.prepare(&presented, assets)?;
         let prepare_ms = draw_at.elapsed().as_secs_f64() * 1000.0;
+        // The one frame of a batch's scene: the packet holds what it draws, and nothing is drawn after it
+        if preparer.drawn_levels_only && index + 1 == frame_count {
+            preparer.reset_resources();
+        }
         let submit_at = Instant::now();
         let frame = gpu.render(&packet)?;
         let submit_ms = submit_at.elapsed().as_secs_f64() * 1000.0;
@@ -613,8 +649,12 @@ impl FrameStore {
 }
 
 fn save_scene(path: &Path, scene: &SceneStore) -> Result<()> {
-    fs::write(path, serde_json::to_vec(&scene.to_value())?)
-        .with_context(|| format!("Writing {}", path.display()))
+    let written = fs::File::create(path).map_err(anyhow::Error::from).and_then(|file| {
+        let mut file = std::io::BufWriter::new(file);
+        scene.write_json(&mut file)?;
+        Ok(std::io::Write::flush(&mut file)?)
+    });
+    written.with_context(|| format!("Writing {}", path.display()))
 }
 
 fn distribution(mut values: Vec<f64>) -> Value {

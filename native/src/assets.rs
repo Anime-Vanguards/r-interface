@@ -89,6 +89,8 @@ struct Job {
     manifest: Option<PathBuf>,
     /// The manifest at `manifest`, handed over instead of read from it
     saved: Option<SavedManifest>,
+    /// With a manifest: the images to keep no larger than drawn, and the scene's scale
+    uses: Option<(ImageUses, f64)>,
 }
 
 /// A saved scene's manifest.json as its writer still holds it (story_render.rs writes a render's directory and draws
@@ -145,6 +147,8 @@ pub struct AssetStore {
     diagnostics: Vec<String>,
     bytes: usize,
     byte_limit: usize,
+    /// Saved scenes' images are kept no larger than they are drawn ([`AssetStore::keeping_drawn_levels`])
+    drawn_levels_only: bool,
     clock: u64,
     next_job: u64,
     jobs: usize,
@@ -225,6 +229,13 @@ impl AssetStore {
             .filter(|value| *value > 0)
             .unwrap_or(512);
         Self::with_budget(repo, offline, megabytes.saturating_mul(1024 * 1024))
+    }
+
+    /// A store for saved scenes drawn once each: of an image it keeps the mip levels the scene samples and those below. Its
+    /// budget still counts whole images, so it draws, evicts and leaves out the same ones.
+    pub fn keeping_drawn_levels(mut self) -> Self {
+        self.drawn_levels_only = true;
+        self
     }
 
     pub fn with_budget(repo: impl Into<PathBuf>, offline: bool, byte_limit: usize) -> Self {
@@ -337,6 +348,7 @@ impl AssetStore {
             diagnostics: Vec::new(),
             bytes: 0,
             byte_limit,
+            drawn_levels_only: false,
             clock: 0,
             next_job: 1,
             jobs: 0,
@@ -643,6 +655,7 @@ impl AssetStore {
                 generation: self.generation,
                 manifest: None,
                 saved: None,
+                uses: None,
             };
             if !self.send_job(job) {
                 return 0;
@@ -674,6 +687,7 @@ impl AssetStore {
                 generation: self.generation,
                 manifest: None,
                 saved: None,
+                uses: None,
             };
             // Left unrequested when the queue is full: the next call asks again
             if self.send_job(job) {
@@ -730,7 +744,7 @@ impl AssetStore {
     /// Binds pages [`Self::rasterize_now`] rasterized as the worker's would be: false (none bound) on an error or a
     /// page over the budget
     fn bind_sync_pages(&mut self, prepared: Vec<PreparedPage>, error: Option<String>) -> bool {
-        if error.is_some() || prepared.iter().any(|page| page.texture.rgba.len() > self.byte_limit) {
+        if error.is_some() || prepared.iter().any(|page| page.texture.whole_bytes() > self.byte_limit) {
             return false;
         }
         let mut events = Vec::new();
@@ -916,6 +930,7 @@ impl AssetStore {
             generation: self.generation,
             manifest: Some(path),
             saved,
+            uses: self.drawn_levels_only.then(|| (image_uses(scene), scale)),
         };
         if sender.try_send(job).is_err() {
             return false;
@@ -958,6 +973,7 @@ impl AssetStore {
             generation: self.generation,
             manifest: None,
             saved: None,
+            uses: None,
         };
         if sender.try_send(job).is_err() {
             return false;
@@ -1052,13 +1068,11 @@ impl AssetStore {
                 // Decode happened off-thread; preserve the old Arc only when pixels are identical.
                 self.files.insert(texture.id.clone(), file);
                 if self.textures.get(&texture.id).is_some_and(|resident| {
-                    resident.texture.width == texture.width
-                        && resident.texture.height == texture.height
-                        && resident.texture.rgba == texture.rgba
+                    crate::render::sampling::stands_for(&resident.texture, &texture, &self.files[&texture.id])
                 }) {
                     return;
                 }
-                let size = texture.rgba.len();
+                let size = texture.whole_bytes();
                 if size > self.byte_limit {
                     self.report(
                         "Texture exceeds the native asset memory budget".into(),
@@ -1072,12 +1086,12 @@ impl AssetStore {
                 {
                     self.files.remove(&previous);
                     if let Some(old) = self.textures.remove(&previous) {
-                        self.bytes -= old.texture.rgba.len();
+                        self.bytes -= old.texture.whole_bytes();
                         events.push(AssetEvent::TextureEvicted(previous));
                     }
                 }
                 if let Some(previous) = self.textures.remove(&texture.id) {
-                    self.bytes -= previous.texture.rgba.len();
+                    self.bytes -= previous.texture.whole_bytes();
                     self.advance(Some(&texture.id));
                 }
                 while self.bytes + size > self.byte_limit {
@@ -1095,7 +1109,7 @@ impl AssetStore {
                         break;
                     };
                     if let Some(old) = self.textures.remove(&oldest) {
-                        self.bytes -= old.texture.rgba.len();
+                        self.bytes -= old.texture.whole_bytes();
                     }
                     self.advance(Some(&oldest));
                     events.push(AssetEvent::TextureEvicted(oldest));
@@ -1148,7 +1162,7 @@ impl AssetStore {
                         self.advance(Some(&oldest));
                         self.signatures.retain(|_, pages| !pages.contains(&oldest));
                         if let Some(old) = self.textures.remove(&oldest) {
-                            self.bytes -= old.texture.rgba.len();
+                            self.bytes -= old.texture.whole_bytes();
                         }
                         events.push(AssetEvent::TextureEvicted(oldest));
                     } else {
@@ -1250,7 +1264,7 @@ impl AssetStore {
                     self.pending_reloads.remove(&id);
                     self.files.remove(&id);
                     if let Some(previous) = self.textures.remove(&id) {
-                        self.bytes -= previous.texture.rgba.len();
+                        self.bytes -= previous.texture.whole_bytes();
                         self.advance(Some(&id));
                         events.push(AssetEvent::TextureEvicted(id.clone()));
                     }
@@ -2129,7 +2143,7 @@ impl Worker {
                 return Err("Asset job cancelled by scene change".into());
             }
             if let Some(path) = &job.manifest {
-                return load_manifest(path, saved, &job.images, job.generation, byte_limit, done);
+                return load_manifest(path, saved, &job.images, job.uses.as_ref(), job.generation, byte_limit, done);
             }
             for (id, file) in &job.reload {
                 let texture = if glyphs.pages.contains_key(id) {
@@ -2316,6 +2330,7 @@ fn load_manifest(
     path: &Path,
     saved: Option<SavedManifest>,
     required_images: &[String],
+    uses: Option<&(ImageUses, f64)>,
     generation: u64,
     byte_limit: usize,
     done: &Done,
@@ -2353,7 +2368,15 @@ fn load_manifest(
             let id = AssetId(uri.clone());
             if let Some(src) = entry["src"].as_str() {
                 let file = directory.join(src);
-                match decode_texture(id.clone(), &file, byte_limit) {
+                let decoded = match uses {
+                    Some((uses, scale)) => decode_texture_only(id.clone(), &file, byte_limit).map(|texture| {
+                        let first = |node: &Value| crate::render::image_records::node_first_level(node, &texture, *scale);
+                        let from = uses.get(uri).and_then(|nodes| nodes.iter().map(first).min()).unwrap_or(0);
+                        crate::render::sampling::keep_drawn_levels(texture, &file, from)
+                    }),
+                    None => decode_texture(id.clone(), &file, byte_limit),
+                };
+                match decoded {
                     Ok(texture) => {
                         done.send(Completion::Texture(texture, file, generation))
                             .map_err(|_| "Asset store closed")?;
@@ -2515,6 +2538,52 @@ type StoreDecoded = Arc<std::sync::OnceLock<Mutex<DecodedImages>>>;
 thread_local! {
     /// The decoded images of the store whose worker runs on this thread ([`decode_texture`])
     static STORE_DECODED: std::cell::RefCell<Option<StoreDecoded>> = const { std::cell::RefCell::new(None) };
+}
+
+impl TextureAsset {
+    /// The bytes of the whole image, whatever is kept of it (sampling::keep_drawn_levels): what the budget counts, so the
+    /// same images are drawn and evicted either way
+    fn whole_bytes(&self) -> usize {
+        self.width as usize * self.height as usize * if self.coverage { 1 } else { 4 }
+    }
+}
+
+/// The scene's draws of each image, for a saved scene drawn once: its image's largest level kept is the largest one drawn
+type ImageUses = HashMap<String, Vec<Value>>;
+
+/// Every draw of each image of `scene` that is known to sample its own size (image_records::node_first_level). Images
+/// drawn another way too, by a scroll bar, particles or in a CanvasGroup, are left out: they are kept whole.
+fn image_uses(scene: &SceneStore) -> ImageUses {
+    fn grouped(layers: &Value, inside: bool, ids: &mut HashSet<u64>) {
+        match layers {
+            Value::Array(items) => items.iter().for_each(|item| grouped(item, inside, ids)),
+            Value::Object(entry) => {
+                let group = inside || entry.contains_key("group");
+                entry.values().for_each(|item| grouped(item, group, ids));
+            }
+            id if inside => ids.extend(id.as_u64()),
+            _ => {}
+        }
+    }
+    let mut in_group = HashSet::new();
+    grouped(scene.layers(), false, &mut in_group);
+    let (mut uses, mut whole) = (ImageUses::new(), HashSet::new());
+    for node in scene.ordered_nodes() {
+        let own = node["image"]["uri"].as_str().unwrap_or_default();
+        whole.extend(node_images(node, scene.viewport().scale, scene.images()).into_iter().filter(|uri| uri != own));
+        if node["id"].as_u64().is_none_or(|id| in_group.contains(&id)) {
+            whole.insert(own.to_owned());
+        }
+        let drawn: Value = ["rect", "matrix", "scale", "image", "gradient"].iter().map(|key| (key.to_string(), node[*key].clone())).collect();
+        uses.entry(own.to_owned()).or_default().push(drawn);
+    }
+    uses.retain(|uri, _| !whole.contains(uri));
+    uses
+}
+
+/// The whole image in `file` again, for the levels sampling::keep_drawn_levels let go of
+pub(crate) fn decode_whole(id: AssetId, file: &Path) -> Result<TextureAsset, String> {
+    decode_file(id, file, usize::MAX)
 }
 
 pub fn decode_texture(id: AssetId, file: &Path, byte_limit: usize) -> Result<TextureAsset, String> {
