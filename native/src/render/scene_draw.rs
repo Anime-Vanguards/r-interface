@@ -404,6 +404,22 @@ mod tests {
         }
         assert!(layers > 1000, "{layers}");
     }
+    /// A frame whose size lies just below 0 and snaps to 0 has the strokes of one of size 0
+    #[test]
+    fn a_size_just_below_0_has_the_strokes_of_0() {
+        let mut drawn = 0;
+        for (joins, position) in ["Round", "Miter", "Bevel"].into_iter().flat_map(|j| ["Outer", "Center", "Inner"].map(|p| (j, p))) {
+            let [below, zero] = [-0.3, 0.].map(|width| {
+                let stroke = json!({"thickness":6,"color":[1,1,1],"position":position,"joins":joins});
+                let packet = prepared([48, 40], json!([{"id":1,"rect":[12,9,width,20],"corner":5,"strokes":[stroke]}]));
+                let pixels: Vec<Vec<u8>> = packet.textures.iter().flat_map(|t| t.levels.iter().map(|l| l.bytes.to_vec())).collect();
+                (packet.texels, pixels)
+            });
+            assert!(below == zero, "{joins} {position}");
+            drawn += zero.1.iter().flatten().filter(|v| **v > 0).count();
+        }
+        assert!(drawn > 1000, "{drawn}");
+    }
     /// An Inner stroke far thicker than its square frame, or infinitely thick in float32, has the four bars of one that is only
     /// too thick: each keeps the frame's side that it starts from, and all end at the same place past the canvas
     #[test]
@@ -4449,7 +4465,8 @@ impl DrawPreparer {
             }
             let rotated = m[1].abs() > 1e-9 || m[2].abs() > 1e-9;
             let rgb = color(&stroke["color"], [1.; 3]).map(quantize);
-            let limit = limit.unwrap_or((rect.w / 2.).min(rect.h / 2.));
+            // (a size just below 0 is one of 0 on whole pixels)
+            let limit = limit.unwrap_or((rect.w / 2.).min(rect.h / 2.)).max(0.);
             // A soft outer edge can take its slope per 2 x 2 block of screen pixels: its layer then depends on which of the
             // four places in a block it starts at
             let reach = [outward, thickness - outward];
