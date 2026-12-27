@@ -1557,6 +1557,74 @@ end
     assert!(property("Inline", "ChildData").is_none() && property("Mesh", "PhysicalConfigData").is_none());
 }
 
+/// A ViewportFrame from a file, which holds no CurrentCamera, is drawn through its CameraCFrame and CameraFieldOfView. The values are what an
+/// unmodified Studio 0.751.0.7511605 wrote for frames whose camera stood at (0, 0, 12) with a FieldOfView of 40, 70 and 100 and for one that
+/// never had a camera (studio-public-api viewport-camera/make-saved.luau): radians. "Widest" is worked out: a Camera's most, 120 degrees. The
+/// three after "NoCamera" are written as r-engine 0.37.0 and older record a frame: degrees, and 0 for one without a camera. "Posed" holds a
+/// CameraCFrame alone, in a file of its own (the binary format gives every frame of a file the properties that one of them has).
+#[test]
+fn viewport_snapshot_takes_a_files_field_of_view_in_radians() {
+    use rbx_dom_weak::types::{CFrame, Matrix3, Vector3};
+    use rbx_dom_weak::{InstanceBuilder, WeakDom};
+    let project = std::env::temp_dir().join(format!("r-interface-viewport-view-{}", std::process::id()));
+    let storage = project.join("src/ReplicatedStorage");
+    std::fs::create_dir_all(&storage).unwrap();
+    let cases: [(&str, f32, Option<f32>, f64, f64); 9] = [
+        ("Forty", 12.0, Some(0.698_131_7), 12.0, 40.0),
+        ("Seventy", 12.0, Some(1.221_730_6), 12.0, 70.0),
+        ("Hundred", 12.0, Some(1.745_329_3), 12.0, 100.0),
+        ("Widest", 12.0, Some(2.094_395_2), 12.0, 120.0),
+        ("NoCamera", 0.0, Some(1.221_730_6), 0.0, 70.0),
+        ("RecordedForty", 12.0, Some(40.0), 12.0, 40.0),
+        ("RecordedNarrow", 12.0, Some(2.1), 12.0, 2.1),
+        ("RecordedNoCamera", 12.0, Some(0.0), 0.0, 70.0),
+        ("Posed", 12.0, None, 12.0, 70.0),
+    ];
+    let write = |file: &str, held: InstanceBuilder| {
+        let dom = WeakDom::new(InstanceBuilder::new("DataModel").with_child(held));
+        rbx_binary::to_writer(std::fs::File::create(storage.join(file)).unwrap(), &dom, dom.root().children()).unwrap();
+    };
+    let mut frames = InstanceBuilder::new("Folder").with_name("Frames");
+    for (name, z, kept, _, _) in cases {
+        let frame = InstanceBuilder::new("ViewportFrame").with_name(name).with_property("CameraCFrame", CFrame::new(Vector3::new(0.0, 0.0, z), Matrix3::identity()));
+        match kept {
+            Some(kept) => frames = frames.with_child(frame.with_property("CameraFieldOfView", kept)),
+            None => write("Posed.rbxm", frame),
+        }
+    }
+    write("Frames.rbxm", frames);
+    let fixture = project.join("Frames.luau");
+    std::fs::write(
+        &fixture,
+        r##"
+return function(Target)
+	local Storage = game:GetService("ReplicatedStorage")
+	local Frames = Storage:WaitForChild("Frames"):Clone():GetChildren()
+	table.insert(Frames, Storage:WaitForChild("Posed"):Clone())
+	for _, Frame in Frames do
+		Frame.Size = UDim2.fromOffset(50, 50)
+		Frame.Parent = Target
+	end
+end
+"##,
+    )
+    .unwrap();
+    let out = project.join("scene.json");
+    let args: Vec<String> = ["--roots", &project.join("src").to_string_lossy(), "--fixture", &fixture.to_string_lossy(), "--viewport", "400x400", "--time", "0.2", "--dump-scene", &out.to_string_lossy()]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(crate::engine::cli::run(crate::engine::cli::parse(&args).expect("args")).expect("render"), 0);
+    let scene: Json = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let _ = std::fs::remove_dir_all(&project);
+    let viewports: Vec<&Json> = scene["nodes"].as_array().unwrap().iter().filter_map(|node| node.get("viewport")).collect();
+    for (name, _, _, z, fov) in cases {
+        let viewport = viewports.iter().find(|viewport| viewport["instances"][0]["name"] == name).unwrap_or_else(|| panic!("no {name}"));
+        let (drawn_z, drawn_fov) = (viewport["camera"]["components"][2].as_f64().unwrap(), viewport["camera"]["fov"].as_f64().unwrap());
+        assert!(drawn_z == z && (drawn_fov - fov).abs() < 1e-3, "{name}: from z {drawn_z} at {drawn_fov} degrees");
+    }
+}
+
 /// Turns that cancel: a frame turned back by its parent's turn about the same centre is drawn as an unturned one
 /// (no matrix: its rect snaps to whole pixels as a client draws it, fixtures/group-probe-stroke-gradient.luau);
 /// a turn that does not cancel, one about another centre, or a whole turn keeps its matrix.
