@@ -1872,7 +1872,7 @@ fn export_interaction(ctx: &Ctx, id: InstanceId, node: &mut Map<String, Json>) {
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct ZInfo {
     /// `true`: draws nothing of its own. `false`: draws wherever its rect is, though it is unturned (the renderer leaves out
-    /// an unturned object whose rect lies outside its clip: geometry.rs outside_clip)
+    /// an unturned object whose rect lies outside its clip: geometry.rs left_out)
     culled: Option<bool>,
     clip_owners: Option<Rc<[u32]>>,
     /// (owners, baseCulled)

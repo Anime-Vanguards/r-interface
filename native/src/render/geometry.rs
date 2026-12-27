@@ -336,33 +336,40 @@ pub fn rect_outside([x, y, w, h]: [f64; 4], clip: [f64; 4]) -> bool {
 pub fn empty_clip([_, _, w, h]: [f64; 4]) -> bool {
     w <= 0. || h <= 0.
 }
-/// Whether an unturned object draws nothing of its own, no UIStroke, UIShadow, border or text either, because its rect lies
-/// outside its clip or only touches it (data/studio/outside-clip.json: one 1/64 px inside draws them all). Its children are
-/// judged by their own rects. The export decides for turned objects, and says `culled: false` of one that has a turned
-/// ancestor inside the clip and takes its turn back: it draws wherever it is. Path2Ds and particles have no rect of their own.
-fn outside_clip(node: &Value) -> bool {
-    let Some(clip) = four(&node["clip"]) else { return false };
-    let elsewhere = node["matrix"].is_array() || node["path2d"].is_object() || node["particles2d"].is_object();
-    !elsewhere && four(&node["rect"]).is_some_and(|rect| rect_outside(rect, clip))
-}
-/// Whether an object draws nothing of its own because it lies off the screen, as it is drawn: the bounds of its turned rect
-/// count, also under turned parents. One that only touches the screen's edge draws what reaches in, one 1/64 px further out
-/// doesn't (data/studio/screen-edge.json, a client; a clip leaves out a touch too).
-fn off_screen(node: &Value, [width, height]: [f64; 2]) -> bool {
-    if node["path2d"].is_object() || node["particles2d"].is_object() {
-        return false;
-    }
-    let Some([x, y, w, h]) = four(&node["rect"]) else { return false };
-    let [left, top, right, bottom] = transformed_extent(node_transform(node, [0., 0.], 1.), Rect::new(x, y, w, h));
-    right < -TOUCH || bottom < -TOUCH || left > width + TOUCH || top > height + TOUCH
-}
 fn four(value: &Value) -> Option<[f64; 4]> {
     value.as_array().filter(|v| v.len() >= 4).map(|v| std::array::from_fn(|i| number(&v[i], 0.)))
 }
-/// Whether a node draws nothing of its own: the export says so, or it lies outside its clip or off the screen (its width and
-/// height; None: a world GUI's canvas, which has no screen's edge)
+/// Whether a node draws nothing of its own, no UIStroke, UIShadow, border or text either: the export says so (`culled`), or it
+/// lies outside its clip or off the screen (its width and height; None: a world GUI's canvas, which has no screen's edge). Its
+/// children are judged by their own rects. Path2Ds and particles have no rect of their own. A redrawn CanvasGroup asks for every
+/// object it holds, so each value is read once, and last what hardly any object has.
+///
+/// - The clip: an unturned object whose rect lies outside it or only touches it (data/studio/outside-clip.json: one 1/64 px
+///   inside draws them all). The export decides for turned objects, and says `culled: false` of one that has a turned ancestor
+///   inside the clip and takes its turn back: it draws wherever it is.
+/// - The screen: an object as it is drawn, so the bounds of its turned rect count, also under turned parents. One that only
+///   touches the screen's edge draws what reaches in, one 1/64 px further out doesn't (data/studio/screen-edge.json, a client).
 pub fn left_out(node: &Value, screen: Option<[f64; 2]>) -> bool {
-    node["culled"].as_bool().unwrap_or_else(|| outside_clip(node)) || screen.is_some_and(|screen| off_screen(node, screen))
+    let culled = node["culled"].as_bool();
+    if culled == Some(true) {
+        return true;
+    }
+    let clip = if culled.is_none() { four(&node["clip"]) } else { None };
+    if clip.is_none() && screen.is_none() {
+        return false;
+    }
+    let Some(rect @ [x, y, w, h]) = four(&node["rect"]) else { return false };
+    let turned = node["matrix"].is_array();
+    let outside = clip.is_some_and(|clip| !turned && rect_outside(rect, clip))
+        || screen.is_some_and(|[width, height]| {
+            let [left, top, right, bottom] = if turned {
+                transformed_extent(node_transform(node, [0., 0.], 1.), Rect::new(x, y, w, h))
+            } else {
+                [x.min(x + w), y.min(y + h), x.max(x + w), y.max(y + h)]
+            };
+            right < -TOUCH || bottom < -TOUCH || left > width + TOUCH || top > height + TOUCH
+        });
+    outside && !node["path2d"].is_object() && !node["particles2d"].is_object()
 }
 /// The clip of a node's text: its clip, cut by its own rect when the object clips its descendants
 /// (`text.clip`, measured on fixtures/text-probe-selfclip.luau: the own rect, axis-aligned in screen space
