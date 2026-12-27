@@ -79,7 +79,13 @@ try {
 	const edited = await served("0.6", "edited", { background: "10,20,30" });
 	assert.match(log(), /kept run of kept\.luau not gone on from 0\.5000 s: .*kept\.luau changed/);
 	assert.equal(JSON.parse(fs.readFileSync(path.join(edited, "scene.json"), "utf8")).nodes.find(node => node.name === "Bar").rect[3] > 40, true, "the edit shows");
-	console.log("kept runs: PASS (a render loop through the service goes on from the kept run and writes a run from the start's scenes; an earlier moment, other options and an edited source start over)");
+	// The service read whether a Roblox account may be used when it started: it does not answer a caller who set that otherwise
+	const answered = (await client.status({ env })).renders;
+	const account = { ...env, ROBLOX_ASSET_DELIVERY_USE_COOKIE: env.ROBLOX_ASSET_DELIVERY_USE_COOKIE ? "" : "1" };
+	const own = await client.render({ ...base, time: "0.2", out: path.join(dir, "served", "account"), "no-png": true }, { env: account });
+	assert.equal(own.summary?.status, "ok", own.error);
+	assert.equal((await client.status({ env })).renders, answered, "a caller with the account turned on or off renders in a process of its own");
+	console.log("kept runs: PASS (a render loop through the service goes on from the kept run and writes a run from the start's scenes; an earlier moment, other options and an edited source start over; another account setting renders without the service)");
 } finally {
 	await client.stop({ env });
 	// (the service lets go of its log as it exits)

@@ -46,6 +46,8 @@ Off unless you set `ROBLOX_ASSET_DELIVERY_USE_COOKIE=1` (or pass `--roblox-cooki
 2. The file named by `R_INTERFACE_COOKIE_ENV`
 3. `.env` in a source checkout (copy `.env.example`; **release binaries never read `.env`**)
 
+A running [render service](live-preview.md) keeps the setting it was started with: a render whose own setting differs runs in a process of its own.
+
 The cookie is sent exclusively to `https://assetdelivery.roblox.com`, never logged or cached, and stripped from child processes that don't download assets. With an [Open Cloud API key](#open-cloud-api-key) configured, the key is asked first and the cookie only for what the key can't read. Use a dedicated account ([SECURITY.md](../SECURITY.md)), the narrower API key, or an [account broker](#an-account-broker-instead-of-the-cookie) so no developer holds the cookie.
 
 

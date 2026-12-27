@@ -172,7 +172,9 @@ impl Standby {
 
 /// Environment variables the engine reads: a render with other values than the service's own runs
 /// elsewhere, unless only [`REQUEST_SCOPED_ENV`] differ (cli/client.mjs sends them)
-pub const ENGINE_ENV: [&str; 20] = [
+pub const ENGINE_ENV: [&str; 21] = [
+    // Whether an account may be used: download.rs reads it once per process
+    crate::download::COOKIE_SETTING,
     "R_INTERFACE_CAMERA",
     "R_INTERFACE_CLOCK",
     "R_INTERFACE_ENGINE_DUMP",
@@ -1172,6 +1174,20 @@ mod tests {
         assert_eq!(story_slug("src/ReplicatedStorage/Stories/Button.story.luau"), "src.ReplicatedStorage.Stories.Button");
         assert_eq!(story_slug("C:/a/b/c.story.lua"), "a.b.c");
         assert_eq!(url_decode("C%3A%5Cx+y"), "C:\\x y");
+    }
+
+    /// The Node client sends every variable the service compares: without one of them a render that differs in it is
+    /// answered with the service's value
+    #[test]
+    fn the_node_client_sends_every_variable_the_service_compares() {
+        let client = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("cli/client.mjs");
+        let client = std::fs::read_to_string(client).unwrap();
+        let list = client.split("export const ENGINE_ENV = [").nth(1).and_then(|rest| rest.split(']').next()).unwrap();
+        let mut sent: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        let mut compared = ENGINE_ENV.to_vec();
+        sent.sort_unstable();
+        compared.sort_unstable();
+        assert_eq!(sent, compared);
     }
 
     /// A request needs the service's proof of this account's token ([`token`]), told from its head: one without it (a
