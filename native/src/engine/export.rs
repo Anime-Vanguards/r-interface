@@ -32,6 +32,7 @@ use crate::engine::GuiEngine;
 use super::{
     ClassId, Engine, InstanceId, K, NameId, Reflection, State,
     dom::Children,
+    input::hit::upright,
     layout::{BoxSlots, Layout, Record, absolute_position, ids::F, record::{Transform, compose, rotation_about}},
     path2d::{self, Segment},
     path2d_layout,
@@ -503,7 +504,6 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
             if corner.is_some() {
                 return;
             }
-            // Negative sizes draw nothing, and their corners collapse to 0
             let shortest = record.w.min(record.h).max(0.0);
             let mut radii = [0.0; 4];
             for (slot, name) in [K::TopLeftRadius, K::TopRightRadius, K::BottomRightRadius, K::BottomLeftRadius].into_iter().enumerate() {
@@ -2174,6 +2174,19 @@ fn outside(record: &Record, clip: Option<[f64; 4]>) -> bool {
     clip.is_some_and(|clip| crate::render::geometry::rect_outside([x, y, record.w, record.h], clip))
 }
 
+/// The record of an object with a negative width or height on the area it covers, left of or above its AbsolutePosition
+/// (None: it has neither). Studio draws, clips and scales an object there like one of the usual size
+/// (data/studio/negative-sizes.luau, negative-size-kinds.luau); scripts, the layout and what is placed in it keep its own
+/// record. Not a ScrollingFrame: its window and bars go by the negative size.
+fn covered(ctx: &Ctx, id: InstanceId, record: &Record) -> Option<Record> {
+    if !(record.w < 0.0 || record.h < 0.0) || ctx.is_exactly(id, ctx.c.scrolling_frame) {
+        return None;
+    }
+    let mut covered = record.clone();
+    [covered.x, covered.y, covered.w, covered.h] = upright(record.x, record.y, record.w, record.h);
+    Some(covered)
+}
+
 /// Clipping.Rect(Record, true): the node's clip rect (its scroll window when it has one).
 fn clip_rect(record: &Record) -> [f64; 4] {
     let (x, y) = absolute_position(record);
@@ -2979,6 +2992,8 @@ impl Walk<'_, '_, '_, '_> {
         let presentation = self.presentation();
         let retained = self.cache.is_some();
         let Some(record) = ctx.record(child) else { return };
+        let covered = covered(ctx, child, record);
+        let record = covered.as_ref().unwrap_or(record);
         // Children placed by a UIListLayout/UIGridLayout ignore their own Rotation (OwnRotation)
         let rotation = record.own_rotation.unwrap_or_else(|| ctx.number(child, K::Rotation as NameId).unwrap_or(0.0));
         let child_rotated = record.rotation != 0.0;
@@ -3265,6 +3280,7 @@ fn selection_highlight(ctx: &Ctx, out: &mut Export, layers: &[Layer]) -> Option<
             let h = size.y.scale as f64 * record.h + size.y.offset as f64;
             let x = record.x + position.x.scale as f64 * record.w + position.x.offset as f64;
             let y = record.y + position.y.scale as f64 * record.h + position.y.offset as f64;
+            let [x, y, w, h] = upright(x, y, w, h);
             let placed = Record::rect(x, y, w, h);
             let mut node = appearance(ctx, out, image, &placed, Some("SelectionImageObject".into()));
             node.remove("props");
@@ -3299,7 +3315,9 @@ fn selection_highlight(ctx: &Ctx, out: &mut Export, layers: &[Layer]) -> Option<
             node.insert("bg".into(), json!({ "color": numbers(&[1.0, 1.0, 1.0]), "transparency": number(1.0) }));
             node.insert("image".into(), Json::Object(image));
             let grow = 14.0;
-            node.insert("rect".into(), numbers(&[float32(record.x - grow), float32(record.y - grow), float32(record.w + 2.0 * grow), float32(record.h + 2.0 * grow)]));
+            // (from the signed size: 72 x 88 in the middle of a -100 x 60 object, data/studio/negative-size-selected.luau)
+            let rect = upright(record.x - grow, record.y - grow, record.w + 2.0 * grow, record.h + 2.0 * grow);
+            node.insert("rect".into(), numbers(&rect.map(float32)));
             node
         }
     };

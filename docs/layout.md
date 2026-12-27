@@ -19,6 +19,12 @@ has none unless given. With an inset, scripts read `AbsolutePosition` in Roblox 
 - A default `ScreenGui` reads `(0, 0)` with height reduced by `58 px`.
 - `InputObject.Position`, `Mouse.Y`, and `GetGuiObjectsAtPosition` use the same inset coordinate space, while layout records, rendering, hit tests, and exported rects remain in screen pixels.
 
+## Negative sizes
+
+- An object with a negative width or height draws and clips like one of the usual size on the area it covers, from `AbsolutePosition` to the left or up: its background, image, text, `ViewportFrame` picture and `UIGradient` aren't mirrored, and scales of its size (`UICorner`, `UIStroke`, `UIShadow`) take the size without its sign. `AbsoluteSize` stays negative, and what sits in the object is placed by the negative size (`data/studio/negative-sizes.luau`, `negative-size-kinds.luau`, Studio 0.751). A scene's `rect` is the area covered.
+- The gamepad's selection outline goes by the negative size: 14 px out from it on each side, so it is smaller than the object (`data/studio/negative-size-selected.luau`, a 0.751 client).
+- Different here: a `ScrollingFrame` of a negative size draws a plain background and none of what it holds, and the text of a label with a `UIPadding` starts at the edge of a negative width or height.
+
 ## AutomaticSize
 
 - **Two-pass sizing:** Children size and position against the container's **stable size** (base `Size` + constraints expanded on automatic axes by children's non-scale extents). The container's final size is `max(stable_size, child_final_extents)`. Example: a `30x20` base container with a `20 px` child at `Position (1, 5)` resolves child scale against `30`, so its final width is `55`.

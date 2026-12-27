@@ -192,7 +192,7 @@ pub fn to_local(m: &Option<Transform>, x: f64, y: f64) -> (f64, f64) {
 }
 
 /// A rect of a negative width or height the other way round (a 0.747 client hits and clips by it)
-fn upright(x: f64, y: f64, w: f64, h: f64) -> [f64; 4] {
+pub(crate) fn upright(x: f64, y: f64, w: f64, h: f64) -> [f64; 4] {
     [if w < 0.0 { x + w } else { x }, if h < 0.0 { y + h } else { y }, w.abs(), h.abs()]
 }
 

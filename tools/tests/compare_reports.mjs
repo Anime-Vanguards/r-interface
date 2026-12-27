@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { captureQuality, engineIdentity, readReport, withCaptureQuality } from "../../cli/compare.mjs";
+import { captureQuality, compareLayout, engineIdentity, readReport, withCaptureQuality } from "../../cli/compare.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-compare-reports-"));
 try {
@@ -24,6 +24,11 @@ try {
 	// The engine rebuilt since: the report is an error, not a number
 	fs.writeFileSync(engine, "another build");
 	assert.throws(() => readReport(out, engine), /another engine/);
+
+	// A scene's rect is the area an object covers; Studio's AbsoluteSize can be negative
+	const nodes = [{ id: 1, class: "Frame", name: "StoryTarget", path: "CoreGui.StoryTarget", rect: [0, 0, 400, 300] }, { id: 2, parent: 1, class: "Frame", name: "A", path: "CoreGui.StoryTarget.A", rect: [16, 20, 44, 28] }];
+	const layout = compareLayout([{ path: "/A", class: "Frame", x: 70, y: 68, w: -44, h: -28 }], { nodes }, 1, [10, 20]);
+	assert.deepEqual([layout.matched, layout.exact, layout.rows[0].studio], [1, 1, [16, 20, 44, 28]]);
 
 	// The capture's quality level: Studio's as it answered around the picture, with a line unless it is the top one
 	const studio = (before, after) => captureQuality({ quality: { before, after } });
