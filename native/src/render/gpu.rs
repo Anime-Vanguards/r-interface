@@ -3513,6 +3513,23 @@ pub(crate) mod tests {
         recorded_shapes(draw_packet, "stroke-empty-offset.json")
     }
 
+    /// Studio's edge pixels of unturned CanvasGroups and frames with a UICorner, at all four places in a 2 x 2 block of screen
+    /// pixels, some of them no whole number of pixels wide
+    #[test]
+    fn an_unturned_groups_corners_are_studios() -> Result<()> {
+        let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
+        group_corners(&mut |packet| {
+            gpu.reset_scene_resources();
+            gpu.render(packet)?;
+            gpu.readback_rgba()
+        })
+    }
+
+    /// Also the CPU's (cpu.rs)
+    pub(crate) fn group_corners(draw_packet: Draw) -> Result<()> {
+        recorded_shapes(draw_packet, "group-corners.json")
+    }
+
     /// A turned text layer (TEXT_QUAD mode 4: one glyph quad's padded image) whose record asks for hard edges is
     /// sampled up to the quad's own edge, as a client's rasterizer draws a glyph quad; without the flag (a turned
     /// glow or shadow layer) its edge ramps over a pixel. Measured: the faint outer pixel of a turned stem was 12

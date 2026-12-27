@@ -947,8 +947,11 @@ impl DrawPreparer {
         };
         if masked {
             let whole = window == [0, 0, space.w, space.h];
+            // Each pixel takes the slope of its 2 x 2 block of screen pixels (data/studio/group-corners.json), so the mask depends
+            // on which of the four places in a block the rect starts at
+            let block = super::coverage::block_place(rx, ry);
             let key = format!(
-                "mask:{}:{}:{:?}:{:?}{}",
+                "mask:{}:{}:{:?}:{:?}:{block:?}{}",
                 space.w,
                 space.h,
                 radii,
@@ -966,6 +969,7 @@ impl DrawPreparer {
                             physical.raw.w,
                             physical.raw.h,
                             window,
+                            block,
                         )
                         .into_iter()
                         .flat_map(|value| (value as f32).to_le_bytes())
@@ -1654,8 +1658,8 @@ mod tests {
         let at = packet.passes.last().unwrap().batches.iter().flat_map(|b| b.record_offsets.iter()).map(|at| *at as usize).find(|at| packet.texels[at + 2][0] as u32 == GROUP).unwrap();
         assert_eq!(packet.texels[at + 6][1], 120.0);
         // Its values are those of the whole field there
-        let whole = super::super::coverage::corner_coverage_window(300, 150, [24.0; 4], 300.0, 150.0, [0, 0, 300, 150]);
-        let window = super::super::coverage::corner_coverage_window(300, 150, [24.0; 4], 300.0, 150.0, [270, 140, 300, 150]);
+        let whole = super::super::coverage::corner_coverage_window(300, 150, [24.0; 4], 300.0, 150.0, [0, 0, 300, 150], Some([0, 1]));
+        let window = super::super::coverage::corner_coverage_window(300, 150, [24.0; 4], 300.0, 150.0, [270, 140, 300, 150], Some([0, 1]));
         let expected: Vec<f64> = (140..150).flat_map(|y| (270..300).map(move |x| (y, x))).map(|(y, x)| whole[y * 300 + x]).collect();
         assert_eq!(window, expected);
     }

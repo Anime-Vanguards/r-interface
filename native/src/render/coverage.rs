@@ -22,7 +22,7 @@ fn quadrant(px: f64, py: f64) -> usize {
 
 /// A `w` x `h` px rounded rect's coverage, a value per pixel
 pub fn corner_coverage(w: u32, h: u32, radii: [f64; 4]) -> Vec<f64> {
-    corner_coverage_window(w, h, radii, w as f64, h as f64, [0, 0, w, h])
+    corner_coverage_window(w, h, radii, w as f64, h as f64, [0, 0, w, h], None)
 }
 
 /// Whether a fill's corners take their slope per 2 x 2 block of screen pixels ([`corner_values_at`]), as Studio's do.
@@ -50,20 +50,22 @@ pub fn corner_coverage_region_on_screen(w: u32, h: u32, radii: [f64; 4], limit: 
 
 /// A rounded rect of `rw` x `rh` px stretched over `w` x `h` pixels (raw extents keep a CanvasGroup's unsnapped size):
 /// its values over the columns and rows [x0, x1) x [y0, y1) of the w x h field only (a group
-/// wider or taller than a texture can be keeps the part it draws)
-pub fn corner_coverage_window(w: u32, h: u32, radii: [f64; 4], rw: f64, rh: f64, window: [u32; 4]) -> Vec<f64> {
+/// wider or taller than a texture can be keeps the part it draws). `origin`: the place of its pixel (0, 0) in a 2 x 2 block of
+/// screen pixels ([`block_place`]), whose slope each pixel takes ([`corner_values_at`]). None: the exact slope.
+pub fn corner_coverage_window(w: u32, h: u32, radii: [f64; 4], rw: f64, rh: f64, window: [u32; 4], origin: Option<[i64; 2]>) -> Vec<f64> {
     let [x0, y0] = [window[0].min(w), window[1].min(h)];
     let [x1, y1] = [window[2].clamp(x0, w), window[3].clamp(y0, h)];
     let half = [rw / 2.0, rh / 2.0];
     let radii = radii.map(|r| r.max(0.0).min(half[0].min(half[1])));
     let step = [rw / w as f64, rh / h as f64];
-    corner_values(
+    corner_values_at(
         [x0 as i64, y0 as i64],
         [(x1 - x0) as usize, (y1 - y0) as usize],
         half,
         radii,
         |i, j| [(i as f64 + 0.5) * step[0] - half[0], (j as f64 + 0.5) * step[1] - half[1]],
         (step[0] * step[1]).sqrt(),
+        origin,
     )
 }
 
