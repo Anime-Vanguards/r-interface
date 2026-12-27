@@ -34,7 +34,8 @@ use crate::{
     process::hide_console,
     render::{
         DrawPreparer,
-        gpu::{GpuRenderer, PendingReadback},
+        cpu::HeadlessRenderer,
+        gpu::PendingReadback,
     },
     resolve::Resolver,
     scene::SceneStore,
@@ -631,7 +632,7 @@ fn composite_cursor_frame(
 /// written into `out`. Returns the result cli/r-interface.mjs makes summary.json from.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_frames(
-    gpu: &mut GpuRenderer,
+    gpu: &mut HeadlessRenderer,
     preparer: &mut DrawPreparer,
     assets: &mut AssetStore,
     resolver: &mut Resolver,

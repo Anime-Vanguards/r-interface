@@ -14,7 +14,7 @@ use crate::{
     assets::{AssetEvent, AssetStore},
     presentation::ScrollPresentation,
     profiler::{PhaseSample, ProfileFrame, Profiler},
-    render::{DrawPreparer, gpu::GpuRenderer},
+    render::{DrawPreparer, cpu::HeadlessRenderer},
     runtime::{RuntimeEvent, RuntimeOptions, RuntimeWorker},
     scene::SceneStore,
 };
@@ -56,7 +56,7 @@ pub fn run(options: NativeOptions) -> Result<()> {
         _ => None,
     };
     let mut assets = AssetStore::new(options.repo.clone(), options.offline);
-    let mut gpu = pollster::block_on(GpuRenderer::headless())?;
+    let mut gpu = pollster::block_on(HeadlessRenderer::headless())?;
     let mut preparer = DrawPreparer::new();
     if let Some(batch) = &options.batch {
         let manifest = match checked_manifest {
@@ -138,7 +138,7 @@ pub struct Captured {
 fn capture_scene(
     options: &NativeOptions,
     assets: &mut AssetStore,
-    gpu: &mut GpuRenderer,
+    gpu: &mut HeadlessRenderer,
     preparer: &mut DrawPreparer,
 ) -> Result<Captured> {
     fs::create_dir_all(&options.out).context("Creating native output directory")?;
@@ -536,7 +536,7 @@ fn wait_assets(assets: &mut AssetStore) -> Result<Vec<AssetEvent>> {
 
 /// Writes the frame as a PNG; returns the FNV-1a hash (hex) of its RGBA bytes.
 /// ... and the milliseconds the readback and the PNG file took.
-fn save_png(gpu: &mut GpuRenderer, path: &Path, width: u32, height: u32) -> Result<(String, f64, f64)> {
+fn save_png(gpu: &mut HeadlessRenderer, path: &Path, width: u32, height: u32) -> Result<(String, f64, f64)> {
     let started = Instant::now();
     let rgba = gpu.readback_png_rgba()?;
     let readback_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -577,7 +577,7 @@ impl FrameStore {
         Ok(Self { directory })
     }
 
-    fn png(&self, gpu: &mut GpuRenderer, path: &Path, width: u32, height: u32) -> Result<()> {
+    fn png(&self, gpu: &mut HeadlessRenderer, path: &Path, width: u32, height: u32) -> Result<()> {
         use sha2::Digest;
         let rgba = gpu.readback_png_rgba()?;
         let digest = sha2::Sha256::new()

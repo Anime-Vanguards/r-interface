@@ -500,7 +500,7 @@ impl Service {
     /// their own: the renderer is held only to note the start, so a render without a PNG never waits for it. Without
     /// a GPU (Windows CI runners) the device takes tens of seconds to start in software or to fail, and every render
     /// waited behind it while the start held the renderer.
-    fn start_gpu(self: &Arc<Self>, start: impl FnOnce() -> anyhow::Result<crate::render::gpu::GpuRenderer> + Send + 'static) {
+    fn start_gpu(self: &Arc<Self>, start: impl FnOnce() -> anyhow::Result<crate::render::cpu::HeadlessRenderer> + Send + 'static) {
         let service = self.clone();
         self.renderer.lock().unwrap().start_gpu(start, move |error| service.log(&format!("GPU start failed: {error:#}")));
     }

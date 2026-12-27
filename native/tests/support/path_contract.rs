@@ -252,7 +252,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/doctor.rs",
         "pub fn cli(",
-        0xcff1776a9a9697f7,
+        0xde0d326bdd37e192,
     ),
     // `r-interface debug-report`: its positionals are story files, each checked to be a file and passed to a child
     // `render --story`; `--out` (the report it writes) and the project options it passes on are in PATH_OPTIONS
@@ -291,7 +291,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/story_render.rs",
         "pub fn cli(",
-        0xbf349b0eb5430eb9,
+        0x4e577bd429b9e0f1,
     ),
     (
         Crate::Native,

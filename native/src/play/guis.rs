@@ -131,7 +131,7 @@ pub fn install(repo: &Path, gpu: Arc<r_object::render::gpu::Gpu>) {
                 if made.is_ok() && cache.is_some() {
                     gpu_note.note_pipeline_made();
                 }
-                made
+                made.map(crate::render::cpu::HeadlessRenderer::from_gpu)
             },
             |_| {},
         );

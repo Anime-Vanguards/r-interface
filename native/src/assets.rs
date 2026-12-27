@@ -887,6 +887,9 @@ impl AssetStore {
 
     fn load_manifest_job(&mut self, scene: &SceneStore, path: PathBuf, saved: Option<SavedManifest>) -> bool {
         self.begin_scene(scene);
+        if saved.as_ref().is_some_and(|saved| saved.images.is_empty() && saved.atlas.is_none()) && self.active_images.is_empty() {
+            return false;
+        }
         if self.jobs >= 4 || self.manifest_job.is_some() {
             return false;
         }

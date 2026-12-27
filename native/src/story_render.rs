@@ -20,7 +20,7 @@ use crate::{
         profiler,
     },
     presentation::ScrollPresentation,
-    render::{DrawPreparer, gpu::GpuRenderer},
+    render::{DrawPreparer, cpu::HeadlessRenderer},
     resolve::Resolver,
     scene::SceneStore,
 };
@@ -69,7 +69,7 @@ pub struct StoryRenderer {
     glyphs: Option<crate::glyphs::Rasterizer>,
     draw: Option<Draw>,
     /// The GPU device being started on a thread of its own ([`Self::start_gpu`]), which the first draw waits for
-    gpu_start: Option<thread::JoinHandle<Result<GpuRenderer>>>,
+    gpu_start: Option<thread::JoinHandle<Result<HeadlessRenderer>>>,
     /// The render being written draws placeholders for missing images (RenderOptions::placeholders)
     placeholders: bool,
     /// The manifest [`Self::write_outputs`] wrote last, for the directory it wrote it into: the draw of that
@@ -83,7 +83,7 @@ pub struct StoryRenderer {
 }
 
 struct Draw {
-    gpu: GpuRenderer,
+    gpu: HeadlessRenderer,
     preparer: DrawPreparer,
     assets: AssetStore,
 }
@@ -155,7 +155,7 @@ impl StoryRenderer {
     pub fn trim(&self) {
         if let Some(draw) = &self.draw {
             draw.gpu.release_readback();
-            let _ = draw.gpu.device().poll(wgpu::PollType::Poll);
+            draw.gpu.poll_nonblocking();
         }
     }
 
@@ -171,7 +171,7 @@ impl StoryRenderer {
             draw.preparer = preparer;
             draw.gpu.release_scene_textures();
             draw.assets = assets;
-            let _ = draw.gpu.device().poll(wgpu::PollType::wait_indefinitely());
+            draw.gpu.poll_wait();
         }
         crate::assets::clear_decoded_images();
     }
@@ -182,7 +182,7 @@ impl StoryRenderer {
     /// `failed` hears of a start that failed; the first draw then reports its error, and the next one starts again.
     pub fn start_gpu(
         &mut self,
-        start: impl FnOnce() -> Result<GpuRenderer> + Send + 'static,
+        start: impl FnOnce() -> Result<HeadlessRenderer> + Send + 'static,
         failed: impl FnOnce(&anyhow::Error) + Send + 'static,
     ) {
         if self.draw.is_some() || self.gpu_start.is_some() {
@@ -343,12 +343,16 @@ impl StoryRenderer {
         }
         phase("runtime", &mut phases);
 
-        // Glyph atlas: every glyph variant the scene draws (glyphs.rs)
-        if self.glyphs.is_none() {
-            self.glyphs = Some(crate::glyphs::Rasterizer::new()?);
-        }
+        // Glyph atlas: every glyph variant the scene draws (glyphs.rs); FreeType starts on the first scene with text
         let entries = crate::glyphs::atlas_entries(&output.scene);
-        let page = if entries.is_empty() { None } else { Some(self.glyphs.as_mut().unwrap().build_atlas(&entries)?) };
+        let page = if entries.is_empty() {
+            None
+        } else {
+            if self.glyphs.is_none() {
+                self.glyphs = Some(crate::glyphs::Rasterizer::new()?);
+            }
+            Some(self.glyphs.as_mut().unwrap().build_atlas(&entries)?)
+        };
         phase("glyphs", &mut phases);
         let (atlas_value, images) = if write_files {
             // (glyphs.png and glyphs.json are written while the images are resolved)
@@ -540,9 +544,9 @@ impl StoryRenderer {
     }
 }
 
-/// A headless GPU device with the renderer's pipelines (what [`StoryRenderer::start_gpu`] starts)
-pub fn headless_gpu() -> Result<GpuRenderer> {
-    pollster::block_on(GpuRenderer::headless())
+/// A headless renderer (hardware GPU, else CPU rasterizer) for [`StoryRenderer::start_gpu`]
+pub fn headless_gpu() -> Result<HeadlessRenderer> {
+    pollster::block_on(HeadlessRenderer::headless())
 }
 
 /// What cli/r-interface.mjs's summary reports of a render, for a client that takes its pixels and reads no
@@ -1110,8 +1114,8 @@ pub fn cli(argv: &[String]) -> i32 {
     let repo = args.repo.as_ref().map(PathBuf::from).unwrap_or_else(crate::engine::default_repo);
     let mut renderer = StoryRenderer::new(repo);
     renderer.placeholders = options.placeholders;
-    // The GPU device starts while the story runs
-    let gpu = options.png.then(|| thread::spawn(|| pollster::block_on(GpuRenderer::headless())));
+    // The renderer starts while the story runs
+    let gpu = options.png.then(|| thread::spawn(|| pollster::block_on(HeadlessRenderer::headless())));
     let started = Instant::now();
     // A profile of the run (the emulator's profiler): it starts before the engine does and run_once reads the VM after the
     // last frame; a run repeated with the cloud fonts it lacked starts it again, so it is the last run's

@@ -20,7 +20,7 @@ pub const OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// `table[a][v]` = (v * 255 + a / 2) / a, the straight value of premultiplied `v` at alpha `a`
 /// (at most 255); alpha 0 keeps its values and 255 maps every value to itself
-fn unpremultiply_table() -> &'static [[u8; 256]; 256] {
+pub(crate) fn unpremultiply_table() -> &'static [[u8; 256]; 256] {
     static TABLE: std::sync::OnceLock<Box<[[u8; 256]; 256]>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = Box::new([[0u8; 256]; 256]);
@@ -35,22 +35,41 @@ fn unpremultiply_table() -> &'static [[u8; 256]; 256] {
 
 /// A copy of the frame target on its way to mappable memory ([`GpuRenderer::begin_readback`])
 pub struct PendingReadback {
-    device: Arc<wgpu::Device>,
-    pool: Arc<std::sync::Mutex<Vec<wgpu::Buffer>>>,
-    buffer: wgpu::Buffer,
-    submission: wgpu::SubmissionIndex,
-    mapped: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
-    size: u64,
-    padded: u32,
-    width: u32,
-    height: u32,
+    inner: PendingReadbackInner,
+}
+
+enum PendingReadbackInner {
+    Gpu {
+        device: Arc<wgpu::Device>,
+        pool: Arc<std::sync::Mutex<Vec<wgpu::Buffer>>>,
+        buffer: wgpu::Buffer,
+        submission: wgpu::SubmissionIndex,
+        mapped: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+        size: u64,
+        padded: u32,
+        width: u32,
+        height: u32,
+    },
+    #[cfg(feature = "native")]
+    Ready(Vec<u8>),
 }
 
 impl PendingReadback {
+    #[cfg(feature = "native")]
+    pub(crate) fn from_rgba(rgba: Vec<u8>) -> Self {
+        Self { inner: PendingReadbackInner::Ready(rgba) }
+    }
+
     /// The copy's straight-alpha RGBA rows. Waits on the caller's thread, even if the window has changed scenes, and only
     /// for this copy, not for frames submitted after it; its buffer goes back to the pool.
     pub fn finish(self) -> Result<Vec<u8>> {
-        let Self { device, pool, buffer, submission, mapped, size, padded, width, height } = self;
+        let (device, pool, buffer, submission, mapped, size, padded, width, height) = match self.inner {
+            PendingReadbackInner::Gpu { device, pool, buffer, submission, mapped, size, padded, width, height } => {
+                (device, pool, buffer, submission, mapped, size, padded, width, height)
+            }
+            #[cfg(feature = "native")]
+            PendingReadbackInner::Ready(rgba) => return Ok(rgba),
+        };
         let mut waited = false;
         let result = loop {
             match mapped.try_recv() {
@@ -213,8 +232,29 @@ impl HeadlessGpu {
         Ok(adapter)
     }
 
-    pub async fn new() -> Result<Self> {
-        let adapter = Self::request_adapter().await?;
+    /// A hardware GPU adapter when one is available, else `None` so headless rendering can run on
+    /// the CPU rasterizer without starting a software graphics device (WARP, llvmpipe).
+    #[cfg(feature = "native")]
+    pub(crate) async fn request_hardware_adapter() -> Option<wgpu::Adapter> {
+        let options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        };
+        if let Some(adapter) = native_vulkan(&options).await {
+            return Some(adapter);
+        }
+        // Preserve the full backend selection order across Vulkan, DX12, Metal and GL so integrated
+        // or single-backend hardware GPUs are never bypassed in favor of CPU fallback.
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        instance
+            .request_adapter(&options)
+            .await
+            .ok()
+            .filter(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu)
+    }
+
+    pub(crate) async fn from_adapter(adapter: wgpu::Adapter) -> Result<Self> {
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -234,6 +274,11 @@ impl HeadlessGpu {
             queue: Arc::new(queue),
             adapter_info: adapter.get_info(),
         })
+    }
+
+    pub async fn new() -> Result<Self> {
+        let adapter = Self::request_adapter().await?;
+        Self::from_adapter(adapter).await
     }
 }
 
@@ -894,7 +939,12 @@ pub struct GpuRenderer {
 
 impl GpuRenderer {
     pub async fn headless() -> Result<Self> {
-        let gpu = HeadlessGpu::new().await?;
+        let adapter = HeadlessGpu::request_adapter().await?;
+        Self::from_adapter(adapter).await
+    }
+
+    pub(crate) async fn from_adapter(adapter: wgpu::Adapter) -> Result<Self> {
+        let gpu = HeadlessGpu::from_adapter(adapter).await?;
         let per_kind = gpu.adapter_info.device_type == wgpu::DeviceType::Cpu && shader_variants();
         let mut renderer = Self::new_inner(gpu.device, gpu.queue, None, per_kind)?;
         renderer.adapter_info = Some(gpu.adapter_info);
@@ -2078,15 +2128,17 @@ impl GpuRenderer {
             let _ = tx.send(result);
         });
         Ok(PendingReadback {
-            device: self.device.clone(),
-            pool: self.readback_pool.clone(),
-            buffer,
-            submission,
-            mapped,
-            size,
-            padded,
-            width,
-            height,
+            inner: PendingReadbackInner::Gpu {
+                device: self.device.clone(),
+                pool: self.readback_pool.clone(),
+                buffer,
+                submission,
+                mapped,
+                size,
+                padded,
+                width,
+                height,
+            },
         })
     }
 

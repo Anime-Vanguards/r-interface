@@ -103,8 +103,17 @@ fn worker_version(worker: &Path) -> Result<String, String> {
 fn gpu_check(adapter: anyhow::Result<wgpu::AdapterInfo>) -> Check {
     match adapter {
         Ok(info) => {
-            let kind = if info.device_type == wgpu::DeviceType::Cpu { "software fallback".to_owned() } else { format!("{:?}", info.device_type) };
-            ("gpu", format!("{} ({:?}, {kind})", info.name, info.backend), false)
+            let value = if info.device_type == wgpu::DeviceType::Cpu && info.backend == wgpu::Backend::Noop {
+                format!("{} (software fallback)", info.name)
+            } else {
+                let kind = if info.device_type == wgpu::DeviceType::Cpu {
+                    "software fallback".to_owned()
+                } else {
+                    format!("{:?}", info.device_type)
+                };
+                format!("{} ({:?}, {kind})", info.name, info.backend)
+            };
+            ("gpu", value, false)
         }
         Err(error) => ("gpu", format!("{error}: check the graphics driver or install a software adapter"), true),
     }
@@ -134,8 +143,8 @@ pub fn cli(args: &[String]) -> i32 {
     }
     let mut checks = checks();
     if args.iter().any(|arg| arg == "--gpu") {
-        let adapter = pollster::block_on(crate::render::gpu::HeadlessGpu::request_adapter());
-        checks.push(gpu_check(adapter.map(|adapter| adapter.get_info())));
+        let info = pollster::block_on(crate::render::cpu::HeadlessRenderer::probe_adapter_info());
+        checks.push(gpu_check(Ok(info)));
     }
     if args.iter().any(|arg| arg == "--json") {
         println!("{}", json_report(&checks));
@@ -179,6 +188,11 @@ mod tests {
         let software = available(wgpu::DeviceType::Cpu);
         assert!(software.1.contains("software fallback"));
         assert_eq!(json_report(&[software])["problems"], json!([]));
+        let cpu = gpu_check(Ok(pollster::block_on(
+            crate::render::cpu::HeadlessRenderer::probe_adapter_info_for(true),
+        )));
+        assert_eq!(cpu, ("gpu", "r-interface CPU renderer (software fallback)".to_owned(), false));
+        assert_eq!(json_report(&[cpu])["problems"], json!([]));
         let missing = gpu_check(Err(anyhow::anyhow!("no adapter")));
         assert!(missing.1.contains("no adapter"));
         assert_eq!(json_report(&[missing])["problems"], json!(["gpu"]));

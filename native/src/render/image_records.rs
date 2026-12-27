@@ -945,6 +945,116 @@ mod tests {
         Ok(())
     }
 
+    /// Runs all 300 hashed snapped-image pixel goldens through `CpuRenderer` without needing a
+    /// hardware GPU. All 225 non-Pixelated cases, all 49 non-tie Pixelated cases, and 16 of the 26
+    /// boundary-tie Pixelated cases (calibrated 20-bit fractional wrap, including case 312) match
+    /// the recorded hashes byte-for-byte. Only the 10 explicit hardware-IPA exact-boundary tie cases
+    /// (subset of the 11 GPU-rasterizer tie cases documented in `notes/images.md` where even WARP or
+    /// another GPU picks the opposite adjacent texel) may differ at tie pixels, and every non-tie
+    /// pixel in those 10 cases still matches the record's tap tables.
+    #[cfg(feature = "native")]
+    #[test]
+    fn cpu_snapped_image_pixels_match_canonical_canvas() -> anyhow::Result<()> {
+        const HARDWARE_IPA_TIE_CASES: [usize; 10] = [40, 64, 112, 184, 200, 224, 280, 440, 472, 592];
+        let source: Value =
+            serde_json::from_str(include_str!("../../tests/goldens/image-math.json"))?;
+        let gold: Value = serde_json::from_str(include_str!(
+            "../../tests/goldens/snapped-image-records.json"
+        ))?;
+        let mut cpu = super::super::cpu::CpuRenderer::new(None);
+        let (mut exact_nontie, mut exact_tie, mut ipa_tie_checked) = (0usize, 0usize, 0usize);
+        for (index, c) in gold["cases"].as_array().unwrap().iter().enumerate() {
+            let Some(recorded) = c["pixelHash"].as_str() else {
+                continue;
+            };
+            cpu.reset_scene_resources();
+            let (mut draw, ctx) = snapped_fixture(c, &source);
+            let src = &source["cases"][c["sourceCase"].as_u64().unwrap() as usize];
+            let tex_wh = [src["width"].as_i64().unwrap(), src["height"].as_i64().unwrap()];
+            // Classify onscreen pixels lying within 1/1000 texel of a hardware nearest-sampler boundary
+            let mut tie_pixels = vec![false; 64 * 64];
+            let mut has_tie = false;
+            for batch in &ctx.batches {
+                for &offset in &batch.record_offsets {
+                    let start = offset as usize;
+                    let head = draw.packet.texels[start + 2];
+                    if head[0] != 6.0 || head[1] <= 0.0 {
+                        continue;
+                    }
+                    let at = start + head[1] as usize;
+                    let uv = draw.packet.texels[at].map(f64::from);
+                    let quad = draw.packet.texels[at + 1].map(f64::from);
+                    let level = draw.packet.texels[start + 5][1] as i64;
+                    let tw = (tex_wh[0] >> level).max(1) as f64;
+                    let th = (tex_wh[1] >> level).max(1) as f64;
+                    for py in (quad[1].floor() as i64).max(0)..(quad[3].ceil() as i64).min(64) {
+                        let fy = py as f64 + 0.5;
+                        if fy < quad[1] || fy >= quad[3] {
+                            continue;
+                        }
+                        for px in (quad[0].floor() as i64).max(0)..(quad[2].ceil() as i64).min(64) {
+                            let fx = px as f64 + 0.5;
+                            if fx < quad[0] || fx >= quad[2] {
+                                continue;
+                            }
+                            let u = uv[0] + ((fx - quad[0]) / (quad[2] - quad[0])) * (uv[2] - uv[0]);
+                            let v = uv[1] + ((fy - quad[1]) / (quad[3] - quad[1])) * (uv[3] - uv[1]);
+                            if (u * tw - (u * tw).round()).abs() < 1e-3 || (v * th - (v * th).round()).abs() < 1e-3 {
+                                tie_pixels[(py * 64 + px) as usize] = true;
+                                has_tie = true;
+                            }
+                        }
+                    }
+                }
+            }
+            draw.finish_pass(ctx);
+            cpu.render(&draw.packet)?;
+            let rgba = cpu.readback_rgba()?;
+            let pixels = hash(&rgba);
+            if !HARDWARE_IPA_TIE_CASES.contains(&index) {
+                assert_eq!(pixels, recorded, "snapped CPU pixels {index}");
+                if has_tie {
+                    exact_tie += 1;
+                } else {
+                    exact_nontie += 1;
+                }
+            } else {
+                assert!(has_tie, "case {index} listed as hardware IPA tie must have a boundary tie");
+                ipa_tie_checked += 1;
+                // Every non-tie pixel must match the tap-table path (head[1] = 0)
+                let mut taps_packet = draw.packet.clone();
+                for pass in &taps_packet.passes {
+                    for batch in &pass.batches {
+                        for &offset in &batch.record_offsets {
+                            let start = offset as usize;
+                            if taps_packet.texels[start + 2][0] == 6.0 {
+                                taps_packet.texels[start + 2][1] = 0.0;
+                            }
+                        }
+                    }
+                }
+                let mut tap_cpu = super::super::cpu::CpuRenderer::new(None);
+                tap_cpu.render(&taps_packet)?;
+                let tap_rgba = tap_cpu.readback_rgba()?;
+                for (px_idx, is_tie) in tie_pixels.iter().enumerate() {
+                    if !is_tie {
+                        assert_eq!(
+                            &rgba[px_idx * 4..px_idx * 4 + 4],
+                            &tap_rgba[px_idx * 4..px_idx * 4 + 4],
+                            "snapped CPU non-tie pixel mismatch in case {index} at ({}, {})",
+                            px_idx % 64,
+                            px_idx / 64
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(exact_nontie, 274, "all 225 non-Pixelated + 49 non-tie Pixelated cases");
+        assert_eq!(exact_tie, 16, "all 16 calibrated 20-bit fractional-wrap boundary cases");
+        assert_eq!(ipa_tie_checked, HARDWARE_IPA_TIE_CASES.len());
+        Ok(())
+    }
+
     /// The vertex stage of a hardware-sampled Pixelated quad (uber.vert.glsl, the corners buffer in gpu.rs) on the
     /// CPU: the strip's four vertices as (screen position, texture coordinate), in the strip's order. A rounded
     /// image's corners are turned a quarter, which moves the shared diagonal to top left - bottom right.
