@@ -939,9 +939,9 @@ pub(crate) struct LineCache {
 /// A line's glyph entries, its rich run segments, and each entry's exact pen from the line's start with
 /// its glyph's pixel size, the steps of a pixel it stops at (4 or 1) and where its stretch starts: a pen exactly
 /// halfway between two steps rounds by where the label is, the stretch and the glyph's size (`tie_step`), and
-/// rotated text keeps the exact pens. Last, where every glyph of the line (spaces too) starts in its stretch, exact
-/// (MaxVisibleGraphemes ends the decorations there).
-type CachedLine = (Json, Option<Json>, Vec<(f64, f64, f64, f64)>, Vec<f64>);
+/// rotated text keeps the exact pens. Then where every glyph of the line (spaces too) starts in its stretch, exact
+/// (MaxVisibleGraphemes ends the decorations there), and last each run segment's exact end.
+type CachedLine = (Json, Option<Json>, Vec<(f64, f64, f64, f64)>, Vec<f64>, Vec<f64>);
 
 /// The steps of a pixel a glyph's pen stops at: 1, whole pixels. 4 draws text at quarter pixels, as r-interface did until
 /// 2026-12-17; this constant is the whole choice (glyphs over 32 GUI pixels stop at whole pixels either way).
@@ -1071,6 +1071,7 @@ fn text_lines(
     let reveal = text_reveal(ctx, text, id, result);
     // Quarter-pixel text under a text glow: each glyph entry's exact pen (`pens`), which its glow follows
     let glow_pens = !rotated && text_glow(ctx, id);
+    let lined = result.runs.iter().flat_map(|runs| runs.iter()).any(|run| run.style.underline || run.style.strikethrough);
     let label_italic = font_parts(ctx, id).2 == "italic";
     let mut lines = Vec::with_capacity(result.lines.len());
     // A line after the first at a LineHeight other than 1 sits at the block's whole pixel plus its offset floored, the
@@ -1094,8 +1095,8 @@ fn text_lines(
             top + line.top
         };
         offset += line.height as f32 * factor;
-        let (mut glyphs, runs, pens, starts) = match cached.and_then(|lines| lines.get(index)) {
-            Some((glyphs, runs, pens, starts)) => (glyphs.clone(), runs.clone(), pens.clone(), starts.clone()),
+        let (mut glyphs, runs, pens, starts, ends) = match cached.and_then(|lines| lines.get(index)) {
+            Some((glyphs, runs, pens, starts, ends)) => (glyphs.clone(), runs.clone(), pens.clone(), starts.clone(), ends.clone()),
             None => {
                 // Glyph entries: font index, glyph id, x (px from the pen), ppem (per glyph) and, for
                 // rich text, the 0-based index into `runs`
@@ -1109,6 +1110,7 @@ fn text_lines(
                 // sum of its glyphs' whole-pixel advances ("s" 42.56 px wide from 74 ends at 117, not 116).
                 // The whitespace a wrapped line ends with is outside it (Wrap30: 9 px shorter).
                 let mut segments: Vec<[f64; 3]> = Vec::new();
+                let mut ends: Vec<f64> = Vec::new();
                 let counted = if line.paragraph_end {
                     line.glyphs.len()
                 } else {
@@ -1138,10 +1140,14 @@ fn text_lines(
                         let stretch = glyph.run != segment_run;
                         let start = if stretch { glyph.x } else { segment_x + glyph.pen - segment_pen };
                         let end = if stretch { glyph.x + glyph.end - glyph.pen } else { segment_x + glyph.end - segment_pen };
+                        let exact_end = end;
                         let end = (end + 0.5).floor();
-                        match segments.last_mut() {
-                            Some(current) if current[0] == run => current[2] = end,
-                            _ => segments.push([run, (start + 0.5).floor(), end]),
+                        match (segments.last_mut(), ends.last_mut()) {
+                            (Some(current), Some(exact)) if current[0] == run => (current[2], *exact) = (end, exact_end),
+                            _ => {
+                                segments.push([run, (start + 0.5).floor(), end]);
+                                ends.push(exact_end);
+                            }
                         }
                     }
                     if ellipsis {
@@ -1192,9 +1198,9 @@ fn text_lines(
                 let runs = rich.then(|| Json::Array(segments.iter().map(|s| numbers(s)).collect()));
                 let glyphs = Json::Array(glyphs);
                 if caching {
-                    built.push((glyphs.clone(), runs.clone(), pens.clone(), starts.clone()));
+                    built.push((glyphs.clone(), runs.clone(), pens.clone(), starts.clone(), ends.clone()));
                 }
-                (glyphs, runs, pens, starts)
+                (glyphs, runs, pens, starts, ends)
             }
         };
         // px: the whole device pixel Studio starts the pen at; ux: the unsnapped pen (only when not whole). A
@@ -1261,6 +1267,11 @@ fn text_lines(
         // (render/text.rs field_glow). (A line MaxVisibleGraphemes cuts moves its ellipsis: its glows keep the quarter.)
         if glow_pens && cut.is_none() {
             entry.insert("pens".into(), Json::Array(pens.iter().map(|&(exact, ..)| number(exact)).collect()));
+            // Where each of `runs` ends before it is rounded: its underline's or strikethrough's glow is that wide, the
+            // line itself whole pixels (data/studio/text-glow-lines.json)
+            if lined {
+                entry.insert("ends".into(), numbers(&ends));
+            }
         }
         let (glyphs, runs) = match cut {
             Some(cut) => reveal_line(line, cut, glyphs, runs, result.runs.as_ref().map_or(0, |runs| runs.len()) as u64, &starts, &mut entry),

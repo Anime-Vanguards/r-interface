@@ -179,43 +179,6 @@ fn a_shadow_has_studios_strength() {
     }
 }
 
-/// The filter's weights along one axis on a fine grid, added up from their definition: a Gaussian of half the blur cut at
-/// three times that, under a pixel wide box
-fn weights(blur: f64, step: f64) -> Vec<(f64, f64)> {
-    let sigma = blur / 2.0;
-    let fine = 6000;
-    let gaussian: Vec<(f64, f64)> =
-        (0..fine).map(|k| ((k as f64 + 0.5) / fine as f64 * 6.0 - 3.0, 0.0)).map(|(u, _)| (u * sigma, (-u * u / 2.0).exp())).collect();
-    let total: f64 = gaussian.iter().map(|g| g.1).sum();
-    let reach = 3.0 * sigma + 0.5;
-    let count = (2.0 * reach / step).ceil() as i64;
-    (0..count)
-        .map(|k| {
-            let t = -reach + (k as f64 + 0.5) * 2.0 * reach / count as f64;
-            // The box spread over the grid's own step
-            let w: f64 = gaussian.iter().filter(|(g, _)| (t - g).abs() < 0.5).map(|g| g.1).sum();
-            (t, w / total * 2.0 * reach / count as f64)
-        })
-        .collect()
-}
-
-/// An underline's glow is its rect under that filter
-#[test]
-fn a_lines_glow_is_its_rect_under_the_filter() {
-    let half = [14.0, 1.5];
-    for blur in [2.0, 6.0, 15.0] {
-        // (cells of a sixteenth or a thirty-second of a pixel, so the rect's sides lie between cells)
-        let filter = weights(blur, if blur > 10.0 { 1.0 / 16.0 } else { 1.0 / 32.0 });
-        let whole: f64 = filter.iter().map(|w| w.1).sum();
-        for p in [[0.0, 0.0], [-13.0, -1.0], [13.5, 0.5], [-15.0, 2.0], [3.0, 4.5], [17.0, -3.0], [-14.0, 1.5]] {
-            let along = |axis: usize| filter.iter().filter(|(d, _)| (p[axis] + d).abs() < half[axis]).map(|w| w.1).sum::<f64>() / whole;
-            let (share, sum) = (line_glow_share(p, half, blur), along(0) * along(1));
-            assert!((share - sum).abs() < 0.25 / 255.0, "blur {blur} at {p:?}: {share}, {sum} added up");
-        }
-        assert_eq!(line_glow_share([half[0] + line_glow_reach(blur), 0.0], half, blur), 0.0);
-    }
-}
-
 /// Studio's pixels left of the straight stem of a letter (data/studio/text-glow.json), white on black: the glow at a distance
 /// from the outline at device scales of 1, 1.25, 2 and 3, for text sizes and blurs whose glow the glyph's field holds and
 /// for ones it cuts

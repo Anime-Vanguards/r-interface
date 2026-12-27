@@ -93,7 +93,7 @@ A shadow is the frame's shape, with its corners, grown by `Spread`, moved by `Of
   - It goes no further than the glyph's field allows: `22.5 / 56` of the text size, or `22.5 / 34` for a text smaller than 56 device pixels.
   - Its strength is that of a box in its middle, blurred like a frame's shadow (here `BlurRadius` counts as device pixels; the box's size, 0.3 by 0.6 text sizes, is fitted to the recording): 0.9 at a `BlurRadius` of 0.18 text sizes, 0.35 at half a text size. The glyph, its font and its weight don't matter.
 
-  Color emoji glow from one field per color layer, in the layer's own color. Rich-text underlines and strikethroughs glow like their rect under a Gaussian blur of `σ`, seen through each pixel's box; Studio's fade differently. A `<mark>` highlight does not glow and lies under the glow, which tints it.
+  Color emoji glow from one field per color layer, in the layer's own color. A rich-text underline or strikethrough glows as a frame of its size and place casts a shadow, with a `BlurRadius` of `3 / scale` device pixels for each of the text's and the strength of the letters' glow (`data/studio/text-glow-lines.json`, at device scales of 1, 1.5, 2 and 3). A `<mark>` highlight does not glow and lies under the glow, which tints it.
 
 Fixtures: `shadows*`, `shadow-probe-*`.
 

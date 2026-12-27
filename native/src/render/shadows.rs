@@ -1,6 +1,6 @@
 //! What a UIShadow paints: the shadow of a rounded box, blurred by BlurRadius. Every shadow the renderer draws asks these
 //! functions (scene_draw.rs's layers, also the ones their frame cuts), and the shadow of a text (Mode = Text) asks
-//! [`Glow`] for its glyphs and `line_glow_share` for its underlines; the shader draws only a turned frame's shadow without
+//! [`Glow`] for its glyphs and [`LineGlow`] for its underlines; the shader draws only a turned frame's shadow without
 //! blur, from [`bare_outline`].
 //!
 //! Measured in Studio 0.751 (data/studio/shadow-shapes.json): a straight side of a large box fades as if blurred by a
@@ -8,7 +8,7 @@
 //! 3 standard deviations, taken at each pixel's centre. A whole box is not blurred: Studio scales one outline and gives
 //! each of its copies the strength of a straight side as far out ([`shadow_parts`]). So a shadow is stronger beside a
 //! corner than a blur would make it, a small or thin box's has creases along its middle lines, and a long thin box's is
-//! fainter towards its ends. The glow of a text's underlines is still a blur, through each pixel's box as well ([`Filter`]).
+//! fainter towards its ends.
 use super::coverage::quadrant_radius;
 use super::edges::{TIE, corner_edge};
 
@@ -189,17 +189,38 @@ impl Glow {
 /// The distances a glyph's field holds, in its texels: from 25 outside the outline to 25 inside
 pub const GLOW_FIELD_RANGE: f64 = 50.0;
 
-/// How far past an underline's or a strikethrough's rect its glow can paint, in device pixels: the cut Gaussian's reach and
-/// half the pixel.
-pub fn line_glow_reach(blur: f64) -> f64 {
-    if blur > 0.0 { Filter::new(blur).reach } else { 0.0 }
+/// The glow of a text's underline or strikethrough (Mode = Text): the shadow a frame of the line's rect would have
+/// ([`shadow_parts`]), with a BlurRadius of its own and the strength of the letters' glow.
+///
+/// Measured on 176 lines at device scales of 1, 1.5, 2 and 3 (data/studio/text-glow-lines.json, from the scenes
+/// text-glow-line-ends.luau and text-glow-line-wide.luau beside it): the shadow is that of a BlurRadius of 3 / scale device
+/// pixels for each GUI pixel of the text's, so like the letters' glow it is narrower at a higher scale. How strong it is in
+/// all doesn't depend on the line but on its text's size, by [`Glow`]'s rule. The rect is as thick as the line (whole GUI
+/// pixels) and as long as its run's exact advances, from a whole device pixel on.
+#[derive(Clone, Copy)]
+pub struct LineGlow {
+    /// The BlurRadius a frame's shadow as wide would have, in device pixels
+    blur: f64,
+    scale: f64,
+    strength: f64,
 }
 
-/// The share of its full strength, 0 to 1, that the glow of an underline or a strikethrough has at `p` from the middle of
-/// the line's rect, `half` its size: the rect blurred. (Studio's is another one: neither this nor a frame's shadow fits it)
-pub fn line_glow_share(p: [f64; 2], half: [f64; 2], blur: f64) -> f64 {
-    let filter = Filter::new(blur);
-    filter.span(p[0].abs(), half[0]) * filter.span(p[1].abs(), half[1])
+impl LineGlow {
+    /// `blur`: BlurRadius in GUI pixels, `scale` device pixels each; `size`: the run's text size in device pixels
+    pub fn new(blur: f64, scale: f64, size: f64) -> Self {
+        Self { blur: 3.0 * blur / scale, scale, strength: Glow::new(blur, scale, size).strength }
+    }
+
+    /// How far past the line's rect it can paint, in device pixels
+    pub fn reach(&self) -> f64 {
+        shadow_reach(self.blur)
+    }
+
+    /// The share of the shadow's full strength, 0 to 1, that the glow has at `p` from the middle of the line's rect, `half`
+    /// its size, in device pixels. What the Gaussian loses by its cut stays lost: 254 levels of 255 at most
+    pub fn share(&self, p: [f64; 2], half: [f64; 2]) -> f64 {
+        KEPT * self.strength * shadow_parts(p, half, [0.0; 4], self.blur, self.scale).1
+    }
 }
 
 /// A shadow's alpha byte at a pixel: its share there (cut by its frame's edge if it is) times its opacity
@@ -207,19 +228,15 @@ pub fn shadow_byte(share: f64, opacity: f64) -> u8 {
     (share * opacity * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-/// The filter an underline's glow is blurred with along one axis: a Gaussian of `sigma` cut off at CUT of them and scaled back
-/// to a whole, then a pixel wide box. A frame's shadow takes its strengths from the Gaussian alone
+/// The Gaussian a shadow takes its strengths from: of `sigma`, cut off at CUT of them and scaled back to a whole
 struct Filter {
     sigma: f64,
-    /// How far from its middle the filter reaches
-    reach: f64,
     normal: &'static [Normal],
 }
 
 impl Filter {
     fn new(blur: f64) -> Self {
-        let sigma = blur / 2.0;
-        Self { sigma, reach: CUT * sigma + 0.5, normal: normal_table() }
+        Self { sigma: blur / 2.0, normal: normal_table() }
     }
 
     /// The cut Gaussian's share at or below `t`
@@ -234,18 +251,6 @@ impl Filter {
         }
     }
 
-    /// The integral of `gaussian_below` up to `t`
-    fn gaussian_sum(&self, t: f64) -> f64 {
-        let u = t / self.sigma;
-        if u <= -CUT {
-            0.0
-        } else if u >= CUT {
-            t
-        } else {
-            self.sigma * (self.normal_at(u, |n| (n.sum, n.below)) - self.normal[0].sum - TAIL * (u + CUT)) / KEPT
-        }
-    }
-
     /// The table's value at `u`, -CUT to CUT, by the cubic through the two entries beside it: `of` gives an entry's
     /// value and its slope
     fn normal_at(&self, u: f64, of: impl Fn(&Normal) -> (f64, f64)) -> f64 {
@@ -255,23 +260,6 @@ impl Filter {
         let ((a, da), (b, db)) = (of(&self.normal[k]), of(&self.normal[k + 1]));
         let s = 1.0 - t;
         a * s * s * (1.0 + 2.0 * t) + b * t * t * (1.0 + 2.0 * s) + STEP * s * t * (da * s - db * t)
-    }
-
-    /// The share of the filter about a point `t` inside a straight edge (below 0: outside it) that the edge's side
-    /// takes: 0.5 on the edge, and what is missing on one side of it is there on the other
-    fn inside(&self, t: f64) -> f64 {
-        if t > 0.0 {
-            1.0 - self.inside(-t)
-        } else if t <= -self.reach {
-            0.0
-        } else {
-            self.gaussian_sum(t + 0.5) - self.gaussian_sum(t - 0.5)
-        }
-    }
-
-    /// The share of the filter about `t` that lies between -`half` and `half`
-    fn span(&self, t: f64, half: f64) -> f64 {
-        (self.inside(half - t) + self.inside(half + t) - 1.0).max(0.0)
     }
 
     /// How strong the shadow of a box is that is `half` deep on one of its axes: such that a long bar of that half height
@@ -285,25 +273,23 @@ impl Filter {
     }
 }
 
-/// The normal distribution at one place: its share below it, its density, and the integral of the share up to it
+/// The normal distribution at one place: its share below it, and its density
 struct Normal {
     below: f64,
     density: f64,
-    sum: f64,
 }
 
 /// How far apart the table's entries are, in standard deviations: its cubics are exact to about 1e-12
 const STEP: f64 = 1.0 / 128.0;
 
-/// The normal distribution from -CUT to CUT: a shadow asks for it up to three times a pixel, a line's glow eight
+/// The normal distribution from -CUT to CUT: a shadow asks for it up to three times a pixel
 fn normal_table() -> &'static [Normal] {
     static TABLE: std::sync::OnceLock<Vec<Normal>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         (0..=(2.0 * CUT / STEP) as usize)
             .map(|k| {
                 let u = k as f64 * STEP - CUT;
-                let (below, density) = (normal_below(u), normal_density(u));
-                Normal { below, density, sum: u * below + density }
+                Normal { below: normal_below(u), density: normal_density(u) }
             })
             .collect()
     })

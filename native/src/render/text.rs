@@ -1,6 +1,6 @@
 //! Exported, FreeType-shaped text. No native font substitution or reshaping occurs here.
 //! Arithmetic and draw order follow Studio's measured text pipeline (notes/text.md).
-use super::shadows::Glow;
+use super::shadows::{Glow, LineGlow};
 use crate::assets::{AssetStore, GlyphKey};
 use serde_json::Value;
 use std::{fmt, sync::Arc};
@@ -73,6 +73,8 @@ struct Line {
     ox: f64,
     baseline: f64,
     runs: Vec<Value>,
+    /// Each run's exact end, for its lines' glow (the line's `ends`, export.rs)
+    ends: Vec<Value>,
     main: Placement,
     placements: Vec<Placement>,
 }
@@ -329,16 +331,15 @@ fn placements(text: &Value, fonts: &Value, rotated: bool, device_scale: f64) -> 
                 copy.baseline += top + asc;
             }
         }
-        if let Some(main) = main {
-            if !arr(&line["runs"]).is_empty() {
-                lines.push(Line {
-                    ox,
-                    baseline: top + asc,
-                    runs: arr(&line["runs"]).to_vec(),
-                    main,
-                    placements: local.clone(),
-                });
-            }
+        if let Some(main) = main.filter(|_| !arr(&line["runs"]).is_empty()) {
+            lines.push(Line {
+                ox,
+                baseline: top + asc,
+                runs: arr(&line["runs"]).to_vec(),
+                ends: arr(&line["ends"]).to_vec(),
+                main,
+                placements: local.clone(),
+            });
         }
         out.extend(local);
     }
@@ -893,7 +894,7 @@ enum Decoration {
     Underline,
     Strike,
 }
-/// A decoration's rect (device px, in the text's own space), the same with the line's exact thickness (a text
+/// A decoration's rect (device px, in the text's own space), the same with the line's exact thickness and end (a text
 /// shadow's glow surrounds that one), its run and the device px a glyph-field texel of its run's text size spans
 /// (field_glow's k)
 struct DecorationRect {
@@ -908,7 +909,7 @@ struct DecorationRect {
 fn decorations(text: &Value, fonts: &Value, lines: &[Line], scale: f64) -> Vec<DecorationRect> {
     let mut out = Vec::new();
     for line in lines {
-        for segment in &line.runs {
+        for (index, segment) in line.runs.iter().enumerate() {
             let ri = num(&segment[0], 0.0) as usize;
             let run = &text["runs"][ri];
             let rx0 = num(&segment[1], 0.0);
@@ -928,17 +929,18 @@ fn decorations(text: &Value, fonts: &Value, lines: &[Line], scale: f64) -> Vec<D
             let t = (size / scale / 20.0 - 1e-9).ceil() * scale;
             let l = line.ox + rx0;
             let r = line.ox + rx1;
+            let end = line.ox + line.ends.get(index).map_or(rx1, |end| num(end, rx1));
             let k = size * p.scale / 56.0;
             let mut push = |kind, rect, exact| out.push(DecorationRect { kind, rect, exact, run: ri, k });
             if run["mark"].is_object() && alpha(&run["mark"]) > 0.0 {
                 push(Decoration::Mark, [l, top, r, top + size], [l, top, r, top + size]);
             }
             if run["underline"].as_bool() == Some(true) {
-                push(Decoration::Underline, [l, top + size - t.floor().max(1.0), r, top + size], [l, top + size - t, r, top + size]);
+                push(Decoration::Underline, [l, top + size - t.floor().max(1.0), r, top + size], [l, top + size - t, end, top + size]);
             }
             if run["strike"].as_bool() == Some(true) {
                 let y = top + (size / 2.0).ceil() + 1.0;
-                push(Decoration::Strike, [l, y, r, y + t.ceil().max(1.0)], [l, y, r, y + t]);
+                push(Decoration::Strike, [l, y, r, y + t.ceil().max(1.0)], [l, y, end, y + t]);
             }
         }
     }
@@ -2187,15 +2189,14 @@ fn lit_quad([x0, y0, x1, y1]: [f64; 4], bitmap: &GlyphBitmap, k: f64, reach: f64
     // (f64::max passes over a NaN: a glyph without a size keeps its quad)
     [x0.max(x0 + cx), y0.max(y0 + cy), x1.min(x1 - cx), y1.min(y1 - cy)]
 }
-/// An underline's or a strikethrough's glow under a text shadow of blur `width` (device px): the line's exact rect,
-/// blurred (shadows.rs line_glow_share), at `alpha` (0 to 255). The alpha bytes over the rect and the glow's reach on
+/// An underline's or a strikethrough's glow under a text shadow: the share `glow` gives about the line's exact rect
+/// (shadows.rs LineGlow), at `alpha` (0 to 255). The alpha bytes over the rect and the glow's reach on
 /// whole pixels, as (x, y, w, h, bytes). None for a line that is nowhere (a font without metrics).
-fn decoration_glow(exact: [f64; 4], width: f64, alpha: u32) -> Result<(i64, i64, usize, usize, Vec<u8>), TextError> {
-    let [l, t, r, b] = exact;
-    if r <= l || b <= t || alpha == 0 || width <= 0.0 || exact.iter().any(|v| !v.is_finite()) {
+fn decoration_glow(exact: [f64; 4], glow: LineGlow, alpha: u32) -> Result<(i64, i64, usize, usize, Vec<u8>), TextError> {
+    let ([l, t, r, b], reach) = (exact, glow.reach());
+    if r <= l || b <= t || alpha == 0 || reach <= 0.0 || exact.iter().any(|v| !v.is_finite()) {
         return Ok((0, 0, 0, 0, Vec::new()));
     }
-    let reach = super::shadows::line_glow_reach(width);
     let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
     let (x0, y0) = ((l - reach).floor() as i64, (t - reach).floor() as i64);
     let (w, h) = (((r + reach).ceil() as i64 - x0) as usize, ((b + reach).ceil() as i64 - y0) as usize);
@@ -2203,7 +2204,7 @@ fn decoration_glow(exact: [f64; 4], width: f64, alpha: u32) -> Result<(i64, i64,
     for (i, byte) in bytes.iter_mut().enumerate() {
         let (px, py) = (x0 + (i % w) as i64, y0 + (i / w) as i64);
         let p = [px as f64 + 0.5 - cx, py as f64 + 0.5 - cy];
-        let share = super::shadows::line_glow_share(p, [(r - l) / 2.0, (b - t) / 2.0], width);
+        let share = glow.share(p, [(r - l) / 2.0, (b - t) / 2.0]);
         *byte = super::shadows::shadow_byte(share, alpha as f64 / 255.0);
     }
     Ok((x0, y0, w, h, bytes))
@@ -2295,11 +2296,13 @@ fn field_glow(
             None => points,
         }
     };
-    let reach = super::shadows::line_glow_reach(width);
+    // (each line's glow is as strong as its own run's text size makes it, `k` 56ths of it; all reach as far)
+    let line = |d: &DecorationRect| LineGlow::new(width / scale, scale, d.k * 56.0);
     let bounds = fields.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, f| {
         corners(f).iter().fold(b, |b, [x, y]| [b[0].min(*x), b[1].min(*y), b[2].max(*x), b[3].max(*y)])
     });
     let bounds = decor.iter().fold(bounds, |b, d| {
+        let reach = line(d).reach();
         [b[0].min(d.exact[0] - reach), b[1].min(d.exact[1] - reach), b[2].max(d.exact[2] + reach), b[3].max(d.exact[3] + reach)]
     });
     let (lx, ly) = (bounds[0].floor(), bounds[1].floor());
@@ -2321,7 +2324,7 @@ fn field_glow(
     }
     let line_glow = |layer: &mut [f64], d: &DecorationRect| -> Result<(), TextError> {
         let va = (255.0 * opacity).round().max(0.0) as u32;
-        let (x0, y0, w, _, bytes) = decoration_glow(d.exact, width, va)?;
+        let (x0, y0, w, _, bytes) = decoration_glow(d.exact, line(d), va)?;
         for (i, a) in bytes.iter().enumerate() {
             let (x, y) = (x0 + (i % w) as i64, y0 + (i / w) as i64);
             blend(layer, lw, lh, x - lx as i64, y - ly as i64, rgb, *a as f64 / 255.0);
@@ -3395,8 +3398,8 @@ mod tests {
     /// No glow for an empty line or a clear shadow
     #[test]
     fn an_empty_line_or_a_clear_shadow_has_no_glow() {
-        assert!(decoration_glow([0.0, 0.0, 0.0, 3.0], 4.0, 255).unwrap().4.is_empty());
-        assert!(decoration_glow([0.0, 0.0, 30.0, 3.0], 4.0, 0).unwrap().4.is_empty());
+        assert!(decoration_glow([0.0, 0.0, 0.0, 3.0], LineGlow::new(4.0, 1.0, 20.0), 255).unwrap().4.is_empty());
+        assert!(decoration_glow([0.0, 0.0, 30.0, 3.0], LineGlow::new(4.0, 1.0, 20.0), 0).unwrap().4.is_empty());
     }
     /// A line with an end that is nowhere has no glow, and one past what a text may have is an error
     #[test]
@@ -3404,9 +3407,9 @@ mod tests {
         for (side, value) in [(1, f64::NAN), (3, f64::NEG_INFINITY), (3, f64::INFINITY), (0, f64::NEG_INFINITY), (2, f64::NAN)] {
             let mut rect = [0.0, 0.0, 31.0, 3.0];
             rect[side] = value;
-            assert!(decoration_glow(rect, 4.0, 255).unwrap().4.is_empty(), "{side}: {value}");
+            assert!(decoration_glow(rect, LineGlow::new(4.0, 1.0, 20.0), 255).unwrap().4.is_empty(), "{side}: {value}");
         }
-        assert!(decoration_glow([0.0, 0.0, 1e12, 1e12], 4.0, 255).is_err());
+        assert!(decoration_glow([0.0, 0.0, 1e12, 1e12], LineGlow::new(4.0, 1.0, 20.0), 255).is_err());
     }
     /// No bitmap larger than a text may have is allocated: not a buffer's, and not a mark's, an underline's or a
     /// strikethrough's of a font so large that its lines alone are past it
@@ -3441,6 +3444,49 @@ mod tests {
         assert_eq!((strike.rect[3] - strike.rect[1], strike.exact[3] - strike.exact[1]), (2.0, 1.5));
         assert_eq!(strike.rect[1], strike.exact[1]);
         assert!(found.iter().all(|d| d.run == 0 && (d.k - 30.0 / 56.0).abs() < 1e-12));
+        // and its exact end, where the line itself ends on a whole pixel
+        let mut ended = text.clone();
+        ended["lines"][0]["ends"] = serde_json::json!([39.625]);
+        let (_, lines) = placements(&ended, &fonts, false, 1.5);
+        for (ended, d) in decorations(&ended, &fonts, &lines, 1.5).iter().zip(&found).skip(1) {
+            assert_eq!((ended.rect, ended.exact[0], ended.exact[2]), (d.rect, d.exact[0], d.exact[2] - 0.375));
+        }
+    }
+    /// Studio's pixels in the glow of underlines and strikethroughs that no letter is near (data/studio/text-glow-lines.json),
+    /// white on black: across the middle and past the ends and corners of long and short lines, at device scales of 1, 1.5,
+    /// 2 and 3
+    #[test]
+    fn a_lines_glow_has_studios_pixels() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio/text-glow-lines.json");
+        let recorded: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"lineGap":0,"weight":700}]);
+        let assets = AssetStore::new(std::env::temp_dir(), true);
+        let mut wrong = std::collections::BTreeMap::new();
+        for line in recorded["lines"].as_array().unwrap() {
+            let [scale, text_size, blur, width] = ["scale", "textSize", "blur", "width"].map(|key| line[key].as_f64().unwrap());
+            let strike = line["strike"] == true;
+            let size = (text_size * scale).floor();
+            // (a letter the line doesn't show holds its place)
+            let node = serde_json::json!({"text":{"size":size,"runs":[{"underline":!strike,"strike":strike}],"lines":[{
+                "x":0,"px":0,"top":0,"shown":0,"glyphs":[[0,2,0,(size + 1.0) / 1.2,0]],"runs":[[0,0,(width + 0.5).floor()]],"ends":[width]
+            }]}});
+            let quads = text_shadow(&node, &fonts, &assets, scale, [255.0; 3], 1.0, blur * scale).unwrap();
+            assert_eq!(quads.len(), 1);
+            let (quad, thick) = (&quads[0], (text_size / 20.0).ceil() * scale);
+            let middle = if strike { (size / 2.0).ceil() + 1.0 + thick / 2.0 } else { size - thick / 2.0 };
+            let count = wrong.entry((scale * 100.0) as u32).or_insert((0, 0));
+            for pixel in line["pixels"].as_array().unwrap() {
+                let [x, y, level] = [0, 1, 2].map(|i| pixel[i].as_f64().unwrap());
+                let (i, j) = (x - 0.5 - quad.x, y + middle - 0.5 - quad.y);
+                assert_eq!((i.fract(), j.fract()), (0.0, 0.0), "{line}");
+                let inside = i >= 0.0 && j >= 0.0 && i < f64::from(quad.width) && j < f64::from(quad.height);
+                let drawn = if inside { quad.rgba[(j as usize * quad.width as usize + i as usize) * 4 + 3] } else { 0 };
+                let off = (f64::from(drawn) - level).abs();
+                (count.0, count.1) = (count.0 + usize::from(off > 1.0), count.1 + 1);
+            }
+        }
+        assert_eq!(wrong.keys().copied().collect::<Vec<_>>(), [100, 150, 200, 300]);
+        assert!(wrong.values().all(|(off, _)| *off == 0), "pixels more than a level off, and of how many, by scale: {wrong:?}");
     }
     #[test]
     fn coverage_distances_place_the_edge_within_a_pixel() {

@@ -705,7 +705,7 @@
 			"status": "ok"
 		},
 		"fast/edit/shadow-probe-glow-marks": {
-			"digest": "91d6095773f5f8e795b117d394177784c28157011be72e147cd4bd400c385ada",
+			"digest": "3ce70e5ea6fb3794d8e0afa39141fb125fa54a45a041578bde68b52421bf6e3a",
 			"status": "ok"
 		},
 		"fast/edit/shadow-probe-glow-pens": {
@@ -765,7 +765,7 @@
 			"status": "ok"
 		},
 		"fast/edit/shadow-probe-text": {
-			"digest": "285dbb8a7abc118953a181a8b6737985fc6daba822c9afb97a8311fd9d745132",
+			"digest": "e5e38f9b8cba2f3c657cf56342317df358c9740782276865ed6ac40de273ce91",
 			"status": "ok"
 		},
 		"fast/edit/shadow-probe-text2": {
@@ -2057,7 +2057,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/shadow-probe-glow-marks": {
-			"digest": "afe2bcb57b83b8847da75e422a3697e5b7c4ae136c8eeedba697b3e489d4d330",
+			"digest": "fa3d6e7dd05d0633e0833274be63d940193fd8380b2f60413764ac270cf738c8",
 			"status": "ok"
 		},
 		"fixtures/edit/shadow-probe-glow-pens": {
@@ -2117,7 +2117,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/shadow-probe-text": {
-			"digest": "2e9999702f2629504fcb6194a948622a102965ceb3b26196a3c3be2d7e0455ea",
+			"digest": "c42cc381faae58b2edb3d8daca077f1e7757cac343b2dc8df533d34bc9178edb",
 			"status": "ok"
 		},
 		"fixtures/edit/shadow-probe-text2": {
@@ -3397,7 +3397,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/shadow-probe-glow-marks": {
-			"digest": "718403411596c3dfdd81f2ae9371f2f95291777ed431391a50a6c0b1c9d85070",
+			"digest": "ec3157e9a72ca2e25a5ce1879bdbe6ef1f43342044f86875a9864222c5015962",
 			"status": "ok"
 		},
 		"fixtures/play/shadow-probe-glow-pens": {
@@ -3457,7 +3457,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/shadow-probe-text": {
-			"digest": "c50b18b460f906debb7788d6d30157f11b5bd713d5b3bbffb9ea45c906c9a15f",
+			"digest": "3bd652669db82f67254deaa0801406c16318c40beebb0d3cde21a39d2417fbc2",
 			"status": "ok"
 		},
 		"fixtures/play/shadow-probe-text2": {
@@ -4273,7 +4273,7 @@
 			"status": "live"
 		}
 	},
-	"recorded": "2026-12-27T14:28:28.648Z",
+	"recorded": "2026-12-27T18:38:20.703Z",
 	"fonts": {
 		"frozen": "2026-10-09T23:43:34.099Z",
 		"studio": "version-2366ba214ec740ca",
