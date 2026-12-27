@@ -3152,7 +3152,7 @@ impl DrawPreparer {
                 let covered = if !rounded || radius <= 0. || half[0] - p[0].abs() > deep && half[1] - p[1].abs() > deep {
                     1.
                 } else {
-                    super::coverage::turned_corner_value(at, half, radius, place, block)
+                    super::coverage::corner_value(at, half, radius, place, 1., block)
                 };
                 if covered <= 0. {
                     continue;

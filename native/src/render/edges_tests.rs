@@ -1,7 +1,7 @@
 //! The edges of rounded shapes and border strokes: the edge functions, a corner's shader twin, and the shapes they make.
 use super::super::coverage::{
-    corner_blocks_enabled, corner_coverage, corner_values, own_side, place_stroke, quadrant_radius, stroke_alpha_byte, stroke_follows_blocks, stroke_reach,
-    turned_corner_value,
+    corner_blocks_enabled, corner_coverage, corner_value, corner_values, own_side, place_stroke, quadrant_radius, stroke_alpha_byte, stroke_follows_blocks,
+    stroke_reach,
 };
 use super::super::geometry::{IDENTITY, Rect, Transform, grid_span, invert};
 use super::super::shader_eval::{Shader, Value};
@@ -213,7 +213,7 @@ fn the_shader_has_the_same_edges() {
         (quadrant_radius(own[0], own[1], radii) <= 0.0).then_some(if inside { 1.0 } else { 0.0 })
     };
     // A turned fill's corner in the shader takes its slope per 2 x 2 block of screen pixels, as a turned gradient's fill does on
-    // the CPU (turned_corner_value), centred on (40.25, 30) or on a pixel's centre, where many lie on a line between two quarters
+    // the CPU (corner_value), centred on (40.25, 30) or on a pixel's centre, where many lie on a line between two quarters
     for turn in [0.0_f64, 8f64.recip().atan().to_degrees(), 30.0, 90.0, -65.0, 180.0] {
         let (s, c) = turn.to_radians().sin_cos();
         let m = [c, -s, s, c];
@@ -240,7 +240,7 @@ fn the_shader_has_the_same_edges() {
                 ];
                 let glsl = shader.float("cornerCoverageBlock", &args) as f64;
                 let own = [p[0] + side[0], p[1] + side[1]];
-                let covered = square(p, own).unwrap_or_else(|| turned_corner_value(at, half, quadrant_radius(own[0], own[1], radii), place, Some([0, 0])));
+                let covered = square(p, own).unwrap_or_else(|| corner_value(at, half, quadrant_radius(own[0], own[1], radii), place, 1.0, Some([0, 0])));
                 assert!((glsl - covered).abs() <= 1e-4, "{glsl} in the shader, {covered} on the CPU at {at:?}, turned {turn}");
             }
         }

@@ -1797,6 +1797,56 @@ mod slice_scale_tests {
 }
 
 #[cfg(test)]
+mod corner_tests {
+    use super::super::{coverage, geometry};
+    use super::*;
+    /// Studio's pixels (data/studio/slice-corners.json) of unturned white 9-slices and frames under a UICorner whose radii differ:
+    /// a slice's small parts, whose radii pass their middle, pixel centres on that middle, and the last pixel of a corner of radius 0
+    #[test]
+    fn a_square_corner_and_a_block_across_two_corners_are_studios() {
+        if !coverage::corner_blocks_enabled() {
+            return;
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let recorded: Value = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio/slice-corners.json")).unwrap()).unwrap();
+        let scale = recorded["scale"].as_f64().unwrap();
+        let mut off = Vec::new();
+        for shape in recorded["shapes"].as_array().unwrap() {
+            let node = &shape["node"];
+            let raw = a(&node["rect"], [0.; 4]).map(|v| v * scale);
+            let radii = a(&node["corner"], [0.; 4]).map(|v| v * scale);
+            // Each part of a slice, or the frame, on its snapped pixels: where they start, how wide a row is, and their mask
+            let mask = |edges: [f64; 4], span: Option<[f64; 2]>| {
+                let [x0, y0, x1, y1] = edges.map(|v| geometry::snap_device(v, scale));
+                let (w, h, block) = ((x1 - x0) as usize, (y1 - y0) as usize, coverage::block_place(x0, y0));
+                let values: Vec<f64> = match span {
+                    Some(span) => quad_corner_mask(w, h, span, radii, block).into_iter().map(f64::from).collect(),
+                    None => coverage::corner_coverage_region_on_screen(w as u32, h as u32, radii, raw[2].min(raw[3]) / 2., 0, 0, w as u32, h as u32, block),
+                };
+                (x0 as i64, y0 as i64, w as i64, h as i64, values)
+            };
+            let masks: Vec<_> = if node["image"].is_object() {
+                let quads = image_quads(&node["image"], [64, 64], raw, scale, 1.);
+                quads.iter().map(|q| mask([q.x0, q.y0, q.x1, q.y1], Some(q.mask.unwrap()))).collect()
+            } else {
+                vec![mask([raw[0], raw[1], raw[0] + raw[2], raw[1] + raw[3]], None)]
+            };
+            let wrong = shape["pixels"].as_array().unwrap().iter().filter(|pixel| {
+                let [x, y, level] = [0, 1, 2].map(|i| pixel[i].as_i64().unwrap());
+                let inside = masks.iter().find(|(l, t, w, h, _)| (0..*w).contains(&(x - l)) && (0..*h).contains(&(y - t)));
+                let drawn = inside.map_or(0., |(l, t, w, _, values)| values[((y - t) * w + x - l) as usize] * 255.);
+                (drawn - level as f64).abs() > 2.
+            });
+            match wrong.count() {
+                0 => {}
+                count => off.push(format!("{}: {count}", shape["shape"])),
+            }
+        }
+        assert!(off.is_empty(), "shapes with pixels more than 2 levels off: {off:?}");
+    }
+}
+
+#[cfg(test)]
 mod texture_mask_tests {
     use super::*;
     /// A rounded image in a CanvasGroup texture is masked as on the screen
