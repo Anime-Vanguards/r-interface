@@ -1,5 +1,10 @@
 # r-interface — Offline Renderer for Roblox UI
 
+> [!IMPORTANT]
+> **Want to discuss R3 (r-object, r-engine and r-interface) or talk to the maintainers?**
+> 1. Join the [Roblox OSS Community server on Discord](https://discord.gg/W9MGtuwdcG).
+> 2. Write in the [r-object * r-engine * r-interface project thread](https://discord.com/channels/385151591524597761/1568358295247388672).
+
 `r-interface` runs Roblox UI code in an emulated engine outside Roblox, lays it out to match Roblox Studio, and renders it at Studio's device scale. It supports UI Labs, Flipbook, Vide, React/Roact, and Fusion stories, raw Luau modules, saved `.rbxm`/`.rbxmx` trees, and test fixtures.
 
 All layout and compositing rules are calibrated against lossless Roblox Studio captures and numeric dumps, so humans and coding agents can preview, test, and debug UI without opening Studio.
