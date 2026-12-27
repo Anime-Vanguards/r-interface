@@ -1,10 +1,19 @@
 //! The edges of rounded shapes and border strokes: the edge functions, a corner's shader twin, and the shapes they make.
 use super::super::coverage::{
-    border_stroke_alpha, corner_blocks_enabled, corner_coverage, corner_values, own_side, quadrant_radius, stroke_alpha_byte, stroke_follows_blocks, turned_corner_value,
+    corner_blocks_enabled, corner_coverage, corner_values, own_side, place_stroke, quadrant_radius, stroke_alpha_byte, stroke_follows_blocks, stroke_reach,
+    turned_corner_value,
 };
-use super::super::geometry::{IDENTITY, Rect, grid_span, invert};
+use super::super::geometry::{IDENTITY, Rect, Transform, grid_span, invert};
 use super::super::shader_eval::{Shader, Value};
 use super::*;
+
+/// The coverage of a stroke at `position` (coverage.rs border_stroke_alpha)
+#[allow(clippy::too_many_arguments)]
+fn border_stroke_alpha(
+    rect: Rect, radii: [f64; 4], limit: f64, width: f64, position: &str, joins: &str, grid: [i32; 2], size: [u32; 2], to_local: Transform, scale: f64,
+) -> Vec<f32> {
+    super::super::coverage::border_stroke_alpha(rect, radii, limit, width, stroke_reach(position, width), joins, grid, size, to_local, scale)
+}
 
 const POSITIONS: [&str; 3] = ["Outer", "Center", "Inner"];
 const JOINS: [&str; 3] = ["Round", "Bevel", "Miter"];
@@ -87,11 +96,7 @@ impl Stroke {
                         // (its bevels are as long as the stroke is wide, and beside a round frame at most half the hole's side;
                         // a square corner beside round ones has none)
                         ("Bevel", "Inner") => {
-                            let legs = match r > 0.0 {
-                                true => inward.min(hw - inward).min(hh - inward),
-                                false if self.is_square() => inward,
-                                false => 0.0,
-                            };
+                            let legs = if r > 0.0 || self.is_square() { inward.min(hw - inward).min(hh - inward) } else { 0.0 };
                             (in_box(0.0, r), in_box(-inward, 0.0) && u + v > 2.0 * inward + legs)
                         }
                         // The bevel cuts the stroke's outer corner off
@@ -292,7 +297,7 @@ fn a_mirrored_or_turned_shape_has_the_same_edges() {
                 // (a soft outer edge beside a square corner of the hole follows the screen's 2 x 2 blocks, which a mirror does
                 // not keep)
                 let inward = [0.0, 1.25, 2.5][POSITIONS.iter().position(|p| *p == position).unwrap()];
-                if stroke_follows_blocks(radii, 13.0, [2.5 - inward, inward], position, joins) {
+                if stroke_follows_blocks(radii, 13.0, [2.5 - inward, inward], joins) {
                     continue;
                 }
                 // (a 50 x 40 field with the rect at (6.1875, 5.375), 31.5 x 25.25: no hard edge, cut or middle goes through a pixel's
@@ -341,7 +346,7 @@ fn moving_a_shape_by_whole_pixels_moves_its_edges() {
                         assert_eq!(stroke(radii, 2.0 * mx, 2.0 * my, position, joins), still, "{name}, twice");
                         let same = stroke(radii, mx, my, position, joins) == still;
                         let inward = [0.0, 0.75, 1.5][POSITIONS.iter().position(|p| *p == position).unwrap()];
-                        let follows = stroke_follows_blocks(radii, 10.5, [1.5 - inward, inward], position, joins);
+                        let follows = stroke_follows_blocks(radii, 10.5, [1.5 - inward, inward], joins);
                         assert!(same || follows, "{name}");
                         moved[usize::from(same)] += 1;
                     }
@@ -566,6 +571,35 @@ fn a_small_corners_inner_stroke_stops_at_the_box() {
             assert_eq!([4, 20].map(|x| alpha[12 * 25 + x] > 0.0), [past || joins == "Bevel"; 2], "{joins} {radius}");
         }
     }
+}
+
+/// A BorderOffset moves a stroke's two edges and nothing else: around a square frame they lie at the offset and the stroke's
+/// reach, a Round corner of a rounded one keeps its centre, and past it is square
+#[test]
+fn a_border_offset_moves_a_stroke() {
+    for position in POSITIONS {
+        for joins in JOINS {
+            for offset in [-9.0, -5.0, -3.0, -1.0, 0.0, 1.0, 3.0, 8.0] {
+                let reach = offset + stroke_reach(position, 5.0);
+                let square = place_stroke([0.0; 4], position, joins, 5.0, offset);
+                assert_eq!(square.grow + square.outward, reach, "{position} {joins} {offset}");
+                assert!((0.0..=5.0).contains(&square.outward) && square.bars == (reach <= 0.0), "{position} {joins} {offset}: {square:?}");
+                let round = place_stroke([12.0, 0.0, 2.0, 6.0], position, joins, 5.0, offset);
+                assert_eq!(round.grow + round.outward, reach, "{position} {joins} {offset}");
+                assert!(!round.bars, "{position} {joins} {offset}");
+                for (radius, placed) in [12.0, 2.0, 6.0].into_iter().zip([0, 2, 3].map(|k| round.radii[k])) {
+                    assert_eq!(placed, (radius + round.grow).max(0.0), "{position} {joins} {offset}");
+                }
+            }
+        }
+    }
+    let placed = place_stroke([3.0; 4], "Outer", "Round", 5.0, -9.0);
+    assert!(placed.bars && placed.joins == "Miter", "{placed:?}");
+    let endless = place_stroke([0.0; 4], "Outer", "Round", f64::INFINITY, 1.0);
+    assert_eq!((endless.grow, endless.outward), (0.0, f64::INFINITY));
+    // Without an offset the frame's own box and corners stay
+    let plain = place_stroke([6.0; 4], "Center", "Round", 5.0, 0.0);
+    assert_eq!((plain.grow, plain.outward, plain.radii), (0.0, 2.5, [6.0; 4]));
 }
 
 /// The share of a pixel row that Studio's stroke around a square frame paints beside a straight side, on average over
