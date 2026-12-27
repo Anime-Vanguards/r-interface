@@ -4145,7 +4145,7 @@
 			"status": "live"
 		},
 		"live/live-rotated-cull/144hz-presentation": {
-			"digest": "3ca56139e640d62546839892e583a2550220d510145de8cc979f4974a1ec4f59",
+			"digest": "5b765f083a6903d074b0eacce995e56466c05df35f9cd037416ce7e9bf1850dd",
 			"status": "live"
 		},
 		"live/live-rotated-cull/60hz-click": {
@@ -4161,7 +4161,7 @@
 			"status": "live"
 		},
 		"live/live-rotated-cull/60hz-presentation": {
-			"digest": "b9873d756dec2fbf4f8cb3ee2380208f95d40433286b284647f0460edd6fb777",
+			"digest": "19257c2655def0996d13283a7e9cf1488045418c448cbac4cd90af3e07264d89",
 			"status": "live"
 		},
 		"live/live-scroll/120hz-click": {
