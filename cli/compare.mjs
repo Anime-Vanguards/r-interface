@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process";
 import { render, rosterClients } from "./r-interface.mjs";
 import { CLOCK_LUAU, writeClock, clockSummary, withEnv, withRecordedClock } from "./clock.mjs";
 import { instancePathOf, runMounts, storybookPaths } from "./rojo.mjs";
+import { readSettings } from "./places.mjs";
 import { UsageError } from "./actions.mjs";
 
 // The instance path Studio is asked for a story at: where the run's project mounts the file, as the offline run mounts
@@ -856,12 +857,8 @@ let calibrationRoots = null;
 // r-interface.json at the project root (the parent of the roots): { "compareProbes": { name: { luau, fresh } } }
 function compareProbes(roots) {
 	if (!roots.length) return {};
-	try {
-		const config = JSON.parse(fs.readFileSync(path.join(path.dirname(path.resolve(roots[0])), "r-interface.json"), "utf8"));
-		return config && typeof config.compareProbes === "object" ? config.compareProbes : {};
-	} catch {
-		return {};
-	}
+	const probes = readSettings(path.dirname(path.resolve(roots[0])))?.compareProbes;
+	return probes && typeof probes === "object" ? probes : {};
 }
 
 // The probes whose Studio value differs from a fresh session's, e.g. { usePxScale: { studio: 1.068, fresh: 1 } }

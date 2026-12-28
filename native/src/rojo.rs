@@ -325,9 +325,7 @@ fn detect(argv: &[String]) -> Result<Option<(PathBuf, Option<String>)>, Vec<Path
 
 /// Whether `dir`'s r-interface.json declares places
 pub fn declares_places(dir: &Path) -> bool {
-    std::fs::read_to_string(dir.join("r-interface.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    crate::places::settings(dir)
         .is_some_and(|config| config.get("places").is_some_and(|places| places.as_array().is_some_and(|places| !places.is_empty())))
 }
 

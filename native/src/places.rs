@@ -10,7 +10,8 @@
 //! its per-root settings from the same `r-interface.json` (`placeIds`, `modelAssets`, ...) keyed by the root
 //! folder's name, so roots are usually direct children of the project. The first place is the default.
 //! A project without `places` (or without an `r-interface.json`) has one place, `default`, whose root is the
-//! project directory itself. cli/places.mjs reads the same file the same way.
+//! project directory itself. cli/places.mjs reads the same file the same way: comments and trailing commas are
+//! fine, and one that can't be read is said on stderr.
 
 use std::path::{Path, PathBuf};
 
@@ -23,11 +24,33 @@ pub struct Place {
     pub roots: Vec<PathBuf>,
 }
 
+/// What the project directory `dir`'s `r-interface.json` holds, read as the engine reads it: `Ok(None)` without one, `Err`
+/// with the reason for one that can't be read
+fn read_settings(dir: &Path) -> Result<Option<serde_json::Value>, String> {
+    let bytes = match std::fs::read(dir.join("r-interface.json")) {
+        Ok(bytes) => bytes,
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    r_engine::project::data_files::read_json(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).map(Some)
+}
+
+/// What the project directory `dir`'s `r-interface.json` holds; None without one, and for one that can't be read, which is
+/// said once: a run that quietly left the file out would mount something else than the project asks for
+pub fn settings(dir: &Path) -> Option<serde_json::Value> {
+    static REFUSED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    read_settings(dir).unwrap_or_else(|reason| {
+        let file = dir.join("r-interface.json");
+        if REFUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(file.clone()) {
+            eprintln!("r-interface: {} is not used: {reason}", file.display());
+        }
+        None
+    })
+}
+
 /// The project's places in the order `r-interface.json` lists them; never empty
 pub fn places(project: &Path) -> Vec<Place> {
-    let declared = std::fs::read_to_string(project.join("r-interface.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok())
+    let declared = settings(project)
         .and_then(|config| config.get("places").and_then(|places| places.as_array()).cloned())
         .unwrap_or_default();
     let mut result: Vec<Place> = Vec::new();
@@ -101,6 +124,20 @@ mod tests {
         assert_eq!(place_of(&directory, &directory.join("a/b.story.luau")).name, "default");
         std::fs::write(directory.join("r-interface.json"), r#"{ "placeIds": {} }"#).unwrap();
         assert_eq!(places(&directory).len(), 1);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// The file is read as the engine reads it for its own settings; one it refuses has a reason to give
+    #[test]
+    fn a_file_with_comments_declares_its_places_and_a_broken_one_has_a_reason() {
+        let directory = project(Some("{\n\t// the game\n\t\"places\": [ { \"name\": \"client\", \"roots\": [\"client\"], }, ],\n}"));
+        assert_eq!(places(&directory).iter().map(|place| place.name.as_str()).collect::<Vec<_>>(), ["client"]);
+        assert!(crate::rojo::declares_places(&directory));
+        std::fs::write(directory.join("r-interface.json"), r#"{ "places": [ { "name": "client" "#).unwrap();
+        assert!(read_settings(&directory).is_err());
+        assert_eq!(places(&directory)[0].name, DEFAULT_PLACE);
+        std::fs::remove_file(directory.join("r-interface.json")).unwrap();
+        assert_eq!(read_settings(&directory), Ok(None));
         std::fs::remove_dir_all(directory).unwrap();
     }
 
