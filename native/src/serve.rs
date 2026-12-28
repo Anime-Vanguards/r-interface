@@ -1130,12 +1130,12 @@ pub fn story_entries(project: &Path) -> Vec<Value> {
     use rayon::prelude::*;
     // Every story file under `dir`, subdirectories visited in parallel
     fn walk(dir: &Path) -> Vec<PathBuf> {
-        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        let Ok(entries) = std::fs::read_dir(crate::sweep::listed(dir)) else { return Vec::new() };
         let entries: Vec<_> = entries.flatten().collect();
         entries
             .par_iter()
             .flat_map_iter(|entry| {
-                let path = entry.path();
+                let path = dir.join(entry.file_name());
                 match entry.file_type() {
                     Ok(kind) if kind.is_dir() => walk(&path),
                     Ok(_) => {
@@ -1219,6 +1219,21 @@ mod tests {
         assert!(service.failed.load(Ordering::Acquire));
         drop(guard);
         assert_eq!(active(), 0);
+    }
+
+    /// The listing names the stories of folders whose names end in a dot, which Windows' path normalization drops
+    #[test]
+    fn stories_in_folders_whose_names_end_in_a_dot_are_listed() {
+        use crate::sweep::listed;
+        let project = crate::test_dirs::unique("serve-dot-folder");
+        let root = "src";
+        let inner = project.join(root).join("Water.");
+        std::fs::create_dir_all(listed(&inner)).unwrap();
+        std::fs::write(listed(&inner.join("Deep.story.luau")), "").unwrap();
+        std::fs::write(project.join("default.project.json"), r#"{"name":"game","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"src"}}}"#).unwrap();
+        let files: Vec<PathBuf> = story_entries(&project).iter().map(|entry| PathBuf::from(entry["file"].as_str().unwrap())).collect();
+        assert_eq!(files, [inner.join("Deep.story.luau")]);
+        std::fs::remove_dir_all(listed(&project)).unwrap();
     }
 
     /// The Node client sends every variable the service compares: without one of them a render that differs in it is

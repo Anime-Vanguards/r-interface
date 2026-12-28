@@ -49,7 +49,7 @@ pub struct Entry {
 
 /// `dir` as it is listed: on Windows a verbatim path (`\\?\C:\...`), which keeps a folder name that ends in a dot or a
 /// space (path normalization would drop it and miss the folder; Node's readdir reads it)
-fn listed(dir: &Path) -> PathBuf {
+pub(crate) fn listed(dir: &Path) -> PathBuf {
     #[cfg(windows)]
     {
         let text = dir.to_string_lossy();
