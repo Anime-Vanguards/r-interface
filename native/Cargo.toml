@@ -11,7 +11,7 @@ repository = "https://github.com/Anime-Vanguards/r-interface"
 [workspace]
 resolver = "3"
 members = ["tests/text"]
-default-members = ["."]
+default-members = [".", "tests/text"]
 
 [workspace.dependencies]
 rustybuzz = "0.20.1"

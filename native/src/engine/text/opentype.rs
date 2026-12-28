@@ -625,9 +625,9 @@ struct LayoutTable {
 
 pub struct Font {
     /// What `tables` points into: the whole file, or only its [`LAYOUT_TABLES`] ([`Font::parse_file`])
-    data: std::sync::Arc<[u8]>,
+    pub(super) data: std::sync::Arc<[u8]>,
     /// The file `data` holds only the layout tables of, read again whole for the few texts HarfBuzz shapes
-    file: Option<std::path::PathBuf>,
+    pub(super) file: Option<std::path::PathBuf>,
     whole: OnceLock<Option<std::sync::Arc<[u8]>>>,
     sha256: OnceLock<Option<String>>,
     tables: HashMap<[u8; 4], (usize, usize)>,
@@ -758,7 +758,7 @@ impl Font {
         Ok(font)
     }
 
-    fn keep_layout_tables(&mut self, path: &str) {
+    pub(super) fn keep_layout_tables(&mut self, path: &str) {
         let mut kept = Vec::new();
         let mut tables = HashMap::new();
         for tag in LAYOUT_TABLES {
@@ -1411,39 +1411,6 @@ mod tests {
             }
             index += 1;
         }
-    }
-
-    /// A font that kept only its layout tables shapes as the whole file does, on the test font and on every font of an
-    /// installed Studio: each default and optional feature, kerning, and the texts HarfBuzz shapes, which read the file again
-    #[test]
-    fn a_font_with_only_its_layout_tables_shapes_as_the_whole_file() {
-        let mut files: Vec<std::path::PathBuf> = crate::assets::tests::test_font().into_iter().map(Into::into).collect();
-        if let Some(found) = crate::studio::content_folder() {
-            files.extend(std::fs::read_dir(found.content.join("fonts")).into_iter().flatten().flatten().map(|entry| entry.path()));
-        }
-        let texts = [
-            "AVATAR To. Wave office fjord affluent 1/2 0123456789 (To) \"Ty\" L'Y r. P,",
-            "e\u{301}a\u{308} x\u{302}\u{303} \u{645}\u{631}\u{62D}\u{628}\u{627} \u{939}\u{93F}\u{928}\u{94D}\u{926}\u{940}",
-            "\u{416}\u{443}\u{43A} \u{391}\u{3A5} \u{4F60}\u{597D} \u{D55C} \u{E01}\u{E33} \u{1F600}\u{1F3FD}",
-        ];
-        let extras: [Option<&[&str]>; 3] = [None, Some(&["smcp", "tnum", "ss01"]), Some(&["zero", "frac", "onum"])];
-        let mut compared = 0;
-        for file in files {
-            let name = file.to_string_lossy();
-            let Ok(whole) = std::fs::read(&file).map_err(|error| error.to_string()).and_then(|bytes| Font::parse(bytes, &name)) else { continue };
-            let mut kept = Font::parse(std::fs::read(&file).unwrap(), &name).unwrap();
-            kept.keep_layout_tables(&name);
-            assert!(kept.file.is_some() && kept.data.len() < whole.data.len(), "{name} was kept whole");
-            for text in texts {
-                let codes: Vec<(u32, u32)> = text.chars().enumerate().map(|(index, c)| (c as u32, index as u32)).collect();
-                for (extra, script) in extras.into_iter().flat_map(|extra| [Script::Latin, Script::Greek, Script::Cyrillic].map(|script| (extra, script))) {
-                    assert_eq!(format!("{:?}", kept.shape(&codes, extra, script)), format!("{:?}", whole.shape(&codes, extra, script)), "{name} {text} {script:?}");
-                }
-            }
-            assert_eq!(kept.sha256(), whole.sha256(), "{name}");
-            compared += 1;
-        }
-        assert!(compared > 0, "no font to compare: set R_INTERFACE_TEST_FONT");
     }
 
     /// The linked ligature pass gives the glyphs the reference pass gives (random runs with marks between components,
