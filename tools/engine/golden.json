@@ -453,7 +453,7 @@
 			"status": "ok"
 		},
 		"fast/edit/layout-dynamic": {
-			"digest": "92d41f3beb5358f8e25987bcca42faae0e7e25180199dd4e249ca7dd9778f940",
+			"digest": "aba9c0c44979e51f8b26105859a0180e77b5e46bf8c99cd394fdb720183481e6",
 			"status": "ok"
 		},
 		"fast/edit/layout-f32-grids": {
@@ -765,11 +765,11 @@
 			"status": "ok"
 		},
 		"fast/edit/shadow-probe-text": {
-			"digest": "e5e38f9b8cba2f3c657cf56342317df358c9740782276865ed6ac40de273ce91",
+			"digest": "5960f122660cdd0e5badf773a2e9880a7508c312d91d5bc7cb962ff255c82857",
 			"status": "ok"
 		},
 		"fast/edit/shadow-probe-text2": {
-			"digest": "6e26499f3ff6298682759808f490b082bcb6de5901a8b42705766ec68fa6cf51",
+			"digest": "0b80d896d62591db3fd4b070be1ea364a5d13140eb75e532e2fce6e5323fcc69",
 			"status": "ok"
 		},
 		"fast/edit/shadow-probe-text3": {
@@ -777,7 +777,7 @@
 			"status": "ok"
 		},
 		"fast/edit/shadow-probe-text4": {
-			"digest": "363dafec636927d07b4c7e3654af7906bf6fd6d47116ece0695178a57210ce6c",
+			"digest": "82c26bf3415f65c6e051b0d25162bb55f71d72eda8aac2c2f78a5e037d32be5f",
 			"status": "ok"
 		},
 		"fast/edit/shadow-probe-va": {
@@ -949,7 +949,7 @@
 			"status": "ok"
 		},
 		"fast/edit/stroke-text-e": {
-			"digest": "b436ca8432b22a30c7f5307bb71f2a01c4078834b8dcc04d789e0026497312cc",
+			"digest": "75f3a141b18fb607bff4a3e862806ab1a77be4104df97e09081c17eec6068ee8",
 			"status": "ok"
 		},
 		"fast/edit/stroke-text-probe-cap": {
@@ -1021,7 +1021,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-boxwrap": {
-			"digest": "fd9e51251d47d9dfe461dadefac3d2c856237ca195a26ff0de2dbfe16206a672",
+			"digest": "7446985a640a6a1a619206dbca46cb400ec6521fec8f4d214ea6947684adfc6a",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-boxwrap2": {
@@ -1029,11 +1029,11 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-case": {
-			"digest": "9e0746d8c204fc4623b6535045fd686fcbcca9af4f764bc3cd995a79b1dc9bc8",
+			"digest": "e50cd5a345328d8718b93cf628c84cd16e897760b0b45de55ebda2036ead9c84",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-decor": {
-			"digest": "c9009c699871d5469d06a0a31688cf6f1a590f9033f1e41b5147b6a6c0cce419",
+			"digest": "a68085f15b28cf8301ab9a3e9f14d50173cb0b5ef7d7eb70d87669ef0bdec121",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-decor2": {
@@ -1049,7 +1049,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-fallback-block": {
-			"digest": "992f12c96ed866567663e400ee92fa73f96f61d83d6e86601da6fc798f314357",
+			"digest": "02676eec22c3195212326b2760699a8ebb6fc8a68f60da35b896ed298bc4ef9e",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-first-read": {
@@ -1077,15 +1077,15 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-gradstroke": {
-			"digest": "98a392cda76a9a70687039c4a3b4e5d559405088c686516ac11d30cecfd8906b",
+			"digest": "970e34db936cba1e7dc7d6fdb81e4be2c8f3f786cc0a3bc22102fa3b39262a41",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-graphemes": {
-			"digest": "86a5245a5a6b07c19d669901fee4048b89581a7b7c5f7752ca3b7181059f42ac",
+			"digest": "58fa3e52c92eb40811bb45149dd64f81eb6791ac34e3dff650dbea2561ebaf55",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-grouptext": {
-			"digest": "7be16e5e7fbf736f23f0121509f59014e937ac8e70e64179632df56fd740d421",
+			"digest": "20a19fa5edc316da6d9031e19dc7c1a3a42454b67a073c42d7fd7db9c7cf4703",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-groupturned": {
@@ -1145,7 +1145,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-rich": {
-			"digest": "be30a1de49f1a93ab92f1a614bf86c6e41d7032a64378e0812fb579c8930c0c6",
+			"digest": "d73481ec78b28a52fe8f7ed87cb93c2119c25f4955d72da1f9f9b2b803e213a9",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richcap": {
@@ -1157,11 +1157,11 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richscaled-runs": {
-			"digest": "92ee98ead7a0eb945c05f6e4ee58e70c6dff7c6f2b1d76d8217c5b91aa403b21",
+			"digest": "f39f5a2d0895767f7ab0578faa76a2607dd022a9406bb94e86334b713860c8a3",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richscaled-runs2": {
-			"digest": "30c88e26053f6ad19200eeb962c82bfb1ec2294201232c0479926fe978a0486b",
+			"digest": "6cf03e59985b19154622eeb1a77a2516165fee7dc5776ec44c4eb8c55422c6b8",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richscaled1": {
@@ -1169,7 +1169,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richspace": {
-			"digest": "ec3ee8a4e1390b11843c36c4821fa62da9d70ea366e63e2277f554458ee867d3",
+			"digest": "2742ce231ccf266bbcf0f49382a1584060416b910587d99aee53d2deafeb5693",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richtrunc": {
@@ -1193,7 +1193,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-richwrap-trunc-styled": {
-			"digest": "2cb4331a3fa92fec42e05c2a1f83a3abc4b498c8b932fdc941a40adf11b4e7db",
+			"digest": "f7342e1430526aa50229adc1586447ea0d392652ff5863d6d5f2ba443c20ca46",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-rotate": {
@@ -1237,23 +1237,23 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-synth": {
-			"digest": "5ca0d764d5b4d8d90ec5c27aa33be93a47ad69ed857d63faf7096fb680548be5",
+			"digest": "c12bcb69bdeabc493958b5b70b506ca88ea0f17ba35fffd24b9ad5eeac3d8076",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-synth-rotated": {
-			"digest": "dc016b1b94b876e29ad2034ea3d3aef73240c335ccaa26e2f22876485c159295",
+			"digest": "a683bc603cfe67113dac821731e4095c01e629e14058b2e1b1cc1b942e0aa76e",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-synthscaled": {
-			"digest": "384d3830ea57994e966ca5e23541e534a2f37f0ff7884d6de02e1a9868481525",
+			"digest": "580c9f260fd43f84ef755ead37eef416016b11dd3fbe7fd44b0e301a2dbc927c",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-tabs": {
-			"digest": "eb8581b0d4dce6d87b86f4e8bcecc56da4efc2f9fe27a95fda1fa1724d6db0be",
+			"digest": "ff8ae23250373c09b9d0ef406f89bb54d8cef08d6f80c4885c9d42865eb271d5",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-tags": {
-			"digest": "89aa6df3ed1589cc1d4de2458aa9eb19dc134c35904e1c22324732f536650fb2",
+			"digest": "0dadf42e1a7e845a20370f78aa0638736c9f4af21871f225e2317924a10b989a",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-tie": {
@@ -1277,7 +1277,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-trailspace": {
-			"digest": "af543cd5ea699384cdbc790b7b2cbf943743c7272867a6925c45a8e684086bc0",
+			"digest": "940ae847d5c4ec67f7d0d74c06e7859e2a6ed0b453c496a0f082cb486280b906",
 			"status": "ok"
 		},
 		"fast/edit/text-probe-uiscale": {
@@ -1309,7 +1309,7 @@
 			"status": "ok"
 		},
 		"fast/edit/text-probe-zwj": {
-			"digest": "08e5c945c74f5515fa51c7a78c1d31e11707c12032c1c07193c6872c32af3bbc",
+			"digest": "cce5f5858596ae258a16305aadf366eecd8b85254e8cab4e6d9ffb667d68c76f",
 			"status": "ok"
 		},
 		"fast/edit/text-raster": {
@@ -1337,11 +1337,11 @@
 			"status": "ok"
 		},
 		"fast/edit/world-guis": {
-			"digest": "1cbd4b4e3032bd03d828b1f0b87fc971fad2b92f1ace691344644706e410476f",
+			"digest": "5509ffbeca0d2545c5c0ad0324379ef73655e25d13c17ff313d07f1f164f0dd3",
 			"status": "ok"
 		},
 		"fast/live/input/60hz-input-probe": {
-			"digest": "de7c9ac2ac2a60c80611fe7aba3b6b403d85a943b6847d042ece4d1e67be7a3d",
+			"digest": "7abb7d863070cd0ead9bfcb5f452bd962987c5a08714c82c4ed77bdc7e24b36d",
 			"status": "live"
 		},
 		"fast/live/interaction-textbox/120hz-click": {
@@ -1805,7 +1805,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/layout-dynamic": {
-			"digest": "e0e217d53ed55a16d3424b06f9fb37011526f9e642d61362bb0248181f0e70a1",
+			"digest": "0742b4cb40ffa5f2dbd576a8259d9bd94f768218f86c047c97006c61cd340440",
 			"status": "ok"
 		},
 		"fixtures/edit/layout-f32-grids": {
@@ -2117,11 +2117,11 @@
 			"status": "ok"
 		},
 		"fixtures/edit/shadow-probe-text": {
-			"digest": "c42cc381faae58b2edb3d8daca077f1e7757cac343b2dc8df533d34bc9178edb",
+			"digest": "2ee3e15501aa39133bb6825ab3c75866463f155228a361953a24913992cb3389",
 			"status": "ok"
 		},
 		"fixtures/edit/shadow-probe-text2": {
-			"digest": "13ba120d62e176a3423b98de6505c1054fcfdac1d4688bab9a9e5d0aa2ce28b7",
+			"digest": "976df8d5bbd8d78612819631139cf66af5fa8587e860a3ac820c44753f21089b",
 			"status": "ok"
 		},
 		"fixtures/edit/shadow-probe-text3": {
@@ -2129,7 +2129,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/shadow-probe-text4": {
-			"digest": "0f1a4d1da746262c3f8cd7df9d905bf9f8b8ab552d3a241cd54e69d097be4bb9",
+			"digest": "8a72a237fce6318b307b82158066066c8779768d2b345da58c4736ac66ae4936",
 			"status": "ok"
 		},
 		"fixtures/edit/shadow-probe-va": {
@@ -2301,7 +2301,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/stroke-text-e": {
-			"digest": "9e3e81fb327dd3175d64b50e8a9fbb8f3411ec1a9605e2624aa95ec95e1eb242",
+			"digest": "e58bd9711e798c4ba495196d993a6175143406365c0af2186eb3cccec0268f79",
 			"status": "ok"
 		},
 		"fixtures/edit/stroke-text-probe-cap": {
@@ -2373,7 +2373,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-boxwrap": {
-			"digest": "f787285aca76fe317c633af0dfdebad2fe219619904b59098f45c42c599fa81b",
+			"digest": "f5a21e4d31ec8a5080de922fb66ccbabd4cef01d0ff0f605f1d7c05286f07797",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-boxwrap2": {
@@ -2381,11 +2381,11 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-case": {
-			"digest": "38e42d69a2e39a12a3c59f77d6a9550c9e8ed48d43aa1293b3405342f7af0125",
+			"digest": "2187c4ce6b8d234f930e90d42bbb574903eda9e9e3276824bf1e4c180d79d51e",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-decor": {
-			"digest": "0bdbeda600082f9a7783a4fb98a0fe30d3f007aa6975e2dcfbdb0497fd700e75",
+			"digest": "29cc79284a22d68894c87e7758ce4ca87c122786e725414777198fa03fd07f62",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-decor2": {
@@ -2401,7 +2401,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-fallback-block": {
-			"digest": "575166fbed8c661951e26343e5782797e553423b7954fd0502c6906856088737",
+			"digest": "72fea63dc26e033dc883c7fdf5b1c614db92cc48f5f6b5fe711494adfc271a0a",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-first-read": {
@@ -2429,15 +2429,15 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-gradstroke": {
-			"digest": "5811d005a783ffd3a61e7ed1aa64c003d11164fda891d25590890354c3e29e13",
+			"digest": "8901ae6eb0bd4d4db9d30bcd19ff045491a1f092a465e82338f512cc353cd949",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-graphemes": {
-			"digest": "35d1ce7b5ed37806fc4cc8e727139cd76c29c5d3f0a36adb076b74eda3516037",
+			"digest": "8be5eeba2698a2bcca6a9a5db8c5bb7248bd70a850ad17cbce0e01cea76a1f90",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-grouptext": {
-			"digest": "46c8121f26af13fa7618e05312aaa8e75ddd94bd5a5211870f3467c7db92b870",
+			"digest": "bdb9194e0917b7b026bcce8fe72e697c79a55d8f8dd4598b3972eaa01ebd410f",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-groupturned": {
@@ -2497,7 +2497,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-rich": {
-			"digest": "05707c56ddb770d4fb7d1ebfc7e8a2dc7a0b196d64f8e47f0a37a71caf2be6f5",
+			"digest": "a872008851f96c380c16dc63f8fdd3cf41b84706516e92ec769e75e55ff0a5ca",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-richcap": {
@@ -2509,11 +2509,11 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-richscaled-runs": {
-			"digest": "ad001761b8fbcdf9e7368dd1e974281816ab2691e458b5b52f440cc3321589c9",
+			"digest": "a2751a2701eda4df03a5f9ab705979d07239bd610279bd3ece28c1e8eef2641e",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-richscaled-runs2": {
-			"digest": "4eeb0a422341efacf4dfac47ea02d074db69cef41d47964ebb4a441054f83df3",
+			"digest": "1974605c15a0a3b08a1d11e581024f195d724d5b500d4909b006132d3dc08f57",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-richscaled1": {
@@ -2521,7 +2521,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-richspace": {
-			"digest": "24c49cee572727ac741ff4bd1a386035ece283d0a8000cae9a1d3f61f20883ca",
+			"digest": "574bc7c030b8f839704ac0f74d6cbd1fc9383e0904ce7acefea52ad5da1b2914",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-richtrunc": {
@@ -2545,7 +2545,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-richwrap-trunc-styled": {
-			"digest": "8f410aba116c11e0e16a54a46ebb66b2580fe6a2e35775fa4efeeaa04ff962e2",
+			"digest": "e0c39f9f28e2f688988e608a919dfcb818fa6283e8810dfbe886e1911c6d8a57",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-rotate": {
@@ -2589,23 +2589,23 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-synth": {
-			"digest": "074ce65696f99910b5752a785a4554566ae222533b69fa42d65821235a5b3a3c",
+			"digest": "763b75e3b2c71c7107e2f79a36d477b12e8690303652fe6697839ff93ef20797",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-synth-rotated": {
-			"digest": "aec12b2d3129b409897450cf05c0e7daff4422973c7728caebbd909cbd994b4d",
+			"digest": "5dade1054afd215349f77a01a49c7787e975bbb9f2876e282f9558cb96d0f6f2",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-synthscaled": {
-			"digest": "f4441391c92af984d2cc13ca764f6b1487c98dd18df84af9472fa454cebff739",
+			"digest": "28a72301cd5f4a3389e14a23cc498edb8d2edfb10ab0fe6ada153a42c93d180a",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-tabs": {
-			"digest": "84d1bdcbb716ebac4f872b37d7e64ce560670655a190790f8e943853399c7bde",
+			"digest": "ba88254279852a329e17671011423676b53e0bcd0adda207ff8bea98e3147da8",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-tags": {
-			"digest": "ab884ab3f0a6d1868d8f92961ad8aa0789848f661ce8032c617a9a5ce928a557",
+			"digest": "59ec2ab31884e7957133abddbf0af07b8b612b319170e8e84407c4c9144d5b85",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-tie": {
@@ -2629,7 +2629,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-trailspace": {
-			"digest": "c52f110c10b05ba227acc59b7dc349e9f9375d8fdbc02e9928220763deb4c7a0",
+			"digest": "2806b2b85a020ba9c6f5d6225dc4c7e786fbcf97fa77ee6119e774fde60419b8",
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-uiscale": {
@@ -2661,7 +2661,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/text-probe-zwj": {
-			"digest": "4474281497db8fcbe1379abaf529d84ce8bacbabd923f602c6b27b2043441d1b",
+			"digest": "dbefad0e731d5d41db02ae69bdd36d9867147a70d1de11cb69a50ec78149d97c",
 			"status": "ok"
 		},
 		"fixtures/edit/text-raster": {
@@ -2689,7 +2689,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/world-guis": {
-			"digest": "2ab27860b188d93cff416bcbe70e24be81751631ecd24beb32bb66f8c32dc6e0",
+			"digest": "794b71048b9445715ab445430e729589d3c069da585a9e2bf7d482d2f1322a7a",
 			"status": "ok"
 		},
 		"fixtures/play/anim-mount": {
@@ -3145,7 +3145,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/layout-dynamic": {
-			"digest": "06397544a403f1768b4706785abac4a8c7757450a4d9205d9ac82abaa1166060",
+			"digest": "35d47b6e5996e8218c069f9e4804d15358f740de526b66fcba5015249bc2257f",
 			"status": "ok"
 		},
 		"fixtures/play/layout-f32-grids": {
@@ -3457,11 +3457,11 @@
 			"status": "ok"
 		},
 		"fixtures/play/shadow-probe-text": {
-			"digest": "3bd652669db82f67254deaa0801406c16318c40beebb0d3cde21a39d2417fbc2",
+			"digest": "8be94091055485a4df2b106b575a90900e724350a4e1665ebe286b86b54da02c",
 			"status": "ok"
 		},
 		"fixtures/play/shadow-probe-text2": {
-			"digest": "4c0741a408381aad8a5611e094c2ebfc283030898c1bc267097a3bf620390ebb",
+			"digest": "38d992d83779c0ab3a63080ffce7ffa26fc602f4a210181e0bf23c03155439d7",
 			"status": "ok"
 		},
 		"fixtures/play/shadow-probe-text3": {
@@ -3469,7 +3469,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/shadow-probe-text4": {
-			"digest": "8bc4a513360e2c4714500750cd0a0a320316d45637d94cf43d83a7914493323a",
+			"digest": "1ff08795332124838b400a9c96d260d4c478de9939297fd8b1671e738c0c736c",
 			"status": "ok"
 		},
 		"fixtures/play/shadow-probe-va": {
@@ -3641,7 +3641,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/stroke-text-e": {
-			"digest": "a8f5e17c40bd83a68e6e8c1c18a0b5f22a0af9a8cbc6981ba4cefcbbe7c53f83",
+			"digest": "d0c960e9f8eb49b3d3550dad66684f1e208f9b3df1994742009c1048d9e4f0e9",
 			"status": "ok"
 		},
 		"fixtures/play/stroke-text-probe-cap": {
@@ -3713,7 +3713,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-boxwrap": {
-			"digest": "74f62784f4a061f1402c397462411a63a36fe389b8b645138c61ef1be73048d1",
+			"digest": "6972a096fd47367c9838904673686a4a73ddc86b17c8409c55f03f8c5b73db79",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-boxwrap2": {
@@ -3721,11 +3721,11 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-case": {
-			"digest": "1f77a22acf67bde134d01def96c9b8aa0e216212aa4c9652745d629a3822aeef",
+			"digest": "26458318030a7c01b25683c6344232e7676fbe9356354a1efdc295f81d2f2cd8",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-decor": {
-			"digest": "86e3da085bf113ba26dbf736db3a0b2cf840b414f1493c8db375987636471f7f",
+			"digest": "b7e816deefc6d00582ccc2271e9e551fbdfa775811839ba5364ae08dd9330470",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-decor2": {
@@ -3741,7 +3741,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-fallback-block": {
-			"digest": "19d2b0eb6921fd9eab8d6cd858697d1f3cb0a877c2c99b44129dc1340127c05f",
+			"digest": "08bedca82be7b7dbbe9cb2f6cd2870f41910ab444e789bcf6aeaf999183e112a",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-first-read": {
@@ -3769,15 +3769,15 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-gradstroke": {
-			"digest": "3c86a518e774862416857b852cdc6cf9164ccdec4f634fe53ac67921d19aac80",
+			"digest": "fec2f3d2ae161a9c2d09fd905bb53c2bc544a832b06569e25b7a3b97365ddb7f",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-graphemes": {
-			"digest": "3c84120f859fd78ad46c81a1ccec7e6c6bc85321ec86565c951d14aa798a4f7e",
+			"digest": "fb3ca03d13d20487523e12a1c73436a26a985ae64cd4103164be379095d6bcea",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-grouptext": {
-			"digest": "6232b75e28049b28cc8685b045c79a628e79208846c348836f9065bb5d7438de",
+			"digest": "eba49ec65ae170cb6fef8f08875ad2a82b7f5bfaa8bc1994481f405e6f076214",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-groupturned": {
@@ -3837,7 +3837,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-rich": {
-			"digest": "27e0b8ca74707860b5ecd6c548a364b4f4aee170669d5109bf90752d548d0305",
+			"digest": "7f4497697ecc44eb64d562a1b0cf672d9f0e6052adfe08c66c1f404707e279f3",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-richcap": {
@@ -3849,11 +3849,11 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-richscaled-runs": {
-			"digest": "513bd2af2eba48a365e92603f3d0050d17e6b5d01f89c8fc523c3c61fb9a95ac",
+			"digest": "7a0b802a49fb3fcead6a85aa005457895b92a7beed3319ff8143afd2ba0ad052",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-richscaled-runs2": {
-			"digest": "6a17a44ed6465d7faada7ea026d7ff25515214561b88d87ee149b0f812119ed6",
+			"digest": "4c5373e911bcacc21d31f58740274b8ef544ad0b82d5ee3336bdb7ed252dc3af",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-richscaled1": {
@@ -3861,7 +3861,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-richspace": {
-			"digest": "8563bc303e560ba0cf60c69286bca8ae117a798e59401eccb281407947f4155d",
+			"digest": "ac69cded2ebcab4d9f99203b1835c48adf3f184239f81d3a3b635c199b13f4fd",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-richtrunc": {
@@ -3885,7 +3885,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-richwrap-trunc-styled": {
-			"digest": "cf31f1742f01a19bc5e3c8601717f665f80442975bf4a90dec21528f0cc4e40c",
+			"digest": "85b17ece3dc7e5be18059b5430462c295aeed406f2d48a5152c86ca5a0b51183",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-rotate": {
@@ -3929,23 +3929,23 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-synth": {
-			"digest": "420d73d37a901971a36e000a9f6c1c2eb3179372ee3a1eebdb428a97a18c45b9",
+			"digest": "1fde8de71301356c3602a23398007e044c0ed41d5e3ac8e3071dd5af3821d8c0",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-synth-rotated": {
-			"digest": "fccdc10e1f1cb03c82ecd14b62d0187f8903cc75d2b0294c0efbbaa56848e638",
+			"digest": "7e6504662bf3a2e0921d522c85c306fab446dbcfdf807d5925f6a96ba74410af",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-synthscaled": {
-			"digest": "e198d71a752948b67cefebbfab3082a38ffff59763e23c49f75c8f18629e0600",
+			"digest": "4cd4bf1acf9f0aba03021ee6583c969a21505788b5106e285e76e17f3988e67f",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-tabs": {
-			"digest": "a54fcc7d64d05da8678b2ab42ba05d6448fea3a9728279ba009b39655369d05a",
+			"digest": "3a5728847c86628f17c22279f13ee45c7e8b6c48061998d4c8c5999f712cf352",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-tags": {
-			"digest": "40c052dcb8c501fa1fb0fca5bd95260787be91ada222c4939ea639a4659b6875",
+			"digest": "bf5118758a88a3cc3a35119d8489eb5637fae18e4a51e110c743b227f973fa93",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-tie": {
@@ -3969,7 +3969,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-trailspace": {
-			"digest": "a01453cc697cbac3852d240d27b15dc4eeebf7da129a980c6b536e999ad9b623",
+			"digest": "6c076bf6731a1aefa102234ff67e3a9ef9370ec3e5aa804b6633bdf0021790a4",
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-uiscale": {
@@ -4001,7 +4001,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/text-probe-zwj": {
-			"digest": "e292e445d245d71831b009efbc4793058ab9988fae83885175a4908847cd43a4",
+			"digest": "4cd4f43fe384b5a1623cca46d9abe3eb7b21d66554e9ac7323ccab76fb1a6395",
 			"status": "ok"
 		},
 		"fixtures/play/text-raster": {
@@ -4029,19 +4029,19 @@
 			"status": "ok"
 		},
 		"fixtures/play/world-guis": {
-			"digest": "d4998b7faf802534f873916e75044149c6f13e4081bc74e2c4027184e369a5a4",
+			"digest": "4f99db0af3f8893798dd3cf76817f84569edafbaebeca4ae802245015a7e5957",
 			"status": "ok"
 		},
 		"live/input/120hz-input-probe": {
-			"digest": "dcb666f8787cd97b1dc115311bff69b112bdde858e83cd36b0c4a1e29ca28165",
+			"digest": "309819681724f4fbcf2d6b9de3d3bc2feb559065ba3d3fbcb7356da52951182f",
 			"status": "live"
 		},
 		"live/input/144hz-input-probe": {
-			"digest": "c313d405cfc58499af829ea68eb69bef78e47dec94b04bcf740c67dcc3e68949",
+			"digest": "8023e1858eb8ae22c7d800309801a9053a0d9ec6f9d8d63631420bd2b20343d7",
 			"status": "live"
 		},
 		"live/input/60hz-input-probe": {
-			"digest": "9016da0ad19d6f997f140face684885a97a6758865ec8892aa3baa50d2baf76c",
+			"digest": "5e732360e515a7f09e745246b9a201979c6eee58c93608795f92af1019064d5f",
 			"status": "live"
 		},
 		"live/interaction-autobuttoncolor/120hz-click": {
