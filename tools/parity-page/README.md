@@ -16,7 +16,8 @@ says how r-interface collects its cases.
 - `members.mjs`: the documented members that the "Documented members" categories count. Each `data/docs/scope-<area>.json`
   names classes, members and enums; `members.mjs --docs <creator-docs checkout>` writes their documented members to
   `data/docs/members-<area>.json` (names only). A member matches only when a case taken from the documentation names it
-  (its page, or its `covers`) and matches; a member no case names isn't measured ("No test case yet"). `--enum-cases input` writes
+  (its page, or its `covers`) or a recorded play session that names it (`covers` in `tools/play/probe-cases.json`) matches; a member
+  no case names isn't measured ("No test case yet"). `--enum-cases input` writes
   `native/src/engine/input/docs/enums.luau`, a case per enum item of `scope-input.json` with the value the reference gives
   it; run it again after changing that scope's enums. Those cases score their own row only: a value check is a lookup,
   so an enum item counts as a documented member only once a behaviour case names it (`LOOKUP_RECORDS` in `collect.mjs`).

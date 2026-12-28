@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine } from '../play/scenarios.mjs';
 import { playsOffline, recordedDeltas, videoArgs } from '../play/run.mjs';
 import { PROBES_FILE, studioProbes } from '../play/probe-cases.mjs';
-import { ALLOWED_SOURCE, CATEGORIES, causeLink, coverageCategories, docsMarker, markedGroups, memberKey, playCategory, recordedCategories, sceneReason, withMarkedGroups } from './collect.mjs';
+import { ALLOWED_SOURCE, CATEGORIES, causeLink, coverageCategories, docsMarker, markedGroups, memberKey, coveringPlays, playCategory, recordedCategories, sceneReason, withMarkedGroups } from './collect.mjs';
 import { PLAY_GROUP, playCases, playStudioIds } from './check-installed.mjs';
 import { enumCases, membersFileOf, parseReference, scopeFiles } from './members.mjs';
 import { OUT_OF_DATE } from './installed.mjs';
@@ -477,6 +477,11 @@ test('documented members: a member matches only when a documented case that name
 		writeFileSync(join(dir, 'not-recordable.json'), JSON.stringify({ 'GuiService:Select': 'x' }));
 		assert.throws(() => coverageCategories(records, { dir }), /not-recordable\.json lists GuiService:Select, which has a case or is no member/);
 		rmSync(join(dir, 'not-recordable.json'));
+		// (a play session that names a member counts for it as a documented case does; one that names no member stops the collect)
+		const session = (list, name) => coverageCategories(records, { dir, played: coveringPlays({ groups: [{ name: 'Input', passing: [], failing: [], notMeasured: [], [list]: [{ name: 'p', path: 'p.luau', line: 3 }] }] }, { 'Input/p': { covers: [name] } }) })[0].groups[0];
+		assert.deepEqual(session('passing', 'GuiService.MenuIsOpen').passing[1], { name: 'GuiService.MenuIsOpen', path: 'p.luau', line: 3 });
+		assert.deepEqual(session('failing', 'GuiService.MenuIsOpen').failing[1], { name: 'GuiService.MenuIsOpen', note: 'the play session "p" goes otherwise', path: 'p.luau', line: 3 });
+		assert.throws(() => session('passing', 'GuiService.Missing'), /covers GuiService\.Missing, which is no documented member/);
 		// (a member in two scopes, or a members file behind its scope, stops the collect)
 		writeFileSync(join(dir, 'scope-y.json'), JSON.stringify({ ...scope, category: { id: 'api-y', name: 'Y', match: 'm' } }));
 		writeFileSync(join(dir, 'members-y.json'), JSON.stringify({ source: 'creator-docs@abc', groups: [{ name: 'GuiService', members: ['GuiService:Select'] }] }));

@@ -7,8 +7,8 @@ import { DEVICES, HERE, PLACES, ROOT, checkEvents } from './scenarios.mjs';
 
 export const PROBES_FILE = 'tools/play/studio-probes.luau';
 export const PROBES_CAPTURE = 'data/studio/play/probes.json';
-// (note: why the case reads what it reads, for whoever changes it)
-const FIELDS = { place: 'string', setup: 'string', tol: 'number', sound: 'boolean', left: 'string', note: 'string', device: 'string', viewport: 'object', events: 'object', clients: 'number', character: 'boolean', settings: 'object' };
+// (note: why the case reads what it reads, for whoever changes it; covers: documented members the case checks, which match when it does)
+const FIELDS = { place: 'string', setup: 'string', tol: 'number', sound: 'boolean', left: 'string', note: 'string', device: 'string', viewport: 'object', events: 'object', clients: 'number', character: 'boolean', settings: 'object', covers: 'object' };
 // The longest a probe may take, in frames at 60 a second (one waits 200 s for Player.Idled)
 export const PROBE_FRAMES = 15_000;
 
@@ -40,6 +40,7 @@ export function checkProbeCases(cases, probes, setups) {
 		if (value.viewport !== undefined && !(Array.isArray(value.viewport) && value.viewport.length === 2 && value.viewport.every((n) => Number.isInteger(n) && n > 0))) problems.push(`probe-cases.json: ${key}: bad viewport`);
 		if (value.clients !== undefined && !(Number.isInteger(value.clients) && value.clients >= 1 && value.clients <= 64)) problems.push(`probe-cases.json: ${key}: bad clients`);
 		if (value.settings !== undefined && !Object.values(value.settings).every((v) => typeof v === 'string')) problems.push(`probe-cases.json: ${key}: bad settings`);
+		if (value.covers !== undefined && !(Array.isArray(value.covers) && value.covers.length && value.covers.every((v) => typeof v === 'string'))) problems.push(`probe-cases.json: ${key}: bad covers`);
 		if (value.events !== undefined) problems.push(...(Array.isArray(value.events) ? checkEvents(value.events, PROBE_FRAMES) : ['bad events']).map((problem) => `probe-cases.json: ${key}: ${problem}`));
 	}
 	return problems;

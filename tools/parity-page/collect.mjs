@@ -271,10 +271,24 @@ export function documentedCases(records, installed = null) {
 	return byPage;
 }
 
+// The members Play probes check (probe-cases.json's `covers`), each with how its probes went, as documentedCases gives the documented ones
+export function coveringPlays(category, cases) {
+	const byPage = {};
+	for (const group of category?.groups ?? []) {
+		for (const [list, passed] of [[group.passing, true], [group.failing, false], [group.notMeasured ?? [], false]]) {
+			for (const c of list) {
+				for (const member of cases[`${group.name}/${c.name}`]?.covers ?? []) (byPage[memberKey(member)] ??= []).push({ ...c, passed, ...(passed || c.reason ? {} : { note: c.note ?? `the play session "${c.name}" goes otherwise` }) });
+			}
+		}
+	}
+	return byPage;
+}
+
 // The categories of documented members: one per data/docs/scope-<area>.json, a case per documented member. A member listed by two
 // groups (in one scope or two) stops the collect, so no member counts twice.
-export function coverageCategories(records, { dir, installed = null } = {}) {
+export function coverageCategories(records, { dir, installed = null, played = {} } = {}) {
 	const cases = documentedCases(records, installed);
+	const covering = new Set(Object.keys(played));
 	const seen = new Map();
 	const files = scopeFiles(dir);
 	// The members no accepted recording can show, each with what stands in the way. One that has a case after all stops the collect.
@@ -296,7 +310,8 @@ export function coverageCategories(records, { dir, installed = null } = {}) {
 				const where = `${basename(file)} / ${g.name}`;
 				if (seen.has(member)) throw new Error(`collect: ${member} is in ${seen.get(member)} and in ${where}: a member counts in one group only`);
 				seen.set(member, where);
-				const found = cases[memberKey(member)] ?? [];
+				covering.delete(memberKey(member));
+				const found = [...(cases[memberKey(member)] ?? []), ...(played[memberKey(member)] ?? [])];
 				// (one CI ran itself before one only a PC with Studio could)
 				const pass = found.find((c) => c.passed && !c.installed) ?? found.find((c) => c.passed);
 				const differs = found.find((c) => !c.passed && !c.reason);
@@ -312,9 +327,10 @@ export function coverageCategories(records, { dir, installed = null } = {}) {
 			return group;
 		});
 		const { id, name, match, roblox } = scope.category;
-		return { id, name, match, how: ['A member matches when a case of "Documented behaviour" that checks it matches. A member that nothing checks yet is not measured.'], roblox: roblox ?? "Roblox's API reference", groups: groups.filter((g) => g.total > 0) };
+		return { id, name, match, how: ['A member matches when a case of "Documented behaviour" or a recorded play session that checks it matches. A member that nothing checks yet is not measured.'], roblox: roblox ?? "Roblox's API reference", groups: groups.filter((g) => g.total > 0) };
 	});
 	if (unused.size) throw new Error(`collect: ${basename(apart)} lists ${[...unused].join(', ')}, which has a case or is no member`);
+	if (covering.size) throw new Error(`collect: probe-cases.json covers ${[...covering].join(', ')}, which is no documented member`);
 	return categories;
 }
 
@@ -620,7 +636,8 @@ export async function collect(records, { repo, commit, measured = new Date().toI
 	categories.push(play.category);
 	const studio = studioCategory(records, { installed });
 	categories.push(studio.category);
-	categories.push(...coverageCategories(records, { installed }));
+	const probeCases = readJson(join(ROOT, 'tools', 'play', 'probe-cases.json'));
+	categories.push(...coverageCategories(records, { installed, played: coveringPlays(play.category, probeCases) }));
 	const data = { schema: SCHEMA, engine: 'r-interface', repo, commit, version, measured, categories };
 	// (the results file goes with this commit's data alone: build.mjs refuses any other)
 	return { data, results: { schema: SCHEMA, engine: 'r-interface', commit, categories: { play: play.results, studio: studio.results } } };
