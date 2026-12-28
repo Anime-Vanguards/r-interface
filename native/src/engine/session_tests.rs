@@ -873,6 +873,7 @@ fn flipbook_entries_select_by_key_and_merge_journeys() {
     assert_eq!(bad["delta"]["header"]["status"], "error");
     let reason = bad["delta"]["header"]["failure"].as_str().unwrap();
     assert!(reason.contains("missing") && reason.contains("Apple, apple, Second"), "{reason}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -933,6 +934,7 @@ fn flipbook_object_paths_mixed_controls_and_non_string_choices() {
         let bad = host.handle(&json!({"cmd":"control","path":["source"],"value":"ReplicatedStorage.Missing"})).unwrap();
         assert_eq!(bad["type"], "error", "{bad}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A Flipbook story whose storybook names React: its function is rendered as a component through createRoot with

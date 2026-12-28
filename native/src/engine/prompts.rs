@@ -870,7 +870,7 @@ mod run_tests {
 end
 "##
         );
-        let dir = std::env::temp_dir().join(format!("r-interface-prompts-{}", std::process::id()));
+        let dir = crate::test_dirs::unique("r-interface-prompts");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(format!("{name}.luau"));
         std::fs::write(&file, source).unwrap();
@@ -887,7 +887,9 @@ end
         }
         // (the tests' own fonts, so the texts measure the same on a machine with no Studio install, as public CI is)
         let fonts = crate::engine::cli::own_fonts(&dir.join(name), &repo);
-        crate::engine::cli::run_once_with_fonts(&crate::engine::cli::parse(&list).unwrap(), &fonts).unwrap().scene
+        let scene = crate::engine::cli::run_once_with_fonts(&crate::engine::cli::parse(&list).unwrap(), &fonts).unwrap().scene;
+        let _ = std::fs::remove_dir_all(&dir);
+        scene
     }
 
     fn node<'a>(scene: &'a Json, path: &str) -> Option<&'a Json> {
