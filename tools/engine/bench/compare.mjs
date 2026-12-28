@@ -39,7 +39,12 @@ function rows(lines) {
 
 function run(exe, name) {
 	const json = path.join(out, `${name}.json`);
-	spawnSync(path.resolve(exe), [...engineBaseArgs(), "--roots", path.join(ROOT, "tools", "tests", "oracle-root"), "--no-snapshots", "--fixture", fixture, "--out", json], { cwd: ROOT, env, stdio: "ignore" });
+	// (a run that fails writes nothing: the last run's file must not answer for it)
+	fs.rmSync(json, { force: true });
+	const ran = spawnSync(path.resolve(exe), [...engineBaseArgs(), "--roots", path.join(ROOT, "tools", "tests", "oracle-root"), "--no-snapshots", "--fixture", fixture, "--out", json], { cwd: ROOT, env, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", maxBuffer: 1 << 26 });
+	if (ran.error || ran.status !== 0 || !fs.existsSync(json)) {
+		throw new Error(`${name} (${exe}) did not run ${fixture}: ${ran.error?.message || `exit ${ran.status ?? ran.signal}`}\n${String(ran.stderr || "").trim().split(/\r?\n/).slice(-5).join("\n")}`);
+	}
 	const scene = JSON.parse(fs.readFileSync(json, "utf8"));
 	return rows(scene.diagnostics.output.map(entry => entry.message));
 }

@@ -126,8 +126,10 @@ end
 	const actionsFile = path.join(outDir, "actions.json");
 	fs.writeFileSync(actionsFile, JSON.stringify(actions));
 	const scene = path.join(outDir, "scene.json");
+	// (a run that fails writes no scene: the last run's must not be scored in its place)
+	fs.rmSync(scene, { force: true });
 	const run = spawnSync(findEngine() || (() => { throw new Error("no engine build (node tools/native-app/build.mjs)"); })(), [...engineBaseArgs(), "--roots", path.join(ROOT, "tools", "tests", "oracle-root"), "--no-snapshots", "--out", scene, "--fixture", fixture, "--viewport", `${width}x${height}`, "--scale", String(DPI), "--time", String(scenario.duration + 0.1), "--actions", actionsFile], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 26 });
-	if (!fs.existsSync(scene)) throw new Error(`offline run failed: ${run.stderr}`);
+	if (run.error || !fs.existsSync(scene)) throw new Error(`offline run failed (${run.error?.message || `exit ${run.status ?? run.signal}`}): ${run.stderr}`);
 	const output = JSON.parse(fs.readFileSync(scene, "utf8")).diagnostics.output || [];
 	const line = output.find(entry => (entry.message || "").startsWith(MARKER));
 	if (!line) throw new Error(`no log from the offline run: ${output.filter(e => e.kind === "error").map(e => e.message).join("\n")}`);
