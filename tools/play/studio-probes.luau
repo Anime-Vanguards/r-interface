@@ -332,10 +332,11 @@ Probe("Character", "PlatformStand stops the Humanoid's controls", HUMANOID, "non
 	return string.format("%s, moved %.2f", Humanoid():GetState().Name, (Root().Position - Start).Magnitude)
 end)
 Probe("Character", "Health 0: Died, then a new character after RespawnTime", PLAYERS, "server: set Health 0", function()
-	local Died = Humanoid().Died:Wait()
-	local T = os.clock()
+	local Dying = Humanoid()
+	Dying.Died:Wait()
+	local T, Health = os.clock(), Dying.Health
 	Player.CharacterAdded:Wait()
-	return string.format("died %s, respawn after %.1f s (RespawnTime %.1f)", tostring(Died ~= nil), os.clock() - T, Players.RespawnTime)
+	return string.format("Died at Health %.0f, respawn after %.1f s (RespawnTime %.1f)", Health, os.clock() - T, Players.RespawnTime)
 end)
 Probe("Character", "arrow keys walk as WASD do", STARTER_PLAYER, "keyboard: hold Up 1 s, then Left 1 s", function()
 	Press(Enum.KeyCode.Up)
@@ -717,7 +718,7 @@ Probe("Boot", "StarterPlayer's character settings are the Humanoid's", STARTER_P
 end)
 
 -- Sound
-Probe("Sound", "a playing Sound's TimePosition advances and Ended fires", SOUND, "none", function()
+Probe("Sound", "a Sound that plays to its end fires Ended", SOUND, "none", function()
 	local S = Instance.new("Sound")
 	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
 	S.Parent = SoundService

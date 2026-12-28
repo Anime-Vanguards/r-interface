@@ -231,11 +231,12 @@
 			]
 		},
 		"Character/Health 0: Died, then a new character after RespawnTime": {
-			"line": "died false, respawn after 5.0 s (RespawnTime 5.0)",
-			"studio": "Roblox Studio 0.751.630.7511057",
+			"line": "Died at Health 0, respawn after 5.0 s (RespawnTime 5.0)",
+			"source": "studio-automation automation/client/play_probe_028/20261228T224905Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
-				"parity/play_probe_028/2026-12-18-061642-42d997",
-				"parity/play_probe_028/2026-12-18-074234-78823d"
+				"automation/client/play_probe_028/20261228T224905Z",
+				"automation/client/play_probe_028/20261228T224923Z"
 			]
 		},
 		"Character/arrow keys walk as WASD do": {
@@ -505,7 +506,7 @@
 				"automation/client/play_probe_060/20261218T154204Z"
 			]
 		},
-		"Sound/a playing Sound's TimePosition advances and Ended fires": {
+		"Sound/a Sound that plays to its end fires Ended": {
 			"line": "ended true, length 0.72",
 			"source": "studio-automation automation/client/play_probe_061/20261218T123647Z",
 			"studio": "Roblox Studio 0.751.0.7511587",
