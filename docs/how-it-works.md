@@ -45,11 +45,12 @@ The default feature, `desktop`, is `native` plus the viewer (egui and eframe).
 [dependencies]
 r-interface = { git = "https://github.com/Anime-Vanguards/r-interface", rev = "<commit>", default-features = false, features = ["native"] }
 
-# Cargo only applies [patch.crates-io] from the workspace root, so repeat native/Cargo.toml's two entries:
-# the patched Luau VM and mlua-sys, at the engine commit r-interface pins there
+# Cargo only applies [patch.crates-io] from the workspace root, so repeat these three of native/Cargo.toml's:
+# the patched Luau VM and mlua-sys, at the engine commit r-interface pins there, and r-object's rbx_dom_weak, at its commit there
 [patch.crates-io]
 luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "<the engine commit>" }
 mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "<the engine commit>" }
+rbx_dom_weak = { git = "https://github.com/Anime-Vanguards/r-object", rev = "<the r-object commit>" }
 ```
 
 - **Versions:** mlua and mlua-sys are exact (`=x.y.z` in `native/Cargo.toml`): they bind the vendored VM's C API.

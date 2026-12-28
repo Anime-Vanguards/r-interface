@@ -2183,7 +2183,7 @@ dependencies = [
 [[package]]
 name = "luau0-src"
 version = "0.22.0+luau751"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "cc",
 ]
@@ -2191,7 +2191,7 @@ dependencies = [
 [[package]]
 name = "lune-roblox"
 version = "0.3.4"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "lune-utils",
@@ -2208,7 +2208,7 @@ dependencies = [
 [[package]]
 name = "lune-utils"
 version = "0.3.4"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "console",
  "dunce",
@@ -2348,7 +2348,7 @@ dependencies = [
 [[package]]
 name = "mlua-sys"
 version = "0.13.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "cc",
  "cfg-if 1.0.5",
@@ -3152,8 +3152,8 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "r-engine"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "base64 0.13.1",
  "cc",
@@ -3185,8 +3185,8 @@ dependencies = [
  "r-engine-sync",
  "r-engine-top",
  "r-engine-world",
- "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b)",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b)",
+ "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4)",
  "rayon",
  "rbx_binary 3.0.1",
  "rbx_dom_weak",
@@ -3207,8 +3207,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-anim"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "lune-roblox",
@@ -3225,7 +3225,7 @@ dependencies = [
  "r-engine-solver",
  "r-engine-sound",
  "r-engine-world",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4)",
  "rbx_dom_weak",
  "rustc-hash 2.1.3",
  "serde",
@@ -3235,8 +3235,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-base"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "base64 0.13.1",
  "cc",
@@ -3256,12 +3256,13 @@ dependencies = [
  "sha2",
  "symphonia",
  "toml",
+ "zstd",
 ]
 
 [[package]]
 name = "r-engine-deps"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "base64 0.13.1",
  "chrono",
@@ -3271,8 +3272,8 @@ dependencies = [
  "mlua",
  "mlua-sys",
  "png 0.18.1",
- "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b)",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b)",
+ "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4)",
  "rayon",
  "rbx_binary 3.0.1",
  "rbx_dom_weak",
@@ -3293,8 +3294,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-engine"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "lune-roblox",
@@ -3316,8 +3317,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-gui"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "lune-roblox",
@@ -3341,8 +3342,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-guiserv"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "chrono",
  "glam",
@@ -3366,8 +3367,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-kinds"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "base64 0.13.1",
  "glam",
@@ -3390,8 +3391,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-luacore"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "lune-roblox",
  "mlua",
@@ -3404,8 +3405,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-lualib"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "lune-roblox",
@@ -3431,8 +3432,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-motion"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "lune-roblox",
@@ -3462,8 +3463,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-physics"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "lune-roblox",
@@ -3484,8 +3485,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-profile-view"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "fontdue",
  "png 0.18.1",
@@ -3497,8 +3498,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-profiler"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "r-engine-base",
  "r-engine-deps",
@@ -3509,15 +3510,15 @@ dependencies = [
 
 [[package]]
 name = "r-engine-project"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "jsonc-parser",
  "lune-roblox",
  "mlua",
  "r-engine-base",
  "r-engine-deps",
- "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b)",
+ "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4)",
  "rayon",
  "rbx_binary 3.0.1",
  "rbx_dom_weak",
@@ -3534,8 +3535,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-record"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "base64 0.13.1",
  "glam",
@@ -3572,8 +3573,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-script"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "base64 0.13.1",
  "chrono",
@@ -3595,8 +3596,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-services"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "base64 0.13.1",
  "glam",
@@ -3630,8 +3631,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-solver"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "r-engine-base",
@@ -3643,8 +3644,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-sound"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "lune-roblox",
@@ -3666,8 +3667,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-sync"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "mlua",
@@ -3696,8 +3697,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-top"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "lune-roblox",
  "mlua",
@@ -3712,7 +3713,7 @@ dependencies = [
  "r-engine-project",
  "r-engine-record",
  "r-engine-script",
- "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b)",
+ "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4)",
  "rayon",
  "rbx_dom_weak",
  "rbx_reflection 7.0.1",
@@ -3728,8 +3729,8 @@ dependencies = [
 
 [[package]]
 name = "r-engine-world"
-version = "0.38.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=93cd7ea92550e54ea6bb4faede335c765057d116#93cd7ea92550e54ea6bb4faede335c765057d116"
+version = "0.39.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=703c56a754e9f8cabe509a87af0aab9c320fdefb#703c56a754e9f8cabe509a87af0aab9c320fdefb"
 dependencies = [
  "glam",
  "lune-roblox",
@@ -3771,10 +3772,11 @@ dependencies = [
  "mlua",
  "mlua-sys",
  "pollster",
+ "proc-macro2",
  "r-engine",
  "r-engine-profile-view",
  "r-object",
- "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b)",
+ "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4)",
  "r-object-assets",
  "r-object-image",
  "raw-window-handle",
@@ -3788,6 +3790,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "syn 2.0.119",
  "tokio",
  "unicode-bidi",
  "ureq",
@@ -3807,7 +3810,7 @@ dependencies = [
 [[package]]
 name = "r-object"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "ash",
@@ -3823,7 +3826,7 @@ dependencies = [
  "parking_lot",
  "png 0.18.1",
  "pollster",
- "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "r-object-assets",
  "r-object-base",
  "r-object-calibrate",
@@ -3836,7 +3839,7 @@ dependencies = [
  "r-object-gui",
  "r-object-image",
  "r-object-light",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "r-object-playback",
  "r-object-render",
  "r-object-scene",
@@ -3858,7 +3861,7 @@ dependencies = [
 [[package]]
 name = "r-object-archive"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -3872,7 +3875,7 @@ dependencies = [
 [[package]]
 name = "r-object-archive"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b#eed20462b0ce2d6137123a8f3b2449a52b9b8b0b"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4#adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -3886,7 +3889,7 @@ dependencies = [
 [[package]]
 name = "r-object-assets"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "blake3",
  "flate2",
@@ -3895,6 +3898,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "ureq",
+ "web-time",
  "windows-sys 0.61.2",
  "zstd",
 ]
@@ -3902,7 +3906,7 @@ dependencies = [
 [[package]]
 name = "r-object-base"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3917,6 +3921,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "web-time",
  "wgpu",
  "windows-sys 0.61.2",
 ]
@@ -3924,7 +3929,7 @@ dependencies = [
 [[package]]
 name = "r-object-calibrate"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "glam",
@@ -3932,7 +3937,7 @@ dependencies = [
  "r-object-assets",
  "r-object-base",
  "r-object-calibrate-scenes",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "r-object-playback",
  "r-object-scene",
  "rbx_dom_weak",
@@ -3943,7 +3948,7 @@ dependencies = [
 [[package]]
 name = "r-object-calibrate-scenes"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "glam",
@@ -3960,13 +3965,13 @@ dependencies = [
 [[package]]
 name = "r-object-compare"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "blake3",
  "glam",
  "png 0.18.1",
- "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "r-object-assets",
  "r-object-base",
  "r-object-calibrate",
@@ -3990,7 +3995,7 @@ dependencies = [
 [[package]]
 name = "r-object-cost"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "glam",
@@ -4016,7 +4021,7 @@ dependencies = [
 [[package]]
 name = "r-object-draw"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "ash",
@@ -4030,11 +4035,12 @@ dependencies = [
  "r-object-assets",
  "r-object-base",
  "r-object-image",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "r-object-scene",
  "rayon",
  "serde",
  "serde_json",
+ "web-time",
  "wgpu",
  "windows-sys 0.61.2",
 ]
@@ -4042,7 +4048,7 @@ dependencies = [
 [[package]]
 name = "r-object-effects"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4057,11 +4063,12 @@ dependencies = [
  "r-object-gui",
  "r-object-image",
  "r-object-light",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "r-object-scene",
  "rayon",
  "rbx_dom_weak",
  "serde_json",
+ "web-time",
  "wgpu",
  "zstd",
 ]
@@ -4069,14 +4076,14 @@ dependencies = [
 [[package]]
 name = "r-object-extract"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "foldhash 0.2.0",
  "glam",
  "png 0.18.1",
  "r-object-base",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "r-object-playback",
  "r-object-scene",
  "rayon",
@@ -4084,12 +4091,13 @@ dependencies = [
  "rbx_dom_weak",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
 name = "r-object-gui"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "parking_lot",
@@ -4104,6 +4112,7 @@ dependencies = [
  "rbx_dom_weak",
  "serde",
  "serde_json",
+ "web-time",
  "wgpu",
  "zstd",
 ]
@@ -4111,7 +4120,7 @@ dependencies = [
 [[package]]
 name = "r-object-image"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "flate2",
  "image",
@@ -4123,7 +4132,7 @@ dependencies = [
 [[package]]
 name = "r-object-light"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4138,13 +4147,14 @@ dependencies = [
  "r-object-scene",
  "rayon",
  "serde",
+ "web-time",
  "wgpu",
 ]
 
 [[package]]
 name = "r-object-mesh"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "draco-core",
  "lz4_flex 0.13.2",
@@ -4155,7 +4165,7 @@ dependencies = [
 [[package]]
 name = "r-object-mesh"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=eed20462b0ce2d6137123a8f3b2449a52b9b8b0b#eed20462b0ce2d6137123a8f3b2449a52b9b8b0b"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4#adfda3fd0a7b8a779e2bf81e2bbf9abf98b209c4"
 dependencies = [
  "draco-core",
  "lz4_flex 0.13.2",
@@ -4166,7 +4176,7 @@ dependencies = [
 [[package]]
 name = "r-object-playback"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "foldhash 0.2.0",
@@ -4180,14 +4190,16 @@ dependencies = [
  "rbx_dom_weak",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
 name = "r-object-render"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
+ "blake3",
  "bytemuck",
  "foldhash 0.2.0",
  "glam",
@@ -4200,29 +4212,30 @@ dependencies = [
  "r-object-gui",
  "r-object-image",
  "r-object-light",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "r-object-scene",
  "rayon",
  "rbx_dom_weak",
  "serde",
  "serde_json",
+ "web-time",
  "wgpu",
 ]
 
 [[package]]
 name = "r-object-scene"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "foldhash 0.2.0",
  "glam",
  "parking_lot",
  "png 0.18.1",
- "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-archive 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "r-object-assets",
  "r-object-base",
- "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527)",
+ "r-object-mesh 0.35.0 (git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36)",
  "rayon",
  "rbx_binary 3.0.1",
  "rbx_dom_weak",
@@ -4236,7 +4249,7 @@ dependencies = [
 [[package]]
 name = "r-object-service"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4260,7 +4273,7 @@ dependencies = [
 [[package]]
 name = "r-object-video"
 version = "0.35.0"
-source = "git+https://github.com/Anime-Vanguards/r-object?rev=78df7cef3fcc1495dd8c70bb0acdd7d2eb705527#78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4470,8 +4483,7 @@ dependencies = [
 [[package]]
 name = "rbx_dom_weak"
 version = "4.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63614f84aae649ff71ef6e693d4fc9e2184c6ef55852d48a29685ebd0470114f"
+source = "git+https://github.com/Anime-Vanguards/r-object?rev=592b7324e22c92d09eda3466762f3097923b9f36#592b7324e22c92d09eda3466762f3097923b9f36"
 dependencies = [
  "ahash",
  "rbx_types",
@@ -5957,6 +5969,7 @@ dependencies = [
  "cfg_aliases",
  "document-features",
  "hashbrown 0.16.1",
+ "js-sys",
  "log",
  "naga",
  "parking_lot",
@@ -5965,6 +5978,9 @@ dependencies = [
  "raw-window-handle",
  "smallvec",
  "static_assertions",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wgpu-core",
  "wgpu-hal",
  "wgpu-types",

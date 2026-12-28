@@ -6,7 +6,9 @@
 //! as a value that is not a path. The installed tests take their option list from the production
 //! table (`path_flags`), never from a copy.
 use super::process::LockedLaunch;
-use std::{collections::BTreeSet, path::{Path, PathBuf}};
+use proc_macro2::{TokenStream, TokenTree};
+use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
+use syn::{ext::IdentExt, visit::{self, Visit}};
 
 /// The string literals of `source`: the pieces between an opening and a closing quote.
 fn quoted(source: &str) -> impl Iterator<Item = &str> {
@@ -432,7 +434,7 @@ fn assert_clap_declares_only_the_project_positional() {
 /// moves several, and a run that named only the first hid the rest until it was updated.
 fn assert_reviewed_parsers_are_unchanged() {
     let native = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let engine = engine_dir(native);
+    let engine = engine_dir(packages(native));
     let mut changed = Vec::new();
     for (location, file, declaration, expected) in REVIEWED_PARSERS {
         let root = match location {
@@ -504,79 +506,144 @@ fn every_parser_positional_has_a_path_classification() {
     assert_dispatched_commands_skip_the_project_check();
 }
 
-/// Every `--option` spelled as a word between quotes in `source`.
-fn flags(source: &str) -> BTreeSet<String> {
-    let is_option = |word: &&str| {
-        word.starts_with("--")
-            && word.len() > 2
-            && word[2..]
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-    };
-    source
-        .split('"')
-        .filter(is_option)
-        .map(str::to_string)
-        .collect()
+/// Whether a string is spelled as an option.
+fn is_option(word: &str) -> bool {
+    word.len() > 2 && word.starts_with("--") && word[2..].bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-/// The files a module file declares as unit tests of their own (`#[cfg(test)] mod name;`).
-fn test_files(module: &str) -> Vec<String> {
-    module
-        .split("#[cfg(test)]")
-        .skip(1)
-        .filter_map(|item| {
-            let item = item.trim_start();
-            let declared = ["mod ", "pub mod ", "pub(crate) mod "].iter().find_map(|start| item.strip_prefix(start))?;
-            let name = declared.split_once(';')?.0;
-            name.bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                .then(|| format!("{name}.rs"))
-        })
-        .collect()
+/// Whether an item stands behind `#[cfg(test)]`.
+fn is_test_only(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg") && attribute.parse_args::<syn::Path>().is_ok_and(|condition| condition.is_ident("test"))
+    })
 }
 
-/// Adds the files that a root of the engine's test crates (`src/crate_tests_*.rs`) declares, below its folder: the engine's
-/// unit tests are crates of their own, whose modules stand where the engine's do (`mod record { mod tests; }` is
-/// `record/tests.rs`), and the engine's own modules don't name them. `source` is what the module at `folder` holds.
-fn test_crate_files(source: &str, folder: &str, files: &mut Vec<String>) {
-    let mut rest = source.trim_start();
-    while !rest.is_empty() {
-        let mut end = rest.find('\n').unwrap_or(rest.len());
-        let module = ["mod ", "pub mod ", "pub(crate) mod "].iter().find_map(|start| rest.strip_prefix(start));
-        if let Some((module, at)) = module.and_then(|module| Some((module, module.find([';', '{'])?))) {
-            let name = module[..at].trim_end();
-            if module[at..].starts_with(';') {
-                files.push(format!("{folder}{name}.rs"));
-            } else {
-                end = module_end(rest);
-                let body = rest[..end].split_once('{').unwrap().1;
-                test_crate_files(body.strip_suffix('}').unwrap_or(body), &format!("{folder}{name}/"), files);
+/// The options one source file spells in a string, and the files of the modules it declares. A `#[cfg(test)]` module counts
+/// for neither: its options no parser accepts.
+struct SourceFile {
+    options: BTreeSet<String>,
+    /// (with whether a `path` names it: such a file's own modules lie beside it, as a root's do)
+    modules: Vec<(PathBuf, bool)>,
+    /// The folder of the file
+    beside: PathBuf,
+    /// The folder of the modules declared where the reader stands: an inline module is a folder deeper
+    below: PathBuf,
+    inline: usize,
+}
+
+impl SourceFile {
+    /// Reads `file`. `is_root`: its modules lie beside it, whatever its name is.
+    fn read(file: &Path, is_root: bool) -> Self {
+        let source = std::fs::read_to_string(file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        let source = syn::parse_file(&source).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        let mut read = Self::new(file, is_root);
+        read.visit_file(&source);
+        read
+    }
+
+    fn new(file: &Path, is_root: bool) -> Self {
+        let beside = file.parent().unwrap().to_path_buf();
+        let below = if is_root || file.ends_with("mod.rs") { beside.clone() } else { file.with_extension("") };
+        Self { options: BTreeSet::new(), modules: Vec::new(), beside, below, inline: 0 }
+    }
+
+    /// The options in a macro's or an attribute's tokens, which the parser leaves as they are.
+    fn tokens(&mut self, tokens: TokenStream) {
+        for token in tokens {
+            match token {
+                TokenTree::Group(group) => self.tokens(group.stream()),
+                TokenTree::Literal(literal) => self.literal(&syn::Lit::new(literal)),
+                _ => {}
             }
         }
-        rest = rest[end..].trim_start();
+    }
+
+    fn literal(&mut self, literal: &syn::Lit) {
+        let word = match literal {
+            syn::Lit::Str(text) => text.value(),
+            syn::Lit::ByteStr(text) => String::from_utf8(text.value()).unwrap_or_default(),
+            _ => return,
+        };
+        if is_option(&word) {
+            self.options.insert(word);
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for SourceFile {
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        if is_test_only(&module.attrs) {
+            return;
+        }
+        let path = module.attrs.iter().find_map(|attribute| match &attribute.meta {
+            syn::Meta::NameValue(syn::MetaNameValue { path, value: syn::Expr::Lit(value), .. }) if path.is_ident("path") => match &value.lit {
+                syn::Lit::Str(path) => Some(path.value()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let name = module.ident.unraw().to_string();
+        if module.content.is_some() {
+            assert!(path.is_none(), "the folder of an inline module with a path isn't read: {name}");
+            self.below.push(name);
+            self.inline += 1;
+            visit::visit_item_mod(self, module);
+            self.inline -= 1;
+            self.below.pop();
+        } else if let Some(path) = path {
+            self.modules.push((if self.inline == 0 { &self.beside } else { &self.below }.join(path), true));
+        } else {
+            let file = self.below.join(format!("{name}.rs"));
+            self.modules.push((if file.exists() { file } else { self.below.join(name).join("mod.rs") }, false));
+        }
+    }
+
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        // The path table cannot count as evidence that a parser accepts an option, or the check could never find an
+        // option the table has but the parsers lack.
+        if item.ident != "PATH_OPTIONS" {
+            visit::visit_item_const(self, item);
+        }
+    }
+
+    fn visit_lit(&mut self, literal: &'ast syn::Lit) {
+        self.literal(literal);
+    }
+
+    fn visit_macro(&mut self, call: &'ast syn::Macro) {
+        self.tokens(call.tokens.clone());
+    }
+
+    fn visit_meta_list(&mut self, list: &'ast syn::MetaList) {
+        self.tokens(list.tokens.clone());
     }
 }
 
-/// The options spelled in every `.rs` file below `dir`, outside unit tests and the files in `test_crates`.
-fn source_flags(dir: &Path, test_crates: &BTreeSet<PathBuf>, options: &mut BTreeSet<String>) {
-    let tests = test_files(&std::fs::read_to_string(dir.join("mod.rs")).unwrap_or_default());
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            source_flags(&path, test_crates, options);
-        } else if test_crates.contains(&path) || tests.iter().any(|test| path.file_name().is_some_and(|name| name == test.as_str())) {
-            continue;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let mut source = std::fs::read_to_string(&path).unwrap();
-            // The path table cannot count as evidence that a parser accepts an option, or the
-            // check could never find an option the table has but the parsers lack.
-            if let Some((before, table)) = source.split_once("const PATH_OPTIONS:") {
-                source = format!("{before}{}", table.split_once("];").unwrap().1);
-            }
-            options.extend(flags(&without_tests(&source)));
+/// The files that `crates` (the root file of each) are compiled from, outside unit tests, with the options each spells. They
+/// are found the way the compiler finds them, by the modules a file declares, so a test file counts for nothing wherever it
+/// lies and whatever its name is. Of the modules a root declares, only those whose file `follow` takes are read.
+fn compiled_files(crates: impl IntoIterator<Item = PathBuf>, follow: impl Fn(&Path) -> bool) -> BTreeMap<PathBuf, BTreeSet<String>> {
+    let mut files = BTreeMap::new();
+    let mut open = Vec::new();
+    for root in crates {
+        let read = SourceFile::read(&root, true);
+        open.extend(read.modules.into_iter().filter(|(file, _)| follow(file)));
+        files.insert(root, read.options);
+    }
+    while !open.is_empty() {
+        open.retain(|(file, _)| !files.contains_key(file));
+        // (a parsed file stays on its thread; what it spells and declares leaves it)
+        let share = open.len().div_ceil(8).max(1);
+        let read: Vec<_> = std::thread::scope(|scope| {
+            let threads: Vec<_> = open.chunks(share).map(|part| scope.spawn(|| part.iter().map(|(file, is_root)| SourceFile::read(file, *is_root)).collect::<Vec<_>>())).collect();
+            threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect()
+        });
+        for ((file, _), read) in std::mem::take(&mut open).into_iter().zip(read) {
+            open.extend(read.modules);
+            files.insert(file, read.options);
         }
     }
+    files
 }
 
 /// The options of `NativeOptions`. Clap's derive can add options without spelling their flags
@@ -593,9 +660,14 @@ fn clap_flags(options: &mut BTreeSet<String>) {
     }
 }
 
-/// The folder of the pinned engine's source. Cargo says where the dependency it resolved is, so
-/// a pin update also updates this inventory.
-fn engine_dir(native: &Path) -> std::path::PathBuf {
+/// The packages cargo resolved for `r-interface`: the pinned engine's among them, so a pin update also updates the
+/// inventory. Asked for once: on a busy machine cargo takes some 20 seconds to answer.
+fn packages(native: &Path) -> &'static [serde_json::Value] {
+    static PACKAGES: std::sync::OnceLock<Vec<serde_json::Value>> = std::sync::OnceLock::new();
+    PACKAGES.get_or_init(|| resolved_packages(native))
+}
+
+fn resolved_packages(native: &Path) -> Vec<serde_json::Value> {
     let output = std::process::Command::new(env!("CARGO"))
         .current_dir(native)
         .args(["metadata", "--locked", "--format-version", "1"])
@@ -606,8 +678,15 @@ fn engine_dir(native: &Path) -> std::path::PathBuf {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let packages = metadata["packages"].as_array().unwrap();
+    let mut metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    match metadata["packages"].take() {
+        serde_json::Value::Array(packages) => packages,
+        _ => panic!("cargo names no packages"),
+    }
+}
+
+/// The folder of the pinned engine's source.
+fn engine_dir(packages: &[serde_json::Value]) -> PathBuf {
     // The package the `r-engine` dependency names (Cargo.toml's `package = "..."`, else its own name)
     let engine_package = packages
         .iter()
@@ -629,30 +708,55 @@ fn engine_dir(native: &Path) -> std::path::PathBuf {
         .to_path_buf()
 }
 
+/// `path` without its `..`: cargo names the root of a crate as its manifest does, `crates/r-engine-top/../../src/crate_top.rs`.
+fn without_steps_up(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        if part == std::path::Component::ParentDir {
+            plain.pop();
+        } else {
+            plain.push(part);
+        }
+    }
+    plain
+}
+
+/// The root files of the libraries and programs in `packages` that are compiled from `source`, a folder.
+fn crate_roots(packages: &[serde_json::Value], source: &Path) -> Vec<PathBuf> {
+    let roots: Vec<_> = packages
+        .iter()
+        .flat_map(|package| package["targets"].as_array().unwrap())
+        .filter(|target| target["kind"].as_array().unwrap().iter().any(|kind| kind == "lib" || kind == "bin"))
+        .map(|target| without_steps_up(Path::new(target["src_path"].as_str().unwrap())))
+        .filter(|root| root.starts_with(source))
+        .collect();
+    assert!(!roots.is_empty(), "cargo names no crate in {}", source.display());
+    roots
+}
+
 /// The options that the pinned engine's launch, recorder and profile commands parse. `r-interface`
 /// hands the command line on to them, so they take paths from it too.
-fn engine_flags(engine: &Path, options: &mut BTreeSet<String>) {
+fn engine_flags(packages: &[serde_json::Value], options: &mut BTreeSet<String>) {
+    let engine = engine_dir(packages);
     let parsers = [
         "src/launch.rs",
         "src/record/run.rs",
         "src/profiler/mod.rs",
         "src/profiler/diff.rs",
     ];
-    for file in parsers {
-        let source = std::fs::read_to_string(engine.join(file)).unwrap();
-        options.extend(flags(&without_tests(&source)));
-    }
     let source = engine.join("src");
-    let mut test_crates = BTreeSet::new();
-    for entry in std::fs::read_dir(&source).unwrap() {
-        let root = entry.unwrap().path();
-        if root.file_name().is_some_and(|name| name.to_string_lossy().starts_with("crate_tests_")) {
-            let mut files = Vec::new();
-            test_crate_files(&std::fs::read_to_string(&root).unwrap(), "", &mut files);
-            test_crates.extend(files.iter().map(|file| file.split('/').fold(source.clone(), |path, part| path.join(part))));
+    // (the rest of the engine is some 700 files)
+    let areas = ["launch", "record", "profiler"].map(|area| source.join(area));
+    let files = compiled_files(crate_roots(packages, &source), |file| areas.iter().any(|area| file.starts_with(area) || file.with_extension("") == *area));
+    for file in parsers {
+        assert!(files.contains_key(&engine.join(file)), "the engine isn't compiled from {file}: name the file its parser moved to");
+    }
+    let record = source.join("record");
+    for (file, spelled) in files {
+        if file.starts_with(&record) || parsers.iter().any(|parser| file == engine.join(parser)) {
+            options.extend(spelled);
         }
     }
-    source_flags(&source.join("record"), &test_crates, options);
     // The profile viewer strips the dashes before it matches an option's name, so its names are
     // read from the arms of that match.
     let viewer = std::fs::read_to_string(engine.join("profile-view/src/cli.rs")).unwrap();
@@ -821,9 +925,10 @@ const NON_PATH_OPTIONS: &[&str] = &[
 fn every_parser_option_has_a_path_classification() {
     let native = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut options = BTreeSet::new();
-    source_flags(&native.join("src"), &BTreeSet::new(), &mut options);
+    let packages = packages(native);
+    options.extend(compiled_files(crate_roots(packages, &native.join("src")), |_| true).into_values().flatten());
     clap_flags(&mut options);
-    engine_flags(&engine_dir(native), &mut options);
+    engine_flags(packages, &mut options);
 
     let paths = path_flags();
     let unclassified: Vec<_> = options
@@ -957,62 +1062,48 @@ fn source_inventory_leaves_out_test_modules_wherever_they_stand() {
     let expected: BTreeSet<String> = ["--above", "--below", "--helper", "--last"].into_iter().map(str::to_string).collect();
     for ending in ["\n", "\r\n"] {
         let source = SOURCE.replace('\n', ending);
-        assert_eq!(flags(&without_tests(&source)), expected);
+        let mut parsed = SourceFile::new(Path::new("lib.rs"), true);
+        parsed.visit_file(&syn::parse_file(&source).unwrap());
+        assert_eq!(parsed.options, expected);
+        // (what the check of the request fields reads)
+        let kept = without_tests(&source);
+        assert!(expected.iter().all(|option| kept.contains(option.as_str())) && !kept.contains("test-only"), "{kept}");
     }
     // (a module that never closes takes the rest, as the end of a file's test module does)
     assert_eq!(without_tests("fn a() {}\n#[cfg(test)]\nmod tests { fn b() {"), "fn a() {}\n");
     assert_eq!(without_tests("fn a() {}"), "fn a() {}");
 }
 
-/// A test module in a file of its own is left out too, by its declaration: one declared without `cfg(test)`,
-/// or only named like a test, is still read.
+/// A file counts by the modules that lead to it from a crate's root, not by its name or place: one that only a test module
+/// or another crate's tests declare is left out, one named like a test that production code declares is read.
 #[test]
-fn source_inventory_leaves_out_test_files() {
-    const MODULE: &str = concat!(
-        "mod run;\n",
-        "#[cfg(test)]\n",
-        "mod stream_tests;\n",
-        "mod unit_tests;\n",
-        "#[cfg(test)]\n",
-        "pub(crate) mod support;\n",
-        "#[cfg(test)]\n",
-        "mod inline { fn a() {} }\n",
-        "#[cfg(test)]\n",
-        "fn helper() {}\n",
-    );
-    for ending in ["\n", "\r\n"] {
-        assert_eq!(test_files(&MODULE.replace('\n', ending)), ["stream_tests.rs", "support.rs"]);
+fn source_inventory_follows_the_modules_of_a_crate() {
+    let folder = std::env::temp_dir().join(format!("r-interface-inventory-{}", std::process::id()));
+    let files = [
+        ("crate_engine.rs", "mod record;\npub mod world { mod r#loop; #[path = \"named.rs\"] mod other; }\n#[path = \"away/far.rs\"]\nmod near;\n#[cfg(test)]\nmod tests;\n"),
+        ("record/mod.rs", "mod run;\nmod unit_tests;\n#[cfg(test)]\nmod stream_tests;\nfn a() { b(\"--record\", \"two --words\", \"--\"); }\n"),
+        ("record/run.rs", "mod warm;\nfn a(b: &str) -> bool { matches!(b, \"--in-macro\" | \"--other\") && b.as_bytes() == b\"--bytes\" }\n"),
+        ("record/run/warm.rs", "/// \"--in-a-comment\"\nconst A: &str = \"--warm\";\nconst PATH_OPTIONS: &[&str] = &[\"--in-the-table\"];\n"),
+        ("record/unit_tests.rs", "const A: &str = \"--production\";\n"),
+        ("world/loop.rs", "const A: &str = \"--loop\";\n"),
+        ("world/named.rs", "const A: &str = \"--named\";\n"),
+        ("away/far.rs", "mod beside;\n"),
+        ("away/beside.rs", "const A: &str = \"--beside\";\n"),
+        // Left out: declared by a test module, or by no module of this crate
+        ("tests.rs", "const A: &str = \"--exact\";\n"),
+        ("record/stream_tests.rs", "const A: &str = \"--nocapture\";\n"),
+        ("record/elsewhere.rs", "const A: &str = \"--elsewhere\";\n"),
+    ];
+    for (name, source) in files {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, source).unwrap();
     }
-}
-
-/// The engine's test crates declare their files in roots of their own, at the place of the module they test.
-#[test]
-fn source_inventory_leaves_out_the_files_of_test_crates() {
-    const ROOT: &str = concat!(
-        "#[test]\n",
-        "fn the_switch_of_the_tests_is_on() {\n",
-        "    if on() {\n",
-        "        go(Input { x: 1,\n",
-        "            y: 2 });\n",
-        "    } else {\n",
-        "        panic!(\"off }\");\n",
-        "    }\n",
-        "}\n",
-        "pub(crate) mod rojo_tests;\n",
-        "pub mod record {\n",
-        "    pub use engine::record::*;\n",
-        "    pub(crate) mod stream_tests;\n",
-        "    pub mod batch_stream {\n",
-        "        pub(crate) mod tests;\n",
-        "    }\n",
-        "}\n",
-        "mod last;\n",
-    );
-    for ending in ["\n", "\r\n"] {
-        let mut files = Vec::new();
-        test_crate_files(&ROOT.replace('\n', ending), "", &mut files);
-        assert_eq!(files, ["rojo_tests.rs", "record/stream_tests.rs", "record/batch_stream/tests.rs", "last.rs"]);
-    }
+    let compiled = compiled_files([folder.join("crate_engine.rs")], |_| true);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(compiled.len(), 9);
+    let options: Vec<_> = compiled.into_values().flatten().collect::<BTreeSet<_>>().into_iter().collect();
+    assert_eq!(options, ["--beside", "--bytes", "--in-macro", "--loop", "--named", "--other", "--production", "--record", "--warm"]);
 }
 
 /// The inventories read production source, and a checkout may give that source either line

@@ -38,7 +38,7 @@ The engine core is [r-engine](https://github.com/Anime-Vanguards/r-engine)
 `r-interface play` (the `desktop` feature) draws the world with [r-object](https://github.com/Anime-Vanguards/r-object)
 (GPL-2.0-or-later), a Cargo git dependency without its default features: its own crates (`r-object` and the
 `r-object-*` ones in `native/Cargo.lock`) come from that repository, and the crates.io crates they use are in the list
-below. Its gamepads come from `gilrs` (MIT OR Apache-2.0).
+below. `rbx_dom_weak` (MIT) is r-object's copy of 4.2.0, changed as its `vendor/rbx_dom_weak/README.md` says. Its gamepads come from `gilrs` (MIT OR Apache-2.0).
 
 ### egui's default fonts
 

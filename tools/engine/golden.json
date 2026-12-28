@@ -1,7 +1,7 @@
 {
 	"entries": {
 		"fast/edit/anim-mount": {
-			"digest": "122818c091da9435bb1ae5f5b43d2e25b0fe6381697cde72fd5ac281bccff21c",
+			"digest": "c0955f3fa66bba6b77db383275c4b5428af98e5037d39a8628a9b3ae9b4da443",
 			"status": "ok"
 		},
 		"fast/edit/anim-probe-springs": {
@@ -597,11 +597,11 @@
 			"status": "ok"
 		},
 		"fast/edit/probe-scheduler": {
-			"digest": "a17fc95699a747ac30fbe5e4dd222ab663d1ccd5842ba672b24d67647028ffae",
+			"digest": "99761b15f0e18170d247146f7f69a6c7c47a3c4f885a1d691fdd09b72841091c",
 			"status": "ok"
 		},
 		"fast/edit/probe-services": {
-			"digest": "050a133512fbf6788e94eacb03a8c5f0c427333921c8c3e6d2ab7e2b565fe5d5",
+			"digest": "f759c25681a51d514802ece48699d2fb3da7f26e9443df2c84df9baa2e2254f5",
 			"status": "ok"
 		},
 		"fast/edit/rects": {
@@ -841,7 +841,7 @@
 			"status": "ok"
 		},
 		"fast/edit/stroke-button": {
-			"digest": "fabd32931c7aab323b10db9ffe9943c6aeed1e8ff7c61de08b96795f8587c5fa",
+			"digest": "eba024664ad7060308c5d977060ba09c6922920a8253610fc0216dc632f20668",
 			"status": "ok"
 		},
 		"fast/edit/stroke-fraction": {
@@ -865,7 +865,7 @@
 			"status": "ok"
 		},
 		"fast/edit/stroke-misc": {
-			"digest": "08fe374af32c863aba36d68eb74719e6125f589d91f8a323b475b7eaac8b9698",
+			"digest": "d371ef21872eab5b2d8322fd867edc2e94c7027d22cf24ac50adf6529abcceb0",
 			"status": "ok"
 		},
 		"fast/edit/stroke-modes": {
@@ -961,11 +961,11 @@
 			"status": "ok"
 		},
 		"fast/edit/stroke-zindex": {
-			"digest": "d5c90440e8e25153b3e77685e99d8b03632ebf6639c911cb7d2227b2758c6763",
+			"digest": "42b4800385b26b4d468bf2659e60b173c2e44da5545f8ed2b63b7552334927d6",
 			"status": "ok"
 		},
 		"fast/edit/strokes": {
-			"digest": "f34bb42e94a05205778c46d3e221118cfdfc729dab86be921720bb1bfe38418a",
+			"digest": "e116b79b697813484e2e716f17abbbccb91dd60bac61c94bcb045b5fb2c266d7",
 			"status": "ok"
 		},
 		"fast/edit/style-sheet": {
@@ -1353,7 +1353,7 @@
 			"status": "live"
 		},
 		"fixtures/edit/anim-mount": {
-			"digest": "31a494dee55e508b6d738f19bff185a1124f45d1dd7332bdceaacae024309dff",
+			"digest": "5f488a9325cc91ce9775f4f5f78e745b996c08378d32119f6c0324b0af198093",
 			"status": "ok"
 		},
 		"fixtures/edit/anim-probe-springs": {
@@ -1949,11 +1949,11 @@
 			"status": "ok"
 		},
 		"fixtures/edit/probe-scheduler": {
-			"digest": "cacb375cea24870da8d21e0e93dfed0b1c4ace51f3ff2928f303d8f9677c3175",
+			"digest": "bfee6b52859ae68fe7273ce2c7d51f31dfaa8f853ca257ccd923867fc6ea058c",
 			"status": "ok"
 		},
 		"fixtures/edit/probe-services": {
-			"digest": "2a68fd974f111e620cf1727d9cce8fda4982f096a3a66528c8dfebfda383a16a",
+			"digest": "010a54ea3aa34826af10aa8c4657f9a83655ee83bb7bece530f58431583d200c",
 			"status": "ok"
 		},
 		"fixtures/edit/rects": {
@@ -2193,7 +2193,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/stroke-button": {
-			"digest": "69fff32c27a5637612e94491454afc8019c461c1ca7744343542761936b7f769",
+			"digest": "b676771371882777dbf9c5d6a2cfeb2786afd2e86aff014383bb5e9df005069c",
 			"status": "ok"
 		},
 		"fixtures/edit/stroke-fraction": {
@@ -2217,7 +2217,7 @@
 			"status": "ok"
 		},
 		"fixtures/edit/stroke-misc": {
-			"digest": "5291379f9be6a6ca09bec3c293b5127a1f46cd763e8cbf91ae8cb86de01e377c",
+			"digest": "76231f0cbb67a2ba91c8a0775426a38224423aa2bce49d0d68f086f39093ea7e",
 			"status": "ok"
 		},
 		"fixtures/edit/stroke-modes": {
@@ -2313,11 +2313,11 @@
 			"status": "ok"
 		},
 		"fixtures/edit/stroke-zindex": {
-			"digest": "f872acc44e6ba7fe631902ea2c371cf8045325f98fbd99191749afc444a29ac5",
+			"digest": "76836ae7f644bd7db5f518a6a2151f31a362c6528463a4621f1ba50df6656aac",
 			"status": "ok"
 		},
 		"fixtures/edit/strokes": {
-			"digest": "802bef984eab2d4446bdaec84f510e17b258c76eb53d7115155ad2a68cc76020",
+			"digest": "86533f0734412592edb40c45300716bf105854d7b286389d3e0f08738ee90faf",
 			"status": "ok"
 		},
 		"fixtures/edit/style-sheet": {
@@ -2693,7 +2693,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/anim-mount": {
-			"digest": "3e48cfbe35258d960506d689e3ffc1f5645c69c649b48f36d8cfc839f4821aee",
+			"digest": "a58506962f2af6818369de86c0b8d8e3c1e18cf462d69e9d14f2408b544be671",
 			"status": "ok"
 		},
 		"fixtures/play/anim-probe-springs": {
@@ -3289,11 +3289,11 @@
 			"status": "ok"
 		},
 		"fixtures/play/probe-scheduler": {
-			"digest": "4930f842c9b28d012f9babf82498927f995f2cd1e34ed3e098d1934cf1a9fa38",
+			"digest": "fd65b345bdc57f6012a91ee7b9e54975d28445947eeceeedf60f2e4b17f301e2",
 			"status": "ok"
 		},
 		"fixtures/play/probe-services": {
-			"digest": "d22145e748e3288398ffd813e5595b176856727120a48f3ff523b22369b0336f",
+			"digest": "47a3bc6d825fdd9fabce1e7d0eccdc7e3065be6bc08262f95106adacca3e436d",
 			"status": "ok"
 		},
 		"fixtures/play/rects": {
@@ -3533,7 +3533,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/stroke-button": {
-			"digest": "e26a8394de65001ea28425a4e60f3b4161526fef0fdec41c066d26cb9a92b0cb",
+			"digest": "ebb93a8c33f61d6e91f621256130935359af24863c4439696ed448719b51e526",
 			"status": "ok"
 		},
 		"fixtures/play/stroke-fraction": {
@@ -3557,7 +3557,7 @@
 			"status": "ok"
 		},
 		"fixtures/play/stroke-misc": {
-			"digest": "62262977eb11e97871f61f17f7de115f19e422402684f36d170d11e6f4b15ad6",
+			"digest": "73d14aea1fc5e88cb011fbebad6be9c156818757c63da2b5c1d1929618fb1567",
 			"status": "ok"
 		},
 		"fixtures/play/stroke-modes": {
@@ -3653,11 +3653,11 @@
 			"status": "ok"
 		},
 		"fixtures/play/stroke-zindex": {
-			"digest": "34c69b049a6e0f27055644b252678bcd16e97e385118aa381f70cfc63306c95c",
+			"digest": "3a6760e261b5f464c18a0cac2c15141913c9277ee05a6dce4a9f467918cff68b",
 			"status": "ok"
 		},
 		"fixtures/play/strokes": {
-			"digest": "ec0048ebd20767254a534e1f647edab809febbc68c305b2ba3f87ff34b8c4410",
+			"digest": "9576efecebe15cb3816e6a3e24f7c24a2dc0c794969681ac1fd6d8b1bb5aad8e",
 			"status": "ok"
 		},
 		"fixtures/play/style-sheet": {
@@ -4273,7 +4273,7 @@
 			"status": "live"
 		}
 	},
-	"recorded": "2026-12-28T00:43:01.958Z",
+	"recorded": "2026-12-28T11:35:17.000Z",
 	"fonts": {
 		"frozen": "2026-10-09T23:43:34.099Z",
 		"studio": "version-2366ba214ec740ca",

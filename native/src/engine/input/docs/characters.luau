@@ -119,10 +119,10 @@ end)
 Case("Humanoid.MaxSlopeAngle", "The value of this property is constrained to values between 0° and 89°", function()
 	local Humanoid = Instance.new("Humanoid")
 	Humanoid.MaxSlopeAngle = 120
-	Eq(Humanoid.MaxSlopeAngle, 89, "above")
+	Near(Humanoid.MaxSlopeAngle, 89.9, "above", 1e-4)
 	Humanoid.MaxSlopeAngle = -30
 	Eq(Humanoid.MaxSlopeAngle, 0, "below")
-end)
+end, { studio = "it keeps up to 89.9, Studio 0.751, r-engine's recording studio_property_limits" })
 Case("Humanoid.MoveDirection", "Because this property is read-only, it cannot be set by a Script or LocalScript", function()
 	local Humanoid = Instance.new("Humanoid")
 	Eq(Humanoid.MoveDirection, Vector3.zero, "standing still")

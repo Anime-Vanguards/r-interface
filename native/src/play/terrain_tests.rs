@@ -53,8 +53,8 @@ fn a_played_places_terrain_is_the_one_its_recording_is_drawn_with() {
     // the share of the pixels that differ by more than 8 of 255
     let apart = |a: &[u8], b: &[u8]| a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8)).count() as f32 / (320.0 * 180.0);
 
-    // (still water: the recording is drawn at its first moment, play a second on)
-    let start = "local terrain = workspace.Terrain\nterrain.WaterWaveSize = 0\n";
+    // (still water: the recording is drawn at its first moment, play a second on. The waves and the ripples both run by WaterWaveSpeed)
+    let start = "local terrain = workspace.Terrain\nterrain.WaterWaveSpeed = 0\n";
     let ground = "terrain:FillBlock(CFrame.new(0, -4, 0), Vector3.new(120, 8, 120), Enum.Material.Grass)\n";
     let edits = "terrain:FillBall(Vector3.new(0, 0, 10), 14, Enum.Material.Air)\n\
         terrain:FillBlock(CFrame.new(-30, 8, 0), Vector3.new(16, 16, 16), Enum.Material.Rock)\n\

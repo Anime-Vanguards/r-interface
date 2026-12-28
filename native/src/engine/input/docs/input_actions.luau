@@ -128,8 +128,11 @@ Case("InputBinding.PressedThreshold", "This property must be greater than or equ
 	local _, _, B = Action(Gui, Bool, { KeyCode = Enum.KeyCode.ButtonR2 })
 	B.ReleasedThreshold = 0.4
 	B.PressedThreshold = 0.1
-	Near(B.PressedThreshold, 0.4, "PressedThreshold", 1e-6)
-end)
+	Near(B.PressedThreshold, 0.1, "PressedThreshold", 1e-6)
+	Near(B.ReleasedThreshold, 0.1, "ReleasedThreshold under it", 1e-6)
+	B.PressedThreshold = 0.8
+	Near(B.ReleasedThreshold, 0.4, "ReleasedThreshold once PressedThreshold allows it", 1e-6)
+end, { studio = "PressedThreshold keeps what is written, and ReleasedThreshold reads it at most, Studio 0.751, r-engine's recording studio_property_limits" })
 Case("InputBinding.ReleasedThreshold", "This property must be less than or equal to PressedThreshold or else it will be clamped to PressedThreshold", function(Gui)
 	local _, _, B = Action(Gui, Bool, { KeyCode = Enum.KeyCode.ButtonR2 })
 	B.PressedThreshold = 0.5
