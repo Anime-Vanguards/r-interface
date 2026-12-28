@@ -3,10 +3,10 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -24,10 +24,10 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -47,10 +47,10 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -87,10 +87,10 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -196,15 +196,15 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
 			"sources": {
-				"native/src/engine/input/docs/modes_touch.luau": "abcf3134e34c3a96c0b1dd0151be54dd659eff1290fdbf0e9b37d1cbdfd45fe9",
+				"native/src/engine/input/docs/modes_touch.luau": "d0699d8584add4a701c4a14e3b69149b6b60bd683bd51a85939effda404fff2e",
 				"native/src/engine/input/docs/prelude.luau": "e46c31a1e9816421cb78813e52a06e196c41ea6282b0be4579fe22f4cab945a6",
 				"native/src/engine/input/docs_tests.rs": "727faad76a0eb7449ad0c761ae0c2d0102e84f94cbd88274f62c02569a1d2840",
 				"native/src/engine/input": "52c8e973a6b49ce9cd70a292febe1982005f9ef3a353a0e207d5a7abc8a8202c",
@@ -261,16 +261,15 @@
 					"result": "pass"
 				},
 				"Humanoid.AutoJumpEnabled: AutoJumpEnabled sets whether or not the Humanoid will attempt to automatically jump over an obstacle it is walking towards. Currently, this property only works when ... The Player in question is using touch controls": {
-					"result": "fail",
-					"note": "the player walks into the block and stops, with AutoJumpEnabled or without it: no jump"
+					"result": "pass"
 				}
 			}
 		},
 		"docs-virtual_keys": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -289,10 +288,10 @@
 			}
 		},
 		"play-studio": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -332,6 +331,9 @@
 				"Camera/CameraType Attach while the character walks": {
 					"result": "pass"
 				},
+				"Camera/CameraType Watch while the character walks": {
+					"result": "pass"
+				},
 				"Camera/CameraType Track while the character walks": {
 					"result": "pass"
 				},
@@ -361,14 +363,6 @@
 				},
 				"Camera/DevCameraOcclusionMode Zoom pulls the camera in front of a wall behind it": {
 					"result": "pass"
-				},
-				"Camera/CameraType Watch while the character walks": {
-					"result": "fail",
-					"numbers": {
-						"match": 0,
-						"total": 1,
-						"unit": "lines"
-					}
 				},
 				"Roblox's player scripts/walks on W": {
 					"result": "pass"
@@ -412,10 +406,10 @@
 			}
 		},
 		"studio-ui-draw": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -702,10 +696,10 @@
 			}
 		},
 		"studio-ui-image": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -840,10 +834,10 @@
 			}
 		},
 		"studio-ui-layout": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -898,10 +892,10 @@
 			}
 		},
 		"studio-ui-richtext": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -1092,10 +1086,10 @@
 			}
 		},
 		"studio-ui-style": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -1158,10 +1152,10 @@
 			}
 		},
 		"studio-ui-text": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -1720,10 +1714,10 @@
 			}
 		},
 		"studio-ui-world": {
-			"commit": "b46d2e1442f5badae79efe6f69e49572dfa1eeee",
+			"commit": "05b64da3f323d0c02268af0194f54db9c9079f07",
 			"pins": {
-				"r-engine": "7d7d4cf95dd2ce4fecf2ed9584481889e2b9f379",
-				"r-object": "7a0cb302dd234c3056f27c2cb52f31016c7721c2"
+				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
+				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -1744,9 +1738,9 @@
 					}
 				},
 				"billboard-text-aligned-1x": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 105,
+						"match": 241,
 						"total": 241,
 						"unit": "values"
 					}
@@ -1760,9 +1754,9 @@
 					}
 				},
 				"billboard-text-aligned-large-1x": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 1,
+						"match": 85,
 						"total": 85,
 						"unit": "values"
 					}
@@ -1776,9 +1770,9 @@
 					}
 				},
 				"billboard-text-aligned-large": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 1,
+						"match": 85,
 						"total": 85,
 						"unit": "values"
 					}
@@ -1792,9 +1786,9 @@
 					}
 				},
 				"billboard-text-aligned": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 105,
+						"match": 241,
 						"total": 241,
 						"unit": "values"
 					}
@@ -1824,9 +1818,9 @@
 					}
 				},
 				"billboard-text-sizes-1x": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 1,
+						"match": 160,
 						"total": 160,
 						"unit": "values"
 					}
@@ -1840,9 +1834,9 @@
 					}
 				},
 				"billboard-text-sizes": {
-					"result": "fail",
+					"result": "pass",
 					"numbers": {
-						"match": 14,
+						"match": 160,
 						"total": 160,
 						"unit": "values"
 					}
