@@ -34,6 +34,16 @@ async function session(fn) {
 	let buffer = "";
 	let nextId = 1;
 	const waiters = new Map();
+	// A bridge that hangs up answers nothing any more: said at once, not as a timeout
+	let gone = null;
+	let failure = "";
+	socket.on("error", error => { failure = `: ${error.message}`; });
+	socket.once("end", () => socket.destroy());
+	socket.once("close", () => {
+		gone = `the Studio MCP bridge closed the connection${failure}`;
+		for (const waiter of waiters.values()) waiter({ error: gone });
+		waiters.clear();
+	});
 	socket.on("data", chunk => {
 		buffer += chunk.toString("utf8");
 		let index;
@@ -56,13 +66,14 @@ async function session(fn) {
 	});
 	const request = (method, params, timeout = 300000) => new Promise((resolve, reject) => {
 		const id = nextId++;
+		if (gone) return reject(new Error(`${gone} (${method})`));
 		const timer = setTimeout(() => {
 			waiters.delete(id);
 			reject(new Error(`Studio MCP timeout (${method})`));
 		}, timeout);
 		waiters.set(id, message => {
 			clearTimeout(timer);
-			if (message.error) reject(new Error(JSON.stringify(message.error)));
+			if (message.error) reject(new Error(message.error === gone ? `${gone} (${method})` : JSON.stringify(message.error)));
 			else resolve(message.result);
 		});
 		socket.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");

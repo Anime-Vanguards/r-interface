@@ -277,6 +277,14 @@ function stripProperties(model) {
 	return Buffer.concat(parts);
 }
 
+// Without Lune nothing can be written: said before Studio exports anything
+const lune = findLune();
+const found = spawnSync(lune, ["--version"], { encoding: "utf8", windowsHide: true });
+if (found.error || found.status !== 0) {
+	process.stderr.write(`studio-assets: Lune 0.10.4 is needed to write the snapshot (${found.error ? found.error.message : `${lune} --version: exit ${found.status}`}): run \`rokit install\` in the r-interface folder, or set R_INTERFACE_LUNE to its program\n`);
+	process.exit(1);
+}
+
 const started = Date.now();
 let exported;
 try {
@@ -319,17 +327,18 @@ if (!items.length) {
 
 const specFile = path.join(partsDir, "spec.json");
 fs.writeFileSync(specFile, JSON.stringify({ out: buildDir, items }, null, 1));
-const assembled = spawnSync(findLune(), ["run", path.join(ROOT, "tools", "sweep", "assemble-snapshot.luau"), specFile], { cwd: ROOT, encoding: "utf8" });
+const assembled = spawnSync(lune, ["run", path.join(ROOT, "tools", "sweep", "assemble-snapshot.luau"), specFile], { cwd: ROOT, encoding: "utf8" });
+// (the exported pieces are read; with --all-gui a failure takes the half-built snapshot along)
+fs.rmSync(assembled.status !== 0 && args.allGui ? buildDir : partsDir, { recursive: true, force: true });
 if (!args.allGui) {
-	process.stdout.write(assembled.stdout);
+	process.stdout.write(assembled.stdout ?? "");
 }
 if (assembled.status !== 0) {
-	process.stderr.write(assembled.stderr);
+	process.stderr.write(assembled.stderr || `studio-assets: ${assembled.error ? assembled.error.message : `the snapshot could not be written (exit ${assembled.status})`}\n`);
 	process.exit(1);
 }
 
 if (args.allGui) {
-	fs.rmSync(partsDir, { recursive: true, force: true });
 	const manifest = { studio: studioName || studio, place: args.place || null, exportedAt: new Date().toISOString(), templates: items.length, instances: descendants, skipped, services: GUI_SERVICES };
 	fs.writeFileSync(path.join(buildDir, "snapshot.json"), JSON.stringify(manifest, null, 1));
 	const previous = `${outDir}.old`;

@@ -21,6 +21,9 @@ import { placeRoots } from "../../cli/places.mjs";
 import { projectRoots } from "../../cli/r-interface.mjs";
 import { ensureEngine } from "../../cli/engine.mjs";
 
+// (R_INTERFACE_PROJECT, which README.md tells to set, chooses the project of any run without one: these find their own)
+delete process.env.R_INTERFACE_PROJECT;
+
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-compare-project-"));
 const at = file => path.join(dir, file);
@@ -172,14 +175,15 @@ try {
 	const env = { ...process.env, R_INTERFACE_BIN: engine, R_INTERFACE_STATE_DIR: at("state"), R_INTERFACE_NO_SERVICE: "1" };
 	for (const key of ["R_INTERFACE_PROJECT", "R_INTERFACE_STUDIO_CAPTURE", "R_INTERFACE_STUDIO"]) delete env[key];
 	// (run from the project's folder, as the story's path relative to it is what Studio used to be asked for)
-	const cli = (args, extraEnv = {}) => new Promise((resolve, reject) => {
-		const child = spawn(process.execPath, [path.join(root, "cli", "r-interface.mjs"), ...args], { cwd: dir, windowsHide: true, env: { ...env, ...extraEnv } });
+	const run = (args, extraEnv = {}) => new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, args, { cwd: dir, windowsHide: true, env: { ...env, ...extraEnv } });
 		let stdout = "", stderr = "";
 		child.stdout.on("data", chunk => { stdout += chunk; });
 		child.stderr.on("data", chunk => { stderr += chunk; });
 		child.on("error", reject);
 		child.on("close", status => resolve({ status, stdout, stderr }));
 	});
+	const cli = (args, extraEnv) => run([path.join(root, "cli", "r-interface.mjs"), ...args], extraEnv);
 	write("probe/Probe.story.luau", `for _, Item in game:GetDescendants() do
 	if Item:IsA("LuaSourceContainer") then
 		print("MOUNTED " .. Item.ClassName .. " " .. Item:GetFullName())

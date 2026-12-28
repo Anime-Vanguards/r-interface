@@ -51,4 +51,5 @@ for _, FontSpec in Fonts do
 end
 Gui:Destroy()
 
-return HttpService:JSONEncode({ strings = Strings, rows = Rows, scale = workspace.CurrentCamera.ViewportSize.Y })
+-- (the display scale is not among a script's reach: whoever takes a dataset names it, as text-bounds-1.5x.json does)
+return HttpService:JSONEncode({ strings = Strings, rows = Rows, viewportHeight = workspace.CurrentCamera.ViewportSize.Y })

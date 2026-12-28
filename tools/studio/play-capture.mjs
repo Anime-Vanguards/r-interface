@@ -24,7 +24,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { withStudioLock } from "../../cli/lock.mjs";
-import { captureViewport, guardStudioFocus, listStudios, studioCaptureMethod } from "../../cli/studio.mjs";
+import { captureViewport, guardStudioFocus, listStudios, pickStudio, studioCaptureMethod } from "../../cli/studio.mjs";
+import { restoreColourKey } from "../../cli/compare.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const args = {};
@@ -74,8 +75,8 @@ const writePng = (file, width, height, data) => fs.writeFileSync(file, PNG.sync.
 
 async function capture() {
 	const studios = await listStudios();
-	const studio = studios.find(entry => entry.id === args.studio) || studios.find(entry => typeof entry.name === "string" && entry.name.includes(args.studio));
-	if (!studio) throw new Error(`no Studio instance matches "${args.studio}"`);
+	// (a play session started in the wrong one of two takes another job's window over: pickStudio refuses a name that fits both)
+	const studio = pickStudio(studios, args.studio);
 	// A Studio on a desktop of its own (tools/studio/launch.mjs) is captured through the engine, but a play client
 	// refuses to read its screenshot back (CreateEditableImageAsync: "cannot currently create editable image from
 	// temporary texture id") and play mode has no edit datamodel to do it from
@@ -157,7 +158,13 @@ const rendered = path.join(out, "r-interface");
 const render = spawnSync(process.execPath, [path.join(ROOT, "cli", "r-interface.mjs"), "render", "--fixture", fixture, "--all-layers", "--mode", "play", "--viewport", `${width}x${height}`, "--scale", String(scale),
 	"--time", String(seconds), "--background", background.join(","), "--out", rendered], { encoding: "utf8" });
 if (render.status !== 0) throw new Error(`r-interface render failed: ${render.stderr || render.stdout}`);
-const studio = readPng(path.join(out, "studio-viewport.png")), chrome = readPng(path.join(out, "studio-chrome.png")), ours = readPng(path.join(rendered, "render.png"));
+// (the capture holds Studio's RGB(13, 11, 12) as transparent black)
+const readCapture = file => {
+	const png = readPng(file);
+	restoreColourKey(png);
+	return png;
+};
+const studio = readCapture(path.join(out, "studio-viewport.png")), chrome = readCapture(path.join(out, "studio-chrome.png")), ours = readPng(path.join(rendered, "render.png"));
 const w = Math.round(width * scale), h = Math.round(height * scale);
 if (ours.width !== w || ours.height !== h) throw new Error(`the render is ${ours.width}x${ours.height}, expected ${w}x${h}`);
 const crop = Buffer.alloc(w * h * 4, 255), diff = Buffer.alloc(w * h * 4, 255);

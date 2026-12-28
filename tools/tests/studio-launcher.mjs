@@ -57,6 +57,54 @@ import { pickStudio } from "../../cli/studio.mjs";
 	assert.deepEqual(ran, ["2"]);
 }
 
+// A bridge that hangs up in the middle of a call is said to have, at once: not a timeout two (or five) minutes later
+{
+	const bridge = net.createServer(socket => {
+		socket.on("error", () => {});
+		let text = "";
+		socket.on("data", data => {
+			text += data;
+			for (let end; (end = text.indexOf("\n")) >= 0; text = text.slice(end + 1)) {
+				const { id, method } = JSON.parse(text.slice(0, end));
+				if (method === "tools/call") socket.end();
+				else if (id !== undefined) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: {} })}\n`);
+			}
+		});
+	});
+	await new Promise(resolve => bridge.listen(0, "127.0.0.1", resolve));
+	const port = String(bridge.address().port);
+	const ask = args => new Promise(resolve => {
+		// (stopped well before either limit)
+		const child = spawn(process.execPath, args, { env: { ...process.env, R_INTERFACE_STUDIO_MCP_PORT: port }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 100000 });
+		let output = "";
+		for (const stream of [child.stdout, child.stderr]) stream.on("data", data => { output += data; });
+		child.on("close", code => resolve({ code, output }));
+	});
+	const library = new URL("../../cli/studio.mjs", import.meta.url).href;
+	const [tool, cli] = await Promise.all([
+		ask([fileURLToPath(new URL("../studio-mcp.cjs", import.meta.url)), "call", "get_studio_state", "{}"]),
+		ask(["--input-type=module", "-e", `import { listStudios } from ${JSON.stringify(library)}; await listStudios();`]),
+	]);
+	bridge.close();
+	for (const { code, output } of [tool, cli]) {
+		assert.ok(code > 0, output);
+		assert.match(output, /the Studio MCP bridge closed the connection \(tools\/call\)/);
+	}
+}
+
+// tools/studio-lock.mjs hands the command its arguments as they are: only a `--` before the command is its own
+{
+	const state = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-lock-args-"));
+	const script = path.join(state, "args.cjs");
+	fs.writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)));");
+	const locked = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL("../studio-lock.mjs", import.meta.url)), ...args], { encoding: "utf8", windowsHide: true, env: { ...process.env, R_INTERFACE_STATE_DIR: state, R_INTERFACE_STUDIO_LOCK: path.join(state, "lock") } });
+	for (const before of [[], ["--"]]) {
+		const { stdout, stderr } = locked(...before, "node", script, "a", "--", "b", "--");
+		assert.equal(stdout.trim(), '["a","--","b","--"]', stderr);
+	}
+	fs.rmSync(state, { recursive: true, force: true });
+}
+
 if (process.platform !== "win32") {
 	console.log("studio-launcher: skipped (Windows only)");
 	process.exit(0);

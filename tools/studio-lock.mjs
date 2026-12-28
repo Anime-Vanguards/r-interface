@@ -5,7 +5,9 @@
 import { spawn } from "node:child_process";
 import { withStudioLock } from "../cli/lock.mjs";
 
-const [command, ...args] = process.argv.slice(2).filter(arg => arg !== "--");
+const given = process.argv.slice(2);
+// (a `--` before the command ends this tool's own options; one after it is the command's)
+const [command, ...args] = given[0] === "--" ? given.slice(1) : given;
 if (!command) {
 	process.stderr.write("usage: node tools/studio-lock.mjs <command> [args...]\n");
 	process.exit(2);

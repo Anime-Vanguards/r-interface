@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { withStudioLock } from "../../../cli/lock.mjs";
+import { pickStudio } from "../../../cli/studio.mjs";
 import { DEFAULT_STUDIO } from "../../../cli/studio.mjs";
 
 const output = path.resolve(process.argv[2] || "out/interaction/scroll-mcp-actions.json");
@@ -56,9 +57,7 @@ return "MCP scrolling fixture ready"
 try {
 	await withStudioLock("MCP scroll action measurement", async () => {
 		const studios = JSON.parse(call("list_roblox_studios")).studios;
-		const studio = studios.find(item => item.id === query) || studios.find(item => item.name.includes(query));
-		if (!studio) throw new Error(`No Studio matches ${query}`);
-		studioId = studio.id;
+		studioId = pickStudio(studios, query).id;
 		if (!call("get_studio_state").includes("Mode: Edit")) throw new Error("Expected Edit mode; leaving existing session untouched");
 		try {
 			console.log(call("start_stop_play", { is_start: true }));

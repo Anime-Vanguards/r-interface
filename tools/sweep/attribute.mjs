@@ -44,7 +44,7 @@ import { PNG } from "pngjs";
 import { ROOT } from "../native-app/config.mjs";
 import { renderScenes } from "../native-app/batch.mjs";
 import { engineBaseArgs, ensureEngine } from "../../cli/engine.mjs";
-import { relativePaths } from "../../cli/compare.mjs";
+import { engineIdentity, relativePaths } from "../../cli/compare.mjs";
 import { isMain } from "../../cli/entry.mjs";
 import { placeRoots } from "../../cli/places.mjs";
 
@@ -69,6 +69,9 @@ function projectRoots(place) {
 	const roots = placeRoots(PROJECT, place);
 	return roots.filter(dir => fs.existsSync(dir));
 }
+
+// An engine as a cache key names it: by what it is. Its file name says nothing (R_INTERFACE_BIN is the same path after a rebuild).
+export const engineKey = engine => engineIdentity(engine)?.sha256 ?? engine;
 
 // Runs the engine for a story with a compare report's options; resolves with the scene (or null).
 // clock: a recorded Studio clock to replay (R_INTERFACE_CLOCK), else the ideal clock.
@@ -133,7 +136,7 @@ function runStory(report, time, outDir, clock = null) {
 	const keyFile = path.join(outDir, "run-key.json");
 	return ensureEngine().then(engine => {
 		const key = sources && createHash("sha1").update(JSON.stringify({
-			engine: path.basename(engine), args, sources,
+			engine: engineKey(engine), args, sources,
 			clock: env.R_INTERFACE_CLOCK ? fileHash(env.R_INTERFACE_CLOCK) : null, order: env.R_INTERFACE_ORDER ? fileHash(env.R_INTERFACE_ORDER) : null,
 			player: [env.R_INTERFACE_PLAYER, env.R_INTERFACE_PLAYER_ID, env.R_INTERFACE_PLAYER_DISPLAY],
 		})).digest("hex");
@@ -242,6 +245,16 @@ function deviceSpan(position, size, S) {
 	return [snapDevice(start, S), snapDevice(f(start + f(f(size) * f(S))), S)];
 }
 
+// The device pixels [x0, y0, x1, y1) of a node's rect within its clip, where the renderer puts their edges
+export function snappedBox(node, S) {
+	const [x, y, w, h] = node.rect;
+	const [x0, x1] = deviceSpan(x, w, S), [y0, y1] = deviceSpan(y, h, S);
+	if (!node.clip) return [x0, y0, x1, y1];
+	const [cx, cy, cw, ch] = node.clip;
+	const [cx0, cx1] = deviceSpan(cx, cw, S), [cy0, cy1] = deviceSpan(cy, ch, S);
+	return [Math.max(x0, cx0), Math.max(y0, cy0), Math.min(x1, cx1), Math.min(y1, cy1)];
+}
+
 // Conservative device-space box [x0, y0, x1, y1] (integers) of every pixel a node's own drawing can
 // touch: its rect grown by borders, strokes and shadows, united with its text lines and TextBox editing
 // marks, through its transform, cut by its clip
@@ -330,7 +343,7 @@ async function paintMasks(renderDir) {
 			return "";
 		}
 	}).join("\0")).digest("hex");
-	const key = hashOf([path.join(renderDir, "scene.json"), path.join(renderDir, "manifest.json"), fileURLToPath(import.meta.url)]) + path.basename(engine);
+	const key = hashOf([path.join(renderDir, "scene.json"), path.join(renderDir, "manifest.json"), fileURLToPath(import.meta.url)]) + engineKey(engine);
 	const cacheFile = path.join(renderDir, "paint-masks.json");
 	try {
 		const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
@@ -602,16 +615,6 @@ export async function attributeDir(dir, options = {}) {
 	const order = drawOrder(scene);
 	const owner = new Int32Array(width * height).fill(-1);
 	const mask = masks.mask;
-	const snap = value => Math.floor(value + 0.5);
-	const snappedBox = node => {
-		const [x, y, w, h] = node.rect;
-		let box = [snap(x * scale), snap(y * scale), snap((x + w) * scale), snap((y + h) * scale)];
-		if (node.clip) {
-			const [cx, cy, cw, ch] = node.clip;
-			box = [Math.max(box[0], snap(cx * scale)), Math.max(box[1], snap(cy * scale)), Math.min(box[2], snap((cx + cw) * scale)), Math.min(box[3], snap((cy + ch) * scale))];
-		}
-		return box;
-	};
 	// The kinds a node can have painted at a device pixel: fills and images inside its snapped rect (rotated:
 	// its rotated rect, cut by its clip), border strokes in their band (not deep inside the frame, where other
 	// nodes' strokes paint), text, shadows and scroll bars in its device bounds. Masks are global (every
@@ -623,7 +626,7 @@ export async function attributeDir(dir, options = {}) {
 		}
 		const bounds = masks.bounds[node.id];
 		const kinds = nodeKinds(node) & ~BIT.gradients;
-		const inner = node.matrix ? bounds : snappedBox(node);
+		const inner = node.matrix ? bounds : snappedBox(node, scale);
 		const local = localPoint(node, scale);
 		const [rx, ry, rw, rh] = node.rect.map(value => value * scale);
 		const band = strokeBand(node, scale);
