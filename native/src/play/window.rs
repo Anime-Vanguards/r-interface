@@ -885,7 +885,12 @@ impl PlayApp {
     /// One frame of the window: the last frame's record closed, the window's input and a session's commands given in, the
     /// engine stepped while the last frame draws, the window's own panels and the cursor. `paint` shows the frame just
     /// drawn (none when its draw failed: the last one stays) in the room the panels leave, and sets [`PlayApp::shown`].
-    pub(super) fn frame(&mut self, ctx: &egui::Context, paint: impl FnOnce(&mut Self, &egui::Context, Option<FrameTextures>)) {
+    pub(super) fn frame(&mut self, ctx: &egui::Context, again: bool, paint: impl FnOnce(&mut Self, &egui::Context, Option<FrameTextures>)) {
+        // (the second pass of a frame egui lays out twice: the place was stepped in the first)
+        if again {
+            self.show(ctx, None, paint);
+            return;
+        }
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f64().min(0.25);
         self.last = now;
@@ -979,6 +984,14 @@ impl PlayApp {
                 recorder.output(self.play.segment, &line);
             }
         }
+        self.show(ctx, drawn, paint);
+        drop(frame_scope);
+        crate::microprofile::frame(self.micro_frames, micro_started, crate::microprofile::now());
+        self.micro_frames += 1;
+    }
+
+    /// What the window shows of a frame: the place (`paint`) and the window's own panels.
+    fn show(&mut self, ctx: &egui::Context, drawn: Option<FrameTextures>, paint: impl FnOnce(&mut Self, &egui::Context, Option<FrameTextures>)) {
         self.overlay.show_micro(ctx);
         paint(self, ctx, drawn);
         // (closed, the overlay reads nothing: overlay.rs)
@@ -994,9 +1007,6 @@ impl PlayApp {
         self.console.show(ctx, self.shown);
         self.note(ctx);
         self.cursor(ctx);
-        drop(frame_scope);
-        crate::microprofile::frame(self.micro_frames, micro_started, crate::microprofile::now());
-        self.micro_frames += 1;
     }
 }
 

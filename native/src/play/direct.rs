@@ -301,9 +301,9 @@ impl Running {
         let mut app_ms = 0.0;
         let mut app_ended = None;
         let app = &mut self.app;
-        let output = self.ctx.run(raw, |ctx| {
+        let output = run_passes(&self.ctx, raw, |ctx, again| {
             let started = Instant::now();
-            app.frame(ctx, |app, ctx, drawn| {
+            app.frame(ctx, again, |app, ctx, drawn| {
                 if drawn.is_some() {
                     frame = drawn;
                 }
@@ -655,11 +655,30 @@ impl Screen {
     /// The frame copied into `rect` (the window's pixels) over black, egui's shapes painted over it, and presented. The
     /// ms of the surface's texture taken, the pass encoded, submitted, and presented.
     fn present(&mut self, rect: egui::Rect, pixels_per_point: f32, painted: &[egui::ClippedPrimitive], textures: &egui::TexturesDelta) -> Result<[f64; 4]> {
+        let started = Instant::now();
+        // (egui gives each change of its textures once: they are taken in whether the window shows this frame or not)
+        if !textures.set.is_empty() || !painted.is_empty() {
+            let gpu = &self.gpu;
+            let renderer = self.egui.get_or_insert_with(|| egui_wgpu::Renderer::new(&gpu.device, self.config.format, egui_wgpu::RendererOptions::default()));
+            for (id, delta) in &textures.set {
+                renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
+            }
+        }
+        let shown = self.show(rect, pixels_per_point, painted, started);
+        if let Some(renderer) = self.egui.as_mut() {
+            for id in &textures.free {
+                renderer.free_texture(id);
+            }
+        }
+        shown
+    }
+
+    /// [`Self::present`] with egui's textures taken in, since `started`
+    fn show(&mut self, rect: egui::Rect, pixels_per_point: f32, painted: &[egui::ClippedPrimitive], started: Instant) -> Result<[f64; 4]> {
         if self.empty {
             return Ok([0.0; 4]);
         }
         let (width, height) = (self.config.width, self.config.height);
-        let started = Instant::now();
         let target = match self.surface.get_current_texture() {
             Ok(target) => target,
             Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
@@ -675,15 +694,10 @@ impl Screen {
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("r-interface play frame") });
         let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [width, height], pixels_per_point };
         let mut buffers = Vec::new();
-        if !textures.set.is_empty() || !painted.is_empty() {
-            let format = self.config.format;
-            let renderer = self.egui.get_or_insert_with(|| egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default()));
-            for (id, delta) in &textures.set {
-                renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
-            }
-            if !painted.is_empty() {
-                buffers = renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, painted, &screen);
-            }
+        if !painted.is_empty()
+            && let Some(renderer) = self.egui.as_mut()
+        {
+            buffers = renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, painted, &screen);
         }
         {
             let mut pass = encoder
@@ -722,14 +736,16 @@ impl Screen {
         let submitted = Instant::now();
         target.present();
         let presented = Instant::now();
-        if let Some(renderer) = self.egui.as_mut() {
-            for id in &textures.free {
-                renderer.free_texture(id);
-            }
-        }
         let ms = |from: Instant, to: Instant| to.duration_since(from).as_secs_f64() * 1000.0;
         Ok([ms(started, acquired), ms(acquired, encoded), ms(encoded, submitted), ms(submitted, presented)])
     }
+}
+
+/// One egui frame. egui runs a frame's closure again when its first pass asked for that (a Grid shown for the first time):
+/// `pass` is told, so that what happens once a frame happens in the first alone.
+fn run_passes(ctx: &egui::Context, raw: egui::RawInput, mut pass: impl FnMut(&egui::Context, bool)) -> egui::FullOutput {
+    let mut again = false;
+    ctx.run(raw, |ctx| pass(ctx, std::mem::replace(&mut again, true)))
 }
 
 #[cfg(test)]
@@ -737,6 +753,21 @@ mod tests {
     use std::io::Write as _;
 
     use super::*;
+
+    /// A frame egui lays out twice is told so the second time (the first MicroProfiler of a run stepped the place twice)
+    #[test]
+    fn a_frame_laid_out_twice_is_one_frame() {
+        let ctx = egui::Context::default();
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::new(2).expect("two"));
+        let mut passes = Vec::new();
+        for _ in 0..2 {
+            let _ = run_passes(&ctx, egui::RawInput::default(), |ctx, again| {
+                passes.push(again);
+                egui::CentralPanel::default().show(ctx, |ui| egui::Grid::new("a grid").show(ui, |ui| ui.label("a cell")));
+            });
+        }
+        assert_eq!(passes, [false, true, false]);
+    }
 
     /// A script's lines are taken once each, as they are added; a line still being written waits for its end, and a
     /// line that isn't JSON is left out.
