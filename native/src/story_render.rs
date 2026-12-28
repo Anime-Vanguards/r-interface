@@ -1092,11 +1092,30 @@ pub fn cli(argv: &[String]) -> i32 {
     if argv.first().is_some_and(|word| word == "--worker") {
         return worker();
     }
+    let code = match one_shot(argv, headless_gpu) {
+        Ok(result) => {
+            print_result(&result);
+            0
+        }
+        // (nothing ran)
+        Err(2) => return 2,
+        Err(code) => code,
+    };
+    // Everything is written: the process ends here, without tearing down the GPU device, the asset
+    // workers and the VM one by one (the asset helper sees its stdin close and exits on its own)
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    std::process::exit(code)
+}
+
+/// The one render of [`cli`], drawn on the GPU that `start_gpu` starts: its result, or the exit code of one that has none
+fn one_shot(argv: &[String], start_gpu: impl FnOnce() -> Result<HeadlessRenderer> + Send + 'static) -> Result<Value, i32> {
     let (argv, printed) = match crate::engine::cli::with_rojo_project_noted(argv) {
         Ok(resolved) => resolved,
         Err(error) => {
             eprintln!("r-interface render: {error}");
-            return 2;
+            return Err(2);
         }
     };
     let mut out = None;
@@ -1125,7 +1144,7 @@ pub fn cli(argv: &[String]) -> i32 {
     }
     let Some(out) = out else {
         eprintln!("r-interface render: --dir <output directory> is required");
-        return 2;
+        return Err(2);
     };
     let out = std::path::absolute(&out).unwrap_or_else(|_| PathBuf::from(&out));
     let parsed = profile_options(&engine_args, &out).and_then(|(profile, engine_args)| Ok((profile, crate::engine::cli::parse_command(&engine_args)?)));
@@ -1133,18 +1152,20 @@ pub fn cli(argv: &[String]) -> i32 {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("r-interface render: {error}");
-            return 2;
+            return Err(2);
         }
     };
     if profile.is_some() && saved.is_some() {
         eprintln!("r-interface render: --profile profiles a run, and --scene draws a saved scene without one");
-        return 2;
+        return Err(2);
     }
     let repo = args.repo.as_ref().map(PathBuf::from).unwrap_or_else(crate::engine::default_repo);
     let mut renderer = StoryRenderer::new(repo);
     renderer.placeholders = options.placeholders;
-    // The renderer starts while the story runs
-    let gpu = options.png.then(|| thread::spawn(|| pollster::block_on(HeadlessRenderer::headless())));
+    if options.png {
+        // The renderer starts while the story runs
+        renderer.start_gpu(start_gpu, |_| {});
+    }
     let started = Instant::now();
     // A profile of the run (the emulator's profiler): it starts before the engine does and run_once reads the VM after the
     // last frame; a run repeated with the cloud fonts it lacked starts it again, so it is the last run's
@@ -1163,19 +1184,16 @@ pub fn cli(argv: &[String]) -> i32 {
             || restart_profile(&mut session, profile.as_ref()),
         ),
     };
-    let result = result.and_then(|(mut result, scene, _, final_clock)| {
+    let result = result.map(|(mut result, scene, _, final_clock)| {
         clock = final_clock;
         for (print, text) in problem_lines(&scene, &printed, source_file(&args).as_deref().map(Path::new)) {
             print(&text);
         }
-        if let Some(gpu) = gpu {
-            let startup = Instant::now();
-            let gpu = gpu.join().map_err(|_| anyhow!("GPU start panicked"))??;
-            renderer.draw = Some(Draw { gpu, preparer: DrawPreparer::new(), assets: AssetStore::new(renderer.repo.clone(), true) });
-            result["phases"]["rendererStartup"] = seconds(startup);
+        // (a GPU that did not start is a render that could not draw: png_into says so in the result)
+        if options.png {
             renderer.png_into(&mut result, &scene, &out, true, false);
         }
-        Ok(result)
+        result
     });
     // The profile's files and its summary (on stderr), once the render is written
     let result = match session {
@@ -1203,23 +1221,16 @@ pub fn cli(argv: &[String]) -> i32 {
         }
         None => result,
     };
-    let code = match result {
+    match result {
         Ok(result) => {
             crate::term::summary(result["status"].as_str().unwrap_or("?"), &format!("{} nodes; {:.3}s -> {}", result["nodes"], started.elapsed().as_secs_f64(), out.display()));
-            print_result(&result);
-            0
+            Ok(result)
         }
         Err(error) => {
             eprintln!("r-interface render: {error:#}");
-            1
+            Err(1)
         }
-    };
-    // Everything is written: the process ends here, without tearing down the GPU device, the asset
-    // workers and the VM one by one (the asset helper sees its stdin close and exits on its own)
-    use std::io::Write;
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().flush();
-    std::process::exit(code)
+    }
 }
 
 #[cfg(test)]
@@ -1228,6 +1239,24 @@ mod tests {
 
     fn strings(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    /// A render whose GPU does not start still gives its result, with the reason, as the render service does: the scene is
+    /// written, and a picture an earlier render left is not taken for this one's
+    #[test]
+    fn a_render_without_a_gpu_reports_why_it_drew_nothing() {
+        let dir = crate::test_dirs::unique("render-no-gpu");
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("render.png"), "an earlier picture").unwrap();
+        let scene = dir.join("scene.json");
+        std::fs::write(&scene, json!({"status":"ok","viewport":{"width":8,"height":8,"scale":1},"nodes":[],"layers":[],"fonts":[],"images":[]}).to_string()).unwrap();
+        let argv = strings(&["--offline", "--dir", &out.to_string_lossy(), "--scene", &scene.to_string_lossy()]);
+        let result = one_shot(&argv, || bail!("no adapter")).expect("a result");
+        assert_eq!(result["status"], "error", "{result}");
+        assert!(result["renderErrors"].to_string().contains("no adapter"), "{result}");
+        assert!(out.join("scene.json").is_file() && !out.join("render.png").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// `--help` and `-h` print the usage and return 0 before anything runs: no sequence starts and no output folder is made

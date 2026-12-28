@@ -293,7 +293,14 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/story_render.rs",
         "pub fn cli(",
-        0x49d12c00b1fd6329,
+        0x4daa3c9d31ae6f17,
+    ),
+    // (a render's own command line, which `cli` hands on)
+    (
+        Crate::Native,
+        "src/story_render.rs",
+        "fn one_shot(",
+        0x6abb835816be7c1d,
     ),
     (
         Crate::Native,
