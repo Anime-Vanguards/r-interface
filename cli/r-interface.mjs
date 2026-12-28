@@ -380,6 +380,16 @@ export async function renderNative(argv, outDir, { png = true, offline = false, 
 	return runEngine(executable, renderArgs, "runtime", lastLineResult);
 }
 
+// A run's sources as --git-ref asks for them: { args, project, gitRef }, `args` with its sources at that commit, extracted
+// into the state dir (`r-interface git-ref`, cli/gitref.mjs), and `project` its roots and mounts as engine arguments;
+// without the option the run as it is, and both null
+async function atGitRef(args) {
+	if (args["git-ref"] === undefined || args["git-ref"] === false) return { args, project: null, gitRef: null };
+	if (args["git-ref"] === true || args["git-ref"] === "") throw new UsageError("--git-ref needs a commit, a branch or a tag");
+	const { applyGitRef } = await import("./gitref.mjs");
+	return applyGitRef(args, { roots: projectRoots(args), rojoFile: rojoFileOf(args) });
+}
+
 // `r-interface record`: a harness script (returning function(Context)) run against the project in play mode,
 // the 3D world recorded frame by frame by the engine (the emulator's recorder: `r-interface record`)
 // into `<out>/scene.rbxm`, `playback.json` (r-object's playback), `events.json`, `camera.json` and
@@ -392,7 +402,9 @@ export async function record(args) {
 	const outDir = renderOutDir(args, path.join("record", name));
 	const place = args.place && args.place !== true ? String(args.place) : readPlaces(path.resolve(args.project && args.project !== true ? String(args.project) : DEFAULT_PROJECT))[0].name;
 	const runArgs = { ...args, place };
-	const argv = ["record", "--repo", ROOT, "--roots", projectRoots(runArgs).join(";"), ...projectArgs(runArgs), "--harness", harness, "--out", outDir];
+	// (--git-ref: the project at that commit, under the harness as it is now)
+	const { project, gitRef } = await atGitRef(runArgs);
+	const argv = ["record", "--repo", ROOT, ...(project || ["--roots", projectRoots(runArgs).join(";"), ...projectArgs(runArgs)]), "--harness", harness, "--out", outDir];
 	for (const key of ["seconds", "fps", "assets-at", "assets", "mode", "player", "place-id"]) {
 		if (args[key] !== undefined && args[key] !== true) argv.push(`--${key}`, String(args[key]));
 	}
@@ -406,7 +418,8 @@ export async function record(args) {
 	if (args.verbose) argv.push("--verbose");
 	argv.push(...profileArgs(args));
 	const executable = await ensureEngine();
-	return runEngine(executable, argv, "record", (code, stdout) => recordSummary(code, stdout) || undefined);
+	const summary = await runEngine(executable, argv, "record", (code, stdout) => recordSummary(code, stdout) || undefined);
+	return gitRef ? { ...summary, gitRef } : summary;
 }
 
 // The summary `r-interface record` printed (its last stdout line) when its run ended: exit 0, or exit 1 with status
@@ -459,23 +472,15 @@ export async function render(args, { service = false, env = process.env } = {}) 
 	const started = Date.now();
 	let argv;
 	let gitRef = null;
-	let project = null;
 	if (args.scene) {
 		// Re-render an existing (possibly hand-edited) scene.json without running the runtime
 		const scenePath = path.join(outDir, "scene.json");
 		if (path.resolve(String(args.scene)) !== scenePath) fs.copyFileSync(path.resolve(String(args.scene)), scenePath);
 		argv = [...engineBaseArgs(), "--scene", scenePath];
 	} else {
-		let runArgs = { ...args, "snapshot-dir": snapshotDir(args) };
-		if (args["git-ref"] && args["git-ref"] !== true) {
-			// The project's sources at a commit, extracted into the state dir (`r-interface git-ref`, cli/gitref.mjs)
-			const { applyGitRef } = await import("./gitref.mjs");
-			const applied = await applyGitRef(runArgs, { roots: projectRoots(runArgs), rojoFile: rojoFileOf(runArgs) });
-			runArgs = applied.args;
-			project = applied.project;
-			gitRef = applied.gitRef;
-		}
-		argv = runtimeArgs(runArgs, null, project);
+		const run = await atGitRef({ ...args, "snapshot-dir": snapshotDir(args) });
+		gitRef = run.gitRef;
+		argv = runtimeArgs(run.args, null, run.project);
 	}
 	const options = { png: !args["no-png"], offline: Boolean(args.offline), placeholders: Boolean(args.placeholders) };
 	let result = null;
@@ -583,7 +588,8 @@ export async function sequence(args, { service = false, env = process.env } = {}
 	const outDir = renderOutDir(args, `${name}-sequence`);
 	fs.mkdirSync(outDir, { recursive: true });
 	const started = Date.now();
-	const argv = runtimeArgs({ ...args, "snapshot-dir": snapshotDir(args) });
+	const run = await atGitRef({ ...args, "snapshot-dir": snapshotDir(args) });
+	const argv = runtimeArgs(run.args, null, run.project);
 	const offline = Boolean(args.offline);
 	let result = null;
 	let viaService = false;
@@ -623,6 +629,7 @@ export async function sequence(args, { service = false, env = process.env } = {}
 		phases: result.phases || {},
 		perFrame: result.perFrame || {},
 	};
+	if (run.gitRef) summary.gitRef = run.gitRef;
 	if (result.profile) summary.profile = result.profile;
 	fs.writeFileSync(path.join(outDir, "summary.json"), JSON.stringify(summary, null, 2));
 	return summary;

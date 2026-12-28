@@ -347,6 +347,34 @@ end
 		assert.ok(result.changes.some(change => change.startsWith("~ ") && change.includes('text="Story"') && change.includes('text="Edited"')), result.changes.join("\n"));
 		assert.ok(result.pixels.changed > 0 && result.pixels.changed < result.pixels.total, result.pixels.message);
 		assert.ok(fs.existsSync(path.join(dir, "out/diff/diff.png")) && fs.existsSync(path.join(dir, "out/diff/before/summary.json")));
+		// `sequence` and `record` run the commit too: the frame is the committed label's, and the harness requires the committed file
+		const shot = (name, ...extra) => {
+			const run = cli("sequence", "--rojo", path.join(dir, "plugin.project.json"), "--story", path.join(dir, "stories/App.story.luau"), "--viewport", "300x200", "--scale", "1", "--frames", "1",
+				"--no-video", "--offline", "--json", "--out", path.join(dir, "out", name), ...extra);
+			assert.equal(run.status, 0, run.stderr);
+			return { summary: JSON.parse(run.stdout), png: fs.readFileSync(path.join(dir, "out", name, "frames", "00000.png")) };
+		};
+		const [editedShot, committedShot] = [shot("seq-now"), shot("seq-before", "--git-ref", "HEAD")];
+		assert.equal(editedShot.summary.gitRef, undefined);
+		assert.ok(committedShot.summary.gitRef.commits[0].dir.startsWith(path.join(dir, "state", "git-refs")));
+		assert.ok(!committedShot.png.equals(editedShot.png), "the committed label, not the edited one");
+		write("harness.luau", `return function(Context)
+	require(game:GetService("ReplicatedStorage").MyPlugin.App)
+end
+`);
+		const source = fs.readFileSync(path.join(dir, "src/App.luau"), "utf8");
+		write("src/App.luau", `error("the edited file")\n${source}`);
+		const recorded = (name, ...extra) => cli("record", "--harness", path.join(dir, "harness.luau"), "--rojo", path.join(dir, "plugin.project.json"), "--seconds", "0.1", "--offline", "--out", path.join(dir, "out", name), ...extra);
+		const [editedRecord, committedRecord] = [recorded("rec-now"), recorded("rec-before", "--git-ref", "HEAD")];
+		write("src/App.luau", source);
+		assert.equal(JSON.parse(editedRecord.stdout).status, "error", editedRecord.stderr);
+		assert.equal(committedRecord.status, 0, committedRecord.stderr);
+		assert.ok(JSON.parse(committedRecord.stdout).gitRef.commits[0].dir.startsWith(path.join(dir, "state", "git-refs")));
+		for (const command of ["render", "sequence"]) {
+			const bare = cli(command, "--story", path.join(dir, "stories/App.story.luau"), "--git-ref");
+			assert.equal(bare.status, 64, bare.stderr);
+			assert.match(bare.stderr, /--git-ref needs a commit, a branch or a tag/);
+		}
 		write(".gitignore", "Packages/\n");
 		write("packages.project.json", JSON.stringify({ name: "Packages", tree: { $className: "DataModel",
 			ReplicatedStorage: { MyPlugin: { $path: "src" }, Packages: { $path: "Packages" } } } }));
