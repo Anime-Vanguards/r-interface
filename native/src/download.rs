@@ -878,6 +878,9 @@ pub struct Downloader {
     /// The pace of the requests without the key, the public ones and the account's alike (a limit met as one is
     /// never got around as the other): the process's, which r-object's downloads keep too
     limit: Arc<r_object_assets::RateLimit>,
+    /// The pace of the downloads from where Roblox's services point (the CDN), a limit of its own: a 429 from asset delivery
+    /// holds none of them
+    cdn_limit: Arc<r_object_assets::RateLimit>,
     studio: Studio,
     /// How long a cached thumbnail is used before the thumbnail service is asked about it again
     thumbnail_max_age: Duration,
@@ -900,6 +903,7 @@ impl Downloader {
             clock: Arc::new(SystemClock(Instant::now())),
             key_resume: Mutex::new(Duration::ZERO),
             limit: r_object_assets::RateLimit::shared(),
+            cdn_limit: r_object_assets::RateLimit::shared_cdn(),
             studio: Studio::Node { repo: repo.to_path_buf() },
             thumbnail_max_age: crate::resolve::thumbnail_max_age(),
             refresh_thumbnails: false,
@@ -972,7 +976,15 @@ impl Downloader {
         }
     }
 
-    /// Sends `request` once no rate limit holds it, and again after one it meets ([`Self::limit`]: its Retry-After,
+    /// The limit a request without the API key to `url` keeps to: Roblox's services', which the account broker passes on, or
+    /// the CDN's for any other host.
+    fn limit_for(&self, url: &str) -> &r_object_assets::RateLimit {
+        let host = host_of(url);
+        let broker = matches!(self.account.get(), Some(Account::Broker { url, .. }) if host_of(url) == host);
+        if broker || host.ends_with(".roblox.com") { &self.limit } else { &self.cdn_limit }
+    }
+
+    /// Sends `request` once no rate limit holds it, and again after one it meets ([`Self::limit_for`]: its Retry-After,
     /// else 1, 2, 4... 60 s and up to a quarter more), LIMITED_ATTEMPTS requests in all. A longer Retry-After holds
     /// it a minute ([`r_object_assets::PROBE_AFTER`]), then one request asks again for all of them. Meanwhile it counts as
     /// waiting, which holds r-object's download ahead back. (One with the API key goes at that key's pace:
@@ -981,14 +993,15 @@ impl Downloader {
         if request.header("x-api-key").is_some() {
             return self.transport.send(request);
         }
+        let limit = self.limit_for(&request.url);
         let started = self.clock.now();
         let (mut attempt, mut waiting) = (0, None);
         loop {
-            if let Some(wait) = self.limit.admit(self.clock.instant(), false) {
+            if let Some(wait) = limit.admit(self.clock.instant(), false) {
                 if self.clock.now() - started + wait > LONGEST_WAIT {
                     return Ok(Response { status: 429, headers: Vec::new(), body: Vec::new() });
                 }
-                waiting.get_or_insert_with(|| self.limit.waiting());
+                waiting.get_or_insert_with(|| limit.waiting());
                 self.clock.sleep(wait);
                 continue;
             }
@@ -999,11 +1012,11 @@ impl Downloader {
                 use std::hash::{BuildHasher, Hasher};
                 (std::hash::RandomState::new().build_hasher().finish() >> 11) as f64 / (1u64 << 53) as f64
             };
-            self.limit.observe_status(sent, self.clock.instant(), response.status, retry_after(&response), jitter);
+            limit.observe_status(sent, self.clock.instant(), response.status, retry_after(&response), jitter);
             if !rate_limited(&response) || attempt >= LIMITED_ATTEMPTS {
                 return Ok(response);
             }
-            waiting.get_or_insert_with(|| self.limit.waiting());
+            waiting.get_or_insert_with(|| limit.waiting());
         }
     }
 
@@ -2053,6 +2066,7 @@ pub(crate) mod tests {
                 clock: Arc::new(TestClock::default()),
                 key_resume: Mutex::new(Duration::ZERO),
                 limit: Arc::default(),
+                cdn_limit: Arc::default(),
                 studio: Studio::Off,
                 thumbnail_max_age: crate::resolve::THUMBNAIL_MAX_AGE,
                 refresh_thumbnails: false,
@@ -2680,6 +2694,7 @@ pub(crate) mod tests {
     fn a_rate_limit_is_one_for_the_process() {
         // (one r-object-assets in the build: a second, at another rev, would be another type and not compile)
         assert!(Arc::ptr_eq(&Downloader::new(Path::new(".")).limit, &r_object_assets::RateLimit::shared()));
+        assert!(Arc::ptr_eq(&Downloader::new(Path::new(".")).cdn_limit, &r_object_assets::RateLimit::shared_cdn()));
         #[cfg(feature = "desktop")]
         assert!(Arc::ptr_eq(&r_object_assets::RateLimit::shared(), &r_object::r_object_assets::RateLimit::shared()));
         let temp = Temp::new("one-limit");
@@ -2722,6 +2737,33 @@ pub(crate) mod tests {
         let now = clock.instant();
         assert!(!limit.paused(now, false) && limit.paused(now, true) && limit.paused(now + Duration::from_secs(3539), true));
         assert!(!limit.paused(now + Duration::from_secs(3540), true));
+    }
+
+    /// A limit asset delivery sets holds no download from the CDN, and one the CDN sets no lookup; the account broker's
+    /// requests are asset delivery's
+    #[test]
+    fn asset_delivery_and_the_cdn_keep_limits_of_their_own() {
+        let temp = Temp::new("two-limits");
+        let fake = Fake::new(|_| ok(png()));
+        let clock = Arc::new(TestClock::default());
+        let mut downloader = Downloader::for_tests(&temp.0.join("assets"), fake).with_account(Account::Broker { url: "https://broker.example".into(), token: "dummy-token".into() });
+        let shared: Arc<dyn Clock> = clock.clone();
+        downloader.clock = shared;
+        downloader.account();
+        let waited = |url: &str| {
+            assert!(downloader.get(url, Vec::new(), 0, false).is_ok());
+            std::mem::take(&mut *clock.waits.lock().unwrap())
+        };
+        let hold = |limit: &r_object_assets::RateLimit| limit.observe_status(clock.instant(), clock.instant(), 429, Some(Duration::from_secs(30)), 0.0);
+        let (lookup, brokered, file) = ("https://assetdelivery.roblox.com/v2/assetId/1", "https://broker.example/rbx/assetdelivery.roblox.com/v2/assetId/1", "https://cdn.example/1");
+        hold(&downloader.limit);
+        assert_eq!(waited(file), []);
+        assert_eq!(waited(lookup), [Duration::from_secs(30)]);
+        hold(&downloader.limit);
+        assert_eq!(waited(brokered), [Duration::from_secs(30)]);
+        hold(&downloader.cdn_limit);
+        assert_eq!(waited(lookup), []);
+        assert_eq!(waited(file), [Duration::from_secs(30)]);
     }
 
     /// A settings file as Windows PowerShell and Notepad save it (a byte order mark, UTF-16 too) is read as any other
