@@ -545,18 +545,29 @@ pub fn waiting_hint(sources: &Sources, story: Option<&Path>, cause: Option<&Wait
     Some(format!("{} maps {listed}, but {}: pass --rojo {}", file_name(nearest), why_unused(nearest, sources, &projects), nearest.display()))
 }
 
-/// A traceback frame (`<chunk>:<line> [function <name>]`) as a person finds it: the story's own chunk as its file name
+/// The chunk and line of a traceback frame (`<chunk>:<line> [function <name>]`). The chunk is an instance's full name, which may
+/// hold spaces and colons of its own.
+pub fn frame_place(frame: &str) -> Option<(&str, usize)> {
+    let frame = frame.trim();
+    frame.match_indices(':').find_map(|(at, _)| {
+        let rest = &frame[at + 1..];
+        let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        let (line, after) = rest.split_at(digits);
+        (after.is_empty() || after.starts_with(" function ")).then(|| line.parse().ok().map(|line| (&frame[..at], line)))?
+    })
+}
+
+/// A traceback frame ([`frame_place`]) as a person finds it: the story's own chunk as its file name
 /// (`ReplicatedStorage.RInterfaceFixtures.Button.story:5` is `Button.story.luau:5`), other chunks as they are
 pub fn story_frame(frame: &str, story: Option<&Path>) -> String {
-    let location = frame.split(' ').next().unwrap_or(frame);
-    let name = story.and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned());
-    if let (Some(name), Some((chunk, line))) = (name, location.rsplit_once(':')) {
+    let Some((chunk, line)) = frame_place(frame) else { return frame.split(' ').next().unwrap_or(frame).to_string() };
+    if let Some(name) = story.and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()) {
         let stem = name.strip_suffix(".luau").or_else(|| name.strip_suffix(".lua")).unwrap_or(&name);
         if chunk == stem || chunk.ends_with(&format!(".{stem}")) {
             return format!("{name}:{line}");
         }
     }
-    location.to_string()
+    format!("{chunk}:{line}")
 }
 
 /// Whether `dir` has a file or folder that mounts as an instance named `name` (`name`, `name.luau`, `name.rbxm`...)
@@ -760,6 +771,12 @@ mod tests {
         assert!(hint.starts_with("No Rojo project file maps ReplicatedStorage.Packages, but the folder") && hint.contains("pass --mount ReplicatedStorage/Packages="), "{hint}");
         assert_eq!(story_frame("ReplicatedStorage.RInterfaceFixtures.Button.story:5", Some(&story)), "Button.story.luau:5");
         assert_eq!(story_frame("ReplicatedStorage.Shared.Theme:3 function Get", Some(&story)), "ReplicatedStorage.Shared.Theme:3");
+        // (names with spaces and colons of their own)
+        let spaced = dir.join("Shop Button.story.luau");
+        assert_eq!(story_frame("ReplicatedStorage.My Stories.Shop Button.story:12 function Open", Some(&spaced)), "Shop Button.story.luau:12");
+        assert_eq!(story_frame("ReplicatedStorage.UI Kit.Row:2 (old):7", Some(&spaced)), "ReplicatedStorage.UI Kit.Row:2 (old):7");
+        assert_eq!(frame_place("ReplicatedStorage.UI Kit.Theme:3 function Get"), Some(("ReplicatedStorage.UI Kit.Theme", 3)));
+        assert_eq!(frame_place("[C] function error"), None);
         // The name after a line of its own (React's "------ Error caught by React ------")
         let caught = "------ Error caught by React ------\nPackages is not a valid member of ReplicatedStorage \"ReplicatedStorage\"";
         assert!(missing_child_hint(caught, &Sources::default(), Some(&story)).unwrap().contains("maps ReplicatedStorage.Packages"));

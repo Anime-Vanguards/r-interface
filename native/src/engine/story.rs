@@ -424,9 +424,7 @@ impl Story {
 
 /// Reads the 1-based source line referenced by a Luau traceback frame (`<DataModelPath>:<line> ...`).
 fn lookup_script_yield_context(engine: &Engine, frame: &str, story_source: Option<&Path>) -> Option<String> {
-    let location = frame.split(' ').next().unwrap_or(frame).trim();
-    let (chunk, line_str) = location.rsplit_once(':')?;
-    let line_no: usize = line_str.parse().ok()?;
+    let (chunk, line_no) = crate::hints::frame_place(frame)?;
     if line_no == 0 {
         return None;
     }
