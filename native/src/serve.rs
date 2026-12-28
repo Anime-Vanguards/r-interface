@@ -1311,6 +1311,7 @@ mod tests {
         let dir = crate::test_dirs::unique("r-interface-serve-world-letters");
         let empty = dir.join("empty-root");
         std::fs::create_dir_all(&empty).unwrap();
+        let _fonts = crate::engine::cli::own_fonts_on_this_thread(&dir, &repo);
         let service = Arc::new(Service::new(repo, dir.join("state"), 0, String::new(), String::new(), String::new()));
         let render = |kind: &str, text: &str, out: &Path| {
             let label = InstanceBuilder::new("TextLabel")

@@ -3377,6 +3377,15 @@ pub(crate) fn own_fonts(directory: &std::path::Path, repo: &std::path::Path) -> 
     crate::engine::text::FontPaths { fonts, ..crate::engine::text::FontPaths::for_repo(&repo.to_string_lossy()) }
 }
 
+/// [`own_fonts`] for what this thread renders until the scope is dropped: a `StoryRenderer` or a render service makes its
+/// text engine itself, with the fonts R_INTERFACE_FONT_ROOT names. Without a Studio install or this, a label has no glyphs.
+#[cfg(test)]
+pub(crate) fn own_fonts_on_this_thread(directory: &std::path::Path, repo: &std::path::Path) -> crate::engine::env::Scope {
+    let fonts = own_fonts(directory, repo).fonts.expect("own_fonts names the folder it made");
+    let env = std::collections::BTreeMap::from([("R_INTERFACE_FONT_ROOT".to_string(), fonts)]);
+    crate::engine::env::enter(std::sync::Arc::new(crate::engine::env::JobEnv::for_service_request(&env, &[])))
+}
+
 /// [`run_once`], its text engine reading `fonts` instead of the machine's
 #[cfg(test)]
 pub(crate) fn run_once_with_fonts(args: &Args, fonts: &crate::engine::text::FontPaths) -> Result<SceneOutput, String> {

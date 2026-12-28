@@ -275,6 +275,7 @@ mod tests {
         let dir = crate::test_dirs::unique("r-interface-play-letters");
         let empty = dir.join("empty-root");
         std::fs::create_dir_all(&empty).unwrap();
+        let _fonts = crate::engine::cli::own_fonts_on_this_thread(&dir, &crate::engine::default_repo());
         let mut atlases = Atlases { renderer: StoryRenderer::new(crate::engine::default_repo()), declined: None };
         let words = |words: &[&str]| words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
         let roots = empty.to_string_lossy().into_owned();
