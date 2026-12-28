@@ -1,5 +1,5 @@
 // Re-runs the offline side of saved Studio comparisons with the current runtime, exporter and renderer
-// (the same arguments and recorded frame clock as `r-interface compare`), next to the saved studio.png, so text
+// (the same arguments, recorded frame clock, sibling order and Studio snapshot as `r-interface compare`), next to the saved studio.png, so text
 // work can be scored against a capture without taking Studio again.
 //
 //   node tools/analysis/text_rerun.mjs <out/compare/name>... [--out-root out/text/rerun]
@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { render } from "../../cli/r-interface.mjs";
 import { withRecordedClock } from "../../cli/clock.mjs";
-import { withCaptureQuality, withStudioPlayer } from "../../cli/compare.mjs";
+import { withCaptureQuality, withStudioOrder, withStudioPlayer } from "../../cli/compare.mjs";
 import { placeOf, placeRoots } from "../../cli/places.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -37,6 +37,10 @@ for (const dir of dirs) {
 		reference: path.join(compareDir, "studio.png"),
 	};
 	if (options.camera) args.camera = options.camera;
+	// (reports made before the option was recorded were drawn with it off, tools/sweep/attribute.mjs)
+	args["rotation-clipping"] = options.rotationClipping || "disabled";
+	if (options.snapshotDir && fs.existsSync(options.snapshotDir)) args["snapshot-dir"] = path.resolve(options.snapshotDir);
+	if (options.storyEntry !== undefined) args["story-entry"] = String(options.storyEntry);
 	if (options.placeId) args["place-id"] = String(options.placeId);
 	if (options.place) args.place = options.place;
 	if (options.controls) args.controls = typeof options.controls === "string" ? options.controls : JSON.stringify(options.controls);
@@ -46,6 +50,7 @@ for (const dir of dirs) {
 		args.roots = placeRoots(project, options.place || placeOf(project, source)).join(";");
 	}
 	const clock = options.clock && fs.existsSync(options.clock) ? options.clock : null;
-	const summary = await withStudioPlayer(options.player || null, () => withCaptureQuality(options.viewportQuality || 21, () => withRecordedClock(clock, () => render(args))));
+	const order = options.order && fs.existsSync(options.order) ? options.order : null;
+	const summary = await withStudioPlayer(options.player || null, () => withStudioOrder(order, () => withCaptureQuality(options.viewportQuality || 21, () => withRecordedClock(clock, () => render(args)))));
 	console.log(`${name}: ${summary.status}, ${summary.nodes} nodes -> ${path.relative(ROOT, args.out)}`);
 }
