@@ -481,6 +481,7 @@ mod tests {
             ("hard shadow", wide(json!({"shadows":[{"color":[0,0,0],"spread":[8,8]}]}))),
             ("cut shadow", wide(json!({"corner":4,"shadows":[{"blur":4,"color":[0,0,0],"behind":false}]}))),
             ("inset shadow", wide(json!({"corner":4,"shadows":[{"blur":4,"color":[0,0,0],"inset":true}]}))),
+            ("turned shadow", wide(json!({"matrix":[0.99824,0.0593,-0.0593,0.99824,6.875,-11.6664],"shadows":[{"blur":4,"color":[0,0,0]}]}))),
             // (turned 3.4 degrees about its own (400, 10))
             ("turned gradient", wide(json!({"corner":4,"matrix":[0.99824,0.0593,-0.0593,0.99824,6.875,-11.6664],"gradient":{"color":[[0,1,0,0],[1,0,1,0]]}}))),
         ] {
@@ -692,6 +693,40 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A turned CanvasGroup's UIGradient is made for the part that shows: one whose box on the screen is larger than a texture
+    /// can be is drawn, and one partly off a small screen has the pixels it has on a large one
+    #[test]
+    fn a_large_turned_groups_gradient_is_made_for_what_shows() -> anyhow::Result<()> {
+        let c = std::f64::consts::FRAC_1_SQRT_2;
+        let scene = |viewport: [u32; 2], size: f64| -> anyhow::Result<RenderPacket> {
+            // (about (100, 60), at 45 degrees)
+            let mut scene = SceneStore::default();
+            scene.apply(&json!({"viewport":{"width":viewport[0],"height":viewport[1],"scale":1},"background":[0,0,0],"nodes":[{
+                "id":1,"rect":[100. - size / 2.,60. - size / 2.,size,size],"matrix":[c,c,-c,c,100. - c * 100. + c * 60.,60. - c * 100. - c * 60.],
+                "group":{"transparency":0,"color":[1,1,1]},"bg":{"color":[1,1,1]},"gradient":{"color":[[0,1,0,0],[1,0,1,0]]},
+            }],"layers":[{"draw":[{"group":1,"draw":[1]}]}],"fonts":[],"images":[]})).map_err(anyhow::Error::msg)?;
+            DrawPreparer::new().prepare(&scene, &test_assets())
+        };
+        let large = scene([400, 200], 6000.)?;
+        let sizes: Vec<_> = large.textures.iter().map(|t| (t.levels[0].width, t.levels[0].height)).collect();
+        assert!(sizes.contains(&(400, 200)) && uploads_fit_a_texture(&large), "{sizes:?}");
+        let mut gpu = pollster::block_on(super::super::gpu::GpuRenderer::headless())?;
+        let mut pixels = |viewport: [u32; 2]| -> anyhow::Result<Vec<u8>> {
+            gpu.reset_scene_resources();
+            gpu.render(&scene(viewport, 300.)?)?;
+            gpu.readback_rgba()
+        };
+        let (small, whole) = (pixels([200, 150])?, pixels([600, 500])?);
+        for y in 0..150usize {
+            for x in 0..200usize {
+                let (a, b) = (&small[(y * 200 + x) * 4..][..4], &whole[(y * 600 + x) * 4..][..4]);
+                assert!(a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 1), "at {x}, {y}: {a:?}, on the large screen {b:?}");
+            }
+        }
+        assert!(small.chunks_exact(4).any(|p| p[0] > 100) && small.chunks_exact(4).any(|p| p[1] > 100), "the gradient shows");
+        Ok(())
     }
     /// The layer of a long thin turned shadow holds what shows of it, not its whole box on the screen, which is far larger
     #[test]
@@ -4091,9 +4126,14 @@ impl DrawPreparer {
             let height = ((cy + h / 2. + pad).ceil() - y) as u32;
             let clip = clip_rect(node, ctx.origin, self.scale);
             let translation = m[0] == 1. && m[1] == 0. && m[2] == 0. && m[3] == 1.;
-            // Unturned and wider or taller than a texture can be: the layer holds the part that shows (each of
-            // its pixels is computed from where it lies)
-            let (x, y, width, height) = if translation && over_texture_limit(Rect::new(x, y, width as f64, height as f64)) {
+            // Wider or taller than a texture can be: the layer holds the part that shows (each of its pixels is computed
+            // from where it lies), a turned one's in the target's pixels
+            let over = over_texture_limit(Rect::new(x, y, width as f64, height as f64));
+            if over && !translation {
+                self.cut_shadow(ctx, node, shadow, p, m, frame_radii, alpha, inset, false);
+                continue;
+            }
+            let (x, y, width, height) = if over {
                 let shown = visible_part(ctx, Rect::new(x, y, width as f64, height as f64), [m[4], m[5]], clip);
                 if shown.w <= 0. || shown.h <= 0. {
                     continue;

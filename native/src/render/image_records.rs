@@ -613,6 +613,22 @@ impl DrawPreparer {
             {
                 continue;
             }
+            // Under a UIGradient the record is only the part that shows when it is larger than the target or than a texture can
+            // be: the gradient's field below is a texture of its size, made anew at every angle. (Whole pixels; the record's
+            // values are all counted from its corner)
+            let raster = {
+                let whole = Rect::new(raster[0], raster[1], raster[2] - raster[0], raster[3] - raster[1]);
+                let large = over_texture_limit(whole) || whole.w * whole.h > ctx.width as f64 * ctx.height as f64;
+                if gradient_node.is_some() && large {
+                    let shown = visible_part(ctx, whole, [0.; 2], clip);
+                    if shown.w <= 0. || shown.h <= 0. {
+                        continue;
+                    }
+                    [shown.x, shown.y, shown.x + shown.w, shown.y + shown.h]
+                } else {
+                    raster
+                }
+            };
             // (image slot, the batch's layer, texels, levels)
             let (slot, texture, layer, size, levels) = match resolved {
                 Some(r) => r,
