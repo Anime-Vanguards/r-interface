@@ -188,6 +188,21 @@ public static class StudioLaunch
 		return studio;
 	}
 
+	// The program a process runs, as kill-own.ps1 reads it; `image` for one that can't be read or whose first thread hasn't run yet:
+	// that one has no modules, and the runtime answers null then, not an error
+	public static string ProgramOf(int pid, string image)
+	{
+		try
+		{
+			using (Process process = Process.GetProcessById(pid))
+			{
+				ProcessModule main = process.MainModule;
+				return main == null || String.IsNullOrEmpty(main.FileName) ? image : main.FileName;
+			}
+		}
+		catch (Exception) { return image; }
+	}
+
 	// Starts `exe args` inactive, on `desktop` when given (created if needed); returns the process id
 	public static int Start(string exe, string args, string desktop)
 	{

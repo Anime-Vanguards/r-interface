@@ -125,10 +125,25 @@ public static class StandIn { public static void Main() {
 	start();
 	const [first] = written();
 	pids.push(first.pid);
-	const seen = killOwn([{ pid: first.pid, created: null, exe: null }], { record: true });
+	// (the program has no name there until its first thread ran, which a busy PC may put off)
+	let seen;
+	await until(() => (seen = killOwn([{ pid: first.pid, created: null, exe: null }], { record: true })).ended[0]?.exe !== null, "the stand-in's first turn");
 	assert.deepEqual([seen.ended.map(p => p.pid), seen.skipped], [[first.pid], []]);
 	assert.equal(first.exe.toLowerCase(), seen.ended[0].exe.toLowerCase());
 	assert(Math.abs(Date.parse(first.created) - Date.parse(seen.ended[0].started)) <= 1, `${first.created} against ${seen.ended[0].started}`);
+
+	// The program's path is known before the process has run at all: here one that is held before its first instruction
+	{
+		const script = `Add-Type -Path $env:STUDIO_LAUNCH -ReferencedAssemblies System.Windows.Forms, System.Drawing
+Add-Type -Namespace Test -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool CreateProcessW(string app, IntPtr line, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, byte[] startup, IntPtr[] made);
+[DllImport("kernel32.dll")] public static extern bool TerminateProcess(IntPtr process, uint code);'
+$startup = New-Object byte[] 104; $startup[0] = 104; $made = New-Object IntPtr[] 3
+if (-not [Test.Native]::CreateProcessW($env:STAND_IN_EXE, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero, $false, 4, [IntPtr]::Zero, [NullString]::Value, $startup, $made)) { throw "not started" }
+try { [StudioLaunch]::ProgramOf([int]($made[2].ToInt64() -band 0xffffffffL), "its image") } finally { [void][Test.Native]::TerminateProcess($made[0], 0) }
+[StudioLaunch]::ProgramOf([int]$env:RUNS, "its image")`;
+		const read = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], { encoding: "utf8", windowsHide: true, env: { ...env, STUDIO_LAUNCH: fileURLToPath(new URL("../studio/StudioLaunch.cs", import.meta.url)), RUNS: String(first.pid) } });
+		assert.deepEqual(read.stdout.trim().split(/\r?\n/).map(line => line.toLowerCase()), ["its image", exe.toLowerCase()], read.stderr);
+	}
 
 	// One that still runs is used again; --new starts another
 	assert.match(start(), new RegExp(`reusing Studio .*pid ${first.pid} `));

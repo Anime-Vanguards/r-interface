@@ -41,7 +41,7 @@ if (-not $studio) { [Console]::Error.WriteLine("Studio (process $id) ended right
 # Which process it is, for --close: its number, start time and program. started=: the process that was launched, another one when it handed over
 "pid=$($studio.Pid)"
 "created=" + $studio.Created.ToString("o")
-"exe=" + $(try { [System.Diagnostics.Process]::GetProcessById($studio.Pid).MainModule.FileName } catch { $studio.Exe }) # (read as kill-own.ps1 reads it)
+"exe=" + [StudioLaunch]::ProgramOf($studio.Pid, $studio.Exe)
 "started=$id"
 if ($Desktop) {
 	"desktop=$Desktop"
