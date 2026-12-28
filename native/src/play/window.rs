@@ -186,8 +186,7 @@ pub(super) struct PlayApp {
     pub(super) shown: egui::Rect,
     /// The modifier keys held (LeftShift, LeftControl, LeftAlt), where the window gives no keys of its own (`window_keys`)
     modifiers: [bool; 3],
-    /// The window's own key events since the last frame (direct.rs sets them each frame); none in the second pass egui runs
-    /// of a frame that discarded its first
+    /// The window's own key events since the last frame (direct.rs sets them each frame)
     pub(super) window_keys: Option<Vec<keys::WindowKey>>,
     /// The keys the game was given down: their releases are the game's wherever they come
     game_keys: Vec<&'static str>,
@@ -195,8 +194,8 @@ pub(super) struct PlayApp {
     /// its presses and the wheel go; its motion goes to the client as relative moves ([`locked_motion`])
     locked: Option<(f64, f64)>,
     mouse: (f64, f64),
-    /// Touches by the window's id, as fingers 0-9
-    fingers: HashMap<u64, u32>,
+    /// Touches by the window's id, as fingers 0-9, and where each was last
+    fingers: HashMap<u64, (u32, (f64, f64))>,
     gamepads: Gamepads,
     /// Each gamepad's sticks' positions as last sent (left, right), by its number
     sticks: HashMap<usize, [(f32, f32); 2]>,
@@ -288,10 +287,11 @@ impl PlayApp {
     fn input(&mut self, ctx: &egui::Context) {
         let (events, modifiers) = ctx.input(|input| (input.events.clone(), input.modifiers));
         let placed = self.window_keys.take();
-        // (while a flag's note is typed, the keyboard and the mouse are the note's: the keys the game holds come up)
+        // (while a flag's note is typed, the keyboard, the mouse and the touches are the note's: what the game holds comes up)
         if self.noting.is_some() {
-            for code in std::mem::take(&mut self.game_keys) {
-                self.play.input(keys::placed_input(code, false));
+            let at = self.locked.unwrap_or(self.mouse);
+            for event in let_go(&mut self.game_keys, &mut self.game_buttons, at, &mut self.fingers) {
+                self.play.input(event);
             }
             return;
         }
@@ -416,14 +416,12 @@ impl PlayApp {
                 egui::Event::Touch { id, phase, pos, .. } if touch => {
                     let (x, y) = self.logical(pos);
                     let finger = match self.fingers.get(&id.0) {
-                        Some(&finger) => finger,
-                        None => {
-                            let taken: Vec<u32> = self.fingers.values().copied().collect();
-                            let finger = (0..10).find(|finger| !taken.contains(finger)).unwrap_or(9);
-                            self.fingers.insert(id.0, finger);
-                            finger
-                        }
+                        Some(&(finger, _)) => finger,
+                        // (one that went down before a flag's note was typed: it came up for the game then)
+                        None if phase != egui::TouchPhase::Start => continue,
+                        None => (0..10).find(|finger| !self.fingers.values().any(|(taken, _)| taken == finger)).unwrap_or(9),
                     };
+                    self.fingers.insert(id.0, (finger, (x, y)));
                     match phase {
                         egui::TouchPhase::Start => self.play.input(json!({"type": "down", "button": 1, "x": x, "y": y, "finger": finger})),
                         egui::TouchPhase::Move => self.play.input(json!({"type": "move", "x": x, "y": y, "finger": finger})),
@@ -1010,9 +1008,43 @@ impl PlayApp {
     }
 }
 
+/// The releases of all the game holds of the window's: its keys, its mouse buttons (the mouse at `at`) and its fingers, each where
+/// it was last. Nothing is held after.
+fn let_go(game_keys: &mut Vec<&'static str>, buttons: &mut [bool; 3], at: (f64, f64), fingers: &mut HashMap<u64, (u32, (f64, f64))>) -> Vec<Value> {
+    let mut events: Vec<Value> = std::mem::take(game_keys).into_iter().map(|code| keys::placed_input(code, false)).collect();
+    for (index, held) in std::mem::take(buttons).into_iter().enumerate() {
+        if held {
+            events.push(json!({"type": "up", "button": index + 1, "x": at.0, "y": at.1}));
+        }
+    }
+    let mut lifted: Vec<(u32, (f64, f64))> = std::mem::take(fingers).into_values().collect();
+    lifted.sort_by_key(|&(finger, _)| finger);
+    events.extend(lifted.into_iter().map(|(finger, (x, y))| json!({"type": "up", "button": 1, "x": x, "y": y, "finger": finger})));
+    events
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F8 while the right button turned the camera left it held for the game: all it holds comes up as the note opens
+    #[test]
+    fn a_flags_note_lets_go_of_all_the_game_holds() {
+        let (mut game_keys, mut buttons) = (vec!["W"], [false, true, false]);
+        let mut fingers = HashMap::from([(7, (1, (30.0, 40.0))), (3, (0, (10.0, 20.0)))]);
+        let events = let_go(&mut game_keys, &mut buttons, (5.0, 6.0), &mut fingers);
+        assert_eq!(events[0], keys::placed_input("W", false));
+        assert_eq!(
+            events[1..],
+            [
+                json!({"type": "up", "button": 2, "x": 5.0, "y": 6.0}),
+                json!({"type": "up", "button": 1, "x": 10.0, "y": 20.0, "finger": 0}),
+                json!({"type": "up", "button": 1, "x": 30.0, "y": 40.0, "finger": 1}),
+            ]
+        );
+        assert!(game_keys.is_empty() && buttons == [false; 3] && fingers.is_empty());
+        assert!(let_go(&mut game_keys, &mut buttons, (5.0, 6.0), &mut fingers).is_empty());
+    }
 
     /// A frame's window parts are the last redraw's after the app's frame, egui's start of the next redraw, and the event
     /// loop's time between the two redraws
