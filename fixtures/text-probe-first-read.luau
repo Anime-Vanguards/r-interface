@@ -2,8 +2,9 @@
 -- in four faces, Text = p and read twice, Text = n and read twice; a pair whose first read differs from its second prints
 -- both reads and the earlier one (first/second/previous). Unwrapped, wrapped and rich labels; the earlier text laid out by
 -- a frame or never laid out; three writes in a row; TextSize, FontFace and Size writes; UIScale 0.885 and 1.3; TextButton,
--- TextBox and TextScaled; a narrow wrapped label with newlines; tabs and no-break spaces. A 0.747 client's lines at device
--- scales 1, 1.5 and 2: data/studio/text-first-read.json (layout/tests.rs text_bounds_first_read_matches_a_client).
+-- TextBox and TextScaled; a narrow wrapped label with newlines; tabs and no-break spaces. The rule a 0.747 client's
+-- lines gave at device scales 1, 1.5 and 2 is in docs/layout.md ("The first read after a new layout of the text").
+-- Both halves end within 1 s, where the golden check reads the output.
 --   node cli/r-interface.mjs render --fixture fixtures/text-probe-first-read.luau --mode play --time 3 --viewport 1200x900
 return function(Target)
 	task.spawn(function()
@@ -32,7 +33,7 @@ return function(Target)
 				Params.Size = Spec[3]
 				pcall(TextService.GetTextBoundsAsync, TextService, Params)
 			end
-			task.wait(0.5)
+			task.wait(0.25)
 
 			local function fmt(V)
 				return string.format("%.9g,%.9g", V.X, V.Y)
@@ -217,7 +218,7 @@ return function(Target)
 				Params.Size = Spec[3]
 				pcall(TextService.GetTextBoundsAsync, TextService, Params)
 			end
-			task.wait(0.5)
+			task.wait(0.25)
 			local function fmt(V)
 				return string.format("%.9g,%.9g", V.X, V.Y)
 			end
