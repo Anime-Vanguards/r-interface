@@ -935,6 +935,38 @@ impl Input {
         }
     }
 
+    /// The input state of `id` ([`Cx::compute_state`])
+    fn state_of(&self, engine: &Engine, state: &State, id: InstanceId) -> &'static str {
+        if !self.interactable(state, id) {
+            return "Idle";
+        }
+        let touch_device = engine.options.profile.device.kind().touch();
+        // Measured: hiding a hovered object sets Idle at once (MouseLeave waits for the next move; `visibility_changed`), a pressed
+        // one keeps its Press, and a drag's release shows Hover on hidden ones (U05 dragx); a selection keeps its Hover
+        let shown = engine.layout().try_borrow().ok().and_then(|guard| guard.as_ref().and_then(|layout| layout.record(id).map(|r| r.visible))).unwrap_or(true);
+        if !shown {
+            return match self.mouse_state(id) {
+                state @ ("Press" | "Hover") if !touch_device => state,
+                _ if self.selection_shows(id) => "Hover",
+                _ => "Idle",
+            };
+        }
+        // Measured (select-press.mjs, edges.mjs): a selected object shows Hover, a selected button
+        // held by Return shows Press
+        if self.key_pressed.get() == Some(id) {
+            return "Press";
+        }
+        // Measured (a touch client): the objects a finger came down on show Press, Frames too, until a finger lifts
+        // from or leaves them, and again when a finger moves onto one a finger still down came down on (touch.rs)
+        if touch_device {
+            if self.touches.shown.borrow().contains(&id) {
+                return "Press";
+            }
+            return if self.selected.get() == Some(id) { "Hover" } else { "Idle" };
+        }
+        self.mouse_state(id)
+    }
+
     /// Whether `id` shows Hover for being selected: from its selection until the mouse leaves it, shown or not (measured, U04 order
     /// and edge_from_nil, two 0.747 sessions: a selected button the mouse leaves turns Idle, still selected; a hidden one selected
     /// reads Hover); not the session's first selection made before any mouse input (`quiet_selection`)
@@ -1062,33 +1094,7 @@ impl Cx<'_> {
     /// The input state the core's GuiState getter reads (`styles::gui_state`: NonInteractable while the object or a GuiObject
     /// above it is not Interactable, else this stored state): Idle for an object that gets no input
     fn compute_state(&self, id: InstanceId) -> &'static str {
-        if !self.i.interactable(&self.engine.state.borrow(), id) {
-            return "Idle";
-        }
-        // Measured: hiding a hovered object sets Idle at once (MouseLeave waits for the next move; `visibility_changed`), a pressed
-        // one keeps its Press, and a drag's release shows Hover on hidden ones (U05 dragx); a selection keeps its Hover
-        let shown = self.record(id, |r| r.visible).unwrap_or(true);
-        if !shown {
-            return match self.i.mouse_state(id) {
-                state @ ("Press" | "Hover") if !self.touch_device() => state,
-                _ if self.i.selection_shows(id) => "Hover",
-                _ => "Idle",
-            };
-        }
-        // Measured (select-press.mjs, edges.mjs): a selected object shows Hover, a selected button
-        // held by Return shows Press
-        if self.i.key_pressed.get() == Some(id) {
-            return "Press";
-        }
-        // Measured (a touch client): the objects a finger came down on show Press, Frames too, until a finger lifts
-        // from or leaves them, and again when a finger moves onto one a finger still down came down on (touch.rs)
-        if self.touch_device() {
-            if self.i.touches.shown.borrow().contains(&id) {
-                return "Press";
-            }
-            return if self.i.selected.get() == Some(id) { "Hover" } else { "Idle" };
-        }
-        self.i.mouse_state(id)
+        self.i.state_of(self.engine, &self.engine.state.borrow(), id)
     }
 
     /// Stores `id`'s input state: a change fires Changed "GuiState" where the object gets input; below a GuiObject that is not
@@ -3875,32 +3881,7 @@ pub(crate) fn update_state_in(engine: &Engine, input: &Input, state: &mut State,
     if instance.has(flags::DESTROYED) || !input.class_is(instance.class, input.c.GuiObject) {
         return;
     }
-    let name = if !input.interactable(state, id) {
-        "Idle"
-    } else {
-        let shown = engine
-            .layout()
-            .try_borrow()
-            .ok()
-            .and_then(|guard| guard.as_ref().and_then(|layout| layout.record(id).map(|r| r.visible)))
-            .unwrap_or(true);
-        if !shown {
-            "Idle"
-        } else if input.key_pressed.get() == Some(id) {
-            "Press"
-        } else if engine.options.profile.device.kind().touch() {
-            if input.touches.shown.borrow().contains(&id) {
-                "Press"
-            } else if input.selected.get() == Some(id) {
-                "Hover"
-            } else {
-                "Idle"
-            }
-        } else {
-            input.mouse_state(id)
-        }
-    };
-    let Some(item) = engine.reflection.enum_item("GuiState", name) else { return };
+    let Some(item) = engine.reflection.enum_item("GuiState", input.state_of(engine, state, id)) else { return };
     let same = matches!(state.dom.raw_get(id, input.n.GuiState), Some(Value::EnumItem(current)) if *current == item);
     if !same {
         core::raw_set_silent(state, &engine.reflection, id, input.n.GuiState, Value::EnumItem(item));
