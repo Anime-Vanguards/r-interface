@@ -105,7 +105,7 @@ export function clean({ root = OUT_DIR, olderThanDays = null, dryRun = false, lo
 			if (cachedStat && cachedStat.ino === stat.ino && cachedStat.dev === stat.dev) return; // already a link
 			if (cachedStat && !cacheHashed.has(name)) {
 				cacheHashed.add(name);
-				if (cachedStat.size === stat.size) canonical.set(sha256(cached), cached);
+				canonical.set(sha256(cached), cached);
 			}
 		}
 		let hash;
