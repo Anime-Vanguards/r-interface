@@ -262,7 +262,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/report.rs",
         "fn parse(",
-        0x01835d4aa656eb79,
+        0x8d48e364dca1c558,
     ),
     // `r-interface engine-batch` takes no positionals: `--describe` and `--frozen` are flags and `--threads`
     // a count. Its jobs' command lines are checked as `engine` ones are, in both runners (cli.rs `batch`,

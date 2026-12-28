@@ -41,6 +41,13 @@ struct Options {
     forwarded: Vec<String>,
 }
 
+impl Options {
+    /// How many stories the report runs: `--limit` is for those it `listed` itself, not for the ones named
+    fn at_most(&self, listed: bool) -> usize {
+        if listed { self.limit.max(1) } else { usize::MAX }
+    }
+}
+
 fn parse(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         stories: Vec::new(),
@@ -58,7 +65,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
         match arg {
             "--out" => options.out = PathBuf::from(value()?),
             "--limit" => options.limit = value()?.parse().map_err(|_| "--limit takes a number".to_string())?,
-            "--timeout" => options.timeout = Duration::from_secs_f64(value()?.parse().map_err(|_| "--timeout takes seconds".to_string())?),
+            // (a negative, infinite or absurd number of seconds is no duration either)
+            "--timeout" => options.timeout = value()?.parse().ok().and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()).ok_or("--timeout takes seconds")?,
             "--source" | "--prints" | "--offline" => {
                 match arg {
                     "--source" => options.source = true,
@@ -521,7 +529,7 @@ pub fn cli(args: &[String]) -> i32 {
         }
     }
     let total = stories.len();
-    stories.truncate(options.limit.max(1));
+    stories.truncate(options.at_most(listed));
     let scratch = std::env::temp_dir().join(format!("r-interface-debug-report-{}", std::process::id()));
     let state = crate::state_dir(&crate::paths::default_repo());
     let redact = Redactor::new(&project, &scratch, &state);
@@ -611,6 +619,21 @@ mod tests {
         let redact = redact.hide_key(Some("dummy-report-key/Someone+1="));
         assert_eq!(redact.apply(r"key dummy-report-key/Someone+1= in D:\Profiles\Someone\dummy-report-key/Someone+1="), r"key <api key> in ~\<api key>");
         assert_eq!(Redactor { pairs: Vec::new() }.hide_key(Some("short")).pairs, Vec::<(String, String)>::new(), "not a key");
+    }
+
+    #[test]
+    fn a_timeout_is_a_number_of_seconds() {
+        let parse = |seconds: &str| parse(&["--timeout".to_string(), seconds.to_string()]);
+        assert_eq!(parse("2.5").unwrap().timeout, Duration::from_millis(2500));
+        for seconds in ["-1", "nan", "inf", "-inf", "1e300", "ten"] {
+            assert_eq!(parse(seconds).unwrap_err(), "--timeout takes seconds", "{seconds}");
+        }
+    }
+
+    #[test]
+    fn the_limit_is_for_stories_the_report_lists() {
+        let options = parse(&["--limit".to_string(), "2".to_string()]).unwrap();
+        assert_eq!((options.at_most(true), options.at_most(false)), (2, usize::MAX));
     }
 
     #[test]
