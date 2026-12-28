@@ -571,8 +571,9 @@ fn glyph_draws<'a>(
     draws
 }
 
-/// Each row is one required glyph variant, with acceptable atlas keys in lookup order.
-/// The optional second key is precisely the renderer's pre-synthetic-bold atlas fallback.
+/// Each row is one required glyph variant: its own atlas key, then the keys the renderer draws it from while that one is
+/// missing. Those cover it only in a saved atlas (made before the variant was): the glyph worker makes every glyph's own
+/// ([`crate::assets::AssetStore`]'s `glyph_page`).
 /// This examines exported layout only; it never copies coverage or rasterizes a glyph.
 /// Intrinsic requirements ignore opacity and visibility.
 pub fn glyph_requirements(node: &Value, fonts: &Value, scale: f64) -> Vec<Vec<GlyphKey>> {
@@ -589,11 +590,28 @@ pub fn glyph_requirements(node: &Value, fonts: &Value, scale: f64) -> Vec<Vec<Gl
         for p in &placements {
             let keys = unhinted_keys(p);
             if seen.insert(keys.clone()) {
+                requirements.push(keys.clone());
+            }
+            // The glow's field; a scene saved before the fields has the coverage glow, from the unhinted glyph
+            let (field, _) = glow_field_key(p, &node["text"], fonts);
+            let keys: Vec<GlyphKey> = std::iter::once(field).chain(keys).collect();
+            if seen.insert(keys.clone()) {
                 requirements.push(keys);
             }
         }
     }
     requirements
+}
+/// The atlas key of a glyph's glow field, at its master size (glyphs.rs atlas_entries asks for the same), and the size
+/// the glyph is drawn at
+fn glow_field_key(p: &Placement, text: &Value, fonts: &Value) -> (GlyphKey, f64) {
+    let font = &fonts[p.font as usize];
+    let size = font_size(font, p.ppem) * p.scale;
+    let master = crate::glyphs::glow_field_ppem(font, size);
+    let run = p.run.and_then(|index| arr(&text["runs"]).get(index)).filter(|run| run.is_object());
+    let bold = crate::glyphs::text_bold_strength(text, run, font, master);
+    let style = crate::glyphs::field_style(crate::glyphs::text_glyph_style(None, bold, None).as_deref());
+    (GlyphKey::new(p.font, master, p.glyph, 0.0, Some(&style)), size)
 }
 /// A glyph's atlas bitmap as glyph_quad uses it: coverage bytes (alpha of the atlas rows), size,
 /// bearings and whether it came from the legacy slanted italic variant
@@ -2418,17 +2436,11 @@ fn field_glow(
         rgb: [f64; 3],
         alpha: f64,
     }
-    let runs = arr(&text["runs"]);
     let label = label_size(text);
     let mut fields = Vec::new();
     for p in placed.iter().filter(|p| p.shown) {
-        let font = &fonts[p.font as usize];
-        let size = font_size(font, p.ppem) * p.scale;
-        let master = crate::glyphs::glow_field_ppem(font, size);
-        let run = p.run.and_then(|index| runs.get(index)).filter(|run| run.is_object());
-        let bold = crate::glyphs::text_bold_strength(text, run, font, master);
-        let style = crate::glyphs::field_style(crate::glyphs::text_glyph_style(None, bold, None).as_deref());
-        let Ok(bitmap) = glyph_bitmap_of(&[GlyphKey::new(p.font, master, p.glyph, 0.0, Some(&style))], assets) else {
+        let (key, size) = glow_field_key(p, text, fonts);
+        let Ok(bitmap) = glyph_bitmap_of(&[key], assets) else {
             return Ok(None);
         };
         let Some(bitmap) = bitmap else { continue };
@@ -3210,6 +3222,21 @@ mod tests {
         node["strokes"][0]["transparency"] = serde_json::json!(0);
         node["text"]["runs"][0]["stroke"]["transparency"] = serde_json::json!(0);
         assert_eq!(glyph_requirements(&node, &fonts, 1.5), requirements);
+    }
+    /// A text with a glow requires each glyph's field too, the key the glyph worker makes it under: the unhinted glyph it
+    /// is drawn from without one covers it only in a saved atlas
+    #[test]
+    fn a_glow_requires_each_glyphs_field() {
+        let fonts = serde_json::json!([{"file":"font.ttf","ascender":900,"descender":-300,"unitsPerEm":1000,"weight":400}]);
+        let node = serde_json::json!({"shadows":[{"mode":"Text","blur":4}],"text":{"weight":700,"lines":[{"x":0,"top":0,"glyphs":[[0,7,0,20]]}]}});
+        let requirements = glyph_requirements(&node, &fonts, 1.5);
+        let scene = serde_json::json!({"viewport":{"scale":1.5},"fonts":fonts,"nodes":[node]});
+        let made: Vec<String> = crate::glyphs::atlas_entries(&scene).iter().map(|entry| entry.key()).collect();
+        assert_eq!(made.len(), 3, "{made:?}");
+        for key in &made {
+            assert!(requirements.iter().any(|keys| keys[0].0 == *key), "{key} is not required: {requirements:?}");
+        }
+        assert_eq!(requirements.len(), 3, "{requirements:?}");
     }
     /// Arimo's metrics at S = 54: a scene of today sizes the face with its line gap and says so
     /// (`sizeUnits`); a scene saved before sized it over ascender - descender. Both are 54 px text whose

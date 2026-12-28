@@ -531,16 +531,11 @@ impl AssetStore {
                 let mut pages = Vec::new();
                 let mut covered = true;
                 for alternatives in requirements {
-                    if let Some(page) = alternatives.iter().find_map(|key| {
-                        self.glyphs
-                            .get(key)
-                            .filter(|glyph| self.files.contains_key(&glyph.page))
-                            .map(|glyph| glyph.page.clone())
-                    }) {
+                    let found = self.glyph_page(&alternatives).map(|(page, own)| (page.clone(), own));
+                    covered &= found.as_ref().is_some_and(|(_, own)| *own);
+                    if let Some((page, _)) = found {
                         self.active_pages.insert(page.clone());
                         pages.push(page);
-                    } else {
-                        covered = false;
                     }
                 }
                 if covered {
@@ -759,8 +754,16 @@ impl AssetStore {
 
     /// Whether every glyph `node` draws is on a resident page (the request pass's test of a text)
     fn text_covered(&self, node: &Value, fonts: &Value, glyph_scale: f64) -> bool {
-        crate::render::text::glyph_requirements(node, fonts, glyph_scale).iter().all(|alternatives| {
-            alternatives.iter().any(|key| self.glyphs.get(key).is_some_and(|glyph| self.files.contains_key(&glyph.page)))
+        crate::render::text::glyph_requirements(node, fonts, glyph_scale).iter().all(|alternatives| self.glyph_page(alternatives).is_some_and(|(_, own)| own))
+    }
+
+    /// The resident page a required glyph (a row of `glyph_requirements`) is drawn from, and whether that covers it: its
+    /// own key does, a key it is drawn from meanwhile only on a saved page. The glyph worker makes every glyph's own, so
+    /// one drawn from another glyph's page (a bold letter from a regular text's) is still to be asked for
+    fn glyph_page(&self, keys: &[GlyphKey]) -> Option<(&AssetId, bool)> {
+        keys.iter().enumerate().find_map(|(index, key)| {
+            let page = &self.glyphs.get(key).filter(|glyph| self.files.contains_key(&glyph.page))?.page;
+            Some((page, index == 0 || page.0.starts_with(SAVED_GLYPH_PAGE)))
         })
     }
 
@@ -1879,6 +1882,8 @@ struct PreparedPage {
     atlas: Value,
 }
 
+/// How the id of a saved scene's glyph page starts (the glyph worker's pages: `glyph-page:<worker>:<n>`)
+const SAVED_GLYPH_PAGE: &str = "glyph-page:manifest:";
 const PAGE_GLYPHS: usize = 512;
 /// The most glyphs a frame rasterizes itself ([`AssetStore::rasterize_now`]): a few labels' (a FreeType raster takes
 /// microseconds a glyph); more go to the glyph worker
@@ -2398,7 +2403,7 @@ fn load_manifest(
     }
     if let Some(src) = value["atlas"]["src"].as_str() {
         let file = directory.join(src);
-        let id = AssetId(format!("glyph-page:manifest:{}", file.to_string_lossy()));
+        let id = AssetId(format!("{SAVED_GLYPH_PAGE}{}", file.to_string_lossy()));
         let texture = match page {
             // (the page glyphs.png was written from)
             Some(page) => TextureAsset { id: id.clone(), width: page.width, height: page.height, rgba: page.coverage.into(), coverage: true },
@@ -3218,6 +3223,41 @@ pub(crate) mod tests {
         assets.wait_for_glyphs(HANGS);
         assert_eq!(assets.request_missing(&scene), 0);
         assert!(assets.glyph_for(0, 18.0, 43, 0.0, None).is_some());
+    }
+
+    /// A text whose glyphs are on a page only as the ones it is drawn from meanwhile (a synthetic bold's regular letters)
+    /// still asks for its own, and with them it is covered; so is a glowing text once it has its fields. A saved page's
+    /// stand-ins cover a text: nothing makes its own.
+    #[test]
+    fn a_text_asks_for_its_own_glyphs_when_a_page_holds_only_their_stand_ins() {
+        let Some(font) = test_font() else {
+            return;
+        };
+        // (41 is a letter, 3 the space, whose bitmaps are empty)
+        let text = |id: u64, weight: u64| json!({"id":id,"rect":[0,0,10,10],"text":{"weight":weight,"lines":[{"glyphs":[[0,41,0,18],[0,3,9,18]]}]}});
+        let font = json!({"file":font,"weight":400,"ascender":1854,"descender":-434,"unitsPerEm":2048});
+        let mut scene = SceneStore::default();
+        scene.apply(&json!({"viewport":{"width":10,"height":10,"scale":1.5},"fonts":[font],"images":[],"nodes":[text(1, 400)],"layers":[]})).unwrap();
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+        assets.begin_scene(&scene);
+        assets.set_sync_glyphs(false);
+        assert_eq!(assets.request_missing(&scene), 1);
+        assets.wait_for_glyphs(HANGS);
+        assert_eq!(assets.request_missing(&scene), 0);
+        let mut glowing = text(3, 700);
+        glowing["shadows"] = json!([{"mode":"Text","blur":4}]);
+        for (what, node) in [("bold", text(2, 700)), ("glowing", glowing)] {
+            assert!(!assets.text_covered(&node, scene.fonts(), 1.5), "{what}: only its stand-ins are there");
+            scene.apply(&json!({"delta":{"nodes":[node.clone()]}})).unwrap();
+            assert_eq!(assets.request_missing(&scene), 1, "{what}: asked for");
+            assets.wait_for_glyphs(HANGS);
+            assert!(assets.text_covered(&node, scene.fonts(), 1.5), "{what}: covered by its own");
+            assert_eq!(assets.request_missing(&scene), 0, "{what}: not asked for again");
+        }
+        let mut saved = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+        let row = |glyph: u32| json!({"key": [0, 18, glyph, 0], "x": 0, "y": 0, "w": 1, "h": 1, "left": 0, "top": 1});
+        saved.deliver_glyph_page("glyph-page:manifest:old/glyphs.png", json!([row(41), row(3)]));
+        assert!(saved.text_covered(&text(2, 700), scene.fonts(), 1.5), "a saved page's stand-ins cover it");
     }
 
     /// A text rasterized in its frame whose other glyphs are on a page the store holds sends only the new page: the held
