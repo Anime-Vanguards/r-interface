@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { acquireBuildLock } from "../native-host/build-lock.mjs";
+import { acquireBuildLock, processStart } from "../native-host/build-lock.mjs";
 
 if (process.argv[2] === "--hold") {
 	await acquireBuildLock(process.argv[3]);
@@ -31,7 +31,11 @@ if (process.argv[2] === "--hold") {
 
 		fs.writeFileSync(filename, JSON.stringify({ pid: process.pid }));
 		await assert.rejects(acquireBuildLock(filename), /PID/);
-		fs.unlinkSync(filename);
+		// a killed build's file whose number another process (this one) has since been given: older than the process
+		assert.ok(Math.abs(processStart(process.pid) - (Date.now() - process.uptime() * 1000)) < 5_000, `this process started at ${processStart(process.pid)}`);
+		fs.utimesSync(filename, old, old);
+		release = await acquireBuildLock(filename);
+		await release();
 
 		child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--hold", filename], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
 		const ready = await Promise.race([

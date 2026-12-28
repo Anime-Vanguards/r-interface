@@ -1,9 +1,29 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 
 const MALFORMED_GRACE_MS = 60_000;
+// (a file's time and a process's are read from clocks that can be this far apart)
+const CLOCK_SLACK_MS = 5_000;
+
+// When the process with this number started (ms since 1970), or null when that can't be told
+export function processStart(pid) {
+	if (process.platform === "linux") {
+		try {
+			return fs.statSync(`/proc/${pid}`).ctimeMs;
+		} catch {
+			return null;
+		}
+	}
+	const asked = process.platform === "win32"
+		? spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", `([DateTimeOffset](Get-Process -Id ${pid}).StartTime).ToUnixTimeMilliseconds()`], { encoding: "utf8", windowsHide: true, timeout: 60_000 })
+		: spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "C" } });
+	const answer = String(asked.stdout ?? "").trim();
+	const started = process.platform === "win32" ? Number(answer) : Date.parse(answer);
+	return answer && Number.isFinite(started) ? started : null;
+}
 
 // The kernel lease survives neither process exit nor crashes. The file is only
 // metadata, so reclaiming a stale file cannot remove another builder's lease.
@@ -33,6 +53,9 @@ export async function acquireBuildLock(filename) {
 			if (Number.isSafeInteger(previous?.pid) && previous.pid > 0) {
 				let alive = true;
 				try { process.kill(previous.pid, 0); } catch (error) { if (error.code === "ESRCH") alive = false; }
+				// (a build that was killed leaves its file, and its number goes to another process: one that started after
+				// the file was written did not write it)
+				if (alive && processStart(previous.pid) > stat.mtimeMs + CLOCK_SLACK_MS) alive = false;
 				if (alive) throw new Error(`Another native build owns ${filename} (PID ${previous.pid})`);
 			} else if (Date.now() - stat.mtimeMs < MALFORMED_GRACE_MS) {
 				throw new Error(`Native build metadata ${filename} is incomplete; retry after one minute`);

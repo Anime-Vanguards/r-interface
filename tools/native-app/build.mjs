@@ -57,6 +57,9 @@ export async function buildNativeApp({ debug = false, prepareOnly = false, verif
 			const status = nativeAppStatus({ profile });
 			if (status.state === "current") return status.executable;
 		}
+		// Refused before anything is fetched for a build (--prepare builds nothing)
+		const refused = prepareOnly ? null : nativeBuildRefusal();
+		if (refused) throw refused;
 		// Sources edited during a build (other work in the same tree) build again, up to 3 times: with
 		// incremental release builds a rebuild costs seconds
 		for (let attempt = 1; ; attempt++) {
@@ -85,8 +88,6 @@ async function buildOnce({ profile, prepareOnly, verifyOnly, stdio, log }) {
 	await prepareNativeSource(SOURCE_DIRECTORY, { stdio });
 	if (appFingerprint(profile) !== fingerprint) throw new SourcesChanged("native sources changed during preparation");
 	if (prepareOnly) return null;
-	const refused = nativeBuildRefusal();
-	if (refused) throw refused;
 	const env = { ...withoutCookie(), CARGO_TARGET_DIR: TARGET_DIRECTORY, CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || String(os.availableParallelism()), R_INTERFACE_FREETYPE_SRC: freetypeSource() };
 	const profileArgs = profile === "debug" ? [] : ["--release"];
 	if (verifyOnly) {

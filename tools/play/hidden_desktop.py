@@ -239,6 +239,10 @@ def run(command, desktop=None, cwd=None, env=(), timeout=None):
         if timeout and time.time() - started > timeout:
             print(f'hidden_desktop: timed out after {timeout} s: stopping the command and all it started', flush=True)
             kernel32.TerminateJobObject(job, 124)
+            # (one that is in no job of its own is ended itself, or this would wait for it for good)
+            kernel32.TerminateProcess(info.hProcess, 124)
+            kernel32.WaitForSingleObject(info.hProcess, 10_000)
+            break
     code = wt.DWORD(0)
     kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
     pump.join(5)

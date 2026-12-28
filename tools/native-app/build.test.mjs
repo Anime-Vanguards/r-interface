@@ -9,12 +9,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BUILD = pathToFileURL(path.join(HERE, "build.mjs")).href;
 const ENGINE = pathToFileURL(path.join(HERE, "..", "..", "cli", "engine.mjs")).href;
+const CONFIG = pathToFileURL(path.join(HERE, "config.mjs")).href;
 
-// Runs `code` in a fresh Node with `env` (the state dir is read when the modules load) and returns its JSON line.
+// Runs `code` in a fresh Node with `env` (the state dir is read when the modules load) and returns its JSON line. Its state dir is
+// empty, and the only place it looks for a build: the checkout's own .cache can hold a current one.
 function inChild(code, env) {
 	const state = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-build-off-"));
 	try {
-		const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+		const result = spawnSync(process.execPath, ["--input-type=module", "-e", `import { APP_DIRECTORIES } from ${JSON.stringify(CONFIG)}; APP_DIRECTORIES.length = 1;${code}`], {
 			encoding: "utf8",
 			env: { ...process.env, R_INTERFACE_BIN: "", R_INTERFACE_STATE_DIR: state, PATH: "", Path: "", ...env },
 			timeout: 60_000,
@@ -41,6 +43,10 @@ test("R_INTERFACE_NATIVE_BUILD=off refuses the native app's and the web module's
 	assert.match(engine.message, /\nBuilds on this machine run through the shared build service\.$/);
 	const app = inChild(`import { buildNativeApp } from ${JSON.stringify(BUILD)};${report("buildNativeApp({ stdio: 'ignore' })")}`, env);
 	assert.equal(app.code, "R_INTERFACE_NATIVE_BUILD_OFF", app.message);
+	// (nor is anything fetched for a build that will not run)
+	const early = inChild(`import fs from "node:fs"; import { SOURCE_DIRECTORY } from ${JSON.stringify(CONFIG)}; import { buildNativeApp } from ${JSON.stringify(BUILD)}; globalThis.fetch = async url => { throw new Error("fetched " + url); };
+		try { await buildNativeApp({ stdio: "ignore" }); } catch (error) { console.log(JSON.stringify({ code: error.code ?? null, message: String(error.message), source: fs.existsSync(SOURCE_DIRECTORY) })); }`, env);
+	assert.deepEqual([early.code, early.source], ["R_INTERFACE_NATIVE_BUILD_OFF", false], early.message);
 	const web = inChild(`import { buildWebModule } from ${JSON.stringify(BUILD)};${report("buildWebModule({ stdio: 'ignore' })")}`, { ...env, EMSDK: "" });
 	assert.equal(web.code, "R_INTERFACE_NATIVE_BUILD_OFF", web.message);
 	assert.match(web.message, /^The web module is not built/);

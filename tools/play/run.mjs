@@ -36,6 +36,8 @@ export function session(engine, argv, env) {
 	const waiting = [];
 	const exited = new Promise((done) => child.once('close', (code) => done(code)));
 	child.on('error', (error) => { stderr += String(error.message); });
+	// (a command written to a process that has just died: its exit, which fails the reply, says why)
+	child.stdin.on('error', () => {});
 	child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-8000); });
 	child.stdout.on('data', (chunk) => {
 		buffer += chunk;
