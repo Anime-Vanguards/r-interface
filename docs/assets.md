@@ -42,9 +42,11 @@ A source checkout's `.env` is not read for the key. A value with a space, a cont
 ### Roblox cookie (`.ROBLOSECURITY`)
 
 Off unless you set `ROBLOX_ASSET_DELIVERY_USE_COOKIE=1` (or pass `--roblox-cookie` to `r-interface play`). Without that setting (or with any other value) no cookie or broker is read or used, even when one is configured, and a private asset's error says so. Prefer an [Open Cloud API key](#open-cloud-api-key): a cookie is your whole account. With the setting on, `r-interface` says on stderr that it may use the cookie, and reads a `.ROBLOSECURITY` cookie from one of:
-1. `ROBLOX_ASSET_DELIVERY_COOKIE` or `ROBLOSECURITY` environment variables
-2. The file named by `R_INTERFACE_COOKIE_ENV`
-3. `.env` in a source checkout (copy `.env.example`; **release binaries never read `.env`**)
+1. `.env` in a source checkout (copy `.env.example`; **release binaries never read `.env`**)
+2. `ROBLOX_ASSET_DELIVERY_COOKIE` or `ROBLOSECURITY` environment variables
+3. The file named by `R_INTERFACE_COOKIE_ENV`
+
+The first that has a cookie is used.
 
 A running [render service](live-preview.md) keeps the setting it was started with: a render whose own setting differs runs in a process of its own.
 
