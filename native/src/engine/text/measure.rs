@@ -328,7 +328,9 @@ impl TextEngine {
             f32r(scaled * f32r(scale))
         });
         let exact_y = cut_size.unwrap_or(exact_y);
-        let (absolute_x, absolute_y) = (text_bounds(exact_x), text_bounds(exact_y));
+        // (at device scale 1 a fraction stays, as in a BillboardGui below)
+        let whole = |px: f64| if dpi == 1.0 { f32r(px) } else { text_bounds(px) };
+        let (absolute_x, absolute_y) = (whole(exact_x), whole(exact_y));
 
         // Local (unscaled) bounds for automatic sizes: float32(bounds / UIScale), except that a whole
         // number of px that would come back below itself (float32(local x UIScale) < bounds) rounds up

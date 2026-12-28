@@ -123,9 +123,8 @@ pub struct Clock {
     pub client_epoch_ms: f64,
     /// The server's (none without one)
     pub server_epoch_ms: Option<f64>,
-    /// The zone's standard offset from UTC, and the smaller of January's and July's (os.date, DateTime's local time)
+    /// The zone's standard offset from UTC (tick, DateTime's local time)
     pub zone_seconds: f64,
-    pub zone_min_seconds: f64,
     /// math.random's seed (`R_ENGINE_RANDOM_SEED`)
     pub random_seed: f64,
 }
@@ -179,7 +178,6 @@ impl Play {
             client_epoch_ms,
             server_epoch_ms: engine.with_server(|_, server| server.state.borrow().sched.epoch_millis),
             zone_seconds: crate::engine::scheduler::standard_offset_seconds(),
-            zone_min_seconds: crate::engine::scheduler::standard_offset_min_seconds(),
             random_seed,
         }
     }

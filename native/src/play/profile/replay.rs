@@ -304,8 +304,7 @@ fn clock_warnings(segment: &Segment) -> Vec<String> {
     let mut warnings = Vec::new();
     let clock = &segment.clock;
     let zone = crate::engine::scheduler::standard_offset_seconds();
-    let zone_min = crate::engine::scheduler::standard_offset_min_seconds();
-    if clock.zone_seconds != zone || clock.zone_min_seconds != zone_min {
+    if clock.zone_seconds != zone {
         warnings.push(format!(
             "place {}: the run's time zone was UTC{:+} h and this PC's is UTC{:+} h: os.date, tick and DateTime's local time read differently",
             segment.seg,

@@ -4058,7 +4058,14 @@ fn settle_selection(cx: &Cx) -> LuaResult<()> {
     }
     let Some(gui_service) = cx.service("GuiService") else { return Ok(()) };
     let rect = if check.invalid {
-        check.rect
+        // (an object of a disabled ScreenGui no frame laid out: a client reads its place, which lays it out. U04 select_invalid,
+        // "from S: a button in a disabled ScreenGui" goes to the button nearest it)
+        check.rect.or_else(|| {
+            if services::in_data_model(&cx.engine.state.borrow(), check.object) {
+                super::layout::ensure_uncharged(cx.engine, check.object);
+            }
+            cx.rect_of(check.object)
+        })
     } else {
         // (moved: the screen is judged where the object is now, as the client reads it at the change)
         cx.update_layout();
