@@ -108,7 +108,7 @@ names!(
     ModalEnabled, TouchTap, TouchTapInWorld, TouchLongPress, TouchPan, TouchPinch, TouchRotate, TouchSwipe, TouchDrag,
     PointerAction, MouseBehavior, MouseDeltaSensitivity, Modal,
     Adornee, AlwaysOnTop, MaxDistance, StudsOffset, ExtentsOffset, StudsOffsetWorldSpace, ExtentsOffsetWorldSpace, SizeOffset,
-    Size, CFrame, FieldOfView, PrimaryPart, PivotOffset, WorldPivot,
+    Size, CFrame, FieldOfView, PrimaryPart, PivotOffset, WorldPivotData,
     InputSink, AnchorPoint,
     DragSpace, DragRelativity, BoundingBehavior, ReferenceUIInstance,
     SetDragStyleFunction, AddConstraintFunction,

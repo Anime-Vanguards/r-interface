@@ -9857,6 +9857,68 @@ assert(Joined == "wheel 1,wheel -2,binding,pointer 1 0,0 0 false,pointer -2 0,0 
     );
 }
 
+/// A BillboardGui on a model sits by the model's box, which lies along its pivot: a PrimaryPart's PivotOffset turned a quarter puts
+/// ExtentsOffsetWorldSpace's X up the screen, a model without a pivot of its own takes its largest part's axes
+#[test]
+fn a_billboard_on_a_model_goes_by_the_models_pivot() {
+    let (lua, engine) = start_with(800.0, 600.0, "play", None);
+    run(
+        &lua,
+        &engine,
+        r##"
+local PlayerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+local Camera = workspace.CurrentCamera
+Camera.CameraType = Enum.CameraType.Scriptable
+Camera.FieldOfView = 70
+Camera.CFrame = CFrame.lookAt(Vector3.new(0, 0, 20), Vector3.zero)
+local Model = Instance.new("Model")
+local Part = Instance.new("Part")
+Part.Anchored, Part.Size, Part.Position = true, Vector3.new(4, 4, 4), Vector3.zero
+Part.Parent = Model
+Model.Parent = workspace
+local Board = Instance.new("BillboardGui")
+Board.Size, Board.AlwaysOnTop, Board.Active = UDim2.fromOffset(50, 50), true, true
+Board.ExtentsOffsetWorldSpace = Vector3.new(1, 0, 0)
+Board.Adornee = Model
+local Button = Instance.new("TextButton")
+Button.Size = UDim2.fromScale(1, 1)
+Button.Parent = Board
+Board.Parent = PlayerGui
+local Over = false
+Button.MouseEnter:Connect(function() Over = true end)
+Button.MouseLeave:Connect(function() Over = false end)
+local function At(X, Y)
+	for _, Point in { { 10, 10 }, { X, Y } } do
+		Dispatch({ type = "move", x = Point[1], y = Point[2] })
+		for _ = 1, 2 do
+			StepDisplay(1 / 60)
+			Flush()
+			UpdateAll()
+		end
+	end
+	return Over
+end
+-- (2 studs are 43 pixels at 20 studs)
+local Turned = CFrame.Angles(0, 0, math.pi / 2)
+At(400, 300)
+Model.PrimaryPart = Part
+assert(At(443, 300) and not At(400, 257), "a plain pivot: to the right")
+Part.PivotOffset = Turned
+assert(At(400, 257) and not At(443, 300), "a turned PivotOffset: up")
+Model.PrimaryPart = nil
+Model.WorldPivot = CFrame.identity
+Part.PivotOffset = CFrame.identity
+Part.CFrame = Turned
+assert(At(443, 300) and not At(400, 257), "the model's own pivot: to the right")
+local Loose = Instance.new("Model")
+Part.Parent = Loose
+Loose.Parent = workspace
+Board.Adornee = Loose
+assert(At(400, 257) and not At(443, 300), "no pivot of its own: the part's axes, up")
+"##,
+    );
+}
+
 /// A BillboardGui in the PlayerGui, adorned to a part 20 studs before a scripted camera, gets the mouse as a client gives
 /// it (world.rs): its 200 x 100 rect centred on the screen at (300, 250); hovering its button enters and leaves it, a
 /// click activates it and is processed; an Active ScreenGui object over it keeps the click (an inactive one does not); a
