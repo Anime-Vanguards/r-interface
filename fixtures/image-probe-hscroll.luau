@@ -1,8 +1,8 @@
 -- Horizontal scroll bar probe (companion of image-probe-scroll.luau): ScrollingFrames scrolling on X whose thumb
 -- parts are drawn with a solid white texture on black, so each part's snapped quad shows. Per config one frame
 -- with only the end caps and one with only the middle. Configs: wider canvases (scrolled and not), a canvas as
--- wide as the frame (a stage list's modes row: the bar still reserves its thickness), fractional
--- thicknesses, and an XY frame with both bars.
+-- wide as the frame (a stage list's modes row: the bar still reserves its thickness), thin
+-- bars, and an XY frame with both bars.
 -- compare: --viewport 1200x900 --time 0.5 --background 0,0,0
 -- analysis: python tools/analysis/image_scroll.py image-probe-hscroll
 return function(Target)
@@ -12,8 +12,8 @@ return function(Target)
 		{ 500, 60, 800, 0, 6, 0, Enum.ScrollingDirection.X },
 		{ 500, 60, 800, 0, 6, 150, Enum.ScrollingDirection.X },
 		{ 500, 60, 500, 0, 4, 0, Enum.ScrollingDirection.X },
-		{ 500, 52, 500, 52, 2.517482578754425, 0, Enum.ScrollingDirection.X },
-		{ 500, 60, 1337, 0, 5.359801769256592, 300, Enum.ScrollingDirection.X },
+		{ 500, 52, 500, 52, 2, 0, Enum.ScrollingDirection.X },
+		{ 500, 60, 1337, 0, 5, 300, Enum.ScrollingDirection.X },
 		{ 500, 80, 900, 200, 8, 100, Enum.ScrollingDirection.XY },
 	}
 	for Index, Config in Configs do

@@ -11,7 +11,8 @@ return function(Target)
 	local function Cell(Name, X, Y, Scale)
 		local Cell = Instance.new("Frame")
 		Cell.Name = Name
-		Cell.Position = UDim2.fromOffset(X, Y)
+		-- (an offset is a whole number, so the fraction of a px goes into Scale, of the 1600 px wide target)
+		Cell.Position = UDim2.new(X % 1 / 1600, X // 1, 0, Y)
 		Cell.Size = UDim2.fromOffset(262, 136)
 		Cell.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
 		Cell.BorderSizePixel = 0

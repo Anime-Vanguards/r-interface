@@ -4,12 +4,16 @@
 -- and cropped by ImageRect, clipped by a parent, under a UICorner, and at places off the screen's origin.
 -- compare: --viewport 1200x900 --time 0.5 --background 20,20,26
 return function(Target)
+	-- a place or size in px of the 1200 x 900 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 900, Y // 1)
+	end
 	local Motor = "rbxasset://textures/ui/Motor.png"
 	local function Image(Parent, Name, X, Y, W, H, Props)
 		local Label = Instance.new("ImageLabel")
 		Label.Name = Name
-		Label.Position = UDim2.fromOffset(X, Y)
-		Label.Size = UDim2.fromOffset(W, H)
+		Label.Position = Px(X, Y)
+		Label.Size = Px(W, H)
 		Label.BackgroundTransparency = 1
 		Label.BorderSizePixel = 0
 		Label.Image = Motor
@@ -23,7 +27,7 @@ return function(Target)
 	local function Group(Name, X, Y, W, H, Class)
 		local G = Instance.new(Class or "CanvasGroup")
 		G.Name = Name
-		G.Position = UDim2.fromOffset(X, Y)
+		G.Position = Px(X, Y)
 		G.Size = UDim2.fromOffset(W, H)
 		G.BackgroundColor3 = Color3.fromRGB(40, 40, 70)
 		G.BorderSizePixel = 0

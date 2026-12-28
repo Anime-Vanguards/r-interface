@@ -2,11 +2,15 @@
 --
 -- compare: --viewport 1200x760 --time 0.2 --background 0,0,0
 return function(Target)
+	-- a place or size in px of the 1200 x 760 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 760, Y // 1)
+	end
 	local WHITE, RED, BLUE = Color3.new(1, 1, 1), Color3.fromRGB(255, 60, 60), Color3.fromRGB(60, 120, 255)
 	local function Box(Parent, X, Y, W, H, Color, Props)
 		local Frame = Instance.new("Frame")
-		Frame.Position = UDim2.fromOffset(X, Y)
-		Frame.Size = UDim2.fromOffset(W, H)
+		Frame.Position = Px(X, Y)
+		Frame.Size = Px(W, H)
 		Frame.BackgroundColor3 = Color
 		Frame.BorderSizePixel = 0
 		for Key, Value in Props or {} do

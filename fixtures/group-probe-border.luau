@@ -8,11 +8,15 @@
 --
 -- compare: --viewport 1200x900 --time 0.2 --background 20,20,26
 return function(Target)
+	-- a place or size in px of the 1200 x 900 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 900, Y // 1)
+	end
 	local function Group(Name, X, Y, W, H, Border, Props, Class)
 		local G = Instance.new(Class or "CanvasGroup")
 		G.Name = Name
-		G.Position = UDim2.fromOffset(X, Y)
-		G.Size = UDim2.fromOffset(W, H)
+		G.Position = Px(X, Y)
+		G.Size = Px(W, H)
 		G.BackgroundColor3 = Color3.fromRGB(0, 200, 90)
 		G.BorderColor3 = Color3.fromRGB(255, 60, 200)
 		G.BorderSizePixel = Border

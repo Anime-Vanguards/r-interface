@@ -2,16 +2,20 @@
 -- part's snapped quad shows as hard white edges on black. Row 1 draws only the end caps (TopImage and
 -- BottomImage, MidImage empty), row 2 only the middle (MidImage). Heights, canvas sizes, thicknesses and
 -- CanvasPositions from the parity stories whose thumbs ended a pixel off (six list and
--- window stories) plus scrolled ones; y positions with fractions.
+-- window stories) plus scrolled ones; places, heights and canvases with fractions (a thickness is a whole number).
 -- compare: --viewport 1200x900 --time 0.5 --background 0,0,0
 -- analysis: python tools/analysis/image_scroll.py image-probe-scroll
 return function(Target)
+	-- a place or size in px of the 1200 x 900 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 900, Y // 1)
+	end
 	local White = "rbxasset://textures/ui/InGameMenu/WhiteSquare.png"
 	-- { height, canvas height, thickness, CanvasPosition.Y, y fraction }
 	local Configs = {
 		{ 338, 374, 4, 0, 0.246 },
 		{ 350, 449, 12, 0, 0 },
-		{ 323.3747, 1337.2705, 5.359801769256592, 0, 0.228 },
+		{ 323.3747, 1337.2705, 5, 0, 0.228 },
 		{ 207, 261, 5, 0, 0.587 },
 		{ 344, 717.6533, 6, 0, 0 },
 		{ 348, 410, 5, 0, 0 },
@@ -25,9 +29,9 @@ return function(Target)
 			local Height, Canvas, Thickness, Position, Fraction = table.unpack(Config)
 			local Frame = Instance.new("ScrollingFrame")
 			Frame.Name = `S{Row}_{Index}`
-			Frame.Position = UDim2.fromOffset(20 + (Index - 1) * 115 + Fraction, (Row - 1) * 440 + 10 + Fraction)
-			Frame.Size = UDim2.fromOffset(60, Height)
-			Frame.CanvasSize = UDim2.fromOffset(0, Canvas)
+			Frame.Position = Px(20 + (Index - 1) * 115 + Fraction, (Row - 1) * 440 + 10 + Fraction)
+			Frame.Size = Px(60, Height)
+			Frame.CanvasSize = UDim2.new(0, 0, Canvas % 1 / Height, Canvas // 1)
 			Frame.ScrollBarThickness = Thickness
 			Frame.ScrollBarImageColor3 = Color3.new(1, 1, 1)
 			Frame.ScrollBarImageTransparency = 0

@@ -5,6 +5,10 @@
 -- compare-unstable 0,408,1200,90: the last row's Outer and Inner strokes have one ZIndex, which Studio draws in an order that changes from mount to mount
 -- compare: --viewport 1200x520 --time 0.2 --background 0,0,0
 return function(Target)
+	-- a place or size in px of the 1200 x 520 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 520, Y // 1)
+	end
 	local Fractions = { 0, 0.25, 0.5, 0.5035, 0.75 }
 	local Rows = {
 		{ Corner = false, Gradient = false, Pair = false },
@@ -17,13 +21,13 @@ return function(Target)
 		for Column, Fraction in Fractions do
 			local Frame = Instance.new("Frame")
 			Frame.Name = `R{RowIndex}C{Column}`
-			Frame.Position = UDim2.fromOffset(30 + (Column - 1) * 200 + Fraction, 30 + (RowIndex - 1) * 96 + Fraction)
+			Frame.Position = Px(30 + (Column - 1) * 200 + Fraction, 30 + (RowIndex - 1) * 96 + Fraction)
 			Frame.Size = UDim2.fromOffset(160, 70)
 			Frame.BackgroundTransparency = 1
 			Frame.BorderSizePixel = 0
 			if Row.Corner then
 				local Corner = Instance.new("UICorner")
-				Corner.CornerRadius = UDim.new(0, 8.3916)
+				Corner.CornerRadius = UDim.new(8.3916 / 70, 0)
 				Corner.Parent = Frame
 			end
 			local Stroke = Instance.new("UIStroke")

@@ -21,12 +21,16 @@ local Rows = {
 	{ X = 0.4, W = 1100.3 },
 }
 return function(Target)
+	-- a place or size in px of the 1200 x 780 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 780, Y // 1)
+	end
 	for Index, Row in Rows do
 		local Group = Instance.new("CanvasGroup")
 		Group.Name = "Row" .. Index
 		Group.BackgroundTransparency = 1
-		Group.Position = UDim2.fromOffset(Row.X, 2 + (Index - 1) * 55)
-		Group.Size = UDim2.fromOffset(Row.W, 50)
+		Group.Position = Px(Row.X, 2 + (Index - 1) * 55)
+		Group.Size = Px(Row.W, 50)
 		Group.Parent = Target
 		-- bars at group-local x so that they sit on screen at 20 .. 1180 logical
 		for K = 0, 11 do

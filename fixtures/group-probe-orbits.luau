@@ -22,11 +22,16 @@ local Children = {
 	{ Name = "Carrier470_3", Class = "Frame", X = 1314.491333, Y = 580.1985781, W = 629.776733, H = 629.776733, Corner = None, T = None, Th = None, Bg = 1 },
 }
 return function(Target)
+	-- (an offset is a whole number, so the fraction of a px goes into Scale)
+	local function Px(X, Y, W, H)
+		return UDim2.new(X % 1 / W, X // 1, Y % 1 / H, Y // 1)
+	end
 	local Group = Instance.new("CanvasGroup")
 	Group.Name = "Orbits"
 	Group.BackgroundTransparency = 1
-	Group.Position = UDim2.fromOffset(-174.491333, 49.3548279)
-	Group.Size = UDim2.fromOffset(1548.98267, 801.290344)
+	local GW, GH = 1548.98267, 801.290344
+	Group.Position = Px(-174.491333, 49.3548279, 1200, 780)
+	Group.Size = Px(GW, GH, 1200, 780)
 	Group.Parent = Target
 	local Purple = Color3.new(0.6627451181411743, 0.27450981736183167, 1)
 	for _, C in Children do
@@ -35,11 +40,11 @@ return function(Target)
 		F.Name = C.Name
 		F.BackgroundTransparency = C.Bg
 		F.BackgroundColor3 = Purple
-		F.Position = UDim2.fromOffset(C.X, C.Y)
-		F.Size = UDim2.fromOffset(C.W, C.H)
+		F.Position = Px(C.X, C.Y, GW, GH)
+		F.Size = Px(C.W, C.H, GW, GH)
 		if C.Corner then
 			local K = Instance.new("UICorner")
-			K.CornerRadius = UDim.new(0, C.Corner)
+			K.CornerRadius = UDim.new(C.Corner / C.W, 0)
 			K.Parent = F
 		end
 		if C.Th then

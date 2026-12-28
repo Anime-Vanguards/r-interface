@@ -3,6 +3,10 @@
 -- "AB" at TextSize 60, a line at 30 and one at 17 (an odd size).
 -- r-interface compare --fixture fixtures/text-probe-groupturned.luau --viewport 1200x900 --time 0.2 --background 0,0,0
 return function(Target)
+	-- a place or size in px of the 1200 x 900 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 900, Y // 1)
+	end
 	local Angles = { 0, 2, 20, 45, 60, -13 }
 	local Offsets = { 0, 0.37 }
 	for Row, Offset in Offsets do
@@ -11,7 +15,7 @@ return function(Target)
 			G.Name = string.format("G%d_%d", Row, I)
 			G.Size = UDim2.fromOffset(170, 190)
 			G.AnchorPoint = Vector2.new(0.5, 0.5)
-			G.Position = UDim2.fromOffset(105 + (I - 1) * 196 + Offset, 120 + (Row - 1) * 260 + Offset * 0.8)
+			G.Position = Px(105 + (I - 1) * 196 + Offset, 120 + (Row - 1) * 260 + Offset * 0.8)
 			G.Rotation = Angle
 			G.BackgroundColor3 = Color3.fromRGB(30, 60, 110)
 			G.BorderSizePixel = 0

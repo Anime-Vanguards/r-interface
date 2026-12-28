@@ -5,6 +5,10 @@
 -- <font size>, the legacy TextStroke. Row 0: groups at whole logical sizes and positions (N = Q, control).
 -- r-interface compare --fixture fixtures/text-probe-grouptext.luau --viewport 1200x900 --time 0.2 --background 0,0,0
 return function(Target)
+	-- (an offset is a whole number, so the fraction of a px goes into Scale)
+	local function Px(X, Y, W, H)
+		return UDim2.new(X % 1 / W, X // 1, Y % 1 / H, Y // 1)
+	end
 	local Kinds = {
 		{ Text = "Select an emote to play...", Size = 14 },
 		{ Text = "Select an emote to play...", Size = 11 },
@@ -34,8 +38,8 @@ return function(Target)
 	for G, Box in Groups do
 		local Group = Instance.new("CanvasGroup")
 		Group.Name = string.format("G%02d", G)
-		Group.Position = UDim2.fromOffset(Box[1], Box[2])
-		Group.Size = UDim2.fromOffset(Box[3], Box[4])
+		Group.Position = Px(Box[1], Box[2], 1200, 900)
+		Group.Size = Px(Box[3], Box[4], 1200, 900)
 		Group.BackgroundColor3 = Color3.fromRGB(70 + G * 7, 24, 60 + G * 5)
 		Group.BorderSizePixel = 0
 		Group.Parent = Target
@@ -50,7 +54,7 @@ return function(Target)
 			L.RichText = Kind.Rich == true
 			L.TextScaled = Kind.Scaled == true
 			L.TextWrapped = Kind.Scaled == true
-			L.Position = UDim2.new(0, 4 + (G % 3) * 0.37, 0, 3 + (K - 1) * 24 + (G % 4) * 0.29)
+			L.Position = Px(4 + (G % 3) * 0.37, 3 + (K - 1) * 24 + (G % 4) * 0.29, Box[3], Box[4])
 			L.Size = UDim2.new(1, -8, 0, 22)
 			if Kind.Stroke then
 				local Stroke = Instance.new("UIStroke")

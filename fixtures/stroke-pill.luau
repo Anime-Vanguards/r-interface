@@ -3,13 +3,17 @@
 --
 -- compare: --viewport 1200x800 --time 0.2 --background 0,0,0
 return function(Target)
+	-- a place or size in px of the 1200 x 800 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 800, Y // 1)
+	end
 	local Index = 0
 	local function Pill(X, Y, W, H, Thickness, Position, Scale)
 		local Frame = Instance.new("Frame")
 		Frame.Name = string.format("P%d", Index)
 		Index += 1
-		Frame.Position = UDim2.fromOffset(X, Y)
-		Frame.Size = UDim2.fromOffset(W, H)
+		Frame.Position = Px(X, Y)
+		Frame.Size = Px(W, H)
 		Frame.BackgroundTransparency = 1
 		Frame.BorderSizePixel = 0
 		local Corner = Instance.new("UICorner")

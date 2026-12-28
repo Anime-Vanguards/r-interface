@@ -1,9 +1,13 @@
 -- Plain TextScaled steps: "Hg" at TextSize 6, 14 and 40 in boxes 1.5 to 6 px tall (the pick does not depend on the
 -- TextSize); SourceSansPro and LegacyArial in boxes 6 to 30 px tall (LegacyArial, drawn at 1.5 x its TextSize, steps by
 -- whole px of the line too); boxes 2 to 12 px tall under UIScale 2 and 1.3; LegacyArial "Hello world" in boxes 10 to 150
--- wide. A 0.747 client's TextBounds: data/studio/text-scaled-sizes.json (layout/tests.rs text_scaled_sizes_match_a_client).
+-- wide. notes/text.md "Plain TextScaled".
 -- compare: --viewport 1200x900 --time 0.2 --background 0,0,0
 return function(Target)
+	-- a place or size in px of the 1200 x 900 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 900, Y // 1)
+	end
 	local Faces = {
 		SSP = Font.new("rbxasset://fonts/families/SourceSansPro.json"),
 		LA = Font.new("rbxasset://fonts/families/LegacyArial.json"),
@@ -45,7 +49,7 @@ return function(Target)
 			for I = 0, 18 do
 				local H = 1.5 + I * 0.25
 				local L = Label(string.format("P_%s_t%d_h%02d", Face, Size, I), Face, "Hg", Size)
-				L.Size = UDim2.fromOffset(200, H)
+				L.Size = Px(200, H)
 				L.Position = Place(60, 8)
 				L.Parent = Target
 			end
@@ -57,7 +61,7 @@ return function(Target)
 		for I = 0, 48 do
 			local H = 6 + I * 0.5
 			local L = Label(string.format("S_%s_h%02d", Face, I), Face, "Hg", 14)
-			L.Size = UDim2.fromOffset(200, H)
+			L.Size = Px(200, H)
 			L.Position = Place(100, 32)
 			L.Parent = Target
 		end
@@ -71,7 +75,7 @@ return function(Target)
 				local Holder = Instance.new("Frame")
 				Holder.Name = string.format("Q_%s_s%d_h%02d", Face, SI, I)
 				Holder.BackgroundTransparency = 1
-				Holder.Size = UDim2.fromOffset(100 / S, H / S)
+				Holder.Size = Px(100 / S, H / S)
 				Holder.Position = Place(104, 14)
 				Holder.Parent = Target
 				local Scaler = Instance.new("UIScale")

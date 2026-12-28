@@ -22,7 +22,7 @@ return function(Target)
 		F.BackgroundTransparency = if Options.NoFill then 1 else 0
 		F.BorderSizePixel = 0
 		F.Position = UDim2.fromOffset(0, 0)
-		F.Size = UDim2.fromOffset(200 * S, 65 * S)
+		F.Size = UDim2.fromScale(S, S) -- 177 x 57.525 without the UIScale: an offset is a whole number
 		local Corner = Instance.new("UICorner")
 		Corner.CornerRadius = UDim.new(0.5, 0)
 		Corner.Parent = F

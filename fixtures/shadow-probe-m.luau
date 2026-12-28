@@ -23,8 +23,9 @@ return function(Target)
 	for Index, Radius in { 66, 70, 75, 80, 90, 100, 45, 40 } do
 		Cell(20 + (Index - 1) * 245, 265, 200, 200, 10, UDim.new(0, Radius))
 	end
-	for Index, Radius in { UDim.new(0, 15.3), UDim.new(0, 22.5), UDim.new(0, 22.7), UDim.new(0, 30.5), UDim.new(0, 10.4), UDim.new(0, 10.7), UDim.new(0.25, 0) } do
-		Cell(40 + (Index - 1) * 200, 530, 120, 120, 16, Radius)
+	for Index, Radius in { 15.3, 22.5, 22.7, 30.5, 10.4, 10.7, 30 } do
+		-- (as a Scale of the side: an offset is a whole number)
+		Cell(40 + (Index - 1) * 200, 530, 120, 120, 16, UDim.new(Radius / 120, 0))
 	end
 	Cell(1440, 540, 200, 60, 16, UDim.new(0.5, 0))
 	Cell(1700, 540, 200, 57, 16, UDim.new(0.5, 0))

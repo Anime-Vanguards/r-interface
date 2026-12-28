@@ -11,7 +11,8 @@ return function(Target)
 		local F = Instance.new("Frame")
 		F.Name = "Ring"
 		F.BackgroundTransparency = 1
-		F.Size = UDim2.fromOffset(Size, Size)
+		-- (an offset is a whole number, so the fraction goes into Scale, of the 600 x 390 quadrant)
+		F.Size = UDim2.new(Size % 1 / 600, Size // 1, Size % 1 / 390, Size // 1)
 		--
 		F.Position = UDim2.fromOffset(40, 30)
 		local Corner = Instance.new("UICorner")

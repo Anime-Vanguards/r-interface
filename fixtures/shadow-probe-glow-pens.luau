@@ -37,7 +37,7 @@ return function(Target)
 	end
 	--
 	Label(10, Y, 560, 60, 40, { TextXAlignment = Enum.TextXAlignment.Right, TextYAlignment = Enum.TextYAlignment.Bottom })
-	Label(600.5, Y + 0.25, 560, 60, 40)
+	Label(600, Y, 560, 60, 40, { Position = UDim2.new(0.5 / 1200, 600, 0.25 / 900, Y) }) -- 600.5, Y + 0.25: an offset is a whole number
 	Y += 70
 	Label(10, Y, 560, 60, 40, { FontFace = Font.new("rbxasset://fonts/families/FredokaOne.json") })
 	Label(600, Y, 560, 60, 40, { FontFace = Font.new("rbxasset://fonts/families/FredokaOne.json"), TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Center })

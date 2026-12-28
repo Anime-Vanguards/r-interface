@@ -2,9 +2,13 @@
 -- wide (steps of 0.25, 60 tall) in SourceSansPro, LegacyArial and FredokaOne; TextSize 1, 2, 3 and 5 under UIScale 0.1 ..
 -- 1, plain and rich; TextScaled under UIScale 0.1, 0.25 and 0.5. A 0.747 client's TextScaled starts its search at a
 -- line 3 px tall and otherwise takes a 1 px line (never 2), in whole px of the size drawn (LegacyArial too), and a size
--- a UIScale floors to 0 draws nothing (text/measure.rs, text/layout.rs scaled_text_size; data/studio/text-scaled-sizes.json).
+-- a UIScale floors to 0 draws nothing (notes/text.md "Plain TextScaled").
 -- compare: --viewport 1200x900 --time 0.2 --background 0,0,0
 return function(Target)
+	-- a place or size in px of the 1200 x 900 target: an offset is a whole number, so the fraction goes into Scale
+	local function Px(X, Y)
+		return UDim2.new(X % 1 / 1200, X // 1, Y % 1 / 900, Y // 1)
+	end
 	local Faces = {
 		SSP = Font.new("rbxasset://fonts/families/SourceSansPro.json"),
 		LA = Font.new("rbxasset://fonts/families/LegacyArial.json"),
@@ -49,7 +53,7 @@ return function(Target)
 			for I = 0, 60 do
 				local H = 0.5 + I * 0.125
 				local L = Label(string.format("%s_%s_h%02d", Spec[1], Face, I), Face, "Hg", Spec[2], true)
-				L.Size = UDim2.fromOffset(80, H)
+				L.Size = Px(80, H)
 				L.Position = Place(80, H, 92, 10)
 				L.Parent = Target
 			end
@@ -61,7 +65,7 @@ return function(Target)
 		for I = 0, 39 do
 			local W = 0.5 + I * 0.25
 			local L = Label(string.format("B_%s_w%02d", Face, I), Face, "Hg", false, true)
-			L.Size = UDim2.fromOffset(W, 60)
+			L.Size = Px(W, 60)
 			L.Position = Place(W, 60, 28, 62)
 			L.Parent = Target
 		end

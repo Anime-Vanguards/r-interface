@@ -41,7 +41,7 @@ return function(Target)
 	Label(10, 440, 150, 190, "|", 100, { BlurRadius = UDim.new(0, 8) })
 	Label(170, 440, 150, 190, "_", 100, { BlurRadius = UDim.new(0, 8) })
 	Label(330, 440, 230, 190, "\u{2588}\u{2588}", 60, { BlurRadius = UDim.new(0, 8) })
-	Label(570, 440, 190, 190, "\u{2588}", 60, { BlurRadius = UDim.new(0, 8), Offset = UDim2.fromOffset(20.5, -10.25) })
+	Label(570, 440, 190, 190, "\u{2588}", 60, { BlurRadius = UDim.new(0, 8), Offset = UDim2.new(0.5 / 190, 20, 0.75 / 190, -11) })
 	Label(770, 440, 190, 190, "\u{2588}", 60, { BlurRadius = UDim.new(0, 8), Spread = UDim2.fromOffset(20, 20) })
 	Label(970, 440, 220, 190, "\u{2588}", 60, { BlurRadius = UDim.new(0, 8), Transparency = 0.5 })
 	--
@@ -51,7 +51,7 @@ return function(Target)
 	local Scale = Instance.new("UIScale")
 	Scale.Scale = 2
 	Scale.Parent = Scaled
-	Label(610.3, 650.7, 190, 190, "\u{2588}", 60, { BlurRadius = UDim.new(0, 8) }, { Position = UDim2.new(0, 610, 0, 650), AnchorPoint = Vector2.new(0.002, 0.004) })
-	Label(810, 650, 190, 190, "\u{2588}", 60, { BlurRadius = UDim.new(0, 0), Offset = UDim2.fromOffset(10.3, 5.7) })
+	Label(610, 650, 190, 190, "\u{2588}", 60, { BlurRadius = UDim.new(0, 8) }, { AnchorPoint = Vector2.new(0.002, 0.004) })
+	Label(810, 650, 190, 190, "\u{2588}", 60, { BlurRadius = UDim.new(0, 0), Offset = UDim2.new(0.3 / 190, 10, 0.7 / 190, 5) })
 	Label(1010, 650, 180, 190, "\u{2588}", 60, { BlurRadius = UDim.new(0, 1) })
 end
