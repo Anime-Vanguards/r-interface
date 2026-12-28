@@ -46,8 +46,8 @@ r-interface play --project <dir> --place <name>      # a project's place (r-inte
   ([below](#recordings)). Nothing is heard while the place plays.
 - **Teleports** of the player to another place of the project go there ([below](#teleports)). Any other fails as it
   does in a Studio play test: `TeleportAsync` raises `Unable to look up the experience of the teleport destination.`,
-  to a reserved server too, and fires neither `OnTeleport` nor `TeleportInitFailed`; `ReserveServer` (in a run of no
-  project's places) raises `HTTP unknown error (HttpError: ConnectFail)`. A game's call fails at once instead of
+  to a reserved server too, and fires neither `OnTeleport` nor `TeleportInitFailed`; `ReserveServer` returns a new
+  access code and an empty private server id. A game's teleport fails at once instead of
   waiting out its own timeout on its loading screen. A `--server-harness` answers them instead.
 - **What could not be loaded** is said on stderr when it fails: `r-interface play: asset left out of the world: ...`
   for the world's, then with a count while frames go on without it, and `r-interface play: image left out of the GUI:

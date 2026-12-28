@@ -1,10 +1,9 @@
 --!nocheck
 -- r-interface play's request handler on the server (play/teleport.rs, the emulator's Context.OnRequest): the launcher's `--requests`
 -- module answers first; then a teleport the playing player is in, to a place of the project, is let through and followed
--- (Teleported says whether it is), and a ReserveServer goes through where the run plays a project's places (Reachable).
--- Any other teleport request gets a Studio play test's answer (Studio, engine/cli.rs studio_teleports), and
--- any other request goes on as with no handler.
-local Requests, Teleported, Reachable, Studio = ...
+-- (Teleported says whether it is). Any other TeleportAsync gets a Studio play test's answer (Studio, engine/cli.rs
+-- studio_teleports), and any other request, ReserveServer's too, goes on as with no handler.
+local Requests, Teleported, Studio = ...
 local HttpService = game:GetService("HttpService")
 
 return function(Request)
@@ -14,14 +13,8 @@ return function(Request)
 			return Answer
 		end
 	end
-	if Request.Service ~= "TeleportService" then
+	if Request.Service ~= "TeleportService" or Request.Method ~= "TeleportAsync" then
 		return nil
-	end
-	if Request.Method ~= "TeleportAsync" then
-		if Request.Method == "ReserveServer" and Reachable() then
-			return nil
-		end
-		return Studio(Request)
 	end
 	local Ids = {}
 	for _, Player in Request.Players do

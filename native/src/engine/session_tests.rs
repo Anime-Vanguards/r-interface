@@ -1694,8 +1694,8 @@ fn a_display_frames_server_step_stands_or_steps_the_loopback_server() {
 
 /// A play run's server answers its scripts' teleports as a Studio play test's does (cli.rs
 /// `answer_teleports_on`): a teleport, a new reserved server's too, cannot look up its destination, and
-/// `ReserveServer` cannot reach the web. Unanswered, the emulator let them through and a game waited out its own
-/// timeout on its teleport screen.
+/// `ReserveServer` gives an access code and no private server id. Unanswered, the emulator let the teleports through and
+/// a game waited out its own timeout on its teleport screen.
 #[test]
 fn a_play_runs_teleports_fail_as_in_a_studio_play_test() {
     let dir = std::env::temp_dir().join(format!("r-interface-play-teleports-{}", std::process::id()));
@@ -1710,7 +1710,8 @@ Players.PlayerAdded:Connect(function(Player)
 	local Reserved = Instance.new("TeleportOptions")
 	Reserved.ShouldReserveServer = true
 	print("reserved", pcall(TeleportService.TeleportAsync, TeleportService, 123, { Player }, Reserved))
-	print("reserve", pcall(TeleportService.ReserveServer, TeleportService, 123))
+	local Ok, Code, Id = pcall(TeleportService.ReserveServer, TeleportService, 123)
+	print("reserve", Ok, #Code, Id == "")
 end)
 "#,
     )
@@ -1726,7 +1727,7 @@ end)
     for expected in [
         "plain false Unable to look up the experience of the teleport destination.",
         "reserved false Unable to look up the experience of the teleport destination.",
-        "reserve false HTTP unknown error (HttpError: ConnectFail)",
+        "reserve true 36 true",
     ] {
         assert!(lines.iter().any(|line| line == expected), "no {expected:?} in {lines:?}");
     }

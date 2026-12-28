@@ -4,13 +4,12 @@
 //! The run's server answers its scripts' requests through a handler of r-interface's (the emulator's `Context.OnRequest`, installed
 //! before the place's scripts start: teleport.luau). The launcher's `--requests` module answers first (a stand-in for a web
 //! service the game calls over HttpService, say). Then a `TeleportService:TeleportAsync` whose players include the playing one
-//! goes through, as the emulator's teleport with a handler does (`ReserveServer` too, where the run plays a project's places),
-//! and is followed: a frame after it came
-//! back the place closes and the project's place whose place id is the teleport's opens with the same options. The player
+//! goes through, as the emulator's teleport with a handler does (every `ReserveServer` does too), and is followed: a frame
+//! after it came back the place closes and the project's place whose place id is the teleport's opens with the same options. The player
 //! arrives as a teleport brings it: the client profile's `game.placeId` and `game.privateServerId` are the target's, and its
 //! `joinData` holds the source place, the players teleported together and their teleport data (`Player:GetJoinData()` on the
 //! new server, `TeleportService:GetLocalPlayerTeleportData()` on the client). Any other teleport request (a place id no place
-//! of the project has, a teleport without the playing player, `ReserveServer` in a run of no project's places) gets the
+//! of the project has, a teleport without the playing player) gets the
 //! answer a play run's server gives with no handler of r-interface play's: a Studio play test's (engine/cli.rs
 //! `studio_teleports`). The request raises, and neither `OnTeleport` nor `TeleportInitFailed` fires.
 //!
@@ -74,10 +73,8 @@ impl Teleports {
         let teleported = lua
             .create_function(move |_, (place_id, ids, code, server, data): (f64, Vec<f64>, String, String, Option<String>)| Ok(teleports.asked(place_id, ids, &code, &server, data.as_deref())))
             .map_err(|error| error.to_string())?;
-        let teleports = self.clone();
-        let reachable = lua.create_function(move |_, ()| Ok(!teleports.places().is_empty())).map_err(|error| error.to_string())?;
         let studio = engine::cli::studio_teleports(lua)?;
-        let arguments = vec![requests.map_or(LuaValue::Nil, LuaValue::Function), LuaValue::Function(teleported), LuaValue::Function(reachable), LuaValue::Function(studio)];
+        let arguments = vec![requests.map_or(LuaValue::Nil, LuaValue::Function), LuaValue::Function(teleported), LuaValue::Function(studio)];
         let handler = run_module(lua, server, HANDLER, "=r-interface.play.teleport", LuaMultiValue::from_vec(arguments))?;
         let LuaValue::Function(handler) = handler else { return Err("r-interface play's request handler is no function".into()) };
         let on_request = engine::lua::stubs::on_request(lua).ok_or("the server takes no request handler (Context.OnRequest)")?;

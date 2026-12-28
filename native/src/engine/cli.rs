@@ -1595,8 +1595,8 @@ fn loopback_server_with_prefetch(
 /// What a play run's server answers its scripts' teleports with: a Studio play test's answer to a `TeleportAsync`, which
 /// raises "Unable to look up the experience of the teleport destination." and fires neither `OnTeleport` nor
 /// `TeleportInitFailed`, to a reserved server too (Studio 0.751.630, recorded through documented APIs: the recording
-/// `docs_input_play_4` of a play test's server). No such recording has `ReserveServer` and the service's other
-/// requests yet: they keep the older answer, a failure to reach the web. A play run has no other place to go, and with
+/// `docs_input_play_4` of a play test's server). `ReserveServer` goes through, as in Studio: the engine gives a new access
+/// code and an empty private server id. A play run has no other place to go, and with
 /// no answer the emulator lets a teleport through and the player stays, so a game waits out its own timeout on its
 /// teleport screen; refused, its call raises at once. The place's data store, memory store and messaging requests go
 /// through as before. r-interface play's own handler
@@ -1607,15 +1607,14 @@ fn answer_teleports_on(lua: &Lua) -> Result<(), String> {
 }
 
 /// The handler [`answer_teleports_on`] installs, made in `lua` (a server's VM): a Studio play test's answer to a
-/// teleport request, nil for any other request
+/// `TeleportAsync`, nil for any other request
 pub fn studio_teleports(lua: &Lua) -> Result<LuaFunction, String> {
     const HANDLER: &str = r#"
-local NO_WEB, NO_EXPERIENCE = "HTTP unknown error (HttpError: ConnectFail)", "Unable to look up the experience of the teleport destination."
 return function(Request)
-	if Request.Service ~= "TeleportService" then
-		return nil
+	if Request.Service == "TeleportService" and Request.Method == "TeleportAsync" then
+		return "Unable to look up the experience of the teleport destination."
 	end
-	return if Request.Method == "TeleportAsync" then NO_EXPERIENCE else NO_WEB
+	return nil
 end
 "#;
     lua.load(HANDLER).set_name("=r-interface play: teleports").eval().map_err(|error| error.to_string())
