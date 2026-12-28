@@ -9937,3 +9937,43 @@ _G.A, _G.B, _G.C = Screen("A"), Screen("B"), Screen("C")
     assert_eq!(order(&engine), fresh(&engine), "after a frame added to A the order is the order collected anew");
     assert_eq!(part_of(&engine, "C"), Some(c_before), "C, untouched, keeps its part");
 }
+/// UserInputService.JumpRequest fires as the player's own Humanoid's Jump comes on (Studio 0.751, recording loopback/ri2_jump_request)
+#[test]
+fn a_jump_request_is_the_players_own_jump() {
+    let (lua, engine) = start_with(800.0, 600.0, "play", None);
+    run(
+        &lua,
+        &engine,
+        r##"
+local Player = game:GetService("Players").LocalPlayer
+local Requests = 0
+game:GetService("UserInputService").JumpRequest:Connect(function(...)
+	assert(select("#", ...) == 0)
+	Requests += 1
+end)
+local function Rig()
+	local Model = Instance.new("Model")
+	local Humanoid = Instance.new("Humanoid")
+	Humanoid.Parent = Model
+	Model.Parent = workspace
+	return Model, Humanoid
+end
+local Character, Humanoid = Rig()
+local _, Other = Rig()
+Player.Character = Character
+local function Jump(Whose, On)
+	Whose.Jump = On
+	Flush()
+	return Requests
+end
+assert(Jump(Humanoid, true) == 1, "a jump")
+assert(Jump(Humanoid, true) == 1, "the same one")
+assert(Jump(Humanoid, false) == 1, "none")
+assert(Jump(Humanoid, true) == 2, "the next")
+assert(Jump(Other, true) == 2, "another character's")
+Jump(Humanoid, false)
+Player.Character = nil
+assert(Jump(Humanoid, true) == 2, "no character")
+"##,
+    );
+}

@@ -196,11 +196,19 @@ end, { covers = { "UserInputService.TextBoxFocusReleased" } })
 
 Case("UserInputService.JumpRequest", "This event does not fire if Player.Character is set to nil", function()
 	local Requests = Log(UIS.JumpRequest, {})
-	local Character = Players.LocalPlayer.Character
+	local Before = Players.LocalPlayer.Character
+	local Character = New("Model", nil, workspace)
+	local Humanoid = New("Humanoid", nil, Character)
+	Players.LocalPlayer.Character = Character
+	Humanoid.Jump = true
+	Frames()
+	Eq(#Requests, 1, "a jump asked for")
+	Humanoid.Jump = false
 	Players.LocalPlayer.Character = nil
 	Press("Space")
-	Players.LocalPlayer.Character = Character
-	Eq(#Requests, 0)
+	Players.LocalPlayer.Character = Before
+	Character:Destroy()
+	Eq(#Requests, 1, "none without a character")
 end)
 
 Case("UserInputService:GetNavigationGamepads", "This method returns an array of gamepads that are connected and enabled for GuiObject navigation", function()

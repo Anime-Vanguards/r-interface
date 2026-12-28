@@ -118,6 +118,7 @@ names!(
     Face, ToolPunchThroughDistance,
     Parent,
     MenuIsOpen, MenuOpened, MenuClosed,
+    Jump, JumpRequest, Character,
 );
 
 macro_rules! classes {
@@ -137,7 +138,7 @@ classes!(
     UIDragDetector, DragDetector, InputObject, GuiBase2d, UIComponent, UIBase, CoreGui, StarterGui, Players, PlayerGui, PluginGui,
     PluginGuiService,
     DockWidgetPluginGui, UserInputService, GuiService, BasePlayerGui, TextLabel, InputAction,
-    TextButton, UIStroke, UIGradient, UIShadow, BillboardGui, BasePart, Attachment, Model, Workspace, SurfaceGui,
+    TextButton, UIStroke, UIGradient, UIShadow, BillboardGui, BasePart, Attachment, Model, Workspace, SurfaceGui, Humanoid,
 );
 
 /// The latest mouse position (GetMouseLocation); the hover state follows it once per frame
@@ -3687,6 +3688,24 @@ pub fn install(engine: &Rc<Engine>) {
     );
 }
 
+/// UserInputService.JumpRequest: the Jump of the player's own character came on, whether a key's (the control scripts write it) or a
+/// script's. Measured in Studio 0.751 play tests (recording loopback/ri2_jump_request): once for a tap of Space, after its
+/// InputBegan and before the frame's PreRender, again for each jump while it is held, with Jumping disabled or PlatformStand too,
+/// and once for a script's `Humanoid.Jump = true`; never for a Space another action sank or a TextBox took, nor with no Character.
+fn jump_changed(engine: &Engine, input: &Input, state: &mut State, humanoid: InstanceId) {
+    let n = &input.n;
+    if !matches!(state.dom.raw_get(humanoid, n.Jump), Some(Value::Bool(true))) {
+        return;
+    }
+    let character = engine.world().local_player.and_then(|player| state.dom.raw_get(player, n.Character));
+    if !matches!(character, Some(Value::Instance(character)) if state.dom.at(humanoid).parent == Some(*character)) {
+        return;
+    }
+    if let Some(service) = services::service_in(engine, state, "UserInputService") {
+        core::fire_event(state, service, n.JumpRequest, vec![]);
+    }
+}
+
 fn install_hooks(engine: &Rc<Engine>, input: &Rc<Input>) {
     let mut hooks = engine.hooks.borrow_mut();
     let weak = Rc::downgrade(input);
@@ -3761,6 +3780,9 @@ fn install_hooks(engine: &Rc<Engine>, input: &Rc<Input>) {
         }
         if name == n.SelectionStart && input.class_is(class, input.c.TextBox) {
             textbox::selection_changed(&input, id);
+        }
+        if name == n.Jump && Some(class) == input.c.Humanoid {
+            jump_changed(&engine, &input, state, id);
         }
         scrolling::property_changed(&engine, &input, state, id, name);
         if input.hit_direct.contains(&name)
