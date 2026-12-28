@@ -367,7 +367,7 @@ struct Video {
 /// PNG writer threads: each encodes a whole frame alone, so they run side by side
 const PNG_WRITERS: usize = 3;
 
-fn ffmpeg_program() -> PathBuf {
+pub(crate) fn ffmpeg_program() -> PathBuf {
     std::env::var_os("R_INTERFACE_FFMPEG").filter(|value| !value.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ffmpeg"))
 }
 

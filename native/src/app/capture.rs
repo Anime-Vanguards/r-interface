@@ -101,6 +101,16 @@ pub(super) struct Capture {
     clock_base: Option<f64>,
 }
 
+impl Script {
+    /// The last frame's click and key let go: a frame after the press, also when the script waits from that frame on (a `settle`
+    /// or `wait` beside the click), so nothing is held until it goes on
+    fn releases(&mut self) -> impl Iterator<Item = egui::Event> + use<> {
+        let click = self.release.take().map(|position| button(position, false));
+        let key = self.release_key.take().map(|(key, modifiers)| egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers });
+        click.into_iter().chain(key)
+    }
+}
+
 impl Capture {
     pub fn from_env() -> Option<Self> {
         let given = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
@@ -113,7 +123,11 @@ impl Capture {
                 std::process::exit(2);
             }
         });
-        let window = std::env::var("R_INTERFACE_TEST_WINDOW").ok().and_then(|text| parse_window(&text));
+        let window = Self::window();
+        if let (None, Some(text)) = (window, given("R_INTERFACE_TEST_WINDOW")) {
+            eprintln!("r-interface: R_INTERFACE_TEST_WINDOW {}: expected <width>x<height>[@<density>]", text.display());
+            std::process::exit(2);
+        }
         if screenshot.is_none() && script.is_none() && record.is_none() && window.is_none() {
             return None;
         }
@@ -279,6 +293,7 @@ impl Capture {
         if !begun && !ready {
             return false;
         }
+        self.events.extend(script.releases());
         if script.settling {
             if !ready {
                 return false;
@@ -290,12 +305,6 @@ impl Capture {
         }
         script.waiting = None;
         let now = script.frame as f64 * FRAME;
-        if let Some(position) = script.release.take() {
-            self.events.push(button(position, false));
-        }
-        if let Some((key, modifiers)) = script.release_key.take() {
-            self.events.push(egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers });
-        }
         while script.next < script.steps.len() && script.steps[script.next].0 <= now + 1e-9 {
             let step = script.steps[script.next].1.clone();
             script.next += 1;
@@ -439,14 +448,18 @@ fn parse_key(text: &str) -> Option<(egui::Key, egui::Modifiers)> {
     Some((key, modifiers))
 }
 
+fn positive(text: &str) -> Option<f32> {
+    text.trim().parse::<f32>().ok().filter(|value| value.is_finite() && *value > 0.0)
+}
+
 /// `<W>x<H>[@<density>]`
 fn parse_window(text: &str) -> Option<(Vec2, Option<f32>)> {
     let (size, density) = match text.split_once('@') {
-        Some((size, density)) => (size, Some(density.trim().parse::<f32>().ok().filter(|d| *d > 0.0)?)),
+        Some((size, density)) => (size, Some(positive(density)?)),
         None => (text, None),
     };
     let (width, height) = size.split_once(['x', 'X'])?;
-    Some((Vec2::new(width.trim().parse().ok()?, height.trim().parse().ok()?), density))
+    Some((Vec2::new(positive(width)?, positive(height)?), density))
 }
 
 fn load_script(path: &std::path::Path) -> Result<Vec<(f64, Value)>, String> {
@@ -505,14 +518,16 @@ struct Recorder {
 
 impl Recorder {
     fn start(path: &std::path::Path, size: [usize; 2]) -> Result<Self, String> {
-        let ffmpeg = std::env::var_os("R_INTERFACE_FFMPEG").map(PathBuf::from).unwrap_or_else(|| "ffmpeg".into());
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         // (x264's threads sized to the frame as `r-interface sequence` sizes them: its default, one and a half per CPU, only holds
         // more frames)
         let threads = crate::sequence::x264_threads(size[0] as u64 * size[1] as u64).to_string();
-        let mut child = std::process::Command::new(ffmpeg)
+        let mut command = std::process::Command::new(crate::sequence::ffmpeg_program());
+        // (as a sequence's: ffmpeg downloads nothing, so it gets no account)
+        crate::download::without_account(&mut command);
+        let mut child = command
             .args(["-y", "-loglevel", "error", "-filter_threads", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-s"])
             .arg(format!("{}x{}", size[0], size[1]))
             .args(["-framerate", "60", "-i", "-", "-c:v", "libx264rgb", "-preset", "ultrafast", "-qp", "0", "-threads", &threads])
@@ -525,16 +540,20 @@ impl Recorder {
         let path = path.to_path_buf();
         let thread = std::thread::spawn(move || {
             let mut count = 0;
+            let mut failed = None;
             for image in receiver {
                 let bytes: Vec<u8> = image.pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
-                if stdin.write_all(&bytes).is_err() {
+                if let Err(error) = stdin.write_all(&bytes) {
+                    failed = Some(format!("writing frame {count} to ffmpeg: {error}"));
                     break;
                 }
                 count += 1;
             }
             drop(stdin);
-            let _ = child.wait();
-            eprintln!("r-interface: recorded {count} frames to {}", path.display());
+            match recorded(child.wait(), failed) {
+                Ok(()) => eprintln!("r-interface: recorded {count} frames to {}", path.display()),
+                Err(error) => eprintln!("r-interface: R_INTERFACE_TEST_RECORD {}: {error}", path.display()),
+            }
         });
         Ok(Recorder { frames, thread })
     }
@@ -549,9 +568,84 @@ impl Recorder {
     }
 }
 
+/// Whether ffmpeg wrote the recording: how it ended, and why a frame could not be given to it (`failed`)
+fn recorded(ended: std::io::Result<std::process::ExitStatus>, failed: Option<String>) -> Result<(), String> {
+    match ended {
+        Ok(status) if status.success() => failed.map_or(Ok(()), Err),
+        Ok(status) => Err(format!("ffmpeg failed ({status})")),
+        Err(error) => Err(format!("ffmpeg: {error}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window's size is two positive numbers, with a density after an @ or none
+    #[test]
+    fn a_window_reads_its_size_and_density() {
+        assert_eq!(parse_window("1280x720"), Some((Vec2::new(1280.0, 720.0), None)));
+        assert_eq!(parse_window("1280 x 720 @ 1.5"), Some((Vec2::new(1280.0, 720.0), Some(1.5))));
+        for wrong in ["1280", "1280x", "0x720", "-5x720", "NaNx720", "1280x720@0", "1280x720@wide"] {
+            assert_eq!(parse_window(wrong), None, "{wrong}");
+        }
+    }
+
+    /// A click or key pressed in the frame the script starts to wait is let go in the next one, not when it goes on
+    #[test]
+    fn a_press_is_let_go_while_the_script_waits() {
+        let mut script = Script { steps: Vec::new(), next: 1, frame: 4, settling: true, waiting: None, release: None, release_key: None, end: None };
+        script.release = Some(Pos2::new(3.0, 4.0));
+        script.release_key = Some((egui::Key::A, egui::Modifiers::NONE));
+        let ctx = egui::Context::default();
+        let mut capture = capture(Some(script));
+        assert!(!capture.step(&ctx, false));
+        assert!(matches!(
+            capture.events[..],
+            [egui::Event::PointerButton { pressed: false, .. }, egui::Event::Key { key: egui::Key::A, pressed: false, .. }]
+        ));
+        assert!(capture.script.as_ref().unwrap().settling);
+        assert!(!capture.step(&ctx, false));
+        assert_eq!(capture.events.len(), 2, "let go once");
+    }
+
+    /// A recording ffmpeg did not finish, or was not given whole, is not called recorded
+    #[test]
+    fn a_recording_ffmpeg_failed_is_an_error() {
+        // (any program with an exit code of its own: this test's, asked for no test and for an option it doesn't have)
+        let run = |argument: &str| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([argument, "no such test"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+        };
+        assert_eq!(recorded(run("--exact"), None), Ok(()));
+        assert_eq!(recorded(run("--exact"), Some("a pipe".into())), Err("a pipe".into()));
+        assert!(recorded(run("--no-such-option"), None).unwrap_err().starts_with("ffmpeg failed ("));
+        assert!(recorded(Err(std::io::Error::other("gone")), None).is_err());
+    }
+
+    fn capture(script: Option<Script>) -> Capture {
+        Capture {
+            screenshot: None,
+            window: None,
+            sized: 3,
+            script,
+            record: None,
+            recorder: None,
+            settled: None,
+            requested: false,
+            pointer: None,
+            app_steps: VecDeque::new(),
+            events: Vec::new(),
+            hovered: Vec::new(),
+            dropped: Vec::new(),
+            closing: false,
+            outstanding: false,
+            clock_base: None,
+        }
+    }
 
     /// A `key` step names a key as egui does, after any of Ctrl, Shift and Alt
     #[test]
@@ -570,24 +664,7 @@ mod tests {
     #[test]
     fn the_fixed_clock_never_runs_back() {
         let script = Script { steps: Vec::new(), next: 0, frame: 0, settling: false, waiting: None, release: None, release_key: None, end: None };
-        let mut capture = Capture {
-            screenshot: None,
-            window: None,
-            sized: 3,
-            script: Some(script),
-            record: None,
-            recorder: None,
-            settled: None,
-            requested: false,
-            pointer: None,
-            app_steps: VecDeque::new(),
-            events: Vec::new(),
-            hovered: Vec::new(),
-            dropped: Vec::new(),
-            closing: false,
-            outstanding: false,
-            clock_base: None,
-        };
+        let mut capture = capture(Some(script));
         let frame = |capture: &mut Capture, frame: u64, settling: bool, real: f64| {
             let script = capture.script.as_mut().unwrap();
             (script.frame, script.settling) = (frame, settling);
