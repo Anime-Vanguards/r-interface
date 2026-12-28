@@ -264,6 +264,9 @@ impl Profiler {
         self.worst_runtime = None;
         self.worst_gap = None;
         self.grow_ceiling_ms = 33.34;
+        // (the frames a zoomed chart was held at are gone)
+        self.zoom = 1.0;
+        self.zoom_start = None;
     }
 
     pub fn record(&mut self, mut frame: ProfileFrame) {
@@ -1125,9 +1128,11 @@ mod tests {
             profiler.trace()["r-interface"]["frames"].as_array().unwrap().len(),
             4
         );
+        (profiler.zoom, profiler.zoom_start) = (4.0, Some(98));
         profiler.clear();
         assert!(profiler.is_empty());
         assert!(profiler.selected().is_none());
+        assert_eq!((profiler.zoom, profiler.zoom_start), (1.0, None), "the chart follows the newest frames again");
         assert_eq!(profiler.metadata["mode"], "native");
     }
 
