@@ -9,7 +9,12 @@ import os from "node:os";
 import path from "node:path";
 
 export const LOCK_FILE = path.resolve(process.env.R_INTERFACE_STUDIO_LOCK || path.join(os.tmpdir(), "r-interface", "studio.lock"));
+// A holder says it lives by writing `since` anew every REFRESH_MS, however long it holds the lock: one that stopped for
+// STALE_MS is dead (its pid another program's by now) or stuck
 const STALE_MS = 10 * 60 * 1000;
+const REFRESH_MS = 60 * 1000;
+// A lock file that can't be read is one being written, unless it stays so
+const UNREADABLE_MS = 10 * 1000;
 const WAIT_MS = 45 * 60 * 1000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -33,7 +38,15 @@ function readHolder(file) {
 
 const live = holder => !!holder && processAlive(holder.pid) && Date.now() - holder.since <= STALE_MS;
 
-// { file, pid, owner, since } of whoever holds the Studio lock, or null (r-interface doctor)
+// Whether the lock file is one a dead or stuck holder left behind
+function abandoned() {
+	const holder = readHolder(LOCK_FILE);
+	if (holder) return !live(holder);
+	const written = fs.statSync(LOCK_FILE, { throwIfNoEntry: false })?.mtimeMs;
+	return written !== undefined && Date.now() - written > UNREADABLE_MS;
+}
+
+// { file, pid, owner, taken, since } of whoever holds the Studio lock (`taken`: when it got it), or null (r-interface doctor)
 export function studioLockHolder() {
 	const holder = readHolder(LOCK_FILE);
 	return live(holder) ? { file: LOCK_FILE, ...holder } : null;
@@ -43,50 +56,46 @@ function tryAcquire(owner) {
 	fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true });
 	try {
 		const handle = fs.openSync(LOCK_FILE, "wx");
-		fs.writeSync(handle, JSON.stringify({ pid: process.pid, owner, since: Date.now() }));
+		fs.writeSync(handle, JSON.stringify({ pid: process.pid, owner, taken: Date.now(), since: Date.now() }));
 		fs.closeSync(handle);
 		return true;
 	} catch (error) {
 		if (error.code !== "EEXIST") throw error;
 	}
 
-	// Steal locks left behind by dead or hung holders
-	let holder = null;
-	try {
-		holder = JSON.parse(fs.readFileSync(LOCK_FILE, "utf8"));
-	} catch {
-		holder = null;
-	}
-	const stale = !holder || !processAlive(holder.pid) || Date.now() - holder.since > STALE_MS;
-	if (stale) {
-		fs.rmSync(LOCK_FILE, { force: true });
-	}
+	if (abandoned()) fs.rmSync(LOCK_FILE, { force: true });
 	return false;
 }
 
-export async function acquireStudioLock(owner = "r-interface") {
+export async function acquireStudioLock(owner = "r-interface", waitMs = WAIT_MS) {
 	const started = Date.now();
 	let lastNotice = null;
 	while (!tryAcquire(owner)) {
-		if (Date.now() - started > WAIT_MS) throw new Error("timed out waiting for the Studio lock");
+		if (Date.now() - started > waitMs) throw new Error("timed out waiting for the Studio lock");
 		const holder = studioLockHolder();
 		const detail = holder
-			? ` held by ${holder.owner || "unknown"} (pid ${holder.pid}, ${Math.max(0, Math.round((Date.now() - holder.since) / 1000))} s ago)`
+			? ` held by ${holder.owner || "unknown"} (pid ${holder.pid}, ${Math.max(0, Math.round((Date.now() - (holder.taken ?? holder.since)) / 1000))} s ago)`
 			: "";
-		const key = holder ? `${holder.pid}:${holder.owner}:${holder.since}` : "unknown";
+		const key = holder ? `${holder.pid}:${holder.owner}:${holder.taken ?? holder.since}` : "unknown";
 		if (key !== lastNotice) {
 			process.stderr.write(`r-interface: waiting for the Studio lock${detail} (${LOCK_FILE})\n`);
 			lastNotice = key;
 		}
 		await sleep(1000);
 	}
-	return () => {
+	const refresh = setInterval(() => {
+		const holder = readHolder(LOCK_FILE);
+		if (holder?.pid !== process.pid) return;
 		try {
-			const holder = JSON.parse(fs.readFileSync(LOCK_FILE, "utf8"));
-			if (holder.pid === process.pid) fs.rmSync(LOCK_FILE, { force: true });
+			fs.writeFileSync(LOCK_FILE, JSON.stringify({ ...holder, since: Date.now() }));
 		} catch {
-			// already released
+			// the next one does it
 		}
+	}, REFRESH_MS);
+	refresh.unref();
+	return () => {
+		clearInterval(refresh);
+		if (readHolder(LOCK_FILE)?.pid === process.pid) fs.rmSync(LOCK_FILE, { force: true });
 	};
 }
 

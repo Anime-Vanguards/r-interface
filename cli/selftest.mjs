@@ -32,6 +32,7 @@ export async function selftest() {
 		[process.execPath, ["tools/tests/placeholders.mjs"]],
 		[process.execPath, ["tools/tests/web-bundle-directories.mjs"]],
 		[process.execPath, ["tools/tests/places.mjs"]],
+		[process.execPath, ["tools/tests/lock_clean.mjs"]],
 		[process.execPath, ["tools/tests/compare_unstable.mjs"]],
 		[process.execPath, ["tools/tests/compare_reports.mjs"]],
 		[process.execPath, ["tools/tests/compare_project.mjs"]],
