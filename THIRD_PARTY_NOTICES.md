@@ -31,6 +31,7 @@ The engine core is [r-engine](https://github.com/Anime-Vanguards/r-engine)
 | Luau (Roblox's Lua dialect and VM) 0.746, through its vendored `luau0-src` crate, patched | MIT | `vendor/luau0-src/luau/LICENSE.txt` and `lua_LICENSE.txt` in r-engine (Luau's and Lua 5.1's), `vendor/luau0-src/LICENSE` (the luau-src crate) |
 | `mlua-sys`, vendored with the Luau release's bytecode version range | MIT | `vendor/mlua-sys/LICENSE` in r-engine (mlua's) |
 | `lune-roblox` and `lune-utils` from [Lune](https://github.com/lune-org/lune), vendored and patched | MPL-2.0 | <https://www.mozilla.org/en-US/MPL/2.0/>; the vendored sources keep their headers |
+| [ustr](https://github.com/anderslanglands/ustr) 1.1.0, vendored with a smaller starting table | BSD-2-Clause-Patent | `native/vendor/ustr/LICENSE.md` |
 
 ### The play window's world: r-object
 

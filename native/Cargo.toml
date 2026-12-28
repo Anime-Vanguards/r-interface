@@ -207,3 +207,8 @@ strip = true
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# The names every property and class goes by, in a table that starts small (vendor/ustr/README.md). In a block of its own, so that a
+# new r-engine pin above does not touch it.
+[patch.crates-io.ustr]
+path = "vendor/ustr"
