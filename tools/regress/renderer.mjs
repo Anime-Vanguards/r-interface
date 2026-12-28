@@ -105,10 +105,12 @@ dirs.forEach((dir, index) => {
 const wall = ((Date.now() - started) / 1000).toFixed(1);
 if (args.write || !baseline) {
 	fs.mkdirSync(path.dirname(baselineFile), { recursive: true });
-	// --write --only re-records just those scenes: the baseline's other scenes are kept
-	const kept = args.only && fs.existsSync(baselineFile) ? JSON.parse(fs.readFileSync(baselineFile, "utf8")).scenes : {};
-	fs.writeFileSync(baselineFile, JSON.stringify({ created: new Date().toISOString(), renderer: "native", scenes: { ...kept, ...results } }, null, 1));
-	console.log(`baseline: ${Object.keys(results).length} scenes written to ${path.relative(ROOT, baselineFile)} (${failures} failed, ${wall} s)`);
+	// --write --only re-records just those scenes: the baseline's other scenes are kept. So is the picture of a scene that
+	// failed this time: without it the next run would have nothing to hold that scene against, and would say nothing.
+	const old = fs.existsSync(baselineFile) ? JSON.parse(fs.readFileSync(baselineFile, "utf8")).scenes : {};
+	const scenes = args.only ? { ...old, ...results } : Object.fromEntries(dirs.map(dir => [dir, results[dir] ?? old[dir]]).filter(([, scene]) => scene));
+	fs.writeFileSync(baselineFile, JSON.stringify({ created: new Date().toISOString(), renderer: "native", scenes }, null, 1));
+	console.log(`baseline: ${Object.keys(results).length} scenes written to ${path.relative(ROOT, baselineFile)} (${failures} failed${failures ? ", their old pictures kept" : ""}, ${wall} s)`);
 } else {
 	console.log(`${dirs.length} scenes, ${mismatches} mismatches, ${failures} failed (${wall} s)`);
 }

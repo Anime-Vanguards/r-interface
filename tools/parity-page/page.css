@@ -186,6 +186,7 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 	.pairs td + td { margin-top: 2px; }
 	.pairs td:first-child { border-radius: 6px 6px 0 0; }
 	.pairs td:last-child { border-radius: 0 0 6px 6px; }
-	.pairs td { position: relative; padding-left: calc(20px + 4em); min-height: 1.5em; }
+	/* (the side's name stands in the padding: 5em holds the longest, r-interface in bold, and a gap) */
+	.pairs td { position: relative; padding-left: calc(20px + 5em); min-height: 1.5em; }
 	.pairs td::before { content: attr(data-side); position: absolute; left: 12px; font-weight: 700; }
 }
