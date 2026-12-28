@@ -129,22 +129,7 @@ pub fn install(repo: &Path, gpu: Arc<r_object::render::gpu::Gpu>) {
     crate::engine::text::fonts::keep_between_engines();
     let repo = repo.to_path_buf();
     let spawned = thread::Builder::new().name("r-interface-play-guis".into()).spawn(move || {
-        let mut renderer = StoryRenderer::new(repo);
-        // (every atlas a scene of its own, showing the same images again: decoded once, their pixels kept in one
-        // allocation, which the draw caches key on)
-        renderer.keep_decoded_images(DECODED_BUDGET);
-        renderer.limit_image_cache(IMAGE_CACHE_LIMIT);
-        let (device, queue, cache, gpu_note) = (Arc::new(gpu.device.clone()), Arc::new(gpu.queue.clone()), gpu.pipeline_cache.clone(), gpu.clone());
-        renderer.start_gpu(
-            move || {
-                let made = crate::render::gpu::GpuRenderer::new_with_cache(device, queue, cache.as_ref());
-                if made.is_ok() && cache.is_some() {
-                    gpu_note.note_pipeline_made();
-                }
-                made.map(crate::render::cpu::HeadlessRenderer::from_gpu)
-            },
-            |_| {},
-        );
+        let renderer = renderer(repo, gpu);
         let mut atlases = Atlases { renderer, declined: None };
         for job in taken {
             match job {
@@ -160,6 +145,33 @@ pub fn install(repo: &Path, gpu: Arc<r_object::render::gpu::Gpu>) {
     if let Err(error) = spawned {
         eprintln!("r-interface play: the GUI drawer did not start: {error}");
     }
+}
+
+/// What the drawer draws with: a renderer whose pictures are textures of `gpu`'s own device, as r-object takes them. On a PC without a
+/// graphics card it draws on the CPU: the system's software adapter compiles the GUI shaders for a minute or more first, and the
+/// SurfaceGuis and BillboardGuis would be missing that long.
+fn renderer(repo: PathBuf, gpu: Arc<r_object::render::gpu::Gpu>) -> StoryRenderer {
+    let mut renderer = StoryRenderer::new(repo);
+    // (every atlas a scene of its own, showing the same images again: decoded once, their pixels kept in one
+    // allocation, which the draw caches key on)
+    renderer.keep_decoded_images(DECODED_BUDGET);
+    renderer.limit_image_cache(IMAGE_CACHE_LIMIT);
+    let (device, queue, cache, gpu_note) = (Arc::new(gpu.device.clone()), Arc::new(gpu.queue.clone()), gpu.pipeline_cache.clone(), gpu.clone());
+    let software = gpu.is_software();
+    renderer.start_gpu(
+        move || {
+            if software {
+                return Ok(crate::render::cpu::HeadlessRenderer::on_cpu_for(device, queue));
+            }
+            let made = crate::render::gpu::GpuRenderer::new_with_cache(device, queue, cache.as_ref());
+            if made.is_ok() && cache.is_some() {
+                gpu_note.note_pipeline_made();
+            }
+            made.map(crate::render::cpu::HeadlessRenderer::from_gpu)
+        },
+        |_| {},
+    );
+    renderer
 }
 
 /// What an atlas is drawn of: its model's bytes, the engine arguments but the model, offline.
@@ -268,6 +280,27 @@ mod tests {
         bytes
     }
 
+    /// The texels of a 96 x 48 picture on `gpu`.
+    fn texels(gpu: &r_object::render::gpu::Gpu, texture: &wgpu::Texture) -> Vec<u8> {
+        const ROW: u32 = 96 * 4;
+        assert_eq!((texture.width(), texture.height()), (96, 48));
+        let padded = ROW.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(padded * 48),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: None };
+        encoder.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout }, texture.size());
+        gpu.queue.submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |mapped| mapped.unwrap());
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let mapped = buffer.slice(..).get_mapped_range();
+        mapped.chunks_exact(padded as usize).flat_map(|row| &row[..ROW as usize]).copied().collect()
+    }
+
     /// A text whose letters r-object places is never left on the GPU, where it would be one flat image: asked for there, in
     /// memory or by its file, it is declined, and its rows come with the scene and the glyphs.
     #[test]
@@ -276,7 +309,9 @@ mod tests {
         let empty = dir.join("empty-root");
         std::fs::create_dir_all(&empty).unwrap();
         let _fonts = crate::engine::cli::own_fonts_on_this_thread(&dir, &crate::engine::default_repo());
-        let mut atlases = Atlases { renderer: StoryRenderer::new(crate::engine::default_repo()), declined: None };
+        // (as play draws them, on r-object's device: on a PC without a graphics card its software adapter)
+        let gpu = Arc::new(r_object::render::gpu::Gpu::new().unwrap());
+        let mut atlases = Atlases { renderer: renderer(crate::engine::default_repo(), gpu.clone()), declined: None };
         let words = |words: &[&str]| words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
         let roots = empty.to_string_lossy().into_owned();
         let view = words(&["--roots", &roots, "--viewport", "64x32", "--scale", "1.5", "--glyph-scale", "1.5", "--time", "0", "--background", "transparent", "--no-snapshots"]);
@@ -301,7 +336,12 @@ mod tests {
         // (one on a background, and a BillboardGui's: r-object takes their pictures whole, and they stay on the GPU)
         for (kind, transparency) in [("SurfaceGui", 0.0), ("BillboardGui", 1.0)] {
             let (_, pixels) = atlases.model(model(kind, transparency), view.clone(), true).expect(kind).unwrap();
-            assert!(pixels.texture.is_some(), "{kind}");
+            let left = texels(&gpu, pixels.texture.as_ref().expect(kind));
+            std::fs::write(&file, model(kind, transparency)).unwrap();
+            let (_, pixels) = atlases.file(&argv, &out, true, false).unwrap().unwrap();
+            let drawn = |rgba: &[u8]| rgba.chunks_exact(4).map(|texel| texel[3]).collect::<Vec<_>>();
+            assert!(drawn(&left).contains(&255), "{kind}");
+            assert_eq!(drawn(&left), drawn(&pixels.rgba), "{kind}: the picture left on the GPU is the one its rows hold");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

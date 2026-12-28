@@ -8,7 +8,7 @@ use super::packet::{
 };
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use super::gpu::{GpuRenderer, GpuStats, HeadlessGpu, PendingReadback, unpremultiply_table};
 
@@ -61,6 +61,13 @@ impl HeadlessRenderer {
 
     pub fn from_gpu(gpu: GpuRenderer) -> Self {
         Self::Gpu(Box::new(gpu))
+    }
+
+    /// Draws on the CPU, and hands its frames out as textures of `device` ([`Self::copy_frame_target`]).
+    pub fn on_cpu_for(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> Self {
+        let mut cpu = CpuRenderer::new(None);
+        cpu.frames_to = Some((device, queue));
+        Self::Cpu(Box::new(cpu))
     }
 
     pub fn adapter_info(&self) -> Option<&wgpu::AdapterInfo> {
@@ -157,7 +164,7 @@ impl HeadlessRenderer {
     pub fn copy_frame_target(&self) -> Result<wgpu::Texture> {
         match self {
             Self::Gpu(gpu) => gpu.copy_frame_target(),
-            Self::Cpu(_) => bail!("GPU texture export is not available on the CPU renderer"),
+            Self::Cpu(cpu) => cpu.copy_frame_target(),
         }
     }
 }
@@ -318,6 +325,8 @@ pub struct CpuRenderer {
     has_frame: bool,
     frame_size: [u32; 2],
     adapter_info: wgpu::AdapterInfo,
+    /// Whose textures its frames are handed out as ([`HeadlessRenderer::on_cpu_for`])
+    frames_to: Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)>,
 }
 
 impl CpuRenderer {
@@ -343,6 +352,7 @@ impl CpuRenderer {
             has_frame: false,
             frame_size: [0, 0],
             adapter_info,
+            frames_to: None,
         }
     }
 
@@ -519,6 +529,26 @@ impl CpuRenderer {
             .get(&FRAME_TARGET)
             .context("No frame has been rendered")?;
         Ok(target.levels[0].as_slice().to_vec())
+    }
+
+    /// The frame in a texture of its own, as gpu.rs `copy_frame_target` makes one: work submitted after this call reads it.
+    pub fn copy_frame_target(&self) -> Result<wgpu::Texture> {
+        let (device, queue) = self.frames_to.as_ref().context("The CPU renderer has no device to hand its frame to")?;
+        let target = self.textures.get(&FRAME_TARGET).context("No frame has been rendered")?;
+        let size = wgpu::Extent3d { width: target.width, height: target.height, depth_or_array_layers: 1 };
+        let copy = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("r-interface CPU frame"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: super::gpu::OUTPUT_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(target.width * 4), rows_per_image: None };
+        queue.write_texture(copy.as_image_copy(), target.levels[0].as_slice(), rows, size);
+        Ok(copy)
     }
 
     pub fn readback_png_rgba(&self) -> Result<Vec<u8>> {
