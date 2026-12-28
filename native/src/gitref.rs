@@ -117,7 +117,11 @@ impl Snapshot {
         let hash = Sha256::digest(same_case(&slash(&top.to_string_lossy())).as_bytes());
         let id: String = hash.iter().take(4).map(|byte| format!("{byte:02x}")).collect();
         let name = top.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let dir = state.join("git-refs").join(format!("{name}-{id}")).join(&commit);
+        // (its real path: [`GitRef::map`] is given files in it as links resolve them, and compares them with it)
+        let refs = state.join("git-refs");
+        std::fs::create_dir_all(&refs).map_err(|error| format!("{}: {error}", refs.display()))?;
+        let refs = crate::paths::canonical_path(&refs).map_err(|error| format!("{}: {error}", refs.display()))?;
+        let dir = refs.join(format!("{name}-{id}")).join(&commit);
         let state_file = dir.join(".r-interface-git-ref.json");
         let index = PathBuf::from(format!("{}.index", dir.display()));
         let done = Json::read(&state_file).map(|state| state.get("pathspecs").items().iter().filter_map(|spec| spec.as_str().map(str::to_string)).collect()).unwrap_or_default();
@@ -435,6 +439,26 @@ mod tests {
         assert_eq!(described.get("commits").items().len(), 1);
         let status = Command::new("git").arg("-C").arg(&repo).args(["status", "--short", "--untracked-files=no"]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&status.stdout).trim(), "M src/App.luau");
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// A state directory reached through a link (a moved user folder): a file inside the extracted ref is known as one
+    #[test]
+    fn a_linked_state_directory_still_holds_the_snapshot() {
+        let repo = temp("linked-repo");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/App.luau"), "return 'committed'").unwrap();
+        run(&repo, &["init", "-q"]);
+        run(&repo, &["add", "-A"]);
+        run(&repo, &["commit", "-qm", "base"]);
+        let state = temp("linked-state");
+        std::fs::create_dir_all(state.join("real")).unwrap();
+        link_directory(&state.join("real"), &state.join("link")).unwrap();
+        let mut reference = GitRef::new("HEAD", &state.join("link"));
+        let app = reference.map(&repo.join("src/App.luau"), &[], true).unwrap();
+        assert_eq!(reference.map(&app, &[], true).unwrap(), app);
+        assert_eq!(reference.snapshots.len(), 1, "the extracted file is not of another repository");
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&state);
     }
