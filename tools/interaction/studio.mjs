@@ -126,9 +126,9 @@ Cover.ZIndex = -100
 Cover.Parent = R.Gui
 `;
 
-// Posts `items` (act.* message builders, sent back to back) and captures `count` crops of the viewport
+// Posts `items` (act.* message builders, sent back to back; an act.sleep parts two bursts) and captures `count` crops of the viewport
 // region crop = [x, y, w, h] (physical px) every `intervalMs`; returns [{ file, t }] with t in ms since
-// the messages were posted.
+// the last message was posted.
 export function postAndCaptureSeries(studioName, viewport, items, { count, intervalMs, crop, outPrefix }) {
 	const title = studioName.replace(/\s*\(placeId:.*$/, "").replace(/\s*-\s*Roblox Studio$/, "");
 	const actionsFile = path.join(os.tmpdir(), `r-interface-series-${process.pid}-${Date.now()}.json`);

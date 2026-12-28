@@ -1,5 +1,5 @@
-// UIDragDetector with an Active parent over several frames (is the detector live in edit mode at all?).
-// held in between), over an Active full-screen cover.
+// UIDragDetector with an Active parent over several frames (is the detector live in edit mode at all?): press, moves and
+// release in separate bursts (button held in between), over an Active full-screen cover.
 import fs from "node:fs";
 import { withStudioInput, formatLog, act, COVER } from "../studio.mjs";
 
@@ -39,6 +39,6 @@ const run = await withStudioInput("drag3", setup, async api => {
 	}
 	return "";
 });
-fs.writeFileSync("out/interaction/drag2.json", JSON.stringify(run.log));
+fs.writeFileSync("out/interaction/drag3.json", JSON.stringify(run.log));
 console.log(formatLog(run.log.filter(e => e.p !== "MouseLocation" && e.p !== "KeysPressed" && !(e.e && /^UIS/.test(e.e) && e.a[0].input === "MouseMovement"))));
 console.log(JSON.stringify(run.safety.changed));

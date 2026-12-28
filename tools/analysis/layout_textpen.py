@@ -20,6 +20,7 @@ or made worse:
   python tools/analysis/layout_textpen.py out/compare/<name> --labels
 """
 
+import csv
 import json
 import math
 import sys
@@ -220,8 +221,10 @@ def main():
 	for r in rows:
 		print(f"{r['name']:22s} content.x {r['contentX']:9.3f} w {r['contentW']:7.2f} line.w {r['lineW']:4d} line.x {r['lineX']:9.3f} ours {r['oursPen']:6.0f} studio {r['studioPen']:9.3f} dx {r['dx']:+6.3f}")
 	if csv_path:
-		with open(csv_path, "w", encoding="utf8") as handle:
-			json.dump(rows, handle, indent=1)
+		with open(csv_path, "w", encoding="utf8", newline="") as handle:
+			writer = csv.DictWriter(handle, fieldnames=list(rows[0]) if rows else ["name"])
+			writer.writeheader()
+			writer.writerows(rows)
 
 
 if __name__ == "__main__":

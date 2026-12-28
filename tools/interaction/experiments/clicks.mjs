@@ -44,9 +44,8 @@ const run = await withStudioInput("clicks", setup, async api => {
 	api.post([click(150, 150), act.sleep(80), click(160, 150), act.sleep(700)]);
 	await api.luau(`R.Note("textbox double click then capture series") return ""`);
 	api.post([click(400, 340), act.sleep(700)]);
-	const series = postAndCaptureSeries(api.studio.name, viewport, [act.move(150, 340), act.down(150, 340), act.up(150, 340)], { count: 1, intervalMs: 10, crop: [140, 440, 20, 20], outPrefix: path.join(OUT, "first-") });
-	void series;
-	const second = postAndCaptureSeries(api.studio.name, viewport, [act.down(150, 340), act.up(150, 340)], { count: 40, intervalMs: 40, crop: [260, 450, 30, 90], outPrefix: path.join(OUT, "sel-") });
+	// (both clicks in one call: a call of its own for the second comes seconds later, which is no double click)
+	const second = postAndCaptureSeries(api.studio.name, viewport, [act.move(150, 340), act.down(150, 340), act.up(150, 340), act.sleep(80), act.move(150, 340), act.down(150, 340), act.up(150, 340)], { count: 40, intervalMs: 40, crop: [260, 450, 30, 90], outPrefix: path.join(OUT, "sel-") });
 	const blink = second.map(({ file, t }) => {
 		const png = readPng(file);
 		let caret = 0;

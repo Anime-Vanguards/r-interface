@@ -1,4 +1,5 @@
-# Posts a batch of mouse messages to the Studio viewport, then captures a timed series of a region.
+# Posts mouse messages to the Studio viewport (one burst, or several with {"op":"sleep","ms":..} between them), then
+# captures a timed series of a region.
 #   powershell -File series.ps1 -Title "MyPlace" -Width 3090 -Height 1727 -ActionsFile a.json
 #     -Count 40 -IntervalMs 50 -Crop "x,y,w,h" -OutPrefix C:\out\frame-
 param(
@@ -27,6 +28,14 @@ if ($hwnd -eq 0) {
 }
 $data = New-Object System.Collections.Generic.List[int]
 foreach ($item in (ConvertFrom-Json (Get-Content -Raw $ActionsFile))) {
+	if ($item.op -eq "sleep") {
+		if ($data.Count -gt 0) {
+			[void][WinInput]::PostBatch($hwnd, $data.ToArray())
+			$data.Clear()
+		}
+		Start-Sleep -Milliseconds ([int]$item.ms)
+		continue
+	}
 	$code = switch ($item.op) { "move" { 1 } "down" { 2 } "up" { 3 } }
 	$data.Add([int]$code); $data.Add([int]$item.button); $data.Add([int]$item.x); $data.Add([int]$item.y); $data.Add([int]$item.keys)
 }

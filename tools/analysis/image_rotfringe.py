@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
-d = args[0] if args else "out/compare/r6-rotfringe"
+d = args[0] if args else "out/compare/image-probe-rotfringe"
 max_y = float(sys.argv[sys.argv.index("--max-y") + 1]) if "--max-y" in sys.argv else 330
 st = np.asarray(Image.open(d + "/studio.png").convert("RGB")).astype(float)
 ou = np.asarray(Image.open(d + "/r-interface/render.png").convert("RGB")).astype(float)
