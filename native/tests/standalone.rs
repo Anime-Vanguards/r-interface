@@ -797,7 +797,7 @@ fn installed_sweep_and_diff_run_without_node() {
             .arg(project)
             .args(["-c", "user.name=r-interface", "-c", "user.email=r-interface@localhost"])
             .args(args)
-            .output()
+            .output_locked()
             .is_ok_and(|output| output.status.success())
     };
     assert!(git(&["init", "-q"]));

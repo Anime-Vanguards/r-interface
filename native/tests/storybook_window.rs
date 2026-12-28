@@ -237,6 +237,8 @@ fn the_host_channel_says_when_the_story_fails() {
     storybook.send(r#"{"cmd":"reload"}"#);
     let again = storybook.next("the reload's failed line", |line| line["type"] == "failed");
     assert!(again["message"].as_str().unwrap().contains("this story fails on purpose"), "{again}");
+    drop(storybook);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The stdio session's clients see what they saw before the host channel: a frame or control reply carries no output
