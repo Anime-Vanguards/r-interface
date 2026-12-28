@@ -90,7 +90,10 @@ pub fn install(engine: &Rc<Engine>, behaviors: &mut Behaviors) {
             let item = engine.reflection.enum_id("Font").and_then(|id| convert::coerce_enum(lua, engine, id, args.get(3)));
             let Some(item) = item else { return raise("Unable to cast value to Enum.Font") };
             let Value::Vector2(frame) = convert::from_lua(args.get(4)) else { return argument_error(4) };
-            let face = font_from_enum(engine, item);
+            // (SourceSansItalic measured upright, as SourceSans: Studio's GetTextSize does, while its Font.fromEnum face
+            // measures italic; r-engine text_measure, recording parity-server/text_source_sans_italic, Studio 0.751)
+            let upright = |item| if Some(item) == engine.reflection.enum_item("Font", "SourceSansItalic") { engine.reflection.enum_item("Font", "SourceSans") } else { None };
+            let face = font_from_enum(engine, upright(item).unwrap_or(item));
             let result = measure(engine, &text, &face, (size + 0.5).floor(), frame.x as f64, frame.y as f64, false);
             Ok(values([convert::to_lua(lua, engine, &Value::Vector2(result))?]))
         }));

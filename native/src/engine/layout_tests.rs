@@ -473,3 +473,29 @@ fn a_screen_guis_ui_scale_scales_its_text_and_wrapped_blocks_keep_their_height()
     let text = |phase: &str| printed.iter().find_map(|line| line.strip_prefix(phase)?.strip_prefix(" text ")?.parse::<f64>().ok()).unwrap_or(0.0);
     assert!(text("start") > 400.0 && text("resized") > 400.0, "{lines:#?}");
 }
+
+/// TextService:GetTextSize measures Enum.Font.SourceSansItalic with the upright face, though a label of that font shows the
+/// italic one (Studio 0.751; r-engine's recording parity-server/text_source_sans_italic). Needs Studio's fonts.
+#[test]
+fn get_text_size_measures_source_sans_italic_upright() {
+    if crate::engine::text::fonts::discover_content_root().is_none() {
+        eprintln!("skipped: needs Studio's fonts (SourceSans, SourceSans Italic)");
+        return;
+    }
+    let script = r#"
+        return function(Target)
+            local TextService = game:GetService("TextService")
+            local Text = "The quick brown fox jumps over the lazy dog"
+            local function Size(Font)
+                return TextService:GetTextSize(Text, 32, Font, Vector2.new(4000, 100)).X
+            end
+            local L = Instance.new("TextLabel")
+            L.Font, L.TextSize, L.Size, L.Text = Enum.Font.SourceSansItalic, 32, UDim2.fromOffset(4000, 100), Text
+            L.Parent = Target
+            print(Size(Enum.Font.SourceSansItalic) == Size(Enum.Font.SourceSans), math.abs(L.TextBounds.X - Size(Enum.Font.SourceSans)) > 5)
+        end
+    "#;
+    let lines = run(script, 1.0, 0.2);
+    assert!(lines.iter().any(|line| line == "print: true true"), "{lines:#?}");
+}
+
