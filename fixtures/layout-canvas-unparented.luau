@@ -126,11 +126,13 @@ return function(Target)
 		S.Size = Size
 		S.CanvasSize = Canvas
 		S.ScrollBarThickness = Thickness
+		local Held -- the Folder in ReplicatedStorage, gone again once its frame is read
 		if Holder == "storage" then
 			local F = Instance.new("Folder")
 			F.Name = "RInterfaceCanvasProbe_" .. Name
 			F.Parent = game:GetService("ReplicatedStorage")
 			S.Parent = F
+			Held = F
 		elseif Holder == "shown" then
 			-- (a displayed holder: a transparent frame in the label)
 			local F = Instance.new("Frame")
@@ -146,6 +148,9 @@ return function(Target)
 		S.CanvasPosition = Vector2.new(1e6, 1e6)
 		local P, A, C, W = S.CanvasPosition, S.AbsoluteSize, S.AbsoluteCanvasSize, S.AbsoluteWindowSize
 		U.Text = string.format("%.9g,%.9g | %.9g,%.9g | %.9g,%.9g | %.9g,%.9g", P.X, P.Y, A.X, A.Y, C.X, C.Y, W.X, W.Y)
+		if Held then
+			Held:Destroy()
+		end
 	end
 	Unparented("p4c", UDim2.new(0.37, 3, 0.3, 1), UDim2.new(1.7, 11, 2.3, 7), 7)
 	Unparented("p4c_t0", UDim2.new(0.37, 3, 0.3, 1), UDim2.new(1.7, 11, 2.3, 7), 0)
