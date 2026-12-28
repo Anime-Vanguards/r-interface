@@ -304,6 +304,8 @@ impl StandbyKey {
                         .map(|root| (PathBuf::from(root), false)),
                 ),
                 "--snapshot-dir" => sources.push((PathBuf::from(&pair[1]), true)),
+                // (a Rojo project's mounts, which take the place of the roots, and --mount's: `Service/Name=<path>`)
+                "--mount" => sources.extend(pair[1].split_once('=').map(|(_, path)| (PathBuf::from(path), false))),
                 _ => {}
             }
         }
@@ -791,6 +793,32 @@ pub(crate) mod tests {
         assert_ne!(after_text, before, "a text file written");
         std::fs::write(shared.join("Module.meta.json"), r#"{"properties":{}}"#).unwrap();
         assert_ne!(key.fingerprint(), after_text, "a meta file written");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The folders a Rojo project mounts count as the roots do: the standby has read them too.
+    #[test]
+    fn a_standby_goes_stale_when_a_mounted_folder_changes() {
+        let dir = std::env::temp_dir().join(format!("r-interface-standby-mounts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let kit = dir.join("kit");
+        std::fs::create_dir_all(kit.join("Parts")).unwrap();
+        std::fs::write(kit.join("Parts/Greeting.txt"), "hello").unwrap();
+        let table = dir.join("Table.txt");
+        std::fs::write(&table, "one").unwrap();
+        let [mount, file] = [("Kit", &kit), ("Table", &table)].map(|(name, path)| format!("ReplicatedStorage/{name}={}", path.to_string_lossy()));
+        let key = StandbyKey(vec!["--roots".into(), String::new(), "--mount".into(), mount, "--mount".into(), file, dir.join("repo").to_string_lossy().into_owned()]);
+        let before = key.fingerprint();
+        assert_eq!(key.fingerprint(), before);
+        std::fs::write(kit.join("Parts/Greeting.txt"), "hello again").unwrap();
+        let after_text = key.fingerprint();
+        assert_ne!(after_text, before, "a text file written");
+        // (a folder, whose own stamp counts: on ReFS the one it is made in can keep its time for a clock tick)
+        std::fs::create_dir(kit.join("Parts/New")).unwrap();
+        let after_folder = key.fingerprint();
+        assert_ne!(after_folder, after_text, "a folder made");
+        std::fs::write(&table, "one two").unwrap();
+        assert_ne!(key.fingerprint(), after_folder, "a mounted file written");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
