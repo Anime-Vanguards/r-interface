@@ -538,6 +538,9 @@ fn run_pixels(run_size: Option<f64>, family: &str, params: &LayoutParams, scale:
     }
 }
 
+/// The parsed texts kept at most
+const RICH_PARSES: usize = 5000;
+
 impl TextEngine {
     pub(crate) fn cached_parse(&mut self, source: &[u8]) -> Arc<ParsedEntry> {
         if let Some(found) = self.rich_parse_cache.get(source) {
@@ -546,6 +549,11 @@ impl TextEngine {
         let (runs, valid) = parse(&mut self.fonts, source);
         let largest_size = if valid { runs.iter().filter_map(|run| run.style.size).reduce(f64::max) } else { None };
         let entry = Arc::new(ParsedEntry { runs: Arc::new(runs), valid, largest_size });
+        // (texts that change as they are shown, a timer's or a health bar's, each stay only so long: as many as shape_rich's
+        // cache holds)
+        if self.rich_parse_cache.len() >= RICH_PARSES {
+            self.rich_parse_cache.clear();
+        }
         self.rich_parse_cache.insert(source.to_vec(), entry.clone());
         entry
     }
@@ -807,6 +815,17 @@ mod tests {
         // under TextScaled a run keeps 1 px
         let scaled = LayoutParams { scaled_from: Some(super::super::layout::ScaledFrom { tried: 20.0, reference: 24.0, whole: true }), ..params };
         assert_eq!([0.0, 24.0].map(|size| run_pixels(Some(size), "", &scaled, 1.0)), [1.0, 30.0]);
+    }
+
+    /// A text that changes every frame (a timer) leaves no parse of each of its values behind for good
+    #[test]
+    fn the_parsed_texts_kept_are_bounded() {
+        let absent = String::from("no-such-folder");
+        let mut engine = TextEngine::new(super::super::FontPaths { cache: absent.clone(), content_root: Some(absent), fonts: None });
+        for value in 0..RICH_PARSES + 10 {
+            assert_eq!(engine.cached_parse(format!("<b>{value}</b>").as_bytes()).runs.len(), 1);
+        }
+        assert!(engine.rich_parse_cache.len() <= RICH_PARSES, "{} kept", engine.rich_parse_cache.len());
     }
 
     #[test]
