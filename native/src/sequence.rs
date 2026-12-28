@@ -868,6 +868,7 @@ pub fn draw_frames(
         sorted.len()
     };
     let assets_missing = assets.diagnostics().to_vec();
+    missing_images.extend(cursor_renderer.missing().iter().map(|(uri, error)| format!("{uri}: {error} (the pointer's icon: the default pointer is drawn)")));
     let status_str = end["status"]
         .as_str()
         .map(str::to_string)

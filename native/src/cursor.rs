@@ -30,13 +30,24 @@ struct Sprite {
 /// Decoded cursor sprites cached across the frames of one sequence.
 #[derive(Default)]
 pub struct CursorRenderer {
-    /// Cached Studio or custom images by URI (`None` = unavailable, fall back to procedural).
-    loaded: HashMap<String, Option<(u32, u32, Vec<u8>)>>,
+    /// Cached Studio or custom images by URI (`Err` = unavailable, and why: fall back to procedural).
+    loaded: HashMap<String, Result<Picture, String>>,
+    /// The scripts' own pointer icons that could not be loaded, and why
+    missing: Vec<(String, String)>,
 }
+
+/// Width, height and straight-alpha RGBA8 pixels
+type Picture = (u32, u32, Vec<u8>);
 
 impl CursorRenderer {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The scripts' own pointer icons (`UserInputService.MouseIcon`, `Mouse.Icon`, a UIDragDetector's) that could not be loaded and
+    /// why, each once: the default pointer was drawn for them
+    pub fn missing(&self) -> &[(String, String)] {
+        &self.missing
     }
 
     /// Composites `pointer` onto a cropped straight-alpha RGBA8 frame (`crop = [x, y, w, h]` in
@@ -65,19 +76,23 @@ impl CursorRenderer {
         }
         // UserInputService.MouseIcon or a UIDragDetector's own icon (centered, 1x logical pixels scaled by device scale).
         if let Some(uri) = &pointer.custom_icon {
-            if let Some((w, h, data)) = self.load_uri(resolver, uri) {
-                let sprite = Sprite {
-                    width: w,
-                    height: h,
-                    rgba: data,
-                    logical_w: f64::from(w),
-                    logical_h: f64::from(h),
-                    hotspot_x: f64::from(w) * 0.5,
-                    hotspot_y: f64::from(h) * 0.5,
-                };
-                let (press_scale, press_tint) = if pointer.pressed { (0.88, 0.86) } else { (1.0, 1.0) };
-                blit_sprite(rgba, frame_w, frame_h, &sprite, px, py, scale * press_scale, press_tint);
-                return;
+            match self.load_uri(resolver, uri) {
+                Ok((w, h, data)) => {
+                    let sprite = Sprite {
+                        width: w,
+                        height: h,
+                        rgba: data,
+                        logical_w: f64::from(w),
+                        logical_h: f64::from(h),
+                        hotspot_x: f64::from(w) * 0.5,
+                        hotspot_y: f64::from(h) * 0.5,
+                    };
+                    let (press_scale, press_tint) = if pointer.pressed { (0.88, 0.86) } else { (1.0, 1.0) };
+                    blit_sprite(rgba, frame_w, frame_h, &sprite, px, py, scale * press_scale, press_tint);
+                    return;
+                }
+                Err(error) if self.missing.iter().all(|(known, _)| known != uri) => self.missing.push((uri.clone(), error)),
+                Err(_) => {}
             }
         }
         if let Some(sprite) = self.studio_sprite(resolver, pointer.kind, pointer.pressed) {
@@ -92,16 +107,16 @@ impl CursorRenderer {
         draw_procedural(rgba, frame_w, frame_h, px, py, scale, pointer.kind, pointer.pressed);
     }
 
-    fn load_uri(&mut self, resolver: &mut Resolver, uri: &str) -> Option<(u32, u32, Vec<u8>)> {
+    fn load_uri(&mut self, resolver: &mut Resolver, uri: &str) -> Result<Picture, String> {
         if let Some(cached) = self.loaded.get(uri) {
             return cached.clone();
         }
         let decoded = resolver
             .resolve_all(&[uri.to_string()])
             .remove(uri)
-            .and_then(|res| res.ok())
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            .unwrap_or_else(|| Err("not an image r-interface can load".into()))
+            .and_then(|path| std::fs::read(path).map_err(|error| error.to_string()))
+            .and_then(|bytes| image::load_from_memory(&bytes).map_err(|error| error.to_string()))
             .map(|img| {
                 let rgba = img.to_rgba8();
                 (rgba.width(), rgba.height(), rgba.into_raw())
@@ -166,7 +181,7 @@ impl CursorRenderer {
             PointerKind::Touch => return None,
         };
         for &uri in candidates {
-            if let Some((width, height, rgba)) = self.load_uri(resolver, uri) {
+            if let Ok((width, height, rgba)) = self.load_uri(resolver, uri) {
                 return Some(Sprite { width, height, rgba, logical_w, logical_h, hotspot_x, hotspot_y });
             }
         }
@@ -468,6 +483,28 @@ mod tests {
 
     fn diff_count(a: &[u8], b: &[u8]) -> usize {
         a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(x, y)| x != y).count()
+    }
+
+    /// A script's own pointer icon that can't be loaded is named once, with why, and the default pointer is drawn; the default
+    /// pointers' own missing art is nobody's to fix
+    #[test]
+    fn a_script_icon_that_cannot_be_loaded_is_named() {
+        let mut resolver = Resolver::new(std::env::temp_dir(), true);
+        let mut renderer = CursorRenderer::new();
+        let blank = vec![30u8; 100 * 100 * 4];
+        let icon = std::env::temp_dir().join(format!("r-interface-no-such-icon-{}.png", std::process::id())).display().to_string();
+        let mut pointer = PointerState { visible: true, x: 50.0, y: 50.0, kind: PointerKind::Default, pressed: false, custom_icon: None };
+        let mut plain = blank.clone();
+        renderer.draw(&mut resolver, &mut plain, [0, 0, 100, 100], 1.0, &pointer);
+        assert!(renderer.missing().is_empty());
+        pointer.custom_icon = Some(icon.clone());
+        for _ in 0..2 {
+            let mut drawn = blank.clone();
+            renderer.draw(&mut resolver, &mut drawn, [0, 0, 100, 100], 1.0, &pointer);
+            assert_eq!(drawn, plain);
+        }
+        assert_eq!(renderer.missing().iter().map(|(uri, _)| uri).collect::<Vec<_>>(), [&icon]);
+        assert!(!renderer.missing()[0].1.is_empty());
     }
 
     #[test]
