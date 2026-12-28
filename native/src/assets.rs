@@ -643,7 +643,7 @@ impl AssetStore {
                 id: self.next_job,
                 images: Vec::new(),
                 signatures: signatures.clone(),
-                scene: json!({"fonts":scene.fonts(), "viewport":{"scale":viewport.scale}, "nodes":nodes}),
+                scene: json!({"fonts":scene.fonts(), "viewport":glyph_viewport(viewport.scale, viewport.glyph_scale), "nodes":nodes}),
                 viewports: None,
                 reload: reload.clone(),
                 diagnostics: None,
@@ -717,7 +717,7 @@ impl AssetStore {
         if glyph_count(nodes) > SYNC_GLYPHS {
             return false;
         }
-        let job = json!({"fonts": fonts, "viewport": {"scale": scale}, "nodes": nodes});
+        let job = json!({"fonts": fonts, "viewport": glyph_viewport(scale, glyph_scale), "nodes": nodes});
         // Pages this store still holds as they were sent are not rebuilt and sent again (R_INTERFACE_SYNC_NEW_PAGES=0
         // does); when a text still misses a glyph after the new pages (a key the store let go while it holds its page),
         // every page the texts are on is sent, as before
@@ -1888,6 +1888,13 @@ const PAGE_GLYPHS: usize = 512;
 /// The most glyphs a frame rasterizes itself ([`AssetStore::rasterize_now`]): a few labels' (a FreeType raster takes
 /// microseconds a glyph); more go to the glyph worker
 const SYNC_GLYPHS: usize = 160;
+
+/// The viewport of a glyph job's scene: the glyphs a text asks for are those of the scale it was laid out at
+/// (`--glyph-scale`), which the rasterizer reads as `glyphScale`; at the device scale's it made others, and the text's own stayed
+/// missing
+fn glyph_viewport(scale: f64, glyph_scale: f64) -> Value {
+    json!({"scale": scale, "glyphScale": glyph_scale})
+}
 
 /// The glyphs the texts of `nodes` draw
 fn glyph_count(nodes: &[Value]) -> usize {
@@ -3223,6 +3230,27 @@ pub(crate) mod tests {
         assets.wait_for_glyphs(HANGS);
         assert_eq!(assets.request_missing(&scene), 0);
         assert!(assets.glyph_for(0, 18.0, 43, 0.0, None).is_some());
+    }
+
+    /// `--scale 6 --glyph-scale 1`: a stroked text gets the glyphs of the scale it was laid out at, rasterized in its frame and by
+    /// the worker
+    #[test]
+    fn a_text_laid_out_at_another_scale_gets_its_own_glyphs() {
+        let Some(font) = test_font() else {
+            return;
+        };
+        let node = json!({"id":1,"rect":[0,0,10,10],"text":{"weight":400,"lines":[{"glyphs":[[0,41,0,18]]}]},"strokes":[{"mode":"Contextual","thickness":2,"color":[0,0,0],"transparency":0}]});
+        for in_frame in [true, false] {
+            let mut scene = SceneStore::default();
+            scene.apply(&json!({"viewport":{"width":10,"height":10,"scale":6,"glyphScale":1},"fonts":[{"file":font,"weight":400}],"images":[],"nodes":[node],"layers":[]})).unwrap();
+            let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-no-node-helper-here"), true);
+            assets.begin_scene(&scene);
+            assets.set_sync_glyphs(in_frame);
+            assert_eq!(assets.request_missing(&scene), 1);
+            assets.wait_for_glyphs(HANGS);
+            assert!(assets.text_covered(&node, scene.fonts(), 1.0), "in its frame: {in_frame}");
+            assert_eq!(assets.request_missing(&scene), 0, "in its frame: {in_frame}");
+        }
     }
 
     /// A text whose glyphs are on a page only as the ones it is drawn from meanwhile (a synthetic bold's regular letters)
