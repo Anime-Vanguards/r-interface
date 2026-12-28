@@ -478,7 +478,7 @@ pub(crate) fn json_number(value: Option<&Json>) -> Option<f64> {
             if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
                 return u64::from_str_radix(hex, 16).ok().map(|v| v as f64);
             }
-            text.parse::<f64>().ok().filter(|_| !text.is_empty() && !text.eq_ignore_ascii_case("inf") && !text.eq_ignore_ascii_case("nan"))
+            text.parse::<f64>().ok().filter(|number| number.is_finite())
         }
         _ => None,
     }

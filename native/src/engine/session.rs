@@ -43,7 +43,9 @@ use mlua::prelude::*;
 use serde_json::{Map, Value as Json, json};
 
 use super::{
-    Engine, profile, scheduler,
+    Engine,
+    input::json_number,
+    profile, scheduler,
     story::{self, Project, Story},
 };
 
@@ -886,9 +888,9 @@ impl Session {
         let reply = match command.get("cmd").and_then(Json::as_str) {
             Some("quit") => return None,
             Some("frame") => {
-                let dt = command.get("dt").and_then(json_number).unwrap_or(0.0);
+                let dt = json_number(command.get("dt")).unwrap_or(0.0);
                 let cadence = command.get("cadence").and_then(Json::as_str);
-                self.stepper.server = command.get("server").and_then(json_number);
+                self.stepper.server = json_number(command.get("server"));
                 let events = command.get("events").and_then(Json::as_array).map(Vec::as_slice).unwrap_or(&[]);
                 let reply = self.frame_with(lua, dt, cadence, events, command.get("presentation"));
                 let reply = self.inspected(reply, command);
@@ -912,15 +914,6 @@ impl Session {
             }
         };
         Some(reply)
-    }
-}
-
-/// tonumber of a command field
-fn json_number(value: &Json) -> Option<f64> {
-    match value {
-        Json::Number(n) => n.as_f64(),
-        Json::String(text) => text.trim().parse().ok(),
-        _ => None,
     }
 }
 
