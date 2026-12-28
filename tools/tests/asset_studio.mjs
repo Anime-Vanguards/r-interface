@@ -27,6 +27,8 @@ const REFUSAL = "asset unavailable from asset delivery (401: Authentication requ
 const PIXELS = Buffer.from([255, 0, 0, 255, 0, 255, 0, 0]);
 let luauCalls = [];
 let scans = 0;
+// Images Studio stops giving
+const lost = new Set();
 
 // The bridge: one edit session; ids 31 and 32 are readable, 33 is not the creator's
 const bridge = http.createServer((request, response) => {
@@ -58,7 +60,7 @@ const bridge = http.createServer((request, response) => {
 		assert.equal(compressed, typeof zlib.zstdDecompressSync === "function", "Studio is asked to compress exactly when this Node can decompress");
 		luauCalls.push(ids);
 		// Two images fill a call's budget: the rest is asked for in the next call. 31 is compressed when requested.
-		const value = ids.slice(0, 2).map(id => id === "33" || id === "43"
+		const value = ids.slice(0, 2).map(id => id === "33" || id === "43" || lost.has(id)
 			? { error: "AssetService::CreateEditableImageAsync failed because no permission to load asset" }
 			: id === "31" && compressed
 				? { width: 2, height: 1, encoding: "zstd", pixels: zlib.zstdCompressSync(PIXELS).toString("base64") }
@@ -173,7 +175,13 @@ try {
 	assert.deepEqual(pick(await warmAssets({ resolve: refuseUncached })), { images: 4, cached: 3, downloaded: 0, fromStudio: 0, refreshed: 0, missing: ["43"] });
 	assert.deepEqual(luauCalls, [["43"]], "a warm cache asks Studio only for what it could not read");
 	assert.deepEqual(pick(await warmAssets({ refresh: true, resolve: refuseUncached })), { images: 4, cached: 0, downloaded: 0, fromStudio: 0, refreshed: 3, missing: ["43"] });
-	assert.equal(scans, 3);
+	// An image Studio can't read again keeps its cached pixels, and is named instead of counted as refreshed or cached
+	lost.add("42");
+	const partly = await warmAssets({ refresh: true, resolve: refuseUncached });
+	assert.deepEqual(pick(partly), { images: 4, cached: 0, downloaded: 0, fromStudio: 0, refreshed: 2, missing: ["43"] });
+	assert.deepEqual(partly.notRefreshed.map(entry => entry.id), ["42"]);
+	assert.ok(partly.notRefreshed[0].error, "with Studio's reason");
+	assert.equal(scans, 4);
 	console.log("Asset studio: refused images read from Studio, cached with a studio record, pinned versions apart, the one-shot store command, opt-out and assets warm passed.");
 } finally {
 	bridge.close();

@@ -901,6 +901,7 @@ async function main() {
 		if (args._[1] !== "warm") throw new UsageError("r-interface assets: the only subcommand is warm (r-interface assets warm [--refresh])");
 		const { warmAssets } = await import("./asset-warm.mjs");
 		const result = await warmAssets({ refresh: Boolean(args.refresh) });
+		for (const { id, error } of result.notRefreshed) process.stderr.write(`r-interface assets warm: image ${id} was not read again, its cached pixels stay: ${error}\n`);
 		console.log(JSON.stringify({ ...result, missing: result.missing.slice(0, 50) }, null, 2));
 		if (result.missing.length) process.stderr.write(`r-interface: ${result.missing.length} of ${result.images} images could not be cached (missing)\n`);
 	} else if (command === "selftest") {

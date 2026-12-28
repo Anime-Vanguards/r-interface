@@ -16,10 +16,13 @@ export async function warmAssets({ refresh = false, env = process.env, resolve =
 	const { ids, studios } = await studioImageIds(env);
 	const before = new Map(ids.map(id => [id, cachedSource(id)]));
 	const refreshed = [];
+	// id -> why --refresh couldn't read it again: its cached pixels are the old ones
+	let kept = new Map();
 	if (refresh) {
 		const stale = ids.filter(id => before.get(id) === "studio");
-		const { files } = await storeFromStudio(stale, env);
+		const { files, errors } = await storeFromStudio(stale, env);
 		refreshed.push(...files.keys());
+		kept = errors;
 	}
 	// Studio is read here, with this environment, for what asset delivery refused (ids are cache keys: a pinned
 	// version is asked for as rbxassetid://<id>&version=<version>)
@@ -30,10 +33,10 @@ export async function warmAssets({ refresh = false, env = process.env, resolve =
 	for (const [uri, result] of results) {
 		const id = assetKeyFromUri(uri);
 		if (result.error) missing.push({ id, error: result.error });
-		else if (refreshed.includes(id)) continue;
+		else if (refreshed.includes(id) || kept.has(id)) continue;
 		else if (before.get(id)) counts.cached++;
 		else if (cachedSource(id) === "studio") counts.fromStudio++;
 		else counts.downloaded++;
 	}
-	return { studios, images: ids.length, ...counts, missing, seconds: Math.round((Date.now() - started) / 100) / 10 };
+	return { studios, images: ids.length, ...counts, notRefreshed: [...kept].map(([id, error]) => ({ id, error })), missing, seconds: Math.round((Date.now() - started) / 100) / 10 };
 }
