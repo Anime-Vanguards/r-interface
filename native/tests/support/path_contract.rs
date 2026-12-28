@@ -391,7 +391,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Engine,
         "src/profiler/diff.rs",
         "pub fn cli(",
-        0x22a9e91e30608b8d,
+        0x44ddbfbed0df0a75,
     ),
     (
         Crate::Engine,
