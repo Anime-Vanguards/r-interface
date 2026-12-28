@@ -98,6 +98,12 @@ fn run_window(
     window: Option<egui::Rect>,
     restart: Arc<std::sync::Mutex<Option<Restart>>>,
 ) -> Result<()> {
+    // (before a window opens: a timeline nobody can replay is refused, not an error in a storybook that opens a story over it)
+    let replay = options
+        .actions
+        .as_deref()
+        .map(|path| DesktopReplay::load(path).map_err(|error| anyhow::anyhow!("--actions {}: {error}", path.display())))
+        .transpose()?;
     let title = options.title.clone().unwrap_or_else(|| match (&options.story, options.app) {
         (Some(story), true) => story_name(story),
         _ => "r-interface Storybook".into(),
@@ -157,7 +163,7 @@ fn run_window(
         "r-interface Storybook",
         native_options,
         Box::new(move |context| {
-            let mut app = NativeApp::new(context, options, restart)?;
+            let mut app = NativeApp::new(context, options, restart, replay)?;
             if let Some(restore) = restore {
                 app.apply_layout(restore.layout);
             }
@@ -306,11 +312,13 @@ impl DesktopReplay {
     fn load(path: &std::path::Path) -> Result<Self, String> {
         let value: Value = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
-        let mut events: Vec<(f64, Value)> = value
-            .as_array()
-            .ok_or("Actions must be an array of timed input events")?
+        let rows = value.as_array().ok_or("expected an array of timed input events")?;
+        // (`r-interface render --headless` replays rows of commands, `{"cmd": "frame", ...}`: here they would do nothing)
+        if let Some(row) = rows.iter().position(|event| !event["type"].is_string()) {
+            return Err(format!("row {} has no \"type\": the storybook replays timed input events ({{\"t\": 1.2, \"type\": \"move\", ...}}) only", row + 1));
+        }
+        let mut events: Vec<(f64, Value)> = rows
             .iter()
-            .filter(|event| event["type"].is_string())
             .map(|event| {
                 let mut event = event.clone();
                 let t = event["t"].as_f64().unwrap_or(0.0);
@@ -372,6 +380,7 @@ impl NativeApp {
         context: &eframe::CreationContext<'_>,
         options: NativeOptions,
         restart: Arc<std::sync::Mutex<Option<Restart>>>,
+        replay: Option<DesktopReplay>,
     ) -> Result<Self> {
         let render_state = context
             .wgpu_render_state
@@ -474,19 +483,13 @@ impl NativeApp {
             previous_update_ms: None,
             restart,
             frames: 0,
-            replay: None,
+            replay,
             capture: Capture::from_env(),
             frame_log: capture::FrameLog::from_env(),
             held: Default::default(),
         };
         app.apply_layout(layout);
         app.gpu.set_timestamp_interval(u32::MAX);
-        if let Some(path) = app.options.actions.clone() {
-            match DesktopReplay::load(&path) {
-                Ok(replay) => app.replay = Some(replay),
-                Err(error) => app.error = Some(format!("Actions {}: {error}", path.display())),
-            }
-        }
         if let (Some(path), true) = (app.options.story.clone(), app.options.app) {
             // App mode opens the story once the window has its size (app_mode.rs); its engine and project load meanwhile
             app.prepare_standby(RuntimeOptions::from_native(&app.options, path));
@@ -1624,6 +1627,26 @@ mod tests {
             assert!(fitted.x <= available.x && fitted.y <= available.y);
             assert!((fitted.x / fitted.y - actual.x / actual.y).abs() < 0.0001);
         }
+    }
+
+    /// A `--actions` timeline is timed input events only: a row of another kind is refused with its place, where it was left out
+    /// without a word
+    #[test]
+    fn a_replay_takes_input_events_only() {
+        let folder = crate::test_dirs::unique("r-interface-replay");
+        std::fs::create_dir_all(&folder).unwrap();
+        let load = |text: &str| {
+            let path = folder.join("actions.json");
+            std::fs::write(&path, text).unwrap();
+            DesktopReplay::load(&path)
+        };
+        let replay = load(r#"[{"t": 0.5, "type": "up"}, {"t": 0.25, "type": "down", "button": 1}]"#).unwrap();
+        assert_eq!(replay.events, [(0.25, json!({"type": "down", "button": 1})), (0.5, json!({"type": "up"}))]);
+        let refused = |text: &str| load(text).err().unwrap();
+        assert!(refused(r#"[{"t": 0, "type": "up"}, {"cmd": "frame", "dt": 0.1}]"#).starts_with("row 2 has no \"type\""));
+        assert!(refused("{}").starts_with("expected an array"));
+        assert!(!refused("[").is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
