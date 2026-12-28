@@ -78,6 +78,8 @@ pub struct TextState {
     /// A caret on the place of whitespace a wrapped line carried to the next line (`Places::opens`) that Up / Down or a
     /// click put there: it shows at that next line's start, where any other move shows it at the previous line's end
     opener: Cell<Option<(InstanceId, f64)>>,
+    /// A script took the focused box's caret (CursorPosition -1): [`without_caret`]
+    no_caret: Cell<bool>,
 }
 
 // Undo and redo, measured in a 0.747 client (keys injected into a focused box, every case in a fresh box and twice;
@@ -283,6 +285,7 @@ fn set_cursor_with(cx: &Cx, id: InstanceId, cursor: f64, selection: Option<f64>,
     }
     let n = &cx.i.n;
     cx.i.text.opener.set(None);
+    cx.i.text.no_caret.set(false);
     internally(cx, || {
         if cx.number(id, n.CursorPosition) != Some(cursor) {
             cx.set(id, n.CursorPosition, Value::Number(cursor));
@@ -660,6 +663,7 @@ pub(crate) fn focus(cx: &Cx, id: InstanceId, capture: bool, input_object: Option
     }
     let n = &cx.i.n;
     cx.i.text.focused.set(Some(id));
+    cx.i.text.no_caret.set(false);
     crate::engine::layout::set_focused_box(cx.engine, Some(id));
     cx.i.text.holds_mouse.set(true);
     cx.i.text.last_blink_visible.set(None);
@@ -756,6 +760,13 @@ pub(crate) fn release(cx: &Cx) {
 
 // Keyboard
 
+/// Whether a script took the focused box's caret by writing CursorPosition -1. Measured in Studio 0.751 play tests (recording
+/// loopback/ri2_textbox_no_caret): the box reads as not focused (IsFocused, GetFocusedTextBox) with no FocusLost, typed text goes
+/// nowhere, and the next editing key finds the caret at the text's end, nothing selected, and the box focused again.
+pub(crate) fn without_caret(input: &Input) -> bool {
+    input.text.focused.get().is_some() && input.text.no_caret.get()
+}
+
 fn selection(cx: &Cx, id: InstanceId) -> Option<(f64, f64)> {
     let start = cx.number(id, cx.i.n.SelectionStart).unwrap_or(-1.0);
     let cursor = cx.number(id, cx.i.n.CursorPosition).unwrap_or(-1.0);
@@ -807,6 +818,9 @@ fn editable(cx: &Cx, id: InstanceId) -> bool {
 /// carriage returns and newlines in a single-line box too (measured: "\n", "\r" and "\r\n" sent as text input
 /// are inserted as they are); the Return key is what submits one.
 pub(crate) fn type_text(cx: &Cx, typed: &[u8]) {
+    if without_caret(cx.i) {
+        return;
+    }
     insert_text(cx, typed, false);
 }
 
@@ -912,6 +926,11 @@ pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: 
     let n = &cx.i.n;
     let value = cx.text(id);
     let len = value.len() as f64;
+    let edits = matches!(key_name, "Return" | "KeypadEnter" | "Backspace" | "Delete" | "Left" | "Right" | "Home" | "End" | "Up" | "Down")
+        || modifiers.ctrl && matches!(key_name, "A" | "C" | "X" | "V" | "Y" | "Z");
+    if edits && without_caret(cx.i) {
+        set_cursor(cx, id, len + 1.0, Some(-1.0));
+    }
     let cursor = cx.number(id, n.CursorPosition).unwrap_or(len + 1.0);
     let start = cx.number(id, n.SelectionStart).unwrap_or(-1.0);
     let range = selection(cx, id);
@@ -1077,7 +1096,7 @@ fn selection_rects(geo: &Geometry, from: f64, to: f64, opener: Option<f64>) -> V
 /// blinking on virtual time.
 pub(crate) fn visual(input: &Input, engine: &Engine, state: &State, layout: &Layout, id: InstanceId) -> Option<Map<String, Json>> {
     let focused = input.text.focused.get()?;
-    if focused != id || state.dom.get(id).is_none_or(|i| i.has(flags::DESTROYED)) {
+    if focused != id || without_caret(input) || state.dom.get(id).is_none_or(|i| i.has(flags::DESTROYED)) {
         return None;
     }
     let geo = geometry_of(input, engine, state, layout, id)?;
@@ -1193,40 +1212,45 @@ pub(crate) fn install(behaviors: &mut Behaviors, text_box: ClassId, input: &Rc<I
     }));
     let i = input.clone();
     behaviors.add_method(text_box, n.IsFocused, Rc::new(move |_, engine, id, _| {
-        let focused = i.focused_text_box(engine) == Some(id);
+        let focused = i.focused_text_box(engine) == Some(id) && !without_caret(&i);
         Ok(values([LuaValue::Boolean(focused)]))
     }));
-    // Measured: CursorPosition writes clamp to #Text + 1 (100 -> 14 for a 13-byte text)
-    let i = input.clone();
-    let setter: SetterFn = Rc::new(move |lua, engine, id, value| {
-        let number = match &value {
-            LuaValue::Number(n) => Some(*n),
-            LuaValue::Integer(n) => Some(*n as f64),
-            LuaValue::String(s) => lua.coerce_number(LuaValue::String(s.clone())).ok().flatten(),
-            _ => None,
-        };
-        let Some(number) = number else {
-            return raise(format!(
-                "Unable to assign property CursorPosition. number expected, got {}",
-                crate::engine::lua::typeof_value(engine, &value)
-            ));
-        };
-        let cx = Cx { lua, engine, i: &i };
-        let mut number = number.floor();
-        if number != -1.0 {
-            number = clamp(number, 1.0, cx.text(id).len() as f64 + 1.0);
-        }
-        // (measured: a caret a script puts on a carried whitespace's place shows at the previous line's end)
-        cx.i.text.opener.set(None);
-        cx.set(id, i.n.CursorPosition, Value::Number(number));
-        if focused_box(&cx) == Some(id) {
-            reset_blink(&cx, id);
-            // Measured: a script's caret write ends the undo run, an unchanged value too
-            history_break(&cx, id);
-        }
-        Ok(())
-    });
-    behaviors.add_setter(text_box, n.CursorPosition, setter);
+    // Measured: both keep -1 and clamp to 1 .. #Text + 1 (100 -> 14 for a 13-byte text; Studio 0.751, recording
+    // loopback/ri2_textbox_caret: 0 and -5 read 1, a SelectionStart of 9 in "abc" 4)
+    for (name, label) in [(n.CursorPosition, "CursorPosition"), (n.SelectionStart, "SelectionStart")] {
+        let i = input.clone();
+        let setter: SetterFn = Rc::new(move |lua, engine, id, value| {
+            let number = match &value {
+                LuaValue::Number(n) => Some(*n),
+                LuaValue::Integer(n) => Some(*n as f64),
+                LuaValue::String(s) => lua.coerce_number(LuaValue::String(s.clone())).ok().flatten(),
+                _ => None,
+            };
+            let Some(number) = number else {
+                return raise(format!("Unable to assign property {label}. number expected, got {}", crate::engine::lua::typeof_value(engine, &value)));
+            };
+            let cx = Cx { lua, engine, i: &i };
+            let mut number = number.floor();
+            if number != -1.0 {
+                number = clamp(number, 1.0, cx.text(id).len() as f64 + 1.0);
+            }
+            if name == i.n.SelectionStart {
+                cx.set(id, name, Value::Number(number));
+                return Ok(());
+            }
+            // (measured: a caret a script puts on a carried whitespace's place shows at the previous line's end)
+            cx.i.text.opener.set(None);
+            cx.set(id, name, Value::Number(number));
+            if focused_box(&cx) == Some(id) {
+                cx.i.text.no_caret.set(number == -1.0);
+                reset_blink(&cx, id);
+                // Measured: a script's caret write ends the undo run, an unchanged value too
+                history_break(&cx, id);
+            }
+            Ok(())
+        });
+        behaviors.add_setter(text_box, name, setter);
+    }
 }
 
 #[cfg(test)]

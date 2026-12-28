@@ -9937,6 +9937,66 @@ _G.A, _G.B, _G.C = Screen("A"), Screen("B"), Screen("C")
     assert_eq!(order(&engine), fresh(&engine), "after a frame added to A the order is the order collected anew");
     assert_eq!(part_of(&engine, "C"), Some(c_before), "C, untouched, keeps its part");
 }
+
+/// A caret or selection start a script puts out of the text, as Studio 0.751 has it (recordings loopback/ri2_textbox_caret and
+/// loopback/ri2_textbox_no_caret): both clamp to the text; -1 takes the caret, and with it the focus a script reads, until the next key
+#[test]
+fn a_caret_a_script_puts_out_of_the_text() {
+    let (lua, engine) = start(800.0, 600.0);
+    run(
+        &lua,
+        &engine,
+        r##"
+local UIS = game:GetService("UserInputService")
+local Gui = Instance.new("ScreenGui", game:GetService("CoreGui"))
+local Failures = {}
+for _, Case in {
+	{ 2, -1, "X", "abc 2 -1 true", "aXbc 3 -1 true" },
+	{ 0, -1, "Delete", "abc 1 -1 true", "bc 1 -1 true" },
+	{ -5, -1, "X", "abc 1 -1 true", "Xabc 2 -1 true" },
+	{ 3, 0, "X", "abc 3 1 true", "Xc 2 -1 true" },
+	{ 3, 0, "Left", "abc 3 1 true", "abc 1 -1 true" },
+	{ 3, -5, "Delete", "abc 3 1 true", "c 1 -1 true" },
+	{ 2, 9, "Delete", "abc 2 4 true", "a 2 -1 true" },
+	{ -1, -1, "X", "abc -1 -1 false", "abc -1 -1 false" },
+	{ -1, -1, "Delete", "abc -1 -1 false", "abc 4 -1 true" },
+	{ -1, -1, "Backspace", "abc -1 -1 false", "ab 3 -1 true" },
+	{ -1, -1, "Left", "abc -1 -1 false", "abc 3 -1 true" },
+	{ -1, 2, "X", "abc -1 2 false", "abc -1 2 false" },
+	{ -1, 2, "Delete", "abc -1 2 false", "abc 4 -1 true" },
+} do
+	local Box = Instance.new("TextBox")
+	Box.Size, Box.ClearTextOnFocus, Box.Text, Box.Parent = UDim2.fromOffset(300, 50), false, "abc", Gui
+	local Lost = 0
+	Box.FocusLost:Connect(function() Lost += 1 end)
+	local function At()
+		assert((UIS:GetFocusedTextBox() == Box) == Box:IsFocused(), "GetFocusedTextBox and IsFocused")
+		return `{Box.Text} {Box.CursorPosition} {Box.SelectionStart} {Box:IsFocused()}`
+	end
+	UpdateAll()
+	Box:CaptureFocus()
+	Box.CursorPosition = Case[1]
+	Box.SelectionStart = Case[2]
+	local Set = At()
+	if Case[3] == "X" then
+		Dispatch({ type = "text", text = "X" })
+	else
+		Dispatch({ type = "key", key = Case[3], down = true })
+		Dispatch({ type = "key", key = Case[3], down = false })
+	end
+	Flush()
+	local After = At()
+	if Set ~= Case[4] or After ~= Case[5] or Lost ~= 0 then
+		table.insert(Failures, `{Case[1]} {Case[2]} {Case[3]}: {Set}, {After}, lost {Lost}`)
+	end
+	Box:ReleaseFocus()
+	Box:Destroy()
+end
+assert(#Failures == 0, table.concat(Failures, " | "))
+"##,
+    );
+}
+
 /// UserInputService.JumpRequest fires as the player's own Humanoid's Jump comes on (Studio 0.751, recording loopback/ri2_jump_request)
 #[test]
 fn a_jump_request_is_the_players_own_jump() {

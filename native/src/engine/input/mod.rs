@@ -4325,7 +4325,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
         }));
         let i = input.clone();
         behaviors.add_method(uis, n.GetFocusedTextBox, method(move |lua, engine, _, _| {
-            Ok(values([match i.focused_text_box(engine) {
+            Ok(values([match i.focused_text_box(engine).filter(|_| !textbox::without_caret(&i)) {
                 Some(id) => instance_value(lua, engine, id)?,
                 None => LuaValue::Nil,
             }]))
