@@ -2201,6 +2201,21 @@ fn particles_json(ctx: &Ctx, id: InstanceId, record: &Record, parent: u32, clip:
     node
 }
 
+/// A node's image URIs that were not announced yet, added to `announced` and to `new_images`
+fn announce_images(node: &Map<String, Json>, announced: &mut FxHashSet<String>, new_images: &mut Vec<String>) {
+    let mut images = Vec::new();
+    node_images(node, announced, &mut images);
+    for image in images {
+        if !announced.contains(&image) {
+            if let Some(slot) = crate::assets::viewport_slot(&image) {
+                announced.retain(|old| crate::assets::viewport_slot(old) != Some(slot));
+            }
+            announced.insert(image.clone());
+            new_images.push(image);
+        }
+    }
+}
+
 /// A node's image URIs (`images`): its image, its particles' texture, its scroll bar images and their @2x variants.
 /// (`known`: URIs the caller will skip anyway; the node's own image is not copied for them)
 fn node_images(node: &Map<String, Json>, known: &FxHashSet<String>, images: &mut Vec<String>) {
@@ -2709,17 +2724,7 @@ impl Walk<'_, '_, '_, '_> {
             node.extend(dynamic);
         }
         entry.dynamic_keys = dynamic_keys;
-        let mut images = Vec::new();
-        node_images(&node, cache.announced, &mut images);
-        for image in images {
-            if !cache.announced.contains(&image) {
-                if let Some(slot) = crate::assets::viewport_slot(&image) {
-                    cache.announced.retain(|old| crate::assets::viewport_slot(old) != Some(slot));
-                }
-                cache.announced.insert(image.clone());
-                cache.new_images.push(image);
-            }
-        }
+        announce_images(&node, cache.announced, &mut cache.new_images);
         self.nodes.push(Json::Object(node));
         entry.built = true;
         entry.sent = true;

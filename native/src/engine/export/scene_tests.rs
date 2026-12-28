@@ -23,9 +23,10 @@ use std::{
 };
 
 use mlua::prelude::*;
+use rustc_hash::FxHashSet;
 use serde_json::{Map, Value as Json};
 
-use super::{build, retained::{Retained, Update}};
+use super::{build, node_images, retained::{Retained, Update}};
 use crate::engine::{
     Engine, Options,
     input::{self, hit, tests::{id_of, start_options, to_lua}},
@@ -38,12 +39,15 @@ use crate::engine::{
 struct Client {
     nodes: BTreeMap<u64, Map<String, Json>>,
     layers: Json,
+    /// Every image an update named: what the client was told to load
+    images: FxHashSet<String>,
 }
 
 impl Client {
     /// Applies `update` (runtime/session.luau's client merge); returns the rebuilt ids.
     fn apply(&mut self, update: Update) -> Result<Vec<u64>, String> {
         let mut rebuilt = Vec::new();
+        self.images.extend(update.images);
         for node in update.nodes {
             let Json::Object(mut node) = node else { return Err("node is not an object".into()) };
             let id = node.get("id").and_then(Json::as_u64).ok_or("node without id")?;
@@ -95,6 +99,13 @@ impl Client {
                     Json::Object(expected)
                 ));
             }
+        }
+        let mut images = Vec::new();
+        for node in self.nodes.values() {
+            node_images(node, &self.images, &mut images);
+        }
+        if let Some(image) = images.iter().find(|&image| !self.images.contains(image)) {
+            return Err(format!("{image} is drawn, no update named it to load"));
         }
         if self.layers != fresh["layers"] {
             return Err(format!("stale draw order:\n retained {}\n one-shot {}", self.layers, fresh["layers"]));
