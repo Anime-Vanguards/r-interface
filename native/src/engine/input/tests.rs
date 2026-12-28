@@ -6425,6 +6425,57 @@ fn hit_shapes_match_a_client() {
     }
 }
 
+/// The mouse leaving the window lets go of all it held over an object, as leaving it for another one does: a button a held
+/// ScrollingFrame kept the movement from (T1) gets no InputEnded
+#[test]
+fn the_mouse_leaving_the_window_ends_only_what_began() {
+    let (lua, engine) = start_with(800.0, 600.0, "play", None);
+    run(
+        &lua,
+        &engine,
+        r#"
+local PlayerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+local Gui = Instance.new("ScreenGui")
+Gui.IgnoreGuiInset = true
+local Under = Instance.new("TextButton")
+Under.Position, Under.Size = UDim2.fromOffset(60, 0), UDim2.fromOffset(140, 200)
+Under.Parent = Gui
+local Over = Instance.new("ScrollingFrame")
+Over.Size, Over.CanvasSize = UDim2.fromOffset(100, 200), UDim2.fromOffset(0, 2000)
+Over.ZIndex = 2
+Over.Parent = Gui
+Gui.Parent = PlayerGui
+local Log = {}
+for _, Name in { "InputBegan", "InputEnded" } do
+	Under[Name]:Connect(function(Object)
+		if Object.UserInputType == Enum.UserInputType.MouseMovement then
+			table.insert(Log, Name)
+		end
+	end)
+end
+local function Frames()
+	for _ = 1, 2 do
+		StepDisplay(1 / 60)
+		Flush()
+	end
+end
+Frames()
+Dispatch({ type = "move", x = 30, y = 50 })
+Dispatch({ type = "down", button = 1, x = 30, y = 50 })
+Frames()
+local Entered, Left = 0, 0
+Under.MouseEnter:Connect(function() Entered += 1 end)
+Under.MouseLeave:Connect(function() Left += 1 end)
+Dispatch({ type = "move", x = 80, y = 50 })
+Frames()
+Dispatch({ type = "leave" })
+Frames()
+assert(Entered == 1 and Left == 1, `entered {Entered}, left {Left}`)
+assert(#Log == 0, table.concat(Log, ","))
+"#,
+    );
+}
+
 /// Checks the objects of a set of data/studio/hit-shapes.json (`cases`) against the client's rows: their places and sizes, and
 /// in every row the points around both ends of the client's run and its middle (or five across a row it has none in)
 const HIT_SHAPES: &str = r##"

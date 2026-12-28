@@ -1443,6 +1443,13 @@ fn hidden_under(cx: &Cx, id: InstanceId, x: f64, y: f64) -> bool {
 
 /// The mouse left `id`
 fn mouse_left(cx: &Cx, id: InstanceId, x: f64, y: f64, movement: InstanceId) {
+    forget_hover(cx, id, x, y, movement);
+    cx.flush_one(id);
+}
+
+/// Everything held of the mouse over `id` goes, for another object or out of the window alike, and its events fire; the
+/// caller stores its GuiState
+fn forget_hover(cx: &Cx, id: InstanceId, x: f64, y: f64, movement: InstanceId) {
     cx.i.hovered_set.borrow_mut().remove(&id);
     cx.i.release_look.borrow_mut().remove(&id);
     cx.i.held_look.borrow_mut().remove(&id);
@@ -1460,7 +1467,6 @@ fn mouse_left(cx: &Cx, id: InstanceId, x: f64, y: f64, movement: InstanceId) {
             cx.fire(id, cx.i.n.InputEnded, vec![Value::Instance(movement)]);
         }
     }
-    cx.flush_one(id);
 }
 
 /// The mouse came to `id` where a held frame or a UIDragDetector's drag keeps the movement from it: Idle until a press it got ends
@@ -1793,17 +1799,7 @@ fn leave(cx: &Cx) -> LuaResult<()> {
     *cx.i.hovered.borrow_mut() = kept;
     cx.i.stale.borrow_mut().clear();
     for (id, _) in hovered {
-        cx.i.hovered_set.borrow_mut().remove(&id);
-        if cx.i.selected.get() == Some(id) {
-            cx.i.selection_hover.set(false);
-        }
-        cx.i.released_idle.borrow_mut().remove(&id);
-        cx.i.below_held.borrow_mut().remove(&id);
-        cx.i.touch(id);
-        if cx.alive(id) {
-            cx.fire(id, n.MouseLeave, vec![Value::Number(mouse.x), Value::Number(mouse.y)]);
-            cx.fire(id, n.InputEnded, vec![Value::Instance(movement)]);
-        }
+        forget_hover(cx, id, mouse.x, mouse.y, movement);
     }
     for (_, press) in cx.i.presses.borrow_mut().iter_mut() {
         press.clickable = false;
