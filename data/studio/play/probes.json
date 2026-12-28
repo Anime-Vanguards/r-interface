@@ -123,6 +123,15 @@
 				"parity/play_probe_014/2026-12-18-091056-28beb2"
 			]
 		},
+		"Camera/Shift Lock: Shift locks the mouse to the centre, puts the camera over the shoulder and has the character face the camera's way, and Shift again undoes it": {
+			"line": "before: mouse Default, RotationType MovementRelative, camera 0.00 to the right; Shift: mouse LockCenter, RotationType CameraRelative, camera 1.75 to the right; Shift again: mouse Default, RotationType MovementRelative, camera 0.00 to the right",
+			"source": "studio-automation automation/client/play_probe_015/20261228T001404Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_015/20261228T001404Z",
+				"automation/client/play_probe_015/20261228T002042Z"
+			]
+		},
 		"Character/WalkSpeed 16 walks 16 studs a second": {
 			"line": "speed 16.00, 32.13 studs in 2 s",
 			"studio": "Roblox Studio 0.751.0.7511587",
@@ -252,6 +261,24 @@
 			"recordings": [
 				"automation/client/play_probe_031/20261218T120823Z",
 				"automation/client/play_probe_031/20261218T144129Z"
+			]
+		},
+		"Roblox's player scripts/the touch jump button and thumbstick follow DevTouchMovementMode": {
+			"line": "DynamicThumbstick: DynamicThumbstickFrame and JumpButton; Thumbstick: JumpButton and ThumbstickFrame; DPad: DynamicThumbstickFrame and JumpButton; Thumbpad: DynamicThumbstickFrame and JumpButton; Scriptable: JumpButton",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_032/2026-12-27-235756-8b6bbf",
+				"parity/play_probe_032_again/2026-12-27-235821-cff5fa",
+				"parity/play_probe_032/2026-12-28-003348-838911",
+				"parity/play_probe_032_again/2026-12-28-003445-6025c2"
+			]
+		},
+		"Roblox's player scripts/GuiService.TouchControlsEnabled false hides the touch controls": {
+			"line": "TouchGui shown true, then TouchGui shown false",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_033/2026-12-24-042809-7ab3fe",
+				"parity/play_probe_033_again/2026-12-24-042937-8e9124"
 			]
 		},
 		"Roblox's player scripts/the default camera on a gamepad: Thumbstick2 turns it": {
@@ -727,29 +754,6 @@
 				"automation/client/play_probe_087/20261218T154325Z"
 			]
 		},
-		"Sound/PlaybackRegion bounds where a Sound plays": {
-			"disagree": [
-				"length 0.720, started at 0.000, ended after 0.052 s",
-				"length 0.720, started at 0.000, ended after 0.058 s",
-				"length 0.720, started at 0.050, ended after 0.078 s",
-				"length 0.720, started at 0.050, ended after 0.086 s",
-				"length 0.720, started at 0.050, ended after 0.084 s",
-				"length 0.720, started at 0.050, ended after 0.045 s",
-				"length 0.720, started at 0.050, ended after 0.054 s",
-				"length 0.720, started at 0.050, ended after 0.047 s"
-			],
-			"studio": "Roblox Studio 0.751.0.7511587",
-			"recordings": [
-				"parity/play_probe_088/2026-12-18-193840-612a29",
-				"parity/play_probe_088/2026-12-18-202512-d0df54",
-				"parity/play_probe_089/2026-12-23-201753-04526a",
-				"parity/play_probe_089/2026-12-23-201905-638a25",
-				"parity/play_probe_089/2026-12-23-213051-0401d4",
-				"parity/play_probe_089/2026-12-23-213118-ee1af6",
-				"parity/play_probe_089/2026-12-23-213149-e6e96c",
-				"parity/play_probe_089/2026-12-23-213418-517a3d"
-			]
-		},
 		"Sound/ListenerType after SetListener": {
 			"line": "after CFrame Camera, after ObjectPosition Camera",
 			"source": "studio-automation automation/client/play_probe_089/20261218T140031Z",
@@ -1000,20 +1004,54 @@
 				"automation/client/play_probe_118/20261224T033152Z"
 			]
 		},
-		"Roblox's player scripts/the touch jump button and thumbstick follow DevTouchMovementMode": {
-			"line": "DynamicThumbstick: DynamicThumbstickFrame and JumpButton; Thumbstick: JumpButton and ThumbstickFrame; Scriptable: JumpButton",
+		"Input/the type of every input: keys, typed text, the mouse, its wheel and a finger, with a TextBox focused and without": {
+			"line": "InputBegan Keyboard, MouseButton1, MouseButton2, MouseButton3, Touch; InputChanged MouseMovement, MouseWheel, TextInput, Touch; InputEnded Keyboard, MouseButton1, MouseButton2, MouseButton3, Touch; LastInputTypeChanged Keyboard, MouseButton1, MouseButton2, MouseButton3, MouseMovement, MouseWheel, TextInput, Touch",
 			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
-				"parity/play_probe_032/2026-12-24-042750-3775f1",
-				"parity/play_probe_032_again/2026-12-24-042919-b9b79a"
+				"parity/play_probe_118/2026-12-27-235326-afbc4b",
+				"parity/play_probe_118/2026-12-28-002741-ac3e72"
 			]
 		},
-		"Roblox's player scripts/GuiService.TouchControlsEnabled false hides the touch controls": {
-			"line": "TouchGui shown true, then TouchGui shown false",
+		"Input/gestures that go nowhere or both ways, and the SwipeDirection of each TouchSwipe they fire": {
+			"line": "a tap: none fired; held for a second: none fired; 300 px in two seconds: none fired; 300 px, then a rest: Right; 8 px: none fired; 300 px right and back: Left; 300 px up and back: Down; 300 px right, then 300 px up: Up; two fingers apart: none fired; two fingers together: none fired",
 			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
-				"parity/play_probe_033/2026-12-24-042809-7ab3fe",
-				"parity/play_probe_033_again/2026-12-24-042937-8e9124"
+				"parity/play_probe_119/2026-12-28-042542-ca4e0a",
+				"parity/play_probe_119/2026-12-28-042722-738ed6"
+			]
+		},
+		"Input/which keys move the selection, and the GuiNavigationDirection that SelectionGained and SelectionLost give": {
+			"line": "Up: B5 lost Up, B2 gained Up; Down: B5 lost Down, B8 gained Down; Left: B5 lost Left, B4 gained Left; Right: B5 lost Right, B6 gained Right; BackSlash: B5 lost None; A: B5 lost Left, B4 gained Left; D: B5 lost Right, B6 gained Right; S: B5 lost Down, B8 gained Down; W: B5 lost Up, B2 gained Up; Shift and Up: B5 lost Up, B2 gained Up; Shift and Down: B5 lost Down, B8 gained Down; Shift and Left: B5 lost Left, B4 gained Left; Shift and Right: B5 lost Right, B6 gained Right; Shift and W: B5 lost Up, B2 gained Up; Shift and A: B5 lost Left, B4 gained Left; Shift and S: B5 lost Down, B8 gained Down; Shift and D: B5 lost Right, B6 gained Right",
+			"source": "studio-automation automation/client/play_probe_120/20261227T235137Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_120/20261227T235137Z",
+				"automation/client/play_probe_120/20261228T001408Z"
+			]
+		},
+		"Teleport/every way a play test's server can ask for a teleport that fails, and ReserveServer: what the calls say, and which TeleportResult and TeleportState come": {
+			"line": "the calls: a place that is not there error Unable to look up the experience of the teleport destination., a server that ended error Unable to look up the experience of the teleport destination., a wrong access code error Unable to look up the experience of the teleport destination., a new reserved server error Unable to look up the experience of the teleport destination., no players error Invalid list of players for teleport., ReserveServer returned a string of 36 characters and a string of 0, the other error All players in teleport request are already in progress or throttled., one of two at once error Unable to look up the experience of the teleport destination., twelve in a row 12 times error All players in teleport request are already in progress or throttled.; the server hears: nothing; the client hears: nothing",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_121/2026-12-28-011122-a8cbfb",
+				"parity/play_probe_121/2026-12-28-011734-037b40"
+			]
+		},
+		"Teleport/teleports a player's own script asks for in a play test: what the calls say, and what the client and the server hear": {
+			"line": "Teleport returns, the client hears OnTeleport Failed and TeleportInitFailed Failure (Only teleports sent by the server are supported during play testing) for place 1 and server \"\", the server TeleportInitFailed Failure (Only teleports sent by the server are supported during play testing) for place 0 and no options; TeleportToPlaceInstance returns, the client hears OnTeleport Failed and TeleportInitFailed Failure (Only teleports sent by the server are supported during play testing) for place 1 and server \"00000000-0000-0000-0000-000000000000\", the server TeleportInitFailed Failure (Only teleports sent by the server are supported during play testing) for place 0 and no options, 2 in all; TeleportToSpawnByName returns, the client hears OnTeleport Failed and TeleportInitFailed Failure (Only teleports sent by the server are supported during play testing) for place 1 and server \"\", the server TeleportInitFailed Failure (Only teleports sent by the server are supported during play testing) for place 0 and no options, 3 in all",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_122/2026-12-28-011200-8ad8f3",
+				"parity/play_probe_122/2026-12-28-031143-66ca38",
+				"parity/play_probe_122/2026-12-28-032255-357b77"
+			]
+		},
+		"Sound/a PlaybackRegion three tenths of a second longer plays three tenths longer": {
+			"line": "0.3 s longer",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"parity/play_probe_123/2026-12-27-235512-5e82e4",
+				"parity/play_probe_123/2026-12-28-003021-afde6c"
 			]
 		}
 	}

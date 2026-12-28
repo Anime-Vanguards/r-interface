@@ -113,6 +113,81 @@ Setups["teleports"] = function()
 		Call("no such place", 1)
 	end)
 end
+Setups["teleports heard"] = function()
+	local Heard = {}
+	local function Hear(What)
+		table.insert(Heard, What)
+		workspace:SetAttribute("TeleportEvents", What .. (if #Heard > 1 then ", " .. #Heard .. " in all" else ""))
+	end
+	workspace:SetAttribute("TeleportEvents", "nothing")
+	game:GetService("TeleportService").TeleportInitFailed:Connect(function(_, Result, Message, PlaceId, Options)
+		Hear(string.format("TeleportInitFailed %s (%s) for place %s and %s", Result.Name, tostring(Message), tostring(PlaceId), if Options then string.format("server %q", Options.ServerInstanceId) else "no options"))
+	end)
+	Player.OnTeleport:Connect(function(State)
+		Hear("OnTeleport " .. State.Name)
+	end)
+end
+Setups["teleport results"] = function()
+	local Service = game:GetService("TeleportService")
+	local Said = {}
+	Setups["teleports heard"]()
+	local function Say(Name, Ok, Why)
+		table.insert(Said, Name .. " " .. (if Ok then "returned" else "error " .. tostring(Why)))
+		workspace:SetAttribute("Teleports", table.concat(Said, ", "))
+	end
+	local function To(Fields, Who)
+		local Options = Instance.new("TeleportOptions")
+		for Field, Value in Fields do
+			Options[Field] = Value
+		end
+		return pcall(function()
+			Service:TeleportAsync(1, Who or { Player }, Options)
+		end)
+	end
+	task.delay(4, function()
+		Say("a place that is not there", To({}))
+		Say("a server that ended", To({ ServerInstanceId = "00000000-0000-0000-0000-000000000000" }))
+		Say("a wrong access code", To({ ReservedServerAccessCode = "none" }))
+		Say("a new reserved server", To({ ShouldReserveServer = true }))
+		Say("no players", To({}, {}))
+		-- (a code is a secret: its kind and length only)
+		local Ok, Code, Id = pcall(function()
+			return Service:ReserveServer(1)
+		end)
+		if Ok then
+			table.insert(Said, string.format("ReserveServer returned a %s of %d characters and a %s of %d", typeof(Code), #tostring(Code), typeof(Id), #tostring(Id)))
+		else
+			Say("ReserveServer", Ok, Code)
+		end
+		local Left = 2
+		for _, Name in { "one of two at once", "the other" } do
+			task.spawn(function()
+				local Ok, Why = To({})
+				Say(Name, Ok, Why)
+				Left -= 1
+			end)
+		end
+		while Left > 0 do
+			task.wait()
+		end
+		local Answers, Times = {}, {}
+		for _ = 1, 12 do
+			local Ok, Why = To({})
+			local Answer = if Ok then "returned" else "error " .. tostring(Why)
+			if not Times[Answer] then
+				table.insert(Answers, Answer)
+			end
+			Times[Answer] = (Times[Answer] or 0) + 1
+		end
+		for Index, Answer in Answers do
+			Answers[Index] = Times[Answer] .. " times " .. Answer
+		end
+		table.insert(Said, "twelve in a row " .. table.concat(Answers, " and "))
+		workspace:SetAttribute("Teleports", table.concat(Said, ", "))
+		task.wait(6)
+		workspace:SetAttribute("TeleportsDone", true)
+	end)
+end
 Setups["teleport"] = function()
 	task.delay(4, function()
 		pcall(function()

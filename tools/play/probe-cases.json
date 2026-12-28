@@ -53,11 +53,11 @@
 		"tol": 0.3,
 		"setup": "wall behind"
 	},
-	"Camera/Shift lock: Shift locks the mouse to the centre and turns the character with the camera": {
+	"Camera/Shift Lock: Shift locks the mouse to the centre, puts the camera over the shoulder and has the character face the camera's way, and Shift again undoes it": {
 		"place": "roblox-scripts",
 		"tol": 0.02,
 		"settings": { "controlMode": "MouseLockSwitch" },
-		"left": "Only the player's own setting in Roblox's menu turns Shift Lock on, and no script may change that setting."
+		"note": "It takes the place of \"Shift lock: Shift locks the mouse to the centre and turns the character with the camera\". RotationType CameraRelative is what has the character face the camera's way; how it then turns is \"RotationType CameraRelative turns the character with the camera, whole at once\"."
 	},
 	"Character/WalkSpeed 16 walks 16 studs a second": {
 		"tol": 0.3
@@ -179,6 +179,34 @@
 		"setup": "speaker",
 		"sound": true
 	},
+	"Input/the type of every input: keys, typed text, the mouse, its wheel and a finger, with a TextBox focused and without": {
+		"covers": ["Enum.UserInputType.InputMethod"],
+		"note": "The reference says that no input of type InputMethod is fired: Roblox gives none for any of these, and neither may we."
+	},
+	"Input/gestures that go nowhere or both ways, and the SwipeDirection of each TouchSwipe they fire": {
+		"covers": ["Enum.SwipeDirection.None"],
+		"note": "No swipe has the direction None, one that ends where it began included; \"the SwipeDirection of a swipe at every 15 degrees\" has the others."
+	},
+	"Input/which keys move the selection, and the GuiNavigationDirection that SelectionGained and SelectionLost give": {
+		"covers": ["Enum.GuiNavigationDirection.Forward", "Enum.GuiNavigationDirection.Backward"],
+		"events": [
+			{ "f": 100, "key": "Tab", "down": true },
+			{ "f": 106, "key": "Tab", "down": false },
+			{ "f": 130, "key": "LeftShift", "down": true },
+			{ "f": 140, "key": "Tab", "down": true },
+			{ "f": 146, "key": "Tab", "down": false },
+			{ "f": 156, "key": "LeftShift", "down": false }
+		],
+		"note": "No key moves the selection in sequence, so nothing gives Forward or Backward."
+	},
+	"Teleport/every way a play test's server can ask for a teleport that fails, and ReserveServer: what the calls say, and which TeleportResult and TeleportState come": {
+		"covers": ["Enum.TeleportResult.Success", "Enum.TeleportResult.GameNotFound", "Enum.TeleportResult.GameEnded", "Enum.TeleportResult.GameFull", "Enum.TeleportResult.Unauthorized", "Enum.TeleportResult.Flooded", "Enum.TeleportResult.IsTeleporting", "Enum.TeleportState.WaitingForServer"],
+		"setup": "teleport results",
+		"note": "r-interface play is a Studio play test: no teleport leaves one, so each of these values comes in neither. What a player's own script gets is the next case."
+	},
+	"Teleport/teleports a player's own script asks for in a play test: what the calls say, and what the client and the server hear": {
+		"setup": "teleports heard"
+	},
 	"Teleport/TeleportAsync in a Studio play test fails with TeleportInitFailed": {
 		"setup": "teleport"
 	},
@@ -234,8 +262,8 @@
 	"Sound/a PlaybackRegion's TimePosition: where it starts, that it stays inside, and what it reads once ended": {
 		"sound": true
 	},
-	"Sound/PlaybackRegion bounds where a Sound plays": {
-		"tol": 0.02,
+	"Sound/a PlaybackRegion three tenths of a second longer plays three tenths longer": {
+		"note": "It asks what \"PlaybackRegion bounds where a Sound plays\" asked in seconds: how long one play of a short region takes differs from play to play in Roblox, 0.045 to 0.086 s in six takes, so takes of that case never agreed.",
 		"sound": true
 	},
 	"Sound/AudioPlayer.IsPlaying while a Play is scheduled, and after Cancel": {

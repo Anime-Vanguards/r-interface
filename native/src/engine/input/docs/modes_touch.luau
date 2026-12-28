@@ -250,6 +250,9 @@ MOVES.Thumbstick = function(Scene)
 	Drag(X + 240, Y - 30, 0, -60, 45)
 	Near(Flat(Scene.Root.Position - Before).Magnitude, 0, "how far a drag away from the thumbstick walked the player", 0.3)
 end
+-- (Studio shows the dynamic thumbstick's controls and no pad for the modes of these names: the play recording "the touch jump button and
+-- thumbstick follow DevTouchMovementMode". The reference says only that they change the controller)
+MOVES.DPad, MOVES.Thumbpad = MOVES.DynamicThumbstick, MOVES.DynamicThumbstick
 local DevMove = Any.DevTouchMovementMode
 -- (the reference doesn't say which controller the default one is: a drag low on the screen walks the player, and a tap doesn't)
 Case("TouchMovementMode.Default", "The default movement controller", function()
@@ -270,6 +273,8 @@ for Name, Quote in {
 	ClickToMove = "Change the movement controller to click to move",
 	DynamicThumbstick = "Change the movement controller to the dynamic thumbstick",
 	Thumbstick = "Change the movement controller to the classic thumbstick",
+	DPad = "Change the movement controller to the DPad",
+	Thumbpad = "Change the movement controller to the thumbpad",
 } do
 	Case(`TouchMovementMode.{Name}`, Quote, function()
 		Play({ DevTouchMovementMode = DevMove.UserChoice, ["Settings.TouchMovementMode"] = Any.TouchMovementMode[Name] }, MOVES[Name])

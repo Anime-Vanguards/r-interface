@@ -221,18 +221,22 @@ end)
 Probe("Camera", "DevCameraOcclusionMode Zoom pulls the camera in front of a wall behind it", PLAYER, "server: a wall 6 studs behind the character", function()
 	return string.format("%s, %.2f from the subject", Player.DevCameraOcclusionMode.Name, (Camera().CFrame.Position - Camera().Focus.Position).Magnitude)
 end)
-Probe("Camera", "Shift lock: Shift locks the mouse to the centre and turns the character with the camera", STARTER_PLAYER, "the player: Shift Lock Switch on, in Roblox's menu; keyboard: Shift, then mouse: move 200 px right", function()
+Probe("Camera", "Shift Lock: Shift locks the mouse to the centre, puts the camera over the shoulder and has the character face the camera's way, and Shift again undoes it", STARTER_PLAYER, "the player: Shift Lock Switch on, in Roblox's menu; keyboard: Shift, twice", function()
 	-- (the player has turned Shift Lock Switch on in Roblox's menu, which a script can't: the case's "settings")
-	Key(Enum.KeyCode.LeftShift)
-	Waits(0.2)
-	local Locked = UserInputService.MouseBehavior.Name
-	if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
-		Input():SendMouseDelta(Vector2.new(200, 0))
+	local Settings = UserSettings():GetService("UserGameSettings")
+	local Out = {}
+	local function Now(When)
+		local Frame = Camera().CFrame
+		local Aside = Frame.RightVector:Dot(Frame.Position - Root().Position)
+		table.insert(Out, string.format("%s mouse %s, RotationType %s, camera %.2f to the right", When, UserInputService.MouseBehavior.Name, Settings.RotationType.Name, if math.abs(Aside) < 0.005 then 0 else Aside))
 	end
-	Waits(0.5)
-	local Look = Camera().CFrame.LookVector
-	local Flat = Vector3.new(Look.X, 0, Look.Z).Unit
-	return string.format("mouse %s, facing along the camera %.2f", Locked, Root().CFrame.LookVector:Dot(Flat))
+	Now("before:")
+	for _, When in { "Shift:", "Shift again:" } do
+		Key(Enum.KeyCode.LeftShift)
+		Waits(0.5)
+		Now(When)
+	end
+	return table.concat(Out, "; ")
 end)
 
 -- Character controls
@@ -377,7 +381,7 @@ Probe("Roblox's player scripts", "the touch jump button and thumbstick follow De
 	local Out = {}
 	-- (only the server may write the mode)
 	local SetMode = game:GetService("ReplicatedStorage"):WaitForChild("SetTouchMode")
-	for _, Mode in { "DynamicThumbstick", "Thumbstick", "Scriptable" } do
+	for _, Mode in { "DynamicThumbstick", "Thumbstick", "DPad", "Thumbpad", "Scriptable" } do
 		SetMode:FireServer(Mode)
 		while Player.DevTouchMovementMode.Name ~= Mode do
 			Waits(0.1)
@@ -1029,21 +1033,6 @@ Probe("Sound", "PlayOnRemove plays a Sound when it is destroyed", SOUND, "none",
 	Waits(0.5)
 	return "Played fired " .. tostring(Played)
 end)
-Probe("Sound", "PlaybackRegion bounds where a Sound plays", SOUND, "none", function()
-	local S = Instance.new("Sound")
-	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
-	S.Parent = SoundService
-	if not S.IsLoaded then
-		S.Loaded:Wait()
-	end
-	S.PlaybackRegionsEnabled = true
-	S.PlaybackRegion = NumberRange.new(0.05, 0.1)
-	local Start = os.clock()
-	S:Play()
-	local First = S.TimePosition
-	S.Ended:Wait()
-	return string.format("length %.3f, started at %.3f, ended after %.3f s", S.TimeLength, First, os.clock() - Start)
-end)
 Probe("Sound", "ListenerType after SetListener", SOUND_SERVICE, "none", function()
 	SoundService:SetListener(Enum.ListenerType.CFrame, CFrame.new(1, 2, 3))
 	local A = Try(function()
@@ -1557,5 +1546,286 @@ Probe("Character", "walking up a 1 stud step", HUMANOID, "server: a block 1 stud
 	Waits(0.5)
 	C:Disconnect()
 	return string.format("%s, rose %.2f", if #States > 0 then table.concat(States, " ") else "no change of state", Root().Position.Y - Start)
+end)
+
+-- What no input, key or teleport gives: values the reference lists and Roblox never sends. Each probe tries every way there is and reads
+-- what came, so a value that is missing in Roblox's line and in ours is one neither gives
+Probe("Input", "the type of every input: keys, typed text, the mouse, its wheel and a finger, with a TextBox focused and without", UIS, "keyboard: Q, F6, Return; text: abc and Japanese; mouse: move, three buttons, wheel; touch: a tap and a drag", function()
+	local Seen = {}
+	for _, Event in { "InputBegan", "InputChanged", "InputEnded" } do
+		Seen[Event] = {}
+		UserInputService[Event]:Connect(function(Object)
+			Seen[Event][Object.UserInputType.Name] = true
+		end)
+	end
+	Seen.LastInputTypeChanged = {}
+	UserInputService.LastInputTypeChanged:Connect(function(Type)
+		Seen.LastInputTypeChanged[Type.Name] = true
+	end)
+	local Gui = Instance.new("ScreenGui")
+	local Box = Instance.new("TextBox")
+	Box.Size = UDim2.fromOffset(200, 50)
+	Box.Position = UDim2.fromOffset(40, 200)
+	Box.Text = ""
+	Box.ClearTextOnFocus = false
+	Box.Parent = Gui
+	Gui.Parent = Player.PlayerGui
+	Waits(0.2)
+	local At = Middle()
+	for _, Focused in { false, true } do
+		if Focused then
+			Box:CaptureFocus()
+			Waits(0.2)
+			Input():SendTextInput("abc")
+			Waits(0.1)
+			Input():SendTextInput("\u{306B}\u{307B}\u{3093}")
+			Waits(0.1)
+		end
+		Key(Enum.KeyCode.Q)
+		Key(Enum.KeyCode.F6)
+		Point(At)
+		Point(At + Vector2.new(20, 10))
+		for _, Button in { "MouseButton2", "MouseButton3", "MouseButton1" } do
+			Click(At, Enum.UserInputType[Button])
+		end
+		Wheel(At, 2)
+		for _, By in { 0, 60 } do
+			Input():SendTouch(1, Enum.UserInputState.Begin, At)
+			Waits(0.1)
+			if By > 0 then
+				Input():SendTouch(1, Enum.UserInputState.Change, At + Vector2.new(By, 0))
+				Waits(0.1)
+			end
+			Input():SendTouch(1, Enum.UserInputState.End, At + Vector2.new(By, 0))
+			Waits(0.2)
+		end
+	end
+	Box:CaptureFocus()
+	Waits(0.1)
+	Key(Enum.KeyCode.Return)
+	local Out = {}
+	for _, Event in { "InputBegan", "InputChanged", "InputEnded", "LastInputTypeChanged" } do
+		local Names = {}
+		for Name in Seen[Event] do
+			table.insert(Names, Name)
+		end
+		table.sort(Names)
+		table.insert(Out, Event .. " " .. (if #Names > 0 then table.concat(Names, ", ") else "nothing"))
+	end
+	return table.concat(Out, "; ")
+end)
+Probe("Input", "gestures that go nowhere or both ways, and the SwipeDirection of each TouchSwipe they fire", UIS, "touch: a tap, a hold, a slow drag, 8 px, 300 px and back, a corner, two fingers", function()
+	local Got = {}
+	UserInputService.TouchSwipe:Connect(function(Direction, Fingers)
+		table.insert(Got, Direction.Name .. (if Fingers == 1 then "" else " of " .. Fingers))
+	end)
+	local Center = Middle()
+	local Out = {}
+	-- each finger's way from its start, by the part of the gesture that is done; the gesture's steps of a sixtieth, and how long it
+	-- rests. A late frame slows a finger down, and a slow finger swipes nothing: a fast gesture is made again until its frames were on time
+	local function Try(Steps, Rest, Ways)
+		table.clear(Got)
+		local OnTime = true
+		local function Pause(Seconds)
+			local Start = os.clock()
+			Waits(Seconds)
+			OnTime = OnTime and os.clock() - Start < Seconds + 1 / 30
+		end
+		for Finger, Way in Ways do
+			Input():SendTouch(Finger, Enum.UserInputState.Begin, Center + Way(0))
+		end
+		for Step = 1, Steps do
+			Pause(1 / 60)
+			for Finger, Way in Ways do
+				Input():SendTouch(Finger, Enum.UserInputState.Change, Center + Way(Step / Steps))
+			end
+		end
+		if Rest > 0 then
+			Pause(Rest)
+		end
+		for Finger, Way in Ways do
+			Input():SendTouch(Finger, Enum.UserInputState.End, Center + Way(1))
+		end
+		Waits(0.5)
+		return OnTime
+	end
+	local function Gesture(Name, Fast, Steps, Rest, ...)
+		local Tries = 1
+		while not Try(Steps, Rest, { ... }) and Fast do
+			Tries += 1
+			assert(Tries <= 40, Name .. ": its frames were late 40 times")
+		end
+		table.insert(Out, Name .. ": " .. (if #Got > 0 then table.concat(Got, " then ") else "none fired"))
+	end
+	local function Right(Distance)
+		return function(Done)
+			return Vector2.new(Distance * Done, 0)
+		end
+	end
+	local function Still()
+		return Vector2.zero
+	end
+	Gesture("a tap", false, 1, 0.05, Still)
+	Gesture("held for a second", false, 1, 1, Still)
+	Gesture("300 px in two seconds", false, 120, 0, Right(300))
+	Gesture("300 px, then a rest", true, 10, 0.6, Right(300))
+	Gesture("8 px", true, 2, 0, Right(8))
+	-- (a swipe's direction is that of its last steps: these end well inside the way back and the corner's second leg)
+	Gesture("300 px right and back", true, 40, 0, function(Done)
+		return Vector2.new(300 * (1 - math.abs(2 * Done - 1)), 0)
+	end)
+	Gesture("300 px up and back", true, 40, 0, function(Done)
+		return Vector2.new(0, -300 * (1 - math.abs(2 * Done - 1)))
+	end)
+	Gesture("300 px right, then 300 px up", true, 40, 0, function(Done)
+		return Vector2.new(300 * math.min(2 * Done, 1), -300 * math.max(2 * Done - 1, 0))
+	end)
+	Gesture("two fingers apart", true, 12, 0, function(Done)
+		return Vector2.new(-60 - 120 * Done, 0)
+	end, function(Done)
+		return Vector2.new(60 + 120 * Done, 0)
+	end)
+	Gesture("two fingers together", true, 12, 0, function(Done)
+		return Vector2.new(-180 + 120 * Done, 0)
+	end, function(Done)
+		return Vector2.new(180 - 120 * Done, 0)
+	end)
+	return table.concat(Out, "; ")
+end)
+Probe("Input", "which keys move the selection, and the GuiNavigationDirection that SelectionGained and SelectionLost give", GUI_SERVICE, "keyboard: Tab, alone and with Shift, the other keys of a keyboard, then the arrows, W, A, S, D, Space and Return with Shift held", function()
+	local GuiService = game:GetService("GuiService")
+	local Gui = Instance.new("ScreenGui")
+	local Said, Center = {}, nil
+	for Index = 0, 8 do
+		local Button = Instance.new("TextButton")
+		Button.Name = "B" .. (Index + 1)
+		Button.Size = UDim2.fromOffset(60, 30)
+		Button.Position = UDim2.new(0.5, 80 * (Index % 3 - 1), 0.5, 50 * (Index // 3 - 1))
+		Button.SelectionGained:Connect(function(Direction)
+			table.insert(Said, Button.Name .. " gained " .. tostring(Direction and Direction.Name))
+		end)
+		Button.SelectionLost:Connect(function(Direction)
+			table.insert(Said, Button.Name .. " lost " .. tostring(Direction and Direction.Name))
+		end)
+		Button.Parent = Gui
+		Center = if Index == 4 then Button else Center
+	end
+	Gui.Parent = Player.PlayerGui
+	Waits(0.2)
+	local Out = {}
+	local function Try(Name, Send)
+		GuiService.SelectedObject = Center
+		Waits(0.05)
+		table.clear(Said)
+		Send()
+		Waits(0.05)
+		if #Said > 0 or GuiService.SelectedObject ~= Center then
+			table.insert(Out, Name .. ": " .. (if #Said > 0 then table.concat(Said, ", ") else "selected " .. tostring(GuiService.SelectedObject)))
+		end
+	end
+	-- (Tab is one of the keys the public SendKey refuses, as Roblox's own scripts use it: the case's "events" press it, alone, then with
+	-- Shift held)
+	Try("Tab, then Shift and Tab", function()
+		Waits(3)
+	end)
+	-- (left out: the other keys SendKey refuses, which are Escape, One, F7 and F9, and those that open the chat, fill the screen or record)
+	local Names = { "Backspace", "Return", "Space", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Up", "Down", "Left", "Right" }
+	for _, Name in { "Quote", "Comma", "Minus", "Period", "Semicolon", "Equals", "LeftBracket", "BackSlash", "RightBracket", "CapsLock", "LeftControl", "RightControl", "LeftAlt", "RightAlt", "RightShift", "F1", "F2", "F3", "F4", "F5", "F6", "F8", "F10" } do
+		table.insert(Names, Name)
+	end
+	for Letter in ("ABCDEFGHIJKLMNOPQRSTUVWXYZ"):gmatch(".") do
+		table.insert(Names, Letter)
+	end
+	for _, Digit in { "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine" } do
+		if Digit ~= "One" then
+			table.insert(Names, Digit)
+		end
+		table.insert(Names, "Keypad" .. Digit)
+	end
+	for _, Name in { "KeypadPeriod", "KeypadDivide", "KeypadMultiply", "KeypadMinus", "KeypadPlus", "KeypadEnter" } do
+		table.insert(Names, Name)
+	end
+	for _, Name in Names do
+		Try(Name, function()
+			Key(Enum.KeyCode[Name], 0.05)
+		end)
+	end
+	Press(Enum.KeyCode.LeftShift)
+	for _, Name in { "Up", "Down", "Left", "Right", "W", "A", "S", "D", "Space", "Return" } do
+		Try("Shift and " .. Name, function()
+			Key(Enum.KeyCode[Name], 0.05)
+		end)
+	end
+	Release(Enum.KeyCode.LeftShift)
+	GuiService.SelectedObject = nil
+	return if #Out > 0 then table.concat(Out, "; ") else "no key moves it"
+end)
+Probe("Teleport", "every way a play test's server can ask for a teleport that fails, and ReserveServer: what the calls say, and which TeleportResult and TeleportState come", TELEPORT, "server: TeleportAsync to a place that is not there, to a server that ended, with a wrong access code, to a new reserved server, without players, two at once and twelve in a row, and ReserveServer", function()
+	local Seen = {}
+	TeleportService.TeleportInitFailed:Connect(function(_, Result, Message, PlaceId, Options)
+		table.insert(Seen, string.format("TeleportInitFailed %s (%s) for place %s and %s", Result.Name, tostring(Message), tostring(PlaceId), if Options then string.format("server %q", Options.ServerInstanceId) else "no options"))
+	end)
+	Player.OnTeleport:Connect(function(State)
+		table.insert(Seen, "OnTeleport " .. State.Name)
+	end)
+	local Until = os.clock() + 60
+	repeat
+		Waits(0.5)
+	until workspace:GetAttribute("TeleportsDone") or os.clock() >= Until
+	return "the calls: " .. tostring(workspace:GetAttribute("Teleports")) .. "; the server hears: " .. tostring(workspace:GetAttribute("TeleportEvents")) .. "; the client hears: " .. (if #Seen > 0 then table.concat(Seen, ", ") else "nothing")
+end)
+Probe("Teleport", "teleports a player's own script asks for in a play test: what the calls say, and what the client and the server hear", TELEPORT, "none: Teleport, TeleportToPlaceInstance and TeleportToSpawnByName on the client", function()
+	local Seen, Out = {}, {}
+	TeleportService.TeleportInitFailed:Connect(function(_, Result, Message, PlaceId, Options)
+		table.insert(Seen, string.format("TeleportInitFailed %s (%s) for place %s and %s", Result.Name, tostring(Message), tostring(PlaceId), if Options then string.format("server %q", Options.ServerInstanceId) else "no options"))
+	end)
+	Player.OnTeleport:Connect(function(State)
+		table.insert(Seen, "OnTeleport " .. State.Name)
+	end)
+	Waits(1)
+	for _, Way in {
+		{ "Teleport", function()
+			TeleportService:Teleport(1)
+		end },
+		{ "TeleportToPlaceInstance", function()
+			TeleportService:TeleportToPlaceInstance(1, "00000000-0000-0000-0000-000000000000")
+		end },
+		{ "TeleportToSpawnByName", function()
+			TeleportService:TeleportToSpawnByName(1, "Start")
+		end },
+	} do
+		table.clear(Seen)
+		local Before = workspace:GetAttribute("TeleportEvents")
+		local Ok, Why = pcall(Way[2])
+		Waits(6)
+		local After = workspace:GetAttribute("TeleportEvents")
+		table.insert(Out, string.format("%s %s, the client hears %s, the server %s", Way[1], if Ok then "returns" else "raises " .. tostring(Why), if #Seen > 0 then table.concat(Seen, " and ") else "nothing", if After == Before then "nothing" else tostring(After)))
+	end
+	return table.concat(Out, "; ")
+end)
+Probe("Sound", "a PlaybackRegion three tenths of a second longer plays three tenths longer", SOUND, "none", function()
+	local S = Instance.new("Sound")
+	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+	S.Parent = SoundService
+	if not S.IsLoaded then
+		S.Loaded:Wait()
+	end
+	S.PlaybackRegionsEnabled = true
+	-- (one play's length hangs on the sound card's blocks and on the frame its end is heard in, 0.05 to 0.09 s for a region of 0.05: the
+	-- middle one of seven, and only the difference of the two)
+	local Times = { {}, {} }
+	for _ = 1, 7 do
+		for Index, Region in { NumberRange.new(0.1, 0.3), NumberRange.new(0.1, 0.6) } do
+			S.PlaybackRegion = Region
+			local Start = os.clock()
+			S:Play()
+			S.Ended:Wait()
+			table.insert(Times[Index], os.clock() - Start)
+			Waits(0.1)
+		end
+	end
+	table.sort(Times[1])
+	table.sort(Times[2])
+	return string.format("%.1f s longer", Times[2][4] - Times[1][4])
 end)
 return Probes
