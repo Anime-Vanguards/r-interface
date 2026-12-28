@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { withoutCookie } from "../../cli/assets.mjs";
+import { within } from "../within.mjs";
 
 export function findBrowser() {
 	const candidates = [process.env.R_INTERFACE_BROWSER];
@@ -84,12 +85,7 @@ export async function launch({ executable = findBrowser(), args = [] } = {}) {
 		},
 		// Evaluates `expression` in the page (awaiting a promise); returns its JSON value
 		async evaluate(expression, timeoutMs = 600000) {
-			const result = await Promise.race([
-				send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }),
-				sleep(timeoutMs).then(() => {
-					throw new Error(`evaluate timed out after ${timeoutMs} ms`);
-				}),
-			]);
+			const result = await within(timeoutMs, send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }), `evaluate timed out after ${timeoutMs} ms`);
 			if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
 			return result.result.value;
 		},
