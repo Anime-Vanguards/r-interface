@@ -5,7 +5,7 @@
 //   node tools/resources/history.mjs --github <owner/repo> [--branch main] [--limit 30] [--workload ...] [--metric ...]
 //
 // The files are what measure.mjs writes: --history appends a JSON line per run, --out a run file. A folder is searched
-// for both. --github downloads the "resource-figures" artifacts CI keeps for each run on main (with the gh CLI,
+// for both, its subfolders too; a run found in more than one file is one row. --github downloads the "resource-figures" artifacts CI keeps for each run on main (with the gh CLI,
 // signed in) and reads their history lines. --metric picks the columns (metric keys, metrics.mjs); the default is the
 // gated figures.
 
@@ -27,13 +27,26 @@ function parseArgs(argv) {
 // Every run in `file`: a history line has `workloads: { id: metrics }`, a run file `workloads: { id: { metrics } }`
 function readRuns(file) {
 	const stat = fs.statSync(file);
-	if (stat.isDirectory()) return fs.readdirSync(file).flatMap(name => /\.(jsonl|json)$/.test(name) ? readRuns(path.join(file, name)) : []);
+	if (stat.isDirectory()) return fs.readdirSync(file, { withFileTypes: true }).flatMap(entry => entry.isDirectory() || /\.(jsonl|json)$/.test(entry.name) ? readRuns(path.join(file, entry.name)) : []);
 	const text = fs.readFileSync(file, "utf8");
 	const records = file.endsWith(".jsonl") ? text.split("\n").filter(Boolean).map(line => JSON.parse(line)) : [JSON.parse(text)];
 	return records.filter(record => record.workloads).map(record => ({
 		date: record.date, commit: record.commit, platform: record.platform, where: record.where,
 		workloads: Object.fromEntries(Object.entries(record.workloads).map(([id, entry]) => [id, entry.metrics || entry])),
 	}));
+}
+
+// `runs` with each run once: measure.mjs writes a run to its --history line and its --out file with the same date, commit
+// and platform, and one folder can hold both
+function once(runs) {
+	const known = new Map();
+	for (const run of runs) {
+		const key = run.date ? JSON.stringify([run.date, run.commit, run.platform]) : run;
+		const first = known.get(key);
+		if (first) first.workloads = { ...run.workloads, ...first.workloads };
+		else known.set(key, run);
+	}
+	return [...known.values()];
 }
 
 function fromGitHub(repo, limit, branch) {
@@ -57,7 +70,7 @@ function fromGitHub(repo, limit, branch) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-let runs = args.github ? fromGitHub(args.github, args.limit, args.branch || "main") : args.files.flatMap(readRuns);
+const runs = once(args.github ? fromGitHub(args.github, args.limit, args.branch || "main") : args.files.flatMap(readRuns));
 if (!runs.length) {
 	console.error("usage: node tools/resources/history.mjs <history.jsonl | run.json | folder>... | --github <owner/repo>");
 	process.exit(2);

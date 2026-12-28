@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { check, entryFrom, readBaseline, tooNoisy, verdict, writeBaseline } from "./lib/budget.mjs";
+import { baselineEntries, check, entryFrom, readBaseline, tooNoisy, verdict, writeBaseline } from "./lib/budget.mjs";
 import { compare, watch } from "./lib/dirs.mjs";
 import { METRIC, METRICS, format } from "./lib/metrics.mjs";
 import { markdown, text } from "./lib/report.mjs";
@@ -76,6 +76,32 @@ test("a baseline entry holds the medians and the spread of its runs, and a rewri
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("a workload whose command failed in any run gets no baseline entry", () => {
+	const failedRun = { exitCode: 1, metrics: { ioWriteBytes: 3 } };
+	const { entries, failed } = baselineEntries(new Map([
+		["good", [result({ ioWriteBytes: 100 }), result({ ioWriteBytes: 110 })]],
+		["bad", [result({ ioWriteBytes: 100 }), failedRun]],
+	]), id => ({ commit: `of ${id}` }));
+	assert.deepEqual(Object.keys(entries), ["good"]);
+	assert.deepEqual(failed, ["bad"]);
+	assert.equal(entries.good.recorded.commit, "of good");
+	assert.equal(entries.good.metrics.ioWriteBytes, 105);
+});
+
+test("--check holds a run's figures against the baseline of the platform that measured them", () => {
+	const dir = temp("check");
+	const here = `${process.platform}-${process.arch}`;
+	const other = here === "linux-x64" ? "win32-x64" : "linux-x64";
+	const file = path.join(dir, "run.json");
+	const history = path.join(dir, "history.jsonl");
+	const id = SUITES.ci.workloads[0];
+	fs.writeFileSync(file, JSON.stringify({ suite: "ci", platform: other, commit: "c", date: "2026-01-01T00:00:00Z", where: "there", workloads: { [id]: { runs: [result({ ioWriteBytes: 1 })] } } }));
+	const checked = spawnSync(process.execPath, [path.join(HERE, "measure.mjs"), "--check", file, "--history", history], { encoding: "utf8" });
+	assert.match(checked.stdout, new RegExp(`the ${other} baseline`), checked.stderr);
+	assert.equal(JSON.parse(fs.readFileSync(history, "utf8")).platform, other);
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("folder accounting counts new, changed and deleted files, and what a run left behind", () => {
 	const before = new Map([["keep.bin", 10], ["gone.bin", 5], ["old.tmp", 1]]);
 	const after = new Map([["keep.bin", 12], ["new.bin", 100], ["stale.tmp", 3], ["old.tmp", 1]]);
@@ -96,6 +122,98 @@ test("folder accounting counts new, changed and deleted files, and what a run le
 	assert.equal(totals.diskGrowth, 1);
 	assert.equal(totals.peakDiskGrowth, 4096, "the sampled peak keeps the file deleted before the end");
 	assert.equal(totals.filesLeft, 1);
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a hard link takes no space of its own: a file's bytes count once, and not at all in a folder that only links to it", () => {
+	const dir = temp("links");
+	const [outside, state] = [path.join(dir, "outside"), path.join(dir, "state")];
+	for (const folder of [outside, state]) fs.mkdirSync(folder);
+	fs.writeFileSync(path.join(outside, "binary"), Buffer.alloc(8192));
+	const folders = watch([{ label: "state", dir: state, kind: "state" }]);
+	folders.start();
+	// a name of a file kept outside the folder (a service's link to its binary), and a file of the folder's own with two names
+	fs.linkSync(path.join(outside, "binary"), path.join(state, "service"));
+	fs.writeFileSync(path.join(state, "pack"), Buffer.alloc(1000));
+	fs.linkSync(path.join(state, "pack"), path.join(state, "pack-again"));
+	folders.sample();
+	const { totals, perFolder } = folders.finish();
+	assert.equal(totals.filesCreated, 3, "each name is a file of the folder");
+	assert.equal(totals.diskGrowth, 1000, "the linked binary takes nothing here, the folder's own file its bytes once");
+	assert.equal(totals.peakDiskGrowth, 1000);
+	assert.equal(perFolder[0].bytesAfter, 1000);
+	// a copy is a file of its own
+	fs.copyFileSync(path.join(outside, "binary"), path.join(state, "copy"));
+	assert.equal(folders.finish().totals.diskGrowth, 1000 + 8192);
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("hard links split across watched roots count once over their union and still report logical size changes", () => {
+	const dir = temp("multi-root-links");
+	const [outside, state, out] = [path.join(dir, "outside"), path.join(dir, "state"), path.join(dir, "out")];
+	for (const folder of [outside, state, out]) fs.mkdirSync(folder);
+	fs.writeFileSync(path.join(outside, "ext.bin"), Buffer.alloc(4096));
+	fs.writeFileSync(path.join(state, "existing.bin"), Buffer.alloc(1024));
+	fs.linkSync(path.join(state, "existing.bin"), path.join(out, "existing.bin"));
+
+	const folders = watch([
+		{ label: "state", dir: state, kind: "state" },
+		{ label: "out", dir: out, kind: "out" },
+	]);
+	folders.start();
+	// A new 8,192-byte file with one link in `state` and one link in `out` must count as 8,192 bytes (not 0).
+	fs.writeFileSync(path.join(state, "shared.bin"), Buffer.alloc(8192));
+	fs.linkSync(path.join(state, "shared.bin"), path.join(out, "shared.bin"));
+	// A file linked outside both watched roots still counts as 0 bytes across the watched union.
+	fs.linkSync(path.join(outside, "ext.bin"), path.join(state, "ext.bin"));
+	fs.linkSync(path.join(outside, "ext.bin"), path.join(out, "ext.bin"));
+	// Editing a pre-existing hard-linked file must register as changed on both paths via logical sizes.
+	fs.appendFileSync(path.join(state, "existing.bin"), Buffer.alloc(512));
+	folders.sample();
+	const { totals, perFolder } = folders.finish();
+	assert.equal(totals.filesCreated, 4, "two links of shared.bin plus two links of ext.bin");
+	assert.equal(totals.diskGrowth, 8192 + 512, "shared.bin counts once (8192) plus 512-byte growth of existing.bin");
+	assert.equal(totals.peakDiskGrowth, 8192 + 512);
+	assert.equal(perFolder[0].changed, 1, "state/existing.bin detected logical size change");
+	assert.equal(perFolder[1].changed, 1, "out/existing.bin detected logical size change");
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a file reached through two watched folders, or two spellings of one, takes its bytes once", () => {
+	const dir = temp("overlap");
+	const [outside, state, inner] = [path.join(dir, "outside"), path.join(dir, "state"), path.join(dir, "state", "inner")];
+	for (const folder of [outside, state, inner]) fs.mkdirSync(folder);
+	fs.writeFileSync(path.join(outside, "binary"), Buffer.alloc(8192));
+	// (the same folder in another case, where the file system folds case: one folder, spelled twice)
+	const shouted = path.join(dir, "STATE");
+	const folds = fs.existsSync(shouted);
+	const watched = [
+		{ label: "state", dir: state, kind: "state" },
+		// one folder inside another
+		{ label: "inner", dir: inner, kind: "out" },
+		// and the same folder once more
+		{ label: "again", dir: folds ? shouted : state, kind: "state" },
+	];
+	const folders = watch(watched);
+	folders.start();
+	fs.writeFileSync(path.join(state, "pack"), Buffer.alloc(1000));
+	fs.writeFileSync(path.join(inner, "result"), Buffer.alloc(300));
+	// a file of the folders' own with two names, both inside
+	fs.linkSync(path.join(inner, "result"), path.join(state, "result-again"));
+	// a name of a file kept outside: reached three times here, it is still one name of two
+	fs.linkSync(path.join(outside, "binary"), path.join(inner, "service"));
+	folders.sample();
+	const { totals, perFolder } = folders.finish();
+	assert.equal(totals.diskGrowth, 1000 + 300, "each file once, the linked binary not at all");
+	assert.equal(totals.peakDiskGrowth, 1000 + 300);
+	assert.deepEqual(perFolder.map(folder => folder.bytesAfter), [1300, 0, 0], "at the first folder that holds it");
+	// (each folder still lists every name it reaches: what was created is told per folder)
+	assert.deepEqual(perFolder.map(folder => folder.created), [4, 2, 4]);
+	// the folder inside alone: its own file's second name is outside it now, and so is the binary's
+	const alone = watch([watched[1]]);
+	alone.start();
+	fs.writeFileSync(path.join(inner, "more"), Buffer.alloc(50));
+	assert.equal(alone.finish().totals.diskGrowth, 50);
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -134,6 +252,21 @@ test("history prints a table per workload, oldest first, marking steps of more t
 	assert.equal(lines[0], "cold");
 	assert.match(lines[2], /^2026-01-01 00:00\s+aaaaaaa .* 100 MB$/);
 	assert.match(lines[3], /^2026-01-02 00:00\s+bbbbbbb .* 300 MB ↑$/);
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("history reads the folders inside a folder, and a run kept both as a file and as a history line once", () => {
+	const dir = temp("history-folders");
+	const run = (day, commit, bytes) => ({ date: `2026-01-0${day}T00:00:00.000Z`, commit, platform: "win32-x64", workloads: { cold: { ioWriteBytes: bytes } } });
+	for (const [name, record] of [["1", run(1, "aaaaaaaaa", 100 << 20)], ["2", run(2, "bbbbbbbbb", 110 << 20)]]) {
+		fs.mkdirSync(path.join(dir, name));
+		fs.writeFileSync(path.join(dir, name, "history.jsonl"), `${JSON.stringify(record)}\n`);
+		fs.writeFileSync(path.join(dir, name, "run.json"), JSON.stringify({ ...record, workloads: { cold: { metrics: record.workloads.cold, runs: [] } } }));
+	}
+	const printed = spawnSync(process.execPath, [path.join(HERE, "history.mjs"), dir, "--metric", "ioWriteBytes"], { encoding: "utf8" });
+	assert.equal(printed.status, 0, printed.stderr);
+	const rows = printed.stdout.trim().split("\n").slice(2);
+	assert.deepEqual(rows.map(row => row.slice(18, 25)), ["aaaaaaa", "bbbbbbb"]);
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 

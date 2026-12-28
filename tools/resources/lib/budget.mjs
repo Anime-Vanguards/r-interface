@@ -77,6 +77,18 @@ export function entryFrom(results, recorded) {
 	return { recorded: { ...recorded, runs: results.length }, metrics, spread };
 }
 
+// What a baseline takes of `results` (a Map of workload id -> its runs): an entry per workload, with `recorded(id)` saying
+// where it comes from, and in `failed` the workloads of which a run's command failed. A failed command's figures say
+// nothing about the workload, so they are never recorded.
+export function baselineEntries(results, recorded) {
+	const entries = {}, failed = [];
+	for (const [id, runs] of results) {
+		if (runs.some(run => run.exitCode !== 0)) failed.push(id);
+		else entries[id] = entryFrom(runs, recorded(id));
+	}
+	return { entries, failed };
+}
+
 // Writes `entries` ({ workload: entry }) for `platform` into the baseline file, keeping every other platform's,
 // workload's and tolerance's entries as they are
 export function writeBaseline(file, platform, entries) {

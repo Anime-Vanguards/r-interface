@@ -35,7 +35,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { measure } from "./lib/tree.mjs";
 import { watch } from "./lib/dirs.mjs";
-import { check, entryFrom, median, platformKey, readBaseline, tooNoisy, verdict, writeBaseline } from "./lib/budget.mjs";
+import { check, baselineEntries, median, platformKey, readBaseline, tooNoisy, verdict, writeBaseline } from "./lib/budget.mjs";
 import { markdown, text } from "./lib/report.mjs";
 import * as suite from "./suite.mjs";
 
@@ -88,7 +88,7 @@ function where(args, held) {
 function baseEnv() {
 	const env = {};
 	for (const [key, value] of Object.entries(process.env)) {
-		if (/^(r-interface|REE|ROR)_/i.test(key) || /^CARGO_/i.test(key)) continue;
+		if (/^(R_INTERFACE|R_ENGINE|R_OBJECT)_/i.test(key) || /^CARGO_/i.test(key)) continue;
 		env[key] = value;
 	}
 	return env;
@@ -129,6 +129,8 @@ async function runOnce(workload, context) {
 		missing: result.missing,
 	};
 }
+
+const notRecorded = id => `${id}: not recorded, its command failed`;
 
 function summarize(runs) {
 	const metrics = {};
@@ -182,16 +184,19 @@ async function main() {
 	if (args["write-baseline"] && args.from) {
 		const files = args.from.split(",");
 		const runs = files.map(file => JSON.parse(fs.readFileSync(file, "utf8")));
-		const entries = {};
+		const results = new Map();
 		for (const id of chosen) {
-			const results = runs.flatMap(run => run.workloads?.[id]?.runs || []);
-			if (!results.length) continue;
-			const first = runs.find(run => run.workloads?.[id]);
-			entries[id] = entryFrom(results, { commit: first.commit, date: first.date, where: first.where });
+			const found = runs.flatMap(run => run.workloads?.[id]?.runs || []);
+			if (found.length) results.set(id, found);
 		}
+		const { entries, failed } = baselineEntries(results, id => {
+			const first = runs.find(run => run.workloads?.[id]);
+			return { commit: first.commit, date: first.date, where: first.where };
+		});
+		for (const id of failed) console.error(notRecorded(id));
 		writeBaseline(BASELINE, runs[0].platform || platform, entries);
 		console.log(`baseline.json: ${Object.keys(entries).length} workloads recorded for ${runs[0].platform || platform} from ${files.length} run files`);
-		return 0;
+		return failed.length ? 1 : 0;
 	}
 
 	const repeat = saved ? 0 : Math.max(1, Number(args.repeat) || 1);
@@ -229,7 +234,9 @@ async function main() {
 
 	const commit = saved ? saved.commit : process.env.GITHUB_SHA || git("rev-parse", "HEAD");
 	const date = saved ? saved.date : new Date().toISOString();
-	const run = { suite: suiteName, platform: saved?.platform || platform, commit, date, where: saved?.where || where(args, cpus), cpus: saved?.cpus || cpus || os.availableParallelism(), workloads: {} };
+	// (figures read with --check are the machine's that measured them: its baseline is the one they go against)
+	const measuredOn = saved?.platform || platform;
+	const run = { suite: suiteName, platform: measuredOn, commit, date, where: saved?.where || where(args, cpus), cpus: saved?.cpus || cpus || os.availableParallelism(), workloads: {} };
 	for (const [id, runs] of results) run.workloads[id] = { metrics: summarize(runs).metrics, runs: runs.map(({ metrics, exitCode, folders, perProcess, leftRunningNames }) => ({ metrics, exitCode, folders, perProcess, leftRunningNames })) };
 
 	const compare = args.compare || "baseline";
@@ -237,8 +244,8 @@ async function main() {
 	let bases = {};
 	const overrides = readBaseline(BASELINE).tolerances || {};
 	if (compare === "baseline") {
-		bases = readBaseline(BASELINE).platforms?.[platform] || {};
-		against = `the ${platform} baseline in tools/resources/baseline.json`;
+		bases = readBaseline(BASELINE).platforms?.[measuredOn] || {};
+		against = `the ${measuredOn} baseline in tools/resources/baseline.json`;
 	} else if (compare !== "none") {
 		const other = JSON.parse(fs.readFileSync(compare, "utf8"));
 		for (const [id, entry] of Object.entries(other.workloads || {})) bases[id] = { metrics: entry.metrics };
@@ -250,24 +257,20 @@ async function main() {
 		const rows = check(result, bases[id], overrides);
 		checked.push({ workload: byId.get(id), rows, result, verdict: verdict(rows, result) });
 	}
-	const report = { suite: suiteName, platform, against, checked };
+	const report = { suite: suiteName, platform: measuredOn, against, checked };
 	console.log(text(report));
 	if (args.summary) fs.appendFileSync(args.summary, markdown(report));
 	if (args.out) fs.writeFileSync(args.out, `${JSON.stringify(run, null, "\t")}\n`);
-	if (args.history) fs.appendFileSync(args.history, `${JSON.stringify({ suite: suiteName, platform, commit, date, where: run.where, workloads: Object.fromEntries(Object.entries(run.workloads).map(([id, entry]) => [id, entry.metrics])) })}\n`);
+	if (args.history) fs.appendFileSync(args.history, `${JSON.stringify({ suite: suiteName, platform: measuredOn, commit, date, where: run.where, workloads: Object.fromEntries(Object.entries(run.workloads).map(([id, entry]) => [id, entry.metrics])) })}\n`);
 
 	if (args["write-baseline"]) {
-		const entries = {};
-		for (const [id, runs] of results) {
-			if (runs.some(result => result.exitCode !== 0)) {
-				console.error(`${id}: not recorded, its command failed`);
-				continue;
-			}
-			entries[id] = entryFrom(runs, { commit, date: date.slice(0, 10), where: run.where });
-			for (const noisy of tooNoisy(entries[id], overrides)) console.error(`${id}: ${noisy.key} varied ${noisy.spread}x between runs, more than its budget allows (${noisy.ratio}x): it may flake`);
+		const { entries, failed } = baselineEntries(results, () => ({ commit, date: date.slice(0, 10), where: run.where }));
+		for (const id of failed) console.error(notRecorded(id));
+		for (const [id, entry] of Object.entries(entries)) {
+			for (const noisy of tooNoisy(entry, overrides)) console.error(`${id}: ${noisy.key} varied ${noisy.spread}x between runs, more than its budget allows (${noisy.ratio}x): it may flake`);
 		}
-		writeBaseline(BASELINE, platform, entries);
-		console.log(`baseline.json: ${Object.keys(entries).length} workloads recorded for ${platform} (${repeat} runs each)`);
+		writeBaseline(BASELINE, measuredOn, entries);
+		console.log(`baseline.json: ${Object.keys(entries).length} workloads recorded for ${measuredOn} (${repeat} runs each)`);
 	}
 	if (!args.keep && !saved) fs.rmSync(work, REMOVE_WORK);
 	else if (!saved) console.error(`kept the run's folders in ${work}`);
