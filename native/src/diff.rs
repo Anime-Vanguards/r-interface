@@ -136,12 +136,17 @@ fn describe(node: &Json, notes: Option<&Vec<String>>, scale: f64) -> String {
         let value = if matches!(shown_text, Json::Null) { String::new() } else { shown_text.text() }.replace('\n', "\\n");
         let length: usize = value.chars().map(char::len_utf16).sum();
         let cut = if length > 60 { format!("{}...", crate::js::slice_start(&value, 57)) } else { value };
+        // (TextBounds as a script reads it: the scene's own where it is not the laid-out size, else that size in whole
+        // logical px, rounded up)
+        let bounds: Vec<f64> = match text.get("bounds").items() {
+            [] => ["width", "height"].map(|side| f64::from((number(text.get(side)) / scale) as f32).ceil()).to_vec(),
+            given => given.iter().map(number).collect(),
+        };
         parts.push(format!(
-            "text={} size={} bounds={}x{}",
+            "text={} size={} bounds={}",
             serde_json::to_string(&cut).expect("a string"),
             shown(text, "textSize"),
-            round(number(text.get("width")) / scale),
-            round(number(text.get("height")) / scale)
+            bounds.into_iter().map(round).collect::<Vec<_>>().join("x")
         ));
     }
     let path = node.get("path2d");
@@ -216,7 +221,7 @@ pub fn diff_renders(a: &Path, b: &Path, out: &Path) -> Result<(Vec<String>, Json
     let mut picture = Vec::with_capacity(pa.as_raw().len());
     let mut changed = 0usize;
     for (x, y) in pa.as_raw().chunks_exact(4).zip(pb.as_raw().chunks_exact(4)) {
-        let d = (0..3).map(|channel| (x[channel] as i32 - y[channel] as i32).abs()).max().unwrap();
+        let d = x.iter().zip(y).map(|(&x, &y)| (i32::from(x) - i32::from(y)).abs()).max().unwrap();
         if d > 0 {
             changed += 1;
         }
@@ -364,6 +369,33 @@ mod tests {
         let node = Json::parse(r#"{"class": "Frame", "name": "Box", "rect": [0.005, 1.234, 2, 3], "bg": {"color": [1, 0, 0.5], "transparency": 0.25}, "corner": [4, 4.5], "rotation": 12.345}"#).unwrap();
         assert_eq!(describe(&node, Some(&vec!["culled, not drawn: x".into()]), 1.0), "Frame Box [0.01, 1.23, 2, 3] rot=12.35 bg=#ff0080@0.75 corner=4/4.5 [culled, not drawn: x]");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pixel that only its alpha tells apart differs: black where the other render is transparent
+    #[test]
+    fn a_pixel_that_only_its_alpha_tells_apart_differs() {
+        let dir = std::env::temp_dir().join(format!("r-interface-diff-alpha-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        for (side, pixels) in [(&a, [[0, 0, 0, 255], [0, 0, 0, 0]]), (&b, [[0, 0, 0, 0], [0, 0, 0, 0]])] {
+            scene(side, r#"{"id": 1, "name": "Gui", "path": "Gui", "class": "ScreenGui", "rect": [0, 0, 2, 1]}"#);
+            png(side, &pixels);
+        }
+        let (changes, pixels) = diff_renders(&a, &b, &dir.join("diff.png")).unwrap();
+        assert!(changes.is_empty(), "{changes:?}");
+        assert_eq!(pixels.get("changed").as_f64(), Some(1.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The bounds a node's line shows are the TextBounds a script reads: the scene's own, else whole logical px, rounded up
+    #[test]
+    fn text_bounds_are_the_ones_a_script_reads() {
+        let bounds = |text: &str| {
+            let node = Json::parse(&format!(r#"{{"class": "TextLabel", "name": "A", "rect": [0, 0, 1, 1], "text": {{"textSize": 14, {text}}}, "props": {{"text": "x"}}}}"#)).unwrap();
+            describe(&node, None, 2.0).rsplit_once("bounds=").unwrap().1.to_string()
+        };
+        assert_eq!(bounds(r#""width": 60.5, "height": 27"#), "31x14");
+        assert_eq!(bounds(r#""width": 60.5, "height": 27, "bounds": [40, 16]"#), "40x16");
     }
 
     /// `--help` and `-h` print the usage and return 0 before anything runs: no render starts and no output folder is made

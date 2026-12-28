@@ -292,7 +292,7 @@ export function diffRenders(targetA, targetB, args = {}) {
 	const out = new PNG({ width: pa.width, height: pa.height });
 	let changed = 0;
 	for (let i = 0; i < pa.data.length; i += 4) {
-		const d = Math.max(Math.abs(pa.data[i] - pb.data[i]), Math.abs(pa.data[i + 1] - pb.data[i + 1]), Math.abs(pa.data[i + 2] - pb.data[i + 2]));
+		const d = Math.max(Math.abs(pa.data[i] - pb.data[i]), Math.abs(pa.data[i + 1] - pb.data[i + 1]), Math.abs(pa.data[i + 2] - pb.data[i + 2]), Math.abs(pa.data[i + 3] - pb.data[i + 3]));
 		if (d > 0) changed++;
 		const gray = Math.round((pa.data[i] + pa.data[i + 1] + pa.data[i + 2]) / 12);
 		out.data[i] = d > 0 ? 255 : gray;

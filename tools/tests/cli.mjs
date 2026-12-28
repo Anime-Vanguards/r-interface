@@ -710,6 +710,24 @@ end
 	console.log("CLI inspect crop: PASS (named node before substring matches, inside the image before outside, outside is an error, a default name every OS keeps)");
 }
 
+// inspect diff: a pixel that only its alpha tells apart (black, transparent) differs
+{
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-inspect-diff-"));
+	const render = (name, alpha) => {
+		const png = new PNG({ width: 2, height: 1 });
+		png.data.set([0, 0, 0, alpha, 0, 0, 0, 0]);
+		fs.mkdirSync(path.join(dir, name));
+		fs.writeFileSync(path.join(dir, name, "render.png"), PNG.sync.write(png));
+		fs.writeFileSync(path.join(dir, name, "scene.json"), JSON.stringify({ viewport: { width: 2, height: 1, scale: 1 }, nodes: [{ id: 1, name: "Gui", path: "Gui", class: "ScreenGui", rect: [0, 0, 2, 1] }] }));
+		return path.join(dir, name);
+	};
+	const result = spawnSync(process.execPath, ["cli/inspect.mjs", "diff", render("a", 255), render("b", 0)], { cwd: root, encoding: "utf8", windowsHide: true });
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /pixels: 1 of 2 differ/);
+	fs.rmSync(dir, { recursive: true, force: true });
+	console.log("CLI inspect diff: PASS (a pixel that only its alpha tells apart differs)");
+}
+
 // --actions: a bad list is a usage error before anything runs (exit 64, no output directory);
 // click / drag by node path (located when the action runs), and a path that matches nothing fails
 // the render by name. --isolated / R_INTERFACE_ISOLATED: the render service client neither starts nor contacts one.
