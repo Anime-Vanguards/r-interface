@@ -134,13 +134,17 @@ for __r_interface_i = 0, __r_interface_length - 1, 3 do
 end
 _G.__R_INTERFACE_RESULT = buffer.tostring(__r_interface_out)
 return #_G.__R_INTERFACE_RESULT`;
-		const length = Number(await call(wrapped));
+		const reported = String(await call(wrapped)).trim();
+		if (!/^\d+$/.test(reported)) throw new Error(`the Studio MCP bridge did not give the result's length: ${reported.slice(0, 200) || "nothing"}`);
+		const length = Number(reported);
 		const parts = [];
 		for (let start = 1; start <= length; start += 90000) {
 			parts.push(await call(`return string.sub(_G.__R_INTERFACE_RESULT, ${start}, ${start + 89999})`));
 		}
 		await call("_G.__R_INTERFACE_RESULT = nil return 0");
-		const bytes = Buffer.from(parts.join(""), "base64");
+		const encoded = parts.join("");
+		if (encoded.length !== length) throw new Error(`the Studio MCP bridge gave ${encoded.length} of the result's ${length} characters`);
+		const bytes = Buffer.from(encoded, "base64");
 		return { text: bytes.toString("utf8"), bytes, studio: target };
 	});
 }
