@@ -18,16 +18,16 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Three jobs for the code, so that none comes near its time limit when it finds no build cache. The tests and the program are
+# two builds of the engine: the tests' Luau VM checks itself (native/Cargo.toml, luau-asserts). One job compiled both, one after
+# the other, and played the page's scenes between them: from nothing that took over an hour (2026-12-28, cancelled in the
+# second build). From nothing the tests compile for about 30 minutes, the program for 16 to 26.
 jobs:
   test:
     if: ${{ !github.event.repository.private }}
-    name: Build and test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Rust tests
+    runs-on: windows-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
     env:
       R_INTERFACE_FREETYPE_SRC: ${{ github.workspace }}/.cache/native-app/source/freetype-2.14.2
     steps:
@@ -52,10 +52,15 @@ jobs:
             esac
           done
           rustup toolchain list
+      # One cache for both builds. The tests store it, when they fail too: without that, a red main compiles everything in every
+      # run. The build below only reads it: beside the Release workflow's caches there is no room for a second one, as GitHub
+      # keeps 10 GB for a repository and drops the cache that was not read for longest.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: native
+          shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: Install npm packages
         run: npm ci
       - name: Download FreeType
@@ -78,46 +83,65 @@ jobs:
         env:
           R_INTERFACE_PARITY_RECORDS: ${{ runner.temp }}/parity-records
         run: cargo test --release --locked --lib --test image_math -- --skip engine::input::tests::textbox_focus_caret_and_editing --skip render::gpu::tests::native_gpu_quad_alpha_texture_groups_and_clipped_glyph --skip render::gpu::tests::partial_redraws_match_whole_frames --skip render::image_records::tests::native_snapped_image_pixels_match_canonical_canvas --skip render::scene_draw::tests::a_turned_shapes_square_corner_has_hard_edges --skip render::gpu::tests::a_turned_glyph_layer_has_hard_edges --skip render::gpu::tests::a_straight_text_layer_blends_as_a_client_blends_text --skip render::scene_draw::tests::a_whole_turn_is_drawn_as_a_turned_quad --skip render::image_records::tests::a_turned_pixelated_strip_on_a_texel_boundary_takes_the_texel_above --skip render::gpu::tests::a_turned_shapes_corners_are_studios --skip render::gpu::tests::a_strokes_border_offset_is_studios --skip render::gpu::tests::an_empty_objects_strokes_are_studios --skip render::gpu::tests::an_unturned_groups_corners_are_studios
-      # The parity page (tools/parity-page/README.md): what the parity tests above found, the Play scenarios
-      # played in r-interface play with the r-interface that step built (tools/play/README.md) and the interface scenes
-      # recorded in Studio, run in it (tools/studio-recordings/README.md), as parity.json, the scenarios'
-      # steps as results.json and a static page, kept as the parity-page artifact that the pages job publishes from main.
-      # collect.mjs reads r-engine's and r-object's published parity.json to check the links from a failing step to its causes.
-      - name: Build the parity page
-        if: ${{ !cancelled() }}
-        env:
-          SITE: ${{ runner.temp }}/parity-page
-        run: |
-          node --test tools/parity-page/test.mjs tools/parity-page/collect.test.mjs tools/studio-recordings/test.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tools/play/run.mjs --engine native/target/release/r-interface.exe --out "${{ runner.temp }}/parity-records/play.json"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # (the scenes' open fonts, for this command alone: the steps around it run as on a machine without fonts)
-          node tools/studio-recordings/fonts.mjs --out "${{ runner.temp }}/open-fonts"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:R_INTERFACE_ROBLOX_CONTENT = "${{ runner.temp }}/open-fonts"
-          node tools/studio-recordings/run.mjs --engine native/target/release/r-interface.exe --out "${{ runner.temp }}/parity-records/studio-recordings.json" --pixels
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:R_INTERFACE_ROBLOX_CONTENT = $null
-          node tools/parity-page/collect.mjs --records "${{ runner.temp }}/parity-records" --out "${{ runner.temp }}/parity.json" --results "${{ runner.temp }}/results.json"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tools/parity-page/build.mjs --data "${{ runner.temp }}/parity.json" --results "${{ runner.temp }}/results.json" --out $env:SITE
-          exit $LASTEXITCODE
-      - name: Keep the parity page
+      - name: Keep what the parity tests found
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: parity-page
-          path: ${{ runner.temp }}/parity-page
-          include-hidden-files: true
+          name: parity-records
+          path: ${{ runner.temp }}/parity-records
           retention-days: 7
           if-no-files-found: error
-      # The plain release build of the default features. The test step built all of it already, so
-      # this finds it fresh; it still builds whatever a failed test step left out.
+
+  build:
+    if: ${{ !github.event.repository.private }}
+    name: Build and resource budgets
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      R_INTERFACE_FREETYPE_SRC: ${{ github.workspace }}/.cache/native-app/source/freetype-2.14.2
+    outputs:
+      program: ${{ steps.program.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch, 2026-10-16
+        with:
+          toolchain: "1.90.0"
+      # As in the job above: only the pinned toolchain in rust-cache's key
+      - name: Remove the runner image's other Rust toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          for toolchain in $(rustup toolchain list --quiet | cut -d' ' -f1); do
+            case "$toolchain" in
+              1.90.0-*) ;;
+              *) rustup toolchain uninstall "$toolchain" ;;
+            esac
+          done
+          rustup toolchain list
+      # The tests' cache, read only: all but the engine and what is built on it is the same in both builds
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: native
+          shared-key: test
+          save-if: false
+      - name: Install npm packages
+        run: npm ci
+      - name: Download FreeType
+        run: node tools/native-app/build.mjs --prepare
+      # The plain release build of the default features
       - name: Build
-        if: ${{ !cancelled() }}
         working-directory: native
         run: cargo build --release --locked
+      - name: Keep the program for the parity page
+        id: program
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program
+          path: native/target/release/r-interface.exe
+          retention-days: 1
+          if-no-files-found: error
       - name: Check the web feature on Windows
         working-directory: native
         run: cargo check --release --locked --no-default-features --features web
@@ -163,6 +187,60 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
+  # The parity page (tools/parity-page/README.md): what the parity tests found, the Play scenarios
+  # played in r-interface play with the r-interface the build made (tools/play/README.md) and the interface scenes
+  # recorded in Studio, run in it (tools/studio-recordings/README.md), as parity.json, the scenarios'
+  # steps as results.json and a static page, kept as the parity-page artifact that the pages job publishes from main.
+  # collect.mjs reads r-engine's and r-object's published parity.json to check the links from a failing step to its causes.
+  # It is built when a test failed too, and shows which.
+  page:
+    if: ${{ !cancelled() && needs.build.outputs.program == 'success' }}
+    needs: [test, build]
+    name: Build the parity page
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install npm packages
+        run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program
+          path: ${{ runner.temp }}/program
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: parity-records
+          path: ${{ runner.temp }}/parity-records
+      - name: Build the parity page
+        env:
+          SITE: ${{ runner.temp }}/parity-page
+        run: |
+          node --test tools/parity-page/test.mjs tools/parity-page/collect.test.mjs tools/studio-recordings/test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/play/run.mjs --engine "${{ runner.temp }}/program/r-interface.exe" --out "${{ runner.temp }}/parity-records/play.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # (the scenes' open fonts, for this command alone: the steps around it run as on a machine without fonts)
+          node tools/studio-recordings/fonts.mjs --out "${{ runner.temp }}/open-fonts"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:R_INTERFACE_ROBLOX_CONTENT = "${{ runner.temp }}/open-fonts"
+          node tools/studio-recordings/run.mjs --engine "${{ runner.temp }}/program/r-interface.exe" --out "${{ runner.temp }}/parity-records/studio-recordings.json" --pixels
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:R_INTERFACE_ROBLOX_CONTENT = $null
+          node tools/parity-page/collect.mjs --records "${{ runner.temp }}/parity-records" --out "${{ runner.temp }}/parity.json" --results "${{ runner.temp }}/results.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/parity-page/build.mjs --data "${{ runner.temp }}/parity.json" --results "${{ runner.temp }}/results.json" --out $env:SITE
+          exit $LASTEXITCODE
+      - name: Keep the parity page
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parity-page
+          path: ${{ runner.temp }}/parity-page
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
+
   # The parity page (tools/parity-page/README.md) goes to GitHub Pages from main, in three jobs that check out nothing and
   # use no code of the repository. None can fail the workflow (Pages may not be enabled yet); the last leaves an error at
   # the top of the workflow's page when the page was not published. The repository variable PARITY_PAGE=off turns them
@@ -174,7 +252,7 @@ jobs:
   # when a download by name finds the artifact: three tries over four minutes.
   pages-upload:
     if: ${{ !cancelled() && !github.event.repository.private && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PARITY_PAGE != 'off' }}
-    needs: test
+    needs: page
     name: Upload the parity page
     runs-on: ubuntu-latest
     timeout-minutes: 10
