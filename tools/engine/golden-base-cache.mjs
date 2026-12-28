@@ -3,7 +3,7 @@
 //
 // For verifying a change to the engine emulator against a base commit, this script caches the
 // base engine's recorded `golden.json` + `.json.gz` outputs (~25 MB) keyed by:
-//   (r-interface tree hash of fixtures/probes/data/golden.mjs, base engine commit/id, frozen inputs hash, corpus).
+//   (r-interface tree hash of fixtures/probes/data/golden.mjs, base engine commit/id, frozen inputs hash, Studio install, corpus).
 //
 // Cache hits reuse the base recording in < 1 s (zero base build, zero base golden run, zero `out/golden`
 // copy) while still giving full field-by-field `explain()` diffs via `golden.mjs --recorded`.
@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { studioContentRoots } from "../../cli/assets.mjs";
 import { stateDir } from "../../cli/paths.mjs";
 import { readTextOrNull, sha256, treeDigest } from "./golden.mjs";
 
@@ -52,6 +53,8 @@ export function computeCacheKey({ root = ROOT, inputs, baseId, mode, filter = nu
 		frozen: readTextOrNull(path.join(resolvedInputs, "frozen.json")),
 		compares: readTextOrNull(path.join(resolvedInputs, "compares.json")),
 		fonts: readTextOrNull(path.join(resolvedInputs, "fonts", "manifest.json")),
+		// (the engine reads fonts and textures from the newest Studio install, whose folder names its version)
+		studio: studioContentRoots(),
 	};
 	const digest = sha256(JSON.stringify(payload));
 	const safeId = String(baseId).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 24);
@@ -89,6 +92,34 @@ function isReady(entryDir, expectedDigest) {
 		return ready && ready.digest === expectedDigest && fs.existsSync(path.join(entryDir, "golden.json"));
 	} catch {
 		return false;
+	}
+}
+
+// Whether process `pid` runs (one that may not be signalled does)
+function isRunning(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return error.code === "EPERM";
+	}
+}
+
+// Longer than any recording takes: an older folder whose process id runs belongs to a program that got the id later
+const MAX_RECORDING_MS = 24 * 60 * 60 * 1000;
+
+// Removes what interrupted recordings left (prepareBase's <slug>.<pid>.<time>.tmp of a process that is gone)
+export function removeInterrupted(cacheDir) {
+	let entries = [];
+	try {
+		entries = fs.readdirSync(cacheDir, { withFileTypes: true });
+	} catch {}
+	for (const entry of entries) {
+		const match = entry.isDirectory() && /\.(\d+)\.([0-9a-z]+)\.tmp$/.exec(entry.name);
+		if (!match || (isRunning(Number(match[1])) && Date.now() - parseInt(match[2], 36) < MAX_RECORDING_MS)) continue;
+		try {
+			fs.rmSync(path.join(cacheDir, entry.name), { recursive: true, force: true });
+		} catch {}
 	}
 }
 
@@ -143,6 +174,7 @@ export function prepareBase(opts) {
 		throw new Error(`golden base cache miss (${key.slug}) and no --engine / --base-engine was given to record it`);
 	}
 	fs.mkdirSync(opts.cacheDir, { recursive: true });
+	removeInterrupted(opts.cacheDir);
 	const tempDir = `${entryDir}.${process.pid}.${Date.now().toString(36)}.tmp`;
 	fs.mkdirSync(tempDir, { recursive: true });
 	const tempManifest = path.join(tempDir, "golden.json");

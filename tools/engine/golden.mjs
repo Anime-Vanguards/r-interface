@@ -151,6 +151,12 @@ function gitState(dir) {
 
 function freeze() {
 	if (!SOURCE_PROJECT) throw new Error("--freeze copies R_INTERFACE_PROJECT: set it to the project to freeze");
+	// The folders to copy, looked for before the last frozen project goes: a mistyped path leaves it alone
+	// Every place's roots inside the project, once
+	const rootDirs = [...new Set(readPlaces(SOURCE_PROJECT).flatMap(place => place.roots).map(root => path.relative(SOURCE_PROJECT, root)))].filter(dir => dir && !dir.startsWith("..") && !path.isAbsolute(dir));
+	if (!rootDirs.some(dir => fs.existsSync(path.join(SOURCE_PROJECT, dir)))) {
+		throw new Error(`--freeze: ${SOURCE_PROJECT} has none of a project's source folders; R_INTERFACE_PROJECT names the project to copy`);
+	}
 	const started = Date.now();
 	fs.rmSync(PROJECT, { recursive: true, force: true });
 	const counts = { files: 0, skipped: 0 };
@@ -160,9 +166,7 @@ function freeze() {
 			fs.copyFileSync(path.join(SOURCE_PROJECT, name), path.join(PROJECT, name));
 		}
 	}
-	// Every place's roots inside the project, once
-	const rootDirs = [...new Set(readPlaces(SOURCE_PROJECT).flatMap(place => place.roots).map(root => path.relative(SOURCE_PROJECT, root)))];
-	for (const dir of rootDirs.filter(dir => dir && !dir.startsWith("..") && !path.isAbsolute(dir))) {
+	for (const dir of rootDirs) {
 		copyTree(path.join(SOURCE_PROJECT, dir), path.join(PROJECT, dir), counts);
 	}
 	const external = path.join(SOURCE_PROJECT, "external");

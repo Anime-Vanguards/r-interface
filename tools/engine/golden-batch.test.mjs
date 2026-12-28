@@ -3,8 +3,10 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
 	BATCH_ANSWER,
 	BATCH_SCENE,
@@ -31,7 +33,7 @@ import {
 	summarizeDigestCheck,
 	withCloudFonts,
 } from "./golden.mjs";
-import { computeCacheKey, corpusTag } from "./golden-base-cache.mjs";
+import { computeCacheKey, corpusTag, removeInterrupted } from "./golden-base-cache.mjs";
 
 test("scene digests use the historical shape only for empty diagnostic lists", () => {
 	const old = { fonts: {}, missingFontAssets: {}, output: {}, unemulated: {}, studioOnly: {} };
@@ -940,6 +942,50 @@ test("golden-base-cache computes deterministic cache keys sensitive to baseId, m
 		fs.writeFileSync(path.join(dir, "frozen.json"), '{"files":2}');
 		const k5 = computeCacheKey({ inputs: dir, baseId: "abc12345", mode: "all" });
 		assert.notEqual(k1.digest, k5.digest);
+
+		// Another Studio install brings other fonts and textures
+		const saved = process.env.R_INTERFACE_ROBLOX_CONTENT;
+		try {
+			const keys = ["version-a", "version-b"].map(version => {
+				process.env.R_INTERFACE_ROBLOX_CONTENT = path.join(dir, version, "content");
+				fs.mkdirSync(process.env.R_INTERFACE_ROBLOX_CONTENT, { recursive: true });
+				return computeCacheKey({ inputs: dir, baseId: "abc12345", mode: "all" }).digest;
+			});
+			assert.notEqual(keys[0], keys[1]);
+		} finally {
+			if (saved === undefined) delete process.env.R_INTERFACE_ROBLOX_CONTENT;
+			else process.env.R_INTERFACE_ROBLOX_CONTENT = saved;
+		}
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("golden-base-cache removes what interrupted recordings left, and nothing else", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-golden-cache-tmp-"));
+	try {
+		const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+		const now = Date.now();
+		const running = `base-all-1.${process.pid}.${now.toString(36)}.tmp`;
+		const names = [`base-all-1.${gone}.${now.toString(36)}.tmp`, `base-all-1.${process.pid}.${(now - 48 * 3600 * 1000).toString(36)}.tmp`, running, "base-all-1", "other.tmp"];
+		for (const name of names) fs.mkdirSync(path.join(dir, name));
+		removeInterrupted(dir);
+		assert.deepEqual(fs.readdirSync(dir).sort(), [running, "base-all-1", "other.tmp"].sort());
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("--freeze with a mistyped project keeps the frozen one", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-golden-freeze-"));
+	try {
+		fs.mkdirSync(path.join(dir, "project"));
+		fs.writeFileSync(path.join(dir, "project", "kept.luau"), "return 1");
+		const env = { ...process.env, R_INTERFACE_PROJECT: path.join(dir, "no-such-project") };
+		const run = spawnSync(process.execPath, [fileURLToPath(new URL("golden.mjs", import.meta.url)), "--freeze", "--inputs", dir, "--out", dir], { env, encoding: "utf8" });
+		assert.notEqual(run.status, 0);
+		assert.match(run.stderr, /no-such-project/);
+		assert.ok(fs.existsSync(path.join(dir, "project", "kept.luau")));
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
