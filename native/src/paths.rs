@@ -313,6 +313,7 @@ const COMMANDS: &[&str] = &[
     "cost",
     "play",
     "play-standby",
+    "viewport-worker",
     "git-ref",
 ];
 

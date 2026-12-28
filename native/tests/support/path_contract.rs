@@ -215,12 +215,13 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
     // (`assert_dispatched_commands_skip_the_project_check`); `cost` only says it was removed. It
     // reads the command's name once more, for the allocator's settings of a batch runner, and again for
     // `play`'s Studio install under WSL (studio.rs, no path argument), and first hands
-    // C++'s operator new and delete to the allocator (mimalloc_cpp_new.cpp), which reads no argument
+    // C++'s operator new and delete to the allocator (mimalloc_cpp_new.cpp), which reads no argument. `viewport-worker`
+    // (viewport_worker.rs) takes `--offline` or `--help` and refuses every other word
     (
         Crate::Native,
         "src/main.rs",
         "fn main()",
-        0x28463f7758c5c563,
+        0x0943be64c9c55778,
     ),
     // `r-interface play` and `r-interface play-standby`: their one positional is the place (a Rojo project file, a folder
     // with a default.project.json, or a place file), read and never written, which startup checks
