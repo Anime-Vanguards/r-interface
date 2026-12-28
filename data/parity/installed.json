@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -24,7 +24,7 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -38,7 +38,7 @@
 				"native/src/engine/text": "60bd46a1512efb37a82c5baab0974949c9e8106822b327ab2b720497cddf8898",
 				"native/src/glyphs.rs": "3fbd8cdd819d1978ff507322fa73355fd87da784916fe6f6792d5022e52fbbcc",
 				"native/src/glyphs": "4f03bf7e1c2aea6c1f3a5fad6b4928783ba6b11b9c41fbc57cd6ce1d78ce00f1",
-				"native/src/render": "0f7e0d473c820236f4691f7935ea7ec76e29a44155025a2e42e42654984a9153"
+				"native/src/render": "114ef921fa0d4c8a37f1e3340c39e5802fef5bb419232301dda3018ee5ad7c3d"
 			},
 			"cases": {
 				"TextLabel.TextColor3: It is possible to render emoji... and other symbols which aren't affected by the TextColor3 property": {
@@ -47,7 +47,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -87,7 +87,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -100,7 +100,7 @@
 				"native/src/engine/input/docs_tests.rs": "727faad76a0eb7449ad0c761ae0c2d0102e84f94cbd88274f62c02569a1d2840",
 				"native/src/engine/input": "52c8e973a6b49ce9cd70a292febe1982005f9ef3a353a0e207d5a7abc8a8202c",
 				"native/src/engine/session.rs": "c1321daa7786eab8380ab823d14bbf1098d817313ad7038e2ffc34fa12e0e8eb",
-				"native/src/play": "53291dbaef83f730e0e86ef0bae05219106808310c6e37ca0633aa484e53621b"
+				"native/src/play": "297d6ace8423d1edb4f90c95305a9357bd2b13f7329f36658839dcd2f36d4375"
 			},
 			"cases": {
 				"CameraType.Custom: Default mode used by Roblox core scripts": {
@@ -196,7 +196,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -209,7 +209,7 @@
 				"native/src/engine/input/docs_tests.rs": "727faad76a0eb7449ad0c761ae0c2d0102e84f94cbd88274f62c02569a1d2840",
 				"native/src/engine/input": "52c8e973a6b49ce9cd70a292febe1982005f9ef3a353a0e207d5a7abc8a8202c",
 				"native/src/engine/session.rs": "c1321daa7786eab8380ab823d14bbf1098d817313ad7038e2ffc34fa12e0e8eb",
-				"native/src/play": "53291dbaef83f730e0e86ef0bae05219106808310c6e37ca0633aa484e53621b"
+				"native/src/play": "297d6ace8423d1edb4f90c95305a9357bd2b13f7329f36658839dcd2f36d4375"
 			},
 			"cases": {
 				"TouchCameraMovementMode.Classic: The camera remains at its zoom distance, tracking the player's character as it moves around the world. Players can also pitch the camera view up/down and orbit it around their character": {
@@ -272,7 +272,7 @@
 			}
 		},
 		"docs-virtual_keys": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -285,7 +285,7 @@
 				"native/src/engine/input/docs_tests.rs": "727faad76a0eb7449ad0c761ae0c2d0102e84f94cbd88274f62c02569a1d2840",
 				"native/src/engine/input": "52c8e973a6b49ce9cd70a292febe1982005f9ef3a353a0e207d5a7abc8a8202c",
 				"native/src/engine/session.rs": "c1321daa7786eab8380ab823d14bbf1098d817313ad7038e2ffc34fa12e0e8eb",
-				"native/src/play": "53291dbaef83f730e0e86ef0bae05219106808310c6e37ca0633aa484e53621b"
+				"native/src/play": "297d6ace8423d1edb4f90c95305a9357bd2b13f7329f36658839dcd2f36d4375"
 			},
 			"cases": {
 				"KeyCode.ButtonR3: Gamepad `R3` button.": {
@@ -294,7 +294,7 @@
 			}
 		},
 		"play-studio": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -313,7 +313,7 @@
 				"tools/play/places": "95ff9d1fe12fb0a34f4748854d1da403ffb787dcedd1f8e33da38ff46f8ab930",
 				"data/studio/play": "bfe5ce89a608c4e99dc2dfa40d7c13fff39f8de5a79560e1f62322385cd567da",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
-				"native/src": "21f8938232e4b580e3bcde8ccce45d9b7c8a1b9ad80e5c1ca54294f91c96a6b7"
+				"native/src": "c7fd95d2ce112875acc86907e324cc8824f084a0fae01dd3398ee93a6d52b460"
 			},
 			"cases": {
 				"Character/Humanoid:Move walks relative to the camera when asked": {
@@ -415,7 +415,7 @@
 			}
 		},
 		"studio-ui-draw": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -427,7 +427,7 @@
 				"tools/studio-recordings/run.mjs": "b3cafe27caa5579d0c71b7f8635771c0d5d3caddf3ebb1bffe870813cc6c4da1",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
-				"native/src": "21f8938232e4b580e3bcde8ccce45d9b7c8a1b9ad80e5c1ca54294f91c96a6b7"
+				"native/src": "c7fd95d2ce112875acc86907e324cc8824f084a0fae01dd3398ee93a6d52b460"
 			},
 			"cases": {
 				"background-transparency": {
@@ -705,7 +705,7 @@
 			}
 		},
 		"studio-ui-image": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -717,7 +717,7 @@
 				"tools/studio-recordings/run.mjs": "b3cafe27caa5579d0c71b7f8635771c0d5d3caddf3ebb1bffe870813cc6c4da1",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
-				"native/src": "21f8938232e4b580e3bcde8ccce45d9b7c8a1b9ad80e5c1ca54294f91c96a6b7"
+				"native/src": "c7fd95d2ce112875acc86907e324cc8824f084a0fae01dd3398ee93a6d52b460"
 			},
 			"cases": {
 				"image-alpha (pixels)": {
@@ -843,7 +843,7 @@
 			}
 		},
 		"studio-ui-layout": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -855,7 +855,7 @@
 				"tools/studio-recordings/run.mjs": "b3cafe27caa5579d0c71b7f8635771c0d5d3caddf3ebb1bffe870813cc6c4da1",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
-				"native/src": "21f8938232e4b580e3bcde8ccce45d9b7c8a1b9ad80e5c1ca54294f91c96a6b7"
+				"native/src": "c7fd95d2ce112875acc86907e324cc8824f084a0fae01dd3398ee93a6d52b460"
 			},
 			"cases": {
 				"automatic-size": {
@@ -901,7 +901,7 @@
 			}
 		},
 		"studio-ui-richtext": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -913,7 +913,7 @@
 				"tools/studio-recordings/run.mjs": "b3cafe27caa5579d0c71b7f8635771c0d5d3caddf3ebb1bffe870813cc6c4da1",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
-				"native/src": "21f8938232e4b580e3bcde8ccce45d9b7c8a1b9ad80e5c1ca54294f91c96a6b7"
+				"native/src": "c7fd95d2ce112875acc86907e324cc8824f084a0fae01dd3398ee93a6d52b460"
 			},
 			"cases": {
 				"decorations-large": {
@@ -1095,7 +1095,7 @@
 			}
 		},
 		"studio-ui-style": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -1107,7 +1107,7 @@
 				"tools/studio-recordings/run.mjs": "b3cafe27caa5579d0c71b7f8635771c0d5d3caddf3ebb1bffe870813cc6c4da1",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
-				"native/src": "21f8938232e4b580e3bcde8ccce45d9b7c8a1b9ad80e5c1ca54294f91c96a6b7"
+				"native/src": "c7fd95d2ce112875acc86907e324cc8824f084a0fae01dd3398ee93a6d52b460"
 			},
 			"cases": {
 				"style-override": {
@@ -1161,7 +1161,7 @@
 			}
 		},
 		"studio-ui-text": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -1173,7 +1173,7 @@
 				"tools/studio-recordings/run.mjs": "b3cafe27caa5579d0c71b7f8635771c0d5d3caddf3ebb1bffe870813cc6c4da1",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
-				"native/src": "21f8938232e4b580e3bcde8ccce45d9b7c8a1b9ad80e5c1ca54294f91c96a6b7"
+				"native/src": "c7fd95d2ce112875acc86907e324cc8824f084a0fae01dd3398ee93a6d52b460"
 			},
 			"cases": {
 				"font-enum-families": {
@@ -1755,7 +1755,7 @@
 			}
 		},
 		"studio-ui-world": {
-			"commit": "1901dd456ebc73cead4e87f298435be21f50d71f",
+			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
 			"pins": {
 				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
 				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
@@ -1767,7 +1767,7 @@
 				"tools/studio-recordings/run.mjs": "b3cafe27caa5579d0c71b7f8635771c0d5d3caddf3ebb1bffe870813cc6c4da1",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
-				"native/src": "21f8938232e4b580e3bcde8ccce45d9b7c8a1b9ad80e5c1ca54294f91c96a6b7"
+				"native/src": "c7fd95d2ce112875acc86907e324cc8824f084a0fae01dd3398ee93a6d52b460"
 			},
 			"cases": {
 				"billboard-offset-axes (pixels)": {
