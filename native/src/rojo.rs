@@ -99,7 +99,8 @@ pub fn is_data_model(file: &Path) -> bool {
     let mut file = file.to_path_buf();
     // (a chain of root `$path`s as deep as the reader follows one)
     for _ in 0..32 {
-        let project = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        // (read as the project's tree is: Rojo takes comments, trailing commas and unquoted names in a project file)
+        let project = std::fs::read(&file).ok().and_then(|bytes| r_engine::project::data_files::read_json(&bytes).ok());
         let Some(tree) = project.as_ref().and_then(|project| project.get("tree")) else { return false };
         match (tree.get("$className").and_then(serde_json::Value::as_str), tree.get("$path").and_then(serde_json::Value::as_str)) {
             (Some(class), _) => return class == "DataModel",
@@ -454,6 +455,10 @@ mod tests {
         );
         // The storybook (no story): the DataModel project mounts everything the package maps
         assert_eq!(project_for_source(&dir, None).unwrap().unwrap().0, dir.join("dev.project.json"));
+        // Rojo's own JSON, comments and trailing commas: the same project
+        write(&dir.join("dev.project.json"), "// the dev place\n{name: 'dev', \"tree\": {\"$className\": \"DataModel\", /* kit */ \"ReplicatedStorage\": {\"Packages\": {\"$path\": \"Packages\", \"Kit\": {\"$path\": \"src\",},},},},}");
+        assert!(is_data_model(&dir.join("dev.project.json")));
+        assert!(resolve_arguments(&strings(&["--story", &story])).unwrap().project.unwrap().0.ends_with("dev.project.json"));
         // A second DataModel project that mounts the story: default.project.json stays, and the line names both
         write(&dir.join("play.project.json"), r#"{"name":"play","tree":{"$className":"DataModel","ReplicatedStorage":{"Packages":{"$path":"Packages","Kit":{"$path":"src"}}}}}"#);
         let resolved = resolve_arguments(&strings(&["--story", &story])).unwrap();

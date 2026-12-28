@@ -109,10 +109,30 @@ function identity(file) {
 	}
 }
 
+// JSONC as Rojo reads its project files (the engine's project/data_files.rs): JSON with comments, trailing commas, names
+// without quotes and strings in single quotes
+export function parseJsonc(text) {
+	try {
+		return JSON.parse(text);
+	} catch {
+		// written out as strict JSON below
+	}
+	const tokens = [];
+	const token = /\s+|\/\/[^\n]*|\/\*[^]*?\*\/|("(?:[^"\\]|\\[^])*")|'((?:[^'\\]|\\[^])*)'|([[\]{}:,])|([^\s[\]{}:,"'/]+)|([^])/gy;
+	for (const [, string, single, mark, word, other] of text.matchAll(token)) {
+		if (other !== undefined) throw new Error(`unexpected ${other}`);
+		if ((mark === "}" || mark === "]") && tokens.at(-1) === "," && !["{", "[", ",", undefined].includes(tokens.at(-2))) tokens.pop();
+		if (mark === ":" && /^[\w$-]+$/.test(tokens.at(-1) ?? "")) tokens.push(JSON.stringify(tokens.pop()));
+		if (single !== undefined) tokens.push(`"${single.replace(/\\[^]|"/g, part => (part === "\\'" ? "'" : part === '"' ? '\\"' : part))}"`);
+		else if (string ?? mark ?? word) tokens.push(string ?? mark ?? word);
+	}
+	return JSON.parse(tokens.join(" "));
+}
+
 function readProject(file) {
 	const text = fs.readFileSync(file, "utf8");
 	try {
-		return JSON.parse(text);
+		return parseJsonc(text);
 	} catch (error) {
 		throw new Error(`${file}: ${error.message}`);
 	}
@@ -422,7 +442,7 @@ export function isDataModel(file) {
 	for (let depth = 0; depth < MAX_PROJECT_NESTING; depth++) {
 		let tree;
 		try {
-			tree = JSON.parse(fs.readFileSync(file, "utf8"))?.tree;
+			tree = readProject(file)?.tree;
 		} catch {
 			return false;
 		}

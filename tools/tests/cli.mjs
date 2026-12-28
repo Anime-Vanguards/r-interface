@@ -11,7 +11,7 @@ import { nativeDoctor, recordSummary, renderOutDir, snapshotDir } from "../../cl
 import { luauString } from "../../cli/studio.mjs";
 import { fileName } from "../../cli/paths.mjs";
 import { treeLines } from "../../cli/inspect.mjs";
-import { detectRojoProject, instancePathOf, isDataModel, rojoMounts } from "../../cli/rojo.mjs";
+import { detectRojoProject, instancePathOf, isDataModel, parseJsonc, rojoMounts } from "../../cli/rojo.mjs";
 
 // File names from free text: what Windows refuses becomes "_", a device name gets a "_", a long stem is cut to 255
 // UTF-8 bytes with its extension kept, trailing dots and spaces go, and the rest is kept as written
@@ -109,6 +109,13 @@ end
 
 	assert.deepEqual(rojoMounts(path.join(dir, "plugin.project.json")), [{ kind: "mount", path: "ReplicatedStorage/MyPlugin", value: path.join(dir, "src") }]);
 	assert.deepEqual(rojoMounts(path.join(dir, "plugin.project.json"), { at: "ServerStorage/P" })[0].path, "ServerStorage/P");
+	// Project files are JSONC, as Rojo reads them: comments, trailing commas, loose names and single quotes
+	write("commented.project.json", `// the dev place, "served"
+{ name: 'Game "x"', /* a // tree */ "tree": { $className: "DataModel", "ReplicatedStorage": { Kit: { "$path": "src", }, }, }, }`);
+	assert.deepEqual(rojoMounts(path.join(dir, "commented.project.json")), [{ kind: "mount", path: "ReplicatedStorage/Kit", value: path.join(dir, "src") }]);
+	assert.equal(isDataModel(path.join(dir, "commented.project.json")), true);
+	assert.deepEqual(parseJsonc(`{"a": "// 'kept', }", b: [1, -2.5e3, true, null,], 'c\\'d': 'e\\n'}`), { a: "// 'kept', }", b: [1, -2500, true, null], "c'd": "e\n" });
+	for (const broken of ["{", "[1,,2]", "[,]", "{a b: 1}", "{} {}"]) assert.throws(() => parseJsonc(broken), undefined, broken);
 	// (a node's children come by name, as Rojo builds the tree, whatever the file's order)
 	assert.deepEqual(rojoMounts(path.join(dir, "game.project.json")), [
 		{ kind: "instance", path: "ReplicatedStorage/Packages", value: "Folder" },
