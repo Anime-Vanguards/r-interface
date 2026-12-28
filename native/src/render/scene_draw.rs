@@ -728,6 +728,27 @@ mod tests {
         assert!(small.chunks_exact(4).any(|p| p[0] > 100) && small.chunks_exact(4).any(|p| p[1] > 100), "the gradient shows");
         Ok(())
     }
+    /// The exact boxes go to the shadows in the order they are drawn in, and none to one that its frame cuts, which is drawn
+    /// after its equals: of a cut shadow and a normal one over another frame's, the cut one is the third
+    #[test]
+    fn exact_shadow_boxes_follow_the_drawing_order() {
+        let exact = |below: usize, own: Value| {
+            let shadow = json!({"color":[0,0,0],"blur":4,"spread":[0,0],"offset":[0,0]});
+            let mut scene = SceneStore::default();
+            scene.apply(&json!({"viewport":{"width":100,"height":100,"scale":1},"nodes":[{"id":1,"rect":[20,20,40,40],"shadows":vec![shadow; below]},{"id":2,"rect":[30,30,40,40],"shadows":own}],"layers":[{"draw":[1,2]}],"fonts":[],"images":[]})).unwrap();
+            let mut boxes: Vec<_> = exact_shadow_boxes(&scene, 1.).into_keys().collect();
+            boxes.sort_unstable();
+            boxes
+        };
+        let (cut, normal) = (json!({"color":[0,0,0],"blur":4,"behind":false}), json!({"color":[0,0,0],"blur":4}));
+        assert_eq!(exact(1, json!([cut, normal])), []);
+        assert_eq!(exact(1, json!([normal, normal])), [(2, 1)]);
+        assert_eq!(exact(2, json!([cut, normal])), [(2, 1)]);
+        // (a cut one drawn first, by its ZIndex, lies under the normal one)
+        let mut first = cut.clone();
+        first["zIndex"] = json!(-1);
+        assert_eq!(exact(1, json!([normal, first])), [(2, 0)]);
+    }
     /// The layer of a long thin turned shadow holds what shows of it, not its whole box on the screen, which is far larger
     #[test]
     fn a_long_turned_shadows_layer_is_no_larger_than_the_target() {
@@ -4063,19 +4084,11 @@ impl DrawPreparer {
     ) -> Result<(), DrawError> {
         let moved = super::images::translated_image_node(node);
         let radii = radius(&node["corner"], self.scale);
-        let mut shadows: Vec<_> = array(&node["shadows"]).iter().enumerate().collect();
-        // UIShadows draw below the element in ZIndex order (child order among equals), Inset ones over its
-        // fill, image and text; without ShowBehindParent the frame's shape is cut out. Mode = Text draws nothing here:
-        // it is the glow of a text object's glyphs, and nothing on any other object.
-        // Among equals, the ones the frame cuts (ShowBehindParent = false) come after the others
-        // (fixtures/shadow-probe-behind.luau: a cut first child lies over the second child's shadow)
-        shadows.sort_by(|a, b| {
-            number(&a.1["zIndex"], 0.)
-                .total_cmp(&number(&b.1["zIndex"], 0.))
-                .then((a.1["behind"] == false).cmp(&(b.1["behind"] == false)))
-        });
+        // UIShadows draw below the element, Inset ones over its fill, image and text; without ShowBehindParent the frame's
+        // shape is cut out. Mode = Text draws nothing here: it is the glow of a text object's glyphs, and nothing on any
+        // other object.
         let node_id = node["id"].as_u64().unwrap_or(0);
-        for (index, shadow) in shadows {
+        for (index, shadow) in shadows_in_order(node) {
             let alpha = 1. - number(&shadow["transparency"], 0.);
             if alpha <= 0. || shadow["mode"] == "Text" || inset_shadow(shadow) != inset {
                 continue;
@@ -5509,6 +5522,19 @@ fn inset_shadow(shadow: &Value) -> bool {
     shadow["inset"] == true && shadow["mode"] != "Text"
 }
 
+/// A node's shadows with their places in its list, in the order they are drawn in: by ZIndex (child order among equals),
+/// and among equals the ones the frame cuts (ShowBehindParent = false) after the others
+/// (fixtures/shadow-probe-behind.luau: a cut first child lies over the second child's shadow)
+fn shadows_in_order(node: &Value) -> Vec<(usize, &Value)> {
+    let mut shadows: Vec<_> = array(&node["shadows"]).iter().enumerate().collect();
+    shadows.sort_by(|a, b| {
+        number(&a.1["zIndex"], 0.)
+            .total_cmp(&number(&b.1["zIndex"], 0.))
+            .then((a.1["behind"] == false).cmp(&(b.1["behind"] == false)))
+    });
+    shadows
+}
+
 /// A shadow's layer box [x0, y0, x1, y1) in device pixels: the spread rect about its offset centre padded by
 /// its reach, whole pixels outward; None when the shadow draws nothing
 fn shadow_layer_box(r: Rect, shadow: &Value, scale: f64) -> Option<[f64; 4]> {
@@ -5536,24 +5562,20 @@ fn layer_screen(layer: &Value, scene: &SceneStore) -> Option<[f64; 2]> {
 
 /// The screen-level shadows whose layer box meets two earlier ones' boxes where those also meet each other,
 /// each with the box around those triple overlaps (blended straight there, BlendMode::Image: three overlapping
-/// halos drift 3-4 levels under the premultiplied blend, shadow-probe-p)
+/// halos drift 3-4 levels under the premultiplied blend, shadow-probe-p). A shadow its frame cuts has no such part
+/// (cut_shadow), but lies under later ones as any other does.
 fn exact_shadow_boxes(scene: &SceneStore, scale: f64) -> HashMap<(u64, usize), [f64; 4]> {
     let mut exact = HashMap::new();
     let mut boxes: Vec<[f64; 4]> = Vec::new();
     let meet = |a: [f64; 4], b: [f64; 4]| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
     let empty = |b: [f64; 4]| b[0] >= b[2] || b[1] >= b[3];
-    let mut visit = |node: &Value, group: bool, screen: Option<[f64; 2]>| {
-        let shadows = array(&node["shadows"]);
-        if shadows.is_empty() || node["matrix"].is_array() || left_out(node, screen) {
+    let mut visit = |node: &Value, screen: Option<[f64; 2]>| {
+        if array(&node["shadows"]).is_empty() || node["matrix"].is_array() || left_out(node, screen) {
             return;
         }
         let rect = physical_rect(node, scale).rect;
         let id = node["id"].as_u64().unwrap_or(0);
-        let mut list: Vec<_> = shadows.iter().enumerate().collect();
-        if !group {
-            list.sort_by(|a, b| number(&a.1["zIndex"], 0.).total_cmp(&number(&b.1["zIndex"], 0.)));
-        }
-        for (index, shadow) in list {
+        for (index, shadow) in shadows_in_order(node) {
             let Some(b) = shadow_layer_box(rect, shadow, scale) else {
                 continue;
             };
@@ -5571,7 +5593,7 @@ fn exact_shadow_boxes(scene: &SceneStore, scale: f64) -> HashMap<(u64, usize), [
                     });
                 }
             }
-            if let Some(a) = around {
+            if let Some(a) = around.filter(|_| shadow["behind"] != false) {
                 exact.insert((id, index), a);
             }
             boxes.push(b);
@@ -5584,12 +5606,12 @@ fn exact_shadow_boxes(scene: &SceneStore, scale: f64) -> HashMap<(u64, usize), [
         for entry in array(&layer["draw"]) {
             if entry.is_object() {
                 if let Some(node) = crate::scene::node_id(&entry["group"]).and_then(|id| scene.node(id)) {
-                    visit(node, true, screen);
+                    visit(node, screen);
                 }
             } else if let Some(id) = entry.as_i64().filter(|id| *id > 0)
                 && let Some(node) = scene.node(id as u64)
             {
-                visit(node, false, screen);
+                visit(node, screen);
             }
         }
     }
