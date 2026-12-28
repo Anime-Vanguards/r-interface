@@ -897,6 +897,12 @@ fn wait_code(child: &mut Child) -> i32 {
     child.wait().ok().and_then(|status| status.code()).unwrap_or(1)
 }
 
+/// Whether an app whose windows can't be seen (outside Windows, find_window) had one: it closed cleanly, or ran for as long as
+/// its window could take to show. Taken as never shown, a version that worked would be put back at its first close.
+fn unseen_window(code: i32, ran: Duration) -> bool {
+    code == 0 || ran > FIRST_WINDOW
+}
+
 fn supervise(mut child: Child, watch: &Watch) -> Outcome {
     if watch.window_within.is_none() && watch.note.is_none() {
         return Outcome::Exited { code: wait_code(&mut child), window: true };
@@ -908,7 +914,8 @@ fn supervise(mut child: Child, watch: &Watch) -> Outcome {
     let mut put_back = 0;
     loop {
         if let Ok(Some(status)) = child.try_wait() {
-            return Outcome::Exited { code: status.code().unwrap_or(1), window: window.is_some() };
+            let code = status.code().unwrap_or(1);
+            return Outcome::Exited { code, window: window.is_some() || (!cfg!(windows) && unseen_window(code, started.elapsed())) };
         }
         if window.is_none() {
             window = find_window(child.id());
@@ -1543,6 +1550,14 @@ mod tests {
             ("/bin/sh".to_string(), format!(r#"["-c", "{script_unix}"]"#))
         };
         format!(r#"{{"title":"Test","engine":"{engine}","log":"logs/last-run.log","create_dirs":["logs"],"args":{args_json}}}"#)
+    }
+
+    /// Where no window can be seen, a clean close or a long run is an app that worked: its version is kept
+    #[test]
+    fn r_interface_launch_keeps_a_version_whose_windows_it_cannot_see() {
+        assert!(unseen_window(0, Duration::from_secs(1)));
+        assert!(unseen_window(3, FIRST_WINDOW * 2));
+        assert!(!unseen_window(3, Duration::from_secs(1)));
     }
 
     /// Non-zero child exit writes logs/last-run.log and returns the child exit code cleanly.
