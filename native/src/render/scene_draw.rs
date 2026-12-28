@@ -749,6 +749,16 @@ mod tests {
         first["zIndex"] = json!(-1);
         assert_eq!(exact(1, json!([normal, first])), [(2, 0)]);
     }
+    /// The layers of the image cache are counted by kind, whatever variant their key names
+    #[test]
+    fn layers_are_counted_under_their_kind() {
+        let slots = |keys: &[&str]| keys.iter().map(|key| raster_slot(Some(key))).collect::<Vec<_>>();
+        assert_eq!(slots(&["stroke:1", "stroke-local:1"]), [1, 1]);
+        assert_eq!(slots(&["fill:1", "fill-local:1", "fill-straight:1", "fill-straight-local:1"]), [2; 4]);
+        assert_eq!(slots(&["shadow:1", "straight-shadow:1", "cut-shadow:1"]), [3; 3]);
+        assert_eq!(slots(&["texture:1", "gradborder-local:1"]), [4; 2]);
+        assert_eq!(raster_slot(None), 5);
+    }
     /// The layer of a long thin turned shadow holds what shows of it, not its whole box on the screen, which is far larger
     #[test]
     fn a_long_turned_shadows_layer_is_no_larger_than_the_target() {
@@ -1960,15 +1970,7 @@ impl DrawPreparer {
             drawn
         });
         for p in &self.pending {
-            let kind = match (&p.text, p.image.as_ref().map(|image| image.0.split(':').next().unwrap_or(""))) {
-                (Some(_), _) => 0,
-                (_, Some("stroke") | Some("stroke-local")) => 1,
-                (_, Some("fill") | Some("fill-local")) => 2,
-                (_, Some("fill-straight") | Some("fill-straight-local")) => 3,
-                (_, Some(k)) if k.contains("shadow") => 5,
-                (_, Some(_)) => 4,
-                (_, None) => 5,
-            };
+            let kind = if p.text.is_some() { 0 } else { raster_slot(p.image.as_ref().map(|image| image.0.as_ref())) };
             self.stats.raster_counts[kind] += 1;
             self.stats.raster_pixels[kind] += u64::from(p.width) * u64::from(p.height);
         }
@@ -5126,6 +5128,17 @@ fn fill_coverage(size: [u32; 2], radii: [f64; 4], limit: f64, at: [i32; 2], exte
         }
     }
     coverage
+}
+
+/// The place of a layer without text in DrawStats::raster_counts, by its image cache key (None: a layer it doesn't hold)
+fn raster_slot(key: Option<&str>) -> usize {
+    match key.map(|key| key.split(':').next().unwrap_or("")) {
+        Some(kind) if kind.starts_with("stroke") => 1,
+        Some(kind) if kind.starts_with("fill") => 2,
+        Some(kind) if kind.contains("shadow") => 3,
+        Some(_) => 4,
+        None => 5,
+    }
 }
 
 /// What a queued layer is, for the microprofiler
