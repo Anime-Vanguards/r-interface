@@ -59,7 +59,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -280,12 +280,29 @@ struct Service {
     /// Bumped when cached fonts change: a replacement started before that is not kept
     font_generation: AtomicU64,
     active: AtomicUsize,
+    /// A render panicked: the renderer and its GPU device are in no known state, so the process ends as soon as no
+    /// render runs, and the next request starts another
+    failed: AtomicBool,
     renders: AtomicU64,
     /// When the last render finished (the service's start before the first): other requests are not activity
     last_render: Mutex<Instant>,
     /// serve.log, kept open
     log: Mutex<Option<std::fs::File>>,
     env: BTreeMap<String, String>,
+}
+
+/// A render counted in [`Service::active`] until it is dropped
+struct Active<'a>(&'a Service);
+
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        *self.0.last_render.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Instant::now();
+        // The last render running gives back the free memory renders left (this thread's, and the heap's arenas: a
+        // frame's readback, rasters and scene)
+        if self.0.active.fetch_sub(1, Ordering::AcqRel) == 1 {
+            allocator::collect();
+        }
+    }
 }
 
 fn engine_env() -> BTreeMap<String, String> {
@@ -348,6 +365,10 @@ pub fn cli(argv: &[String]) -> i32 {
         thread::sleep(Duration::from_millis(500));
         let since_render = service.last_render.lock().unwrap().elapsed();
         let busy = service.active.load(Ordering::Acquire) > 0;
+        if !busy && service.failed.load(Ordering::Acquire) {
+            service.log("exiting: a render panicked");
+            std::process::exit(1);
+        }
         if !busy && since_render >= idle {
             service.log("exiting: idle");
             crate::viewports::release_shared_workers();
@@ -489,6 +510,7 @@ impl Service {
             stories: Mutex::new(None),
             font_generation: AtomicU64::new(0),
             active: AtomicUsize::new(0),
+            failed: AtomicBool::new(false),
             renders: AtomicU64::new(0),
             last_render: Mutex::new(Instant::now()),
             log: Mutex::new(None),
@@ -608,6 +630,8 @@ impl Service {
     }
 
     fn connection(self: &Arc<Self>, mut stream: TcpStream) -> Result<(), String> {
+        // (a client that takes nothing of its answer for this long does not keep a render active, and the service with it)
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
         let head = read_head(&stream)?;
         let io = |error: std::io::Error| error.to_string();
         // who sent it is told from the head: the body of a request refused here is never read
@@ -647,14 +671,7 @@ impl Service {
                 self.send(&mut stream, 200, json!({"stories": self.stories(&project)})).map_err(io)
             }
             ("POST", "/render") => {
-                self.active.fetch_add(1, Ordering::AcqRel);
-                let result = serde_json::from_slice::<Value>(&request.body).map_err(|error| error.to_string()).and_then(|input| self.render(&input));
-                *self.last_render.lock().unwrap() = Instant::now();
-                // The last render running gives back the free memory renders left (this thread's, and
-                // the heap's arenas: a frame's readback, rasters and scene)
-                if self.active.fetch_sub(1, Ordering::AcqRel) == 1 {
-                    allocator::collect();
-                }
+                let (result, _active) = self.running(|| serde_json::from_slice::<Value>(&request.body).map_err(|error| error.to_string()).and_then(|input| self.render(&input)));
                 match result {
                     Ok(Ok((result, Some(pixels)))) => {
                         self.renders.fetch_add(1, Ordering::Relaxed);
@@ -673,12 +690,7 @@ impl Service {
                 .map_err(io)
             }
             ("POST", "/sequence") => {
-                self.active.fetch_add(1, Ordering::AcqRel);
-                let result = serde_json::from_slice::<Value>(&request.body).map_err(|error| error.to_string()).and_then(|input| self.sequence(&input));
-                *self.last_render.lock().unwrap() = Instant::now();
-                if self.active.fetch_sub(1, Ordering::AcqRel) == 1 {
-                    allocator::collect();
-                }
+                let (result, _active) = self.running(|| serde_json::from_slice::<Value>(&request.body).map_err(|error| error.to_string()).and_then(|input| self.sequence(&input)));
                 match result {
                     Ok(Ok(result)) => {
                         self.renders.fetch_add(1, Ordering::Relaxed);
@@ -700,6 +712,19 @@ impl Service {
             }
             _ => self.send(&mut stream, 404, json!({"error": "not found"})).map_err(io),
         }
+    }
+
+    /// What `render` (a render or a sequence) gives, counted as active however it ends. A panic in it is its error, and
+    /// the service's last render ([`Service::failed`]). The render stays active until its answer is sent (the guard).
+    fn running<T>(&self, render: impl FnOnce() -> Result<T, String>) -> (Result<T, String>, Active<'_>) {
+        self.active.fetch_add(1, Ordering::AcqRel);
+        let active = Active(self);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(render)).unwrap_or_else(|panic| {
+            self.failed.store(true, Ordering::Release);
+            let why = panic.downcast_ref::<String>().map(String::as_str).or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("no reason given");
+            Err(format!("the render panicked: {why}"))
+        });
+        (result, active)
     }
 
     /// One render (with its pixels when asked for them); Ok(Err(reason)) when the request's engine
@@ -1176,6 +1201,24 @@ mod tests {
         assert_eq!(story_slug("src/ReplicatedStorage/Stories/Button.story.luau"), "src.ReplicatedStorage.Stories.Button");
         assert_eq!(story_slug("C:/a/b/c.story.lua"), "a.b.c");
         assert_eq!(url_decode("C%3A%5Cx+y"), "C:\\x y");
+    }
+
+    /// A render that panics is answered with the panic, no longer counts as active once the answer is sent, and has the
+    /// service end; one that only fails leaves the service as it was
+    #[test]
+    fn a_render_that_panics_is_an_error_and_ends_the_service() {
+        let dir = std::env::temp_dir().join(format!("r-interface-serve-panic-{}", std::process::id()));
+        let service = Service::new(crate::engine::default_repo(), dir, 0, String::new(), String::new(), String::new());
+        let active = || service.active.load(Ordering::Acquire);
+        let (failed, guard) = service.running(|| Err::<(), String>("no such story".into()));
+        assert_eq!((failed, active()), (Err("no such story".into()), 1));
+        drop(guard);
+        assert!(active() == 0 && !service.failed.load(Ordering::Acquire));
+        let (panicked, guard) = service.running(|| -> Result<(), String> { panic!("out of range: {}", 7) });
+        assert_eq!((panicked, active()), (Err("the render panicked: out of range: 7".into()), 1));
+        assert!(service.failed.load(Ordering::Acquire));
+        drop(guard);
+        assert_eq!(active(), 0);
     }
 
     /// The Node client sends every variable the service compares: without one of them a render that differs in it is
