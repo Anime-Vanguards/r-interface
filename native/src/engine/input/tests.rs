@@ -10111,6 +10111,42 @@ _G.A, _G.B, _G.C = Screen("A"), Screen("B"), Screen("C")
     assert_eq!(part_of(&engine, "C"), Some(c_before), "C, untouched, keeps its part");
 }
 
+/// The storybook's inspector finds what is drawn on top: a ScreenGui lies over every BillboardGui, whatever its DisplayOrder
+#[test]
+fn the_inspector_finds_a_screen_gui_over_a_billboard() {
+    let (lua, engine) = start_with(800.0, 600.0, "play", None);
+    run(
+        &lua,
+        &engine,
+        r##"
+local PlayerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+local Camera = workspace.CurrentCamera
+Camera.CameraType = Enum.CameraType.Scriptable
+Camera.CFrame = CFrame.lookAt(Vector3.new(0, 0, 20), Vector3.zero)
+local Part = Instance.new("Part")
+Part.Anchored, Part.Position, Part.Parent = true, Vector3.zero, workspace
+local function Fill(Name, Class, Order)
+	local Gui = Instance.new(Class)
+	if Class == "BillboardGui" then
+		Gui.Size, Gui.AlwaysOnTop, Gui.Active, Gui.Adornee = UDim2.fromOffset(100, 100), true, true, Part
+	else
+		Gui.DisplayOrder = Order
+	end
+	local Frame = Instance.new("Frame")
+	Frame.Name, Frame.Size, Frame.Parent = Name, UDim2.fromScale(1, 1), Gui
+	Gui.Parent = PlayerGui
+end
+Fill("Low", "ScreenGui", -5)
+Fill("Board", "BillboardGui")
+"##,
+    );
+    let look = |depth| crate::engine::inspect::at(&engine, 400.0, 300.0, depth);
+    look(0);
+    run(&lua, &engine, "for _ = 1, 3 do StepDisplay(1 / 60) Flush() UpdateAll() end");
+    let names: Vec<String> = (0..2).filter_map(|depth| Some(look(depth)?.2["name"].as_str()?.to_string())).collect();
+    assert_eq!(names, ["Low", "Board"]);
+}
+
 /// A caret or selection start a script puts out of the text, as Studio 0.751 has it (recordings loopback/ri2_textbox_caret and
 /// loopback/ri2_textbox_no_caret): both clamp to the text; -1 takes the caret, and with it the focus a script reads, until the next key
 #[test]

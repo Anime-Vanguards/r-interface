@@ -53,8 +53,9 @@ pub fn find(engine: &Engine, serial: u32) -> Option<Json> {
     order.iter().find(|entry| entry.serial == serial && entry.current(&state)).map(|entry| describe(engine, &state, entry))
 }
 
-/// The drawn order's ScreenGuis from the bottom up, each as its range of entries: enabled ones, by DisplayOrder (stable),
-/// Roblox's own GUI over the rest, as GetGuiObjectsAtPosition orders them (input/mod.rs `objects_at`)
+/// The drawn order's roots from the bottom up, each as its range of entries: enabled ones, the BillboardGuis below every
+/// ScreenGui, the ScreenGuis by DisplayOrder (stable), Roblox's own GUI over the rest, as GetGuiObjectsAtPosition orders them
+/// (input/mod.rs `objects_at`)
 fn roots_bottom_up(engine: &Engine, input: &Input, state: &State, order: &[Entry]) -> Vec<(usize, usize)> {
     let mut roots: Vec<(InstanceId, usize, usize)> = Vec::new();
     for (index, entry) in order.iter().enumerate() {
@@ -66,9 +67,11 @@ fn roots_bottom_up(engine: &Engine, input: &Input, state: &State, order: &[Entry
     roots.retain(|&(root, _, _)| !matches!(state.dom.raw_get(root, input.n.Enabled), Some(Value::Bool(false))));
     let chrome = crate::engine::chrome::input_roots(engine);
     let display = |root: InstanceId| state.dom.raw_get(root, input.n.DisplayOrder).and_then(Value::as_number).unwrap_or(0.0);
+    // (0: in the world, 1: a ScreenGui, 2: Roblox's own)
+    let layer = |root: InstanceId| if input.is_world_root(state, root) { 0 } else { 1 + u8::from(chrome.contains(&root)) };
     roots.sort_by(|&(a, _, _), &(b, _, _)| {
-        let (ca, cb) = (chrome.contains(&a), chrome.contains(&b));
-        ca.cmp(&cb).then_with(|| if ca { std::cmp::Ordering::Equal } else { display(a).total_cmp(&display(b)) })
+        let at = layer(a);
+        at.cmp(&layer(b)).then_with(|| if at == 1 { display(a).total_cmp(&display(b)) } else { std::cmp::Ordering::Equal })
     });
     roots.into_iter().map(|(_, start, end)| (start, end)).collect()
 }
