@@ -13,6 +13,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 // A capture whose fitted dy grows by this much over the viewport height is stretched
 export const STRETCH_LIMIT = 0.25;
 
+// Whether `overHeight` is that much: the projection can be off either way (a fit at -0.4 px blurs as one at 0.4 px)
+export const isStretched = overHeight => Math.abs(overHeight) >= STRETCH_LIMIT;
+
 // The fit depends on the compare dir's Studio capture, offline render and scene (and the script): it is
 // kept in <dir>/capture-stretch.json under a hash of those and computed again only when one changed
 export function captureStretch(dir) {

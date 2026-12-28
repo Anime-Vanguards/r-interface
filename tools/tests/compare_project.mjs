@@ -205,7 +205,7 @@ return function() end
 	// _G.__R_INTERFACE_RESULT): it has the modules `present` names, answers the mount script as Studio's would and captures a
 	// 200 x 100 viewport at scale 1 (cli/studio.mjs captureEngine)
 	const present = new Set([expected["src/client/Ui/Hud.story.luau"], "ReplicatedStorage.Shared.Stories.Card.story"]);
-	const seen = { mounts: [], unmounts: 0, quality: "21", empty: false };
+	const seen = { mounts: [], unmounts: 0, quality: "21", empty: false, cut: 0 };
 	const answer = code => {
 		if (code.includes("AutoFRMLevel")) return seen.quality;
 		if (code.includes("Input.MouseIconEnabled = false")) return "false";
@@ -247,7 +247,7 @@ return function() end
 				else {
 					const code = message.params.arguments.code;
 					const page = /^return string\.sub\(_G\.__R_INTERFACE_RESULT, (\d+), (\d+)\)$/.exec(code);
-					if (page) reply(stored.slice(Number(page[1]) - 1, Number(page[2])));
+					if (page) reply(stored.slice(Number(page[1]) - 1, Number(page[2])).slice(seen.cut));
 					else if (code.startsWith("_G.__R_INTERFACE_RESULT = nil")) reply("0");
 					else {
 						const inner = code.slice(code.indexOf("(function()\n") + "(function()\n".length, code.lastIndexOf("\nend)()\nif type(__r_interface_result)"));
@@ -309,6 +309,21 @@ return function() end
 	const reused = await compare("card", "--story", at("auto/src/shared/Stories/Card.story.luau"), "--reuse-only");
 	assert.equal(reused.status, 3, reused.stderr);
 	seen.empty = false;
+	// A result that came short of the length Studio named is an error, not a mount that found less
+	seen.cut = 4;
+	const cut = await compare("cut", "--story", at("auto/src/shared/Stories/Card.story.luau"));
+	assert.notEqual(cut.status, 0);
+	assert.match(cut.stderr, /the Studio MCP bridge gave \d+ of the result's \d+ characters/);
+	assert.equal(fs.existsSync(at("out/cut/report.json")), false);
+	seen.cut = 0;
+	// Whether Studio's projection is stretched could not be measured (the probe does not mount here): said, in the report, and the capture is not reused
+	const unchecked = await cli(["compare", "--story", at("auto/src/shared/Stories/Card.story.luau"), "--studio", "FakeStudio", "--viewport", "200x100", "--time", "0", "--no-clock", "--no-snapshots", "--offline", "--json", "--out", at("out/unchecked")],
+		{ ...studioEnv, R_INTERFACE_OUT_DIR: at("outs") });
+	assert.equal(unchecked.status, 0, unchecked.stderr);
+	assert.match(unchecked.stderr, /^r-interface compare: could not check whether Studio's viewport projection is stretched \(.*could not mount text-probe-place.*\); this capture may be blurred and is not kept$/m);
+	assert.match(JSON.parse(fs.readFileSync(at("out/unchecked/report.json"), "utf8")).studio.captureStretch.failed, /could not mount text-probe-place/);
+	const uncheckedCapture = JSON.parse(fs.readFileSync(at("out/unchecked/studio-capture.json"), "utf8"));
+	assert.deepEqual([uncheckedCapture.valid, uncheckedCapture.issues], [false, ["whether Studio's projection was stretched is unknown"]]);
 	// A story outside the project: exit 64 before Studio is asked
 	const asked = seen.mounts.length;
 	const outside = await compare("outside", "--rojo", at("game.project.json"), "--story", at("stories/Outside.story.luau"));

@@ -2,7 +2,7 @@
 // capture its viewport losslessly, render it offline at the same DPI and compare layout numbers
 // (every GuiObject's rect / TextBounds) and pixels.
 
-import { captureStretch, STRETCH_LIMIT } from "../tools/sweep/stretch.mjs";
+import { captureStretch, isStretched } from "../tools/sweep/stretch.mjs";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -832,21 +832,22 @@ function propertyDiffs(props, node) {
 // probe captured on its own (always recaptured: a reused capture of the unchanged probe would report the stretch
 // state of whenever it was first captured), fitted for dy growth; reused for 2 minutes so a batch of compares
 // pays once.
-// Returns { overHeight, labels, stretched } or null when the probe could not be captured.
+// Returns { overHeight, labels, stretched }, or { failed: why } when it could not be measured: Studio may be stretched then.
 async function captureCalibration(studio) {
 	const dir = path.join(OUT_DIR, "compare", "_calibration");
 	const cacheFile = path.join(dir, "calibration.json");
 	try {
 		const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-		if (Date.now() - cached.at < 120000 && cached.studio === studio) return cached.result;
+		if (Date.now() - cached.at < 120000 && cached.studio === studio && cached.result) return cached.result;
 	} catch {}
 	try {
 		await compare({ fixture: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "text-probe-place.luau"), viewport: "1200x780", time: 0.2, background: "0,0,0", out: dir, studio, rootsResolved: calibrationRoots, "no-calibrate": true, recapture: true });
-	} catch {
-		return null;
+	} catch (error) {
+		return { failed: String(error.message).split("\n")[0] };
 	}
 	const stretch = captureStretch(dir);
-	const result = stretch ? { overHeight: stretch.overHeight, labels: stretch.labels, stretched: stretch.overHeight >= STRETCH_LIMIT } : null;
+	if (!stretch) return { failed: "too few of the probe's labels were found in its capture" };
+	const result = { overHeight: stretch.overHeight, labels: stretch.labels, stretched: isStretched(stretch.overHeight) };
 	fs.writeFileSync(cacheFile, JSON.stringify({ at: Date.now(), studio, result }));
 	return result;
 }
@@ -1091,6 +1092,10 @@ export async function compare(args) {
 			process.stderr.write(`r-interface compare: Studio's viewport projection is stretched (text dy grows ${calibration.overHeight} px over 1350 px); text and images in this capture are blurred
 `);
 		}
+		if (calibration?.failed) {
+			process.stderr.write(`r-interface compare: could not check whether Studio's viewport projection is stretched (${calibration.failed}); this capture may be blurred and is not kept
+`);
+		}
 		// Studio has a single viewport: mount + capture + unmount must not interleave with other runs
 		const capturePath = path.join(outDir, "studio-full.png");
 		// The scale the earlier capture was taken at: a capture at another scale (Studio moved to the other
@@ -1240,6 +1245,7 @@ export async function compare(args) {
 		// What this capture depends on, for the next compare (reusableCapture)
 		const issues = [];
 		if (calibration && calibration.stretched) issues.push("Studio's projection was stretched");
+		if (calibration?.failed) issues.push("whether Studio's projection was stretched is unknown");
 		if (report.studio.staleState) issues.push("Studio kept state from earlier runs");
 		if (summary.status !== "ok") issues.push(`the offline run ended ${summary.status}, so its dependency list may be incomplete`);
 		let files = [];
