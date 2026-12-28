@@ -2739,6 +2739,10 @@ impl Play {
         self._profile = None;
         let mut next = Play::open(&options, self.gpu.clone()).with_context(|| format!("the teleport to {} (place {})", teleport.place, teleport.place_id))?;
         next.draw_assets = self.draw_assets;
+        // (the window's server keeps its rate in the next place)
+        if self.server_time.is_some() {
+            next.keep_server_rate();
+        }
         if self.options.headless && self.reported.is_none() {
             (next.carried, next.carried_skipped) = self.reply_output();
         } else {
