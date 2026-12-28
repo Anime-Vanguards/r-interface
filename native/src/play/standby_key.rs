@@ -256,6 +256,19 @@ fn hash_file_bytes(h: &mut Sha256, tag: &str, path: &Path) {
     }
 }
 
+/// `args` with every `--option=value` as two words, as the engine's own parser reads them, so that what looks an option up
+/// finds it however it was typed.
+pub(crate) fn option_words(args: &[String]) -> Vec<String> {
+    let mut words = Vec::with_capacity(args.len());
+    for arg in args {
+        match arg.split_once('=') {
+            Some((option, value)) if option.starts_with("--") => words.extend([option.to_string(), value.to_string()]),
+            _ => words.push(arg.clone()),
+        }
+    }
+    words
+}
+
 fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].as_str())
 }
@@ -268,6 +281,7 @@ fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 /// `default.project.json`), normalized launch args (excluding `--session`/`--no-standby` and the
 /// leading `"play"`/`"play-standby"` verb), and boot-affecting env vars.
 pub(crate) fn compute_boot_key(app_dir: &Path, engine_path: &Path, args: &[String], utc_date: &str) -> String {
+    let args = &option_words(args);
     let mut h = Sha256::new();
     h.update_field("schema", b"r-interface-standby-key/1");
     h.update_field("app_dir", canonical_key_path(app_dir).as_bytes());
@@ -395,6 +409,12 @@ mod tests {
         standby_args[0] = "play-standby".to_string();
         standby_args.push("--session".to_string());
         assert_eq!(compute_boot_key(&dir, &engine, &standby_args, "2026-12-13"), k0);
+        // `--option=value` is the same launch, and the files it names count as well
+        let one_word: Vec<String> = std::iter::once("play".to_string()).chain(args[1..].chunks(2).map(|pair| pair.join("="))).collect();
+        assert_eq!(compute_boot_key(&dir, &engine, &one_word, "2026-12-13"), k0);
+        std::fs::write(proj.join(".game-commit"), b"0000000\n").unwrap();
+        assert_ne!(compute_boot_key(&dir, &engine, &one_word, "2026-12-13"), k0);
+        std::fs::write(proj.join(".game-commit"), b"1111111\n").unwrap();
 
         assert_ne!(compute_boot_key(&dir, &engine, &args, "2026-12-14"), k0);
 

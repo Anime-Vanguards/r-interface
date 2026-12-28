@@ -186,6 +186,7 @@ impl Options {
         let mut options = Options { fps: 60.0, out: PathBuf::from("play"), vsync: true, warm_frames: 200, boot_max_frames: 300, ..Default::default() };
         let mut engine: Vec<String> = Vec::new();
         let mut place: Option<String> = None;
+        let argv = standby_key::option_words(argv);
         let mut words = argv.iter().peekable();
         while let Some(word) = words.next() {
             let mut value = |name: &str| words.next().cloned().ok_or_else(|| anyhow!("{name} needs a value"));
@@ -3968,6 +3969,16 @@ mod tests {
     fn only_place_files_among_the_snapshots_are_downloaded_ahead() {
         let args: Vec<String> = ["--place", "lobby", "--snapshot", "C:/a/lobby.rbxl", "--snapshot", "C:/a/ServerStorage.rbxm", "--snapshot", "other.RBXLX"].map(String::from).to_vec();
         assert_eq!(super::place_files(&args), [std::path::PathBuf::from("C:/a/lobby.rbxl"), std::path::PathBuf::from("other.RBXLX")]);
+    }
+
+    /// `--option=value` is two words from here on: the project a boot pack and a standby are found by, and the place's lists
+    #[test]
+    fn an_option_and_its_value_in_one_word_are_read_as_two() {
+        let two = parse(&["--project", "game", "--physics", "off", "--fps", "30"]).unwrap();
+        let one = parse(&["--project=game", "--physics=off", "--fps=30"]).unwrap();
+        assert_eq!((&one.engine, one.fps), (&two.engine, 30.0));
+        assert_eq!(super::boot_pack_project_root(&one.engine), Some("game".into()));
+        assert_eq!(super::boot_pack_project_root(&parse(&["--rojo=game/default.project.json"]).unwrap().engine), Some("game".into()));
     }
 
     /// The lists of what a place read and drew are the place's, whatever folder its words were typed in
