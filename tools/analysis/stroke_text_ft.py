@@ -13,7 +13,8 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "glyphs"))
 from rasterize import FontFace, render_stroked  # noqa: E402
-from stroke_text import glyph_fields, snap  # noqa: E402
+from stroke_text import glyph_fields  # noqa: E402
+from text_subpixel import placed_glyphs, snap  # noqa: E402
 
 
 def studio_radius(t):
@@ -23,24 +24,17 @@ def studio_radius(t):
 
 def ft_band(scene, node, t):
     """FreeType stroker bitmaps per glyph -> list of (x, y, alpha grid) pieces."""
-    fonts = scene["fonts"]
     pieces = []
     faces = {}
-    for line in node["text"]["lines"]:
-        ox = snap(line["x"])
-        top = snap(line["top"])
-        for font_index, glyph_id, gx, ppem in line["glyphs"]:
-            font = fonts[font_index]
-            face = faces.get(font_index)
-            if face is None:
-                face = FontFace(font["file"])
-                faces[font_index] = face
-            face.set_ppem(ppem)
-            rows, left, top_bm = render_stroked(face.face, glyph_id, round(t * 64) / 64, face.flags)
-            if not rows:
-                continue
-            baseline = top + snap(font["ascender"] * ppem / font["unitsPerEm"])
-            pieces.append((ox + snap(gx) + left, baseline - top_bm, np.array(rows, dtype=float) / 255))
+    for font, ppem, glyph_id, pen, baseline, _ in placed_glyphs(scene, node):
+        face = faces.get(font["file"])
+        if face is None:
+            face = FontFace(font["file"])
+            faces[font["file"]] = face
+        face.set_ppem(ppem)
+        rows, left, top_bm = render_stroked(face.face, glyph_id, round(t * 64) / 64, face.flags)
+        if rows:
+            pieces.append((pen + left, baseline - top_bm, np.array(rows, dtype=float) / 255))
     return pieces
 
 

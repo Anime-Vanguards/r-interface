@@ -1,10 +1,13 @@
 # Compare Studio text rasters against FreeType load modes using the exported scene's glyph layout.
-import sys, json, math
+import os, sys, json
 import numpy as np
 import freetype
 from PIL import Image
 import ctypes
 from freetype.raw import FT_Request_Size
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from text_subpixel import placed_glyphs, snap  # noqa: E402
 
 
 class FT_Size_RequestRec(ctypes.Structure):
@@ -28,44 +31,38 @@ studio = np.asarray(Image.open(f"{run}/studio.png").convert("RGB")).astype(float
 S = scene["viewport"]["scale"]
 fonts = scene["fonts"]
 faces = {}
-snap = lambda v: math.floor(v + 0.5)
 MODES = {
     "default": freetype.FT_LOAD_DEFAULT,
     "autohint": freetype.FT_LOAD_FORCE_AUTOHINT,
     "light": freetype.FT_LOAD_TARGET_LIGHT,
     "nohint": freetype.FT_LOAD_NO_HINTING,
 }
-def face_for(i):
-    f = faces.get(i)
+def face_for(file):
+    f = faces.get(file)
     if f is None:
-        f = freetype.Face(fonts[i]["file"])
-        faces[i] = f
+        f = freetype.Face(file)
+        faces[file] = f
     return f
 
-def render(node, mode, ppem_scale=1.0):
+def render(node, mode):
     img = np.zeros_like(studio)
-    t = node["text"]
-    for line in t["lines"]:
-        for fi, gid, gx, ppem in line["glyphs"]:
-            ppem = ppem * ppem_scale
-            face = face_for(fi)
-            set_ppem(face, ppem)
-            try:
-                face.load_glyph(gid, MODES[mode] | freetype.FT_LOAD_RENDER)
-            except freetype.FT_Exception:
-                continue
-            bm = face.glyph.bitmap
-            if bm.width == 0:
-                continue
-            a = np.array(bm.buffer, dtype=float).reshape(bm.rows, bm.pitch)[:, :bm.width] / 255
-            font = fonts[fi]
-            base = snap(line["top"] * 1) + snap(font["ascender"] * ppem / font["unitsPerEm"])
-            x0 = snap(line["x"]) + snap(gx) + face.glyph.bitmap_left
-            y0 = base - face.glyph.bitmap_top
-            if y0 < 0 or x0 < 0:
-                continue
-            region = img[y0:y0 + bm.rows, x0:x0 + bm.width]
-            np.maximum(region, a[:region.shape[0], :region.shape[1]], out=region)
+    for font, ppem, gid, pen, baseline, _ in placed_glyphs(scene, node):
+        face = face_for(font["file"])
+        set_ppem(face, ppem)
+        try:
+            face.load_glyph(gid, MODES[mode] | freetype.FT_LOAD_RENDER)
+        except freetype.FT_Exception:
+            continue
+        bm = face.glyph.bitmap
+        if bm.width == 0:
+            continue
+        a = np.array(bm.buffer, dtype=float).reshape(bm.rows, bm.pitch)[:, :bm.width] / 255
+        x0 = pen + face.glyph.bitmap_left
+        y0 = baseline - face.glyph.bitmap_top
+        if y0 < 0 or x0 < 0:
+            continue
+        region = img[y0:y0 + bm.rows, x0:x0 + bm.width]
+        np.maximum(region, a[:region.shape[0], :region.shape[1]], out=region)
     return img
 
 rows = []

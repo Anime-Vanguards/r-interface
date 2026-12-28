@@ -21,7 +21,7 @@ from rasterize import FontFace, bitmap_rows, render_stroked  # noqa: E402
 import freetype  # noqa: E402
 import text_gradient as tg  # noqa: E402
 from text_gradient import quantize  # noqa: E402
-from text_subpixel import arg, snap  # noqa: E402
+from text_subpixel import arg, placed_glyphs, snap  # noqa: E402
 
 
 def stroke_radius(thickness, scale):
@@ -59,22 +59,11 @@ def bitmap(font_file, ppem, glyph_id, stroke=0, join="round"):
 
 def glyph_pieces(scene, node, stroke_px=0, join="round"):
     """[(x, y, bitmap 0..1)] in draw order (lines top to bottom, glyphs left to right)."""
-    fonts = scene["fonts"]
     pieces = []
-    for line in node["text"]["lines"]:
-        ox = line.get("px")
-        if ox is None:
-            ox = snap(line["x"])
-        top = snap(line["top"])
-        for glyph in line["glyphs"]:
-            font_index, glyph_id, gx, ppem = glyph[0], glyph[1], glyph[2], glyph[3]
-            font = fonts[font_index]
-            span = font["ascender"] - font["descender"]
-            baseline = top + snap(font["ascender"] * ppem / font["unitsPerEm"] * (font.get("sizeUnits") or span) / (span + (font.get("lineGap") or 0)))
-            bm, left, btop = bitmap(font["file"], ppem, glyph_id, stroke_px, join)
-            if bm is None:
-                continue
-            pieces.append((ox + snap(gx) + left, baseline - btop, bm, glyph[4] if len(glyph) > 4 else None))
+    for font, ppem, glyph_id, pen, baseline, run in placed_glyphs(scene, node):
+        bm, left, btop = bitmap(font["file"], ppem, glyph_id, stroke_px, join)
+        if bm is not None:
+            pieces.append((pen + left, baseline - btop, bm, run))
     return pieces
 
 

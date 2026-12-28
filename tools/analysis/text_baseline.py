@@ -62,7 +62,7 @@ def main():
         if name_filter and name_filter not in node["path"].lower():
             continue
         line = text["lines"][0]
-        font_index, _, _, ppem = line["glyphs"][0]
+        font_index, _, _, ppem = line["glyphs"][0][:4]  # (a RichText glyph has its run's index too)
         font = scene["fonts"][font_index]
         if font["file"] not in metrics:
             tt = TTFont(font["file"], lazy=True)

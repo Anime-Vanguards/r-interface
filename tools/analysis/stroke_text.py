@@ -10,12 +10,10 @@ import freetype
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "glyphs"))
 from rasterize import FontFace  # noqa: E402
-
-
-def snap(v):
-    return math.floor(v + 0.5)
+from text_subpixel import placed_glyphs  # noqa: E402
 
 
 def flatten_outline(outline, steps=24):
@@ -78,28 +76,23 @@ def signed_distance(contours, X, Y):
 
 def glyph_fields(scene, node, pad=24):
     """Yields (x0, y0, signed distance grid) per glyph of the node, in physical pixels."""
-    fonts = scene["fonts"]
     faces = {}
-    for line in node["text"]["lines"]:
-        ox = snap(line["x"])
-        top = snap(line["top"])
-        for font_index, glyph_id, gx, ppem in line["glyphs"]:
-            font = fonts[font_index]
-            face = faces.get(font_index)
-            if face is None:
-                face = FontFace(font["file"])
-                faces[font_index] = face
-            face.set_ppem(ppem)
-            face.face.load_glyph(glyph_id, face.flags | freetype.FT_LOAD_NO_BITMAP)
-            contours = flatten_outline(face.face.glyph.outline)
-            baseline = top + snap(font["ascender"] * ppem / font["unitsPerEm"])
-            pen = ox + snap(gx)
-            xs = np.concatenate(contours)[:, 0] + pen
-            ys = baseline - np.concatenate(contours)[:, 1]
-            x0, x1 = int(math.floor(xs.min())) - pad, int(math.ceil(xs.max())) + pad
-            y0, y1 = int(math.floor(ys.min())) - pad, int(math.ceil(ys.max())) + pad
-            X, Y = np.meshgrid(np.arange(x0, x1) + 0.5 - pen, baseline - (np.arange(y0, y1) + 0.5))
-            yield x0, y0, signed_distance(contours, X, Y), (glyph_id, ppem)
+    for font, ppem, glyph_id, pen, baseline, _ in placed_glyphs(scene, node):
+        face = faces.get(font["file"])
+        if face is None:
+            face = FontFace(font["file"])
+            faces[font["file"]] = face
+        face.set_ppem(ppem)
+        face.face.load_glyph(glyph_id, face.flags | freetype.FT_LOAD_NO_BITMAP)
+        contours = flatten_outline(face.face.glyph.outline)
+        if not contours:  # a space
+            continue
+        xs = np.concatenate(contours)[:, 0] + pen
+        ys = baseline - np.concatenate(contours)[:, 1]
+        x0, x1 = int(math.floor(xs.min())) - pad, int(math.ceil(xs.max())) + pad
+        y0, y1 = int(math.floor(ys.min())) - pad, int(math.ceil(ys.max())) + pad
+        X, Y = np.meshgrid(np.arange(x0, x1) + 0.5 - pen, baseline - (np.arange(y0, y1) + 0.5))
+        yield x0, y0, signed_distance(contours, X, Y), (glyph_id, ppem)
 
 
 def load(run):

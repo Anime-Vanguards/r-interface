@@ -49,9 +49,10 @@ def glyph_bitmap(font, ppem, glyph_id):
     return np.array(rows, dtype=float) / 255, face.face.glyph.bitmap_left, face.face.glyph.bitmap_top
 
 
-def node_pieces(scene, node):
+def placed_glyphs(scene, node):
+    """Yields (font, ppem, glyph id, pen x, baseline y, run index or None) per glyph of the node, in whole device px, placed
+    as the renderer places them (native/src/render/text.rs)."""
     fonts = scene["fonts"]
-    pieces = []
     for line in node["text"]["lines"]:
         ox = line.get("px")
         if ox is None:
@@ -62,10 +63,15 @@ def node_pieces(scene, node):
             font = fonts[font_index]
             span = font["ascender"] - font["descender"]
             baseline = top + snap(font["ascender"] * ppem / font["unitsPerEm"] * (font.get("sizeUnits") or span) / (span + (font.get("lineGap") or 0)))
-            bitmap, left, btop = glyph_bitmap(font, ppem, glyph_id)
-            if bitmap is None:
-                continue
-            pieces.append((ox + snap(gx) + left, baseline - btop, bitmap))
+            yield font, ppem, glyph_id, ox + snap(gx), baseline, glyph[4] if len(glyph) > 4 else None
+
+
+def node_pieces(scene, node):
+    pieces = []
+    for font, ppem, glyph_id, pen, baseline, _ in placed_glyphs(scene, node):
+        bitmap, left, btop = glyph_bitmap(font, ppem, glyph_id)
+        if bitmap is not None:
+            pieces.append((pen + left, baseline - btop, bitmap))
     return pieces
 
 
