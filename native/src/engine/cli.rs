@@ -189,8 +189,9 @@ pub fn dispatch() -> Option<i32> {
 
 /// `--background r,g,b` (0-255) as 0-1 channels
 fn parse_background(text: &str) -> Option<[f64; 3]> {
-    let parts: Vec<f64> = text.split(',').filter_map(|p| p.trim().parse().ok()).collect();
-    (parts.len() == 3).then(|| [parts[0] / 255.0, parts[1] / 255.0, parts[2] / 255.0])
+    let parts: Vec<f64> = text.split(',').map(|part| part.trim().parse::<f64>().ok().filter(|channel| channel.is_finite())).collect::<Option<_>>()?;
+    let [r, g, b] = parts.try_into().ok()?;
+    Some([r / 255.0, g / 255.0, b / 255.0])
 }
 
 pub fn parse(args: &[String]) -> Result<Args, String> {
@@ -228,8 +229,9 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                 } else if text == "sky" {
                     result.sky = true;
                     result.transparent = false;
-                } else if let Some(background) = parse_background(&text) {
-                    result.background = Some(background);
+                } else {
+                    let background = parse_background(&text);
+                    result.background = Some(background.ok_or_else(|| format!("--background: expected r,g,b (0-255), transparent, none or sky, got {text}"))?);
                     result.transparent = false;
                     result.sky = false;
                 }
@@ -2676,6 +2678,16 @@ mod kept_tests {
 
     fn oracle_root() -> std::path::PathBuf {
         crate::engine::default_repo().join("tools/tests/oracle-root")
+    }
+
+    /// `--background` is three numbers or a word it knows; anything else is an error, not another colour or none
+    #[test]
+    fn a_background_that_is_no_colour_is_refused() {
+        let background = |text: &str| parse(&["--background".into(), text.into()]).map(|args| args.background);
+        assert_eq!(background("255, 0,51"), Ok(Some([1.0, 0.0, 0.2])));
+        for text in ["255,x,0,0", "255,0", "255,0,0,0", "red", "#ff0000", "nan,0,0", ""] {
+            assert!(background(text).is_err_and(|error| error.contains("--background")), "{text}");
+        }
     }
 
     #[test]
