@@ -6,7 +6,7 @@
 //! as a value that is not a path. The installed tests take their option list from the production
 //! table (`path_flags`), never from a copy.
 use super::process::LockedLaunch;
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::{Path, PathBuf}};
 
 /// The string literals of `source`: the pieces between an opening and a closing quote.
 fn quoted(source: &str) -> impl Iterator<Item = &str> {
@@ -537,14 +537,36 @@ fn test_files(module: &str) -> Vec<String> {
         .collect()
 }
 
-/// The options spelled in every `.rs` file below `dir`, outside unit tests.
-fn source_flags(dir: &Path, options: &mut BTreeSet<String>) {
+/// Adds the files that a root of the engine's test crates (`src/crate_tests_*.rs`) declares, below its folder: the engine's
+/// unit tests are crates of their own, whose modules stand where the engine's do (`mod record { mod tests; }` is
+/// `record/tests.rs`), and the engine's own modules don't name them. `source` is what the module at `folder` holds.
+fn test_crate_files(source: &str, folder: &str, files: &mut Vec<String>) {
+    let mut rest = source.trim_start();
+    while !rest.is_empty() {
+        let mut end = rest.find('\n').unwrap_or(rest.len());
+        let module = ["mod ", "pub mod ", "pub(crate) mod "].iter().find_map(|start| rest.strip_prefix(start));
+        if let Some((module, at)) = module.and_then(|module| Some((module, module.find([';', '{'])?))) {
+            let name = module[..at].trim_end();
+            if module[at..].starts_with(';') {
+                files.push(format!("{folder}{name}.rs"));
+            } else {
+                end = module_end(rest);
+                let body = rest[..end].split_once('{').unwrap().1;
+                test_crate_files(body.strip_suffix('}').unwrap_or(body), &format!("{folder}{name}/"), files);
+            }
+        }
+        rest = rest[end..].trim_start();
+    }
+}
+
+/// The options spelled in every `.rs` file below `dir`, outside unit tests and the files in `test_crates`.
+fn source_flags(dir: &Path, test_crates: &BTreeSet<PathBuf>, options: &mut BTreeSet<String>) {
     let tests = test_files(&std::fs::read_to_string(dir.join("mod.rs")).unwrap_or_default());
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            source_flags(&path, options);
-        } else if tests.iter().any(|test| path.file_name().is_some_and(|name| name == test.as_str())) {
+            source_flags(&path, test_crates, options);
+        } else if test_crates.contains(&path) || tests.iter().any(|test| path.file_name().is_some_and(|name| name == test.as_str())) {
             continue;
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             let mut source = std::fs::read_to_string(&path).unwrap();
@@ -621,7 +643,17 @@ fn engine_flags(engine: &Path, options: &mut BTreeSet<String>) {
         let source = std::fs::read_to_string(engine.join(file)).unwrap();
         options.extend(flags(&without_tests(&source)));
     }
-    source_flags(&engine.join("src/record"), options);
+    let source = engine.join("src");
+    let mut test_crates = BTreeSet::new();
+    for entry in std::fs::read_dir(&source).unwrap() {
+        let root = entry.unwrap().path();
+        if root.file_name().is_some_and(|name| name.to_string_lossy().starts_with("crate_tests_")) {
+            let mut files = Vec::new();
+            test_crate_files(&std::fs::read_to_string(&root).unwrap(), "", &mut files);
+            test_crates.extend(files.iter().map(|file| file.split('/').fold(source.clone(), |path, part| path.join(part))));
+        }
+    }
+    source_flags(&source.join("record"), &test_crates, options);
     // The profile viewer strips the dashes before it matches an option's name, so its names are
     // read from the arms of that match.
     let viewer = std::fs::read_to_string(engine.join("profile-view/src/cli.rs")).unwrap();
@@ -790,7 +822,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
 fn every_parser_option_has_a_path_classification() {
     let native = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut options = BTreeSet::new();
-    source_flags(&native.join("src"), &mut options);
+    source_flags(&native.join("src"), &BTreeSet::new(), &mut options);
     clap_flags(&mut options);
     engine_flags(&engine_dir(native), &mut options);
 
@@ -951,6 +983,36 @@ fn source_inventory_leaves_out_test_files() {
     );
     for ending in ["\n", "\r\n"] {
         assert_eq!(test_files(&MODULE.replace('\n', ending)), ["stream_tests.rs", "support.rs"]);
+    }
+}
+
+/// The engine's test crates declare their files in roots of their own, at the place of the module they test.
+#[test]
+fn source_inventory_leaves_out_the_files_of_test_crates() {
+    const ROOT: &str = concat!(
+        "#[test]\n",
+        "fn the_switch_of_the_tests_is_on() {\n",
+        "    if on() {\n",
+        "        go(Input { x: 1,\n",
+        "            y: 2 });\n",
+        "    } else {\n",
+        "        panic!(\"off }\");\n",
+        "    }\n",
+        "}\n",
+        "pub(crate) mod rojo_tests;\n",
+        "pub mod record {\n",
+        "    pub use engine::record::*;\n",
+        "    pub(crate) mod stream_tests;\n",
+        "    pub mod batch_stream {\n",
+        "        pub(crate) mod tests;\n",
+        "    }\n",
+        "}\n",
+        "mod last;\n",
+    );
+    for ending in ["\n", "\r\n"] {
+        let mut files = Vec::new();
+        test_crate_files(&ROOT.replace('\n', ending), "", &mut files);
+        assert_eq!(files, ["rojo_tests.rs", "record/stream_tests.rs", "record/batch_stream/tests.rs", "last.rs"]);
     }
 }
 
