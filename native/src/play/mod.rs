@@ -984,13 +984,21 @@ fn prefetch_list_path(repo: &Path, engine_args: &[String]) -> PathBuf {
         hash ^= 0xff;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     };
+    // (the place, not the words: `play .` in two folders is two places)
+    let absolute = |path: &str| match std::path::absolute(path) {
+        Ok(full) if !path.is_empty() && !Path::new(path).is_absolute() => full.to_string_lossy().into_owned(),
+        _ => path.to_string(),
+    };
     let mut idx = 0;
     while idx < engine_args.len() {
         let key = engine_args[idx].as_str();
         if matches!(key, "--rojo" | "--project" | "--place" | "--snapshot" | "--roots") {
             feed(key);
-            if let Some(val) = engine_args.get(idx + 1) {
-                feed(val);
+            match engine_args.get(idx + 1) {
+                Some(place) if key == "--place" => feed(place),
+                Some(roots) if key == "--roots" => feed(&roots.split(';').map(absolute).collect::<Vec<_>>().join(";")),
+                Some(path) => feed(&absolute(path)),
+                None => {}
             }
             idx += 2;
         } else {
@@ -1019,21 +1027,25 @@ fn collect_boot_sources(engine: &Rc<Engine>) -> Vec<String> {
     out
 }
 
+/// The files a boot read (`latest`), then those of earlier boots a shorter one did not get to: files that are gone leave the
+/// list, and no more than 4096 of the earlier ones stay.
+fn boot_list(repo: &Path, mut latest: Vec<String>, older: Vec<String>) -> Vec<String> {
+    if latest.is_empty() {
+        return latest;
+    }
+    let seen: std::collections::HashSet<String> = latest.iter().cloned().collect();
+    latest.extend(older.into_iter().filter(|file| !seen.contains(file) && repo.join(file).is_file()).take(4096));
+    latest
+}
+
 fn save_prefetch_list(path: &Path, files: &[String]) {
     if files.is_empty() {
         return;
     }
-    if let Ok(existing) = std::fs::read_to_string(path) {
-        let existing_count = existing.lines().filter(|line| !line.trim().is_empty()).count();
-        if existing_count > files.len() {
-            return;
-        }
-        let body = files.join("\n");
-        if existing == body {
-            return;
-        }
-    }
     let body = files.join("\n");
+    if std::fs::read_to_string(path).is_ok_and(|existing| existing == body) {
+        return;
+    }
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -2371,8 +2383,8 @@ impl Play {
             remember_bundles(&host.engine);
         }
         if remembers(options) && boot_pack_guard.is_none() && options.prefetch.is_none() {
-            let boot_sources = collect_boot_sources(&host.engine);
-            save_prefetch_list(&prefetch_path, &boot_sources);
+            let older = load_prefetch_list(&prefetch_path).unwrap_or_default();
+            save_prefetch_list(&prefetch_path, &boot_list(&repo, collect_boot_sources(&host.engine), older));
         }
 
         let (gpu, live, renderer, kept, gui, gpu_new_ms, renderer_new_ms, gui_renderer_new_ms, gpu_join_wait_ms, warm_gpu_ms) = if let Some(rx) = warm_world_rx {
@@ -3574,7 +3586,7 @@ fn warm_assets(options: &Options) -> Result<()> {
     let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
     let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
     let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
-    let mut assets = AssetStore::new(repo, assets_offline(args.offline));
+    let mut assets = AssetStore::new(&repo, assets_offline(args.offline));
     let mut scene = SceneStore::default();
     scene.apply(&ready).map_err(anyhow::Error::msg)?;
     if let Some(diagnostics) = ready.get("diagnostics") {
@@ -3606,8 +3618,8 @@ fn warm_assets(options: &Options) -> Result<()> {
         remember_bundles(&host.engine);
     }
     if remembers(options) && _boot_pack.is_none() {
-        let boot_sources = collect_boot_sources(&host.engine);
-        save_prefetch_list(&prefetch_path, &boot_sources);
+        let older = load_prefetch_list(&prefetch_path).unwrap_or_default();
+        save_prefetch_list(&prefetch_path, &boot_list(&repo, collect_boot_sources(&host.engine), older));
     }
     assets.request_missing(&scene);
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -3952,6 +3964,36 @@ mod tests {
     fn only_place_files_among_the_snapshots_are_downloaded_ahead() {
         let args: Vec<String> = ["--place", "lobby", "--snapshot", "C:/a/lobby.rbxl", "--snapshot", "C:/a/ServerStorage.rbxm", "--snapshot", "other.RBXLX"].map(String::from).to_vec();
         assert_eq!(super::place_files(&args), [std::path::PathBuf::from("C:/a/lobby.rbxl"), std::path::PathBuf::from("other.RBXLX")]);
+    }
+
+    /// The lists of what a place read and drew are the place's, whatever folder its words were typed in
+    #[test]
+    fn a_places_lists_are_named_by_where_it_is() {
+        let named = |words: &[&str]| super::prefetch_list_path(std::path::Path::new("."), &words.iter().map(|word| word.to_string()).collect::<Vec<_>>());
+        let here = std::env::current_dir().unwrap();
+        let project = here.join("default.project.json").to_string_lossy().into_owned();
+        assert_eq!(named(&["--rojo", "default.project.json"]), named(&["--rojo", &project]));
+        assert_eq!(named(&["--rojo", "./default.project.json"]), named(&["--rojo", &project]));
+        assert_ne!(named(&["--rojo", "default.project.json"]), named(&["--rojo", &here.join("other").join("default.project.json").to_string_lossy()]));
+        assert_ne!(named(&["--roots", "a;b"]), named(&["--roots", "a"]));
+    }
+
+    /// A boot's list follows the project: files that are gone leave it, a shorter boot keeps the rest
+    #[test]
+    fn a_boot_list_keeps_what_is_still_there() {
+        let dir = crate::test_dirs::unique("r-interface-boot-list");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        for name in ["a.luau", "b.luau", "c.luau"] {
+            std::fs::write(file(name), "").unwrap();
+        }
+        let list = dir.join("list.txt");
+        super::save_prefetch_list(&list, &[file("a.luau"), file("b.luau"), file("gone.luau"), file("gone-too.luau")]);
+        let older = super::load_prefetch_list(&list).unwrap();
+        super::save_prefetch_list(&list, &super::boot_list(&dir, vec![file("c.luau"), file("a.luau")], older));
+        assert_eq!(super::load_prefetch_list(&list).unwrap(), [file("c.luau"), file("a.luau"), file("b.luau")]);
+        assert!(super::boot_list(&dir, Vec::new(), vec![file("a.luau")]).is_empty(), "a boot that read nothing changes no list");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
