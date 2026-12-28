@@ -337,12 +337,27 @@ fn cookie_value(raw: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
+/// The text of a settings file the user wrote: UTF-8, or UTF-16 with a byte order mark (what Windows PowerShell 5's `>` and
+/// `Out-File` write), without the mark. As r-object reads the same files.
+fn settings_text(file: &Path) -> Option<String> {
+    let bytes = std::fs::read(file).ok()?;
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|pair| unit([pair[0], pair[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    Some(match bytes.as_slice() {
+        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        text => String::from_utf8_lossy(text).into_owned(),
+    })
+}
+
 /// The first value an env file sets for one of `names` (`[export] NAME=value` lines), as `parse` reads
 /// it; a line it gives nothing for is skipped. A file that can't be read gives None: its path and content
 /// are never repeated in a message.
 fn value_from_file(file: &Path, names: &[&str], parse: fn(&str) -> Option<String>) -> Option<String> {
-    let bytes = std::fs::read(file).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
+    let text = settings_text(file)?;
     for line in text.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line).trim_start();
         let line = match line.strip_prefix("export") {
@@ -393,7 +408,7 @@ fn load_broker(env: &dyn Fn(&str) -> Option<String>) -> Option<Result<(String, S
         let file = nonempty(env, "ROBLOX_BROKER_CREDENTIALS")
             .map(PathBuf::from)
             .or_else(|| home.map(|home| PathBuf::from(home).join(".config").join("roblox-broker").join("credentials.json")));
-        let saved = file.and_then(|file| std::fs::read(file).ok()).and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let saved = file.and_then(|file| settings_text(&file)).and_then(|text| serde_json::from_str::<Value>(&text).ok());
         if let Some((saved_url, saved_token)) = saved.as_ref().and_then(|saved| Some((saved["url"].as_str()?, saved["token"].as_str()?))) {
             (url, token) = (saved_url.trim().to_string(), saved_token.trim().to_string());
         }
@@ -2707,6 +2722,25 @@ pub(crate) mod tests {
         let now = clock.instant();
         assert!(!limit.paused(now, false) && limit.paused(now, true) && limit.paused(now + Duration::from_secs(3539), true));
         assert!(!limit.paused(now + Duration::from_secs(3540), true));
+    }
+
+    /// A settings file as Windows PowerShell and Notepad save it (a byte order mark, UTF-16 too) is read as any other
+    #[test]
+    fn settings_files_with_a_byte_order_mark_are_read() {
+        let temp = Temp::new("settings-marks");
+        let file = temp.0.join("dummy.env");
+        let utf16 = |text: &str, mark: &[u8], bytes: fn(u16) -> [u8; 2]| [mark.to_vec(), text.encode_utf16().flat_map(bytes).collect()].concat();
+        let saves = |text: &str| [[b"\xef\xbb\xbf", text.as_bytes()].concat(), utf16(text, b"\xff\xfe", u16::to_le_bytes), utf16(text, b"\xfe\xff", u16::to_be_bytes)];
+        for bytes in saves("ROBLOX_ASSET_DELIVERY_COOKIE=dummy-cookie\r\n") {
+            std::fs::write(&file, &bytes).unwrap();
+            assert_eq!(cookie_from_file(&file).as_deref(), Some("dummy-cookie"), "{:?}", &bytes[..3]);
+        }
+        let path = file.to_string_lossy().into_owned();
+        for bytes in saves(r#"{"url": "https://broker.example", "token": "dummy-token"}"#) {
+            std::fs::write(&file, &bytes).unwrap();
+            let found = load_broker(&env_of(&[("ROBLOX_BROKER_CREDENTIALS", path.as_str())]));
+            assert_eq!(found, Some(Ok(("https://broker.example".to_string(), "dummy-token".to_string()))), "{:?}", &bytes[..3]);
+        }
     }
 
     /// Child processes that download nothing lose every credential; so does the ViewportFrame worker while the account is
