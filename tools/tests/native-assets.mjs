@@ -132,7 +132,7 @@ try {
 		"123-v2.png",
 		"123.png",
 		"offline and not cached",
-		"a Roblox client loads nothing for this content id: a ? follows its id",
+		"a Roblox client loads nothing for this content id: \"?version=2\" follows its id",
 		"a Roblox client loads nothing for this content id: its scheme is not in lower case",
 	]);
 	assert.ok(fs.readFileSync(pinned.get(versions[0]).file).equals(pinnedPng));

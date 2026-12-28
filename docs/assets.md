@@ -21,7 +21,7 @@ The text after the `&` is read the way a Roblox client reads it (measured on Stu
 - Other keys are ignored, except a lowercase `id=M`, which loads asset M, and `assetversionid` (any case), which names an asset version by its own id: `r-interface` does not fetch those, and says so.
 - `http://www.roblox.com/asset/?id=N&version=V` reads its `version` key the same way.
 
-A client loads nothing for some spellings, and neither does `r-interface`, which gives the reason in the missing image's diagnostic: `rbxassetid://N?version=V`, a `/` or `%` right after the id (`rbxassetid://N/`, `rbxassetid://N/&version=1`, `rbxassetid://N%26version=1`), a `#` anywhere, an upper-case scheme (`RBXASSETID://N`) and white space before the scheme. `rbxassetid://N` followed by other text still loads asset N.
+A client loads nothing for some spellings, and neither does `r-interface`, which gives the reason in the missing image's diagnostic: `rbxassetid://N?version=V`, other text after the id (`rbxassetid://Nabc`, `rbxassetid://N/`, `rbxassetid://N/&version=1`, `rbxassetid://N%26version=1`), a `#` anywhere, an upper-case scheme (`RBXASSETID://N`) and white space before the scheme. Spaces inside the number are dropped: `rbxassetid://12 3` is asset 123.
 
 ### Open Cloud API key
 

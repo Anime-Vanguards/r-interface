@@ -509,9 +509,9 @@ pub fn is_asset_key(key: &str) -> bool {
 /// `rbxthumb://`, other URIs); an error for a spelling a Roblox client loads nothing for. docs/assets.md
 /// ("Pinned versions") has the measurements.
 ///
-/// - `rbxassetid://N`: the digits after the scheme (`rbxassetid://77abc` is 77). A client loads nothing for an
-///   upper-case scheme, white space before it, a `#` anywhere, or a `?`, `/` or `%` right after the id
-///   (`N?version=2`, `N/`, `N%26version=2`).
+/// - `rbxassetid://N`: the digits after the scheme; spaces after the first one are dropped (`12 3` is 123). A client
+///   loads nothing for an upper-case scheme, white space before it, a `#` anywhere, or other text after the id
+///   (`77abc`, `N?version=2`, `N/`, `N%26version=2`).
 /// - `rbxassetid://N&version=V`, how Roblox saves a pinned version: [`pinned`].
 /// - `roblox.com/asset/?id=N` (any case): the first `id=` key's digits; a `version` key reads as in [`pinned`].
 /// - A bare id.
@@ -525,14 +525,15 @@ pub fn asset_ref(uri: &str) -> Option<Result<AssetRef, String>> {
         if let Some(amp) = rest.find('&') {
             return Some(pinned(&rest[..amp], &rest[amp + 1..]));
         }
-        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        if digits == 0 {
+        if !rest.starts_with(|c: char| c.is_ascii_digit()) {
             return None;
         }
-        return match rest[digits..].chars().next() {
-            Some(after @ ('?' | '/' | '%')) => Some(loads_nothing(&format!("a {after} follows its id"))),
-            _ => Some(Ok(AssetRef { id: rest[..digits].to_string(), version: None })),
-        };
+        let id = rest.trim_end().replace(' ', "");
+        let after = id.trim_start_matches(|c: char| c.is_ascii_digit());
+        if !after.is_empty() {
+            return Some(loads_nothing(&format!("\"{after}\" follows its id")));
+        }
+        return Some(Ok(AssetRef { id, version: None }));
     }
     let trimmed = uri.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -886,7 +887,7 @@ pub(crate) mod tests {
         let reason = |uri: &str| asset_ref(uri).unwrap().unwrap_err();
         assert_eq!(reason("RBXASSETID://1"), "a Roblox client loads nothing for this content id: its scheme is not in lower case");
         assert_eq!(reason(" rbxassetid://1"), "a Roblox client loads nothing for this content id: white space comes before its scheme");
-        assert_eq!(reason("rbxassetid://1?version=2"), "a Roblox client loads nothing for this content id: a ? follows its id");
+        assert_eq!(reason("rbxassetid://1?version=2"), "a Roblox client loads nothing for this content id: \"?version=2\" follows its id");
         assert_eq!(reason("rbxassetid://1&version=2#"), "a Roblox client loads nothing for this content id: it holds a #");
         assert_eq!(reason("rbxassetid://1/&version=2"), "a Roblox client loads nothing for this content id: no asset id comes before its &");
         assert!(reason("rbxassetid://1&assetversionid=2").starts_with("an assetversionid names an asset version"));

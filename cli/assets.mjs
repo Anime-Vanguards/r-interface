@@ -224,10 +224,11 @@ export function parseAssetUri(uri) {
 		if (rest.includes("#")) return loadsNothing("it holds a #");
 		const amp = rest.indexOf("&");
 		if (amp >= 0) return pinnedAsset(rest.slice(0, amp), rest.slice(amp + 1));
-		const id = /^\d*/.exec(rest)[0];
-		if (!id) return null;
-		const after = rest[id.length];
-		if (after === "?" || after === "/" || after === "%") return loadsNothing(`a ${after} follows its id`);
+		if (!/^\d/.test(rest)) return null;
+		// (a client drops the spaces after the first digit)
+		const id = rustTrim(rest).replaceAll(" ", "");
+		const after = id.replace(/^\d+/, "");
+		if (after) return loadsNothing(`"${after}" follows its id`);
 		return { id, version: null };
 	}
 	const trimmed = rustTrim(text);

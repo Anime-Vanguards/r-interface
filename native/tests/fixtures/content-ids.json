@@ -3,7 +3,7 @@
 	"assets": [
 		["rbxassetid://123", "123"],
 		["rbxassetid://123 ", "123"],
-		["rbxassetid://77abc", "77"],
+		["rbxassetid://123 4", "1234"],
 		["rbxassetid://00123", "00123"],
 		["rbxassetid://90071992547409930", "90071992547409930"],
 		["321", "321"],
@@ -97,6 +97,8 @@
 		"rbxassetid://123?version=1",
 		"rbxassetid://123?version=4&foo=bar",
 		"rbxassetid://123/",
+		"rbxassetid://77abc",
+		"rbxassetid://123 abc",
 		"rbxassetid://123/?version=4&version=5",
 		"rbxassetid://123/&version=4",
 		"rbxassetid:///123&version=4",
