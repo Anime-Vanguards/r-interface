@@ -349,63 +349,91 @@ enum Message {
     Finish,
 }
 
+/// What the writer's thread did: the screenshots it wrote, and the first line it could not write, if any
+#[derive(Debug, Default)]
+struct Written {
+    shots: u32,
+    failed: Option<String>,
+}
+
+impl Written {
+    /// `result`'s value; its error, said and kept when it is the first (the run goes on: a recorder must not stop the game)
+    fn keep<T>(&mut self, stream: Stream, result: std::io::Result<T>) -> Option<T> {
+        result
+            .inspect_err(|error| {
+                if self.failed.is_none() {
+                    let failed = format!("{}: {error}", stream.file());
+                    eprintln!("r-interface play: the profile could not write {failed}");
+                    self.failed = Some(failed);
+                }
+            })
+            .ok()
+    }
+}
+
 /// The writer's thread: each line appended to its file, the files flushed twice a second (what a killed run leaves).
-fn write_loop(dir: PathBuf, messages: Receiver<Message>) -> u32 {
-    let mut shots = 0;
-    let mut files: Vec<Option<BufWriter<File>>> =
-        Stream::ALL.iter().map(|stream| std::fs::OpenOptions::new().create(true).append(true).open(dir.join(stream.file())).ok().map(|file| BufWriter::with_capacity(1 << 16, file))).collect();
+fn write_loop(dir: PathBuf, messages: Receiver<Message>) -> Written {
+    let mut written = Written::default();
+    let mut files: Vec<Option<BufWriter<File>>> = Stream::ALL
+        .iter()
+        .map(|&stream| written.keep(stream, std::fs::OpenOptions::new().create(true).append(true).open(dir.join(stream.file()))).map(|file| BufWriter::with_capacity(1 << 16, file)))
+        .collect();
     let index = |stream: Stream| Stream::ALL.iter().position(|each| *each == stream).expect("every stream is listed");
     let mut flushed = Instant::now();
     loop {
         let message = messages.recv_timeout(Duration::from_millis(250));
-        let line = |files: &mut Vec<Option<BufWriter<File>>>, stream: Stream, text: &str| {
+        let line = |written: &mut Written, files: &mut Vec<Option<BufWriter<File>>>, stream: Stream, text: &str| {
             if let Some(file) = &mut files[index(stream)] {
-                let _ = writeln!(file, "{text}");
+                written.keep(stream, writeln!(file, "{text}"));
             }
         };
         match message {
-            Ok(Message::Line(stream, text)) => line(&mut files, stream, &text),
+            Ok(Message::Line(stream, text)) => line(&mut written, &mut files, stream, &text),
             Ok(Message::Checkpoint(mut checkpoint, scene, file)) => {
                 checkpoint["gui"] = json!(scene_hash(&scene));
                 if let Some(file) = file {
                     write_scene(&file, &scene);
                 }
-                line(&mut files, Stream::Checkpoints, &checkpoint.to_string());
+                line(&mut written, &mut files, Stream::Checkpoints, &checkpoint.to_string());
             }
             Ok(Message::Shot(file, read, mut entry)) => {
                 // (a readback on a lost GPU device can panic inside wgpu: the shot is left out and the profile still saved)
                 let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|_| Err(anyhow::anyhow!("its readback failed (the GPU device was lost)")));
                 match read.and_then(|(width, height, rgba)| crate::story_render::write_png(&file, &rgba, width, height)) {
-                    Ok(()) => shots += 1,
+                    Ok(()) => written.shots += 1,
                     Err(error) => {
                         eprintln!("r-interface play: the profile's screenshot {}: {error:#}", file.display());
                         entry.as_object_mut().expect("shot entry").remove("file");
                         entry["dropped"] = json!(format!("{error:#}"));
                     }
                 }
-                line(&mut files, Stream::Shots, &entry.to_string());
+                line(&mut written, &mut files, Stream::Shots, &entry.to_string());
             }
             Ok(Message::Finish) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
         }
         if flushed.elapsed() >= Duration::from_millis(500) {
-            for file in files.iter_mut().flatten() {
-                let _ = file.flush();
-            }
+            flush(&mut files, &mut written);
             flushed = Instant::now();
         }
     }
-    for file in files.iter_mut().flatten() {
-        let _ = file.flush();
+    flush(&mut files, &mut written);
+    written
+}
+
+fn flush(files: &mut [Option<BufWriter<File>>], written: &mut Written) {
+    for (&stream, file) in Stream::ALL.iter().zip(files) {
+        if let Some(file) = file {
+            written.keep(stream, file.flush());
+        }
     }
-    shots
 }
 
 /// A profile being recorded in a window ([`super::window`]).
 pub struct Recorder {
     dir: PathBuf,
     send: Sender<Message>,
-    writer: Option<JoinHandle<u32>>,
+    writer: Option<JoinHandle<Written>>,
     started: Instant,
     manifest: Value,
     pc: Option<pc::Sampler>,
@@ -742,7 +770,6 @@ impl Recorder {
                 let name = format!("s{}-f{}.png", play.segment, play.frame());
                 let line = json!({"seg": play.segment, "frame": play.frame(), "time": play.time(), "file": format!("shots/{name}"), "why": why, "ms": round2(started.elapsed().as_secs_f64() * 1000.0), "w": round2(self.started.elapsed().as_secs_f64())});
                 let _ = self.send.send(Message::Shot(self.dir.join("shots").join(&name), read, line));
-                self.last_shot = Instant::now();
             }
             Err(error) => eprintln!("r-interface play: the profile's screenshot: {error:#}"),
         }
@@ -803,17 +830,20 @@ impl Recorder {
             } else {
                 deferred_shot(play.gui_images_settled() && self.shot(play, why, false), since.elapsed())
             };
-            match step {
-                ShotStep::Take => self.due_shot = None,
-                ShotStep::Wait => {}
-                ShotStep::Drop => {
-                    self.due_shot = None;
-                    self.last_shot = Instant::now();
-                    self.dropped(play, why);
-                }
+            if self.settle_shot(step) == ShotStep::Drop {
+                self.dropped(play, why);
             }
         }
         self.profiler_ms = started.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    /// A due screenshot that is over with, taken, failed, switched off or dropped, makes the next one due [`shot_seconds`] on.
+    fn settle_shot(&mut self, step: ShotStep) -> ShotStep {
+        if step != ShotStep::Wait {
+            self.due_shot = None;
+            self.last_shot = Instant::now();
+        }
+        step
     }
 
     /// A screenshot left out because the view still needed an asset: its line in `shots.jsonl` says so.
@@ -882,12 +912,18 @@ impl Recorder {
             pc.stop();
         }
         let _ = self.send.send(Message::Finish);
-        let shots = self.writer.take().and_then(|writer| writer.join().ok()).context("profile writer stopped")?;
+        let Written { shots, failed } = self.writer.take().and_then(|writer| writer.join().ok()).context("profile writer stopped")?;
         self.manifest["frames"] = json!(self.frames);
         self.manifest["checkpoints"] = json!(self.checkpoints);
         self.manifest["shots"] = json!(shots);
         self.manifest["bytes"] = json!(folder_bytes(&self.dir));
+        if let Some(failed) = &failed {
+            self.manifest["incomplete"] = json!(failed);
+        }
         std::fs::write(self.dir.join(MANIFEST), serde_json::to_string_pretty(&self.manifest)?)?;
+        if let Some(failed) = failed {
+            anyhow::bail!("the profile in {} is not whole, a line could not be written ({failed}): a replay of it goes wrong from there", self.dir.display());
+        }
         eprintln!("r-interface play: the profile is saved in {}", self.dir.display());
         Ok(self.dir.clone())
     }
@@ -1015,7 +1051,8 @@ mod tests {
         let failed = Box::new(|| Err(anyhow::anyhow!("cancelled readback")));
         send.send(Message::Shot(dir.join("failed.png"), failed, json!({"file": "failed.png"}))).unwrap();
         send.send(Message::Finish).unwrap();
-        assert_eq!(writer.join().unwrap(), 1);
+        let written = writer.join().unwrap();
+        assert_eq!((written.shots, written.failed), (1, None));
         assert!(dir.join("frame.png").is_file());
         let shots: Vec<Value> = read_lines(&dir.join("shots.jsonl"));
         assert_eq!(shots[0]["file"], "frame.png");
@@ -1029,6 +1066,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A file the profile cannot write is not a saved profile: the rest is written, and its end says what is missing (a folder
+    /// in the inputs' place stands for a full or locked disk)
+    #[test]
+    fn a_profile_with_a_file_it_could_not_write_says_so() {
+        let dir = crate::test_dirs::unique("r-interface-profile-unwritten");
+        std::fs::create_dir_all(dir.join("inputs.jsonl")).unwrap();
+        let recorder = recorder(&dir);
+        recorder.send.send(Message::Line(Stream::Inputs, r#"{"seg":0,"dt":0.016}"#.into())).unwrap();
+        recorder.send.send(Message::Line(Stream::Frames, r#"{"frame":1}"#.into())).unwrap();
+        let error = recorder.save(Vec::new()).unwrap_err().to_string();
+        assert!(error.contains("inputs.jsonl"), "{error}");
+        assert_eq!(read_lines::<Value>(&dir.join("frames.jsonl")).len(), 1);
+        let manifest: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(MANIFEST)).unwrap()).unwrap();
+        assert!(manifest["incomplete"].as_str().unwrap().starts_with("inputs.jsonl"), "{manifest}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A due screenshot that is not taken (switched off, or its capture failed) is not due again in the next frame, which
+    /// made a checkpoint of every frame
+    #[test]
+    fn a_due_screenshot_is_over_with_once() {
+        let dir = crate::test_dirs::unique("r-interface-profile-due");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut recorder = recorder(&dir);
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(90)).unwrap();
+        for (step, over) in [(ShotStep::Wait, false), (ShotStep::Take, true), (ShotStep::Drop, true)] {
+            (recorder.last_shot, recorder.due_shot) = (long_ago, Some(("every", long_ago)));
+            recorder.settle_shot(step);
+            assert_eq!((recorder.due_shot.is_none(), recorder.last_shot.elapsed().as_secs_f64() < recorder.shot_seconds), (over, over), "{step:?}");
+        }
+        drop(recorder);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A recorder into `dir` with its writer running, for a profile of no window
+    fn recorder(dir: &Path) -> Recorder {
+        let (send, messages) = channel();
+        let writer_dir = dir.to_path_buf();
+        Recorder {
+            dir: dir.to_path_buf(),
+            send,
+            writer: Some(std::thread::spawn(move || write_loop(writer_dir, messages))),
+            started: Instant::now(),
+            manifest: json!({"ended": "key"}),
+            pc: None,
+            segment: 0,
+            sent: 0,
+            frames: 3,
+            checkpoints: 1,
+            last_checkpoint: None,
+            next_checkpoint: 0.0,
+            hitch_shots: 0,
+            last_shot: Instant::now(),
+            due_shot: None,
+            last_hitch: None,
+            shot_seconds: 60.0,
+            recent: VecDeque::new(),
+            profiler_ms: 0.0,
+            counters: None,
+        }
+    }
+
     /// F7 held the window while the last screenshot's pixels were read and its PNG written: the profile now ends at
     /// once, its files written beside, whole even when it is dropped right away (the window closing after F7).
     #[test]
@@ -1037,37 +1136,13 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("r-interface-profile-saving-{}-{wait}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            let (send, messages) = channel();
-            let writer_dir = dir.clone();
-            let writer = std::thread::spawn(move || write_loop(writer_dir, messages));
+            let recorder = recorder(&dir);
             let (release, held) = channel::<()>();
             let read = Box::new(move || {
                 held.recv().unwrap();
                 Ok((1, 1, vec![120, 45, 80, 255]))
             });
-            send.send(Message::Shot(dir.join("end.png"), read, json!({"file": "end.png"}))).unwrap();
-            let recorder = Recorder {
-                dir: dir.clone(),
-                send,
-                writer: Some(writer),
-                started: Instant::now(),
-                manifest: json!({"ended": "key"}),
-                pc: None,
-                segment: 0,
-                sent: 0,
-                frames: 3,
-                checkpoints: 1,
-                last_checkpoint: None,
-                next_checkpoint: 0.0,
-                hitch_shots: 0,
-                last_shot: Instant::now(),
-                due_shot: None,
-                last_hitch: None,
-                shot_seconds: 60.0,
-                recent: VecDeque::new(),
-                profiler_ms: 0.0,
-            counters: None,
-            };
+            recorder.send.send(Message::Shot(dir.join("end.png"), read, json!({"file": "end.png"}))).unwrap();
             let saving = recorder.save_beside(Vec::new()).unwrap();
             assert!(!saving.is_done(), "the screenshot is still being read");
             assert!(!dir.join(MANIFEST).exists());
@@ -1099,7 +1174,7 @@ mod tests {
         send.send(Message::Shot(dir.join("lost.png"), lost, json!({"file": "lost.png", "why": "every"}))).unwrap();
         send.send(Message::Shot(dir.join("after.png"), fine, json!({"file": "after.png", "why": "every"}))).unwrap();
         send.send(Message::Finish).unwrap();
-        assert_eq!(writer.join().expect("the writer goes on"), 1);
+        assert_eq!(writer.join().expect("the writer goes on").shots, 1);
         assert!(!dir.join("lost.png").exists() && dir.join("after.png").is_file());
         let shots: Vec<Value> = read_lines(&dir.join("shots.jsonl"));
         assert_eq!(shots.len(), 2, "{shots:?}");
