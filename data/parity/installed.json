@@ -3,10 +3,10 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -24,10 +24,10 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -47,10 +47,10 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -87,10 +87,10 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -196,10 +196,10 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -272,10 +272,10 @@
 			}
 		},
 		"docs-virtual_keys": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -294,10 +294,10 @@
 			}
 		},
 		"play-studio": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -415,10 +415,10 @@
 			}
 		},
 		"studio-ui-draw": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -705,10 +705,10 @@
 			}
 		},
 		"studio-ui-image": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -843,10 +843,10 @@
 			}
 		},
 		"studio-ui-layout": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -901,10 +901,10 @@
 			}
 		},
 		"studio-ui-richtext": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -1095,10 +1095,10 @@
 			}
 		},
 		"studio-ui-style": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -1161,10 +1161,10 @@
 			}
 		},
 		"studio-ui-text": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -1755,10 +1755,10 @@
 			}
 		},
 		"studio-ui-world": {
-			"commit": "0861838c242ca0a713b2e41fa35c007e7c0ab59d",
+			"commit": "ba87418a82360a4e67ab7d98d6fdaad3a6a5360a",
 			"pins": {
-				"r-engine": "93cd7ea92550e54ea6bb4faede335c765057d116",
-				"r-object": "78df7cef3fcc1495dd8c70bb0acdd7d2eb705527"
+				"r-engine": "703c56a754e9f8cabe509a87af0aab9c320fdefb",
+				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
 			},
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-28",
@@ -1803,9 +1803,9 @@
 					}
 				},
 				"billboard-text-aligned-large-1x (pixels)": {
-					"result": "pass",
+					"result": "fail",
 					"numbers": {
-						"match": 2073600,
+						"match": 2073598,
 						"total": 2073600,
 						"unit": "pixels"
 					}
@@ -1819,9 +1819,9 @@
 					}
 				},
 				"billboard-text-aligned-large (pixels)": {
-					"result": "pass",
+					"result": "fail",
 					"numbers": {
-						"match": 4665600,
+						"match": 4665598,
 						"total": 4665600,
 						"unit": "pixels"
 					}
@@ -1853,7 +1853,7 @@
 				"billboard-text-pens (pixels)": {
 					"result": "fail",
 					"numbers": {
-						"match": 4663163,
+						"match": 4665594,
 						"total": 4665600,
 						"unit": "pixels"
 					}
@@ -1867,9 +1867,9 @@
 					}
 				},
 				"billboard-text-sizes-1x (pixels)": {
-					"result": "pass",
+					"result": "fail",
 					"numbers": {
-						"match": 2073600,
+						"match": 2073571,
 						"total": 2073600,
 						"unit": "pixels"
 					}
@@ -1883,9 +1883,9 @@
 					}
 				},
 				"billboard-text-sizes (pixels)": {
-					"result": "pass",
+					"result": "fail",
 					"numbers": {
-						"match": 4665600,
+						"match": 4665555,
 						"total": 4665600,
 						"unit": "pixels"
 					}
