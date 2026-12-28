@@ -6425,6 +6425,70 @@ fn hit_shapes_match_a_client() {
     }
 }
 
+/// GetGuiObjectsAtPosition by its holder and its arguments, as Studio 0.751 answers r-engine's probe
+/// (r-engine tools/parity/expected/gui_objects_at_position.txt): a ScreenGui's own call takes the point on the screen, where the
+/// PlayerGui's is below the top bar; a ScreenGui in the Workspace lists its own objects; a point given as text is a number; one
+/// without its second number raises
+#[test]
+fn gui_objects_at_position_by_its_holder_and_arguments() {
+    let (lua, engine) = start_on("play", |device| {
+        device.viewport = Some((1920.0, 1080.0));
+        device.topbar_inset = Some(58.0);
+    });
+    run(
+        &lua,
+        &engine,
+        r#"
+local PlayerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+local function Screen(Name, Order, Parent)
+	local Gui = Instance.new("ScreenGui")
+	Gui.Name, Gui.DisplayOrder, Gui.ResetOnSpawn = Name, Order, false
+	Gui.Parent = Parent
+	return Gui
+end
+local function Frame(Name, Parent, X, Y, W, H)
+	local Object = Instance.new("Frame")
+	Object.Name = Name
+	Object.Position, Object.Size = UDim2.fromOffset(X, Y), UDim2.fromOffset(W, H)
+	Object.Parent = Parent
+	return Object
+end
+local function At(Holder, ...)
+	local Names = {}
+	for _, Object in Holder:GetGuiObjectsAtPosition(...) do
+		table.insert(Names, Object.Name)
+	end
+	return table.concat(Names, ",")
+end
+local A = Screen("A", 0, PlayerGui)
+Frame("Base", A, 100, 100, 200, 200)
+local H = Screen("H", 20, PlayerGui)
+Frame("Clip", H, 200, 400, 50, 50)
+local Inner = Screen("Inner", 0, Frame("Holder", H, 200, 500, 50, 50))
+Frame("InInner", Inner, 200, 500, 20, 20)
+local Outside = Screen("Outside", 99, workspace)
+Frame("OutsideFrame", Outside, 0, 0, 2000, 2000)
+for _ = 1, 3 do
+	StepDisplay(1 / 60)
+	Flush()
+end
+local function Check(Got, Want, What)
+	assert(Got == Want, `{What}: [{Got}], Studio's is [{Want}]`)
+end
+Check(At(PlayerGui, 205, 505), "Holder,InInner", "the PlayerGui's call")
+Check(At(H, 205, 505), "Clip", "the ScreenGui's own call")
+Check(At(Inner, 205, 505), "", "the nested ScreenGui's own call")
+Check(At(Outside, 960, 480), "OutsideFrame", "a ScreenGui in the Workspace")
+Check(At(PlayerGui, "110", "110"), "Base", "a point given as text")
+Check(#PlayerGui:GetGuiObjectsAtPosition(0 / 0, 110), 0, "a point that is no number")
+local Ok, Err = pcall(function()
+	return PlayerGui:GetGuiObjectsAtPosition(110)
+end)
+assert(not Ok and string.find(tostring(Err), "Argument 2 missing or nil", 1, true), tostring(Err))
+"#,
+    );
+}
+
 /// The mouse leaving the window lets go of all it held over an object, as leaving it for another one does: a button a held
 /// ScrollingFrame kept the movement from (T1) gets no InputEnded
 #[test]

@@ -4575,11 +4575,31 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
         let i = input.clone();
         method(move |lua, engine, id, args| {
             super::layout::update_all(engine);
-            // The point is in the space of InputObject.Position and Mouse.Y: below the topbar inset
+            // (cast as a client casts them first: `check_arguments` below)
+            let point = |index| match args.get(index) {
+                LuaValue::String(text) => lua.coerce_number(LuaValue::String(text.clone())).ok().flatten().unwrap_or(f64::NAN),
+                _ => args.number(index).unwrap_or(f64::NAN),
+            };
+            let (given_x, given_y) = (point(1), point(2));
+            let (collector, displayed) = {
+                let state = engine.state.borrow();
+                let collector = i.class_is(state.dom.at(id).class, i.c.LayerCollector);
+                (collector, !collector || i.displayed_roots(engine, &state).contains(&id))
+            };
+            // (a ScreenGui out of the screen's GUIs lists its own objects: measured, Studio 0.751, r-engine
+            // tools/parity/probes/gui_objects_at_position.luau)
+            if !displayed {
+                let table = lua.create_table()?;
+                for found in r_engine::gui::hit::objects_at(engine, id, given_x, given_y) {
+                    table.raw_push(instance_value(lua, engine, found)?)?;
+                }
+                return Ok(values([LuaValue::Table(table)]));
+            }
+            // A BasePlayerGui's point is in the space of InputObject.Position and Mouse.Y, below the topbar inset; a
+            // LayerCollector's is the screen's own (measured by the same probe).
             // (whole ones: a 0.747 client rounds a fraction to the nearest, a half up)
-            let whole = |index| (args.number(index).unwrap_or(f64::NAN) + 0.5).floor();
-            let (left, top) = engine.options.profile.device.core_corner();
-            let (x, y) = (whole(1) + left, whole(2) + top);
+            let (left, top) = if collector { (0.0, 0.0) } else { engine.options.profile.device.core_corner() };
+            let (x, y) = ((given_x + 0.5).floor() + left, (given_y + 0.5).floor() + top);
             let order = i.drawn_order(engine);
             let mut found: Vec<InstanceId> = {
                 let state = engine.state.borrow();
@@ -4628,7 +4648,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             // ("all the GuiObject instances which are occupying that screen position": the BillboardGuis' too, under every
             // ScreenGui and whatever their Active, as r-engine finds them)
             if let Some(billboard) = i.c.BillboardGui.filter(|&class| engine.state.borrow_mut().dom.count_of_class(class) > 0) {
-                let all = r_engine::gui::hit::objects_at(engine, id, args.number(1).unwrap_or(f64::NAN), args.number(2).unwrap_or(f64::NAN));
+                let all = r_engine::gui::hit::objects_at(engine, id, given_x, given_y);
                 let state = engine.state.borrow();
                 let boards = |&object: &InstanceId| {
                     std::iter::successors(Some(object), |&id| state.dom.at(id).parent)
@@ -4646,6 +4666,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
     };
     for class in [c.BasePlayerGui, c.LayerCollector].into_iter().flatten() {
         behaviors.add_method(class, n.GetGuiObjectsAtPosition, objects_at.clone());
+        behaviors.check_arguments(class, n.GetGuiObjectsAtPosition);
     }
 
     // ScrollingFrame
