@@ -1703,7 +1703,7 @@ pub fn stat_text(value: f64) -> String {
             short(magnitude)
         }
     };
-    // (whole numbers past what a 64-bit integer holds are written as Luau writes them: 1e+21)
+    // (whole numbers past what a 64-bit integer holds go by the text Luau writes: 1e+21)
     if value.fract() == 0.0 && magnitude < 9.2e18 {
         if magnitude < 1e6 {
             return format!("{sign}{}", grouped(magnitude as u64));
@@ -1744,8 +1744,8 @@ fn grouped(value: u64) -> String {
     out
 }
 
-/// A number as Luau's tostring writes it: the shortest digits that read back the same, in plain notation from 1e-5 up
-/// to 1e15 and as `de±XX` beyond (1e-07, 1e+21); nan, inf, -inf
+/// A number as Luau's tostring writes it: the shortest digits that read back the same, in plain notation from 1e-6 up
+/// to 1e21 and as `de±XX` beyond (1e-07, 1e+21); nan, inf, -inf
 pub fn luau_number(value: f64) -> String {
     if value.is_nan() {
         return "nan".into();
@@ -1759,7 +1759,7 @@ pub fn luau_number(value: f64) -> String {
     let scientific = format!("{value:e}");
     let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
-    if (-5..15).contains(&exponent) {
+    if (-6..21).contains(&exponent) {
         let plain = format!("{value}");
         return plain;
     }
@@ -2164,6 +2164,17 @@ mod tests {
         ];
         let wrong: Vec<String> = cases.iter().filter(|(value, text)| stat_text(*value) != *text).map(|(value, text)| format!("{value}: {} (client {text})", stat_text(*value))).collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Where Luau's tostring changes to an exponent (lnumprint.cpp luai_num2str: past 21 digits, or five zeros after the point)
+    #[test]
+    fn numbers_are_written_as_luau_writes_them() {
+        let cases = [(1e-6, "0.000001"), (1e-7, "1e-07"), (1e15, "1000000000000000"), (1e20, "100000000000000000000"), (1e21, "1e+21"), (-1.5e-6, "-0.0000015")];
+        for (value, text) in cases {
+            assert_eq!(luau_number(value), text);
+        }
+        // (a stat past 64 bits, as a client writes one before them: 1.5e15 is 1,500,000B)
+        assert_eq!(stat_text(1e19), "10,000,000,000B");
     }
 
     /// The health bar's colour at 2 % steps as a client fills it (a few of the 60 measured shares)
