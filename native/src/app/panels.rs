@@ -236,7 +236,8 @@ impl NativeApp {
                     }
                     let open = ui.add_sized([60.0, theme::ROW], egui::Button::new("Open"));
                     let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                    if field.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    // (as Enter: egui takes the focus from a field at either key, before the field is drawn)
+                    if field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                         self.open_file = false;
                     }
                     if (open.clicked() || entered) && !self.open_path.trim().is_empty() {
