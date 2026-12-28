@@ -131,6 +131,7 @@ pub fn install(engine: &Rc<Engine>, behaviors: &mut Behaviors) {
     }
     if let Some(name) = n("GetTextSizeOffsetAsync") {
         behaviors.add_method(service, name, method(|_, _, _, _| Ok(values([LuaValue::Number(0.0)]))));
+        behaviors.check_arguments(service, name);
     }
     if let Some(name) = n("SetResolutionScale") {
         behaviors.add_method(service, name, method(|_, _, _, _| Ok(values([]))));

@@ -499,3 +499,18 @@ fn get_text_size_measures_source_sans_italic_upright() {
     assert!(lines.iter().any(|line| line == "print: true true"), "{lines:#?}");
 }
 
+/// TextService:GetTextSizeOffsetAsync refuses what its signature refuses, as every method does
+#[test]
+fn get_text_size_offset_checks_its_arguments() {
+    let script = r#"
+        return function()
+            local TextService = game:GetService("TextService")
+            local function Runs(...)
+                return (pcall(TextService.GetTextSizeOffsetAsync, TextService, ...))
+            end
+            print(Runs(), Runs(20), Runs("wide", Font.fromEnum(Enum.Font.SourceSans)), Runs(20, Font.fromEnum(Enum.Font.SourceSans)))
+        end
+    "#;
+    let lines = run(script, 1.0, 0.2);
+    assert!(lines.iter().any(|line| line == "print: false false false true"), "{lines:#?}");
+}
