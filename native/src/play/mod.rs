@@ -557,6 +557,8 @@ pub struct Play {
     cached_time: f64,
     /// In-flight Frame-`N_boot` world & GUI draws started during standby wake before `PlayApp::new`
     pending_wake_draw: Option<PendingWakeDraw>,
+    /// Why a place woken from standby has no renderer, and so can draw nothing ([`Play::cannot_draw`])
+    wake_failed: Option<String>,
 }
 
 struct WakeWorldOut {
@@ -1854,6 +1856,7 @@ impl ParkedPlayRest {
             _ahead: self.ahead,
             cached_time: self.cached_time,
             pending_wake_draw,
+            wake_failed: None,
         };
         // (the woken place is open to the player: its downloads run beside its frames from here, as an opened one's)
         play.begin_fetches();
@@ -2463,6 +2466,7 @@ impl Play {
             _ahead: opening_ahead,
             cached_time: 0.0,
             pending_wake_draw: None,
+            wake_failed: None,
         };
         play.boot_frames = play.log.len();
         let t_bridge = Instant::now();
@@ -2578,13 +2582,25 @@ impl Play {
     /// Joins any in-flight standby Frame-`N_boot` pre-draw so `self.world` and `self.gui` are back.
     fn finish_pending_wake_draw(&mut self) {
         if let Some(pending) = self.pending_wake_draw.take() {
-            if let Ok(world_out) = joined(&pending.world_rx) {
-                self.world = Some(world_out.world);
+            match joined(&pending.world_rx) {
+                Ok(world_out) => self.world = Some(world_out.world),
+                Err(error) => self.note_wake_failure(&error),
             }
-            if let Ok(gui_out) = joined(&pending.gui_rx) {
-                self.gui = Some(gui_out.gui);
+            match joined(&pending.gui_rx) {
+                Ok(gui_out) => self.gui = Some(gui_out.gui),
+                Err(error) => self.note_wake_failure(&error),
             }
         }
+    }
+
+    fn note_wake_failure(&mut self, error: &anyhow::Error) {
+        self.wake_failed.get_or_insert_with(|| format!("the window's renderer could not be made: {error:#}"));
+    }
+
+    /// Why the place can draw nothing any more: a window woken from standby whose renderer could not be made. The window
+    /// closes saying so.
+    pub fn cannot_draw(&self) -> Option<&str> {
+        self.wake_failed.as_deref()
     }
 
     /// Input for the next frame: a live session's event (docs/live-preview.md "Input event shapes").
@@ -2892,6 +2908,9 @@ impl Play {
     fn push_sample(&mut self, taken: TakenSample, [sampled, took]: [f64; 2]) -> Result<()> {
         self.finish_pending_wake_draw();
         let started = Instant::now();
+        if let Some(why) = &self.wake_failed {
+            bail!("{why}");
+        }
         let world = self.world.as_mut().expect(BACK);
         taken.push(&mut world.live, &mut self.delta_scratch)?;
         if self.options.forward_only {
@@ -2983,7 +3002,10 @@ impl Play {
                     self.note_world_drawn();
                     world_out.pre_drawn.unwrap_or((Ok(()), 0.0, 0.0))
                 }
-                Err(err) => (Err(err), 0.0, 0.0),
+                Err(err) => {
+                    self.note_wake_failure(&err);
+                    (Err(err), 0.0, 0.0)
+                }
             };
             self.times.r_object = ms(waiting);
             let waiting = Instant::now();
@@ -2994,7 +3016,10 @@ impl Play {
                     let (frame, draw_ms) = gui_out.pre_drawn.unwrap_or((Err(anyhow!("standby GUI pre-draw missing")), 0.0));
                     (frame, draw_ms, gui_out.gui_renderer_ms)
                 }
-                Err(err) => (Err(err), 0.0, 0.0),
+                Err(err) => {
+                    self.note_wake_failure(&err);
+                    (Err(err), 0.0, 0.0)
+                }
             };
             self.times.r_interface = ms(waiting);
             (self.times.live, self.times.draw, self.times.gui_drawn) = (live, draw, gui_drawn);
@@ -3018,6 +3043,10 @@ impl Play {
                 eprintln!("{line}");
             }
             return (value, drawn.and(frame));
+        }
+        if let Some(why) = &self.wake_failed {
+            let failed = anyhow!("{why}");
+            return (beside(self), Err(failed));
         }
         let started = Instant::now();
         self.mark_drawn();

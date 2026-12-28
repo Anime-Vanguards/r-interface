@@ -283,6 +283,9 @@ impl Running {
         if self.app.play.gpu().is_lost() {
             return Err(self.app.device_lost());
         }
+        if let Some(why) = self.app.play.cannot_draw() {
+            anyhow::bail!("{why}");
+        }
         let _work = r_object::render::gpu_lost::label(format!("window frame {}", self.app.play.frame()));
         let began = Instant::now();
         self.app.redraw.began = Some(began);
