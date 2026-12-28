@@ -9156,7 +9156,9 @@ table.insert(Lines, Press("Three"))
 NewTool("D", Backpack)
 table.insert(Lines, Press("One"))
 table.insert(Lines, Press("Four"))
--- a new character holding E: E on 1, then the Backpack's B and C in child order (D stays with the old character)
+-- a new character holding E: E on 1, then the Backpack's B and C in child order (D stays with the old character). E came
+-- before the model was the character, so it is held without being equipped (Studio 0.751, automation/client/
+-- pin_tool_character/2026-12-27-234156-335b8e)
 local Next = NewCharacter()
 NewTool("E", Next)
 Player.Character = Next
@@ -9189,8 +9191,8 @@ local Expected = table.concat({
 	"Three: C | Unequipped B, Equipped C",
 	"One: D | Unequipped C, Equipped D",
 	"Four: D | ",
-	"new character: E | Equipped E",
-	"Three: C | Unequipped E, Equipped C",
+	"new character: E | ",
+	"Three: C | Equipped C",
 	"Two: B | Unequipped C, Equipped B",
 	"One: E | Unequipped B, Equipped E",
 	"Zero: T10 | Equipped T10",

@@ -330,5 +330,5 @@ Case("Humanoid.AutoJumpEnabled", "AutoJumpEnabled sets whether or not the Humano
 	end
 	Is(Went[true][2] and Went[true][1] > 1, `with AutoJumpEnabled the player jumps the block: jumped {Went[true][2]}, {Went[true][1]} studs past it`)
 	Is(not Went[false][2] and Went[false][1] < 0, `without it the player stops at the block: jumped {Went[false][2]}, {Went[false][1]} studs past it`)
-end, { known = "the player walks into the block and stops, with AutoJumpEnabled or without it: no jump" })
+end)
 

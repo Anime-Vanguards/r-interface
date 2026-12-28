@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { ROOT, archiveReaderWithEngine, dependency, emulatorLink, engineHasCommit, movedRepository, pinnedCommit } from "../emulator.mjs";
+import { ROOT, archiveReaderWithEngine, dependency, emulatorLink, emulatorSourceFiles, engineHasCommit, movedRepository, pinnedCommit } from "../emulator.mjs";
 
 const OLD = "1".repeat(40);
 const NEW = "2".repeat(40);
@@ -131,6 +131,20 @@ assert.throws(() => archiveReaderWithEngine(manifest(OLD), locked(NEW, OLD).repl
 		assert.equal(engineHasCommit(typo, { checkout }), false, "a mistyped hash, asked of a checkout");
 		assert.equal(engineHasCommit(rev, { checkout: null, url: engine }), true);
 		assert.equal(engineHasCommit(typo, { checkout: null, url: engine }), false, "a mistyped hash, asked of the URL");
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+// A linked engine's crates count as its sources: an edit to one's manifest or build script makes the binary out of date
+{
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-linked-"));
+	try {
+		for (const file of ["Cargo.toml", "src/lib.rs", "crates/part/Cargo.toml", "crates/part/build.rs", "docs/notes.md"]) {
+			fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+			fs.writeFileSync(path.join(dir, file), "");
+		}
+		assert.deepEqual(emulatorSourceFiles(dir), ["Cargo.toml", "src/lib.rs", "crates/part/Cargo.toml", "crates/part/build.rs"]);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}

@@ -72,8 +72,9 @@ export function emulatorLink() {
 	return match ? path.resolve(ROOT, match[1]) : null;
 }
 
-// The files of a linked checkout a build depends on (repo-relative, forward slashes): the crate's
-// sources, data and manifest, and the vendored Lune crates it compiles from its own tree
+// The files of a linked checkout a build depends on (repo-relative, forward slashes): the package's
+// sources, data and manifest, those of the crates its library is made of, and the vendored Lune crates it compiles
+// from its own tree
 export function emulatorSourceFiles(dir = emulatorLink()) {
 	if (!dir) return [];
 	const list = [];
@@ -87,7 +88,7 @@ export function emulatorSourceFiles(dir = emulatorLink()) {
 			list.push(relative.replaceAll("\\", "/"));
 		}
 	};
-	for (const entry of ["Cargo.toml", "src", "data", "vendor/lune-roblox", "vendor/lune-utils"]) walk(entry);
+	for (const entry of ["Cargo.toml", "src", "crates", "data", "vendor/lune-roblox", "vendor/lune-utils"]) walk(entry);
 	return list;
 }
 
