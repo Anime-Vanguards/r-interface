@@ -341,15 +341,19 @@ impl<'a> JsonParser<'a> {
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
                         b'u' => {
-                            if self.pos + 4 > self.bytes.len() {
-                                return Err("short \\u escape".into());
-                            }
-                            let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4]).map_err(|_| "bad utf8 in \\u")?;
-                            let code = u32::from_str_radix(hex, 16).map_err(|_| "bad hex in \\u")?;
-                            self.pos += 4;
-                            if let Some(ch) = char::from_u32(code) {
-                                out.push(ch);
-                            }
+                            // (a character past U+FFFF is two escapes, a surrogate pair)
+                            let first = self.hex4()?;
+                            let code = if (0xd800..0xdc00).contains(&first) && self.bytes[self.pos..].starts_with(b"\\u") {
+                                self.pos += 2;
+                                let second = self.hex4()?;
+                                if !(0xdc00..0xe000).contains(&second) {
+                                    return Err("half a surrogate pair in \\u".into());
+                                }
+                                0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00)
+                            } else {
+                                first
+                            };
+                            out.push(char::from_u32(code).ok_or("half a surrogate pair in \\u")?);
                         }
                         other => return Err(format!("unsupported escape \\{}", other as char)),
                     }
@@ -365,6 +369,13 @@ impl<'a> JsonParser<'a> {
             }
         }
         Err("unterminated string".into())
+    }
+
+    /// The four digits of a `\u` escape
+    fn hex4(&mut self) -> Result<u32, String> {
+        let digits = self.bytes.get(self.pos..self.pos + 4).ok_or("short \\u escape")?;
+        self.pos += 4;
+        digits.iter().try_fold(0, |code, digit| Some(code * 16 + char::from(*digit).to_digit(16)?)).ok_or_else(|| "bad hex in \\u".into())
     }
 
     fn parse_string_array(&mut self) -> Result<Vec<String>, String> {
@@ -1576,6 +1587,17 @@ mod tests {
             ("/bin/sh".to_string(), format!(r#"["-c", "{script_unix}"]"#))
         };
         format!(r#"{{"title":"Test","engine":"{engine}","log":"logs/last-run.log","create_dirs":["logs"],"args":{args_json}}}"#)
+    }
+
+    /// A character past U+FFFF is a surrogate pair in JSON's escapes; half of one names no character and is refused, where both
+    /// were left out of the path or title without a word
+    #[test]
+    fn r_interface_launch_reads_every_json_escape() {
+        let title = |escaped: &str| parse_launch_json(&format!(r#"{{"title": "{escaped}"}}"#)).map(|config| config.title);
+        assert_eq!(title(r"Sm\u00f6rg\u00e5s \uD83C\uDFAE!").as_deref(), Ok("Sm\u{f6}rg\u{e5}s \u{1f3ae}!"));
+        for half in [r"\uD83C", r"\uD83C!", r"\uDFAE", r"\uD83C\u0041", r"\uD83C\n", r"\u+123", r"\u12"] {
+            assert!(title(half).is_err(), "{half}");
+        }
     }
 
     /// Where no window can be seen, a clean close or a long run is an app that worked: its version is kept
