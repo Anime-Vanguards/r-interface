@@ -667,19 +667,7 @@ impl NativeApp {
                         )
                     });
                     if response.has_focus() {
-                        // (the caret, looked for among the scene's nodes once per scene revision, not every frame)
-                        let revision = self.scene.revision;
-                        if self.caret.as_ref().is_none_or(|(at, _)| *at != revision) {
-                            self.caret = Some((revision, self.scene.ordered_nodes().find_map(|node| node.get("caret")).cloned()));
-                        }
-                        if let Some(caret) = self.caret.as_ref().and_then(|(_, caret)| caret.as_ref()) {
-                            let unit = response.rect.size() / Vec2::new(size[0] as f32, size[1] as f32);
-                            let position = response.rect.min
-                                + Vec2::new(caret["x"].as_f64().unwrap_or_default() as f32, caret["y"].as_f64().unwrap_or_default() as f32) * unit;
-                            let cursor_rect =
-                                egui::Rect::from_min_size(position, Vec2::new(1.0, caret["h"].as_f64().unwrap_or(16.0) as f32 * unit.y));
-                            ctx.output_mut(|output| output.ime = Some(egui::output::IMEOutput { rect: response.rect, cursor_rect }));
-                        }
+                        self.place_ime(ctx, response.rect, size);
                     }
                     let (events, modifiers) = ctx.input(|input| (input.events.clone(), input.modifiers));
                     let events = self.input.collect(

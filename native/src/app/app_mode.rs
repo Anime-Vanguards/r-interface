@@ -68,17 +68,25 @@ impl NativeApp {
                 egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true },
             )
         });
-        if let Some(caret) = self.scene.ordered_nodes().find_map(|node| node.get("caret")) {
-            let unit = response.rect.size() / Vec2::new(size[0] as f32, size[1] as f32);
-            let position = response.rect.min
-                + Vec2::new(caret["x"].as_f64().unwrap_or_default() as f32, caret["y"].as_f64().unwrap_or_default() as f32) * unit;
-            let cursor_rect = egui::Rect::from_min_size(position, Vec2::new(1.0, caret["h"].as_f64().unwrap_or(16.0) as f32 * unit.y));
-            ctx.output_mut(|output| output.ime = Some(egui::output::IMEOutput { rect: response.rect, cursor_rect }));
-        }
+        self.place_ime(ctx, response.rect, size);
         let (events, modifiers) = ctx.input(|input| (input.events.clone(), input.modifiers));
         let clip = if response.contains_pointer() { ui.clip_rect() } else { egui::Rect::NOTHING };
         let events = self.input.collect(&events, response.rect, clip, [viewport.width, viewport.height], true, modifiers);
         self.add_events(events);
+    }
+
+    /// Places an input method at the text caret the story shows, `size` its picture's pixels and `rect` where the picture is.
+    /// The caret is looked for among the scene's nodes once per scene revision, not every frame.
+    pub(super) fn place_ime(&mut self, ctx: &egui::Context, rect: egui::Rect, size: [u32; 2]) {
+        let revision = self.scene.revision;
+        if self.caret.as_ref().is_none_or(|(at, _)| *at != revision) {
+            self.caret = Some((revision, self.scene.ordered_nodes().find_map(|node| node.get("caret")).cloned()));
+        }
+        let Some(caret) = self.caret.as_ref().and_then(|(_, caret)| caret.as_ref()) else { return };
+        let unit = rect.size() / Vec2::new(size[0] as f32, size[1] as f32);
+        let position = rect.min + Vec2::new(caret["x"].as_f64().unwrap_or_default() as f32, caret["y"].as_f64().unwrap_or_default() as f32) * unit;
+        let cursor_rect = egui::Rect::from_min_size(position, Vec2::new(1.0, caret["h"].as_f64().unwrap_or(16.0) as f32 * unit.y));
+        ctx.output_mut(|output| output.ime = Some(egui::output::IMEOutput { rect, cursor_rect }));
     }
 
     /// Opens the story once the window has its first size, and again (its controls kept) once a new size has settled

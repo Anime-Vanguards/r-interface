@@ -221,7 +221,7 @@ pub struct NativeApp {
     /// The story list's field to open a story file by its path (the folder icon), and whether it is to take the keyboard
     open_file: bool,
     open_file_focus: bool,
-    /// The text caret the preview shows, for the scene revision it was found in (the IME is placed at it)
+    /// The text caret the preview shows, for the scene revision it was found in (the IME is placed at it: place_ime)
     caret: Option<(u64, Option<Value>)>,
     /// A test capture's icon sheet (`icons` step: the media of every icon)
     icon_sheet: bool,
