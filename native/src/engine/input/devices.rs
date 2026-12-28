@@ -183,16 +183,10 @@ fn has_sensor(engine: &Engine, kind: &str) -> bool {
 
 /// `CFrame.Angles(x, y, z)`
 fn rotation_value([x, y, z]: [f64; 3]) -> Value {
-    let ((sx, cx), (sy, cy), (sz, cz)) = (x.sin_cos(), y.sin_cos(), z.sin_cos());
-    let row = |x: f64, y: f64, z: f64| dom::Vector3::new(x as f32, y as f32, z as f32);
-    Value::Dom(Rc::new(dom::Variant::CFrame(dom::CFrame::new(
-        dom::Vector3::new(0.0, 0.0, 0.0),
-        dom::Matrix3::new(
-            row(cy * cz, -cy * sz, sy),
-            row(sx * sy * cz + cx * sz, cx * cz - sx * sy * sz, -sx * cy),
-            row(sx * sz - cx * sy * cz, cx * sy * sz + sx * cz, cx * cy),
-        ),
-    ))))
+    // (the engine's own, in float32 as a script's CFrame.Angles; its columns are the axes)
+    let axes = r_engine::animation::curve::euler_matrix(x as f32, y as f32, z as f32, 0).to_cols_array_2d();
+    let row = |at: usize| dom::Vector3::new(axes[0][at], axes[1][at], axes[2][at]);
+    Value::Dom(Rc::new(dom::Variant::CFrame(dom::CFrame::new(dom::Vector3::new(0.0, 0.0, 0.0), dom::Matrix3::new(row(0), row(1), row(2))))))
 }
 
 /// A `gamepad`, sensor or `focus` event; false for any other
