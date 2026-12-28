@@ -134,12 +134,14 @@ impl NativeApp {
                 now
             }
         };
-        if since.elapsed() >= SETTLE {
+        // (read once: a second reading can be past SETTLE, and Duration's subtraction panics below zero)
+        let waited = since.elapsed();
+        if waited >= SETTLE {
             self.app_mode.pending = None;
             self.options.viewport = viewport;
             self.open_story(story);
         } else {
-            ctx.request_repaint_after(SETTLE - since.elapsed());
+            ctx.request_repaint_after(SETTLE - waited);
         }
     }
 }
