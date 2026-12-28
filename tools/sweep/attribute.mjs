@@ -176,7 +176,7 @@ function runStory(report, time, outDir, clock = null) {
 
 // Node key within a story: relative path below StoryTarget (as compareLayout builds it) plus the
 // occurrence index of that path
-function keyedNodes(scene) {
+export function keyedNodes(scene) {
 	const result = new Map();
 	if (!scene || !Array.isArray(scene.nodes)) {
 		return result;

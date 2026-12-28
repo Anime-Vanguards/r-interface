@@ -8,6 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { keyedNodes } from "../sweep/attribute.mjs";
 
 function parseArgs(argv) {
 	const args = { _: [] };
@@ -23,22 +24,13 @@ function parseArgs(argv) {
 	return args;
 }
 
-// Relative path below StoryTarget plus the occurrence index of that path
-function keyed(scene) {
-	const result = new Map();
-	const target = scene.nodes.find(node => node.name === "StoryTarget");
-	const prefix = target ? target.path + "." : "";
-	const seen = new Map();
-	for (const node of scene.nodes) {
-		if (!node.path.startsWith(prefix)) {
-			continue;
-		}
-		const relative = "/" + node.path.slice(prefix.length).split(".").join("/");
-		const count = seen.get(relative) || 0;
-		seen.set(relative, count + 1);
-		result.set(`${relative}#${count}`, node);
+// The scene's nodes by their path below StoryTarget, as the Studio rows spell it, and the occurrence index of that path
+function keyed(file) {
+	const nodes = keyedNodes(JSON.parse(fs.readFileSync(file, "utf8")));
+	if (!nodes.size) {
+		throw new Error(`${file}: no nodes below a StoryTarget`);
 	}
-	return result;
+	return nodes;
 }
 
 // The fields of two node exports that differ (identity fields ignored)
@@ -79,8 +71,8 @@ if (args._.length >= 2) {
 		}
 	}
 }
-const a = keyed(JSON.parse(fs.readFileSync(fileA, "utf8")));
-const b = keyed(JSON.parse(fs.readFileSync(fileB, "utf8")));
+const a = keyed(fileA);
+const b = keyed(fileB);
 const limit = Number(args.limit || 40);
 let count = 0;
 for (const [key, nodeA] of a) {
