@@ -416,7 +416,7 @@ end)
 
 -- LayerCollector and ScreenGui
 
-Case("LayerCollector.ResetOnSpawn", "When set to true (default)", function()
+Case("LayerCollector.ResetOnSpawn (default)", "When set to true (default)", function()
 	for _, Class in { "ScreenGui", "SurfaceGui", "BillboardGui" } do
 		Eq(Instance.new(Class).ResetOnSpawn, true, Class)
 	end

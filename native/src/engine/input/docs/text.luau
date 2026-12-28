@@ -22,7 +22,7 @@ Case(Label, "LineHeight defaulting to 1.0; OpenTypeFeatures defaults to an empty
 		Eq(A.TextDirection, Enum.TextDirection.Auto, Class .. ".TextDirection")
 		Eq(A.TextTruncate, Enum.TextTruncate.None, Class .. ".TextTruncate")
 	end
-end, { covers = { "TextLabel.LineHeight", "TextLabel.OpenTypeFeatures", "TextLabel.TextDirection", "TextButton.TextDirection", "TextBox.TextDirection", "TextLabel.TextTruncate" } })
+end, { covers = { "TextLabel.LineHeight", "TextLabel.OpenTypeFeatures", "TextLabel.TextTruncate" } })
 
 Case("TextLabel.ContentText", "RichText false: <b>Hello,<br/> world!</b>", function(Gui)
 	for _, Class in Classes do

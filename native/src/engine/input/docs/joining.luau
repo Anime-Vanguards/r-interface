@@ -99,13 +99,15 @@ Served("Player:LoadCharacterAsync", "It also clears the player's Backpack and Pl
 		Spawned(Player)
 		New("Tool", { Name = "Kept" }, Player:WaitForChild("Backpack"))
 		New("ScreenGui", { Name = "Shown", ResetOnSpawn = true }, Player:WaitForChild("PlayerGui"))
+		New("ScreenGui", { Name = "Stays", ResetOnSpawn = false }, Player.PlayerGui)
 		Player:LoadCharacterAsync()
 		Spawned(Player)
 		task.wait(0.2)
 		Eq(Player.Backpack:FindFirstChild("Kept"), nil, "the tool")
 		Eq(Player.PlayerGui:FindFirstChild("Shown"), nil, "the ScreenGui")
+		Is(Player.PlayerGui:FindFirstChild("Stays"), "one with ResetOnSpawn off")
 	end,
-})
+}, { covers = { "LayerCollector.ResetOnSpawn" } })
 
 Served(
 	"Player:LoadCharacterAsync",
