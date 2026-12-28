@@ -201,6 +201,19 @@ fn story_args(entry: &Entry, dir: &Path, args: &Args, with_png: bool) -> Args {
     if args.truthy("--offline") {
         story.set("--offline", Opt::Flag);
     }
+    // A profile of each story's run, in the story's own folder (a bare --profile names no kinds: it only gives each story
+    // a process of its own). --profile-out is one folder for the sweep, so each story has a folder in it.
+    if let Some(kinds) = args.value("--profile") {
+        story.set_value("--profile", kinds);
+        for key in ["--profile-top", "--profile-phase", "--profile-alloc-step"] {
+            if let Some(value) = args.given(key) {
+                story.set_value(key, value);
+            }
+        }
+        if let Some(out) = args.value("--profile-out") {
+            story.set_value("--profile-out", Path::new(&out).join(&entry.slug).display().to_string());
+        }
+    }
     story
 }
 
@@ -882,11 +895,28 @@ pub fn markdown(report: &Json) -> String {
     lines.join("\n") + "\n"
 }
 
+/// Refuses a number option whose value is no number before anything is written: `--limit ten` would sweep nothing, write
+/// that over the last report and exit with 0
+fn check_numbers(args: &Args) -> Result<(), Failure> {
+    for key in ["--limit", "--jobs", "--timeout", "--scale", "--time", "--retries"] {
+        let Some(value) = args.given(key) else {
+            if args.present(key) {
+                return Err(Failure::Usage(format!("{key} needs a value")));
+            }
+            continue;
+        };
+        let number = js::number(&value);
+        // (a timeout is a Duration, which has a largest value)
+        if !number.is_finite() || key == "--timeout" && number > 0.0 && Duration::try_from_secs_f64(number).is_err() {
+            return Err(Failure::Usage(format!("{key} takes a number, not {value:?}")));
+        }
+    }
+    Ok(())
+}
+
 /// `items.slice(0, Number(limit))`
 fn limited<T>(mut items: Vec<T>, limit: f64) -> Vec<T> {
-    let count = if limit.is_nan() {
-        0
-    } else if limit < 0.0 {
+    let count = if limit < 0.0 {
         items.len().saturating_sub((-limit).trunc() as usize)
     } else {
         (limit.trunc() as usize).min(items.len())
@@ -909,6 +939,7 @@ fn out_root(context: &Context, args: &Args) -> PathBuf {
 
 /// The sweep: renders the stories, writes report.json and summary.md, and returns the report
 pub fn sweep(context: &Context, args: &Args) -> Result<Json, Failure> {
+    check_numbers(args)?;
     let out_root = out_root(context, args);
     let cpus = std::thread::available_parallelism().map_or(1, |count| count.get());
     let jobs = Some(args.number("--jobs")).filter(|jobs| *jobs != 0.0 && !jobs.is_nan()).unwrap_or((cpus / 3).clamp(1, 8) as f64).max(1.0);
@@ -1076,7 +1107,7 @@ pub fn exit_code(totals: &Json) -> i32 {
 }
 
 const USAGE: &str = "usage: r-interface sweep [--filter a|b] [--place <name>|all] [--jobs <n>] [--timeout <s>] [--out <dir>] [--no-png]
-                     [--failed] [--limit <n>] [--retries <n>] [--summarize] [--profile] [render options]
+                     [--failed] [--limit <n>] [--retries <n>] [--summarize] [--profile [kinds]] [render options]
 
 Renders every story of the project in --jobs worker processes, writes report.json and summary.md under --out and prints
 the totals' headline as JSON. Exits 0 when every story is clean, 1 when one is not (or the sweep could not run), 64 for a
@@ -1093,6 +1124,8 @@ Options:
   --retries <n>           run a crashed story again at the end, n times (default 1)
   --summarize             rebuild the totals and summary.md from report.json without rendering
   --profile               render each story in an r-interface render process of its own, not the worker pool (also R_INTERFACE_SWEEP_ISOLATED=1)
+  --profile <kinds>       and profile it, as `r-interface render --profile` does: into <story's folder>/profile, or a folder for each
+                          story under --profile-out <dir> (--profile-top, --profile-phase and --profile-alloc-step too)
   --repo <dir>            the renderer checkout
   --state-dir <dir>       the state folder (caches, builds, logs)
 Render options, given to every story:
@@ -1152,6 +1185,41 @@ pub fn cli(argv: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn args(words: &[&str]) -> Args {
+        Args::parse(&words.iter().map(|word| word.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn number_options_that_are_no_numbers_are_refused_before_anything_is_written() {
+        let dir = crate::test_dirs::unique("r-interface-sweep-numbers");
+        std::fs::create_dir_all(&dir).unwrap();
+        let report = dir.join("report.json");
+        std::fs::write(&report, "the last one").unwrap();
+        for words in [["--limit", "ten"], ["--jobs", "4x"], ["--timeout", "Infinity"], ["--timeout", "1e300"], ["--scale", "nan"], ["--time", "1s"], ["--retries", "-Infinity"]] {
+            let argv = ["--out", &dir.to_string_lossy(), words[0], words[1]].map(str::to_string);
+            let (context, args) = Context::new(&argv).unwrap();
+            let failure = sweep(&context, &args).err().unwrap_or_else(|| panic!("{words:?} was taken"));
+            assert_eq!(failure.code(), 64, "{words:?}: {}", failure.message());
+            assert!(failure.message().contains(words[0]), "{}", failure.message());
+        }
+        assert_eq!(std::fs::read_to_string(&report).unwrap(), "the last one");
+        assert_eq!(check_numbers(&args(&["--limit"])).err().unwrap().code(), 64);
+        assert!(check_numbers(&args(&["--limit", "-2", "--jobs", "1e1", "--timeout", "0", "--scale", "1.5"])).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_profile_is_each_storys_own() {
+        let entry = Entry { file: "a.story.luau".into(), place: "lobby".into(), key: "a.story.luau".into(), slug: "a-1".into() };
+        let story = |words: &[&str]| story_args(&entry, Path::new("out/stories/a-1"), &args(words), true);
+        let profiled = story(&["--profile", "work,heap", "--profile-top", "5"]);
+        assert_eq!((profiled.value("--profile").as_deref(), profiled.value("--profile-top").as_deref()), (Some("work,heap"), Some("5")));
+        assert_eq!(profiled.value("--profile-out"), None, "the story's own folder");
+        let elsewhere = story(&["--profile", "work", "--profile-out", "profiles"]).value("--profile-out").unwrap();
+        assert_eq!(Path::new(&elsewhere), Path::new("profiles").join("a-1"));
+        assert!(!story(&["--profile"]).present("--profile"), "a bare --profile only gives each story a process");
+    }
 
     #[test]
     fn crash_details_exclude_the_runtime_footer() {
