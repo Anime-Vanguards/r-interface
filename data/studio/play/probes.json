@@ -1053,6 +1053,15 @@
 				"parity/play_probe_123/2026-12-27-235512-5e82e4",
 				"parity/play_probe_123/2026-12-28-003021-afde6c"
 			]
+		},
+		"World input/a held Tool and the detectors under the mouse: which events a ClickDetector and a DragDetector fire": {
+			"line": "no Tool: enters, click, right click, leaves, drag starts, drag ends; a Tool: tool activated, tool activated; one with a Handle: tool activated, tool activated; one with Enabled false: nothing; one with ManualActivationOnly: nothing; one taken up over the ClickDetector: nothing; the mouse moves on it: nothing; and off: nothing; and on it again: nothing; the Tool put away there: nothing; the mouse moves on it: nothing; and clicks: click",
+			"source": "studio-automation automation/client/play_probe_124/20261228T041641Z",
+			"studio": "Roblox Studio 0.751.0.7511587",
+			"recordings": [
+				"automation/client/play_probe_124/20261228T041641Z",
+				"automation/client/play_probe_124/20261228T042320Z"
+			]
 		}
 	}
 }

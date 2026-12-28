@@ -1828,4 +1828,92 @@ Probe("Sound", "a PlaybackRegion three tenths of a second longer plays three ten
 	table.sort(Times[2])
 	return string.format("%.1f s longer", Times[2][4] - Times[1][4])
 end)
+Probe("World input", "a held Tool and the detectors under the mouse: which events a ClickDetector and a DragDetector fire", CLICK, "mouse: hover, click, right click and leave, with no Tool and with five", function()
+	local Humanoid, Root, Backpack = Humanoid(), Root(), Player:WaitForChild("Backpack")
+	local Got = {}
+	local function Hear(Signal, What)
+		Signal:Connect(function()
+			table.insert(Got, What)
+		end)
+	end
+	local function Beside(Name, Aside)
+		return Part(Name, Vector3.new(3, 3, 3), Root.CFrame * CFrame.new(Aside, 3, -10))
+	end
+	local Clicked, Dragged = Beside("Clicked", 7), Beside("Dragged", -7)
+	local Detector = Instance.new("ClickDetector")
+	Hear(Detector.MouseHoverEnter, "enters")
+	Hear(Detector.MouseHoverLeave, "leaves")
+	Hear(Detector.MouseClick, "click")
+	Hear(Detector.RightMouseClick, "right click")
+	Detector.Parent = Clicked
+	local Drag = Instance.new("DragDetector")
+	Hear(Drag.DragStart, "drag starts")
+	Hear(Drag.DragEnd, "drag ends")
+	Drag.Parent = Dragged
+	local Away = Vector2.new(Middle().X, 200)
+	local Out = {}
+	local function Say(Name)
+		table.insert(Out, Name .. ": " .. (if #Got > 0 then table.concat(Got, ", ") else "nothing"))
+		table.clear(Got)
+	end
+	local function Holds(Fields, Handle)
+		local Tool = Instance.new("Tool")
+		Tool.RequiresHandle = Handle
+		if Handle then
+			local Held = Instance.new("Part")
+			Held.Name, Held.Size, Held.CanCollide = "Handle", Vector3.one, false
+			Held.Parent = Tool
+		end
+		for Field, Value in Fields do
+			(Tool :: any)[Field] = Value
+		end
+		Hear(Tool.Activated, "tool activated")
+		Tool.Parent = Backpack
+		Humanoid:EquipTool(Tool)
+		Waits(0.2)
+		return Tool
+	end
+	local function Try(Name)
+		Point(Away)
+		table.clear(Got)
+		Click(OnScreen(Clicked.Position))
+		Click(OnScreen(Clicked.Position), Enum.UserInputType.MouseButton2)
+		Point(Away)
+		Click(OnScreen(Dragged.Position))
+		Point(Away)
+		Say(Name)
+	end
+	Try("no Tool")
+	for _, Kind in {
+		{ "a Tool", {}, false },
+		{ "one with a Handle", {}, true },
+		{ "one with Enabled false", { Enabled = false }, false },
+		{ "one with ManualActivationOnly", { ManualActivationOnly = true }, false },
+	} do
+		local Tool = Holds(Kind[2], Kind[3])
+		Try(Kind[1])
+		Tool:Destroy()
+		Waits(0.2)
+	end
+	Point(OnScreen(Clicked.Position))
+	table.clear(Got)
+	local Tool = Holds({}, false)
+	Say("one taken up over the ClickDetector")
+	Point(OnScreen(Clicked.Position) + Vector2.new(4, 0))
+	Say("the mouse moves on it")
+	Point(Away)
+	Say("and off")
+	Point(OnScreen(Clicked.Position))
+	Say("and on it again")
+	Humanoid:UnequipTools()
+	Waits(0.2)
+	Say("the Tool put away there")
+	Point(OnScreen(Clicked.Position) + Vector2.new(4, 0))
+	Say("the mouse moves on it")
+	Click(OnScreen(Clicked.Position))
+	Say("and clicks")
+	Tool:Destroy()
+	return table.concat(Out, "; ")
+end)
+
 return Probes
