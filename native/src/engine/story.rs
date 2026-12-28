@@ -31,7 +31,6 @@ use super::{
 const HOST: &str = include_str!("story/host.luau");
 const PLUGIN: &str = include_str!("story/plugin.luau");
 const FIXTURE_FOLDER: &str = "local Folder = Instance.new('Folder') Folder.Name = 'RInterfaceFixtures' Folder.Parent = game:GetService('ReplicatedStorage') return Folder";
-const ACTIONS_SORT: &str = "local List = ... table.sort(List, function(A, B) return (A.t or 0) < (B.t or 0) end) return List";
 
 /// The bytecode of one of the chunks above, for the static that keeps it
 fn compiled(source: &str, what: &str) -> Box<[u8]> {
@@ -51,11 +50,6 @@ fn plugin_bytecode() -> &'static [u8] {
 fn fixture_folder_bytecode() -> &'static [u8] {
     static BYTECODE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
     BYTECODE.get_or_init(|| compiled(FIXTURE_FOLDER, "fixture folder bytecode"))
-}
-
-fn actions_sort_bytecode() -> &'static [u8] {
-    static BYTECODE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
-    BYTECODE.get_or_init(|| compiled(ACTIONS_SORT, "actions sort bytecode"))
 }
 
 /// What to mount (--story / --module / --fixture / --model).
@@ -998,39 +992,18 @@ pub fn read_actions(spec: &str) -> Result<Vec<Json>, String> {
 }
 
 /// Session.LoadActions: a JSON list of {"t": seconds, ...event} (inline JSON or a file), in time
-/// order. The sort runs in Luau (table.sort with main.luau's comparator: equal times keep the
-/// order Luau's sort leaves them in). Click / drag actions and wheels at a node get their list
-/// index (`_index`) for their error messages.
-pub fn load_actions(lua: &Lua, spec: &str) -> Result<Vec<Json>, String> {
+/// order, actions at the same moment in list order (as roster.rs runs them). Click / drag actions
+/// and wheels at a node get their list index (`_index`) for their error messages.
+pub fn load_actions(spec: &str) -> Result<Vec<Json>, String> {
     let mut items = read_actions(spec)?;
     for (index, action) in items.iter_mut().enumerate() {
         if super::input::actions::is_compound(action) {
             action["_index"] = Json::from(index);
         }
     }
-    // Sort indices in Luau by each action's t
-    let keys = lua.create_table().map_err(lua_error)?;
-    for (index, action) in items.iter().enumerate() {
-        let entry = lua.create_table().map_err(lua_error)?;
-        entry.set("i", index + 1).map_err(lua_error)?;
-        if let Some(t) = action.get("t").and_then(Json::as_f64) {
-            entry.set("t", t).map_err(lua_error)?;
-        }
-        keys.raw_push(entry).map_err(lua_error)?;
-    }
-    let sort: LuaFunction = lua
-        .load(actions_sort_bytecode())
-        .set_mode(mlua::chunk::ChunkMode::Binary)
-        .set_name("=r-interface.actions")
-        .into_function()
-        .map_err(lua_error)?;
-    let sorted: LuaTable = sort.call(keys).map_err(lua_error)?;
-    let mut result = Vec::with_capacity(items.len());
-    for entry in sorted.sequence_values::<LuaTable>() {
-        let index: usize = entry.and_then(|e| e.get("i")).map_err(lua_error)?;
-        result.push(items[index - 1].clone());
-    }
-    Ok(result)
+    let time = |action: &Json| action.get("t").and_then(Json::as_f64).unwrap_or(0.0);
+    items.sort_by(|a, b| time(a).total_cmp(&time(b)));
+    Ok(items)
 }
 
 /// Runs virtual time to `until`, dispatching each action when the clock
@@ -1342,6 +1315,15 @@ pub fn build_scene(engine: &Rc<Engine>, roots: &[InstanceId], extra: Map<String,
 #[cfg(test)]
 mod storybook_finder_tests {
     use super::*;
+
+    /// Actions at one moment run in the order the list has them
+    #[test]
+    fn actions_run_by_time_and_then_in_list_order() {
+        let spec: Vec<Json> = (0..24).map(|index| serde_json::json!({ "t": if index % 3 == 0 { 0.5 } else { 0.25 }, "type": "text", "text": index.to_string() })).collect();
+        let keys: Vec<u64> = load_actions(&Json::from(spec).to_string()).unwrap().iter().map(|action| action["text"].as_str().unwrap().parse().unwrap()).collect();
+        let expected: Vec<u64> = (0..24).filter(|index| index % 3 != 0).chain((0..24).step_by(3)).collect();
+        assert_eq!(keys, expected);
+    }
 
     #[test]
     fn strip_dir_prefix_handles_non_ascii_case_folding() {

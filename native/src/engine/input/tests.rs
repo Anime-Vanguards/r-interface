@@ -882,7 +882,6 @@ end
 "#,
     );
     let actions = crate::engine::story::load_actions(
-        &lua,
         r#"[
             {"t": 0.1, "type": "click", "node": "StoryTarget.Stack.Button"},
             {"t": 0.5, "type": "click", "target": "Button", "anchor": {"x": 0.25, "y": 0.5}, "offset": {"x": 2, "y": 0}},
@@ -949,7 +948,6 @@ Scroller("Right", Strip, 200, 0)
 "#,
     );
     let actions = crate::engine::story::load_actions(
-        &lua,
         r#"[
             {"t": 0.05, "type": "move", "x": 700, "y": 550},
             {"t": 0.1, "type": "wheel", "x": 150, "y": 125, "notches": -1},
@@ -1021,7 +1019,6 @@ Held.Activated:Connect(function() Held:SetAttribute("Activated", true) end)
 "#,
     );
     let actions = crate::engine::story::load_actions(
-        &lua,
         r#"[
             {"t": 1.1, "type": "click", "node": "Held", "hold": 0.3},
             {"t": 10, "type": "click", "node": "Open"}
@@ -3570,7 +3567,6 @@ UIS.TouchEnded:Connect(function() Root:SetAttribute("Distinct", #Seen == 2 and S
 "#,
     );
     let actions = crate::engine::story::load_actions(
-        &lua,
         r#"[
             {"t": 0.1, "type": "drag", "from": {"x": 200, "y": 350}, "to": {"x": 200, "y": 150}, "steps": 10, "duration": 0.1667},
             {"t": 0.15, "type": "click", "x": 450, "y": 150, "finger": 1}

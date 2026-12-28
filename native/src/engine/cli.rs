@@ -952,7 +952,7 @@ fn mount_and_run(
         // (a session of several clients: one timeline by the server's clock from the join, each action to its client)
         (Some(session), Some(spec)) => story::read_actions(spec).map_err(LuaError::runtime).and_then(|actions| session.run(lua, engine, actions, run_time, asked)),
         (Some(session), None) => session.step_to(lua, engine, run_time),
-        (None, Some(spec)) => story::load_actions(lua, spec)
+        (None, Some(spec)) => story::load_actions(spec)
             .map_err(LuaError::runtime)
             .and_then(|actions| story::run_timeline(lua, engine, &actions, run_time, asked)),
         (None, None) => super::scheduler::run_until(lua, engine, run_time),
@@ -1887,7 +1887,7 @@ impl Preloaded {
         let source = source_of(args);
         super::files::start_noting();
         let ran = mount_story(lua, &self.engine, project, args, source.as_ref(), self.target).map(|mut mounted| {
-            let actions = args.actions.as_ref().map(|spec| story::load_actions(lua, spec));
+            let actions = args.actions.as_ref().map(|spec| story::load_actions(spec));
             let mut base_roots = mounted.roots.clone();
             let step = run_on(lua, &self.engine, args, project, &mut mounted, &mut base_roots, source.as_ref(), actions.clone());
             (mounted, base_roots, actions, step)
@@ -2020,7 +2020,7 @@ impl Kept {
             return Resumed::Refused(why);
         }
         let (project, lua) = (self.loaded.project.as_mut().expect("loaded"), self.loaded.lua.as_ref().expect("loaded"));
-        let actions = match args.actions.as_ref().map(|spec| story::load_actions(lua, spec)) {
+        let actions = match args.actions.as_ref().map(|spec| story::load_actions(spec)) {
             None => None,
             Some(Ok(actions)) => Some(actions),
             Some(Err(error)) => return Resumed::Refused(error),
@@ -2237,7 +2237,7 @@ fn run_sequence(
     // (a profile's phase from here: the frames, apart from the mount, as `r-engine run` marks them)
     crate::luau_profile::mark_frames();
     let actions = match &args.actions {
-        Some(actions) => story::load_actions(lua, actions)?,
+        Some(actions) => story::load_actions(actions)?,
         None => Vec::new(),
     };
     let frame = engine.state.borrow().sched.frame_duration;
