@@ -155,6 +155,8 @@
 			this.ready = null;
 			this.events = [];
 			this.running = false;
+			// The run start() began last: a tick that an earlier one left queued does nothing
+			this.run = 0;
 			this.onFrame = null;
 			this.last = 0;
 			const cwrap = module.cwrap;
@@ -188,15 +190,18 @@
 			const partsLoaded = Promise.all(index.parts.map(name => fetchBytes(url(name), onBytes)));
 			partsLoaded.catch(() => {});
 			const wasmBinary = await fetchBytes(url(index.module), onBytes);
-			const module = await global.createRInterfaceWeb({
-				canvas,
-				// The module from the bytes fetched above (the loader would fetch r_interface_web.wasm itself)
-				instantiateWasm(imports, done) {
-					WebAssembly.instantiate(wasmBinary, imports).then(result => done(result.instance, result.module), error => console.error(error));
-					return {};
-				},
-				print: print || (text => console.log(text)),
-				printErr: print || (text => console.warn(text)),
+			// (the loader's own promise never settles when the module can't start, so its failure ends the load here)
+			const module = await new Promise((resolve, reject) => {
+				global.createRInterfaceWeb({
+					canvas,
+					// The module from the bytes fetched above (the loader would fetch r_interface_web.wasm itself)
+					instantiateWasm(imports, done) {
+						WebAssembly.instantiate(wasmBinary, imports).then(result => done(result.instance, result.module)).catch(reject);
+						return {};
+					},
+					print: print || (text => console.log(text)),
+					printErr: print || (text => console.warn(text)),
+				}).then(resolve, reject);
 			});
 			const host = new RInterfaceHost(module, index, canvas);
 			onStatus("Preparing the renderer", Math.min(0.95, received / (expected || 1)));
@@ -261,10 +266,11 @@
 		start(onFrame) {
 			if (this.running) return;
 			this.running = true;
+			const run = ++this.run;
 			this.onFrame = onFrame || null;
 			this.last = performance.now();
 			const tick = now => {
-				if (!this.running) return;
+				if (!this.running || run !== this.run) return;
 				const dt = Math.min(Math.max((now - this.last) / 1000, 1 / 240), 0.1);
 				this.last = now;
 				const events = this.events.splice(0);
@@ -284,14 +290,14 @@
 			};
 			const schedule = () => {
 				let done = false;
-				const run = now => {
+				const once = now => {
 					if (!done) {
 						done = true;
 						tick(now);
 					}
 				};
-				requestAnimationFrame(run);
-				setTimeout(() => run(performance.now()), 250);
+				requestAnimationFrame(once);
+				setTimeout(() => once(performance.now()), 250);
 			};
 			schedule();
 		}

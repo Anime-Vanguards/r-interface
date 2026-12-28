@@ -2,7 +2,7 @@
 // the project sat under /ext/<hash of the file>/ while the list held /ext/<hash of its folder>/<folder>,
 // so the page's FS.writeFile failed (ErrnoError) before the story mounted.
 import assert from "node:assert/strict";
-import { directoryList } from "../web/bundle.mjs";
+import { directoryList, gzipWasm } from "../web/bundle.mjs";
 
 assert.deepEqual(
 	directoryList(
@@ -37,4 +37,39 @@ assert.equal(wheelNotches({ deltaX: 100, deltaY: 0, deltaMode: 0, shiftKey: fals
 const indexHtml = fs.readFileSync(path.join(root, "native", "web", "index.html"), "utf8");
 assert.match(indexHtml, /type:\s*"wheel"[^}]*shift:\s*Boolean\(event\.shiftKey\)/, "index.html must forward shiftKey on wheel events");
 
-console.log("web bundle directories & host wheel: ok");
+// A module the browser can't start ends the load with its reason: the loader's own promise never settles then, and the page
+// stayed on "Loading"
+{
+	Object.assign(sandbox, { Blob, DecompressionStream, Response });
+	const answer = body => new Response(body === null ? gzipWasm(Buffer.from("wasm")) : JSON.stringify(body));
+	sandbox.fetch = async url => answer(url.endsWith("bundle.json") ? { parts: [], module: "r_interface_web.wasm", stories: [], dirs: [], files: [], empty: [] } : null);
+	sandbox.WebAssembly = { instantiate: async () => { throw new Error("no exception handling"); } };
+	// (Emscripten's loader: only the success callback settles it)
+	sandbox.createRInterfaceWeb = options => new Promise(resolve => options.instantiateWasm({}, resolve));
+	const late = new Promise((resolve, reject) => setTimeout(() => reject(new Error("the load never ended")), 5000).unref());
+	await assert.rejects(Promise.race([sandbox.RInterfaceHost.load({ canvas: {} }), late]), /no exception handling/);
+}
+
+// stop() and start() before the queued tick ran: one loop goes on, not two
+{
+	const queued = [];
+	sandbox.requestAnimationFrame = tick => queued.push(tick);
+	const setTimeoutBefore = sandbox.setTimeout;
+	sandbox.setTimeout = () => 0;
+	const host = new sandbox.RInterfaceHost({ cwrap: () => () => 0 }, { stories: [] }, {});
+	host.frame = () => ({});
+	let frames = 0;
+	const display = () => queued.splice(0).forEach(tick => tick(0));
+	host.start(() => frames++);
+	host.stop();
+	host.start(() => frames++);
+	display();
+	display();
+	assert.equal(frames, 2, "one frame per display frame after a quick stop and start");
+	host.stop();
+	display();
+	assert.equal(frames, 2, "none once stopped");
+	sandbox.setTimeout = setTimeoutBefore;
+}
+
+console.log("web bundle directories & host wheel, load, loop: ok");
