@@ -76,6 +76,10 @@ pub fn run(options: NativeOptions) -> Result<()> {
         let entries = manifest_entries(&manifest)?;
         let base = batch.parent().unwrap_or(Path::new("."));
         let mut results = Vec::new();
+        // How long the pages of drawn scenes stay at least: handing them back after each of many small scenes takes
+        // processor time and saves nothing, as the next one draws into the same pages
+        const HAND_BACK_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+        let mut handed_back = std::time::Instant::now();
         for (index, entry) in entries.iter().enumerate() {
             eprintln!("Batch {}/{}: {}", index + 1, entries.len(), entry["scene"]);
             let result = (|| -> Result<Captured> {
@@ -110,10 +114,11 @@ pub fn run(options: NativeOptions) -> Result<()> {
                 }
                 captured
             })();
-            if !whole_images {
-                // (the pages the scene's buffers were in, which its raster threads hold too)
+            if !whole_images && handed_back.elapsed() >= HAND_BACK_EVERY {
+                // (the pages the scenes' buffers were in, which their raster threads hold too)
                 rayon::broadcast(|_| crate::engine::alloc::collect());
                 crate::engine::alloc::collect();
+                handed_back = std::time::Instant::now();
             }
             results.push(match result {
                 Ok(frame) => json!({"scene":entry["scene"],"out":entry["out"],"ok":true,"width":frame.width,"height":frame.height,"fnv1a":frame.fnv1a}),
