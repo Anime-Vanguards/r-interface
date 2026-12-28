@@ -234,11 +234,12 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
     // file, read) are in PATH_OPTIONS; `--quality`, `--warm-assets`, `--warm-frames`, `--boot-frames`,
     // `--boot-max-frames`, `--play-profile`, `--no-standby` are non-path flags/keys/counts. `r-interface profile replay`'s `--exe` (another build, run) is in PATH_OPTIONS too;
     // its `--out` is the shared one
+    // (`--option=value` is two words here; startup's check runs this parser, so both find the same place)
     (
         Crate::Native,
         "src/play/mod.rs",
         "pub fn parse(",
-        0x19d11846c749a895,
+        0xc291182b523ed12f,
     ),
     // `r-interface assets`: its positionals are content URIs, read and never written; it writes only into
     // the state directory, and its one path option, `--repo`, is in PATH_OPTIONS
