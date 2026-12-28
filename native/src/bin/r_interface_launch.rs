@@ -80,6 +80,7 @@ unsafe extern "system" {
     fn CreateEventW(attrs: *const std::ffi::c_void, manual_reset: i32, initial_state: i32, name: *const u16) -> isize;
     fn ResetEvent(handle: isize) -> i32;
     fn CreateFileW(name: *const u16, access: u32, share: u32, attrs: *const std::ffi::c_void, creation: u32, flags: u32, template: isize) -> isize;
+    fn GetNamedPipeServerProcessId(pipe: isize, process_id: *mut u32) -> i32;
     fn WaitNamedPipeW(name: *const u16, timeout: u32) -> i32;
     fn ReadFile(handle: isize, buf: *mut u8, len: u32, read: *mut u32, overlapped: *mut Overlapped) -> i32;
     fn WriteFile(handle: isize, buf: *const u8, len: u32, written: *mut u32, overlapped: *mut Overlapped) -> i32;
@@ -1198,24 +1199,48 @@ fn pipe_read_some_ov(handle: isize, event: isize, buf: &mut [u8]) -> Option<usiz
 
 #[cfg(windows)]
 fn wait_for_pid_exit(pid: u32, timeout_ms: u32) -> Option<i32> {
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    const WAIT_OBJECT_0: u32 = 0;
-    // SAFETY: opens process handle for wait + exit code query and closes it before returning.
-    unsafe {
-        let proc = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if proc == 0 {
+    Process::open(pid)?.wait(timeout_ms)
+}
+
+/// A process kept open: its exit code is there to read also once it has ended
+#[cfg(windows)]
+struct Process(isize);
+
+#[cfg(windows)]
+impl Process {
+    fn open(pid: u32) -> Option<Process> {
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        // SAFETY: opens a handle for wait + exit code query; Drop closes it.
+        let handle = unsafe { OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        (handle != 0).then_some(Process(handle))
+    }
+
+    /// The program at the other end of a connected pipe
+    fn serving(pipe: isize) -> Option<Process> {
+        let mut pid = 0u32;
+        // SAFETY: pipe is a live client handle; the call writes one u32.
+        if unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) } == 0 {
             return None;
         }
-        let waited = WaitForSingleObject(proc, timeout_ms);
-        let code = if waited == WAIT_OBJECT_0 {
-            let mut exit = 0u32;
-            if GetExitCodeProcess(proc, &mut exit) != 0 { Some(exit as i32) } else { Some(0) }
-        } else {
-            None
-        };
-        CloseHandle(proc);
-        code
+        Process::open(pid)
+    }
+
+    /// Its exit code once it has ended; None when it runs on past `timeout_ms`, or gives no code
+    fn wait(&self, timeout_ms: u32) -> Option<i32> {
+        const WAIT_OBJECT_0: u32 = 0;
+        let mut exit = 0u32;
+        // SAFETY: self.0 is a live process handle; the call writes one u32.
+        let ended = unsafe { WaitForSingleObject(self.0, timeout_ms) == WAIT_OBJECT_0 && GetExitCodeProcess(self.0, &mut exit) != 0 };
+        ended.then_some(exit as i32)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Process {
+    fn drop(&mut self) {
+        // SAFETY: self.0 is the handle opened above.
+        unsafe { CloseHandle(self.0) };
     }
 }
 
@@ -1250,6 +1275,8 @@ fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: 
         return None;
     }
     let handle = open_standby_pipe(app_dir, true)?;
+    // (opened before it is woken: one that ends right after its answer still has its exit code)
+    let process = Process::serving(handle);
     let read_evt = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
     let write_evt = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
     if read_evt == 0 || write_evt == 0 {
@@ -1303,8 +1330,6 @@ fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: 
         }
         return None;
     }
-    let pid = reply_u32_field(&reply, "pid").unwrap_or(0);
-
     unsafe {
         CloseHandle(read_evt);
         CloseHandle(write_evt);
@@ -1312,7 +1337,8 @@ fn try_wake_standby(app_dir: &Path, launch: &Launch, extra_cli: &[String], qpc: 
     }
 
     const INFINITE: u32 = 0xFFFF_FFFF;
-    let code = if pid != 0 { wait_for_pid_exit(pid, INFINITE).unwrap_or(0) } else { 0 };
+    // (an app whose end can't be read has not ended well as far as anybody knows)
+    let code = process.and_then(|process| process.wait(INFINITE)).unwrap_or(1);
     exit_dialog(launch, code, show_dialog, "");
     Some(code)
 }
@@ -1558,6 +1584,19 @@ mod tests {
         assert!(unseen_window(0, Duration::from_secs(1)));
         assert!(unseen_window(3, FIRST_WINDOW * 2));
         assert!(!unseen_window(3, Duration::from_secs(1)));
+    }
+
+    /// A process opened while it runs has its exit code to give after it has ended
+    #[cfg(windows)]
+    #[test]
+    fn r_interface_launch_reads_the_exit_code_of_a_process_that_ended() {
+        let mut child = Command::new("cmd").args(["/C", "set /p wait= & exit /B 7"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let process = Process::open(child.id()).unwrap();
+        assert_eq!(process.wait(0), None, "it runs");
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        drop(child);
+        assert_eq!(process.wait(5000), Some(7));
     }
 
     /// Non-zero child exit writes logs/last-run.log and returns the child exit code cleanly.
