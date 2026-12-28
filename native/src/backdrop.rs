@@ -139,6 +139,13 @@ fn lookup(cache: &mut Cache, key: Key, descriptor: &Value, repo: &Path, changed:
     Sky::Pending
 }
 
+/// Lets the skies that could not be drawn go, so the next frame that wants one has it drawn again: a new scene is a new try,
+/// where one failed download would leave every later story of the process without its sky
+pub fn forget_failures() {
+    let mut cache = shared().cache.lock().unwrap_or_else(|e| e.into_inner());
+    cache.entries.retain(|entry| !matches!(entry.state, Sky::Failed(_)));
+}
+
 /// Draws the queued pictures, the most recently asked for first (a window being resized asks for one
 /// size after another: the last is the one still wanted)
 fn worker() {
@@ -321,6 +328,22 @@ mod tests {
         assert!(matches!(super::sky(&default_sky(), 64, 40, &repo), Sky::Ready(again) if Arc::ptr_eq(&again, &rgba)));
         assert_eq!(revision, super::revision());
         assert!(uri(&default_sky()).starts_with("r-interface-sky://"));
+    }
+
+    /// A sky that failed is drawn again for the next scene, not failed for the rest of the process; one that is there stays
+    #[test]
+    fn a_failed_sky_is_tried_again_by_the_next_scene() {
+        let descriptor = json!({"a sky of this test only": 1});
+        let key = |width| Key { digest: digest(&descriptor), width, height: 1 };
+        let state = |width| shared().cache.lock().unwrap().entries.iter().find(|entry| entry.key == key(width)).map(|entry| entry.state.clone());
+        for (width, state) in [(1, Sky::Failed("no network".into())), (2, Sky::Ready(Arc::from([0u8; 4])))] {
+            // (being drawn, so a sky another test asks for meanwhile takes no room from these)
+            shared().cache.lock().unwrap().entries.push(Entry { key: key(width), descriptor: Arc::new(descriptor.clone()), repo: PathBuf::new(), state, drawing: true, used: u64::MAX });
+        }
+        forget_failures();
+        assert!(state(1).is_none());
+        assert!(matches!(state(2), Some(Sky::Ready(_))));
+        shared().cache.lock().unwrap().entries.retain(|entry| entry.key != key(2));
     }
 
     /// The sky's textures are asked for with the API key r-interface started with, as the GUI's images are; no child process

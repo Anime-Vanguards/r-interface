@@ -842,6 +842,8 @@ impl AssetStore {
 
     /// Switch diagnostic/glyph ownership while retaining immutable decoded image pixels.
     pub fn begin_scene(&mut self, scene: &SceneStore) {
+        // (a sky that failed is asked for again, as a ViewportFrame's picture is: a download can work by now)
+        crate::backdrop::forget_failures();
         self.viewport_last.clear();
         self.needs.clear();
         self.needs_inputs = None;
