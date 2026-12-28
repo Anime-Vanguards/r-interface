@@ -177,6 +177,7 @@ Case("PreferredInput.MicroGamepad", "The player has connected or most recently i
 		Send({ type = "gamepad", connected = false, gamepad = 2 })
 		Frames()
 		Eq(With, Any.PreferredInput.Gamepad, "after its button with a standard gamepad connected too")
+		Eq(UIS.PreferredInput, Any.PreferredInput.MicroGamepad, "once the standard gamepad is gone")
 	end)
 end)
 

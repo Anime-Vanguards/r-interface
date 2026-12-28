@@ -220,8 +220,10 @@ pub(super) fn event(cx: &Cx, kind: &str, event: &Json) -> LuaResult<bool> {
             }
             if connected {
                 cx.prefer(devices.pad_preferred())?;
-            } else if first && matches!(devices.preferred(cx.engine), "Gamepad" | "MicroGamepad") {
+            } else if matches!(devices.preferred(cx.engine), "Gamepad" | "MicroGamepad") {
+                // (a pad left behind: whether a standard one is still connected decides)
                 cx.prefer(match built_in(cx.engine) {
+                    _ if !first => devices.pad_preferred(),
                     "Gamepad" => "KeyboardAndMouse",
                     own => own,
                 })?;
