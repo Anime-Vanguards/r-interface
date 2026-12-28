@@ -738,6 +738,13 @@ fn draw_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, vertex: &
     })
 }
 
+/// Whether shader family `variant` is refused for the first time in this process: that is said once, not once a renderer
+fn first_refusal(variant: usize) -> bool {
+    static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let bit = 1 << variant;
+    SAID.fetch_or(bit, std::sync::atomic::Ordering::Relaxed) & bit == 0
+}
+
 /// The web build draws everything with the whole shader (a WebGL2 program per variant costs more to compile than it saves)
 fn shader_variants() -> bool {
     cfg!(not(target_os = "emscripten"))
@@ -764,7 +771,12 @@ impl Pipelines {
                 match building.try_recv() {
                     Ok((variant, Ok([premultiplied, image]))) => self.made[variant] = [Some(premultiplied), Some(image)],
                     // (not valid on this device: the family stays with the whole shader)
-                    Ok((variant, Err(error))) => self.refused[variant] = Some(error),
+                    Ok((variant, Err(error))) => {
+                        if first_refusal(variant) {
+                            eprintln!("r-interface: the GPU refused a shader (family {variant}); what it draws is drawn with the whole shader: {error}");
+                        }
+                        self.refused[variant] = Some(error);
+                    }
                     Err(std::sync::mpsc::TryRecvError::Empty) => break,
                     // (all made, or the thread gave up: the whole shader draws what has no pipeline)
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -1095,7 +1107,14 @@ impl GpuRenderer {
         };
         let (texture_layout, pipelines) = match data_buffer_wanted(&device).then(|| build(true)) {
             Some(Ok(built)) => built,
-            _ => build(false)?,
+            Some(Err(error)) => {
+                // (the whole shader's bit)
+                if first_refusal(0) {
+                    eprintln!("r-interface: the GPU refused the shader that reads records from a buffer; they are read from a texture: {error:#}");
+                }
+                build(false)?
+            }
+            None => build(false)?,
         };
         let record_buffer = pipelines.data_buffer.then(|| (record_buffer(&device, 4096), 4096, texture_version()));
         device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -2008,6 +2027,7 @@ impl GpuRenderer {
             extent(target.width, target.height),
         );
         self.queue.submit([encoder.finish()]);
+        note_submission(&self.queue);
         Ok(copy)
     }
 
@@ -2059,6 +2079,7 @@ impl GpuRenderer {
             extent(width, height),
         );
         self.queue.submit([encoder.finish()]);
+        note_submission(&self.queue);
         let (tx, rx) = mpsc::channel();
         let slice = buffer.slice(..size);
         slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -2174,7 +2195,11 @@ impl GpuRenderer {
             .values()
             .map(|t| (0..t.levels).map(|level| u64::from((t.width >> level).max(1)) * u64::from((t.height >> level).max(1))).sum::<u64>() * texel(t.format))
             .sum();
-        let readback = self.readback.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map_or(0, |buffer| buffer.size());
+        let readback = self.readback.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map_or(0, |buffer| buffer.size())
+            + self.readback_pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|buffer| buffer.size()).sum::<u64>();
+        // The records' buffer, and their texture, which is kept beside it
+        let records = self.record_buffer.as_ref().map_or(0, |(buffer, ..)| buffer.size())
+            + u64::from(self.data.width) * u64::from(self.data.height) * texel(self.data.format);
         serde_json::json!({
             "adapter": self.adapter_info.as_ref().map(|info| format!("{:?} {}", info.backend, info.name)),
             "textures": self.textures.len(),
@@ -2183,7 +2208,7 @@ impl GpuRenderer {
             "bindings": self.bindings.len(),
             "readbackBytes": readback,
             "stagingBytes": self.record_staging.capacity() * 16 + self.patched_staging.capacity() * 16 + self.prev_texels.capacity() * 16 + self.instance_staging.capacity() * 4 + self.uniform_staging.capacity(),
-            "dataTexels": u64::from(self.data.width) * u64::from(self.data.height) * 16,
+            "recordBytes": records,
         })
     }
 
@@ -2823,6 +2848,34 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    /// A refused shader family is said once, however many renderers the device refuses it to
+    #[test]
+    fn a_refused_family_is_said_once() {
+        // (a family no renderer has)
+        const { assert!(VARIANTS < 60) };
+        assert_eq!([first_refusal(60), first_refusal(60), first_refusal(61)], [true, false, true]);
+    }
+
+    /// The memory report counts the buffer the records are in and the sequence's pooled readback buffers
+    #[test]
+    fn the_memory_report_counts_the_record_buffer_and_the_pooled_readbacks() {
+        let Ok(headless) = pollster::block_on(HeadlessGpu::new()) else {
+            eprintln!("skipped: no GPU adapter");
+            return;
+        };
+        let mut gpu = GpuRenderer::new_inner(headless.device, headless.queue, None, false).expect("renderer");
+        let before = gpu.memory();
+        let bytes = |memory: &serde_json::Value, name: &str| memory[name].as_u64().unwrap();
+        if let Some((buffer, ..)) = &mut gpu.record_buffer {
+            let size = buffer.size();
+            *buffer = record_buffer(&gpu.device, 65_536);
+            assert_eq!(bytes(&gpu.memory(), "recordBytes"), bytes(&before, "recordBytes") - size + 65_536 * 16);
+        }
+        let pooled = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4096, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        gpu.readback_pool.lock().unwrap().push(pooled);
+        assert_eq!(bytes(&gpu.memory(), "readbackBytes"), bytes(&before, "readbackBytes") + 4096);
     }
 
     /// A family's pipelines are taken only when the device validated them: one it refused leaves the family with

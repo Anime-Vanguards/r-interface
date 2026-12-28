@@ -391,7 +391,7 @@ impl CpuRenderer {
             "bindings": 0,
             "readbackBytes": 0,
             "stagingBytes": 0,
-            "dataTexels": 0,
+            "recordBytes": 0,
         })
     }
 
