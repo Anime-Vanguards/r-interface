@@ -296,9 +296,11 @@ pub(crate) fn validate_arguments(argv: &[String]) -> Result<(), String> {
     Options::parse(argv).map(|_| ()).map_err(|error| format!("r-interface play: {error:#}"))
 }
 
-/// Whether an engine option takes a value (so a word after it is the value, not the place).
+/// Whether an engine option takes a value (so a word after it is the value, not the place): r-engine's options say it
+/// themselves, `--no-png` is r-interface's own that takes none.
 fn takes_value(option: &str) -> bool {
-    !matches!(option, "--offline" | "--verbose" | "--no-snapshots" | "--headless" | "--session" | "--warm-assets" | "--play-profile" | "--no-standby" | "--roblox-cookie") && option.starts_with("--") && !option.contains('=')
+    let flag = option == "--no-png" || matches!(r_engine::launch::Args::default().accept(option, None), Ok(Some(1)));
+    option.starts_with("--") && !flag
 }
 
 /// Whether `words` give option `name` (`--name value` or `--name=value`)
@@ -4008,6 +4010,16 @@ mod tests {
         assert_eq!((&one.engine, one.fps), (&two.engine, 30.0));
         assert_eq!(super::boot_pack_project_root(&one.engine), Some("game".into()));
         assert_eq!(super::boot_pack_project_root(&parse(&["--rojo=game/default.project.json"]).unwrap().engine), Some("game".into()));
+    }
+
+    /// r-engine's own flags take no value: the word after one is the place
+    #[test]
+    fn the_place_may_come_after_a_flag() {
+        for flag in ["--native", "--load-module", "--load-string", "--offline", "--no-snapshots", "--no-png"] {
+            let words = parse(&[flag, "lobby.rbxl"]).unwrap().engine;
+            assert_eq!(words[..2], ["--snapshot", "lobby.rbxl"], "{flag}: {words:?}");
+        }
+        assert!(super::takes_value("--place") && super::takes_value("--controls") && !super::takes_value("lobby"));
     }
 
     /// The lists of what a place read and drew are the place's, whatever folder its words were typed in
