@@ -721,6 +721,7 @@ fn make_line(glyphs: &[Glyph], start: usize, end: usize, trim_trailing: bool, ca
 
 /// Measured: a break opportunity is taken only when more of the following word fits on a fresh line
 /// than after the opportunity on the current line; otherwise the word is broken where it overflows.
+/// A CJK character starts a word, including any Latin letters up to the next break (ui-text/wrap-mixed-scripts).
 fn prefer_word_break(glyphs: &[Glyph], line_start: usize, break_at: usize, max_width: f64) -> bool {
     let mut current = 0.0;
     for glyph in &glyphs[line_start..=break_at] {
@@ -731,6 +732,9 @@ fn prefer_word_break(glyphs: &[Glyph], line_start: usize, break_at: usize, max_w
     let mut fit_fresh = 0;
     let mut index = break_at + 1;
     while index < glyphs.len() && !is_space(glyphs[index].code) {
+        if index > break_at + 1 && is_cjk(glyphs[index].code) {
+            break;
+        }
         let advance = glyphs[index].advance;
         current += advance;
         fresh += advance;
@@ -848,14 +852,14 @@ fn wrap_paragraph(glyphs: &[Glyph], max_width: Option<f64>, how: Wrapping, out: 
                 index += 1;
                 continue;
             }
+            if is_cjk(code) && index > counted_start {
+                last_break = Some(index - 1);
+            }
             if width + glyph.advance > max_width + 1e-6 && (index > counted_start || carried) {
                 break;
             }
             width += glyph.advance;
             last_fit = Some(index);
-            if is_cjk(code) {
-                last_break = Some(index);
-            }
             index += 1;
         }
 
@@ -915,7 +919,10 @@ fn wrap_paragraph(glyphs: &[Glyph], max_width: Option<f64>, how: Wrapping, out: 
                 if (rich && overfull && is_space(glyphs[break_at].code))
                     || prefer_word_break(glyphs, counted_start, break_at, max_width) =>
             {
-                out.push((make_line(glyphs, line_start, break_at + 1, true, carried), true));
+                let mut line = make_line(glyphs, line_start, break_at + 1, true, carried);
+                // A break before a CJK letter still splits the word for TextTruncate.
+                line.split = truncates && !is_space(glyphs[break_at].code);
+                out.push((line, true));
                 line_start = break_at + 1;
             }
             _ => {
@@ -2205,6 +2212,18 @@ mod truncation_tests {
             pen += width;
         }
         source
+    }
+
+    #[test]
+    fn a_cjk_letter_starts_the_next_word() {
+        let wrap = |text| {
+            let mut out = Vec::new();
+            wrap_paragraph(&glyphs(text, 10.0, 0..0, [1, 2]), Some(30.0), Wrapping::default(), &mut out);
+            out.iter().map(|(line, _)| shown(line)).collect::<Vec<_>>()
+        };
+        assert_eq!(wrap("il漢M"), ["il", "漢M"]);
+        assert_eq!(wrap("漢Mil"), ["漢Mi", "l"]);
+        assert_eq!(wrap("世a界b世c"), ["世a", "界b", "世c"]);
     }
 
     #[test]
