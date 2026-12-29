@@ -193,6 +193,22 @@ try { [StudioLaunch]::ProgramOf([int]($made[2].ToInt64() -band 0xffffffffL), "it
 		assert.deepEqual(read.stdout.trim().split(/\r?\n/).map(line => line.toLowerCase()), ["its image", exe.toLowerCase()], read.stderr);
 	}
 
+	// A launched Studio outlives the job its launcher ran in, also one it has to ask to leave; in one that lets nothing go it starts all the same
+	for (const [what, limits, lives] of [["a job that lets go", 0x2800, true], ["a job that lets nothing go", 0x2000, false]]) {
+		// (0x2000: what is in the job ends with its last handle, here this PowerShell's; 0x800: a process may ask to be outside)
+		const script = `Add-Type -Namespace Test -Name Job -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr CreateJobObjectW(IntPtr security, IntPtr name);
+[DllImport("kernel32.dll")] public static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] info, int size);
+[DllImport("kernel32.dll")] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);'
+$job = [Test.Job]::CreateJobObjectW([IntPtr]::Zero, [IntPtr]::Zero); $limits = New-Object byte[] 144; [BitConverter]::GetBytes([uint32]${limits}).CopyTo($limits, 16)
+if (-not [Test.Job]::SetInformationJobObject($job, 9, $limits, 144) -or -not [Test.Job]::AssignProcessToJobObject($job, [IntPtr](-1))) { throw "no job" }
+& $env:LAUNCH_SCRIPT -Exe $env:STAND_IN_EXE -Arguments "x" -GuardMs 100`;
+		const { stdout, stderr } = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], { encoding: "utf8", windowsHide: true, env: { ...env, LAUNCH_SCRIPT: fileURLToPath(new URL("../studio/launch.ps1", import.meta.url)) } });
+		const pid = Number(/^pid=(\d+)/m.exec(stdout)?.[1] ?? assert.fail(`${what}: ${stdout}${stderr}`));
+		pids.push(pid);
+		if (lives) assert(alive(pid), `${what}: ended with its launcher`);
+		else await until(() => !alive(pid), `${what}: the end of what is in it`);
+	}
+
 	// One that still runs is used again; --new starts another
 	assert.match(start(), new RegExp(`reusing Studio .*pid ${first.pid} `));
 	assert.equal(written().length, 1);

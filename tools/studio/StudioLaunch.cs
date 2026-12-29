@@ -222,8 +222,16 @@ public static class StudioLaunch
 		}
 		PROCESS_INFORMATION pi;
 		StringBuilder cmd = new StringBuilder("\"" + exe + "\" " + args);
-		bool created = CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, 4, IntPtr.Zero, null, ref si, out pi); // CREATE_SUSPENDED
+		// Suspended, and outside this script's job where that one lets it go: Node ends what is in its own job when it ends itself. What
+		// this script starts leaves that job by itself, but not once somebody has put the script in a job of their own (a memory limit's)
+		const uint CREATE_SUSPENDED = 4, CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+		bool created = CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, CREATE_SUSPENDED | CREATE_BREAKAWAY_FROM_JOB, IntPtr.Zero, null, ref si, out pi);
 		int error = Marshal.GetLastWin32Error();
+		if (!created && error == 5) // ERROR_ACCESS_DENIED: a job that lets nothing go
+		{
+			created = CreateProcessW(exe, cmd, IntPtr.Zero, IntPtr.Zero, false, CREATE_SUSPENDED, IntPtr.Zero, null, ref si, out pi);
+			error = Marshal.GetLastWin32Error();
+		}
 		if (created)
 		{
 			job = CreateJobObjectW(IntPtr.Zero, null);
