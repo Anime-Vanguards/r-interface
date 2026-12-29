@@ -746,6 +746,20 @@ fn prefer_word_break(glyphs: &[Glyph], line_start: usize, break_at: usize, max_w
     fit_fresh > fit_current
 }
 
+/// What decides how `wrap_paragraph` breaks a paragraph, besides its glyphs and the box
+#[derive(Clone, Copy, Default)]
+struct Wrapping {
+    /// A plain TextBox
+    box_wrap: bool,
+    /// A wrapped rich paragraph a newline follows
+    carry_end: bool,
+    rich: bool,
+    /// TextTruncate AtEnd or SplitWord
+    truncates: bool,
+    /// The text's first paragraph
+    first_paragraph: bool,
+}
+
 /// Greedy word wrap of one shaped paragraph into lines no wider than `max_width` (physical px).
 /// Whitespace never breaks a line by itself; lines ended at a break opportunity drop their trailing
 /// whitespace, lines broken inside a word keep it (measured: "a " in a box narrower than "b").
@@ -762,29 +776,54 @@ fn prefer_word_break(glyphs: &[Glyph], line_start: usize, break_at: usize, max_w
 /// (fixtures/text-probe-trailspace.luau): the whitespace it ends with stays on its last line while it fits; the rest
 /// is a line of its own below, carried as above ("A \nfive" with "A" as wide as the box is three lines). Plain text
 /// hangs it, and so does rich text at its end.
-fn wrap_paragraph(glyphs: &[Glyph], max_width: Option<f64>, box_wrap: bool, carry_end: bool, out: &mut Vec<(Line, bool)>) {
+///
+/// Letters wider than the box, measured in a 0.751 client (sim client, ui-text/wide-letter-lines, rich-wide-letter-lines and
+/// ui-draw/wide-letter-cut):
+/// - Plain text has an empty line above a paragraph that starts with one ("x" in a narrow box is two lines tall, "x\nx" four);
+///   rich text has one above every word that does, as tall as that letter's own size ("il M" is "il", empty, "M").
+/// - A rich line that whitespace made too wide drops it ("M M": "M ", empty, "M"), as at a word break.
+/// - A TextBox's carried whitespace stays alone on its line when the next letter doesn't fit there.
+/// - TextTruncate ends plain text at a line that is wider than the box where no word break is taken ("Mil" shows "M", "il M"
+///   shows "il"), and rich text at the first letter wider than the box, which isn't shown ("Mil" shows nothing).
+///
+/// Whether the text ends here: the paragraphs below are left out too.
+fn wrap_paragraph(glyphs: &[Glyph], max_width: Option<f64>, how: Wrapping, out: &mut Vec<(Line, bool)>) -> bool {
+    let Wrapping { box_wrap, carry_end, rich, truncates, first_paragraph } = how;
     let count = glyphs.len();
     if count == 0 {
         out.push((Line::new(Vec::new(), 0.0, 1, 0), false));
-        return;
+        return false;
     }
     let Some(max_width) = max_width else {
         out.push((make_line(glyphs, 0, count, false, false), true));
-        return;
+        return false;
     };
-
-    // Measured: when the first glyph of a paragraph is wider than the box, the paragraph starts with
-    // an empty line ("x" in a narrow box is two lines tall; "x\nx" four).
-    if !is_space(glyphs[0].code) && glyphs[0].advance > max_width + 1e-6 {
+    let too_wide = |glyph: &Glyph| glyph.advance > max_width + 1e-6;
+    let empty_line = |size: f64| {
         let mut line = Line::new(Vec::new(), 0.0, 1, 0);
         line.split = true;
-        out.push((line, false));
-    }
+        line.default_size = size;
+        (line, false)
+    };
 
     let mut line_start = 0;
     // Whether the line starts with whitespace carried from the line before (box_wrap)
     let mut carried = false;
     while line_start < count {
+        let first = &glyphs[line_start];
+        // A space starts a new rich word even when it still fit on the previous line.
+        // Before a CJK letter the split at the letter itself takes precedence in that case.
+        let starts = line_start == 0
+            || (rich && is_space(glyphs[line_start - 1].code)
+                && (!is_cjk(first.code) || out.last().is_some_and(|(line, _)| !line.split)));
+        if starts && too_wide(first) && (box_wrap || !is_space(first.code)) {
+            // (nothing is shown of a truncated rich text that starts so, and it is as tall as the label's own size)
+            let hidden = rich && truncates;
+            out.push(empty_line(if rich && !(hidden && first_paragraph && line_start == 0) { first.size } else { 0.0 }));
+            if hidden {
+                return true;
+            }
+        }
         let mut width = 0.0;
         let mut last_break: Option<usize> = None;
         // 0-based index of the last glyph that fit, None = line_start - 1.
@@ -809,7 +848,7 @@ fn wrap_paragraph(glyphs: &[Glyph], max_width: Option<f64>, box_wrap: bool, carr
                 index += 1;
                 continue;
             }
-            if width + glyph.advance > max_width + 1e-6 && index > counted_start {
+            if width + glyph.advance > max_width + 1e-6 && (index > counted_start || carried) {
                 break;
             }
             width += glyph.advance;
@@ -839,7 +878,15 @@ fn wrap_paragraph(glyphs: &[Glyph], max_width: Option<f64>, box_wrap: bool, carr
                     }
                 }
             }
-            out.push((make_line(glyphs, line_start, end, false, carried), true));
+            // After a rich letter that fills more than the box, trailing spaces are discarded.
+            // Leaving them on a trimmed line would subtract them a second time in TextScaled.
+            let mut shown_end = end;
+            if rich && too_wide(first) && !is_space(first.code) && end == count {
+                while shown_end > line_start && is_space(glyphs[shown_end - 1].code) {
+                    shown_end -= 1;
+                }
+            }
+            out.push((make_line(glyphs, line_start, shown_end, false, carried), true));
             if end < count {
                 out.push((make_line(glyphs, end, count, false, true), true));
             }
@@ -853,8 +900,21 @@ fn wrap_paragraph(glyphs: &[Glyph], max_width: Option<f64>, box_wrap: bool, carr
             continue;
         }
 
+        let overfull = width > max_width + 1e-6;
+        if rich && truncates && too_wide(&glyphs[index]) {
+            let mut line = make_line(glyphs, line_start, index, overfull, carried);
+            line.split = true;
+            out.push((line, true));
+            if overfull {
+                out.push(empty_line(glyphs[index].size));
+            }
+            return true;
+        }
         match last_break {
-            Some(break_at) if break_at >= counted_start && prefer_word_break(glyphs, counted_start, break_at, max_width) => {
+            Some(break_at)
+                if (rich && overfull && is_space(glyphs[break_at].code))
+                    || prefer_word_break(glyphs, counted_start, break_at, max_width) =>
+            {
                 out.push((make_line(glyphs, line_start, break_at + 1, true, carried), true));
                 line_start = break_at + 1;
             }
@@ -864,10 +924,14 @@ fn wrap_paragraph(glyphs: &[Glyph], max_width: Option<f64>, box_wrap: bool, carr
                 line.split = true;
                 out.push((line, true));
                 line_start = break_at + 1;
+                if truncates && overfull {
+                    return true;
+                }
             }
         }
         carried = false;
     }
+    false
 }
 
 /// Width of the last run of whitespace in a line (0 when the line has none).
@@ -1792,6 +1856,8 @@ impl TextEngine {
         // The paragraph of each line (sources leave out a paragraph's leading empty line)
         let mut owners: Vec<usize> = Vec::new();
         let mut wrapped: Vec<(Line, bool)> = Vec::new();
+        let truncates = matches!(truncate, Truncate::AtEnd | Truncate::SplitWord);
+        let mut cut_short = false;
         for (index, shaped) in paragraphs.iter().enumerate() {
             let default_size = match paragraph_sizes {
                 Some(sizes) => sizes.get(index).copied().unwrap_or(size),
@@ -1799,15 +1865,22 @@ impl TextEngine {
             };
             wrapped.clear();
             let carry_end = prepared.is_some() && index + 1 < paragraphs.len();
-            wrap_paragraph(shaped, max_width, box_wrap, carry_end, &mut wrapped);
+            let how = Wrapping { box_wrap, carry_end, rich: prepared.is_some(), truncates, first_paragraph: index == 0 };
+            let ends = wrap_paragraph(shaped, max_width, how, &mut wrapped);
             if let Some(last) = wrapped.last_mut() {
-                last.0.paragraph_end = true;
+                last.0.paragraph_end = !ends;
             }
             for (mut line, has_source) in wrapped.drain(..) {
-                line.default_size = default_size;
+                if line.default_size == 0.0 {
+                    line.default_size = default_size;
+                }
                 lines.push(line);
                 sources.push(if has_source { Some(index) } else { None });
                 owners.push(index);
+            }
+            if ends {
+                cut_short = true;
+                break;
             }
         }
 
@@ -1876,7 +1949,8 @@ impl TextEngine {
                 broken = true;
             }
         }
-        let mut fits = lines.len() <= fit;
+        // A wide letter cut off during wrapping leaves only the visible lines to measure.
+        let mut fits = !cut_short && lines.len() <= fit;
         if let Some(bounds_box) = bounds_box {
             for (index, line) in lines.iter().enumerate() {
                 // As wide as TextBounds has it: a last line too wide by no more than its last run of spaces fits. Measured (Studio
@@ -2133,10 +2207,41 @@ mod truncation_tests {
         source
     }
 
+    #[test]
+    fn wrapping_a_letter_wider_than_the_box() {
+        let wrap = |text, widths: &[f64], how| {
+            let mut out = Vec::new();
+            let source = pens(text, widths, [1, 2]);
+            let ends = wrap_paragraph(&source, Some(13.0), how, &mut out);
+            let lines = out.iter().map(|(line, _)| shown(line)).collect::<Vec<_>>();
+            (lines, ends, out)
+        };
+        let rich = Wrapping { rich: true, first_paragraph: true, ..Wrapping::default() };
+        let (lines, ends, out) = wrap("il M", &[6.0, 6.0, 4.0, 17.0], rich);
+        assert_eq!(lines, ["il ", "", "M"]);
+        assert!(!ends);
+        assert_eq!(out[0].0.width, 12.0);
+        assert_eq!(out[1].0.default_size, 20.0);
+        let (lines, _, _) = wrap(" M", &[5.0, 16.0], rich);
+        assert_eq!(lines, [" ", "", "M"]);
+        let plain = Wrapping { truncates: true, ..Wrapping::default() };
+        let (lines, ends, _) = wrap("Mil", &[17.0, 6.0, 6.0], plain);
+        assert_eq!(lines, ["", "M"]);
+        assert!(ends);
+        let (lines, ends, out) = wrap("Mil", &[17.0, 6.0, 6.0], Wrapping { truncates: true, ..rich });
+        assert_eq!(lines, [""]);
+        assert!(ends);
+        assert_eq!(out[0].0.default_size, 0.0);
+        let text_box = Wrapping { box_wrap: true, ..Wrapping::default() };
+        let (lines, _, out) = wrap("il M", &[6.0, 6.0, 4.0, 17.0], text_box);
+        assert_eq!(lines, ["il", " ", "M"]);
+        assert_eq!(out[1].0.width, 0.0);
+    }
+
     /// Line `row` of `source` wrapped in `box_width` and cut there (the rows above it of the same paragraph).
     fn cut_row(source: &[Glyph], row: usize, box_width: f64, dots: &Ellipsis, mode: Truncate) -> String {
         let mut lines = Vec::new();
-        wrap_paragraph(source, Some(box_width), false, false, &mut lines);
+        wrap_paragraph(source, Some(box_width), Wrapping::default(), &mut lines);
         let above: Vec<Line> = lines[..row].iter().map(|line| line.0.clone()).collect();
         shown(&truncate_wrapped(&lines[row].0, Some(source), box_width, &dots.0, dots.1, mode, row == 0, &above).unwrap())
     }
@@ -2202,7 +2307,7 @@ mod truncation_tests {
         // (AtEnd: "s" goes beside "o", no wider than the ellipsis)
         let source = pens("somewhat", &[6.0, 7.0, 11.0, 7.0, 10.0, 7.0, 7.0, 5.0], faces);
         let mut lines = Vec::new();
-        wrap_paragraph(&source, Some(22.0), false, false, &mut lines);
+        wrap_paragraph(&source, Some(22.0), Wrapping::default(), &mut lines);
         let cut = |box_width: f64, mode| shown(&truncate_wrapped(&lines[0].0, Some(&source), box_width, &dots.0, dots.1, mode, false, &[]).unwrap());
         assert_eq!(cut(22.0, Truncate::SplitWord), "s\u{2026}");
         assert_eq!(cut(22.0, Truncate::AtEnd), "\u{2026}");
@@ -2361,7 +2466,7 @@ mod truncation_tests {
         let faces: [FaceId; 2] = [1, 2];
         let wrap = |text: &str, width: f64, box_wrap: bool| {
             let mut out = Vec::new();
-            wrap_paragraph(&glyphs(text, 10.0, 0..0, faces), Some(width), box_wrap, false, &mut out);
+            wrap_paragraph(&glyphs(text, 10.0, 0..0, faces), Some(width), Wrapping { box_wrap, ..Wrapping::default() }, &mut out);
             out.into_iter().map(|(line, _)| (shown(&line), line.width, line.glyphs.iter().map(|g| g.x).collect::<Vec<_>>())).collect::<Vec<_>>()
         };
         let texts = |lines: &[(String, f64, Vec<f64>)]| lines.iter().map(|line| line.0.clone()).collect::<Vec<_>>();
@@ -2384,7 +2489,7 @@ mod truncation_tests {
         // a rich paragraph a newline follows carries the end of its whitespace that does not fit; at the text's end it hangs
         let rich = |text: &str, width: f64, carry_end: bool| {
             let mut out = Vec::new();
-            wrap_paragraph(&glyphs(text, 10.0, 0..0, faces), Some(width), false, carry_end, &mut out);
+            wrap_paragraph(&glyphs(text, 10.0, 0..0, faces), Some(width), Wrapping { carry_end, rich: true, ..Wrapping::default() }, &mut out);
             out.into_iter().map(|(line, _)| (shown(&line), line.width)).collect::<Vec<_>>()
         };
         assert_eq!(rich("ab  ", 30.0, true), [("ab ".to_string(), 30.0), (" ".to_string(), 0.0)]);
