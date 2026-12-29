@@ -6,7 +6,7 @@
 // - studio-<area>: the Studio recordings of that area (tools/studio-recordings/) that the public copy can't score, each scene's values
 //   where it has text (the public run has no Studio fonts, only open copies that measure some text differently) and its picture where
 //   it has one (most of Studio's captures stay in this private repository). They run on the release build this checkout has
-//   (native/target/release/r-interface.exe, or R_INTERFACE_BIN), with Studio's own fonts and --pixels: a few minutes. Without that
+//   (native/target/release/r-interface.exe, or R_INTERFACE_BIN), with Studio's own fonts and --pixels, several at once: a minute or two. Without that
 //   build or Studio's fonts they are left as they are, and the command says so.
 //
 //   node tools/parity-page/check-installed.mjs --studio <version>          (the groups that are stale or not recorded yet)
@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { INSTALLED_FILE, SCHEMA, installedGroup, installedProblems, loadInstalled, readInstalled, sourceDigests } from './installed.mjs';
-import { loadPublished, robloxFonts, runScenes } from '../studio-recordings/run.mjs';
+import { SCENE_JOBS, loadPublished, robloxFonts, runScenesApart } from '../studio-recordings/run.mjs';
 import { playCategory } from './collect.mjs';
 import { hasPlay, play, playProbe } from '../play/run.mjs';
 import { loadProbeCapture, loadProbes, probeId } from '../play/probe-cases.mjs';
@@ -117,12 +117,20 @@ export async function playStudio(engine, content, ids = playStudioIds()) {
 		const opts = { engine, robloxContent: content };
 		const record = { schema: 1, scenarios: {}, probes: {} };
 		const unplayed = { note: 'not played in this run' };
-		for (const s of loadScenarios().scenarios) record.scenarios[scenarioId(s)] = want.has(scenarioId(s)) ? await play(s, opts, probesText) : unplayed;
+		// (each plays in a process and a folder of its own, and steps its own frames: several go at once)
+		const plays = [];
+		for (const s of loadScenarios().scenarios) {
+			record.scenarios[scenarioId(s)] = unplayed;
+			if (want.has(scenarioId(s))) plays.push(async () => (record.scenarios[scenarioId(s)] = await play(s, opts, probesText)));
+		}
 		const answered = loadProbeCapture()?.probes ?? {};
 		for (const p of loadProbes()) {
-			if (want.has(probeId(p))) record.probes[probeId(p)] = await playProbe(p, opts, probesText);
-			else if (answered[probeId(p)]) record.probes[probeId(p)] = unplayed;
+			if (want.has(probeId(p)) || answered[probeId(p)]) record.probes[probeId(p)] = unplayed;
+			if (want.has(probeId(p))) plays.push(async () => (record.probes[probeId(p)] = await playProbe(p, opts, probesText)));
 		}
+		await Promise.all(Array.from({ length: Math.min(SCENE_JOBS, plays.length) }, async () => {
+			while (plays.length) await plays.shift()();
+		}));
 		writeFileSync(join(dir, 'play.json'), JSON.stringify(record));
 		return playCases(playCategory(dir, null, { causes: {} }).category, ids);
 	} finally {
@@ -224,7 +232,7 @@ async function main(argv) {
 		const groups = { ...(readInstalled(ROOT)?.groups ?? {}) };
 		// (the Studio recordings groups: their scenes run once, on this checkout's release build, with Studio's fonts and pictures. A run
 		// on a test run's records, the merge train's, takes --all for the records it has anyway: a current studio group recorded on this
-		// Studio is left as it is there, as its scenes take minutes to run)
+		// Studio is left as it is there, as its scenes take a minute or more to run)
 		const current = (id) => installed?.groups[id]?.studio === opts.studio;
 		const areas = run.filter((id) => GROUPS[id].area && !(given && opts.all && current(id)));
 		if (areas.length) {
@@ -234,7 +242,7 @@ async function main(argv) {
 			if (why) console.log(`${areas.join(', ')}: not run: ${why}; ${areas.length === 1 ? 'it keeps its' : 'they keep their'} entries`);
 			else {
 				const wanted = new Set(areas.map((id) => GROUPS[id].area));
-				const scenes = runScenes(engine, { pixels: true, online: true, only: new Set(loadPublished().filter((p) => wanted.has(p.area)).map((p) => `${p.area}/${p.scene}`)) });
+				const scenes = await runScenesApart(engine, { pixels: true, online: true, only: new Set(loadPublished().filter((p) => wanted.has(p.area)).map((p) => `${p.area}/${p.scene}`)) });
 				for (const id of areas) {
 					const digests = sourceDigests(ROOT, SOURCES[id], publicText);
 					const none = Object.entries(digests).filter(([, digest]) => !digest).map(([path]) => path);

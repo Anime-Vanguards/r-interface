@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { comparePixels, compareRows, crc32, decodePng, loadPublished, drawsWorld, missingFonts, NOT_RUN, outputText, parseEnvelope, PLAY_FRAMES, playCommands, playedWorld, RENDER_SECONDS, renderSize, robloxFonts, ROOT, runScene, sameValue, textRefusal } from './run.mjs';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, drawsWorld, missingFonts, NOT_RUN, outputText, parseEnvelope, PLAY_FRAMES, playCommands, playedWorld, RENDER_SECONDS, renderSize, robloxFonts, ROOT, runScene, runScenes, runScenesApart, sameValue, textRefusal } from './run.mjs';
 import { textDrawing } from './text-drawing.mjs';
 import { faceOf, LIST, OPEN_MARKER, prepareFonts } from './fonts.mjs';
 import { sceneCase, studioCases } from '../parity-page/check-installed.mjs';
@@ -285,6 +285,46 @@ test('a scene this machine or copy cannot check is not run here, with what it la
 	// (open fonts or none: neither values nor picture are scored; a picture with no capture here says that first)
 	assert.deepEqual(runScene('no-engine', entry, { fonts: 'open', pixels: true }), { values: { notRun: NOT_RUN.openFonts }, pixels: { notRun: NOT_RUN.capture } });
 	assert.deepEqual(runScene('no-engine', entry, { fonts: false, pixels: false }), { values: { notRun: NOT_RUN.noFonts }, pixels: { notRun: NOT_RUN.noPixels } });
+});
+
+test('scenes run side by side give the records and lines of scenes run in a row', async () => {
+	const nowhere = mkdtempSync(join(tmpdir(), 'r-interface-no-studio-'));
+	try {
+		// (without Roblox's fonts a scene with text is not run, so this needs no engine)
+		const env = { ...process.env, LOCALAPPDATA: nowhere };
+		delete env.R_INTERFACE_ROBLOX_CONTENT;
+		const only = new Set(loadPublished().filter((e) => e.data.fonts && e.data.recorded).slice(0, 7).map((e) => `${e.area}/${e.scene}`));
+		assert.equal(only.size, 7);
+		const opts = { pixels: true, only, env }, row = [], apart = [];
+		const one = runScenes('no-engine', { ...opts, log: (line) => row.push(line) });
+		const several = await runScenesApart('no-engine', { ...opts, log: (line) => apart.push(line), jobs: 3 });
+		assert.deepEqual(several, one);
+		assert.deepEqual([Object.keys(several.scenes), apart], [Object.keys(one.scenes), row], 'in the published order');
+		assert.deepEqual(await runScenesApart('no-engine', { ...opts, log: () => {}, jobs: 1 }), one);
+	} finally {
+		rmSync(nowhere, { recursive: true, force: true });
+	}
+});
+
+test('a late scene is still said at its place, and a process that ends early fails the run', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'r-interface-scenes-')), program = join(dir, 'scenes.mjs');
+	try {
+		// (every process's first scene takes longest)
+		writeFileSync(program, `let done = 0;
+process.on('message', (m) => {
+	if (m.engine) return process.send({});
+	if (process.env.ENDS_AT === m.key) process.exit(3);
+	setTimeout(() => process.send({ key: m.key, record: { of: m.key }, line: m.key }), done++ ? 5 : 200);
+});
+`);
+		const keys = loadPublished().slice(0, 12).map((e) => `${e.area}/${e.scene}`), only = new Set(keys), said = [];
+		const run = await runScenesApart('no-engine', { only, program, jobs: 4, log: (line) => said.push(line) });
+		assert.deepEqual([said, Object.keys(run.scenes)], [keys, keys]);
+		assert.deepEqual(run.scenes[keys[5]], { of: keys[5] });
+		await assert.rejects(runScenesApart('no-engine', { only, program, jobs: 4, log: () => {}, env: { ...process.env, ENDS_AT: keys[6] } }), new RegExp(`the process running ${keys[6]} ended with 3`));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("the maintainers' run keeps only a case's result and its counts, for the cases the public run can't score", () => {

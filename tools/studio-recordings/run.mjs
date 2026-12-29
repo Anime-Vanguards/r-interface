@@ -13,9 +13,9 @@
 // capture this copy of the repository does not hold. With --pixels, a pixel scene is also drawn at the recording's scale and its
 // pixels compared: they match when no channel of any pixel differs from Studio's by more than 2/255. A picture of the 3D world
 // (the ui-world scenes: BillboardGuis and SurfaceGuis on parts) is drawn by a headless `r-interface play`, as `render` draws none of it.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
@@ -336,6 +336,25 @@ export function runScene(engine, entry, { work, fonts, pixels, text = () => null
 	return record;
 }
 
+// One scene's record and the line that says it, for scenes run one after another in <work>: what they share is looked up once
+function sceneRunner(engine, { pixels, online, env, work }) {
+	const fonts = robloxFonts(env), at = resolve(engine);
+	let ours;
+	const text = () => (ours === undefined ? (ours = engineTextDrawing(at, work, { online, env })) : ours);
+	return {
+		fonts,
+		run(entry) {
+			const record = runScene(at, entry, { work, fonts, pixels, text, online, env });
+			const v = record.values;
+			const said = (r) => r.refused ?? r.note ?? (r.notRun ? `not run here: ${r.notRun}` : null);
+			const shown = record.note ?? (said(v) ?? `${v.match}/${v.total} values`) + (record.pixels ? `, pixels ${said(record.pixels) ?? `${record.pixels.match}/${record.pixels.total} (worst ${record.pixels.worst}/255)`}` : '');
+			return { record, line: `${entry.area}/${entry.scene}: ${shown}` };
+		},
+	};
+}
+
+const sceneKey = (entry) => `${entry.area}/${entry.scene}`;
+
 async function main(argv) {
 	const opts = {};
 	for (let i = 0; i < argv.length; i++) {
@@ -356,27 +375,74 @@ async function main(argv) {
 export function runScenes(engine, { pixels = false, online = false, only = null, keep = null, env = process.env, log = console.log } = {}) {
 	const work = keep ? resolve(keep) : mkdtempSync(join(tmpdir(), 'r-interface-studio-recordings-'));
 	mkdirSync(work, { recursive: true });
-	const fonts = robloxFonts(env);
 	const scenes = {};
-	let ours;
-	const text = () => (ours === undefined ? (ours = engineTextDrawing(resolve(engine), work, { online, env })) : ours);
 	try {
+		const runner = sceneRunner(engine, { pixels, online, env, work });
 		for (const entry of loadPublished()) {
-			const key = `${entry.area}/${entry.scene}`;
-			if (only && !only.has(key)) continue;
-			const record = runScene(resolve(engine), entry, { work, fonts, pixels, text, online, env });
-			scenes[key] = record;
-			const v = record.values;
-			const said = (r) => r.refused ?? r.note ?? (r.notRun ? `not run here: ${r.notRun}` : null);
-			const shown = record.note ?? (said(v) ?? `${v.match}/${v.total} values`) + (record.pixels ? `, pixels ${said(record.pixels) ?? `${record.pixels.match}/${record.pixels.total} (worst ${record.pixels.worst}/255)`}` : '');
-			log(`${key}: ${shown}`);
+			if (only && !only.has(sceneKey(entry))) continue;
+			const { record, line } = runner.run(entry);
+			scenes[sceneKey(entry)] = record;
+			log(line);
 		}
+		return { schema: 1, fonts: runner.fonts, scenes };
 	} finally {
 		if (!keep) rmSync(work, { recursive: true, force: true });
 	}
-	return { schema: 1, fonts, scenes };
+}
+
+// How many scenes runScenesApart runs at once: a scene is one or two runs of the engine, one processor's work most of the time
+export const SCENE_JOBS = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 4)));
+
+// The same as runScenes, with the scenes shared out among <jobs> processes of this file: each takes the next one when it is done with
+// one, and works in a folder of its own. The records and the lines come in the published order whichever is done first. The
+// maintainers' run (check-installed.mjs) has 169 scenes, which took 4 to 9 minutes one after another.
+export async function runScenesApart(engine, { pixels = false, online = false, only = null, env = process.env, log = console.log, jobs = SCENE_JOBS, program = fileURLToPath(import.meta.url) } = {}) {
+	const keys = loadPublished().map(sceneKey).filter((key) => !only || only.has(key));
+	if (jobs < 2 || keys.length < 2) return runScenes(engine, { pixels, online, only, env, log });
+	const done = new Map();
+	let next = 0, said = 0;
+	const children = [];
+	const work = () => new Promise((good, bad) => {
+		const child = fork(program, ['--scenes'], { env, windowsHide: true, execArgv: [], stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+		children.push(child);
+		let key = null;
+		const more = () => {
+			key = next < keys.length ? keys[next++] : null;
+			if (key) child.send({ key });
+			else child.disconnect();
+		};
+		child.on('message', (m) => {
+			if (m.key) done.set(m.key, m);
+			for (; done.has(keys[said]); said++) log(done.get(keys[said]).line);
+			more();
+		});
+		child.on('error', bad);
+		child.on('exit', (code, signal) => (key || code !== 0 ? bad(new Error(`studio-recordings: the process running ${key ?? 'scenes'} ended with ${signal ?? code}`)) : good()));
+		child.send({ engine: resolve(engine), pixels, online });
+	});
+	try {
+		await Promise.all(Array.from({ length: Math.min(jobs, keys.length) }, work));
+	} finally {
+		for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill();
+	}
+	return { schema: 1, fonts: robloxFonts(env), scenes: Object.fromEntries(keys.map((key) => [key, done.get(key).record])) };
+}
+
+// A process of runScenesApart's: told the engine first, then one scene after another, until its parent lets go of it
+function sceneProcess() {
+	const work = mkdtempSync(join(tmpdir(), 'r-interface-studio-recordings-'));
+	const scenes = new Map(loadPublished().map((entry) => [sceneKey(entry), entry]));
+	let runner = null;
+	process.on('message', (m) => {
+		if (m.engine) {
+			runner = sceneRunner(m.engine, { pixels: m.pixels, online: m.online, env: process.env, work });
+			process.send({});
+		} else process.send({ key: m.key, ...runner.run(scenes.get(m.key)) });
+	});
+	process.on('exit', () => rmSync(work, { recursive: true, force: true }));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	main(process.argv.slice(2)).catch((error) => { console.error(error.message); process.exit(1); });
+	if (process.argv[2] === '--scenes' && process.send) sceneProcess();
+	else main(process.argv.slice(2)).catch((error) => { console.error(error.message); process.exit(1); });
 }
