@@ -237,6 +237,8 @@ mod tests {
         assert_eq!(bar_thumb(8., 300., 7., true), 8.);
         assert_eq!(bar_thumb(-3., 4., 7., true), 3.);
         assert_eq!(bar_thumb(300., 1000., 12., false), 90.);
+        // a thumb of half a pixel, by the lengths a script reads at two places (ui-draw/scroll-thumb-ties-3, bars 7_4 to 7_6)
+        assert_eq!([(59.9999695, 159.999969), (60., 160.), (60.0000305, 160.000031)].map(|(window, canvas)| bar_thumb(window, canvas, 3., false)), [22., 23., 23.]);
     }
     /// The thumb of a touch device's scroll bar past an edge, against a client's captures (P6e: the length between the
     /// thumb's half-coverage edges plus the 11 px its caps leave clear): (window, canvas, CanvasPosition, client thumb)
@@ -4887,11 +4889,16 @@ impl DrawPreparer {
                 None => (if horizontal { fw } else { fh }) - if other { t } else { 0. },
             };
             let canvas = component(&scroll["canvas"], axis + 2, 0.);
+            // The thumb's length and its way along the window come from the lengths a script reads (`read`, engine/export.rs):
+            // AbsoluteWindowSize and AbsoluteCanvasSize, which float32 leaves a little off at some places, so that a thumb of
+            // 22.5 px is 22 or 23 long and one of 23 at the canvas's end stops a pixel short. Measured in Studio 0.751 at 1.5x
+            // on vertical bars (recordings ui-draw/scroll-thumb-ties, -2 and -3): 1,920 of 1,920
+            let [visible_read, canvas_read] = [(axis, visible), (axis + 2, canvas)].map(|(index, own)| component(&scroll["read"], index, own));
             // Measured, whole logical px: thumb = max(2t + 1, round(visible^2 / canvas)), offset
             // floor((visible - thumb) * CanvasPosition / (canvas - visible)) (fixtures/image-probe-scroll.luau:
             // e.g. 350 / 449 -> 273); a clamped thumb keeps a 1 logical px middle
             // (fixtures/image-probe-scroll-min.luau; max(2t, ...) missed every clamped bar)
-            let thumb = bar_thumb(visible, canvas, t, horizontal);
+            let thumb = bar_thumb(visible_read, canvas_read, t, horizontal);
             let range = canvas - visible;
             let pos = component(
                 &scroll["canvasPosition"],
@@ -4904,7 +4911,7 @@ impl DrawPreparer {
             } else {
                 0.
             };
-            let offset = ((visible - thumb).max(0.) * progress).floor();
+            let offset = ((visible_read - thumb).max(0.) * progress).floor();
             let x = if horizontal {
                 fx + offset
             } else if scroll["verticalPosition"] == "Left" {

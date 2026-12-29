@@ -272,6 +272,8 @@ struct Names {
     placeholder_color3: Option<NameId>,
     placeholder_text: Option<NameId>,
     text_stroke_transparency: Option<NameId>,
+    absolute_window_size: Option<NameId>,
+    absolute_canvas_size: Option<NameId>,
     text_stroke_color3: Option<NameId>,
     text_truncate: Option<NameId>,
     max_visible_graphemes: Option<NameId>,
@@ -288,6 +290,8 @@ impl Names {
             placeholder_color3: id("PlaceholderColor3"),
             placeholder_text: id("PlaceholderText"),
             text_stroke_transparency: id("TextStrokeTransparency"),
+            absolute_window_size: id("AbsoluteWindowSize"),
+            absolute_canvas_size: id("AbsoluteCanvasSize"),
             text_stroke_color3: id("TextStrokeColor3"),
             text_truncate: id("TextTruncate"),
             max_visible_graphemes: id("MaxVisibleGraphemes"),
@@ -1899,6 +1903,15 @@ fn scroll(ctx: &Ctx, id: InstanceId, record: &Record) -> Option<Map<String, Json
     let mut scroll = Map::new();
     scroll.insert("window".into(), numbers(&[float32(window.x), float32(window.y), float32(window.w), float32(window.h)]));
     scroll.insert("canvas".into(), numbers(&[float32(canvas.x), float32(canvas.y), float32(canvas.w), float32(canvas.h)]));
+    // The window's and the canvas's lengths as a script reads them, AbsoluteWindowSize and AbsoluteCanvasSize, where they are not
+    // exactly the lengths above (each comes back through its far corner in float32, r-engine's layout): the thumbs follow them
+    // (render/scene_draw.rs `draw_post_inner`)
+    let read = |name| ctx.get_opt(id, name).and_then(Value::as_vector2).map(|size| [size.x, size.y].map(|side| float32(side as f64)));
+    if let (true, Some([ww, wh]), Some([cw, ch])) = (window.w > 0.0 && window.h > 0.0, read(ctx.n.absolute_window_size), read(ctx.n.absolute_canvas_size))
+        && [ww, wh, cw, ch] != [window.w, window.h, canvas.w, canvas.h].map(float32)
+    {
+        scroll.insert("read".into(), numbers(&[ww, wh, cw, ch]));
+    }
     // (a frame with ScrollingEnabled false keeps its bars' room in the layout but draws no bar: the docs' "If false, no scroll
     // bars will be rendered", and Studio 0.751, recording ui-layout/scrolling-disabled/2026-12-18-010304-c7fc35, for the layout)
     let enabled = !matches!(ctx.get(id, K::ScrollingEnabled as NameId), Some(Value::Bool(false)));

@@ -1247,6 +1247,31 @@ assert(Same(Check(Root, "scroller").nodes[Id(Scroller)].rect, { 200, 50, -100, 8
     );
 }
 
+/// A scroll bar's thumb follows the lengths a script reads, which float32 leaves a little off where the frame's end or its canvas's
+/// passes a power of two: `scroll.read` has them there, and only there (Studio 0.751, recording ui-draw/scroll-thumb-ties-3: 480
+/// frames, bars 7_4 and 7_5 here)
+#[test]
+fn a_scroll_bars_lengths_are_the_ones_a_script_reads() {
+    run(
+        options(1200.0, 900.0, 1.0),
+        r#"
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+Root.IgnoreGuiInset = true
+for Column, Read in { [4] = { 5, 59.9999695, 8, 159.999969 }, [5] = false } do
+	local Scroller = Instance.new("ScrollingFrame", Root)
+	Scroller.Position = UDim2.new(0, Column * 10, Column / 41 / 900, 459)
+	Scroller.Size = UDim2.fromOffset(8, 60)
+	Scroller.CanvasSize = UDim2.fromOffset(0, 160)
+	Scroller.ScrollBarThickness = 3
+	Scroller.BorderSizePixel = 0
+	local Scroll = Check(Root, "scroller").nodes[Id(Scroller)].scroll
+	assert(if Read then Same(Scroll.read, Read) else Scroll.read == nil, `bar {Column}`)
+end
+"#,
+        &[],
+    );
+}
+
 /// The outline of a selected object of a negative size goes 14 px out from the signed size, so it is smaller than the object,
 /// and a SelectionImageObject's scales take the signed size (data/studio/negative-size-selected.luau in a client)
 #[test]
