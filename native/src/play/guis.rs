@@ -156,18 +156,12 @@ fn renderer(repo: PathBuf, gpu: Arc<r_object::render::gpu::Gpu>) -> StoryRendere
     // allocation, which the draw caches key on)
     renderer.keep_decoded_images(DECODED_BUDGET);
     renderer.limit_image_cache(IMAGE_CACHE_LIMIT);
-    let (device, queue, cache, gpu_note) = (Arc::new(gpu.device.clone()), Arc::new(gpu.queue.clone()), gpu.pipeline_cache.clone(), gpu.clone());
-    let software = gpu.is_software();
     renderer.start_gpu(
         move || {
-            if software {
-                return Ok(crate::render::cpu::HeadlessRenderer::on_cpu_for(device, queue));
+            if gpu.is_software() {
+                return Ok(crate::render::cpu::HeadlessRenderer::on_cpu_for(Arc::new(gpu.device.clone()), Arc::new(gpu.queue.clone())));
             }
-            let made = crate::render::gpu::GpuRenderer::new_with_cache(device, queue, cache.as_ref());
-            if made.is_ok() && cache.is_some() {
-                gpu_note.note_pipeline_made();
-            }
-            made.map(crate::render::cpu::HeadlessRenderer::from_gpu)
+            super::gui_renderer(&gpu).map(crate::render::cpu::HeadlessRenderer::from_gpu)
         },
         |_| {},
     );
@@ -294,7 +288,7 @@ mod tests {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: None };
         encoder.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout }, texture.size());
-        gpu.queue.submit([encoder.finish()]);
+        gpu.turns.submit(&gpu.queue, [encoder.finish()]);
         buffer.slice(..).map_async(wgpu::MapMode::Read, |mapped| mapped.unwrap());
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let mapped = buffer.slice(..).get_mapped_range();

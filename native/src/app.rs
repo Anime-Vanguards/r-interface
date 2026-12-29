@@ -396,10 +396,11 @@ impl NativeApp {
             eprintln!("r-interface: wgpu error: {error}");
         }));
         theme::install(&context.egui_ctx);
-        let gpu = GpuRenderer::new(
+        let mut gpu = GpuRenderer::new(
             Arc::new(render_state.device.clone()),
             Arc::new(render_state.queue.clone()),
         )?;
+        gpu.set_adapter_info(render_state.adapter.get_info());
         // (the GPU's timestamps follow the profiler: update_frame)
         let now = Instant::now();
         // The layout saved by the last run (a test capture starts from the defaults and saves nothing; app mode has no

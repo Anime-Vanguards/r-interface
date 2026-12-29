@@ -1520,6 +1520,15 @@ enum GpuBoot {
     Create,
 }
 
+fn gui_renderer(gpu: &r_object::render::gpu::Gpu) -> Result<GpuRenderer> {
+    let mut renderer = GpuRenderer::new_with_cache(Arc::new(gpu.device.clone()), Arc::new(gpu.queue.clone()), gpu.pipeline_cache.as_ref())?;
+    renderer.set_adapter_info(gpu.adapter_info.clone());
+    if gpu.pipeline_cache.is_some() {
+        gpu.note_pipeline_made();
+    }
+    Ok(renderer)
+}
+
 struct GpuInit {
     gpu: Arc<r_object::render::gpu::Gpu>,
     renderer: r_object::render::Renderer,
@@ -1707,10 +1716,7 @@ impl ParkedPlay {
         let gui_rx = gui_thread.run(move || -> Result<WakeGuiOut> {
             let gpu = gpu_gui_rx.recv().context("standby GUI GPU channel closed")??;
             let t_gui = Instant::now();
-            let renderer = GpuRenderer::new_with_cache(Arc::new(gpu.device.clone()), Arc::new(gpu.queue.clone()), gpu.pipeline_cache.as_ref())?;
-            if gpu.pipeline_cache.is_some() {
-                gpu.note_pipeline_made();
-            }
+            let renderer = gui_renderer(&gpu)?;
             let gui_renderer_ms = ms(t_gui);
             let mut gui = GuiDraw { assets, preparer, renderer, last: None, text_error: None };
             let pre_drawn = predraw_presented.map(|presented| {
@@ -2200,10 +2206,7 @@ impl Play {
                     let renderer = r_object::render::Renderer::new(gpu.clone(), r_object_assets)?;
                     let renderer_new_ms = ms(t_ren);
                     let t_gui = Instant::now();
-                    let gui = GpuRenderer::new_with_cache(Arc::new(gpu.device.clone()), Arc::new(gpu.queue.clone()), gpu.pipeline_cache.as_ref())?;
-                    if gpu.pipeline_cache.is_some() {
-                        gpu.note_pipeline_made();
-                    }
+                    let gui = gui_renderer(&gpu)?;
                     let gui_renderer_new_ms = ms(t_gui);
                     Ok(GpuInit { gpu, renderer, gui, gpu_new_ms, renderer_new_ms, gui_renderer_new_ms, gpu_join_wait_ms: 0.0 })
                 })?;
@@ -2272,10 +2275,7 @@ impl Play {
                     let renderer = r_object::render::Renderer::new(gpu.clone(), r_object_assets)?;
                     let renderer_new_ms = ms(t_ren);
                     let t_gui = Instant::now();
-                    let gui = GpuRenderer::new_with_cache(Arc::new(gpu.device.clone()), Arc::new(gpu.queue.clone()), gpu.pipeline_cache.as_ref())?;
-                    if gpu.pipeline_cache.is_some() {
-                        gpu.note_pipeline_made();
-                    }
+                    let gui = gui_renderer(&gpu)?;
                     let gui_renderer_new_ms = ms(t_gui);
                     GpuInit { gpu, renderer, gui, gpu_new_ms: 0.0, renderer_new_ms, gui_renderer_new_ms, gpu_join_wait_ms: 0.0 }
                 }

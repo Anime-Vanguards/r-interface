@@ -734,7 +734,7 @@ impl Screen {
         }
         let encoded = Instant::now();
         let count = buffers.len() + 1;
-        gpu.queue.submit(buffers.into_iter().chain([encoder.finish()]));
+        gpu.turns.submit(&gpu.queue, buffers.into_iter().chain([encoder.finish()]));
         r_object::render::gpu_lost::note(&gpu.queue, count);
         let submitted = Instant::now();
         target.present();

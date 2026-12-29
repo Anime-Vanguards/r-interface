@@ -887,6 +887,9 @@ impl Pipelines {
 }
 
 pub struct GpuRenderer {
+    /// Before the queue so that outstanding software work finishes before the queue closes.
+    #[cfg(feature = "desktop")]
+    turns: r_object::render::software_turns::SoftwareTurns,
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     pipelines: Pipelines,
@@ -958,8 +961,12 @@ impl GpuRenderer {
     pub(crate) async fn from_adapter(adapter: wgpu::Adapter) -> Result<Self> {
         let gpu = HeadlessGpu::from_adapter(adapter).await?;
         let per_kind = gpu.adapter_info.device_type == wgpu::DeviceType::Cpu && shader_variants();
-        let mut renderer = Self::new_inner(gpu.device, gpu.queue, None, per_kind)?;
-        renderer.adapter_info = Some(gpu.adapter_info);
+        Self::from_headless(&gpu, per_kind)
+    }
+
+    fn from_headless(gpu: &HeadlessGpu, per_kind: bool) -> Result<Self> {
+        let mut renderer = Self::new_inner(gpu.device.clone(), gpu.queue.clone(), None, per_kind)?;
+        renderer.set_adapter_info(gpu.adapter_info.clone());
         Ok(renderer)
     }
 
@@ -972,8 +979,13 @@ impl GpuRenderer {
         self.adapter_info.as_ref()
     }
 
-    /// For hosts that create their own device (the web build's canvas adapter)
+    /// Hosts that supply their own device should call this before the first draw. In a desktop build
+    /// it orders work on Windows' software adapter with the other devices in this process.
     pub fn set_adapter_info(&mut self, info: wgpu::AdapterInfo) {
+        #[cfg(feature = "desktop")]
+        {
+            self.turns = r_object::render::software_turns::SoftwareTurns::of(&info, &self.device);
+        }
         self.adapter_info = Some(info);
     }
 
@@ -998,6 +1010,21 @@ impl GpuRenderer {
 
     pub fn new_with_cache(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>, pipeline_cache: Option<&wgpu::PipelineCache>) -> Result<Self> {
         Self::new_inner(device, queue, pipeline_cache, false)
+    }
+
+    /// Submits `buffer`: on Windows' software renderer after the work of the process's other devices, whose shaders it must
+    /// not compile at the same time (r_object::render::software_turns), and noted for the report a lost GPU device prints
+    /// (r_object::render::gpu_lost, the play window's device). Without the desktop app a process has no second device there.
+    #[track_caller]
+    fn submit(&self, buffer: wgpu::CommandBuffer) -> wgpu::SubmissionIndex {
+        #[cfg(feature = "desktop")]
+        {
+            let submission = self.turns.submit(&self.queue, [buffer]);
+            r_object::render::gpu_lost::note(&self.queue, 1);
+            submission
+        }
+        #[cfg(not(feature = "desktop"))]
+        self.queue.submit([buffer])
     }
 
     fn new_inner(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>, pipeline_cache: Option<&wgpu::PipelineCache>, per_kind: bool) -> Result<Self> {
@@ -1315,6 +1342,8 @@ impl GpuRenderer {
             timestamps,
             timestamp_slots,
             last_gpu_ms: None,
+            #[cfg(feature = "desktop")]
+            turns: Default::default(),
             adapter_info: None,
             readback: Default::default(),
             readback_pool: Default::default(),
@@ -1842,8 +1871,7 @@ impl GpuRenderer {
             let submit_scope = crate::microprofile::scope("Queue submit");
             let finished = encoder.finish();
             stats.finish_ms = phase.elapsed().as_secs_f64() * 1000.0;
-            self.queue.submit([finished]);
-            note_submission(&self.queue);
+            self.submit(finished);
             drop(submit_scope);
             stats.submit_ms = phase.elapsed().as_secs_f64() * 1000.0;
             if timestamp_slot.is_some() {
@@ -2026,8 +2054,7 @@ impl GpuRenderer {
             copy.as_image_copy(),
             extent(target.width, target.height),
         );
-        self.queue.submit([encoder.finish()]);
-        note_submission(&self.queue);
+        self.submit(encoder.finish());
         Ok(copy)
     }
 
@@ -2078,8 +2105,7 @@ impl GpuRenderer {
             },
             extent(width, height),
         );
-        self.queue.submit([encoder.finish()]);
-        note_submission(&self.queue);
+        self.submit(encoder.finish());
         let (tx, rx) = mpsc::channel();
         let slice = buffer.slice(..size);
         slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -2142,8 +2168,7 @@ impl GpuRenderer {
             },
             extent(width, height),
         );
-        let submission = self.queue.submit([encoder.finish()]);
-        note_submission(&self.queue);
+        let submission = self.submit(encoder.finish());
         let (tx, mapped) = mpsc::channel();
         buffer.slice(..size).map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
@@ -2812,16 +2837,6 @@ fn default_lut_bytes() -> Vec<u8> {
     bytes
 }
 
-/// Notes a submission just made on `queue` for the report a lost GPU device prints (r_object::render::gpu_lost, the play
-/// window's device); nothing without the desktop app.
-#[track_caller]
-fn note_submission(queue: &wgpu::Queue) {
-    #[cfg(feature = "desktop")]
-    r_object::render::gpu_lost::note(queue, 1);
-    #[cfg(not(feature = "desktop"))]
-    let _ = queue;
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
 
@@ -2865,7 +2880,7 @@ pub(crate) mod tests {
             eprintln!("skipped: no GPU adapter");
             return;
         };
-        let mut gpu = GpuRenderer::new_inner(headless.device, headless.queue, None, false).expect("renderer");
+        let mut gpu = GpuRenderer::from_headless(&headless, false).expect("renderer");
         let before = gpu.memory();
         let bytes = |memory: &serde_json::Value, name: &str| memory[name].as_u64().unwrap();
         if let Some((buffer, ..)) = &mut gpu.record_buffer {
@@ -2886,7 +2901,7 @@ pub(crate) mod tests {
             eprintln!("skipped: no GPU adapter");
             return;
         };
-        let mut gpu = GpuRenderer::new_inner(headless.device, headless.queue, None, false).expect("family renderer");
+        let mut gpu = GpuRenderer::from_headless(&headless, false).expect("family renderer");
         let device = gpu.device.clone();
         let scopes = gpu.pipelines.scopes.clone();
         let broken = |device: &wgpu::Device| {
@@ -2997,8 +3012,8 @@ pub(crate) mod tests {
         let Ok(gpu) = pollster::block_on(HeadlessGpu::new()) else {
             return Ok(());
         };
-        let mut whole = GpuRenderer::new_inner(gpu.device.clone(), gpu.queue.clone(), None, false)?;
-        let mut split = GpuRenderer::new_inner(gpu.device.clone(), gpu.queue.clone(), None, true)?;
+        let mut whole = GpuRenderer::from_headless(&gpu, false)?;
+        let mut split = GpuRenderer::from_headless(&gpu, true)?;
         assert!(split.pipelines.made[0].iter().all(Option::is_none), "software startup must not compile the whole shader");
         assert!(split.pipelines.made[VARIANT_KIND_RECT_SOLID][0].is_some());
 
@@ -3089,7 +3104,7 @@ pub(crate) mod tests {
         let Ok(headless) = pollster::block_on(HeadlessGpu::new()) else {
             return;
         };
-        let mut gpu = GpuRenderer::new_inner(headless.device, headless.queue, None, false).expect("family renderer");
+        let mut gpu = GpuRenderer::from_headless(&headless, false).expect("family renderer");
         // (a family whose pipelines are not made yet is drawn with the whole shader)
         assert_eq!(gpu.pipelines.variant([1.0, 18.0].into_iter()), 0);
         let device = gpu.device.clone();
@@ -3444,7 +3459,7 @@ pub(crate) mod tests {
     /// None without an adapter that gives a device: the test is skipped. A shader that doesn't build fails it
     fn shapes_gpu() -> Result<Option<GpuRenderer>> {
         match pollster::block_on(HeadlessGpu::new()) {
-            Ok(gpu) => GpuRenderer::new(gpu.device, gpu.queue).map(Some),
+            Ok(gpu) => GpuRenderer::from_headless(&gpu, false).map(Some),
             Err(error) => {
                 eprintln!("skipped: no GPU ({error})");
                 Ok(None)
