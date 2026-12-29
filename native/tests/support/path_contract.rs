@@ -385,7 +385,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Engine,
         "src/record/run.rs",
         "pub fn parse(",
-        0xc3e7c2a58d6e7937,
+        0xb83763cec0c22881,
     ),
     (
         Crate::Engine,
