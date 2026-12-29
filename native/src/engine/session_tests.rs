@@ -801,16 +801,31 @@ fn a_storys_handlers_run_as_its_places_signal_behavior_says() {
             &engine,
             r#"
             local Folder = Instance.new("Folder")
-            local Named, Child = false, false
-            Folder:GetPropertyChangedSignal("Name"):Connect(function() Named = true end)
-            Folder.ChildAdded:Connect(function() Child = true end)
+            local Child = Instance.new("Folder", Folder)
+            local Event = Instance.new("BindableEvent")
+            local Order = {}
+            local function Log(Key) table.insert(Order, Key) end
+            Folder:GetPropertyChangedSignal("Name"):Connect(function() Log("name") end)
+            Event.Event:Connect(function() Log("event") end)
+            -- Both Immediate and AncestryDeferred deliver ChildRemoved before the move returns.
+            -- Only Immediate runs the nested handler inside ChildRemoved.
+            Folder.ChildRemoved:Connect(function()
+                Log("in")
+                Event:Fire()
+                Log("out")
+            end)
             Folder.Name = "Next"
-            Instance.new("Folder").Parent = Folder
-            _G.Mode = if Named and Child then "Immediate" elseif Named then "AncestryDeferred" else "Deferred"
+            Child.Parent = Instance.new("Folder")
+            _G.Mode = table.concat(Order, ",")
             "#,
         );
         let mode = match global(&engine, "Mode") {
-            LuaValue::String(mode) => mode.to_str().unwrap().to_string(),
+            LuaValue::String(mode) => match &*mode.to_str().unwrap() {
+                "" => "Deferred",
+                "name,in,event,out" => "Immediate",
+                "name,in,out,event" => "AncestryDeferred",
+                order => panic!("{name}: unexpected event order {order:?}"),
+            },
             other => panic!("{name}: {other:?}"),
         };
         let _ = std::fs::remove_dir_all(&dir);
