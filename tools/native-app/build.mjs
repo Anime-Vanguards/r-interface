@@ -99,7 +99,7 @@ async function buildOnce({ profile, prepareOnly, verifyOnly, stdio, log }) {
 		if (appFingerprint(profile) !== fingerprint) throw new SourcesChanged("native sources changed during the tests");
 		return null;
 	}
-	runNativeCommand("cargo", ["build", ...locked(), ...profileArgs], CRATE_DIRECTORY, env, stdio);
+	runNativeCommand("cargo", ["build", ...locked(), "--bin", "r-interface", ...profileArgs], CRATE_DIRECTORY, env, stdio);
 	if (appFingerprint(profile) !== fingerprint) throw new SourcesChanged("native sources changed during the build");
 	const built = path.join(TARGET_DIRECTORY, profile, process.platform === "win32" ? "r-interface.exe" : "r-interface");
 	const binary = fs.readFileSync(built);

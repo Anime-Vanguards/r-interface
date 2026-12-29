@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { Module } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { emulatorLink } from "../emulator.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BUILD = pathToFileURL(path.join(HERE, "build.mjs")).href;
@@ -32,6 +34,51 @@ function inChild(code, env) {
 const report = call => `
 	try { await (${call}); console.log(JSON.stringify({ ok: true })); }
 	catch (error) { console.log(JSON.stringify({ ok: false, code: error.code ?? null, message: String(error.message) })); }`;
+
+test("the app builds only r-interface with its default features, but --check still tests the workspace", { skip: !Module.registerHooks && "needs Node's module hooks" }, () => {
+	// Stop at the first command in each build. The child neither downloads FreeType nor starts Cargo.
+	const commands = inChild(`
+		import { registerHooks } from "node:module";
+		globalThis.fetch = async url => { throw new Error("fetched " + url); };
+		registerHooks({
+			load(url, context, next) {
+				if (!url.endsWith("/native-host/source.mjs")) return next(url, context);
+				return { format: "module", shortCircuit: true, source: \`
+					export function prepareNativeSource() {}
+					export function digest() {}
+					export function runNativeCommand(command, args) { throw Object.assign(new Error(), { argv: [command, ...args] }); }
+				\` };
+			},
+		});
+		const { buildNativeApp } = await import(${JSON.stringify(BUILD)});
+		const commands = [];
+		for (const options of [{}, { debug: true }, { verifyOnly: true }]) {
+			try { await buildNativeApp(options); }
+			catch (error) {
+				if (!error.argv) throw error;
+				commands.push(error.argv);
+			}
+		}
+		console.log(JSON.stringify(commands));`, { R_INTERFACE_NATIVE_BUILD: "on" });
+	const locked = emulatorLink() ? [] : ["--locked"];
+	assert.deepEqual(commands, [
+		["cargo", "build", ...locked, "--bin", "r-interface", "--release"],
+		["cargo", "build", ...locked, "--bin", "r-interface"],
+		["cargo", "test", ...locked],
+	]);
+});
+
+test("the default app keeps the storybook and profile viewer, while a headless native caller needs neither", () => {
+	const manifest = fs.readFileSync(path.join(HERE, "../../native/Cargo.toml"), "utf8");
+	const features = name => new RegExp(`^${name}\\s*=\\s*\\[([^\\]]*)\\]`, "m").exec(manifest)?.[1];
+	assert.match(features("default"), /"desktop"/);
+	const desktop = features("desktop");
+	assert.match(desktop, /"native"/);
+	for (const viewer of [/"dep:eframe"/, /"dep:r-engine-profile-view"/]) {
+		assert.match(desktop, viewer);
+		assert.doesNotMatch(features("native"), viewer);
+	}
+});
 
 test("R_INTERFACE_NATIVE_BUILD=off refuses the native app's and the web module's builds before any cargo runs, naming R_INTERFACE_BIN and the hint", () => {
 	const env = { R_INTERFACE_NATIVE_BUILD: "off", R_INTERFACE_NATIVE_BUILD_HINT: "Builds on this machine run through the shared build service." };

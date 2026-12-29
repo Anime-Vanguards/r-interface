@@ -37,9 +37,9 @@ node tools/emulator.mjs unlink     # Remove local path override
 
 ### Using r-interface from another crate
 
-A Rust program can link r-interface as the `r-interface` library. The `native` feature has everything but the egui desktop
-viewer: headless renders, the render service, asset downloads, the profile viewer, the Luau JIT and the GPU backends.
-The default feature, `desktop`, is `native` plus the viewer (egui and eframe).
+A Rust program can link r-interface as the `r-interface` library. The `native` feature includes headless renders, the
+render service, asset downloads, the Luau JIT and the GPU backends. The default feature, `desktop`, adds the
+`r-interface` binary with the egui storybook and the `profile view` and `profile render` commands.
 
 ```toml
 [dependencies]

@@ -40,13 +40,13 @@ required-features = ["web"]
 
 [features]
 default = ["desktop"]
-# The egui desktop app (the storybook viewer) and everything `native` has
-desktop = ["native", "dep:eframe", "dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:winit", "dep:r-object", "dep:gilrs"]
-# Everything but the egui viewer: headless captures, the render service, the runtime worker thread,
-# asset downloads, the profile viewer, the Luau JIT and the native GPU backends. A program that
-# embeds r-interface without the viewer takes `default-features = false, features = ["native"]`
+# The r-interface binary with the egui storybook and profile viewer, plus everything `native` has
+desktop = ["native", "dep:eframe", "dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:winit", "dep:r-object", "dep:gilrs", "dep:r-engine-profile-view"]
+# Headless captures, the render service, the runtime worker thread, asset downloads, the Luau JIT
+# and the native GPU backends. A program that embeds r-interface without the desktop app takes
+# `default-features = false, features = ["native"]`
 # (docs/how-it-works.md "Using r-interface from another crate")
-native = ["dep:tokio", "dep:r-object-assets", "dep:r-object-image", "dep:r-engine-profile-view", "dep:ureq", "dep:flate2", "mlua/luau-jit", "r-engine/jit", "r-engine/bundles", "r-engine/meshes", "wgpu/dx12", "wgpu/vulkan", "wgpu/metal"]
+native = ["dep:tokio", "dep:r-object-assets", "dep:r-object-image", "dep:ureq", "dep:flate2", "mlua/luau-jit", "r-engine/jit", "r-engine/bundles", "r-engine/meshes", "wgpu/dx12", "wgpu/vulkan", "wgpu/metal"]
 # The engine and renderer in a browser: WebGL2 through wgpu's GLES backend, single-threaded, files
 # from the page's bundle (src/web.rs)
 # The engine uses model asset metadata for snapshot keys even without a native asset worker.
@@ -77,7 +77,7 @@ image = { version = "0.25.8", default-features = false, features = ["png", "jpeg
 # commit does). Its features follow ours (native: Luau native code, manifest bundles, meshes). Building against a
 # local checkout instead: `node tools/emulator.mjs link` (docs/how-it-works.md "The engine: r-engine").
 r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "ae0a77a9ee2c9d7dd0e8209e108b5e46a461e62f", default-features = false }
-# The emulator's profile viewer (`r-interface profile view|render`, the native build): its crate in the same
+# The emulator's profile viewer (`r-interface profile view|render` in src/main.rs): its crate in the same
 # repository, at the same commit (tools/emulator.mjs pins and links both)
 r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "ae0a77a9ee2c9d7dd0e8209e108b5e46a461e62f", optional = true }
 # `r-interface play`'s world (src/play/): r-object's renderer and its live scene, drawing on the window's device
@@ -92,7 +92,6 @@ r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "
 r-object-image = { git = "https://github.com/Anime-Vanguards/r-object", rev = "17cd6ba117f1e25ad64dfbdcec598fe79559abee", optional = true }
 # `r-interface play`'s gamepads (src/play/window.rs): buttons and sticks on Windows, macOS and Linux (MIT OR Apache-2.0)
 gilrs = { version = "0.11.0", optional = true }
-rbx_binary = "2.0.1"
 rbx_dom_weak = "4.2.0"
 # Roblox archives (.rbx) among downloaded assets: a decal model's texture read from the model an archive holds
 # (resolve.rs model_text). r-object's reader, at the commit the emulator depends on (which reads every
@@ -145,6 +144,8 @@ libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["e
 cc = { version = "1.5.1", features = ["parallel"] }
 
 [dev-dependencies]
+# Unit tests write model fixtures and tests/standalone.rs reads a recorded scene
+rbx_binary = "2.0.1"
 # tests/text_hinted.rs: the zlib-compressed Studio crops of data/studio/dotted-glyphs.json
 flate2 = "1.1.10"
 # The tests run on a Luau VM that checks itself: its assertions stop the process at a misuse of the stack API
