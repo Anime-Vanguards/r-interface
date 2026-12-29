@@ -121,6 +121,9 @@ built".
   aren't measured there unless our own PC has played them: `tools/parity-page/check-installed.mjs` (group `play-studio`)
   plays them with `--roblox-content`'s player scripts on a PC with Studio installed and commits only each case's result and step
   counts, and the page counts them from that while it is current. `--roblox-content <Studio's content folder>` plays them where Studio is installed. The playground's own controls exercise the same engine calls in every run.
+- **Built-in sound levels** depend on audio samples from the Studio install. A probe that reads them declares
+  `"needs": "studio"` and runs in the same `play-studio` group, still offline. A probe that only times playback
+  can use the known track length and runs in public CI.
 - **Several players** use `"needs": "players"` and `"clients": 2` (up to 64). The runner passes that many client
   profiles to Play. Events and probes go to the first client. The session's `ready` reply lists `players` when it
   started several clients. A missing feature (`players` or `sound`) fails the scenario at its first step.

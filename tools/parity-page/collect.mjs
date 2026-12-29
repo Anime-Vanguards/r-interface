@@ -383,7 +383,7 @@ const SCENE_REASONS = [
 	[/^not checked: the recording doesn't say whether Studio drew its text/, 'recording-incomplete', "It doesn't say whether Roblox drew its text on whole pixels or between them."],
 	[/^Studio drew this picture's text on \w+ pixels/, 'recording-unclear', 'Roblox drew the text on whole pixels in some sessions and between them in others, and r-interface draws it the other way than this recording.'],
 	[/^this machine has no .+ font/, 'needs-font'],
-	...[NOT_RUN.noFonts, NOT_RUN.openFonts, NOT_RUN.capture, NOT_RUN.noPixels, NOT_RUN.drawing].map((text) => [{ test: (t) => t === text }, 'needs-roblox']),
+	...[NOT_RUN.noFonts, NOT_RUN.openFonts, NOT_RUN.textures, NOT_RUN.capture, NOT_RUN.noPixels, NOT_RUN.drawing].map((text) => [{ test: (t) => t === text }, 'needs-roblox']),
 ];
 // A text of the tools as { reason, note? }; null for one that says the scene was checked and differs
 export function sceneReason(text) {
@@ -519,7 +519,7 @@ export function playCategory(records, sites, { scenarios = loadScenarios(), caus
 	const how = [
 		'Each case plays a small place, some with a scripted player, and reads what happens at each step. It matches when every step reads the same as in Roblox.',
 		...(automation ? [automationNote(automation, recorded, 'recorded cases')] : []),
-		...(ownPc ? [`The cases that run Roblox's own player scripts ${OWN_PC}`] : []),
+		...(ownPc ? [`The cases that run Roblox's own player scripts or measure the loudness of a built-in sound ${OWN_PC}`] : []),
 	];
 	return {
 		category: { id: 'play', name: 'Play sessions', match: 'Play sessions that go the same in r-interface as in Roblox.', roblox, how, groups: groups.filter((g) => g.total > 0 || g.notApplicable) },
@@ -609,7 +609,7 @@ export function studioCategory(records, { published = loadPublished(), installed
 				"A scene matches when every value it reads equals Roblox's, at the precision Roblox stores it. Its picture is a case of its own and matches when no pixel is more than 2 of 255 away from Roblox's.",
 				...(automation ? [automationNote(automation, recorded, 'recorded scenes')] : []),
 				'Roblox Studio drew text on whole pixels in some sessions and between them in others. A picture with text is compared only when Roblox drew it the way r-interface does.',
-				...(ownPc ? [`Scenes with text need Roblox's own fonts, and many pictures aren't published with the repository. We check those on our own PC, which has Roblox Studio.`] : []),
+				...(ownPc ? [`Some pictures need Roblox's fonts or built-in textures. Others aren't published with the repository. We check those on our own PC, which has Roblox Studio.`] : []),
 			],
 			groups: [...groups.values(), ...(older.total ? [older] : [])],
 		},

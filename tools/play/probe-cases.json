@@ -178,6 +178,7 @@
 	},
 	"Sound/a Sound in a part is quieter far away (RollOffMode Inverse)": {
 		"setup": "speaker",
+		"needs": "studio",
 		"sound": true
 	},
 	"Input/the type of every input: keys, typed text, the mouse, its wheel and a finger, with a TextBox focused and without": {

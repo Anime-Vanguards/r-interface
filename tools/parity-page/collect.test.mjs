@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { captureFile, checkCauses, checkScenarios, id, loadCauses, loadScenarios, probeNames, ROOT, rInterfaceEvent, sameLine } from '../play/scenarios.mjs';
-import { playsOffline, recordedDeltas, videoArgs } from '../play/run.mjs';
-import { PROBES_FILE, studioProbes } from '../play/probe-cases.mjs';
+import { playProbe, playsOffline, recordedDeltas, videoArgs } from '../play/run.mjs';
+import { PROBES_FILE, loadProbes, probeId, studioProbes } from '../play/probe-cases.mjs';
 import { ALLOWED_SOURCE, CATEGORIES, causeLink, coverageCategories, docsMarker, markedGroups, memberKey, coveringPlays, playCategory, recordedCategories, sceneReason, withMarkedGroups } from './collect.mjs';
 import { PLAY_GROUP, playCases, playStudioIds } from './check-installed.mjs';
 import { enumCases, membersFileOf, parseReference, scopeFiles } from './members.mjs';
@@ -129,7 +129,7 @@ test("Play: a case that needs Roblox's player scripts counts as our own PC found
 		const passed = input(recorded({ result: 'pass' }));
 		const group = passed.groups.find((g) => g.name === 'Input');
 		assert.deepEqual([group.match, group.total, group.passing, group.notMeasured], [1, 1, [{ name: 'studio', ...where, installed: run }], undefined]);
-		assert.match(passed.how.join(' '), /The cases that run Roblox's own player scripts need files from a Roblox Studio install/);
+		assert.match(passed.how.join(' '), /player scripts or measure the loudness of a built-in sound need files from a Roblox Studio install/);
 		assert.deepEqual(validate({ schema: 2, engine: 'r-interface', repo: 'o/r', commit: 'c', measured: '2026-12-19T00:00:00Z', categories: [passed] }), []);
 		const failed = input(recorded({ result: 'fail', numbers: { match: 1, total: 3, unit: 'steps' } })).groups.find((g) => g.name === 'Input');
 		assert.deepEqual([failed.match, failed.total, failed.failing], [0, 1, [{ name: 'studio', match: 1, total: 3, unit: 'steps', ...where, installed: run }]]);
@@ -141,6 +141,15 @@ test("Play: a case that needs Roblox's player scripts counts as our own PC found
 	} finally {
 		rmSync(k.root, { recursive: true, force: true });
 	}
+});
+
+test('Play: measuring built-in sound samples needs Studio, timing the playback does not', async () => {
+	const probes = loadProbes();
+	const speaker = probes.find((p) => p.setup === 'speaker');
+	assert.equal(speaker.place, 'playground');
+	const soundIds = playStudioIds({ scenarios: [] }, probes.filter((p) => p.sound));
+	assert.deepEqual(soundIds, [probeId(speaker)]);
+	assert.deepEqual(await playProbe(speaker, {}, ''), { note: 'needs Studio' });
 });
 
 test("Play: the run on our own PC keeps each such case's result and step counts, and none for a case with no accepted recording", () => {
@@ -571,7 +580,7 @@ test('Play: each Studio probe with no answer is a case of its group, not measure
 
 test('Play: a probe Studio answered is compared as a step is, within its tolerance', () => {
 	const key = 'Boot/loads';
-	const boot = (line, { tol = 0.3, left, ran = { [key]: { line } }, source = 'studio-public-api x', own = {} } = {}) => {
+	const boot = (line, { tol = 0.3, left, installed, ran = { [key]: { line } }, source = 'studio-public-api x', own = {} } = {}) => {
 		const k = kit({ played: { 'Boot/joins': { lines: ['spawns: R15, a root', 'stands: root at 0.00 3.00 0.00'] }, 'Boot/walks': { lines: [] }, 'Input/studio': { note: 'x' } } });
 		try {
 			writeFileSync(join(k.root, PROBES_FILE), 'Probe("Boot", "loads", "https://x", "none", function()\n');
@@ -579,7 +588,7 @@ test('Play: a probe Studio answered is compared as a step is, within its toleran
 			writeFileSync(join(k.root, 'data/studio/play/probes.json'), JSON.stringify({ source, studio: 'Roblox Studio 0.751.630.1', probes: { [key]: { line: 'rose 7.20', ...own } } }));
 			const record = JSON.parse(readFileSync(join(k.records, 'play.json'), 'utf8'));
 			writeFileSync(join(k.records, 'play.json'), JSON.stringify({ ...record, probes: ran }));
-			const { category, results } = playCategory(k.records, sites(), { ...k, causes: {} });
+			const { category, results } = playCategory(k.records, sites(), { ...k, causes: {}, installed });
 			const group = category.groups.find((g) => g.name === 'Boot');
 			return { passes: group.passing.some((c) => c.name === 'loads'), failing: group.failing.find((c) => c.name === 'loads'), away: group.notMeasured, result: results.Boot?.loads, how: category.how ?? [], roblox: category.roblox };
 		} finally {
@@ -593,6 +602,9 @@ test('Play: a probe Studio answered is compared as a step is, within its toleran
 	assert.deepEqual(boot('', { ran: { [key]: { error: 'no line' } } }).result.differ, [[0, 'error no line']]);
 	assert.equal(boot('', { ran: { [key]: { note: 'not built: r-interface play runs one client' } } }).failing.note, 'r-interface play runs one client');
 	assert.deepEqual(boot('', { ran: { [key]: { note: 'needs Studio' } } }).away, [{ name: 'loads', reason: 'needs-roblox', path: PROBES_FILE, line: 1 }]);
+	const installed = { groups: { [PLAY_GROUP]: { cases: { [key]: { result: 'pass' } } } }, stale: [] };
+	assert.equal(boot('', { installed, ran: { [key]: { note: 'needs Studio' } } }).passes, true);
+	assert.equal(boot('rose 0.00', { installed }).passes, false);
 	assert.throws(() => boot('', { ran: {} }), /has no probe Boot\/loads/);
 	assert.throws(() => boot('rose 7.20', { source: 'a simulator' }), /names no allowed source/);
 	// (a probe our own automation tool recorded names its own source and build, is scored, and the category says how many were)

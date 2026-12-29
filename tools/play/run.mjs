@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import { PROBE_FRAMES, loadProbeCapture, loadProbes, probeId, probeText, setupText } from './probe-cases.mjs';
+import { PROBE_FRAMES, loadProbeCapture, loadProbes, probeId, probeNeedsStudio, probeText, setupText } from './probe-cases.mjs';
 import { HERE, NEEDS, PLACES, ROOT, SAME_FRAME, captureFile, id, loadScenarios, rInterfaceEvent, stepLine } from './scenarios.mjs';
 
 const USAGE = 'usage: run.mjs --engine <r-interface> --out <play.json> [--only <group/name>,...] [--roblox-content <dir>] [--r-object <r-object>] [--keep <dir>] [--online] [--probes]';
@@ -225,7 +225,7 @@ export function recordedProbeDeltas(p) {
 
 // Plays one probe; returns { line } or { note } / { error }
 export async function playProbe(p, opts, probes) {
-	if (p.place === 'roblox-scripts' && !opts.robloxContent) return { note: NEEDS.studio };
+	if (probeNeedsStudio(p) && !opts.robloxContent) return { note: NEEDS.studio };
 	const out = mkdtempSync(join(opts.keep ?? tmpdir(), 'probe-'));
 	const argv = [PLACES[p.place], '--headless', '--session', '--fps', '60', '--viewport', (p.viewport ?? [1920, 1080]).join('x'), '--out', out];
 	if (p.clients > 1) argv.push('--client-profile', JSON.stringify(Array.from({ length: p.clients }, () => ({}))));

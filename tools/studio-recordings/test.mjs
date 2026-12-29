@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { comparePixels, compareRows, crc32, decodePng, loadPublished, drawsWorld, missingFonts, NOT_RUN, outputText, parseEnvelope, PLAY_FRAMES, playCommands, playedWorld, RENDER_SECONDS, renderSize, robloxFonts, ROOT, runScene, runScenes, runScenesApart, sameValue, textRefusal } from './run.mjs';
+import { comparePixels, compareRows, crc32, decodePng, loadPublished, drawsWorld, missingFonts, missingStudioTexture, NOT_RUN, outputText, parseEnvelope, PLAY_FRAMES, playCommands, playedWorld, RENDER_SECONDS, renderSize, robloxFonts, ROOT, runScene, runScenes, runScenesApart, sameValue, textRefusal } from './run.mjs';
 import { textDrawing } from './text-drawing.mjs';
 import { faceOf, LIST, OPEN_MARKER, prepareFonts } from './fonts.mjs';
 import { sceneCase, studioCases } from '../parity-page/check-installed.mjs';
@@ -271,6 +271,16 @@ test('the public repository holds exactly the Studio pictures data/studio/pictur
 	}
 });
 
+test('only a built-in base texture missing from the install calls for the installed picture', () => {
+	const base = 'rbxasset://textures/ui/Scroll/scroll-top.png';
+	const absent = (uri) => ({ [uri]: { error: `not in the local Studio install: ${uri}` } });
+	assert.equal(missingStudioTexture(absent(base)), true);
+	assert.equal(missingStudioTexture({ [base]: { src: 'top.png' }, ...absent(base.replace('.png', '@2x.png')) }), false);
+	assert.equal(missingStudioTexture({ [base]: { error: 'invalid PNG' } }), false);
+	assert.equal(missingStudioTexture(absent('rbxassetid://42')), false);
+	assert.deepEqual(sceneReason(NOT_RUN.textures), { reason: 'needs-roblox' });
+});
+
 test('a scene this machine or copy cannot check is not run here, with what it lacks', () => {
 	const content = mkdtempSync(join(tmpdir(), 'r-interface-studio-content-'));
 	try {
@@ -348,6 +358,27 @@ test("the maintainers' run keeps only a case's result and its counts, for the ca
 	assert.throws(() => studioCases('ui-draw', run, published), /has no scene ui-draw\/paint/);
 	// (nor one the repository does not publish)
 	assert.deepEqual(studioCases('ui-text', run, published.map((p) => ({ ...p, file: p.scene })), (file) => file !== 'words'), {});
+});
+
+test('a missing texture uses the installed picture alone, without replacing values or a measured miss', () => {
+	const records = mkdtempSync(join(tmpdir(), 'r-interface-textures-'));
+	const data = { recorded: { studio: 'Roblox Studio 0.751.1' }, rows: [['Width', 10]], pixels: { file: 'bar.png' } };
+	const published = [{ area: 'ui-layout', scene: 'bar', file: 'bar.json', data }];
+	const installed = { groups: { 'studio-ui-layout': { cases: { 'bar (pixels)': { result: 'pass' } } } }, stale: [] };
+	const layout = (pixels, answers) => {
+		const values = { match: 0, total: 1, differ: [[0, 11]] };
+		writeFileSync(join(records, 'studio-recordings.json'), JSON.stringify({ scenes: { 'ui-layout/bar': { values, pixels } } }));
+		return studioCategory(records, { published, installed: answers }).category.groups[0];
+	};
+	try {
+		const missing = { notRun: NOT_RUN.textures };
+		const group = layout(missing, installed);
+		assert.deepEqual([group.total, group.match, group.failing[0].name, group.passing[0].name], [2, 1, 'bar', 'bar (pixels)']);
+		assert.equal(layout(missing, null).notMeasured[0].reason, 'needs-roblox');
+		assert.equal(layout({ match: 8, total: 10 }, installed).failing.length, 2);
+	} finally {
+		rmSync(records, { recursive: true, force: true });
+	}
 });
 
 test('the page counts a case the public run cannot check as our own PC found it while that is current, else as not measured', () => {

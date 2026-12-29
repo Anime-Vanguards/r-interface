@@ -27,7 +27,7 @@ import { INSTALLED_FILE, SCHEMA, installedGroup, installedProblems, loadInstalle
 import { SCENE_JOBS, loadPublished, robloxFonts, runScenesApart } from '../studio-recordings/run.mjs';
 import { playCategory } from './collect.mjs';
 import { hasPlay, play, playProbe } from '../play/run.mjs';
-import { loadProbeCapture, loadProbes, probeId } from '../play/probe-cases.mjs';
+import { loadProbeCapture, loadProbes, probeId, probeNeedsStudio } from '../play/probe-cases.mjs';
 import { id as scenarioId, loadScenarios } from '../play/scenarios.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -58,7 +58,7 @@ const studio = (area) => [
 	{ path: 'native/src', skip: '(^|/|_)tests\\.rs$|(^|/)tests/|^engine/input/docs/' },
 ];
 
-// The Play scenarios and probes that run Roblox's player scripts, which only a Studio install has: the scenarios and probes with
+// The Play scenarios and probes that need Studio's player scripts or sound samples, with
 // their places, Studio's answers to them, the tool that plays them, and all of r-interface's code but its tests
 export const PLAY_GROUP = 'play-studio';
 const PLAY_STUDIO = [
@@ -85,9 +85,9 @@ export const GROUPS = {
 	[PLAY_GROUP]: { play: true, sources: PLAY_STUDIO },
 };
 
-// The Play cases that need Roblox's player scripts: `<group>/<name>` of each such scenario and probe
+// The Play cases that need Studio content: `<group>/<name>` of each such scenario and probe
 export function playStudioIds(scenarios = loadScenarios(), probes = loadProbes()) {
-	return [...scenarios.scenarios.filter((s) => s.needs === 'studio').map(scenarioId), ...probes.filter((p) => p.place === 'roblox-scripts').map(probeId)];
+	return [...scenarios.scenarios.filter((s) => s.needs === 'studio').map(scenarioId), ...probes.filter(probeNeedsStudio).map(probeId)];
 }
 
 // Those cases as this run found them, from its Play category (collect.mjs playCategory): { result, note?, numbers? },
@@ -107,7 +107,7 @@ export function playCases(category, ids) {
 	return cases;
 }
 
-// Plays those cases with Roblox's player scripts from `content` (a Studio install's content folder) and scores them as the page
+// Plays those cases with Roblox's player scripts or sounds from `content` (a Studio install's content folder) and scores them as the page
 // does; the other scenarios and probes are left unplayed (`not played in this run`), which no case of the group reads
 export async function playStudio(engine, content, ids = playStudioIds()) {
 	const want = new Set(ids);
@@ -254,13 +254,13 @@ async function main(argv) {
 				}
 			}
 		}
-		// (Play's: the scenarios and probes that need Roblox's player scripts, with them from the content folder the Studio recordings
+		// (Play's: the scenarios and probes that need Roblox's player scripts or sounds, with them from the content folder the Studio recordings
 		// groups take their fonts from)
 		const plays = run.filter((id) => GROUPS[id].play && !(given && opts.all && current(id)));
 		if (plays.length) {
 			const engine = engineBuild();
 			const content = process.env.R_INTERFACE_ROBLOX_CONTENT;
-			const why = !existsSync(engine) ? `no release build at ${engine} (R_INTERFACE_BIN names another)` : !content || robloxFonts() !== 'studio' ? "no Studio content folder in R_INTERFACE_ROBLOX_CONTENT (Roblox's player scripts come from it)" : !hasPlay(engine) ? `${engine} has no r-interface play` : null;
+			const why = !existsSync(engine) ? `no release build at ${engine} (R_INTERFACE_BIN names another)` : !content || robloxFonts() !== 'studio' ? "no Studio content folder in R_INTERFACE_ROBLOX_CONTENT (Roblox's player scripts and sounds come from it)" : !hasPlay(engine) ? `${engine} has no r-interface play` : null;
 			if (why) console.log(`${PLAY_GROUP}: not run: ${why}; it keeps its entry`);
 			else {
 				const digests = sourceDigests(ROOT, SOURCES[PLAY_GROUP], publicText);

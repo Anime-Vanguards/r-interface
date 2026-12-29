@@ -60,7 +60,7 @@ for the member, whose behaviour it does not show.
 ## Cases that need a Studio install
 
 The public run can't check every case. It lacks Roblox Studio's player scripts, which some documented cases and Play sessions run
-with. It lacks Studio's fonts: it downloads open copies of four families (`tools/studio-recordings/fonts.mjs`), and they measure some
+with. It also lacks the samples used for sound levels and the textures used for default scroll bars. It lacks Studio's fonts: it downloads open copies of four families (`tools/studio-recordings/fonts.mjs`), and they measure some
 text differently from Studio's own files, so it compares no scene with text. And it lacks most of Studio's pictures, which aren't
 published.
 
@@ -74,8 +74,8 @@ node tools/parity-page/check-installed.mjs --studio <version>
 runs the groups that have no current record (`--all`: every group; `--group <id>`: one) and writes `data/parity/installed.json`, which is
 committed. `docs-<file>` groups are documented cases whose CI record says they did not run for lack of an install (`needs` and `not_run`);
 `studio-<area>` groups are the interface scenes of an area that the public run can't compare (a scene's values where it has text, its
-picture where it has one), run on this checkout's release build; the `play-studio` group is the Play scenarios and probes that run
-Roblox's player scripts, which come only from the install's content folder (`R_INTERFACE_ROBLOX_CONTENT`), played on that build. Each
+picture where it has one), run on this checkout's release build; the `play-studio` group is the Play scenarios and probes that use
+Roblox's player scripts or sound samples from the install's content folder (`R_INTERFACE_ROBLOX_CONTENT`), played on that build. Each
 group holds its cases' results (pass, fail, or why that PC could not compare it either) and their counts
 (values, pixels or steps that match, of how many), r-interface's
 commit, the r-engine and r-object pins, Studio's version, the date and a digest of each of its sources. Results and counts only: no values, captures,

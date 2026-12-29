@@ -117,6 +117,7 @@ export const NOT_RUN = {
 	openFonts: "this machine has only the open copies of four of Studio's fonts (fonts.mjs), which measure some text differently from Studio's own",
 	capture: "Studio's capture is kept out of this copy of the repository",
 	noPixels: 'run without --pixels',
+	textures: 'this machine lacks a built-in texture from Roblox Studio',
 	family: (missing) => `this machine has no ${missing.join(', ')} font, so its text would be measured in another one`,
 	drawing: 'how r-interface draws text could not be read here',
 };
@@ -299,6 +300,13 @@ export function textRefusal(data, ours) {
 	return theirs === ours ? null : { refused: `Studio drew this picture's text on ${theirs} pixels in that session, and r-interface draws ${ours} pixels: it has to be recorded again` };
 }
 
+// A missing optional high-resolution variant is normal. Require the renderer's explicit missing-install
+// diagnostic for a base texture. Other asset or drawing errors must still count in the pixel comparison.
+export function missingStudioTexture(images) {
+	return Object.entries(images).some(([uri, image]) => uri.startsWith('rbxasset://textures/') && !uri.endsWith('@2x.png')
+		&& image.error === `not in the local Studio install: ${uri}`);
+}
+
 // One scene's record: { values: { total, match, differ, extra } | { note } | { notRun }, pixels?: { total, match, worst } | { note } |
 // { notRun } | { refused } }. `fonts` is robloxFonts()'s answer: a scene with text is scored only with Studio's own.
 export function runScene(engine, entry, { work, fonts, pixels, text = () => null, online = false, env = process.env }) {
@@ -327,7 +335,13 @@ export function runScene(engine, entry, { work, fonts, pixels, text = () => null
 			try {
 				const { png, missing } = drawsWorld(entry) ? { png: playedWorld(engine, entry, work, { online, env }), missing: lacks } : render(engine, entry, work, true, { online, env });
 				const refusal = missing.length ? { notRun: NOT_RUN.family(missing) } : textRefusal(data, data.fonts ? text() : null);
-				record.pixels = refusal ?? comparePixels(decodePng(readFileSync(capture)), decodePng(readFileSync(png)));
+				// Check the values here even when the picture needs Studio's built-in art. On the installed run
+				// compare every pixel, including when a texture was expected but failed to load.
+				const needsTexture = !drawsWorld(entry) && fonts !== 'studio'
+					&& missingStudioTexture(JSON.parse(readFileSync(join(dirname(png), 'manifest.json'), 'utf8')).images);
+				if (refusal) record.pixels = refusal;
+				else if (needsTexture) record.pixels = { notRun: NOT_RUN.textures };
+				else record.pixels = comparePixels(decodePng(readFileSync(capture)), decodePng(readFileSync(png)));
 			} catch (error) {
 				record.pixels = { note: `not drawn: ${String(error.message).split('\n')[0]}` };
 			}

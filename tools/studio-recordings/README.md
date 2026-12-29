@@ -74,4 +74,6 @@ The output is what `tools/parity-page/collect.mjs` reads. How it scores:
 - A case this machine or copy can't check is recorded with what it lacks (`notRun`), and the page counts it as not measured unless our own PC
   checked it: text needs Studio's own fonts (installed with Studio, or its content folder named by `R_INTERFACE_ROBLOX_CONTENT`;
   `fonts.mjs`'s folder says it holds the open ones), and a scene that uses a family the machine lacks is not run either. A
-  picture needs `--pixels`, a renderer and Studio's capture.
+  picture needs `--pixels`, a renderer and Studio's capture. When the renderer reports that a built-in texture is
+  absent on a machine without Studio, the page uses the installed run for the picture alone. The values still run
+  here. A missing optional high-resolution variant does not prevent comparison.

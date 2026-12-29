@@ -8,7 +8,10 @@ import { DEVICES, HERE, PLACES, ROOT, checkEvents } from './scenarios.mjs';
 export const PROBES_FILE = 'tools/play/studio-probes.luau';
 export const PROBES_CAPTURE = 'data/studio/play/probes.json';
 // (note: why the case reads what it reads, for whoever changes it; covers: documented members the case checks, which match when it does)
-const FIELDS = { place: 'string', setup: 'string', tol: 'number', sound: 'boolean', left: 'string', note: 'string', device: 'string', viewport: 'object', events: 'object', clients: 'number', character: 'boolean', settings: 'object', covers: 'object' };
+const FIELDS = {
+	needs: 'string',
+	place: 'string', setup: 'string', tol: 'number', sound: 'boolean', left: 'string', note: 'string', device: 'string', viewport: 'object', events: 'object', clients: 'number', character: 'boolean', settings: 'object', covers: 'object',
+};
 // The longest a probe may take, in frames at 60 a second (one waits 200 s for Player.Idled)
 export const PROBE_FRAMES = 15_000;
 
@@ -24,6 +27,9 @@ export function studioProbes(text) {
 
 export const probeId = (p) => `${p.group}/${p.name}`;
 
+// Player scripts and the samples used to measure built-in sound levels come from a Studio install.
+export const probeNeedsStudio = (p) => p.place === 'roblox-scripts' || p.needs === 'studio';
+
 // Checks probe-cases.json against the probes and the setups there are; returns the problems found
 export function checkProbeCases(cases, probes, setups) {
 	const problems = [];
@@ -34,6 +40,7 @@ export function checkProbeCases(cases, probes, setups) {
 		if (!known.has(key)) problems.push(`probe-cases.json: no probe ${key}`);
 		for (const [field, v] of Object.entries(value)) if (FIELDS[field] !== typeof v) problems.push(`probe-cases.json: ${key}: bad ${field}`);
 		if (value.place !== undefined && !PLACES[value.place]) problems.push(`probe-cases.json: ${key}: no place ${value.place}`);
+		if (value.needs !== undefined && value.needs !== 'studio') problems.push(`probe-cases.json: ${key}: bad needs`);
 		if (value.setup !== undefined && !setups.has(value.setup)) problems.push(`probe-cases.json: ${key}: no setup ${value.setup}`);
 		if (value.tol !== undefined && !(value.tol >= 0)) problems.push(`probe-cases.json: ${key}: bad tol`);
 		if (value.device !== undefined && !DEVICES.includes(value.device)) problems.push(`probe-cases.json: ${key}: no device ${value.device}`);
