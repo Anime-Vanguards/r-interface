@@ -76,10 +76,10 @@ image = { version = "0.25.8", default-features = false, features = ["png", "jpeg
 # 3D world, the recorder) with its patched Luau VM: r-engine at a pinned commit (`package` names its crate as that
 # commit does). Its features follow ours (native: Luau native code, manifest bundles, meshes). Building against a
 # local checkout instead: `node tools/emulator.mjs link` (docs/how-it-works.md "The engine: r-engine").
-r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "accb41859dbaa1625af2ec3a47842e534eff083b", default-features = false }
+r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "ae0a77a9ee2c9d7dd0e8209e108b5e46a461e62f", default-features = false }
 # The emulator's profile viewer (`r-interface profile view|render`, the native build): its crate in the same
 # repository, at the same commit (tools/emulator.mjs pins and links both)
-r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "accb41859dbaa1625af2ec3a47842e534eff083b", optional = true }
+r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "ae0a77a9ee2c9d7dd0e8209e108b5e46a461e62f", optional = true }
 # `r-interface play`'s world (src/play/): r-object's renderer and its live scene, drawing on the window's device
 # (both on wgpu 27), at a commit of its private repository that the public one holds; none of its default features (the
 # team's x264 and collision view)
@@ -158,8 +158,8 @@ syn = { version = "2", features = ["full", "visit"] }
 # (vendor/mlua-sys), at the same commit as the dependency above (only the workspace root's [patch] applies;
 # tools/emulator.mjs pin moves them all)
 [patch.crates-io]
-luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "accb41859dbaa1625af2ec3a47842e534eff083b" }
-mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "accb41859dbaa1625af2ec3a47842e534eff083b" }
+luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "ae0a77a9ee2c9d7dd0e8209e108b5e46a461e62f" }
+mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "ae0a77a9ee2c9d7dd0e8209e108b5e46a461e62f" }
 # r-object's copies of the crates that read places and models, at r-object's rev (its vendor folder says what each changes).
 # rbx_dom_weak: a copy of a document shares the instances neither has changed, and instances share the values they have in
 # common. It saves memory; r-object builds with the published crate too
