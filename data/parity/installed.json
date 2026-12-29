@@ -3,7 +3,7 @@
 	"repo": "r-interface",
 	"groups": {
 		"docs-audio": {
-			"commit": "3d9720c46250e41cbfa91e1ff295b04a327b8aa5",
+			"commit": "dcde676008659a46e8086b2df855bbfeba39d752",
 			"pins": {
 				"r-engine": "e96acbe00061ace0c591362536055b61cb4a0496",
 				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
@@ -24,7 +24,7 @@
 			}
 		},
 		"docs-gui_effects_api": {
-			"commit": "3d9720c46250e41cbfa91e1ff295b04a327b8aa5",
+			"commit": "dcde676008659a46e8086b2df855bbfeba39d752",
 			"pins": {
 				"r-engine": "e96acbe00061ace0c591362536055b61cb4a0496",
 				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
@@ -47,7 +47,7 @@
 			}
 		},
 		"docs-gui_text_api": {
-			"commit": "3d9720c46250e41cbfa91e1ff295b04a327b8aa5",
+			"commit": "dcde676008659a46e8086b2df855bbfeba39d752",
 			"pins": {
 				"r-engine": "e96acbe00061ace0c591362536055b61cb4a0496",
 				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
@@ -87,7 +87,7 @@
 			}
 		},
 		"docs-modes": {
-			"commit": "3d9720c46250e41cbfa91e1ff295b04a327b8aa5",
+			"commit": "dcde676008659a46e8086b2df855bbfeba39d752",
 			"pins": {
 				"r-engine": "e96acbe00061ace0c591362536055b61cb4a0496",
 				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
@@ -196,7 +196,7 @@
 			}
 		},
 		"docs-modes_touch": {
-			"commit": "3d9720c46250e41cbfa91e1ff295b04a327b8aa5",
+			"commit": "dcde676008659a46e8086b2df855bbfeba39d752",
 			"pins": {
 				"r-engine": "e96acbe00061ace0c591362536055b61cb4a0496",
 				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
@@ -272,7 +272,7 @@
 			}
 		},
 		"docs-virtual_keys": {
-			"commit": "3d9720c46250e41cbfa91e1ff295b04a327b8aa5",
+			"commit": "dcde676008659a46e8086b2df855bbfeba39d752",
 			"pins": {
 				"r-engine": "e96acbe00061ace0c591362536055b61cb4a0496",
 				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
@@ -294,7 +294,7 @@
 			}
 		},
 		"play-studio": {
-			"commit": "03ad105760951cfb0ce3f57b667dd902d4f72831",
+			"commit": "dcde676008659a46e8086b2df855bbfeba39d752",
 			"pins": {
 				"r-engine": "e96acbe00061ace0c591362536055b61cb4a0496",
 				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
@@ -304,14 +304,14 @@
 			"sources": {
 				"tools/play/scenarios.json": "2321017609cecfd60f2525a48ec43aa407144312667b652f05caddc6f5e66ab2",
 				"tools/play/scenarios.mjs": "8f6a80421316b113ffcd4df127ba7dd758782adca2225b01580f9b488fb854f8",
-				"tools/play/run.mjs": "619e41377ad0280a410350b21bddca69fe9bd80cb57b027a81f4055bf4eaa0f9",
+				"tools/play/run.mjs": "7b3c58c4c4ada466ccd439220a3c0e8d976646aefccde4765ee3e16392278319",
 				"tools/play/probes.luau": "8d4b0aa5920c09209284de7c91a1c1a8d8cc4cdaee9a1a547a99375f2e6074e6",
-				"tools/play/studio-probes.luau": "a870037168ce1eb2a6c128add1debe94a1878bcc32ebb22dbf9b3c303ec316ae",
-				"tools/play/probe-cases.json": "6dd55a41cf3bd13e491b9e37bd2f77360c3833986a281e10fe1efd2c4c733f1d",
+				"tools/play/studio-probes.luau": "1f0e24c95f486d14a360d91202c80211563682165628888e1e9a51c1b95d368c",
+				"tools/play/probe-cases.json": "6c95cc2f379807f4affe856b2d42336d14c65d2dd6d1100fe5ddbb406463a5ab",
 				"tools/play/probe-cases.mjs": "83769f211f9dee34d88744127f8b3de474bc7d45eafb6a0b38951eeafb9aa6f3",
 				"tools/play/probe-setups.luau": "c2a641d2f0b3a09c90fbeb2ab3842bb56466445180bbc5feeda7d86828488d74",
 				"tools/play/places": "95ff9d1fe12fb0a34f4748854d1da403ffb787dcedd1f8e33da38ff46f8ab930",
-				"data/studio/play": "bfe5ce89a608c4e99dc2dfa40d7c13fff39f8de5a79560e1f62322385cd567da",
+				"data/studio/play": "f2cc7da0ca76272f033a1ed6cdea99c2740220c15ed3fb4792d05f56e85713df",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
 				"native/src": "ac02de58048e50472fd7a33c8433a5accc2d24f1d88d6706b385b6c1645ef200"
 			},
@@ -415,7 +415,7 @@
 			}
 		},
 		"studio-ui-draw": {
-			"commit": "3d9720c46250e41cbfa91e1ff295b04a327b8aa5",
+			"commit": "dcde676008659a46e8086b2df855bbfeba39d752",
 			"pins": {
 				"r-engine": "e96acbe00061ace0c591362536055b61cb4a0496",
 				"r-object": "592b7324e22c92d09eda3466762f3097923b9f36"
@@ -423,7 +423,7 @@
 			"studio": "0.751.0.7511587",
 			"date": "2026-12-29",
 			"sources": {
-				"data/studio/recordings/ui-draw": "6b1157db599db5e072d19b52abb13d25b19fbf332782d3c42a6bd8b510372a5e",
+				"data/studio/recordings/ui-draw": "501a20688555a46193789be9a0d244fece1556b7a9df71a152ef2983039a7f2d",
 				"tools/studio-recordings/run.mjs": "23b1f138b2b38b00e67caaeaf5197861fe41b79fb59fd40b1ae0257c26ac8ded",
 				"tools/studio-recordings/text-drawing.mjs": "0b3d8ffb7e77064cf0afb9125a15722f1223a5676b3ecfde355c53c0f756ce79",
 				"native/build.rs": "fd67ee760a3bf7d3dca0ffd5563df74f2a40816d8db4fefef9004c0b6f0f3088",
