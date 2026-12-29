@@ -2059,6 +2059,78 @@ fn draw_kind_layer(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]], bound: &
     }
 }
 
+// A point sample can distinguish adjacent floats. Approximate the GPU interpolator's
+// rounding toward zero by dropping one step when the nearest float overshoots.
+fn uv_trunc(value: f64) -> f64 {
+    let rounded = value as f32;
+    if f64::from(rounded.abs()) > value.abs() {
+        f64::from(f32::from_bits(rounded.to_bits() - 1))
+    } else {
+        f64::from(rounded)
+    }
+}
+
+// Model the two UV planes of uber.vert.glsl. A float render target with the same
+// strip and UVs shows a four-pixel-aligned origin and a slope formed from the
+// reciprocal triangle area. Dividing by width and height independently loses ties.
+struct PointUv {
+    origin: [f64; 2],
+    extent: [f64; 2],
+    slope: [f64; 2],
+    planes: [[f64; 4]; 2],
+}
+
+impl PointUv {
+    fn new(bounds: [f32; 4], uv: [f32; 4], rotated_strip: bool) -> Self {
+        let [left, top, right, bottom] = bounds.map(f64::from);
+        let [u0, v0, u1, v1] = uv.map(f64::from);
+        let (w, h) = (right - left, bottom - top);
+        let inv_area = ((w * h) as f32).recip();
+        let du = uv_trunc(uv_trunc(h * f64::from(inv_area)) * (u1 - u0));
+        let dv = uv_trunc(uv_trunc(w * f64::from(inv_area)) * (v1 - v0));
+        let align = |v: f64| (v * 0.25).floor() * 4.0;
+        let x = align(left);
+        let y = align(top);
+        let first = [x, y, uv_trunc(u0 + (x - left) * du), uv_trunc(v0 + (y - top) * dv)];
+        // Both triangles include the top left on a rotated strip. Otherwise the
+        // second plane has its origin near the top right, but either endpoint of
+        // the diagonal can supply its starting UV. Translating test strips shows
+        // the larger exponent boundary wins, then fewer shared mantissa bits.
+        let second = if rotated_strip {
+            first
+        } else {
+            let x = align(right);
+            let priority = |a: f32, b: f32| {
+                let (a, b) = (a.to_bits(), b.to_bits());
+                if a >> 23 != b >> 23 {
+                    (b >> 23) as i32
+                } else {
+                    -((a ^ b).leading_zeros() as i32)
+                }
+            };
+            let (ax, ay, u, v) = if priority(bounds[0], bounds[2]) > priority(bounds[1], bounds[3]) {
+                (left, bottom, u0, v1)
+            } else {
+                (right, top, u1, v0)
+            };
+            [x, y, uv_trunc(u + (x - ax) * du), uv_trunc(v + (y - ay) * dv)]
+        };
+        Self {
+            origin: [left, top],
+            extent: [w, h],
+            slope: [du, dv],
+            planes: [first, second],
+        }
+    }
+
+    fn at(&self, x: f64, y: f64) -> [f64; 2] {
+        let [w, h] = self.extent;
+        let second = (x - self.origin[0]) * h >= (self.origin[1] + h - y) * w;
+        let [ox, oy, u, v] = self.planes[usize::from(second)];
+        [uv_trunc(u + (x - ox) * self.slope[0]), uv_trunc(v + (y - oy) * self.slope[1])]
+    }
+}
+
 fn draw_kind_image(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]], bound: &BoundTextures<'_>) {
     let DrawSpan { stride, x0, y0, x1, y1, r, blend, .. } = span;
     let head = rec(texels, r, 2);
@@ -2098,6 +2170,11 @@ fn draw_kind_image(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]], bound: &
         && tex_size[1] > 0
         && uv_quad_w > 0.0
         && uv_quad_h > 0.0;
+    // The strip measurements cover full, unwrapped unit UVs at the base level.
+    // The exponent comparison in PointUv assumes nonnegative screen coordinates.
+    // Keep the original sampler for other regions and mip levels.
+    let point_uv = (uv_valid && l0 == 0 && !is_tile && uv_rect == [0., 0., 1., 1.] && uv_quad[0] >= 0. && uv_quad[1] >= 0.)
+        .then(|| PointUv::new(uv_quad, uv_rect, head[1].fract() > 0.25));
 
     let taps0 = taps[0] as i64;
     let taps1 = taps[1] as i64;
@@ -2123,10 +2200,16 @@ fn draw_kind_image(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]], bound: &
                     if uv_valid {
                         let tw = f64::from(tex_size[0]);
                         let th = f64::from(tex_size[1]);
-                        let tx_f = (f64::from(fx) - f64::from(uv_quad[0])) / uv_quad_w;
-                        let ty_f = (f64::from(fy) - f64::from(uv_quad[1])) / uv_quad_h;
-                        let u_raw = f64::from(uv_rect[0]) + tx_f * (f64::from(uv_rect[2]) - f64::from(uv_rect[0]));
-                        let v_raw = f64::from(uv_rect[1]) + ty_f * (f64::from(uv_rect[3]) - f64::from(uv_rect[1]));
+                        let [u_raw, v_raw] = if let Some(uv) = &point_uv {
+                            uv.at(f64::from(fx), f64::from(fy))
+                        } else {
+                            let tx_f = (f64::from(fx) - f64::from(uv_quad[0])) / uv_quad_w;
+                            let ty_f = (f64::from(fy) - f64::from(uv_quad[1])) / uv_quad_h;
+                            [
+                                f64::from(uv_rect[0]) + tx_f * (f64::from(uv_rect[2]) - f64::from(uv_rect[0])),
+                                f64::from(uv_rect[1]) + ty_f * (f64::from(uv_rect[3]) - f64::from(uv_rect[1])),
+                            ]
+                        };
                         if u_raw.is_finite() && v_raw.is_finite() {
                             let u = if is_tile { u_raw } else { u_raw.clamp(0.0, 1.0 - 0.5 / tw) };
                             let v = if is_tile { v_raw } else { v_raw.clamp(0.0, 1.0 - 0.5 / th) };
@@ -2792,6 +2875,67 @@ fn draw_kind_text_quad(dst: &mut [u8], span: DrawSpan, texels: &[[f32; 4]], boun
 mod tests {
     use super::*;
     use crate::render::packet::{RenderPass, TextureClass, TextureLevel, byte_float_texels};
+
+    // Encode the chosen texel in red and green so that both axes, including the shared
+    // edge of the strip, can be checked without a graphics adapter.
+    fn point_quad([x, y, w, h]: [u32; 4]) -> Vec<[u8; 2]> {
+        let mut texture = CpuTexture::new_target(4, 4);
+        for (i, pixel) in texture.levels[0].as_mut_slice().chunks_exact_mut(4).enumerate() {
+            pixel.copy_from_slice(&[(i % 4) as u8, (i / 4) as u8, 0, 255]);
+        }
+        let bound = BoundTextures { glyphs: &texture, layer: &texture, images: [&texture; 8] };
+        let bounds = [x, y, x + w, y + h].map(|v| v as f32);
+        let mut texels = byte_float_texels();
+        let r = texels.len();
+        texels.extend_from_slice(&[
+            bounds,
+            bounds,
+            [6.0, 9.0, 0.0, 0.0],
+            [x, y, w, h].map(|v| v as f32),
+            bounds,
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0; 4],
+            [1.0; 4],
+            [0.0; 4],
+            [0.0, 0.0, 1.0, 1.0],
+            bounds,
+        ]);
+        let stride = (x + w) as usize * 4;
+        let mut dst = vec![0; stride * (y + h) as usize];
+        draw_record(&mut dst, x + w, y + h, &texels, r, BlendMode::Image, &bound);
+        dst.chunks_exact(stride)
+            .skip(y as usize)
+            .flat_map(|row| row[x as usize * 4..].chunks_exact(4).map(|p| [p[0], p[1]]))
+            .collect()
+    }
+
+    #[test]
+    fn point_sampling_at_texel_boundaries_follows_the_strip_triangles() {
+        let pixels = point_quad([2, 8, 6, 6]);
+        for row in pixels.chunks_exact(6) {
+            assert_eq!(row.iter().map(|p| p[0]).collect::<Vec<_>>(), [0, 0, 1, 2, 2, 3]);
+        }
+        assert_eq!(pixels[6..12].iter().map(|p| p[1]).collect::<Vec<_>>(), [0, 0, 0, 0, 1, 1]);
+        assert_eq!(pixels[24..30].iter().map(|p| p[1]).collect::<Vec<_>>(), [2, 3, 3, 3, 3, 3]);
+    }
+
+    #[test]
+    fn point_sampling_on_the_diagonal_uses_the_second_triangle() {
+        let pixels = point_quad([39, 56, 19, 19]);
+        for (y, row) in pixels.chunks_exact(19).enumerate() {
+            assert_eq!(row[9][0], if y < 9 { 1 } else { 2 });
+        }
+        assert!(pixels[9 * 19..10 * 19].iter().all(|p| p[1] == 1));
+    }
+
+    #[test]
+    fn point_sampling_on_a_non_square_strip_uses_both_extents() {
+        let pixels = point_quad([7, 11, 3, 6]);
+        for (y, row) in pixels.chunks_exact(3).enumerate() {
+            let v = [0, 0, 1, 2, 2, 3][y];
+            assert_eq!(row, [[0, v], [if y < 3 { 1 } else { 2 }, v], [3, v]]);
+        }
+    }
 
     fn solid_rect_record(
         texels: &mut Vec<[f32; 4]>,
