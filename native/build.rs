@@ -9,10 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/glyphs/r_interface_glyph.c");
     println!("cargo:rerun-if-env-changed=R_INTERFACE_FREETYPE_SRC");
-    // src/paths.rs reads R_INTERFACE_RELEASE_BUILD at compile time; rebuild when it changes
-    println!("cargo:rerun-if-env-changed=R_INTERFACE_RELEASE_BUILD");
-    // src/play/overlay.rs reads R_INTERFACE_DEV_BUILD the same way
-    println!("cargo:rerun-if-env-changed=R_INTERFACE_DEV_BUILD");
+    // Rust tracks the release and development markers through option_env! in paths.rs and play/overlay.rs.
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let source = std::env::var_os("R_INTERFACE_FREETYPE_SRC")
         .map(PathBuf::from)
@@ -23,7 +20,10 @@ fn main() {
             source.display()
         );
     }
-    println!("cargo:rerun-if-changed={}", source.join("include/freetype/freetype.h").display());
+    // The translation units below also include other C files. A caller can supply a local source tree.
+    for folder in ["include", "src"] {
+        println!("cargo:rerun-if-changed={}", source.join(folder).display());
+    }
     // The CMake build's source list (CMakeLists.txt BASE_SRCS) with the default module set of
     // include/freetype/config/ftmodule.h and the default ftoption.h (no HarfBuzz, PNG, Brotli or bzip2)
     let files = [
