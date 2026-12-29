@@ -621,7 +621,11 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
             if let Some(z) = ctx.number(child, K::ZIndex as NameId) {
                 shadow.insert("zIndex".into(), number(z));
             }
-            insert_str(&mut shadow, "mode", ctx.enum_name(ctx.get(child, K::Mode as NameId)));
+            let mode = ctx.enum_name(ctx.get(child, K::Mode as NameId));
+            insert_str(&mut shadow, "mode", mode);
+            if let Some(info) = record.text.as_deref().and_then(super::text::drawn).filter(|_| mode == Some("Text")) {
+                shadow.insert("size".into(), number(round(glow_size(ctx, id, info, record.scale), 4)));
+            }
             shadows.push(Json::Object(shadow));
         } else if class == ctx.c.ui_gradient && ctx.enabled(child) && fill_gradient.is_none() {
             fill_gradient = Some(gradient(ctx, child));
@@ -1631,6 +1635,14 @@ fn reveal_line(line: &Line, cut: LineReveal, glyphs: Json, runs: Option<Json>, r
         )
     });
     (glyphs, runs)
+}
+
+/// The text size, in device px, that a UIShadow's glow of the text (Mode = Text) is as strong as (text/measure.rs `glow_size`),
+/// not made a whole px like the size the letters are drawn at: 25.5 for a TextSize of 17 at 1.5x. Measured (sim client 0.751:
+/// ui-draw/text-glow-uiscale, 114 plain labels at 1x, 1.5x and 3x)
+fn glow_size(ctx: &Ctx, id: InstanceId, info: &super::text::TextMeasure, scale: f64) -> f64 {
+    let device = if scale > 0.0 { info.pixel_scale / scale } else { 1.0 };
+    info.glow_size * super::text::layout::size_multiplier(Some(&font_parts(ctx, id).0)) * device
 }
 
 /// ExportText's fields that do not move with the label (everything but `lines` / `content`).

@@ -2456,7 +2456,7 @@ fn field_glow(
     text: &Value,
     fonts: &Value,
     assets: &AssetStore,
-    (rgb, opacity, width, scale): ([f64; 3], f64, f64, f64),
+    (rgb, opacity, width, scale, label): ([f64; 3], f64, f64, f64, Option<f64>),
     decor: &[DecorationRect],
     matrix: Option<[f64; 6]>,
 ) -> Result<Option<Vec<TextQuad>>, TextError> {
@@ -2476,7 +2476,6 @@ fn field_glow(
         rgb: [f64; 3],
         alpha: f64,
     }
-    let label = label_size(text);
     let mut fields = Vec::new();
     for p in placed.iter().filter(|p| p.shown) {
         let (key, size) = glow_field_key(p, text, fonts);
@@ -2526,8 +2525,8 @@ fn field_glow(
             None => points,
         }
     };
-    // (each line's glow is as strong as its own run's text size makes it, `k` 56ths of it; all reach as far)
-    let line = |d: &DecorationRect| LineGlow::new(width / scale, scale, d.k * 56.0);
+    // (each line's glow is as strong as the letters', whatever its own run's text size, `k` 56ths of it; all reach as far)
+    let line = |d: &DecorationRect| LineGlow::new(width / scale, scale, label.unwrap_or(d.k * 56.0));
     let bounds = fields.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, f| {
         corners(f).iter().fold(b, |b, [x, y]| [b[0].min(*x), b[1].min(*y), b[2].max(*x), b[3].max(*y)])
     });
@@ -2750,6 +2749,7 @@ pub fn turned_offset(node: &Value, [x, y]: [f64; 2]) -> [f64; 2] {
 /// is one unrotated layer. `offset` is the shadow's Offset in device px (a UIScale scales it, the device scale does not): an
 /// upright label's letters are rounded with it (move_letters); a turned label's shadow moves along the label's own axes by all of
 /// it (recording ui-draw/text-shadow-offsets-2), and the caller draws the quads by turned_offset further.
+/// `strength_size` is the text size the glow is as strong as (export.rs `glow_size`); without it, the one the text is drawn at.
 #[allow(clippy::too_many_arguments)]
 pub fn text_shadow(
     node: &Value,
@@ -2760,6 +2760,7 @@ pub fn text_shadow(
     opacity: f64,
     width: f64,
     offset: [f64; 2],
+    strength_size: Option<f64>,
 ) -> Result<Vec<TextQuad>, TextError> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err(TextError("invalid text device scale".into()));
@@ -2828,13 +2829,13 @@ pub fn text_shadow(
     }
     // (a turned label's device matrix, as prep_text draws its glyphs under)
     let matrix = turned.then(|| super::geometry::node_transform(&plain, [0.0; 2], scale));
-    if let Some(quads) = field_glow(&placed, &plain["text"], fonts, assets, (rgb, opacity, width, scale), &decor, matrix)? {
+    let label = strength_size.or_else(|| label_size(&plain["text"]));
+    if let Some(quads) = field_glow(&placed, &plain["text"], fonts, assets, (rgb, opacity, width, scale, label), &decor, matrix)? {
         return Ok(quads);
     }
     let mut glyphs = Vec::new();
     // (each glyph's glow is as wide as its own size makes it)
     let mut glows = Vec::new();
-    let label = label_size(&plain["text"]);
     for p in placed.iter().filter(|p| p.shown) {
         let bitmap = match glyph_bitmap_of(&unhinted_keys(p), assets) {
             Ok(bitmap) => bitmap,
@@ -3685,7 +3686,7 @@ mod tests {
         let ppem = |size: f64| (size + 1.0) * 2048.0 / 2355.0;
         let glow = |size: f64, glyphs: Value, assets: &AssetStore, blur: f64, scale: f64| {
             let node = serde_json::json!({"text":{"size":size,"lines":[{"x":0,"px":10,"top":0,"glyphs":glyphs}]}});
-            let quads = text_shadow(&node, &fonts, assets, scale, [255.0; 3], 1.0, blur, [0.0; 2]).unwrap();
+            let quads = text_shadow(&node, &fonts, assets, scale, [255.0; 3], 1.0, blur, [0.0; 2], None).unwrap();
             assert_eq!(quads.len(), 1);
             quads.into_iter().next().unwrap()
         };
@@ -3722,6 +3723,24 @@ mod tests {
         assert!(quad.x > 0.0, "the layer starts where the small glyph's glow ends, not the large one's: {}", quad.x);
         assert!(level(&quad, 104, row) > 0.0, "the large glyph");
     }
+    /// An underline's glow is as strong as the letters', by the label's text size and not by its own run's: the peaks of the
+    /// glow of a run of 40 and one of 14 in labels of 12, 20 and 30, BlurRadius 4 at a device scale of 1 (Studio 0.751,
+    /// recording ui-draw/text-glow-lines-uiscale)
+    #[test]
+    fn a_lines_glow_is_as_strong_as_its_labels_size() {
+        let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"lineGap":0,"weight":700}]);
+        let assets = AssetStore::new(std::env::temp_dir(), true);
+        for (run, peaks) in [(40.0, [85, 124, 140]), (14.0, [80, 117, 132])] {
+            let node = serde_json::json!({"text":{"size":run,"runs":[{"underline":true}],"lines":[{
+                "x":0,"px":0,"top":0,"shown":0,"glyphs":[[0,2,0,(run + 1.0) / 1.2,0]],"runs":[[0,0,90]],"ends":[90]
+            }]}});
+            for (label, peak) in [12.0, 20.0, 30.0].into_iter().zip(peaks) {
+                let quads = text_shadow(&node, &fonts, &assets, 1.0, [255.0; 3], 1.0, 4.0, [0.0; 2], Some(label)).unwrap();
+                let drawn = quads[0].rgba.iter().skip(3).step_by(4).max().unwrap();
+                assert!(drawn.abs_diff(peak) <= 1, "a run of {run} in a label of {label}: {drawn}, Studio {peak}");
+            }
+        }
+    }
     /// A font row without metrics puts its glyphs nowhere and makes them huge: under a blur past any limit they are left out,
     /// and the text's other glyph glows as it does alone. A glyph of a font that is only huge is an error
     #[test]
@@ -3738,7 +3757,7 @@ mod tests {
             let rows: Vec<Value> = placed.iter().map(|p| serde_json::json!({"key":[unhinted_keys(p)[0].0],"x":0,"y":0,"w":4,"h":4,"left":0,"top":4})).collect();
             let mut assets = AssetStore::new(std::env::temp_dir(), true);
             assets.deliver_glyph_page("glyph-page:0:1", Value::Array(rows));
-            text_shadow(&node, &fonts, &assets, 1.0, [255.0; 3], 1.0, 100_000.0, [0.0; 2]).map(|quads| quads.iter().map(|q| (q.x, q.y, q.width, q.height, q.rgba.to_vec())).collect::<Vec<_>>())
+            text_shadow(&node, &fonts, &assets, 1.0, [255.0; 3], 1.0, 100_000.0, [0.0; 2], None).map(|quads| quads.iter().map(|q| (q.x, q.y, q.width, q.height, q.rgba.to_vec())).collect::<Vec<_>>())
         };
         let alone = glow(&[[0, 43, 0]]).unwrap();
         assert_eq!(alone.len(), 1);
@@ -3821,7 +3840,7 @@ mod tests {
             let node = serde_json::json!({"text":{"size":size,"runs":[{"underline":!strike,"strike":strike}],"lines":[{
                 "x":0,"px":0,"top":0,"shown":0,"glyphs":[[0,2,0,(size + 1.0) / 1.2,0]],"runs":[[0,0,(width + 0.5).floor()]],"ends":[width]
             }]}});
-            let quads = text_shadow(&node, &fonts, &assets, scale, [255.0; 3], 1.0, blur * scale, [0.0; 2]).unwrap();
+            let quads = text_shadow(&node, &fonts, &assets, scale, [255.0; 3], 1.0, blur * scale, [0.0; 2], None).unwrap();
             assert_eq!(quads.len(), 1);
             let (quad, thick) = (&quads[0], (text_size / 20.0).ceil() * scale);
             let middle = if strike { (size / 2.0).ceil() + 1.0 + thick / 2.0 } else { size - thick / 2.0 };

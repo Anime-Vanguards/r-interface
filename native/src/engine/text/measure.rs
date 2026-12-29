@@ -66,6 +66,9 @@ pub struct TextMeasure {
     /// TextScaled's or a UITextSizeConstraint's pick; rich TextScaled: used_size x UIScale. The reference
     /// of a ScaledSize text UIStroke (export.rs).
     pub effective_size: f64,
+    /// The size a glow of the text (a UIShadow with Mode = Text) is as strong as, in logical px before the face's factor: the
+    /// effective size, and a rich text's taken through the UIScale a second time ([`TextEngine::layout_text`]).
+    pub glow_size: f64,
     /// DPI x UIScale.
     pub pixel_scale: f64,
     /// TextBounds in absolute (UIScale-multiplied) logical px, rounded up to whole logical px
@@ -358,10 +361,26 @@ impl TextEngine {
             None if pixel_size.is_some() => used_size * scale,
             None => super::layout::scaled_text_size(clamp(used_size.floor(), 1.0, 100.0), scale),
         };
+        // Studio takes a rich text's size through the UIScale a second time for its glow, as for a lone ellipsis
+        // (`cut_size`), and clamps it by a UITextSizeConstraint only then. A TextScaled one's is its share of the size the
+        // search landed on, a whole device px rounded up. Measured (sim client 0.751, 1x, 1.5x and 3x: ui-draw/text-glow-rich,
+        // text-glow-rich-sizes)
+        let glow_size = if rich {
+            let ui_scale = f32r(scale);
+            let first = match scaled_from {
+                Some(from) => from.pixels(clamp(text_size.floor(), 1.0, 100.0), f32r(dpi * ui_scale)) / dpi,
+                None => super::layout::scaled_text_size(clamp(text_size.floor(), 1.0, 100.0), scale),
+            };
+            let second = f32r(first * ui_scale);
+            run_bounds.map_or(second, |(low, high)| clamp(second, low, high))
+        } else {
+            effective_size
+        };
         let rejected = parsed_rich.as_ref().is_some_and(|parsed| !parsed.valid);
         let mut measured = TextMeasure {
             text_size: used_size,
             effective_size,
+            glow_size,
             pixel_scale: dpi * scale,
             absolute_x,
             absolute_y,
@@ -394,6 +413,7 @@ impl TextEngine {
             measured = TextMeasure {
                 text_size: 100.0 * k,
                 effective_size: 100.0 * k * scale,
+                glow_size: 100.0 * k * scale,
                 absolute_x: x,
                 absolute_y: y,
                 bounds_x: local_bounds(x),

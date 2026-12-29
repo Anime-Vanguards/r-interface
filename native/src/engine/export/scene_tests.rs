@@ -1272,6 +1272,99 @@ end
     );
 }
 
+/// The size a text's glow is as strong as: the laid-out TextSize, not yet whole device px, and a rich text's through the UIScale
+/// once more, whatever its runs (Studio 0.751 at 1.5x, recordings ui-draw/text-glow-uiscale and text-glow-rich)
+#[test]
+fn a_texts_glow_takes_a_rich_texts_size_through_the_ui_scale_twice() {
+    run(
+        options(1200.0, 900.0, 1.5),
+        r#"
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+for _, Case in {
+	{ 17, 1, 25.5, 25.5 }, { 13, 0.75, 13.5, 10.125 }, { 10, 0.5, 7.5, 3.75 }, { 14, 1.25, 25.5, 31.875 }, { 12.9, 1.5, 27, 40.5 }, { 20, 2, 60, 120 },
+} do
+	for Rich, Expected in { [false] = Case[3], [true] = Case[4] } do
+		local Label = Instance.new("TextLabel", Root)
+		Label.Size = UDim2.fromOffset(200, 100)
+		Label.FontFace = Font.fromEnum(Enum.Font.SourceSans)
+		Label.TextSize = Case[1]
+		Label.RichText = Rich
+		Label.Text = if Rich then '<font size="40">H</font>' else "H"
+		Instance.new("UIScale", Label).Scale = Case[2]
+		local Shadow = Instance.new("UIShadow", Label)
+		Shadow.Mode = Enum.ApplyShadowMode.Text
+		Shadow.BlurRadius = UDim.new(0, 4)
+		local Frames = Instance.new("UIShadow", Label)
+		local Shadows = Check(Root, "shadow").nodes[Id(Label)].shadows
+		assert(#Shadows == 2 and Shadows[2].size == nil, "a shadow of the frame has none")
+		assert(Shadows[1].size == Expected, `{Case[1]} at {Case[2]}, rich {Rich}: {Shadows[1].size}`)
+	end
+end
+"#,
+        &[],
+    );
+}
+
+/// A UITextSizeConstraint bounds a rich text's glow size after the second UIScale, not before it (Studio 0.751 at 1x, recording
+/// ui-draw/text-glow-rich-sizes)
+#[test]
+fn a_rich_texts_glow_size_is_bounded_after_the_second_ui_scale() {
+    run(
+        options(1200.0, 900.0, 1.0),
+        r#"
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+for _, Case in { { 0.5, 7.5 }, { 0.65, 12.35 }, { 0.8, 17 }, { 1.25, 17 }, { 2, 17 } } do
+	local Label = Instance.new("TextLabel", Root)
+	Label.Size = UDim2.fromOffset(60 / Case[1], 21)
+	Label.FontFace = Font.fromEnum(Enum.Font.SourceSans)
+	Label.TextSize = 30
+	Label.RichText = true
+	Label.Text = "H"
+	Instance.new("UIScale", Label).Scale = Case[1]
+	Instance.new("UITextSizeConstraint", Label).MaxTextSize = 17
+	local Shadow = Instance.new("UIShadow", Label)
+	Shadow.Mode = Enum.ApplyShadowMode.Text
+	Shadow.BlurRadius = UDim.new(0, 8)
+	local Size = Check(Root, "shadow").nodes[Id(Label)].shadows[1].size
+	assert(Size == Case[2], `at {Case[1]}: {Size}`)
+end
+"#,
+        &[],
+    );
+}
+
+/// A rich TextScaled text's glow size is the size its search landed on rounded up, though its letters are drawn at that size rounded
+/// down (Studio 0.751 at 1x, recording ui-draw/text-glow-rich-sizes). Where the search lands goes by the font's widths.
+#[test]
+fn a_rich_scaled_texts_glow_size_is_rounded_up() {
+    if crate::engine::text::fonts::discover_content_root().is_none() {
+        eprintln!("skipped: no Roblox install");
+        return;
+    }
+    run(
+        options(1200.0, 900.0, 1.0),
+        r#"
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+for _, Case in { { 0.8, 13.6 }, { 1.25, 32.5 }, { 1.5, 46.5 }, { 2, 84 } } do
+	local Label = Instance.new("TextLabel", Root)
+	Label.Size = UDim2.fromOffset(60 / Case[1], 21)
+	Label.FontFace = Font.fromEnum(Enum.Font.SourceSans)
+	Label.TextSize = 14
+	Label.TextScaled = true
+	Label.RichText = true
+	Label.Text = "H"
+	Instance.new("UIScale", Label).Scale = Case[1]
+	local Shadow = Instance.new("UIShadow", Label)
+	Shadow.Mode = Enum.ApplyShadowMode.Text
+	Shadow.BlurRadius = UDim.new(0, 8)
+	local Size = Check(Root, "shadow").nodes[Id(Label)].shadows[1].size
+	assert(Size == Case[2], `at {Case[1]}: {Size}`)
+end
+"#,
+        &[],
+    );
+}
+
 /// The outline of a selected object of a negative size goes 14 px out from the signed size, so it is smaller than the object,
 /// and a SelectionImageObject's scales take the signed size (data/studio/negative-size-selected.luau in a client)
 #[test]

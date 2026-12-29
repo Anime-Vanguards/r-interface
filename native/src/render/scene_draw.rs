@@ -4027,7 +4027,8 @@ impl DrawPreparer {
             // (the Offset, fraction and all, is rounded with the letters; a turned label's turns with it: text.rs text_shadow)
             let offset = [component(&shadow["offset"], 0, 0.), component(&shadow["offset"], 1, 0.)];
             let by = if node["matrix"].is_array() { super::text::turned_offset(node, offset) } else { [0.; 2] };
-            let quads = match super::text::text_shadow(node, scene.fonts(), assets, self.text_scale, rgb, opacity, width, offset.map(|v| v / k)) {
+            let size = shadow["size"].as_f64().filter(|size| *size > 0.);
+            let quads = match super::text::text_shadow(node, scene.fonts(), assets, self.text_scale, rgb, opacity, width, offset.map(|v| v / k), size) {
                 Ok(quads) => quads,
                 Err(_) if assets.pending_count() > 0 => {
                     self.text_errored = true;
