@@ -858,7 +858,7 @@ fn field_letter(p: &Placement, field: Field, bitmap: &GlyphBitmap, stroke: f64, 
     let pen = p.exact.unwrap_or_else(|| p.x + p.quarter.map_or(0.0, |quarter| quarter as f64 / 4.0)) + offset[0];
     let baseline = p.baseline + offset[1];
     // (its corners rounded as an anchor is: ui-world/billboard-text-aligned-large has one 0.0012 px below a half, drawn above it)
-    let quad = field_quad(pen, baseline, bitmap, k, true);
+    let quad = field_quad(pen, baseline, bitmap, k, None);
     let [x0, y0, x1, y1] = if p.unsnapped { quad } else { quad.map(|at| line_top(at, dpi)) };
     let (w, h) = (bitmap.w as usize, bitmap.h as usize);
     if x1 <= x0 || y1 <= y0 || w == 0 || h == 0 {
@@ -2407,12 +2407,14 @@ impl TextLayerCache {
 }
 
 /// A glyph field's quad (device px, [x0, y0, x1, y1]): the field bitmap at pen `x` and `baseline`, `k` device px a
-/// texel. Its corners are rounded to whole device pixels and the field is stretched over that quad.
-/// A rotated label's stays exact (`exact`), as its glyphs' do.
-fn field_quad(x: f64, baseline: f64, bitmap: &GlyphBitmap, k: f64, exact: bool) -> [f64; 4] {
+/// texel. Its corners are rounded to whole device pixels as every edge is at the device scale `whole` (snap_device) and the field
+/// is stretched over that quad. Measured in Studio 0.751 at 1x, 1.5x and 3x (recordings ui-draw/text-shadow-ties-1x, -15x and -3x):
+/// an edge moved across k + 0.5 in steps of 1/4096 px goes up as far below it as a frame's does, on all 24 edges within one step.
+/// A rotated label's stays exact (None), as its glyphs' do.
+fn field_quad(x: f64, baseline: f64, bitmap: &GlyphBitmap, k: f64, whole: Option<f64>) -> [f64; 4] {
     let (x0, y0) = (x + bitmap.left as f64 * k, baseline - bitmap.top as f64 * k);
     let quad = [x0, y0, x0 + bitmap.w as f64 * k, y0 + bitmap.h as f64 * k];
-    if exact { quad } else { quad.map(snap) }
+    whole.map_or(quad, |scale| quad.map(|edge| super::geometry::snap_device(edge, scale)))
 }
 /// The part of a glyph field's `quad` that its glow can light: the glyph's ink, which lies FIELD_PAD texels inside the
 /// bitmap, grown by the glow's reach (half a pixel more for an edge that isn't blurred) and a texel for the sampling
@@ -2501,7 +2503,7 @@ fn field_glow(
         // before them, or a line MaxVisibleGraphemes cuts) has the quarter, within 1/8 px of it
         let pen = p.exact.unwrap_or_else(|| p.x + p.quarter.map_or(0.0, |quarter| quarter as f64 / 4.0));
         for (bitmap, rgb, alpha) in layers {
-            let [x0, y0, x1, y1] = field_quad(pen, p.baseline, &bitmap, k, p.unsnapped);
+            let [x0, y0, x1, y1] = field_quad(pen, p.baseline, &bitmap, k, (!p.unsnapped).then_some(scale));
             let lit = lit_quad([x0, y0, x1, y1], &bitmap, k, glow.reach);
             fields.push(Field { x0, y0, x1, y1, lit, k, glow, rgb, alpha, bitmap });
         }
@@ -3583,11 +3585,14 @@ mod tests {
         let field = GlyphBitmap { coverage: Arc::from(vec![0u8; 56 * 82]), w: 56, h: 82, left: -22, top: 56, slanted: false, layers: Vec::new() };
         // TextSize 40 at 1.5x (60 px, 15 / 14 px a texel): 0.43 px left of the exact place, 0.14 px taller
         let k = 60.0 / 56.0;
-        assert_eq!(field_quad(15.0, 236.0, &field, k, false), [-9.0, 176.0, 51.0, 264.0]);
-        let exact = field_quad(15.0, 236.0, &field, k, true);
+        assert_eq!(field_quad(15.0, 236.0, &field, k, Some(1.5)), [-9.0, 176.0, 51.0, 264.0]);
+        let exact = field_quad(15.0, 236.0, &field, k, None);
         assert!((exact[0] - (15.0 - 22.0 * k)).abs() < 1e-12 && (exact[3] - (176.0 + 82.0 * k)).abs() < 1e-12);
         // TextSize 56 at 1.5x: 1.5 px a texel puts every corner on a whole pixel already
-        assert_eq!(field_quad(15.0, 236.0, &field, 1.5, false), field_quad(15.0, 236.0, &field, 1.5, true));
+        assert_eq!(field_quad(15.0, 236.0, &field, 1.5, Some(1.5)), field_quad(15.0, 236.0, &field, 1.5, None));
+        // The last "I" of the same probe's TextSize 27 row: its left edge, 0.0009 px short of halfway, goes up as it does in Studio
+        let small = GlyphBitmap { coverage: Arc::from(vec![0u8; 55 * 71]), w: 55, h: 71, left: -24, top: 45, slanted: false, layers: Vec::new() };
+        assert_eq!(field_quad(25.734375, 0.0, &small, 40.0 / 34.0, Some(1.5))[0], -2.0);
     }
     /// The step of 1/4096 px at which a text shadow's letter reaches the next pixel, in Studio 0.751: "H" with its Offset at
     /// 1.5 px + (step - 16) / 4096, to the right and down (recordings ui-draw/text-shadow-ties-1x, -15x and -3x)
