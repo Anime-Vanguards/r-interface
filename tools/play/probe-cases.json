@@ -170,7 +170,7 @@
 	"Sound/PlaybackSpeed 2 halves the time to Ended": {
 		"tol": 0.1,
 		"sound": true,
-		"note": "The probe plays the Sound as it makes it, so its time holds Studio's loading of the file (about 0.33 s) beside half of the sound's 0.72 s: takes of 0.67 to 0.80 s, where r-interface has the file at once. The loaded Sound's case has the speed alone"
+		"note": "From Play to Ended the five original Studio takes of this 0.72 s sound took 0.72, 0.68, 0.80, 0.67 and 0.74 s, including the wait for the file. Play still runs before the sound loads. Two recordings timed playback from Loaded to Ended at 0.40 and 0.38 s."
 	},
 	"Sound/Pause keeps TimePosition and Resume continues": {
 		"tol": 0.02,

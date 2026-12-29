@@ -744,11 +744,17 @@ Probe("Sound", "PlaybackSpeed 2 halves the time to Ended", SOUND, "none", functi
 	local S = Instance.new("Sound")
 	S.SoundId = "rbxasset://sounds/electronicpingshort.wav"
 	S.PlaybackSpeed = 2
+	local LoadedAt
+	S.Loaded:Once(function()
+		LoadedAt = os.clock()
+	end)
 	S.Parent = SoundService
-	local T = os.clock()
+	assert(not S.IsLoaded, "already loaded before Play")
 	S:Play()
-	S.Ended:Wait()
-	return string.format("%.2f s for %.2f", os.clock() - T, S.TimeLength)
+	local Pending = S.IsPlaying and not S.IsLoaded
+	local Id = S.Ended:Wait()
+	assert(LoadedAt, "Ended before Loaded")
+	return string.format("playing before load %s, ended %s, %.2f s from Loaded for %.2f", tostring(Pending), tostring(Id), os.clock() - LoadedAt, S.TimeLength)
 end)
 Probe("Sound", "Pause keeps TimePosition and Resume continues", SOUND, "none", function()
 	local S = Instance.new("Sound")
