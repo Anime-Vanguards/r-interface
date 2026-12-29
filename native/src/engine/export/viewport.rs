@@ -13,6 +13,10 @@ const FORWARDED_OF_SOLIDS: &[&str] = &["AssetId", "Content"];
 /// the snapshot holds it as MeshData, which r-object reads each of them from
 const SOLID_MESHES: &[&str] = &["MeshData", "MeshData2", "SolidMeshHolder", "REngineMesh"];
 
+/// Where a ViewportFrame keeps the view it draws its world through. The snapshot's `camera` is the view it is drawn with, this one or its
+/// CurrentCamera's, so its instances leave these two out: that the frame stores them doesn't change the digest.
+const KEPT_VIEW: &[&str] = &["CameraCFrame", "CameraFieldOfView"];
+
 /// A solid's mesh data, if it holds any itself
 fn solid_mesh(unmodeled: &crate::engine::project::Unmodeled) -> Option<Variant> {
     SOLID_MESHES.iter().find_map(|wanted| {
@@ -218,13 +222,17 @@ fn descriptor_bytes(descriptor: &Map<String, Json>, instances: &SnapshotInstance
     out
 }
 
-/// One instance of a snapshot (its serial, parent's serial, class, name, properties and references), as a map
+/// One instance of a snapshot (its serial, parent's serial, class, name, properties and references), as a map. The ViewportFrame itself is the
+/// one whose `parent` is 0; the view it keeps is left out ([`KEPT_VIEW`]).
 fn instance_entry(ctx: &Ctx, current: InstanceId, parent: u32) -> Map<String, Json> {
     let instance = ctx.state.dom.at(current);
     let mut properties = Map::new();
     let mut references = Map::new();
     for (name, property) in instance.props().iter() {
         let name = ctx.reflection.name(name);
+        if parent == 0 && KEPT_VIEW.contains(&name) {
+            continue;
+        }
         if let Value::Instance(target) = property {
             if let Some(target) = ctx.state.dom.get(*target) {
                 references.insert(name.into(), json!(target.serial));

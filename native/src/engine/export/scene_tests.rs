@@ -1951,7 +1951,9 @@ end
 /// unmodified Studio 0.751.0.7511605 wrote for frames whose camera stood at (0, 0, 12) with a FieldOfView of 40, 70 and 100 and for one that
 /// never had a camera (studio-public-api viewport-camera/make-saved.luau): radians. "Widest" is worked out: a Camera's most, 120 degrees. The
 /// three after "NoCamera" are written as r-engine 0.37.0 and older record a frame: degrees, and 0 for one without a camera. "Posed" holds a
-/// CameraCFrame alone, in a file of its own (the binary format gives every frame of a file the properties that one of them has).
+/// CameraCFrame alone, in a file of its own (the binary format gives every frame of a file the properties that one of them has). "Given" holds
+/// a view as "Forty" does, and the fixture gives it a CurrentCamera, whose view it takes. No snapshot holds the frame's own view a second time,
+/// among its instances: there it would change the picture's URI, but not the picture.
 #[test]
 fn viewport_snapshot_takes_a_files_field_of_view_in_radians() {
     use rbx_dom_weak::types::{CFrame, Matrix3, Vector3};
@@ -1959,7 +1961,7 @@ fn viewport_snapshot_takes_a_files_field_of_view_in_radians() {
     let project = std::env::temp_dir().join(format!("r-interface-viewport-view-{}", std::process::id()));
     let storage = project.join("src/ReplicatedStorage");
     std::fs::create_dir_all(&storage).unwrap();
-    let cases: [(&str, f32, Option<f32>, f64, f64); 9] = [
+    let cases: [(&str, f32, Option<f32>, f64, f64); 10] = [
         ("Forty", 12.0, Some(0.698_131_7), 12.0, 40.0),
         ("Seventy", 12.0, Some(1.221_730_6), 12.0, 70.0),
         ("Hundred", 12.0, Some(1.745_329_3), 12.0, 100.0),
@@ -1969,6 +1971,7 @@ fn viewport_snapshot_takes_a_files_field_of_view_in_radians() {
         ("RecordedNarrow", 12.0, Some(2.1), 12.0, 2.1),
         ("RecordedNoCamera", 12.0, Some(0.0), 0.0, 70.0),
         ("Posed", 12.0, None, 12.0, 70.0),
+        ("Given", 12.0, Some(0.698_131_7), 5.0, 35.0),
     ];
     let write = |file: &str, held: InstanceBuilder| {
         let dom = WeakDom::new(InstanceBuilder::new("DataModel").with_child(held));
@@ -1993,6 +1996,12 @@ return function(Target)
 	table.insert(Frames, Storage:WaitForChild("Posed"):Clone())
 	for _, Frame in Frames do
 		Frame.Size = UDim2.fromOffset(50, 50)
+		if Frame.Name == "Given" then
+			local Camera = Instance.new("Camera")
+			Camera.CFrame = CFrame.new(0, 0, 5)
+			Camera.FieldOfView = 35
+			Frame.CurrentCamera = Camera
+		end
 		Frame.Parent = Target
 	end
 end
@@ -2012,6 +2021,8 @@ end
         let viewport = viewports.iter().find(|viewport| viewport["instances"][0]["name"] == name).unwrap_or_else(|| panic!("no {name}"));
         let (drawn_z, drawn_fov) = (viewport["camera"]["components"][2].as_f64().unwrap(), viewport["camera"]["fov"].as_f64().unwrap());
         assert!(drawn_z == z && (drawn_fov - fov).abs() < 1e-3, "{name}: from z {drawn_z} at {drawn_fov} degrees");
+        let held = viewport["instances"][0]["properties"].as_object().unwrap();
+        assert!(held.contains_key("AbsoluteSize") && !held.contains_key("CameraCFrame") && !held.contains_key("CameraFieldOfView"), "{name} holds {:?}", held.keys());
     }
 }
 
