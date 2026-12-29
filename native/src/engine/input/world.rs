@@ -38,6 +38,7 @@ use crate::engine::{
     value::Value,
 };
 use r_engine::world as r_engine_world;
+use r_engine::world::model_bounds::in_engine as model_bounds;
 
 /// Where a BillboardGui is on the screen this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -267,18 +268,20 @@ fn anchor(input: &Input, engine: &Engine, state: &State, root: InstanceId) -> Op
     None
 }
 
-/// A model's box (GetBoundingBox, as r-engine world/model_bounds.rs has it): along its pivot's axes (its PrimaryPart's frame times that
-/// part's PivotOffset, else the pivot the model stores, else the frame of the part covering the most ground), around all its
-/// parts' corners; its centre's frame and its half size
+/// A model's box (GetBoundingBox): along its pivot's axes (its PrimaryPart's frame times that part's PivotOffset, else the pivot the
+/// model stores, else the frame r-engine finds for a model without one), around all its parts' corners; its centre's frame and its
+/// half size
 fn model_box(input: &Input, state: &State, model: InstanceId) -> (Frame, V3) {
     let n = &input.n;
-    let mut parts: Vec<(Frame, V3)> = Vec::new();
-    let mut stack: Vec<InstanceId> = state.dom.at(model).children.iter().copied().collect();
+    let mut parts: Vec<model_bounds::Part> = Vec::new();
+    // (in the order r-engine comes to them: of parts that cover the same ground the first counts)
+    let mut stack: Vec<InstanceId> = state.dom.at(model).children.iter().rev().copied().collect();
     while let Some(id) = stack.pop() {
         let Some(instance) = state.dom.get(id) else { continue };
-        stack.extend(instance.children.iter().copied());
+        stack.extend(instance.children.iter().rev().copied());
         if input.class_is(instance.class, input.c.BasePart) {
-            parts.push((cframe(state, id, n.CFrame).unwrap_or(Frame::IDENTITY), vector(state, id, n.Size).scale(0.5)));
+            let frame = model_bounds::Frame::of(state.dom.raw_get(id, n.CFrame)).unwrap_or(model_bounds::Frame::IDENTITY);
+            parts.push(model_bounds::Part { frame, size: vector(state, id, n.Size).0 });
         }
     }
     let primary = match state.dom.raw_get(model, n.PrimaryPart) {
@@ -289,15 +292,10 @@ fn model_box(input: &Input, state: &State, model: InstanceId) -> (Frame, V3) {
         Some(part) => cframe(state, part, n.CFrame).map(|frame| frame.then(&cframe(state, part, n.PivotOffset).unwrap_or(Frame::IDENTITY))),
         None => state.dom.at(model).stored(n.WorldPivotData).and_then(r_engine_world::cframe_of).map(|affine| frame_of!(affine)),
     };
-    let pivot = own.unwrap_or_else(|| {
-        let ground = |(frame, half): &(Frame, V3)| {
-            let along = |axis: usize| (0..3).map(|side| frame.axes[side].0[axis].abs() * half.0[side]).sum::<f32>();
-            along(0) * along(2)
-        };
-        parts.iter().max_by(|a, b| ground(a).total_cmp(&ground(b))).map_or(Frame::IDENTITY, |(frame, _)| *frame)
-    });
+    let pivot = own.or_else(|| model_bounds::basis(&parts).map(|frame| frame_of!(frame.to_affine()))).unwrap_or(Frame::IDENTITY);
     let (mut low, mut high) = (V3([f32::INFINITY; 3]), V3([f32::NEG_INFINITY; 3]));
-    for (part, half) in parts {
+    for part in parts {
+        let (part, half) = (frame_of!(part.frame.to_affine()), V3(part.size).scale(0.5));
         for corner in 0..8 {
             let sign = |bit: usize| if corner & (1 << bit) == 0 { -1.0 } else { 1.0 };
             let local = pivot.local(part.point(V3([sign(0) * half.0[0], sign(1) * half.0[1], sign(2) * half.0[2]])));
