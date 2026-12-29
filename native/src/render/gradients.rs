@@ -119,6 +119,8 @@ struct Form {
     middle: f64,
     /// Linear: the unit direction over the device px t spans from 0 to 1; radial: 1 / that radius
     slope: [f64; 2],
+    /// The position carried across a whole-pixel quad for a stepped, oblique linear gradient.
+    projection: Option<LinearProjection>,
     /// Conical: the rotation in turns and 1 / min(Scale, 1)
     turn: [f64; 2],
     /// Elliptical: the map from p - c to the ellipse's unit circle, by rows: the first axis (along the
@@ -149,6 +151,63 @@ pub struct LocalMesh<'a> {
     origin: [f64; 2],
     dither: [i64; 2],
     form: &'a Form,
+}
+
+/// Approximate a screen position interpolated over the two triangles of a rect.
+/// The barycentric derivative along x is h / (w * h), then the attribute changes
+/// by w across that edge. Rounding those products separately matters near a step.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct LinearProjection {
+    origin: [f64; 2],
+    gain: [f64; 2],
+    direction: [f32; 2],
+    span: f32,
+}
+
+/// Round down to f32, as in the quad interpolation measurements.
+fn round_down(v: f64) -> f64 {
+    let rounded = v as f32;
+    if f64::from(rounded) > v {
+        f64::from(rounded.next_down())
+    } else {
+        f64::from(rounded)
+    }
+}
+
+impl LinearProjection {
+    fn new([x, y, w, h]: [f64; 4], direction: [f64; 2], span: f64) -> Option<Self> {
+        // The size is in whole device pixels. Keep the fractional origin from layout.
+        // At 2^23 and beyond, half-pixel centres are no longer representable in f32.
+        if [x, y].iter().any(|&v| v < 0. || f(v) != v)
+            || w.fract() != 0. || h.fract() != 0.
+            || (x + w).max(y + h) > (1 << 23) as f64
+            || !(span as f32).is_normal()
+        {
+            return None;
+        }
+        let inv_area = f(1. / (w * h));
+        let gain = [round_down(round_down(h * inv_area) * w), round_down(round_down(w * inv_area) * h)];
+        // Within one power-of-two interval f32 spacing stays constant. Translating
+        // the origin to its start keeps the same rounding and lets moved layers share a key.
+        let base = |start: f64, size: f64| {
+            let power = (start as u32).checked_ilog2().map_or(0., |bit| (1 << bit) as f64);
+            if start + size <= 2. * power { power + start.fract() } else { start }
+        };
+        Some(Self {
+            origin: [base(x, w), base(y, h)],
+            gain,
+            direction: direction.map(|d| d as f32),
+            span: span as f32,
+        })
+    }
+
+    fn parameter(&self, p: [f64; 2], centre: [f64; 2]) -> f64 {
+        let project = |i: usize| {
+            let position = round_down(self.origin[i] + p[i] * self.gain[i]) - self.origin[i];
+            (position - centre[i]) as f32 * self.direction[i]
+        };
+        f64::from((project(0) + project(1)) / self.span + 0.5)
+    }
 }
 
 impl Form {
@@ -214,7 +273,7 @@ impl Form {
     /// row on different sides of a rounding boundary. Within one interpolation
     /// interval each component is monotone, so equal ends prove the whole row.
     fn constant_row(&self, left: [f64; 2], right: [f64; 2]) -> bool {
-        let (a, b) = (self.parameter(left), self.parameter(right));
+        let (a, b) = (self.pixel_parameter(left), self.pixel_parameter(right));
         if a == b {
             return true;
         }
@@ -228,9 +287,20 @@ impl Form {
         same_interval && self.value(a).map(f64::to_bits) == self.value(b).map(f64::to_bits)
     }
 
+    fn pixel_parameter(&self, p: [f64; 2]) -> f64 {
+        match (&self.projection, self.centre) {
+            (Some(plane), Some(centre)) => plane.parameter(p, centre),
+            _ => self.parameter(p),
+        }
+    }
+
     /// The field's RGBA at the device pixel (`px`, `py`), whose centre is `p` relative to the rect's origin
     fn shade(&self, p: [f64; 2], px: i64, py: i64) -> [f32; 4] {
-        let value = self.value(self.parameter(p));
+        self.shade_at(self.pixel_parameter(p), px, py)
+    }
+
+    fn shade_at(&self, t: f64, px: i64, py: i64) -> [f32; 4] {
+        let value = self.value(t);
         let dither = DITHER[py.rem_euclid(4) as usize][px.rem_euclid(4) as usize];
         let channel = |c: usize| (value[c].max(0.).sqrt() * self.colour[c] + dither).floor().clamp(0., 255.) as f32;
         [channel(0), channel(1), channel(2), (value[3] * self.alpha) as f32]
@@ -290,7 +360,9 @@ impl GradientMesh {
     /// centre in the element's own axes (the space of the rect the gradient spans). The gradient turns with
     /// its element and keeps its steps, its table and the screen's dither (fixtures/gradient-probe-turned.luau)
     pub fn at_turned(&self, local: [f64; 2], px: i64, py: i64) -> [f32; 4] {
-        self.form.shade([local[0] - self.origin[0], local[1] - self.origin[1]], px, py)
+        // The inverse transform already located the sample. It did not travel across an axis-aligned quad.
+        let t = self.form.parameter([local[0] - self.origin[0], local[1] - self.origin[1]]);
+        self.form.shade_at(t, px, py)
     }
     /// Everything the field depends on, as bits (a cache key)
     pub fn bits(&self) -> Vec<u64> {
@@ -298,6 +370,12 @@ impl GradientMesh {
         let mut bits = vec![form.kind as u64, form.tile as u64, form.centre.is_some() as u64, form.middle.to_bits()];
         let numbers = self.origin.iter().chain(form.centre.iter().flatten()).chain(&form.slope).chain(&form.turn).chain(&form.ellipse).chain(&form.colour);
         bits.extend(numbers.chain([&form.alpha]).chain(form.knots.iter().flatten()).map(|v| v.to_bits()));
+        if let Some(plane) = &form.projection {
+            bits.extend(plane.origin.map(f64::to_bits));
+            bits.extend(plane.gain.map(f64::to_bits));
+            bits.extend(plane.direction.map(|d| u64::from(d.to_bits())));
+            bits.push(u64::from(plane.span.to_bits()));
+        }
         if let Some((lo, hi, entries)) = &form.table {
             bits.extend([lo.to_bits(), hi.to_bits()]);
             bits.extend(entries.iter().flatten().map(|v| v.to_bits()));
@@ -461,9 +539,12 @@ impl GradientMesh {
     /// field_rows() with the colours read from the form's palette
     fn palette_rows(&self, palette: &Palette, field: &mut [f32], start: [f64; 2], w: usize, offset: usize, keep: &(impl Fn(usize) -> bool + Sync)) {
         let form = &self.form;
-        match (form.kind, form.tile, form.cut, form.centre) {
+        match (form.kind, form.tile, form.cut, form.centre, &form.projection) {
+            (Kind::Linear, Tile::Clamp, false, Some(centre), Some(plane)) => {
+                self.palette_rows_at(palette, field, (start, w, offset), keep, |p| plane.parameter(p, centre).clamp(0., 1.));
+            }
             // (the usual gradient: Form::parameter's and Form::tiled's arithmetic, the row's part of it once a row)
-            (Kind::Linear, Tile::Clamp, false, Some(centre)) => {
+            (Kind::Linear, Tile::Clamp, false, Some(centre), None) => {
                 let [across, down] = form.slope;
                 self.palette_rows_at(palette, field, (start, w, offset), keep, |[x, y]| ((x - centre[0]) * across + (y - centre[1]) * down + 0.5).clamp(0., 1.));
             }
@@ -664,11 +745,12 @@ pub fn gradient_mesh(
             h / 2. + f(component(&g["offset"], 1, 0.)) * h,
         ]
     });
+    let mut linear_span = 0.;
     let slope = match kind {
         Kind::Linear => {
             let along = |d: f64, size: f64| if d.abs() > 1e-9 { size / d.abs() } else { f64::INFINITY };
-            let span = along(dx, w).min(along(dy, h)) * scale;
-            [dx / span, dy / span]
+            linear_span = along(dx, w).min(along(dy, h)) * scale;
+            [dx / linear_span, dy / linear_span]
         }
         Kind::Radial => [1. / ((w + h) / 4. * scale), 0.],
         Kind::Conical | Kind::Elliptical => [0., 0.],
@@ -687,7 +769,21 @@ pub fn gradient_mesh(
         let (a, b) = (w / 2. * scale, h / 2. * scale);
         [dx / a, dy / a, -dy / b, dx / b]
     };
-    let mut form = Form { kind, tile, centre, middle: w.max(0.) / 2., slope, turn, ellipse, knots: Vec::new(), table: None, cut: false, colour, alpha };
+    let mut form = Form {
+        kind,
+        tile,
+        centre,
+        middle: w.max(0.) / 2.,
+        slope,
+        projection: None,
+        turn,
+        ellipse,
+        knots: Vec::new(),
+        table: None,
+        cut: false,
+        colour,
+        alpha,
+    };
 
     // The keypoints of the two sequences merged; a keypoint of one takes the other's value there. A colour
     // there is interpolated in squared space like any other between two keypoints (Studio 0.751.0.7511605,
@@ -780,6 +876,8 @@ pub fn gradient_mesh(
             .map(|i| knot_value(&form.knots, window[0] + (window[1] - window[0]) * i as f64 / (TABLE - 1) as f64, 0.))
             .collect();
         form.table = Some((window[0], window[1], entries));
+    } else if kind == Kind::Linear && tile == Tile::Clamp && !form.cut && centre.is_some() && dx.abs() > 1e-9 && dy.abs() > 1e-9 {
+        form.projection = LinearProjection::new(raw, [dx, dy], linear_span);
     }
     GradientMesh { origin: [raw[0], raw[1]], form }
 }
@@ -788,6 +886,51 @@ pub fn gradient_mesh(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Studio 0.751.630.7511057, ui-draw/gradient-rotation. These are near step boundaries
+    /// on the tall and wide swatches, including both sides of the green keypoint.
+    #[test]
+    fn oblique_linear_steps_use_the_interpolated_pixel_position() {
+        for (rotation, raw, samples) in [
+            (30, [352.5, 30., 270., 135.], [(408, 131, [158., 201., 0.]), (529, 164, [0., 177., 183.])]),
+            (30, [270., 345., 135., 270.], [(365, 424, [55., 249., 0.]), (331, 545, [0., 205., 151.])]),
+            (390, [975., 390., 270., 135.], [(1138, 405, [28., 254., 0.]), (1101, 506, [0., 238., 92.])]),
+        ] {
+            let g = json!({"rotation":rotation,"color":[[0,1,0,0],[0.5,0,1,0],[1,0,0,1]]});
+            let [x, y, w, h]: [f64; 4] = raw;
+            let bounds = [x.round(), y.round(), x.round() + w, y.round() + h];
+            let mesh = gradient_mesh(&g, raw, [255.; 3], 255., bounds);
+            let field = mesh.field(bounds);
+            for (px, py, rgb) in samples {
+                let i = ((py - bounds[1] as usize) * w as usize + px - bounds[0] as usize) * 4;
+                assert_eq!(field[i..i + 3], rgb, "pixel {px},{py}");
+                assert_eq!(mesh.at([px as f64 + 0.5, py as f64 + 0.5])[..3], rgb.map(f64::from));
+            }
+        }
+    }
+
+    #[test]
+    fn oblique_layers_share_only_with_the_same_position_precision() {
+        let g = json!({"rotation":30,"color":[[0,1,0,0],[0.5,0,1,0],[1,0,0,1]]});
+        let mesh = |x| gradient_mesh(&g, [x, 390., 270., 135.], [255.; 3], 255., [x, 390., x + 270., 525.]);
+        let (a, b, c) = (mesh(512.), mesh(516.), mesh(1024.));
+        assert_eq!(a.local([512., 390.]), b.local([516., 390.]));
+        assert_eq!(a.field([512., 390., 782., 525.]), b.field([516., 390., 786., 525.]));
+        assert_ne!(a.local([512., 390.]), c.local([1024., 390.]));
+        assert_ne!(a.at([675.5, 405.5]), c.at([1187.5, 405.5]));
+    }
+
+    #[test]
+    fn nearly_vertical_rows_check_the_projected_step_before_repeating() {
+        let g = json!({"rotation":89.999_99,"transparency":[[0,0],[1,1]]});
+        let bounds = [137., 64., 270., 65.];
+        let mesh = gradient_mesh(&g, [0., 0., 270., 256.], [255.; 3], 255., bounds);
+        let row = mesh.field(bounds);
+        for (i, pixel) in row.chunks_exact(4).enumerate() {
+            assert_eq!(f64::from(pixel[3]), mesh.at([137.5 + i as f64, 64.5])[3]);
+        }
+    }
+
     /// Keypoints that share a time are a hard stop: red up to 0.5, blue from it (Studio 0.751.630, ui-draw/gradient-keypoints
     /// 2026-12-18, the RedBlueStep and HardStop bars)
     #[test]
