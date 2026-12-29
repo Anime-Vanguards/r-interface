@@ -10206,7 +10206,72 @@ assert(#Failures == 0, table.concat(Failures, " | "))
     );
 }
 
-/// UserInputService.JumpRequest fires as the player's own Humanoid's Jump comes on (Studio 0.751, recording loopback/ri2_jump_request)
+/// What a TextBox whose caret a script took does as the script then writes to it, captures or releases it, or focuses another box: every
+/// case of the recording of r-engine's loopback/textbox_caret_taken (Studio 0.751), what the boxes read and which events fire
+#[test]
+fn a_box_whose_caret_a_script_took_has_no_focus_to_lose() {
+    let (lua, engine) = start(800.0, 600.0);
+    run(
+        &lua,
+        &engine,
+        r##"
+local UIS = game:GetService("UserInputService")
+local Gui = Instance.new("ScreenGui", game:GetService("CoreGui"))
+local Log = {}
+local function Made(Name)
+	local Box = Instance.new("TextBox")
+	Box.Name, Box.Size, Box.ClearTextOnFocus, Box.Text, Box.Parent = Name, UDim2.fromOffset(300, 50), false, "abc", Gui
+	Box.Focused:Connect(function() table.insert(Log, Name .. " Focused") end)
+	Box.FocusLost:Connect(function(Entered) table.insert(Log, Name .. " FocusLost " .. tostring(Entered)) end)
+	return Box
+end
+UIS.TextBoxFocused:Connect(function(Box) table.insert(Log, "service Focused " .. Box.Name) end)
+UIS.TextBoxFocusReleased:Connect(function(Box) table.insert(Log, "service Released " .. Box.Name) end)
+local Failures = {}
+for _, Case in {
+	{ "nothing", function() end, "abc -1 -1 false none", "" },
+	{ "caret back", function(Box) Box.CursorPosition = 2 end, "abc 2 -1 true Box", "" },
+	{ "caret at 0", function(Box) Box.CursorPosition = 0 end, "abc 1 -1 true Box", "" },
+	{ "captured again", function(Box) Box:CaptureFocus() end, "abc 4 -1 true Box", "Box Focused, service Focused Box" },
+	{ "released", function(Box) Box:ReleaseFocus() end, "abc -1 -1 false none", "" },
+	{ "released, submitted", function(Box) Box:ReleaseFocus(true) end, "abc -1 -1 false none", "" },
+	{ "another box", function(_, Other) Other:CaptureFocus() end, "abc -1 -1 false Other", "Other Focused, service Focused Other" },
+	{ "text changed", function(Box) Box.Text = "abcdef" end, "abcdef -1 -1 false none", "" },
+	{ "selection start", function(Box) Box.SelectionStart = 2 end, "abc -1 2 false none", "" },
+} do
+	local Box, Other = Made("Box"), Made("Other")
+	UpdateAll()
+	Box:CaptureFocus()
+	Flush()
+	local function At()
+		local Found = UIS:GetFocusedTextBox()
+		return `{Box.Text} {Box.CursorPosition} {Box.SelectionStart} {Box:IsFocused()} {if Found then Found.Name else "none"}`
+	end
+	local Before = At()
+	Box.CursorPosition = -1
+	local Taken = At()
+	Flush()
+	table.clear(Log)
+	Case[2](Box, Other)
+	local Now = At()
+	Flush()
+	local Later, Fired = At(), table.concat(Log, ", ")
+	if Before ~= "abc 4 -1 true Box" or Taken ~= "abc -1 -1 false none" or Now ~= Case[3] or Later ~= Case[3] or Fired ~= Case[4] then
+		table.insert(Failures, `{Case[1]}: before {Before}, taken {Taken}, then {Now}, later {Later}, fired {Fired}`)
+	end
+	Box:ReleaseFocus()
+	Other:ReleaseFocus()
+	Box:Destroy()
+	Other:Destroy()
+	Flush()
+end
+assert(#Failures == 0, table.concat(Failures, " | "))
+"##,
+    );
+}
+
+/// UserInputService.JumpRequest, which r-engine fires, comes once as the player's own Humanoid's Jump comes on (Studio 0.751, recording
+/// loopback/ri2_jump_request)
 #[test]
 fn a_jump_request_is_the_players_own_jump() {
     let (lua, engine) = start_with(800.0, 600.0, "play", None);

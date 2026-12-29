@@ -78,8 +78,6 @@ pub struct TextState {
     /// A caret on the place of whitespace a wrapped line carried to the next line (`Places::opens`) that Up / Down or a
     /// click put there: it shows at that next line's start, where any other move shows it at the previous line's end
     opener: Cell<Option<(InstanceId, f64)>>,
-    /// A script took the focused box's caret (CursorPosition -1): [`without_caret`]
-    no_caret: Cell<bool>,
 }
 
 // Undo and redo, measured in a 0.747 client (keys injected into a focused box, every case in a fresh box and twice;
@@ -285,7 +283,7 @@ fn set_cursor_with(cx: &Cx, id: InstanceId, cursor: f64, selection: Option<f64>,
     }
     let n = &cx.i.n;
     cx.i.text.opener.set(None);
-    cx.i.text.no_caret.set(false);
+    cx.engine.state.borrow_mut().caret_taken = false;
     internally(cx, || {
         if cx.number(id, n.CursorPosition) != Some(cursor) {
             cx.set(id, n.CursorPosition, Value::Number(cursor));
@@ -655,15 +653,21 @@ fn on_opener(text: &TextState, id: InstanceId, cursor: f64) -> bool {
 
 pub(crate) fn focus(cx: &Cx, id: InstanceId, capture: bool, input_object: Option<InstanceId>) {
     let current = focused_box(cx);
-    if current == Some(id) {
+    // (a box whose caret a script took has no focus to lose, and gets it anew: `without_caret`)
+    let taken = without_caret(cx);
+    if current == Some(id) && !taken {
         return;
     }
     if let Some(current) = current {
-        unfocus(cx, current, false, input_object, !capture);
+        if taken {
+            cx.i.text.drag_anchor.set(None);
+            cx.repaint(current);
+        } else {
+            unfocus(cx, current, false, input_object, !capture);
+        }
     }
     let n = &cx.i.n;
     cx.i.text.focused.set(Some(id));
-    cx.i.text.no_caret.set(false);
     crate::engine::layout::set_focused_box(cx.engine, Some(id));
     cx.i.text.holds_mouse.set(true);
     cx.i.text.last_blink_visible.set(None);
@@ -760,11 +764,17 @@ pub(crate) fn release(cx: &Cx) {
 
 // Keyboard
 
-/// Whether a script took the focused box's caret by writing CursorPosition -1. Measured in Studio 0.751 play tests (recording
-/// loopback/ri2_textbox_no_caret): the box reads as not focused (IsFocused, GetFocusedTextBox) with no FocusLost, typed text goes
-/// nowhere, and the next editing key finds the caret at the text's end, nothing selected, and the box focused again.
-pub(crate) fn without_caret(input: &Input) -> bool {
-    input.text.focused.get().is_some() && input.text.no_caret.get()
+/// Whether a script took the focused box's caret by writing CursorPosition -1 (r-engine keeps the mark beside the focus). Measured in
+/// Studio 0.751 play tests (recordings loopback/ri2_textbox_no_caret and r-engine's loopback/textbox_caret_taken): the box reads as not
+/// focused (IsFocused, GetFocusedTextBox) with no FocusLost, typed text goes nowhere, ReleaseFocus does nothing, another box's
+/// CaptureFocus fires no FocusLost on it and its own fires Focused again. A caret written back gives the focus back with no event, and
+/// the next editing key finds the caret at the text's end, nothing selected, and the box focused again.
+pub(crate) fn without_caret(cx: &Cx) -> bool {
+    caret_taken(cx.i, &cx.engine.state.borrow())
+}
+
+pub(crate) fn caret_taken(input: &Input, state: &State) -> bool {
+    input.text.focused.get().is_some() && state.caret_taken
 }
 
 fn selection(cx: &Cx, id: InstanceId) -> Option<(f64, f64)> {
@@ -818,7 +828,7 @@ fn editable(cx: &Cx, id: InstanceId) -> bool {
 /// carriage returns and newlines in a single-line box too (measured: "\n", "\r" and "\r\n" sent as text input
 /// are inserted as they are); the Return key is what submits one.
 pub(crate) fn type_text(cx: &Cx, typed: &[u8]) {
-    if without_caret(cx.i) {
+    if without_caret(cx) {
         return;
     }
     insert_text(cx, typed, false);
@@ -928,7 +938,7 @@ pub(crate) fn key(cx: &Cx, key_name: &str, modifiers: &Modifiers, input_object: 
     let len = value.len() as f64;
     let edits = matches!(key_name, "Return" | "KeypadEnter" | "Backspace" | "Delete" | "Left" | "Right" | "Home" | "End" | "Up" | "Down")
         || modifiers.ctrl && matches!(key_name, "A" | "C" | "X" | "V" | "Y" | "Z");
-    if edits && without_caret(cx.i) {
+    if edits && without_caret(cx) {
         set_cursor(cx, id, len + 1.0, Some(-1.0));
     }
     let cursor = cx.number(id, n.CursorPosition).unwrap_or(len + 1.0);
@@ -1096,7 +1106,7 @@ fn selection_rects(geo: &Geometry, from: f64, to: f64, opener: Option<f64>) -> V
 /// blinking on virtual time.
 pub(crate) fn visual(input: &Input, engine: &Engine, state: &State, layout: &Layout, id: InstanceId) -> Option<Map<String, Json>> {
     let focused = input.text.focused.get()?;
-    if focused != id || without_caret(input) || state.dom.get(id).is_none_or(|i| i.has(flags::DESTROYED)) {
+    if focused != id || caret_taken(input, state) || state.dom.get(id).is_none_or(|i| i.has(flags::DESTROYED)) {
         return None;
     }
     let geo = geometry_of(input, engine, state, layout, id)?;
@@ -1206,13 +1216,16 @@ pub(crate) fn install(behaviors: &mut Behaviors, text_box: ClassId, input: &Rc<I
     let i = input.clone();
     behaviors.add_method(text_box, n.ReleaseFocus, Rc::new(move |lua, engine, id, args| {
         let cx = Cx { lua, engine, i: &i };
+        if without_caret(&cx) {
+            return Ok(none());
+        }
         unfocus(&cx, id, matches!(args.get(1), LuaValue::Boolean(true)), None, true);
         i.sync_pins(engine);
         Ok(none())
     }));
     let i = input.clone();
     behaviors.add_method(text_box, n.IsFocused, Rc::new(move |_, engine, id, _| {
-        let focused = i.focused_text_box(engine) == Some(id) && !without_caret(&i);
+        let focused = i.focused_text_box(engine) == Some(id) && !caret_taken(&i, &engine.state.borrow());
         Ok(values([LuaValue::Boolean(focused)]))
     }));
     // Measured: both keep -1 and clamp to 1 .. #Text + 1 (100 -> 14 for a 13-byte text; Studio 0.751, recording
@@ -1242,7 +1255,7 @@ pub(crate) fn install(behaviors: &mut Behaviors, text_box: ClassId, input: &Rc<I
             cx.i.text.opener.set(None);
             cx.set(id, name, Value::Number(number));
             if focused_box(&cx) == Some(id) {
-                cx.i.text.no_caret.set(number == -1.0);
+                engine.state.borrow_mut().caret_taken = number == -1.0;
                 reset_blink(&cx, id);
                 // Measured: a script's caret write ends the undo run, an unchanged value too
                 history_break(&cx, id);
