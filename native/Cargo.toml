@@ -83,13 +83,13 @@ r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", r
 # `r-interface play`'s world (src/play/): r-object's renderer and its live scene, drawing on the window's device
 # (both on wgpu 27), at a commit of its private repository that the public one holds; none of its default features (the
 # team's x264 and collision view)
-r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "10087d93f60ca90f08eca7b0461f38d3b9e9d742", default-features = false, optional = true }
+r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "06f44c32a49f932d7ede102c6ac1f42655850189", default-features = false, optional = true }
 # The pace of the downloads from Roblox, one for the process and the same as r-object's
 # (RateLimit::shared): always at r-object's rev
-r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "10087d93f60ca90f08eca7b0461f38d3b9e9d742", optional = true }
+r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "06f44c32a49f932d7ede102c6ac1f42655850189", optional = true }
 # DDS textures (Studio's built-in particle textures, a ParticleEmitter2D's default among them: assets.rs decode_bytes): r-object's
 # decoder, at r-object's rev, which r-object already builds (no new crate)
-r-object-image = { git = "https://github.com/Anime-Vanguards/r-object", rev = "10087d93f60ca90f08eca7b0461f38d3b9e9d742", optional = true }
+r-object-image = { git = "https://github.com/Anime-Vanguards/r-object", rev = "06f44c32a49f932d7ede102c6ac1f42655850189", optional = true }
 # `r-interface play`'s gamepads (src/play/window.rs): buttons and sticks on Windows, macOS and Linux (MIT OR Apache-2.0)
 gilrs = { version = "0.11.0", optional = true }
 rbx_binary = "2.0.1"
@@ -160,10 +160,13 @@ syn = { version = "2", features = ["full", "visit"] }
 [patch.crates-io]
 luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "1f4de01381095650a7003f14d11039300781a2a5" }
 mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "1f4de01381095650a7003f14d11039300781a2a5" }
-# r-object's rbx_dom_weak: 4.2.0, where a copy of a document shares the instances neither has changed (its vendor/rbx_dom_weak).
-# It saves memory; r-object builds with the published crate too. Not at r-object's rev: since its 87bcddda52, where instances
-# also share values, `Instance::properties` has no `iter_mut`, which r-engine's project/received.rs calls
-rbx_dom_weak = { git = "https://github.com/Anime-Vanguards/r-object", rev = "592b7324e22c92d09eda3466762f3097923b9f36" }
+# r-object's copies of the crates that read places and models, at r-object's rev (its vendor folder says what each changes).
+# rbx_dom_weak: a copy of a document shares the instances neither has changed, and instances share the values they have in
+# common. It saves memory; r-object builds with the published crate too
+rbx_dom_weak = { git = "https://github.com/Anime-Vanguards/r-object", rev = "06f44c32a49f932d7ede102c6ac1f42655850189" }
+# Limit reservations from counts in a chunk (rbx_binary) and grow attribute buffers as bytes arrive (rbx_types)
+rbx_binary = { git = "https://github.com/Anime-Vanguards/r-object", rev = "06f44c32a49f932d7ede102c6ac1f42655850189" }
+rbx_types = { git = "https://github.com/Anime-Vanguards/r-object", rev = "06f44c32a49f932d7ede102c6ac1f42655850189" }
 
 # `--release` is the everyday build (the app, agents, tests): full optimisation, incremental, many codegen
 # units, so an edit rebuilds in seconds. `lto = false` keeps cargo's ThinLTO across each crate's own codegen
