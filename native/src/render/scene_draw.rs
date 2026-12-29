@@ -4022,7 +4022,10 @@ impl DrawPreparer {
             let opacity = (1. - number(&shadow["transparency"], 0.)).clamp(0., 1.);
             let width = number(&shadow["blur"], 0.).max(0.) * self.text_scale;
             let k = self.scale / self.text_scale;
-            let quads = match super::text::text_shadow(node, scene.fonts(), assets, self.text_scale, rgb, opacity, width) {
+            // (the Offset, fraction and all, is rounded with the letters; a turned label's turns with it: text.rs text_shadow)
+            let offset = [component(&shadow["offset"], 0, 0.), component(&shadow["offset"], 1, 0.)];
+            let by = if node["matrix"].is_array() { super::text::turned_offset(node, offset) } else { [0.; 2] };
+            let quads = match super::text::text_shadow(node, scene.fonts(), assets, self.text_scale, rgb, opacity, width, offset.map(|v| v / k)) {
                 Ok(quads) => quads,
                 Err(_) if assets.pending_count() > 0 => {
                     self.text_errored = true;
@@ -4035,7 +4038,6 @@ impl DrawPreparer {
                 }
                 Err(e) => return Err(e.into()),
             };
-            let by = [component(&shadow["offset"], 0, 0.).trunc(), component(&shadow["offset"], 1, 0.).trunc()];
             for q in quads {
                 let id = self.upload_shared(q.width, q.height, &q.rgba, TextureClass::Shadow);
                 let q = magnified(q, k);

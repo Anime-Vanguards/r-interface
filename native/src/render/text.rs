@@ -1141,6 +1141,35 @@ fn decorations(text: &Value, fonts: &Value, lines: &[Line], scale: f64) -> Vec<D
     }
     out
 }
+/// Moves a text shadow's letters by its Offset, `[dx, dy]` device px, at the device scale `scale`. Measured in Studio 0.751 at
+/// 1x, 1.5x and 3x (recording ui-draw/text-shadow-offsets: sixteenths of a px on both axes, both ways): a letter's exact pen and
+/// the whole Offset are added up before the pen is rounded, so the letters of a word can step at different Offsets. The pen is
+/// rounded as every edge is, snap_device (ui-draw/text-shadow-ties-1x, -15x and -3x: Offsets 1/4096 px apart). A glow's letters
+/// (`glowing`) keep the fraction: the edges of its quads are what is rounded (field_quad), each by itself.
+fn move_letters(placed: &mut [Placement], [dx, dy]: [f64; 2], scale: f64, glowing: bool) {
+    let device = |edge| super::geometry::snap_device(edge, scale);
+    for p in placed {
+        let pen = p.exact.unwrap_or_else(|| p.x + p.quarter.map_or(0.0, |quarter| quarter as f64 / 4.0));
+        let step = device(pen + dx) - snap(pen);
+        p.x += step;
+        p.past += dx - step;
+        if let Some([_, _, past]) = &mut p.part {
+            *past += dx - step;
+        }
+        p.exact = Some(pen + dx);
+        p.baseline += if glowing || p.field.is_some() { dy } else { device(dy) };
+    }
+}
+/// Moves a text shadow's underlines and strikethroughs by its Offset: each edge is rounded where it comes to lie (recording
+/// ui-draw/text-shadow-offsets-2)
+fn move_lines(lines: &mut [DecorationRect], [dx, dy]: [f64; 2], scale: f64) {
+    for line in lines {
+        for (i, by) in [dx, dy, dx, dy].into_iter().enumerate() {
+            line.rect[i] += super::geometry::snap_device(line.exact[i] + by, scale) - snap(line.exact[i]);
+            line.exact[i] += by;
+        }
+    }
+}
 fn quads(
     node: &Value,
     fonts: &Value,
@@ -1157,13 +1186,22 @@ fn quads_memo(
     mut memo: Option<&mut GlyphMemo>,
 ) -> Result<Vec<Quad>, TextError> {
     let text = &node["text"];
-    let (placements, lines) = placements(text, fonts, node["matrix"].is_array(), scale);
+    let (mut placements, lines) = placements(text, fonts, node["matrix"].is_array(), scale);
+    // (a text shadow's Offset: text_shadow)
+    let shift = text["shift"].is_array().then(|| [num(&text["shift"][0], 0.0), num(&text["shift"][1], 0.0)]);
+    if let Some(shift) = shift {
+        move_letters(&mut placements, shift, scale, false);
+    }
     let gradient = &node["gradient"];
     let rect =
         std::array::from_fn(|i| ((num(&node["rect"][i], 0.0) as f32) * (scale as f32)) as f64);
     let mut marks = Vec::new();
     let mut decor = Vec::new();
-    for d in decorations(text, fonts, &lines, scale) {
+    let mut rules = decorations(text, fonts, &lines, scale);
+    if let Some(shift) = shift {
+        move_lines(&mut rules, shift, scale);
+    }
+    for d in rules {
         let run = &text["runs"][d.run];
         if d.kind == Decoration::Mark {
             marks.push(rect_quad(d.rect, color(&run["mark"]["color"], [0.0; 3]), alpha(&run["mark"]), gradient, rect)?);
@@ -2697,12 +2735,20 @@ fn coverage_distances(coverage: &[f64], w: usize, h: usize, pad: usize) -> Resul
     }
     Ok(out)
 }
+/// Where a turned node's matrix takes `offset`, device px along the node's own axes
+pub fn turned_offset(node: &Value, [x, y]: [f64; 2]) -> [f64; 2] {
+    let m = |i: usize, or: f64| num(&node["matrix"][i], or);
+    [m(0, 1.0) * x + m(2, 0.0) * y, m(1, 0.0) * x + m(3, 1.0) * y]
+}
 /// A UIShadow with Mode = Text (Studio 0.747, fixtures/shadow-probe-text.luau and -text2): the label's
 /// glyphs in the shadow's colour and transparency, whatever the text's own colour, transparency, gradient
 /// and strokes. `width` 0 (BlurRadius 0) is the text's own raster; above 0 each glyph glows from its distance
 /// field texture and each underline and strikethrough from its rect (field_glow), or, while a glyph's field is
 /// not in the atlas, from the glyphs' coverage, through shadows.rs Glow alike. The quads are placed like prep_text's; a glow
-/// is one unrotated layer.
+/// is one unrotated layer. `offset` is the shadow's Offset in device px (a UIScale scales it, the device scale does not): an
+/// upright label's letters are rounded with it (move_letters); a turned label's shadow moves along the label's own axes by all of
+/// it (recording ui-draw/text-shadow-offsets-2), and the caller draws the quads by turned_offset further.
+#[allow(clippy::too_many_arguments)]
 pub fn text_shadow(
     node: &Value,
     fonts: &Value,
@@ -2711,11 +2757,20 @@ pub fn text_shadow(
     rgb: [f64; 3],
     opacity: f64,
     width: f64,
+    offset: [f64; 2],
 ) -> Result<Vec<TextQuad>, TextError> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err(TextError("invalid text device scale".into()));
     }
     let mut plain = node.clone();
+    let turned = node["matrix"].is_array();
+    if turned {
+        let by = turned_offset(node, offset);
+        for (at, by) in [(4, by[0]), (5, by[1])] {
+            plain["matrix"][at] = serde_json::json!(num(&node["matrix"][at], 0.0) + by / scale);
+        }
+    }
+    let shift = (!turned && offset != [0.0; 2]).then_some(offset);
     plain["gradient"] = Value::Null;
     plain["strokes"] = Value::Null;
     plain["selection"] = Value::Null;
@@ -2724,6 +2779,9 @@ pub fn text_shadow(
     if let Some(text) = plain["text"].as_object_mut() {
         text.insert("color".into(), Value::Array(straight));
         text.insert("transparency".into(), serde_json::json!(0.0));
+        if let Some(shift) = shift {
+            text.insert("shift".into(), serde_json::json!(shift));
+        }
         text.remove("stroke");
         if let Some(runs) = text.get_mut("runs").and_then(Value::as_array_mut) {
             for run in runs {
@@ -2759,11 +2817,15 @@ pub fn text_shadow(
     }
     // The glow's glyphs: the unhinted outlines at the text's pens (an atlas built before they were
     // wanted: the text's own bitmaps)
-    let (placed, lines) = placements(&plain["text"], fonts, node["matrix"].is_array(), scale);
+    let (mut placed, lines) = placements(&plain["text"], fonts, turned, scale);
     // (the decorations from the label's own runs: the shadow's copy has no marks)
-    let decor = decorations(&node["text"], fonts, &lines, scale);
+    let mut decor = decorations(&node["text"], fonts, &lines, scale);
+    if let Some(shift) = shift {
+        move_letters(&mut placed, shift, scale, true);
+        move_lines(&mut decor, shift, scale);
+    }
     // (a turned label's device matrix, as prep_text draws its glyphs under)
-    let matrix = node["matrix"].is_array().then(|| super::geometry::node_transform(node, [0.0; 2], scale));
+    let matrix = turned.then(|| super::geometry::node_transform(&plain, [0.0; 2], scale));
     if let Some(quads) = field_glow(&placed, &plain["text"], fonts, assets, (rgb, opacity, width, scale), &decor, matrix)? {
         return Ok(quads);
     }
@@ -3527,6 +3589,30 @@ mod tests {
         // TextSize 56 at 1.5x: 1.5 px a texel puts every corner on a whole pixel already
         assert_eq!(field_quad(15.0, 236.0, &field, 1.5, false), field_quad(15.0, 236.0, &field, 1.5, true));
     }
+    /// The step of 1/4096 px at which a text shadow's letter reaches the next pixel, in Studio 0.751: "H" with its Offset at
+    /// 1.5 px + (step - 16) / 4096, to the right and down (recordings ui-draw/text-shadow-ties-1x, -15x and -3x)
+    #[test]
+    fn a_text_shadows_offset_is_rounded_as_an_edge_is() {
+        let fonts = serde_json::json!([{"file":"Arimo-Regular.ttf","ascender":1854,"descender":-434,"lineGap":67,"sizeUnits":2355,"unitsPerEm":2048,"weight":400}]);
+        // (the letters' pens and their whole pixels)
+        let text = serde_json::json!({"size":24,"lines":[{"x":0,"px":0,"top":0,"glyphs":[[0,43,0,20.0],[0,44,10,20.0]],"pens":[0,10.4]}]});
+        let at = |scale: f64, offset: [f64; 2]| {
+            let (mut placed, _) = placements(&text, &fonts, false, scale);
+            let before = (placed[0].x, placed[0].baseline);
+            move_letters(&mut placed, offset, scale, false);
+            ([placed[0].x - before.0, placed[0].baseline - before.1], placed[1].x)
+        };
+        for (scale, first) in [(1.0, 12), (1.5, 10), (3.0, 4)] {
+            for step in 0..=32 {
+                let (offset, whole) = (1.5 + (step - 16) as f64 / 4096.0, if step < first { 1.0 } else { 2.0 });
+                assert_eq!((at(scale, [offset, 0.0]).0, at(scale, [0.0, offset]).0), ([whole, 0.0], [0.0, whole]), "step {step} at {scale}x");
+            }
+        }
+        // Each letter by its own pen: 0.25 px moves the one at 10.4 and leaves the one at 0
+        assert_eq!(at(1.5, [0.25, 0.0]), ([0.0, 0.0], 11.0));
+        assert_eq!(at(1.5, [-0.5, -0.5]), ([0.0, 0.0], 10.0));
+        assert_eq!(at(1.5, [-0.625, -0.625]), ([-1.0, -1.0], 10.0));
+    }
     /// The part of a field's quad that is drawn (lit_quad) leaves out dark pixels only: every texel past it, and the one the
     /// sampling mixes in at its edge, is past the glow's reach
     #[test]
@@ -3594,7 +3680,7 @@ mod tests {
         let ppem = |size: f64| (size + 1.0) * 2048.0 / 2355.0;
         let glow = |size: f64, glyphs: Value, assets: &AssetStore, blur: f64, scale: f64| {
             let node = serde_json::json!({"text":{"size":size,"lines":[{"x":0,"px":10,"top":0,"glyphs":glyphs}]}});
-            let quads = text_shadow(&node, &fonts, assets, scale, [255.0; 3], 1.0, blur).unwrap();
+            let quads = text_shadow(&node, &fonts, assets, scale, [255.0; 3], 1.0, blur, [0.0; 2]).unwrap();
             assert_eq!(quads.len(), 1);
             quads.into_iter().next().unwrap()
         };
@@ -3647,7 +3733,7 @@ mod tests {
             let rows: Vec<Value> = placed.iter().map(|p| serde_json::json!({"key":[unhinted_keys(p)[0].0],"x":0,"y":0,"w":4,"h":4,"left":0,"top":4})).collect();
             let mut assets = AssetStore::new(std::env::temp_dir(), true);
             assets.deliver_glyph_page("glyph-page:0:1", Value::Array(rows));
-            text_shadow(&node, &fonts, &assets, 1.0, [255.0; 3], 1.0, 100_000.0).map(|quads| quads.iter().map(|q| (q.x, q.y, q.width, q.height, q.rgba.to_vec())).collect::<Vec<_>>())
+            text_shadow(&node, &fonts, &assets, 1.0, [255.0; 3], 1.0, 100_000.0, [0.0; 2]).map(|quads| quads.iter().map(|q| (q.x, q.y, q.width, q.height, q.rgba.to_vec())).collect::<Vec<_>>())
         };
         let alone = glow(&[[0, 43, 0]]).unwrap();
         assert_eq!(alone.len(), 1);
@@ -3730,7 +3816,7 @@ mod tests {
             let node = serde_json::json!({"text":{"size":size,"runs":[{"underline":!strike,"strike":strike}],"lines":[{
                 "x":0,"px":0,"top":0,"shown":0,"glyphs":[[0,2,0,(size + 1.0) / 1.2,0]],"runs":[[0,0,(width + 0.5).floor()]],"ends":[width]
             }]}});
-            let quads = text_shadow(&node, &fonts, &assets, scale, [255.0; 3], 1.0, blur * scale).unwrap();
+            let quads = text_shadow(&node, &fonts, &assets, scale, [255.0; 3], 1.0, blur * scale, [0.0; 2]).unwrap();
             assert_eq!(quads.len(), 1);
             let (quad, thick) = (&quads[0], (text_size / 20.0).ceil() * scale);
             let middle = if strike { (size / 2.0).ceil() + 1.0 + thick / 2.0 } else { size - thick / 2.0 };
