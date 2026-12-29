@@ -165,8 +165,7 @@
 		"note": "TimePosition is read by \"Pause keeps TimePosition and Resume continues\"."
 	},
 	"Sound/Looped repeats and DidLoop fires": {
-		"sound": true,
-		"note": "The line has DidLoop's first argument, the sound's id. Its second, how many times the Sound has looped, isn't in the recording, so it isn't compared."
+		"sound": true
 	},
 	"Sound/PlaybackSpeed 2 halves the time to Ended": {
 		"tol": 0.1,

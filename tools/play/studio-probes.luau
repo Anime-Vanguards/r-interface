@@ -732,9 +732,13 @@ Probe("Sound", "Looped repeats and DidLoop fires", SOUND, "none", function()
 	S.Looped = true
 	S.Parent = SoundService
 	S:Play()
-	local Count = S.DidLoop:Wait()
+	local Out = {}
+	for Loop = 1, 2 do
+		local Id, Count = S.DidLoop:Wait()
+		table.insert(Out, string.format("%s %s", tostring(Id), tostring(Count)))
+	end
 	S:Stop()
-	return "loops " .. tostring(Count)
+	return "loops " .. table.concat(Out, ", ")
 end)
 Probe("Sound", "PlaybackSpeed 2 halves the time to Ended", SOUND, "none", function()
 	local S = Instance.new("Sound")

@@ -516,12 +516,12 @@
 			]
 		},
 		"Sound/Looped repeats and DidLoop fires": {
-			"line": "loops rbxasset://sounds/electronicpingshort.wav",
-			"source": "studio-automation automation/client/play_probe_062/20261218T124205Z",
+			"line": "loops rbxasset://sounds/electronicpingshort.wav 1, rbxasset://sounds/electronicpingshort.wav 2",
+			"source": "studio-automation automation/client/play_probe_062/20261229T020753Z",
 			"studio": "Roblox Studio 0.751.0.7511587",
 			"recordings": [
-				"automation/client/play_probe_062/20261218T124205Z",
-				"automation/client/play_probe_062/20261218T154237Z"
+				"automation/client/play_probe_062/20261229T020753Z",
+				"automation/client/play_probe_062/20261229T020810Z"
 			]
 		},
 		"Sound/PlaybackSpeed 2 halves the time to Ended": {
