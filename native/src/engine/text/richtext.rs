@@ -320,31 +320,23 @@ fn text_of(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// Resolves a `<font face="...">` value. Measured: Enum.Font names ("Gotham", "GothamBold", "Arial")
-/// and shipped family names ("Montserrat") are valid; anything else ("GothamSSm") invalidates the
-/// whole text, which then shows raw.
-fn resolve_face(fonts: &mut FontRegistry, name: &[u8]) -> Option<(String, Option<f64>, Option<String>)> {
-    let name = text_of(name);
-    if let Some((family, weight, style)) = fonts.enum_face(&name) {
-        return Some((family, Some(weight), Some(style)));
-    }
-    let compact: String = name.chars().filter(|&ch| !(ch.is_ascii() && is_space(ch as u8))).collect();
-    let uri = format!("rbxasset://fonts/families/{compact}.json");
-    if fonts.has_family(&uri) {
-        return Some((uri, None, None));
-    }
-    None
+/// Resolves a `<font face="...">` value. Measured (sim client 0.751, ui-text/rich-face-names, 136 names): the names of
+/// Enum.Font are valid, including legacy names, case and all ("Gotham", "Montserrat", "Arial"; not "Unknown"). Anything else invalidates the whole
+/// text, which then shows raw: also a family Roblox ships that Enum.Font has no name for ("SourceSansPro",
+/// "PressStart2P") and a family's own name with its spaces ("Indie Flower").
+fn resolve_face(fonts: &FontRegistry, name: &[u8]) -> Option<(String, f64, String)> {
+    fonts.enum_face(&text_of(name))
 }
 
 /// The family a `<font family="...">` names: a content id, or the bare name of a family Roblox ships ("Michroma";
-/// Studio 0.751, ui-richtext/tags-font FamilyBareName: as wide as `<font face="Michroma">`).
-fn family_of(name: &[u8]) -> String {
+/// Studio 0.751, ui-richtext/tags-font FamilyBareName: as wide as `<font face="Michroma">`). The name is the family
+/// file's, so one with spaces ("Indie Flower") is an unknown family (sim client 0.751, ui-text/rich-face-names).
+fn family_of(fonts: &FontRegistry, name: &[u8]) -> String {
     let name = text_of(name);
     if name.contains("://") {
         return name;
     }
-    let compact: String = name.chars().filter(|&ch| !(ch.is_ascii() && is_space(ch as u8))).collect();
-    format!("rbxasset://fonts/families/{compact}.json")
+    fonts.family_uri(&name)
 }
 
 /// `RichText.Parse`. Markup a client rejects makes it show the raw source, which callers handle through the returned
@@ -448,11 +440,11 @@ pub fn parse(fonts: &mut FontRegistry, source: &[u8]) -> (Vec<Run>, bool) {
                     if let Some(face) = attribute(attributes, b"face") {
                         let (family, weight, style) = resolve_face(fonts, face).ok_or(())?;
                         next.family = Some(family);
-                        next.face_weight = weight;
-                        next.font_style = style;
+                        next.face_weight = Some(weight);
+                        next.font_style = Some(style);
                     }
                     if let Some(family) = attribute(attributes, b"family") {
-                        next.family = Some(family_of(family));
+                        next.family = Some(family_of(fonts, family));
                     }
                     if let Some(weight) = attribute(attributes, b"weight") {
                         next.weight = Some(number_value(weight).or_else(|| weight_keyword(weight)).ok_or(())?);
@@ -965,6 +957,14 @@ mod tests {
             ("<font weight=\"Bold\">A</font>W", "AW"),
             ("<font weight=\"700\">A</font>W", "AW"),
             ("<font face=\"Nope\">A</font>W", "<font face=\"Nope\">A</font>W"),
+            ("<font face=\"IndieFlower\">A</font>W", "AW"),
+            ("<font face=\"Montserrat\">A</font>W", "AW"),
+            ("<font face=\"montserrat\">A</font>W", "<font face=\"montserrat\">A</font>W"),
+            ("<font face=\"Indie Flower\">A</font>W", "<font face=\"Indie Flower\">A</font>W"),
+            ("<font face=\"indieflower\">A</font>W", "<font face=\"indieflower\">A</font>W"),
+            ("<font face=\"SourceSansPro\">A</font>W", "<font face=\"SourceSansPro\">A</font>W"),
+            ("<font face=\"Unknown\">A</font>W", "<font face=\"Unknown\">A</font>W"),
+            ("<font family=\"Indie Flower\">A</font>W", "AW"),
             ("<font family=\"rbxasset://fonts/families/Nope.json\">A</font>W", "AW"),
             ("<font size=\"30px\">A</font>W", "<font size=\"30px\">A</font>W"),
             ("<font size=\" 30\">A</font>W", "AW"),
@@ -1001,6 +1001,7 @@ mod tests {
         }
         // Only lowercase names format; attributes are matched by exact name, the first of a repeated one counts
         let style = |fonts: &mut FontRegistry, source: &str| parse(fonts, source.as_bytes()).0.first().unwrap().style.clone();
+        assert_eq!(style(&mut fonts, r#"<font family="Indie Flower">A</font>"#).family.as_deref(), Some("rbxasset://fonts/families/Indie Flower.json"));
         assert!(!style(&mut fonts, "<B>AW</B>").bold);
         assert_eq!(style(&mut fonts, "<font SIZE=\"30\">A</font>V").size, None);
         assert_eq!(style(&mut fonts, "<font size=\"30\" size=\"20\">A</font>V").size, Some(30.0));

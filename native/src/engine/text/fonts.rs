@@ -594,16 +594,30 @@ impl FontRegistry {
 
     /// `Fonts.EnumFace`: family, weight and style of an Enum.Font name.
     pub fn enum_face(&self, name: &str) -> Option<(String, f64, String)> {
-        let face = self.enum_faces.get(name)?;
+        let face = self.enum_faces.get(name).or_else(|| {
+            // Legacy names such as Montserrat (Gotham) are accepted too, though GetEnumItems omits them.
+            let reflection = r_engine::Reflection::shared().ok()?;
+            let item = *reflection.enum_by_name("Font")?.by_name.get(name)?;
+            self.enum_faces.get(&*reflection.enum_items[item as usize].name)
+        })?;
         let family = face.first().cloned().unwrap_or_default();
         let weight = face.get(1).and_then(|weight| weight_name(weight)).unwrap_or(400.0);
         let style = face.get(2).map(|style| style.as_str()).unwrap_or("Normal").to_ascii_lowercase();
         Some((family, weight, style))
     }
 
-    /// `Fonts.HasFamily`: whether a family file ships with Studio / is cached (before redirects).
-    pub fn has_family(&mut self, uri: &str) -> bool {
-        self.resolve_uri(uri).is_some()
+    /// A bare rich-text family names a file. The client ignores case but keeps spaces.
+    pub fn family_uri(&self, name: &str) -> String {
+        let relative = format!("fonts/families/{name}.json");
+        if let (Some(content), Some(files)) = (&self.font_content, self.preloaded_sets.first()) {
+            let path = format!("{content}/{relative}");
+            if !files.contains(&path)
+                && let Some(file) = files.iter().find(|file| file.eq_ignore_ascii_case(&path))
+            {
+                return format!("rbxasset://{}", &file[content.len() + 1..]);
+            }
+        }
+        format!("rbxasset://{relative}")
     }
 
     /// `Fonts.ResolveUri`: local path of an rbxasset:// or rbxassetid:// URI.
@@ -819,6 +833,14 @@ fn font_asset(uri: &str) -> Option<AssetRef> {
 mod tests {
     use super::super::opentype::Script;
     use super::*;
+
+    #[test]
+    fn a_bare_family_ignores_case_but_keeps_spaces() {
+        let mut fonts = FontRegistry::new(FontPaths { cache: "example".into(), content_root: Some("example".into()), fonts: None });
+        fonts.preloaded_sets[0] = Arc::new(HashSet::from(["example/fonts/families/IndieFlower.json".into()]));
+        assert_eq!(fonts.family_uri("indieflower"), "rbxasset://fonts/families/IndieFlower.json");
+        assert_eq!(fonts.family_uri("Indie Flower"), "rbxasset://fonts/families/Indie Flower.json");
+    }
 
     /// A font that kept only its layout tables shapes as the whole file does, on the test font and on every font of an
     /// installed Studio: each default and optional feature, kerning, and the texts HarfBuzz shapes, which read the file again.
