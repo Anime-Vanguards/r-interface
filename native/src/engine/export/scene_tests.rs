@@ -202,6 +202,12 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
     env.raw_set("LeftOut", lua.create_function(|lua, (node, width, height): (LuaValue, f64, f64)| {
         Ok(crate::render::geometry::left_out(&lua.from_value(node)?, Some([width, height])))
     })?)?;
+    env.raw_set("TextStrokes", lua.create_function(|lua, (node, run): (LuaValue, usize)| {
+        to_lua(lua, &serde_json::json!(crate::render::text::stroke_colors(&lua.from_value(node)?, run)))
+    })?)?;
+    env.raw_set("SeenColors", lua.create_function(|lua, (node, field): (LuaValue, bool)| {
+        to_lua(lua, &serde_json::json!(crate::render::text::seen_colors(&lua.from_value(node)?, 1.25, field, [70.0, 74.0, 90.0])))
+    })?)?;
     {
         let engine = engine.clone();
         let f = lua.create_function(move |lua, dt: f64| crate::engine::scheduler::step_display_duration(lua, &engine, dt).map(|_| ()))?;
@@ -1268,6 +1274,92 @@ for Column, Read in { [4] = { 5, 59.9999695, 8, 159.999969 }, [5] = false } do
 	assert(if Read then Same(Scroll.read, Read) else Scroll.read == nil, `bar {Column}`)
 end
 "#,
+        &[],
+    );
+}
+
+/// A color emoji has no stroke of any kind: it shows at its text's own transparency alone, also with a stroke of 0 px, which draws
+/// the letter beside it once more (data/studio/emoji-strokes.json). The same in a BillboardGui, whose letters are drawn another way
+#[test]
+fn an_emoji_shows_as_studio_shows_it_whatever_its_stroke() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio");
+    let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join("emoji-strokes.json")).unwrap()).unwrap();
+    let texts = recorded["texts"].as_object().unwrap();
+    assert_eq!(texts.len(), 72);
+    let texts = texts.iter().map(|(name, colors)| format!("{name} = {},", colors.to_string().replace('[', "{").replace(']', "}"))).collect::<String>();
+    let build = std::fs::read_to_string(root.join("emoji-strokes.luau")).unwrap();
+    run(
+        options(1285.0, 650.0, 1.25),
+        &format!(
+            r#"
+local Build = (function()
+{build}
+end)()
+local Texts = {{ {texts} }}
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+Build(Root)
+local Wrong = {{}}
+local function Compare(Name, What, Ours, Studio)
+	for Channel = 1, 3 do
+		if math.abs(Ours[Channel] - Studio[Channel]) > 1 then
+			table.insert(Wrong, `{{Name}}'s {{What}} is {{table.concat(Ours, " ")}}, not {{table.concat(Studio, " ")}}`)
+			return
+		end
+	end
+end
+for _, Node in Check(Root, "strokes").nodes do
+	local Studio = Texts[Node.name]
+	if Studio then
+		local Screen = SeenColors(Node, false)
+		Compare(Node.name, "letter", Screen[1], Studio[1])
+		Compare(Node.name, "emoji", Screen[2], Studio[2])
+		Compare(Node.name, "emoji in a BillboardGui", SeenColors(Node, true)[2], Studio[2])
+		Texts[Node.name] = nil
+	end
+end
+assert(next(Texts) == nil, "a text is not exported")
+assert(#Wrong == 0, `{{#Wrong}} differ: {{table.concat(Wrong, "; ")}}`)
+"#
+        ),
+        &[],
+    );
+}
+
+/// Which strokes Studio draws around a text's letters (data/studio/text-strokes.json): every kind of UIStroke, alone and two in a
+/// row, with and without TextStroke, on a run in a `<stroke>` tag and on one beside it
+#[test]
+fn a_text_has_the_strokes_studio_draws() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio");
+    let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join("text-strokes.json")).unwrap()).unwrap();
+    let texts = recorded["texts"].as_object().unwrap();
+    assert_eq!(texts.len(), 170);
+    let texts = texts.iter().map(|(name, runs)| format!("{name} = {{ \"{}\", \"{}\" }},", runs[0].as_str().unwrap(), runs[1].as_str().unwrap())).collect::<String>();
+    let build = std::fs::read_to_string(root.join("text-strokes.luau")).unwrap();
+    run(
+        options(1285.0, 650.0, 1.25),
+        &format!(
+            r#"
+local Build = (function()
+{build}
+end)()
+local Texts = {{ {texts} }}
+local Colors = {{ red = {{ 220, 30, 30 }}, blue = {{ 30, 30, 220 }}, green = {{ 30, 200, 60 }}, yellow = {{ 250, 230, 20 }} }}
+local Root = Instance.new("ScreenGui", game:GetService("CoreGui"))
+Build(Root)
+local Wrong = {{}}
+for _, Node in Check(Root, "strokes").nodes do
+	for Run, Studio in Texts[Node.name] or {{}} do
+		local Drawn = TextStrokes(Node, Run - 1)
+		if not Same(Drawn, if Studio == "" then {{}} else {{ Colors[Studio] }}) then
+			table.insert(Wrong, `{{Node.name}} {{Run}}: {{#Drawn}} strokes, not "{{Studio}}"`)
+		end
+	end
+	Texts[Node.name] = nil
+end
+assert(next(Texts) == nil, "a text is not exported")
+assert(#Wrong == 0, `{{#Wrong}} runs differ: {{table.concat(Wrong, ", ")}}`)
+"#
+        ),
         &[],
     );
 }

@@ -505,6 +505,7 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
     }
     let mut corner: Option<Json> = None;
     let mut strokes: Vec<(f64, Json)> = Vec::new();
+    let mut text_stroked = false;
     let mut shadows = Vec::new();
     let mut fill_gradient: Option<Json> = None;
     let mut visit = |child: PartRef<'_>, class: ClassId| {
@@ -522,6 +523,13 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
             }
             corner = Some(if radii[1] == radii[0] && radii[2] == radii[0] && radii[3] == radii[0] { number(radii[0]) } else { numbers(&radii) });
         } else if class == ctx.c.ui_stroke {
+            let apply_mode = ctx.enum_name(ctx.get(child, K::ApplyStrokeMode as NameId));
+            let on_text = apply_mode == Some("Contextual") && record.text.is_some();
+            // A text has one Contextual stroke, its first child of the kind, whatever the ZIndexes, also while that one is
+            // disabled (data/studio/text-strokes.json)
+            if on_text && std::mem::replace(&mut text_stroked, true) {
+                return;
+            }
             if !ctx.enabled(child) {
                 return;
             }
@@ -556,8 +564,6 @@ fn decorations(ctx: &Ctx, id: InstanceId, record: &Record, node: &mut Map<String
             let sizing = ctx.enum_name(ctx.get(child, K::StrokeSizingMode as NameId));
             let thickness = f32r(ctx.number(child, K::Thickness as NameId).unwrap_or(1.0));
             let border_offset = ctx.get(child, K::BorderOffset as NameId).and_then(Value::as_udim);
-            let apply_mode = ctx.enum_name(ctx.get(child, K::ApplyStrokeMode as NameId));
-            let on_text = apply_mode == Some("Contextual") && record.text.is_some();
             let reference = if sizing != Some("ScaledSize") {
                 record.scale
             } else if on_text {

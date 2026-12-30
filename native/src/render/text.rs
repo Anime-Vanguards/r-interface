@@ -454,6 +454,8 @@ struct GlyphDraw<'a> {
     stroke: f64,
     join: Option<&'static str>,
     offset: [f64; 2],
+    /// A stroke, which is drawn behind the fill: a color glyph has none
+    behind: bool,
     color: [f64; 3],
     alpha: f64,
     gradient: &'a Value,
@@ -486,14 +488,17 @@ fn glyph_draws<'a>(
         "bevel" => Some("bevel"),
         _ => None,
     };
-    for stroke in arr(&node["strokes"])
-        .iter()
-        .filter(|s| s["mode"].as_str() == Some("Contextual"))
-    {
-        let radius = stroke_radius(stroke, scale);
-        if radius <= 0.0 || (!intrinsic && alpha(stroke) <= 0.0) {
-            continue;
-        }
+    let contextual = || arr(&node["strokes"]).iter().filter(|s| s["mode"].as_str() == Some("Contextual") && n(s, "thickness", 0.0) > 0.0);
+    // The radius and joins a stroke is drawn with. A radius of 0 px still draws the letters in the stroke's color behind the
+    // fill, from the fill's own glyphs (required already, and without joins): their edges show it. A tag of a negative
+    // thickness draws as one of 0 does (data/studio/text-strokes.json)
+    let drawn = |stroke: &Value| {
+        let radius = stroke_radius(stroke, scale).max(0.0);
+        let draws = if intrinsic { radius > 0.0 } else { alpha(stroke) > 0.0 };
+        draws.then(|| (radius, join(stroke).filter(|_| radius > 0.0)))
+    };
+    for stroke in contextual() {
+        let Some((radius, joins)) = drawn(stroke) else { continue };
         let grad = if stroke["gradient"].is_object() {
             &stroke["gradient"]
         } else {
@@ -506,8 +511,9 @@ fn glyph_draws<'a>(
             draws.push(GlyphDraw {
                 placement: p,
                 stroke: radius,
-                join: join(stroke),
+                join: joins,
                 offset: [0.0; 2],
+                behind: true,
                 color: color(&stroke["color"], [0.0; 3]),
                 alpha: alpha(stroke),
                 gradient: grad,
@@ -515,28 +521,28 @@ fn glyph_draws<'a>(
         }
     }
     for &p in &placements {
-        if let Some(stroke) = tag(p) {
-            let radius = stroke_radius(stroke, scale);
-            if radius > 0.0 && (intrinsic || alpha(stroke) > 0.0) {
-                draws.push(GlyphDraw {
-                    placement: p,
-                    stroke: radius,
-                    join: join(stroke),
-                    offset: [0.0; 2],
-                    color: color(&stroke["color"], [0.0; 3]),
-                    alpha: alpha(stroke),
-                    gradient,
-                });
-            }
+        if let Some(stroke) = tag(p) && let Some((radius, joins)) = drawn(stroke) {
+            draws.push(GlyphDraw {
+                placement: p,
+                stroke: radius,
+                join: joins,
+                offset: [0.0; 2],
+                behind: true,
+                color: color(&stroke["color"], [0.0; 3]),
+                alpha: alpha(stroke),
+                gradient,
+            });
         }
     }
-    if text["stroke"].is_object() {
+    // A UIStroke takes TextStroke's place on the whole text and a <stroke> tag on its run, seen or not
+    // (data/studio/text-strokes.json)
+    if text["stroke"].is_object() && contextual().next().is_none() {
         let a = byte(
             (1.0 - n(&text["stroke"], "transparency", 0.0)) * (1.0 - n(text, "transparency", 0.0)),
         );
         if a > 0.0 && !intrinsic {
             for offset in [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]] {
-                for &p in &placements {
+                for &p in placements.iter().filter(|p| tag(p).is_none()) {
                     let p: &Placement = match &p.copies {
                         Some(copies) => &copies[if offset[0] < 0.0 { 0 } else { 1 }],
                         None => p,
@@ -546,6 +552,7 @@ fn glyph_draws<'a>(
                         stroke: 0.0,
                         join: None,
                         offset,
+                        behind: true,
                         color: color(&text["stroke"]["color"], [0.0; 3]),
                         alpha: a,
                         gradient,
@@ -562,6 +569,7 @@ fn glyph_draws<'a>(
                 stroke: 0.0,
                 join: None,
                 offset: [0.0; 2],
+                behind: false,
                 color: c,
                 alpha: a,
                 gradient,
@@ -569,6 +577,56 @@ fn glyph_draws<'a>(
         }
     }
     draws
+}
+
+/// The colors of the strokes a text draws around the letters of its `run`
+#[cfg(test)]
+pub(crate) fn stroke_colors(node: &Value, run: usize) -> Vec<[f64; 3]> {
+    let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"weight":400}]);
+    let mut node = node.clone();
+    node["text"]["lines"] = serde_json::json!([{"x":0,"top":0,"glyphs":[[0,7,0,20,run]]}]);
+    let (placements, _) = placements(&node["text"], &fonts, false, 1.0);
+    let mut colors: Vec<_> = glyph_draws(&node, &placements, 1.0, false).iter().map(|draw| draw.color).collect();
+    // (the fill comes last)
+    colors.pop();
+    colors.dedup();
+    colors
+}
+
+/// The colors a text over `under` shows in the middle of a letter and of a color glyph, one plain yellow layer; with `field`, as in a
+/// BillboardGui. Each quad covers the whole middle.
+#[cfg(test)]
+pub(crate) fn seen_colors(node: &Value, scale: f64, field: bool, under: [f64; 3]) -> [[f64; 3]; 2] {
+    let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"weight":400}]);
+    [7, 8].map(|glyph| {
+        let mut node = node.clone();
+        let mut placed = serde_json::json!([0, glyph, 0, 60]);
+        if node["text"]["runs"][0].is_object() {
+            placed.as_array_mut().unwrap().push(0.into());
+        }
+        node["text"]["lines"] = serde_json::json!([{"x":0,"top":0,"glyphs":[placed]}]);
+        if field {
+            node["text"]["field"] = 1.into();
+        }
+        let (placements, _) = placements(&node["text"], &fonts, false, scale);
+        assert_eq!(placements[0].field.is_some(), field);
+        let row = |key: GlyphKey| {
+            let mut row = serde_json::json!({"key":key.0.split('|').collect::<Vec<_>>(),"x":0,"y":0,"w":64,"h":64,"left":0,"top":64});
+            if glyph == 8 {
+                let mut layer = row.clone();
+                layer["color"] = serde_json::json!([255, 204, 77, 255]);
+                (row["w"], row["h"], row["layers"]) = (0.into(), 0.into(), serde_json::json!([layer]));
+            }
+            row
+        };
+        let keys = glyph_draws(&node, &placements, scale, false).into_iter().flat_map(|draw| glyph_keys(draw.placement, draw.stroke, draw.join));
+        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-text-seen"), true);
+        assets.deliver_coverage_page("glyph-page:0:1", keys.map(row).collect(), 64, &[255; 64 * 64]);
+        quads(&node, &fonts, &assets, scale).unwrap().iter().fold(under, |seen, quad| {
+            let a = gpu8(quad.alpha / 255.0);
+            std::array::from_fn(|i| ((quad.color[i] * a + seen[i] * (255.0 - a)) / 255.0).round())
+        })
+    })
 }
 
 /// Each row is one required glyph variant: its own atlas key, then the keys the renderer draws it from while that one is
@@ -753,20 +811,8 @@ fn glyph_bitmap_found(keys: &[GlyphKey], assets: &AssetStore) -> Result<(Option<
         fallback,
     ))
 }
-fn glyph_quad(
-    p: &Placement,
-    stroke: f64,
-    join: Option<&str>,
-    offset: [f64; 2],
-    color: [f64; 3],
-    alpha: f64,
-    gradient: &Value,
-    rect: [f64; 4],
-    assets: &AssetStore,
-    dpi: f64,
-    memo: Option<&mut GlyphMemo>,
-    out: &mut Vec<Quad>,
-) -> Result<(), TextError> {
+fn glyph_quad(draw: &GlyphDraw, rect: [f64; 4], assets: &AssetStore, dpi: f64, memo: Option<&mut GlyphMemo>, out: &mut Vec<Quad>) -> Result<(), TextError> {
+    let &GlyphDraw { placement: p, stroke, join, offset, behind, color, alpha, gradient } = draw;
     let bitmap = match memo {
         Some(memo) => {
             // (GlyphDraw::join: miter, bevel or none)
@@ -800,7 +846,7 @@ fn glyph_quad(
         let mut letter = |bitmap: &GlyphBitmap, color: [f64; 3], alpha: f64| out.extend(field_letter(p, field, bitmap, stroke * field.shrink, offset, color, alpha, gradient, rect, dpi));
         if bitmap.layers.is_empty() {
             letter(&bitmap, color, alpha);
-        } else if offset == [0.0; 2] && stroke == 0.0 {
+        } else if !behind {
             for layer in &bitmap.layers {
                 let [r, g, b, a] = layer.color.map(f64::from);
                 if layer.foreground { letter(&layer.bitmap, color, alpha) } else { letter(&layer.bitmap, [r, g, b], alpha * a / 255.0) }
@@ -819,10 +865,10 @@ fn glyph_quad(
     // A colour glyph (emoji): each COLR layer is a glyph quad of its own in its palette colour, blended on
     // its own (as Studio draws them: the "Half" eye at TextTransparency 0.5). TextColor3 and a rich-text
     // colour tint only `foreground` layers; transparency (label, run) and the UIGradient apply to every
-    // layer; the legacy TextStroke's offset copies are not drawn around it. Measured:
+    // layer; no stroke is drawn around it or behind it, a UIStroke or <stroke> tag of 0 px neither. Measured:
     // fixtures/text-probe-emoji.luau (Red, Black, Rich, Legacy, Gradient, GradientFade, Half),
-    // notes/text.md "Colour emoji".
-    if offset != [0.0; 2] || stroke != 0.0 {
+    // notes/text.md "Colour emoji"; data/studio/emoji-strokes.json.
+    if behind {
         return Ok(());
     }
     for layer in bitmap.layers {
@@ -1214,20 +1260,7 @@ fn quads_memo(
     }
     let mut out = marks;
     for draw in glyph_draws(node, &placements, scale, false) {
-        glyph_quad(
-            draw.placement,
-            draw.stroke,
-            draw.join,
-            draw.offset,
-            draw.color,
-            draw.alpha,
-            draw.gradient,
-            rect,
-            assets,
-            scale,
-            memo.as_deref_mut(),
-            &mut out,
-        )?;
+        glyph_quad(&draw, rect, assets, scale, memo.as_deref_mut(), &mut out)?;
     }
     out.extend(decor);
     Ok(out)
@@ -3287,6 +3320,34 @@ mod tests {
         node["strokes"][0]["transparency"] = serde_json::json!(0);
         node["text"]["runs"][0]["stroke"]["transparency"] = serde_json::json!(0);
         assert_eq!(glyph_requirements(&node, &fonts, 1.5), requirements);
+    }
+    /// Every glyph a stroke is drawn from is in the atlas, those of a stroke 0 px thick or less too, whatever its joins
+    #[test]
+    fn a_stroke_of_no_thickness_is_drawn_from_the_atlas() {
+        let fonts = serde_json::json!([{"file":"font.ttf","ascender":900,"descender":-300,"unitsPerEm":1000,"weight":400}]);
+        for joins in ["Round", "Miter", "Bevel"] {
+            for thickness in [2.0, 0.001, 0.0, -0.04, -4.0] {
+                for tag in [false, true] {
+                    let stroke = serde_json::json!({"mode":"Contextual","thickness":thickness,"joins":joins});
+                    let mut node = serde_json::json!({"text":{"weight":400,"runs":[{}],"lines":[{"x":0,"top":0,"glyphs":[[0,7,0,20,0]]}]}});
+                    if tag {
+                        node["text"]["runs"][0]["stroke"] = stroke;
+                    } else {
+                        node["strokes"] = serde_json::json!([stroke]);
+                    }
+                    let scene = serde_json::json!({"viewport":{"scale":1.25},"fonts":fonts,"nodes":[node]});
+                    let made: Vec<String> = crate::glyphs::atlas_entries(&scene).iter().map(|entry| entry.key()).collect();
+                    let (placed, _) = placements(&node["text"], &fonts, false, 1.25);
+                    let draws = glyph_draws(&node, &placed, 1.25, false);
+                    // (the fill, and the stroke: a UIStroke of no thickness is none)
+                    assert_eq!(draws.len(), if tag || thickness > 0.0 { 2 } else { 1 }, "{joins} {thickness} {tag}");
+                    for draw in &draws {
+                        let keys = glyph_keys(draw.placement, draw.stroke, draw.join);
+                        assert!(keys.iter().any(|key| made.contains(&key.0)), "{joins} {thickness}: {keys:?} is not in {made:?}");
+                    }
+                }
+            }
+        }
     }
     /// A text with a glow requires each glyph's field too, the key the glyph worker makes it under: the unhinted glyph it
     /// is drawn from without one covers it only in a saved atlas
