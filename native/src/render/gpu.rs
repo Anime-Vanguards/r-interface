@@ -3470,7 +3470,7 @@ pub(crate) mod tests {
     /// Draws a packet, on the GPU or on the CPU (cpu.rs), and reads the frame back
     type Draw<'a> = &'a mut dyn FnMut(&RenderPacket) -> Result<Vec<u8>>;
 
-    /// The red bytes of a black 1200 x 1030 canvas at `scale` with `nodes` on it, the first one's image white
+    /// The RGBA bytes of a black 1200 x 1030 canvas at `scale` with `nodes` on it, the first one's image white
     fn drawn_shape(draw_packet: Draw, scale: f64, nodes: &serde_json::Value) -> Result<Vec<u8>> {
         let node = &nodes[0];
         let draw = if node.get("group").is_some() { serde_json::json!([{"draw":[1, 2],"group":1}]) } else { serde_json::json!([1]) };
@@ -3481,7 +3481,9 @@ pub(crate) mod tests {
             assets.deliver_white_image(uri, 64);
         }
         let packet = super::super::scene_draw::DrawPreparer::new().prepare(&scene, &assets).unwrap();
-        Ok(draw_packet(&packet)?.iter().step_by(4).copied().collect())
+        let rgba = draw_packet(&packet)?;
+        assert_eq!(rgba.len(), packet.width as usize * packet.height as usize * 4);
+        Ok(rgba)
     }
 
     /// Draws each shape of data/studio/`file` (its nodes, white on black) and compares the pixels Studio's picture has there
@@ -3494,10 +3496,11 @@ pub(crate) mod tests {
         let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio").join(file))?)?;
         let mut off = Vec::new();
         for shape in recorded["shapes"].as_array().unwrap() {
-            let drawn = drawn_shape(draw_packet, recorded["scale"].as_f64().unwrap(), &shape["nodes"])?;
+            let rgba = drawn_shape(draw_packet, recorded["scale"].as_f64().unwrap(), &shape["nodes"])?;
+            let drawn = rgba.as_chunks::<4>().0;
             let wrong = shape["pixels"].as_array().unwrap().iter().filter(|pixel| {
                 let [x, y, level] = [0, 1, 2].map(|i| pixel[i].as_i64().unwrap());
-                (drawn[(y * 1500 + x) as usize] as i64 - level).abs() > 2
+                (drawn[(y * 1500 + x) as usize][0] as i64 - level).abs() > 2
             });
             match wrong.count() {
                 0 => {}
@@ -3535,10 +3538,10 @@ pub(crate) mod tests {
                     "id": 1, "rect": [x - half[0], y - half[1], 2. * half[0], 2. * half[1]], "matrix": [c, s, -s, c, x - c * x + s * y, y - s * x - c * y],
                     "corner": radii, "bg": {"color": [1, 1, 1], "transparency": 0},
                 });
-                let plain = drawn_shape(draw_packet, 1., &serde_json::json!([node]))?;
+                let plain: Vec<_> = drawn_shape(draw_packet, 1., &serde_json::json!([node]))?.iter().step_by(4).copied().collect();
                 node["gradient"] = serde_json::json!({"color": [[0, 1, 1, 1], [1, 1, 1, 1]]});
                 let shaded = drawn_shape(draw_packet, 1., &serde_json::json!([node]))?;
-                let off = plain.iter().zip(&shaded).filter(|(a, b)| a.abs_diff(**b) > 1).count();
+                let off = plain.iter().zip(shaded.iter().step_by(4)).filter(|(a, b)| a.abs_diff(**b) > 1).count();
                 assert_eq!(off, 0, "pixels that the gradient changes: turned {turn} at {x}, {y}, corners {radii:?}");
                 assert!(plain.contains(&255), "turned {turn} at {x}, {y}");
             }
