@@ -9804,6 +9804,79 @@ assert(At(400, 257) and not At(443, 300), "no pivot of its own: the part's axes,
     );
 }
 
+fn first_billboard_press(device: Option<r_engine::client_profile::DeviceKind>) {
+    let (lua, engine) = start_with(800.0, 600.0, "play", device);
+    run(
+        &lua,
+        &engine,
+        r#"
+local Gui = game:GetService("Players").LocalPlayer.PlayerGui
+local UIS = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+Camera.CameraType = Enum.CameraType.Scriptable
+Camera.CFrame = CFrame.new(0, 0, 16)
+local Part = Instance.new("Part")
+Part.Anchored = true
+Part.Parent = workspace
+local Board = Instance.new("BillboardGui")
+Board.Active = true
+Board.Adornee = Part
+Board.Size = UDim2.fromOffset(160, 80)
+Board.Parent = Gui
+local Screen = Instance.new("ScreenGui")
+Screen.IgnoreGuiInset = true
+Screen.Parent = Gui
+local Log = {}
+local function Button(Parent, Name, Position)
+	local B = Instance.new("TextButton")
+	B.Size = UDim2.fromOffset(80, 80)
+	B.Position = Position
+	B.Parent = Parent
+	B.InputBegan:Connect(function(Input)
+		if Input.UserInputType ~= Enum.UserInputType.MouseMovement then table.insert(Log, Name .. " down") end
+	end)
+	B.Activated:Connect(function() table.insert(Log, Name .. " activated") end)
+end
+-- The board's right half spans x = 400..480. The screen covers its last 20 pixels.
+Button(Board, "board", UDim2.fromScale(0.5, 0))
+Button(Screen, "screen", UDim2.fromOffset(460, 260))
+UIS.InputBegan:Connect(function(Input, Processed)
+	if Input.UserInputType ~= Enum.UserInputType.MouseMovement then table.insert(Log, tostring(Processed)) end
+end)
+local function Frame()
+	StepDisplay(1 / 60)
+	Flush()
+	UpdateAll()
+end
+local function Press(X, Expected)
+	for _, Kind in { "down", "up" } do
+		Dispatch({ type = Kind, x = X, y = 300, button = 1 })
+		Flush()
+		Frame()
+	end
+	local Events = table.concat(Log, ",")
+	assert(Events == Expected, Events)
+	table.clear(Log)
+end
+for _ = 1, 5 do Frame() end
+Press(440, "board down,true,board activated")
+Press(440, "board down,true,board activated")
+Press(470, "screen down,true,screen activated")
+Press(360, "false")
+"#,
+    );
+}
+
+#[test]
+fn first_mouse_press_on_a_billboard() {
+    first_billboard_press(None);
+}
+
+#[test]
+fn first_touch_on_a_billboard() {
+    first_billboard_press(Some(r_engine::client_profile::DeviceKind::Touch));
+}
+
 /// A BillboardGui in the PlayerGui, adorned to a part 20 studs before a scripted camera, gets the mouse as a client gives
 /// it (world.rs): its 200 x 100 rect centred on the screen at (300, 250); hovering its button enters and leaves it, a
 /// click activates it and is processed; an Active ScreenGui object over it keeps the click (an inactive one does not); a
@@ -9876,7 +9949,7 @@ local function Taken()
 	table.clear(Log)
 	return Joined
 end
--- (a frame takes where the billboards are once a move asked for hits)
+-- Exercise movement and clicks after the first frame saved for hit testing.
 Move(10, 10)
 Frame()
 -- its button is the right half of its rect: 400-500 across, 250-350 down
@@ -10026,7 +10099,8 @@ Fill("Board", "BillboardGui")
 "##,
     );
     let look = |depth| crate::engine::inspect::at(&engine, 400.0, 300.0, depth);
-    look(0);
+    crate::engine::layout::update_all(&engine);
+    assert_eq!(look(0).unwrap().0, 2);
     run(&lua, &engine, "for _ = 1, 3 do StepDisplay(1 / 60) Flush() UpdateAll() end");
     let names: Vec<String> = (0..2).filter_map(|depth| Some(look(depth)?.2["name"].as_str()?.to_string())).collect();
     assert_eq!(names, ["Low", "Board"]);

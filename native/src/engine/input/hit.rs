@@ -758,6 +758,13 @@ impl Input {
         out
     }
 
+    /// Project the billboards before collecting a frame's order. Until `take_drawn` saves the first one,
+    /// a hit query needs the same projection for its live layout.
+    fn projected_order(&self, engine: &Engine) -> Rc<Vec<Entry>> {
+        self.place_world(engine);
+        self.draw_order(engine)
+    }
+
     /// The draw order pointer input meets (measured in 0.747 clients, U05 hitlist, hitlist2, taps): what is shown, in what order,
     /// whether it takes input and its corners as they are now, but where each object lies as the last frame drew it
     /// ([`Input::drawn_order`]). So an object a script made since that frame meets nothing until the next, and one it moved meets
@@ -765,8 +772,8 @@ impl Input {
     /// no place drawn: it keeps its place now.) The live order until a frame was taken.
     pub fn hit_order(&self, engine: &Engine) -> Rc<Vec<Entry>> {
         self.hits_asked.set(true);
+        let Some(drawn) = self.drawn.borrow().clone() else { return self.projected_order(engine) };
         let live = self.draw_order(engine);
-        let Some(drawn) = self.drawn.borrow().clone() else { return live };
         if Rc::ptr_eq(&live, &drawn) {
             return live;
         }
@@ -831,7 +838,7 @@ impl Input {
     /// below another is listed so from the next frame on). The live order until a frame was taken.
     pub fn drawn_order(&self, engine: &Engine) -> Rc<Vec<Entry>> {
         self.hits_asked.set(true);
-        let Some(drawn) = self.drawn.borrow().clone() else { return self.draw_order(engine) };
+        let Some(drawn) = self.drawn.borrow().clone() else { return self.projected_order(engine) };
         if self.fresh.borrow().is_empty() {
             return drawn;
         }
@@ -869,8 +876,7 @@ impl Input {
     pub(crate) fn take_drawn(&self, engine: &Engine) {
         if self.hits_asked.get() {
             crate::engine::layout::update_all(engine);
-            self.place_world(engine);
-            let order = self.draw_order(engine);
+            let order = self.projected_order(engine);
             let created = engine.state.borrow().dom.created();
             let made_changed = self.drawn_made.replace(created) != created;
             let had_fresh = !self.fresh.borrow().is_empty();

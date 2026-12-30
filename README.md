@@ -46,6 +46,7 @@ The desktop storybook (`r-interface native`): browse project stories, interact w
 
 ## Key capabilities
 
+- **[Headless Play](docs/play.md#programs---session)** — Send mouse and touch input to buttons in `ScreenGui` and `BillboardGui` from the first press, without moving the pointer first.
 - **Pixel-accurate headless renders (`r-interface render`)** — Outputs `render.png` and `scene.json` (every node's rect, visual styles, glyph positions, and draw order), one-shot or via a warm local render service.
 - **Interactive desktop storybook & WebAssembly build** — Preview stories live with pointer/keyboard input, reactive controls, and a built-in profiler on desktop (`r-interface native`) or in the browser (Wasm).
 - **Animation & before/after diffs (`r-interface sequence`, `r-interface diff`)** — Replay timed input scripts, export frame-by-frame PNGs, layout traces, and MP4 videos, or compare a story at any Git commit against your working tree.

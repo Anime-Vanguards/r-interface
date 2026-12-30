@@ -417,6 +417,8 @@ Input events are at the window's points from its top-left corner, where a mouse 
 and clicked at its `AbsolutePosition` plus `GuiService:GetGuiInset()` in every ScreenGui, as on a client:
 `AbsolutePosition` counts from below the top bar, and a ScreenGui that ignores the inset sits at (0, -inset) (the Play
 scenario "GUI/inset button", [tools/play](../tools/play/README.md)).
+For a button in an active `BillboardGui` in `PlayerGui`, send the press and release at its projected point.
+This works as the first input in a headless session, on desktop and touch alike ([hit testing](interaction.md#hover-and-hit-testing)).
 
 Headless `ready`, `step` and `frame` replies carry the run's `time` and any output since the last reply that carried it.
 The first `ready` includes output from opening the place and, with `--replay`, from playing back the run. As in a
