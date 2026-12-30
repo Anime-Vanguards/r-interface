@@ -37,7 +37,7 @@ Not measured: phones. Text of a `BillboardGui` that is large or `TextScaled` has
 - **Emoji sequences:** Variation selectors, ZWJ, skin-tone modifiers, keycaps, and tag characters inherit the preceding code point's face so emoji ligatures shape in a single run. Default-ignorable code points have zero advance.
 - **Arabic:** A run with an Arabic letter is shaped by rustybuzz too, right to left, so its letters join.
 - **`TextDirection`:** It orders the left-to-right and right-to-left runs the text has by its own direction; it does not turn a run round. `ab (cd) ef!` is drawn as written in every `TextDirection`. Text without a letter takes the direction it is given: `12-34 5.6%` is `5.6% 12-34` in `RightToLeft`. `Auto` is the direction of the whole text's first letter, on every line. In rich text each stretch between tags is ordered by itself, and the stretches follow each other from left to right in every direction. The `…` of a truncated line is drawn on the right of the run the text was cut in.
-- **Colour emoji:** An emoji is drawn from its font's colour layers, each as designed: text is hinted, a layer is not.
+- **Colour emoji:** An emoji is drawn from its font's colour layers, each as designed: text is hinted, a layer is not. It has no stroke of any kind and shows at its text's or run's own transparency (Studio 0.751.0.7511608 at 1.25x and 1.75x, `data/studio/emoji-strokes.json`).
 - **Joiners:** A ZWJ or ZWNJ forms one grapheme cluster with the character before it; when that character's face has no joiner glyph, both come from the first fallback face that has them (`A\u{200D}` is drawn with the fallback's `A`). A character after a joiner keeps the label's face unless the face lacks it (an emoji sequence).
 
 ## Metrics and shaping
@@ -68,6 +68,10 @@ Not measured: phones. Text of a `BillboardGui` that is large or `TextScaled` has
 - **Glyphs over 100 logical px** (150 device px at 1.5x, 200 at 2x, 300 at 3x, 100 at 1x; `LegacyArial` at `TextSize` 68 and up: the face is sized 1.5 times the `TextSize`) are rasterized at 100 logical px and drawn on quads scaled by `size / cap` about the pen, like a fractional size, so they are soft on both axes; the line keeps the glyph's own size.
 - **Synthetic bold:** Applied when requested weight >= 600 and the resolved face is < 600 via `FT_Outline_EmboldenXY(2*S, 2*S)` in 26.6 units (advances unchanged).
 - **`UIStroke` on text:** FreeType stroker band with radius `floor(10 * t) / 10` px (`10 t = f32(f32(10 * thickness) * DPI)`: the thickness's tenths of a GUI px, then the device scale), at most 25.5 device px, and opacity `alpha8(1 - stroke_transparency)` (independent of `TextTransparency`).
+- **Which strokes a text has** (Studio 0.751.0.7511605 at 1.25x and 1.75x, `data/studio/text-strokes.json`):
+  - Of its `Contextual` `UIStroke`s only the first in child order is drawn; `ZIndex` doesn't matter, and those of `ApplyStrokeMode.Border` don't count. If the first one is disabled, invisible or 0 thick or less, the others still aren't drawn.
+  - A `UIStroke` replaces `TextStroke` on the whole text, and a `<stroke>` tag replaces both on its run, also with a `Transparency` of 1. A `UIStroke` that is disabled or has a `Thickness` of 0 or less leaves `TextStroke`; a tag with a thickness of 0 or less doesn't.
+  - A `UIStroke` thicker than 0 whose radius rounds to 0 px, and a tag with a thickness of 0 or less, still draw the letters in their color behind the fill, which shows at the soft edges, or all of it where the text itself is transparent. Not an emoji.
 - **Legacy `TextStroke`:** Renders glyph fills four times at diagonal offsets `(±1, ±1)` behind the fill.
 
 ### Text on a SurfaceGui
