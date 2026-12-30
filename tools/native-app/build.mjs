@@ -83,10 +83,11 @@ const freetypeSource = () => process.env.R_INTERFACE_FREETYPE_SRC || path.join(S
 
 async function buildOnce({ profile, prepareOnly, verifyOnly, stdio, log }) {
 	// Per-file hashes go into the manifest, so a stale build can say what changed (describeNativeApp)
-	const hashes = appSourceHashes();
+	const sources = () => appSourceHashes({ includeTests: verifyOnly });
+	const hashes = sources();
 	const fingerprint = appFingerprint(profile, hashes);
 	await prepareNativeSource(SOURCE_DIRECTORY, { stdio });
-	if (appFingerprint(profile) !== fingerprint) throw new SourcesChanged("native sources changed during preparation");
+	if (appFingerprint(profile, sources()) !== fingerprint) throw new SourcesChanged("native sources changed during preparation");
 	if (prepareOnly) return null;
 	const env = { ...withoutCookie(), CARGO_TARGET_DIR: TARGET_DIRECTORY, CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || String(os.availableParallelism()), R_INTERFACE_FREETYPE_SRC: freetypeSource() };
 	const profileArgs = profile === "debug" ? [] : ["--release"];
@@ -96,11 +97,11 @@ async function buildOnce({ profile, prepareOnly, verifyOnly, stdio, log }) {
 		// asking cli/engine.mjs for a build would wait on this build's own lock
 		const tested = path.join(TARGET_DIRECTORY, "debug", process.platform === "win32" ? "r-interface.exe" : "r-interface");
 		runNativeCommand(process.execPath, [path.join(CRATE_DIRECTORY, "../tools/tests/native-assets.mjs")], CRATE_DIRECTORY, { ...env, R_INTERFACE_BIN: tested });
-		if (appFingerprint(profile) !== fingerprint) throw new SourcesChanged("native sources changed during the tests");
+		if (appFingerprint(profile, sources()) !== fingerprint) throw new SourcesChanged("native sources changed during the tests");
 		return null;
 	}
 	runNativeCommand("cargo", ["build", ...locked(), "--bin", "r-interface", ...profileArgs], CRATE_DIRECTORY, env, stdio);
-	if (appFingerprint(profile) !== fingerprint) throw new SourcesChanged("native sources changed during the build");
+	if (appFingerprint(profile, sources()) !== fingerprint) throw new SourcesChanged("native sources changed during the build");
 	const built = path.join(TARGET_DIRECTORY, profile, process.platform === "win32" ? "r-interface.exe" : "r-interface");
 	const binary = fs.readFileSync(built);
 	const sha256 = digest(binary);
@@ -109,7 +110,7 @@ async function buildOnce({ profile, prepareOnly, verifyOnly, stdio, log }) {
 	if (!fs.existsSync(installed)) fs.writeFileSync(installed, binary, { mode: 0o755 });
 	if (digest(fs.readFileSync(installed)) !== sha256) throw new Error("Native app executable checksum mismatch");
 	runNativeCommand(installed, ["--version"], CRATE_DIRECTORY, process.env, stdio);
-	if (appFingerprint(profile) !== fingerprint) throw new SourcesChanged("native sources changed before publishing");
+	if (appFingerprint(profile, sources()) !== fingerprint) throw new SourcesChanged("native sources changed before publishing");
 	const manifest = { schema: 1, platform: process.platform, arch: process.arch, profile, executable, sha256, buildFingerprint: fingerprint, files: hashes };
 	const temporary = `${APP_MANIFEST}.${process.pid}.tmp`;
 	fs.writeFileSync(temporary, JSON.stringify(manifest, null, "\t") + "\n");

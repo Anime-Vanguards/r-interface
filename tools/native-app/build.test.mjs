@@ -35,22 +35,27 @@ const report = call => `
 	try { await (${call}); console.log(JSON.stringify({ ok: true })); }
 	catch (error) { console.log(JSON.stringify({ ok: false, code: error.code ?? null, message: String(error.message) })); }`;
 
-test("the app builds only r-interface with its default features, but --check still tests the workspace", { skip: !Module.registerHooks && "needs Node's module hooks" }, () => {
-	// Stop at the first command in each build. The child neither downloads FreeType nor starts Cargo.
-	const commands = inChild(`
+function withNativeSource(source, code) {
+	return inChild(`
 		import { registerHooks } from "node:module";
 		globalThis.fetch = async url => { throw new Error("fetched " + url); };
 		registerHooks({
 			load(url, context, next) {
 				if (!url.endsWith("/native-host/source.mjs")) return next(url, context);
-				return { format: "module", shortCircuit: true, source: \`
-					export function prepareNativeSource() {}
-					export function digest() {}
-					export function runNativeCommand(command, args) { throw Object.assign(new Error(), { argv: [command, ...args] }); }
-				\` };
+				return { format: "module", shortCircuit: true, source: ${JSON.stringify(source)} };
 			},
 		});
 		const { buildNativeApp } = await import(${JSON.stringify(BUILD)});
+		${code}`, { R_INTERFACE_NATIVE_BUILD: "on" });
+}
+
+test("the app builds only r-interface with its default features, but --check still tests the workspace", { skip: !Module.registerHooks && "needs Node's module hooks" }, () => {
+	// Stop at the first command in each build. The child neither downloads FreeType nor starts Cargo.
+	const commands = withNativeSource(`
+		export function prepareNativeSource() {}
+		export function digest() {}
+		export function runNativeCommand(command, args) { throw Object.assign(new Error(), { argv: [command, ...args] }); }
+	`, `
 		const commands = [];
 		for (const options of [{}, { debug: true }, { verifyOnly: true }]) {
 			try { await buildNativeApp(options); }
@@ -59,13 +64,52 @@ test("the app builds only r-interface with its default features, but --check sti
 				commands.push(error.argv);
 			}
 		}
-		console.log(JSON.stringify(commands));`, { R_INTERFACE_NATIVE_BUILD: "on" });
+		console.log(JSON.stringify(commands));`);
 	const locked = emulatorLink() ? [] : ["--locked"];
 	assert.deepEqual(commands, [
 		["cargo", "build", ...locked, "--bin", "r-interface", "--release"],
 		["cargo", "build", ...locked, "--bin", "r-interface"],
 		["cargo", "test", ...locked],
 	]);
+});
+
+test("--check retries a doc case change during preparation or the tests", { skip: !Module.registerHooks && "needs Node's module hooks" }, () => {
+	// Hide the cases in the child after the first preparation, then restore them during the first test.
+	const runs = withNativeSource(`
+		export function prepareNativeSource() { globalThis.preparations++; }
+		export function digest() {}
+		export function runNativeCommand(command, args) { if (args[0] === "test") globalThis.tests++; }
+	`, `
+		import fs from "node:fs";
+		import path from "node:path";
+		import { CRATE_DIRECTORY } from ${JSON.stringify(CONFIG)};
+		const docs = path.join(CRATE_DIRECTORY, "src/engine/input/docs");
+		globalThis.preparations = globalThis.tests = 0;
+		const read = fs.readdirSync;
+		fs.readdirSync = (dir, ...args) => {
+			const entries = read(dir, ...args);
+			if (dir === docs && preparations && !tests) return entries.filter(entry => !entry.name.endsWith(".luau"));
+			return entries;
+		};
+		await buildNativeApp({ verifyOnly: true });
+		console.log(JSON.stringify({ preparations, tests }));`);
+	assert.deepEqual(runs, { preparations: 3, tests: 2 });
+});
+
+test("the app skips input doc cases and --check still tracks them", () => {
+	const result = inChild(`
+		import { appSourceHashes } from ${JSON.stringify(CONFIG)};
+		const app = appSourceHashes();
+		const check = appSourceHashes({ includeTests: true });
+		console.log(JSON.stringify({
+			skipped: Object.keys(check).filter(name => !(name in app)).sort(),
+			story: app["native/src/engine/story/host.luau"],
+		}));`, {});
+	const dir = "native/src/engine/input/docs";
+	const cases = fs.readdirSync(path.join(HERE, "../..", dir)).filter(name => name.endsWith(".luau"));
+	assert.ok(cases.length);
+	assert.deepEqual(result.skipped, cases.map(name => dir + "/" + name).sort());
+	assert.match(result.story, /^[a-f0-9]{64}$/);
 });
 
 test("the default app keeps the storybook and profile viewer, while a headless native caller needs neither", () => {

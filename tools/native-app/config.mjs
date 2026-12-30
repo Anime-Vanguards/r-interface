@@ -63,13 +63,16 @@ function saveHashCache() {
 // (normalizedSource), so the same sources hash the same under core.autocrlf=true, in a copy and on Linux.
 // The engine is the commit native/Cargo.toml and Cargo.lock pin; with a local checkout linked
 // (tools/emulator.mjs link), that checkout's sources count as `emulator/<path>`.
-export function appSourceHashes() {
+export function appSourceHashes({ includeTests = false } = {}) {
 	const names = ["native/Cargo.toml", "native/Cargo.lock", "native/.cargo/config.toml", "native/build.rs", "native/web/egl_shim.c", "tools/native-app/config.mjs", "tools/native-app/build.mjs",
 		"tools/emulator.mjs", ...HOST_FILES.map(name => `tools/native-host/${name}`)];
 	const hash = absolute => cachedHash(absolute, "source", bytes => createHash("sha256").update(normalizedSource(bytes)).digest("hex"));
 	const result = {};
 	for (const absolute of [...names.map(name => path.join(ROOT, name)), ...files(path.join(CRATE_DIRECTORY, "src"))]) {
-		result[path.relative(ROOT, absolute).replaceAll("\\", "/")] = hash(absolute);
+		const name = path.relative(ROOT, absolute).replaceAll("\\", "/");
+		// Only the #[cfg(test)] input modules include these cases and their preludes.
+		if (!includeTests && /^native\/src\/engine\/input\/docs\/[^/]+\.luau$/.test(name)) continue;
+		result[name] = hash(absolute);
 	}
 	const link = emulatorLink();
 	for (const relative of emulatorSourceFiles(link)) {
