@@ -1930,7 +1930,7 @@ impl TextEngine {
             None => lines.len(),
         };
 
-        let wrapped_lines = lines.len();
+        let mut wrapped_lines = lines.len();
 
         let wants_truncate = matches!(truncate, Truncate::AtEnd | Truncate::SplitWord);
         let mut ellipsis: Option<Ellipsis> = None;
@@ -2017,12 +2017,12 @@ impl TextEngine {
                     };
                     lines[index] = keep(replacement, &lines[index]);
                     // Measured (Studio 0.751, ui-text/text-resize-unwrapped: "one\ntwo is longer\nthree" at 32, AtEnd): the lines
-                    // after a truncated one are gone, TextBounds 89, 64 in a box 100 wide and 139, 96 in one of 200. Not
-                    // measured: rich text
-                    if !rich {
-                        lines.truncate(index + 1);
-                        break;
-                    }
+                    // after a truncated one are gone, TextBounds 89, 64 in a box 100 wide and 139, 96 in one of 200. Rich text's
+                    // are too (data/studio/rich-truncate-lines.json)
+                    lines.truncate(index + 1);
+                    // (those aren't `dropped`: no height of the box brings them back)
+                    wrapped_lines = lines.len();
+                    break;
                 }
             }
         } else if let (true, Some(face_id), Some(max_width)) = (wants_truncate, face, max_width) && lines.len() > fit {

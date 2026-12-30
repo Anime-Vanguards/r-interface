@@ -116,6 +116,54 @@ fn text_bounds(engine: &mut TextEngine, file: &str) -> (usize, usize, BTreeMap<S
     text_bounds_at(engine, file, 1.5)
 }
 
+/// Rich text that isn't wrapped ends at its first truncated line (data/studio/rich-truncate-lines.json: TextBounds of labels with
+/// lines that fit and lines that don't, <br/>, empty lines and larger runs, in three widths, AtEnd and SplitWord)
+#[test]
+fn rich_text_ends_at_its_first_truncated_line() {
+    let data = read_json("data/studio/rich-truncate-lines.json");
+    let texts = data["texts"].as_array().unwrap();
+    let family = family("SourceSansPro");
+    let mut engine = engine();
+    let (mut total, mut misses) = (0, Vec::new());
+    for take in data["takes"].as_array().unwrap() {
+        let scale = take["scale"].as_f64().unwrap();
+        for row in take["rows"].as_array().unwrap() {
+            let [text, width, wide, high] = [0, 2, 3, 4].map(|i| row[i].as_f64().unwrap());
+            let text = texts[text as usize].as_str().unwrap();
+            let mut params = LayoutParams::new(text.as_bytes(), &family, 400.0, "normal", 22.0, scale);
+            params.max_width = Some(width * scale);
+            params.truncate = if row[1] == "AtEnd" { Truncate::AtEnd } else { Truncate::SplitWord };
+            let layout = engine.layout(&params, true);
+            let ours = [layout.width, layout.height].map(|side| (side / scale - 1e-6).ceil());
+            total += 1;
+            if ours != [wide, high] {
+                misses.push(format!("{text:?} {} in {width} at {scale}: {wide} x {high}, ours {ours:?}", row[1]));
+            }
+        }
+    }
+    assert_eq!(total, 144);
+    assert!(misses.is_empty(), "{} of {total}: {misses:#?}", misses.len());
+}
+
+/// The lines after a truncated one aren't counted as dropped, which tells a user that the box is too short; those of wrapped
+/// text below its height are
+#[test]
+fn only_the_boxs_height_drops_lines() {
+    let family = family("SourceSansPro");
+    let mut engine = engine();
+    for rich in [false, true] {
+        for (wrapped, width, lines, dropped) in [(false, 120.0, 2, 0), (false, 400.0, 3, 0), (true, 400.0, 1, 2)] {
+            let mut params = LayoutParams::new(b"Level 27\nReward complete today now\nLevel 27", &family, 400.0, "normal", 22.0, 1.0);
+            params.max_width = Some(width);
+            params.max_height = Some(20.0);
+            params.wrapped = wrapped;
+            params.truncate = Truncate::AtEnd;
+            let layout = engine.layout(&params, rich);
+            assert_eq!((layout.lines.len(), layout.dropped), (lines, dropped), "rich {rich}, wrapped {wrapped}, {width} px wide");
+        }
+    }
+}
+
 fn weight(name: &str) -> f64 {
     match name {
         "Thin" => 100.0,
