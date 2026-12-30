@@ -1654,7 +1654,6 @@ end
 /// session's (Session::delta), so this runs a story in the in-process session.
 #[test]
 fn scene_presentation_header_follows_the_session_mode() {
-    use crate::engine::{session::Session, story};
     let fixture = std::env::temp_dir().join(format!("r-interface-presentation-header-test-{}.luau", std::process::id()));
     std::fs::write(
         &fixture,
@@ -1676,16 +1675,7 @@ fn scene_presentation_header_follows_the_session_mode() {
         "#,
     )
     .unwrap();
-    let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
-    let source = story::Source {
-        kind: story::SourceKind::Fixture,
-        entry: None,
-        path: fixture.to_string_lossy().into_owned(),
-    };
-    let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, (800.0, 600.0), None).unwrap();
-    let mut session = Session::new(&engine, project, mounted, [0.2, 0.2, 0.2], true);
+    let (lua, _engine, mut session) = crate::engine::session_tests::mount_fixture(&fixture, None);
     let ready = session.ready(&lua).unwrap();
     assert!(ready.pointer("/delta/header/presentation").is_none(), "{ready}");
 

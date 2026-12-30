@@ -16,6 +16,9 @@ use std::{
 
 use serde_json::{Value, json};
 
+#[path = "../src/test_gpu.rs"]
+mod test_gpu;
+
 const PREFIX: &str = "@@R-INTERFACE ";
 /// When a window that shows no line or picture is taken for one that hangs (one that ends is noticed at once): no test
 /// measures it, and on a full machine a cold engine start can wait minutes for a processor
@@ -51,6 +54,7 @@ fn scratch(name: &str) -> PathBuf {
 /// A child whose `@@R-INTERFACE ` lines are read as JSON on a thread of their own; killed when dropped
 struct Running {
     child: Child,
+    _slot: test_gpu::Slot,
     stdin: ChildStdin,
     lines: mpsc::Receiver<Value>,
     /// Every line read so far, in order
@@ -60,6 +64,7 @@ struct Running {
 
 impl Running {
     fn spawn(mut command: Command, dir: &Path) -> Running {
+        let slot = test_gpu::slot();
         let stderr = dir.join("stderr.txt");
         let mut child = command
             .stdin(Stdio::piped())
@@ -81,7 +86,7 @@ impl Running {
                 }
             }
         });
-        Running { child, stdin, lines, seen: Vec::new(), stderr }
+        Running { child, stdin, lines, seen: Vec::new(), stderr, _slot: slot }
     }
 
     fn send(&mut self, line: &str) {

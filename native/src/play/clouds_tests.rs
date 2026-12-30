@@ -132,6 +132,7 @@ fn saved(place: &Path) -> r_object::scene::Scene {
 /// issue 50).
 #[test]
 fn a_played_places_sky_is_the_one_its_file_is_drawn_with() {
+    let _slot = crate::test_gpu::slot();
     let places = Places::new("r-interface-play-clouds");
     let assets = super::world_asset_config(places.0.join("state"), true, std::env::var_os("R_OBJECT_ROBLOX_CONTENT"));
     let gpu = std::sync::Arc::new(r_object::render::gpu::Gpu::new().unwrap());

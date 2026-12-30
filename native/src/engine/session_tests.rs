@@ -34,7 +34,7 @@ pub(super) fn mount_fixture_on(path: &Path, size: (f64, f64), background: [f64; 
     use super::story;
     let engine = super::new_engine(super::options()).expect("engine");
     let lua = Lua::new();
-    let project = story::mount_project(&lua, &engine, &story::ProjectSpec::default(), std::time::Instant::now()).unwrap();
+    let project = story::mount_project_for_test(&lua, &engine, &story::ProjectSpec::default());
     let source = story::Source { kind: story::SourceKind::Fixture, entry: None, path: path.to_string_lossy().into_owned() };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, size, controls).unwrap();
     assert_eq!(mounted.status, "ok", "{:?}", mounted.failure);
@@ -548,9 +548,11 @@ fn a_session_frees_what_a_story_destroys() {
         assert_eq!((now.0, now.2), (first.0, first.2), "swapping kept panels");
     }
     drop(step);
-    drop(session);
-    drop(lua);
+    let (weak_engine, weak_lua) = (Rc::downgrade(&engine), lua.weak());
+    drop((session, lua, engine));
     let _ = std::fs::remove_file(fixture);
+    assert!(weak_lua.try_upgrade().is_none(), "the Luau VM outlived its fixture");
+    assert!(weak_engine.upgrade().is_none(), "the engine outlived its fixture ({} strong references)", weak_engine.strong_count());
 }
 
 /// A UI Labs generic story (`render`): its props carry the controls (with `--controls` applied) and
@@ -753,7 +755,7 @@ fn mount_flipbook(dir: &Path, file: &str, controls: Option<&serde_json::Value>) 
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let spec = story::ProjectSpec { roots: vec![dir.to_string_lossy().into_owned()], ..Default::default() };
-    let project = story::mount_project(&lua, &engine, &spec, std::time::Instant::now()).unwrap();
+    let project = story::mount_project_for_test(&lua, &engine, &spec);
     let path = dir.join("ReplicatedStorage").join("Stories").join(file);
     let source = story::Source {
         kind: story::SourceKind::Story,
@@ -795,7 +797,7 @@ fn a_storys_handlers_run_as_its_places_signal_behavior_says() {
         }
         let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
         let lua = Lua::new();
-        super::story::mount_project(&lua, &engine, &spec, std::time::Instant::now()).unwrap();
+        super::story::mount_project_for_test(&lua, &engine, &spec);
         run(
             &lua,
             &engine,
@@ -1382,7 +1384,7 @@ fn the_storybook_index_finds_each_storys_storybook_as_a_mount_does() {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
     let lua = Lua::new();
     let spec = story::ProjectSpec { roots: vec![dir.to_string_lossy().into_owned()], ..Default::default() };
-    let project = story::mount_project(&lua, &engine, &spec, std::time::Instant::now()).unwrap();
+    let project = story::mount_project_for_test(&lua, &engine, &spec);
     let mut stories: Vec<std::path::PathBuf> =
         ["Alpha/Button.story.luau", "Alpha/Deep/Nested/Card.story.luau", "Beta/Thing.story.luau", "Loose/Lonely.story.luau"].iter().map(|file| storage.join(file)).collect();
     stories.push(dir.join("Elsewhere.story.luau"));

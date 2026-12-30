@@ -540,6 +540,7 @@ mod tests {
     /// 0.747, fixtures/rotation-probe-whole.luau at 1.5x: a frame at 184.5 px starts at 184, an unturned one at 185)
     #[test]
     fn a_whole_turn_is_drawn_as_a_turned_quad() -> anyhow::Result<()> {
+        let _slot = crate::test_gpu::slot();
         let mut gpu = pollster::block_on(super::super::gpu::GpuRenderer::headless())?;
         let assets = AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
         // 5 + 10 GUI px at 1.5x: device 7.5 to 22.5 across, 4.5 to 13.5 down
@@ -701,6 +702,7 @@ mod tests {
     /// can be is drawn, and one partly off a small screen has the pixels it has on a large one
     #[test]
     fn a_large_turned_groups_gradient_is_made_for_what_shows() -> anyhow::Result<()> {
+        let _slot = crate::test_gpu::slot();
         let c = std::f64::consts::FRAC_1_SQRT_2;
         let scene = |viewport: [u32; 2], size: f64| -> anyhow::Result<RenderPacket> {
             // (about (100, 60), at 45 degrees)

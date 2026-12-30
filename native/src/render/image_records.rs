@@ -976,6 +976,7 @@ mod tests {
 
     #[test]
     fn native_snapped_image_pixels_match_canonical_canvas() -> anyhow::Result<()> {
+        let _slot = crate::test_gpu::slot();
         let source: Value =
             serde_json::from_str(include_str!("../../tests/goldens/image-math.json"))?;
         let gold: Value = serde_json::from_str(include_str!(
@@ -1541,6 +1542,7 @@ mod tests {
     /// top ones the crop's own. Columns 1 and 14 and rows 5 and 12 are white, the crop (2, 6) to (14, 12) black
     #[test]
     fn a_turned_pixelated_strip_on_a_texel_boundary_takes_the_texel_above() -> anyhow::Result<()> {
+        let _slot = crate::test_gpu::slot();
         let mut gpu = match pollster::block_on(super::super::gpu::GpuRenderer::headless()) {
             Ok(gpu) => gpu,
             Err(error) => {

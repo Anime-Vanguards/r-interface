@@ -3163,6 +3163,8 @@ mod tests {
             assert_eq!(&crop[row * 24 * 4..(row + 1) * 24 * 4], &cpu_rgba[full_start..full_start + 24 * 4]);
         }
 
+        drop(cpu);
+        let _slot = crate::test_gpu::slot();
         // Compare byte-for-byte with hardware GpuRenderer when a non-CPU GPU adapter is present
         if let Some(adapter) = pollster::block_on(HeadlessGpu::request_hardware_adapter()) {
             let mut gpu = pollster::block_on(GpuRenderer::from_adapter(adapter)).expect("hardware GPU");

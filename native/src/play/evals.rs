@@ -121,6 +121,9 @@ mod tests {
     /// reported, and the others don't wait for it. The run closes with it waiting.
     #[test]
     fn a_yielded_evals_result_comes_with_the_step_it_ends_in() {
+        if !crate::play::test_process::play("play::evals::tests::a_yielded_evals_result_comes_with_the_step_it_ends_in") {
+            return;
+        }
         let mut session = Session::new("evals-yielded");
         assert_eq!(session.eval("client", "return 1, 'two'"), json!({"type": "eval", "status": "ok", "values": [1, "two"]}), "one that does not yield is as it was");
         assert_eq!(session.step(1), json!({"type": "step"}), "and so is a step without one");
@@ -144,6 +147,9 @@ mod tests {
     /// A `frame` carries them as a `step` does, and a result's values are those of the frame it ended in.
     #[test]
     fn a_frame_reply_carries_the_values_as_the_code_returned_them() {
+        if !crate::play::test_process::play("play::evals::tests::a_frame_reply_carries_the_values_as_the_code_returned_them") {
+            return;
+        }
         let mut session = Session::new("evals-frame");
         session.eval("client", "local T = { n = 1 } task.delay(0.2, function() T.n = 2 end) task.wait() return T");
         assert_eq!(session.step(30)["evals"], json!([{"id": 1, "status": "ok", "values": [{"n": 1}]}]));
@@ -155,6 +161,9 @@ mod tests {
     /// A place that closes under them (a teleport's) ends the ones still waiting with the reason.
     #[test]
     fn evals_still_waiting_when_their_place_closes_end_with_an_error() {
+        if !crate::play::test_process::play("play::evals::tests::evals_still_waiting_when_their_place_closes_end_with_an_error") {
+            return;
+        }
         let mut session = Session::new("evals-closing");
         session.eval("client", "coroutine.yield()");
         session.eval("server", "coroutine.yield()");

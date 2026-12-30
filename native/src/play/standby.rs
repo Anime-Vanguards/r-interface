@@ -1434,6 +1434,9 @@ mod tests {
 
     #[test]
     fn standby_wake_matches_cold_boot_byte_for_byte() {
+        if !crate::play::test_process::play("play::standby::tests::standby_wake_matches_cold_boot_byte_for_byte") {
+            return;
+        }
         let dir = crate::test_dirs::unique("standby-wake-parity");
         let src = dir.join("src");
         std::fs::create_dir_all(&src).unwrap();
@@ -1516,6 +1519,9 @@ end)
 
     #[test]
     fn a_window_woken_from_standby_downloads_ahead_as_a_cold_window_does() {
+        if !crate::play::test_process::play("play::standby::tests::a_window_woken_from_standby_downloads_ahead_as_a_cold_window_does") {
+            return;
+        }
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = crate::test_dirs::unique("standby-wake-ahead");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1551,6 +1557,9 @@ end)
 
     #[test]
     fn a_window_woken_from_standby_downloads_beside_its_frames() {
+        if !crate::play::test_process::play("play::standby::tests::a_window_woken_from_standby_downloads_beside_its_frames") {
+            return;
+        }
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = crate::test_dirs::unique("standby-wake-fetches");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1598,7 +1607,7 @@ end)
     /// process of its own: every place other tests have open meanwhile asks for the switch.)
     #[test]
     fn only_a_place_the_player_opens_writes_down_what_it_used() {
-        if !crate::play::test_process::alone("play::standby::tests::only_a_place_the_player_opens_writes_down_what_it_used") {
+        if !crate::play::test_process::play("play::standby::tests::only_a_place_the_player_opens_writes_down_what_it_used") {
             return;
         }
         let dir = crate::test_dirs::unique("remembers");

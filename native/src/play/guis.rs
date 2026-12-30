@@ -299,6 +299,7 @@ mod tests {
     /// memory or by its file, it is declined, and its rows come with the scene and the glyphs.
     #[test]
     fn a_surface_guis_text_is_answered_with_its_letters() {
+        let _slot = crate::test_gpu::slot();
         let dir = crate::test_dirs::unique("r-interface-play-letters");
         let empty = dir.join("empty-root");
         std::fs::create_dir_all(&empty).unwrap();

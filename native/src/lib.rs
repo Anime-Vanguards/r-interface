@@ -57,6 +57,8 @@ pub(crate) mod parity_record;
 /// Unique temporary folder names for the unit tests
 #[cfg(test)]
 pub(crate) mod test_dirs;
+#[cfg(test)]
+mod test_gpu;
 pub mod presentation;
 #[cfg(feature = "native")]
 pub mod process;

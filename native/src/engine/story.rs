@@ -1310,6 +1310,13 @@ pub fn build_scene(engine: &Rc<Engine>, roots: &[InstanceId], extra: Map<String,
     export::build(engine, roots, extra)
 }
 
+/// Mounting starts the engine itself. Give it the same lifetime as one started by `start_for_test`.
+#[cfg(test)]
+pub(super) fn mount_project_for_test(lua: &Lua, engine: &Rc<Engine>, spec: &ProjectSpec) -> Project {
+    lua.set_app_data(super::EndsEngine(engine.clone()));
+    mount_project(lua, engine, spec, Instant::now()).unwrap()
+}
+
 #[cfg(test)]
 mod storybook_finder_tests {
     use super::*;
@@ -1380,7 +1387,7 @@ mod storybook_finder_tests {
         };
         let engine = super::super::new_engine(super::super::Options::default()).unwrap();
         let lua = Lua::new();
-        let project = mount_project(&lua, &engine, &spec, Instant::now()).unwrap();
+        let project = mount_project_for_test(&lua, &engine, &spec);
         let finder = storybook_finder(&lua, &engine, &project).unwrap();
         let list: LuaTable = finder.call(()).unwrap();
         let mut names = Vec::new();

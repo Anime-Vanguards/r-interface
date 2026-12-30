@@ -172,9 +172,12 @@ mod tests {
 
     /// A screen GUI's image that cannot be had is said once, with the instance, the asset and the reason, two ids that differ
     /// only in their digits apart; one that loads is not. A world GUI's is named by its instance in the place (its own draw
-    /// is left out here: the drawer is the process's, shared by every test that plays).
+    /// is tested separately in guis.rs).
     #[test]
     fn a_gui_image_that_fails_is_reported_once_with_its_instance() {
+        if !crate::play::test_process::play("play::gui_images::tests::a_gui_image_that_fails_is_reported_once_with_its_instance") {
+            return;
+        }
         let dir = crate::test_dirs::unique("play-gui-images");
         let client = dir.join("client");
         std::fs::create_dir_all(&client).unwrap();

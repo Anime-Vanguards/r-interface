@@ -23,11 +23,26 @@ pub(crate) fn alone(name: &str) -> bool {
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     // (a name no test has runs none and succeeds)
-    assert!(output.status.success() && stdout.contains("1 passed"), "{name}, in a process of its own:\n{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    if !output.status.success() || !stdout.contains("1 passed") {
+        // Indent child libtest output so the parent runner does not count the child's summary as a second failure.
+        let indent = |text: &str| text.lines().map(|line| format!("  | {line}")).collect::<Vec<_>>().join("\n");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        panic!("{name}, in a process of its own ({}):\n{}\n{}", output.status, indent(&stdout), indent(&stderr));
+    }
     false
 }
 
 /// Whether this process runs one test alone ([`alone`]).
 pub(crate) fn is_alone() -> bool {
     std::env::var_os(ALONE).is_some()
+}
+
+/// Play installs a process-wide world GUI drawer bound to its first device. Give it the lifetime
+/// of this case, and count the child against the parent suite's concurrent devices.
+pub(crate) fn play(name: &str) -> bool {
+    // A Play child starts its own world and GUI devices. Leave the other slot for smaller draws.
+    static PLAY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _play = PLAY.lock().unwrap_or_else(|e| e.into_inner());
+    let _slot = crate::test_gpu::slot();
+    alone(name)
 }

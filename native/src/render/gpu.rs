@@ -38,10 +38,18 @@ pub struct PendingReadback {
     inner: PendingReadbackInner,
 }
 
+#[derive(Default)]
+struct ReadbackPool {
+    available: Vec<wgpu::Buffer>,
+    // A copy in flight at release can still finish, but must not refill the idle renderer.
+    generation: u64,
+}
+
 enum PendingReadbackInner {
     Gpu {
         device: Arc<wgpu::Device>,
-        pool: Arc<std::sync::Mutex<Vec<wgpu::Buffer>>>,
+        pool: std::sync::Weak<std::sync::Mutex<ReadbackPool>>,
+        generation: u64,
         buffer: wgpu::Buffer,
         submission: wgpu::SubmissionIndex,
         mapped: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
@@ -63,9 +71,9 @@ impl PendingReadback {
     /// The copy's straight-alpha RGBA rows. Waits on the caller's thread, even if the window has changed scenes, and only
     /// for this copy, not for frames submitted after it; its buffer goes back to the pool.
     pub fn finish(self) -> Result<Vec<u8>> {
-        let (device, pool, buffer, submission, mapped, size, padded, width, height) = match self.inner {
-            PendingReadbackInner::Gpu { device, pool, buffer, submission, mapped, size, padded, width, height } => {
-                (device, pool, buffer, submission, mapped, size, padded, width, height)
+        let (device, pool, generation, buffer, submission, mapped, size, padded, width, height) = match self.inner {
+            PendingReadbackInner::Gpu { device, pool, generation, buffer, submission, mapped, size, padded, width, height } => {
+                (device, pool, generation, buffer, submission, mapped, size, padded, width, height)
             }
             #[cfg(feature = "native")]
             PendingReadbackInner::Ready(rgba) => return Ok(rgba),
@@ -102,7 +110,12 @@ impl PendingReadback {
             }
         }
         buffer.unmap();
-        pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(buffer);
+        if let Some(pool) = pool.upgrade() {
+            let mut pool = pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if pool.generation == generation {
+                pool.available.push(buffer);
+            }
+        }
         Ok(rgba)
     }
 }
@@ -621,6 +634,8 @@ struct Pipelines {
     /// The families' pipelines as their thread finishes them: (variant, its two blends, or why the device refused
     /// them)
     building: Option<std::sync::mpsc::Receiver<(usize, Result<[wgpu::RenderPipeline; 2], String>)>>,
+    #[cfg(test)]
+    compiler: Option<std::thread::JoinHandle<()>>,
     /// By variant: why its pipelines were not made (the whole shader draws that family)
     refused: [Option<String>; VARIANTS],
     /// Held from a validation error scope's push to its pop ([`validated`])
@@ -758,6 +773,17 @@ fn data_buffer_wanted(device: &wgpu::Device) -> bool {
         && limits.max_storage_buffer_binding_size >= 1 << 24
 }
 
+// Short-lived test renderers must release their device before the next test starts compiling.
+#[cfg(test)]
+impl Drop for Pipelines {
+    fn drop(&mut self) {
+        drop(self.building.take());
+        if let Some(compiler) = self.compiler.take() {
+            let _ = compiler.join();
+        }
+    }
+}
+
 impl Pipelines {
     /// A frame begins: the family pipelines their thread has finished are taken, and the thread is started with
     /// the second frame
@@ -808,8 +834,12 @@ impl Pipelines {
                 }
             }
         });
-        if started.is_ok() {
+        if let Ok(_compiler) = started {
             self.building = Some(building);
+            #[cfg(test)]
+            {
+                self.compiler = Some(_compiler);
+            }
         }
     }
 
@@ -949,7 +979,7 @@ pub struct GpuRenderer {
     /// memory allocated and freed for every PNG was most of the readback's time); released when idle
     readback: std::sync::Mutex<Option<wgpu::Buffer>>,
     /// Buffers of [`Self::begin_readback`] waiting for their next frame (a sequence keeps two in flight)
-    readback_pool: Arc<std::sync::Mutex<Vec<wgpu::Buffer>>>,
+    readback_pool: Arc<std::sync::Mutex<ReadbackPool>>,
 }
 
 impl GpuRenderer {
@@ -1114,6 +1144,8 @@ impl GpuRenderer {
                 made: Default::default(),
                 frames: 0,
                 building: None,
+                #[cfg(test)]
+                compiler: None,
                 refused: Default::default(),
                 scopes: Default::default(),
                 pipeline_cache: pipeline_cache.cloned(),
@@ -2147,17 +2179,23 @@ impl GpuRenderer {
         }
         let padded = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let size = u64::from(padded) * u64::from(height);
-        let buffer = {
+        let (buffer, generation) = {
             let mut pool = self.readback_pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            match pool.iter().position(|buffer| buffer.size() >= size) {
-                Some(index) => pool.swap_remove(index),
-                None => self.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("r-interface sequence readback"),
-                    size,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                    mapped_at_creation: false,
-                }),
-            }
+            let buffers = &mut pool.available;
+            let buffer = match buffers.iter().position(|buffer| buffer.size() >= size) {
+                Some(index) => buffers.swap_remove(index),
+                None => {
+                    // Grow an idle slot. Successively larger regions need only one buffer per copy in flight.
+                    buffers.pop();
+                    self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("r-interface sequence readback"),
+                        size,
+                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                        mapped_at_creation: false,
+                    })
+                }
+            };
+            (buffer, pool.generation)
         };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("r-interface sequence readback") });
         encoder.copy_texture_to_buffer(
@@ -2176,7 +2214,8 @@ impl GpuRenderer {
         Ok(PendingReadback {
             inner: PendingReadbackInner::Gpu {
                 device: self.device.clone(),
-                pool: self.readback_pool.clone(),
+                pool: Arc::downgrade(&self.readback_pool),
+                generation,
                 buffer,
                 submission,
                 mapped,
@@ -2191,7 +2230,9 @@ impl GpuRenderer {
     /// Frees the readback buffers (the render service does when it goes idle)
     pub fn release_readback(&self) {
         *self.readback.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        self.readback_pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
+        let mut pool = self.readback_pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        pool.available.clear();
+        pool.generation = pool.generation.wrapping_add(1);
     }
 
     /// Frees every texture scenes drew with (layers, images, the layer atlas's pages, the frame target)
@@ -2221,7 +2262,7 @@ impl GpuRenderer {
             .map(|t| (0..t.levels).map(|level| u64::from((t.width >> level).max(1)) * u64::from((t.height >> level).max(1))).sum::<u64>() * texel(t.format))
             .sum();
         let readback = self.readback.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map_or(0, |buffer| buffer.size())
-            + self.readback_pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|buffer| buffer.size()).sum::<u64>();
+            + self.readback_pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).available.iter().map(|buffer| buffer.size()).sum::<u64>();
         // The records' buffer, and their texture, which is kept beside it
         let records = self.record_buffer.as_ref().map_or(0, |(buffer, ..)| buffer.size())
             + u64::from(self.data.width) * u64::from(self.data.height) * texel(self.data.format);
@@ -2876,6 +2917,7 @@ pub(crate) mod tests {
     /// The memory report counts the buffer the records are in and the sequence's pooled readback buffers
     #[test]
     fn the_memory_report_counts_the_record_buffer_and_the_pooled_readbacks() {
+        let _slot = crate::test_gpu::slot();
         let Ok(headless) = pollster::block_on(HeadlessGpu::new()) else {
             eprintln!("skipped: no GPU adapter");
             return;
@@ -2889,14 +2931,30 @@ pub(crate) mod tests {
             assert_eq!(bytes(&gpu.memory(), "recordBytes"), bytes(&before, "recordBytes") - size + 65_536 * 16);
         }
         let pooled = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4096, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
-        gpu.readback_pool.lock().unwrap().push(pooled);
+        gpu.readback_pool.lock().unwrap().available.push(pooled);
         assert_eq!(bytes(&gpu.memory(), "readbackBytes"), bytes(&before, "readbackBytes") + 4096);
+        gpu.release_readback();
+        let frame = packet(&rect([0., 0., 16., 16.], [10., 20., 30.], 255.), 16, 16, batch());
+        gpu.render(&frame).unwrap();
+        for height in [4, 8, 16] {
+            let copy = gpu.begin_readback(Some([0, 0, 16, height])).unwrap();
+            assert_eq!(copy.finish().unwrap().len(), (16 * height * 4) as usize);
+            assert_eq!(bytes(&gpu.memory(), "readbackBytes"), u64::from(height) * 256);
+        }
+        let pending = gpu.begin_readback(None).unwrap();
+        let pixels = gpu.readback_png_rgba().unwrap();
+        gpu.release_scene_textures();
+        assert_eq!(pending.finish().unwrap(), pixels);
+        for name in ["readbackBytes", "textureBytes", "stagingBytes"] {
+            assert_eq!(bytes(&gpu.memory(), name), 0, "{name}");
+        }
     }
 
     /// A family's pipelines are taken only when the device validated them: one it refused leaves the family with
     /// the whole shader, and the error scope of the thread that made it is the one that reports it
     #[test]
     fn a_family_the_device_refused_draws_with_the_whole_shader() {
+        let _slot = crate::test_gpu::slot();
         let Ok(headless) = pollster::block_on(HeadlessGpu::new()) else {
             eprintln!("skipped: no GPU adapter");
             return;
@@ -3009,14 +3067,11 @@ pub(crate) mod tests {
     /// changing draw order, match the whole shader on every frame, and never start the family thread
     #[test]
     fn software_per_kind_pipelines_match_whole_shader() -> Result<()> {
+        let _slot = crate::test_gpu::slot();
         let Ok(gpu) = pollster::block_on(HeadlessGpu::new()) else {
             return Ok(());
         };
         let mut whole = GpuRenderer::from_headless(&gpu, false)?;
-        let mut split = GpuRenderer::from_headless(&gpu, true)?;
-        assert!(split.pipelines.made[0].iter().all(Option::is_none), "software startup must not compile the whole shader");
-        assert!(split.pipelines.made[VARIANT_KIND_RECT_SOLID][0].is_some());
-
         let build_packet = |red: f32| {
             let mut records = rect([0., 0., 16., 16.], [10., 20., 30.], 255.);
             let layer_premul_offset = 64 + records.len() as u32;
@@ -3084,11 +3139,20 @@ pub(crate) mod tests {
             p
         };
 
-        for red in [90.0f32, 180.0f32] {
-            let p = build_packet(red);
-            whole.render(&p)?;
-            split.render(&p)?;
-            assert_eq!(split.readback_rgba()?, whole.readback_rgba()?);
+        let packets = [90.0f32, 180.0f32].map(build_packet);
+        let mut expected = Vec::new();
+        for packet in &packets {
+            whole.render(packet)?;
+            expected.push(whole.readback_rgba()?);
+        }
+        drop(whole);
+        let mut split = GpuRenderer::from_headless(&gpu, true)?;
+        assert!(split.pipelines.made[0].iter().all(Option::is_none), "software startup must not compile the whole shader");
+        assert!(split.pipelines.made[VARIANT_KIND_RECT_SOLID][0].is_some());
+
+        for (packet, pixels) in packets.iter().zip(expected) {
+            split.render(packet)?;
+            assert_eq!(split.readback_rgba()?, pixels);
         }
         assert!(split.pipelines.made[0].iter().all(Option::is_none), "drawing known kinds must not compile the whole shader");
         assert!(split.pipelines.made[VARIANT_KIND_LAYER][0].is_some());
@@ -3101,6 +3165,7 @@ pub(crate) mod tests {
     /// A draw of one family of kinds takes that family's pipeline, any other the whole shader
     #[test]
     fn a_draw_takes_the_pipeline_of_its_kinds() {
+        let _slot = crate::test_gpu::slot();
         let Ok(headless) = pollster::block_on(HeadlessGpu::new()) else {
             return;
         };
@@ -3198,6 +3263,7 @@ pub(crate) mod tests {
     }
     #[test]
     fn partial_redraws_match_whole_frames() -> Result<()> {
+        let _slot = crate::test_gpu::slot();
         let frame = |second: bool| {
             let mut records = rect([0., 0., 16., 16.], [10., 20., 30.], 255.);
             records.extend(rect([2., 2., 6., 6.], if second { [0., 90., 0.] } else { [90., 0., 0.] }, 128.));
@@ -3209,13 +3275,12 @@ pub(crate) mod tests {
             p
         };
         let mut gpu = pollster::block_on(GpuRenderer::headless())?;
-        let first = gpu.render(&frame(false))?;
-        assert_eq!(first.stats.redrawn_pixels, 256);
-        let unchanged = gpu.render(&frame(false))?;
-        assert_eq!(unchanged.stats.redrawn_pixels, 0, "identical draws redraw nothing");
-        let partial = gpu.render(&frame(true))?;
-        assert!(partial.stats.redrawn_pixels > 0 && partial.stats.redrawn_pixels < 256);
+        assert_eq!(gpu.render(&frame(false))?.stats.redrawn_pixels, 256);
+        assert_eq!(gpu.render(&frame(false))?.stats.redrawn_pixels, 0, "identical draws redraw nothing");
+        let partial = gpu.render(&frame(true))?.stats.redrawn_pixels;
+        assert!(partial > 0 && partial < 256);
         let redrawn = gpu.readback_rgba()?;
+        drop(gpu);
         let mut fresh = pollster::block_on(GpuRenderer::headless())?;
         fresh.render(&frame(true))?;
         assert_eq!(redrawn, fresh.readback_rgba()?, "a partial redraw equals the whole frame");
@@ -3224,6 +3289,7 @@ pub(crate) mod tests {
 
     #[test]
     fn native_gpu_quad_alpha_texture_groups_and_clipped_glyph() -> Result<()> {
+        let _slot = crate::test_gpu::slot();
         let mut gpu = pollster::block_on(GpuRenderer::headless())?;
         // Top-down framebuffer coordinates and fractional alpha blending on the same output.
         let mut p = packet(
@@ -3515,6 +3581,7 @@ pub(crate) mod tests {
     /// centres on their parts' seams; and shapes too large for the shader's integer edge functions
     #[test]
     fn a_turned_shapes_corners_are_studios() -> Result<()> {
+        let _slot = crate::test_gpu::slot();
         let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
         turned_corners(&mut |packet| {
             gpu.reset_scene_resources();
@@ -3553,6 +3620,7 @@ pub(crate) mod tests {
     /// and inside square frames, turned, see-through and under a UIGradient
     #[test]
     fn a_strokes_border_offset_is_studios() -> Result<()> {
+        let _slot = crate::test_gpu::slot();
         let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
         offset_strokes(&mut |packet| {
             gpu.reset_scene_resources();
@@ -3570,6 +3638,7 @@ pub(crate) mod tests {
     /// corner, turn and gradient, and by BorderOffset
     #[test]
     fn an_empty_objects_strokes_are_studios() -> Result<()> {
+        let _slot = crate::test_gpu::slot();
         let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
         empty_strokes(&mut |packet| {
             gpu.reset_scene_resources();
@@ -3588,6 +3657,7 @@ pub(crate) mod tests {
     /// pixels, some of them no whole number of pixels wide
     #[test]
     fn an_unturned_groups_corners_are_studios() -> Result<()> {
+        let _slot = crate::test_gpu::slot();
         let Some(mut gpu) = shapes_gpu()? else { return Ok(()) };
         group_corners(&mut |packet| {
             gpu.reset_scene_resources();
@@ -3607,6 +3677,7 @@ pub(crate) mod tests {
     /// in r-interface and 14-15 in a 0.747 client (text-probe-rotate-quarter at 30 and 45 degrees)
     #[test]
     fn a_turned_glyph_layer_has_hard_edges() -> Result<()> {
+        let _slot = crate::test_gpu::slot();
         let mut gpu = pollster::block_on(GpuRenderer::headless())?;
         // A 38 x 38 opaque white block in a transparent 1 texel border, a texel a pixel, turned 30 degrees about a point
         // off the pixel grid
@@ -3700,6 +3771,7 @@ pub(crate) mod tests {
     /// premultiplied layer was drawn there.
     #[test]
     fn a_straight_text_layer_blends_as_a_client_blends_text() -> Result<()> {
+        let _slot = crate::test_gpu::slot();
         let mut gpu = pollster::block_on(GpuRenderer::headless())?;
         let colours = [[245u8, 245, 245], [90, 200, 130]];
         let alphas = [1u8, 3, 37, 77, 128, 129, 200, 254];

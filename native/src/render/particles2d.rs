@@ -269,6 +269,7 @@ mod tests {
     /// colour to the grey, and both leave the grey around them as it was (a scene of a frame and an emitter's node)
     #[test]
     fn a_normal_particle_covers_and_an_additive_one_adds() -> anyhow::Result<()> {
+        let _slot = crate::test_gpu::slot();
         use crate::{assets::{AssetStore, SavedManifest}, render::DrawPreparer, scene::SceneStore};
         let mut gpu = match pollster::block_on(super::super::gpu::GpuRenderer::headless()) {
             Ok(gpu) => gpu,
