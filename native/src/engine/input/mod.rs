@@ -1036,11 +1036,14 @@ impl Cx<'_> {
     }
 
     fn set_last_input_type(&self, type_name: &str) {
-        interact::prompt_input(self.engine, match type_name {
-            "Touch" => interact::PromptInput::Touch,
-            name if name.starts_with("Gamepad") => interact::PromptInput::Gamepad,
-            _ => interact::PromptInput::Keyboard,
-        });
+        // Regaining window focus is input, but it doesn't select a device for prompts.
+        if type_name != "Focus" {
+            interact::prompt_input(self.engine, match type_name {
+                "Touch" => interact::PromptInput::Touch,
+                name if name.starts_with("Gamepad") => interact::PromptInput::Gamepad,
+                _ => interact::PromptInput::Keyboard,
+            });
+        }
         let Some(item) = self.engine.reflection.enum_item("UserInputType", type_name) else { return };
         // Before any input the type is the device's own (GetLastInputType's fallback): a first input of that type is no
         // change, so a touch client's first tap fires no LastInputTypeChanged (0.747 client, play recording Input/touch)

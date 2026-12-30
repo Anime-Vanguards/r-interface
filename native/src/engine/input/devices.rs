@@ -254,6 +254,9 @@ pub(super) fn event(cx: &Cx, kind: &str, event: &Json) -> LuaResult<bool> {
         "focus" => {
             let focused = event.get("focused") != Some(&Json::Bool(false));
             if devices.focused.replace(focused) != focused {
+                if focused {
+                    cx.set_last_input_type("Focus");
+                }
                 cx.fire_uis(if focused { n.WindowFocused } else { n.WindowFocusReleased }, Vec::new());
             }
         }
