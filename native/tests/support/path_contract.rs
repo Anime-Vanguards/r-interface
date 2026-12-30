@@ -367,7 +367,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
     ),
     (
         Crate::Engine,
-        "src/launch.rs",
+        "src/launch/in_project.rs",
         "pub fn parse(",
         0x73d661f9db8ad9ac,
     ),
@@ -375,9 +375,9 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
     // `--unemulated report|error` a name)
     (
         Crate::Engine,
-        "src/launch.rs",
+        "src/launch/in_project.rs",
         "pub fn accept(",
-        0x18387e94c65f31b1,
+        0x69de929adfbb5ba0,
     ),
     // (options alone: `--max-output-bytes` among them, a byte count; `--record-side client:<userId>` a user id;
     // `--receive-buffer`, `--host-clock` and `--mouse` switches)
@@ -748,6 +748,7 @@ fn engine_flags(packages: &[serde_json::Value], options: &mut BTreeSet<String>) 
     let engine = engine_dir(packages);
     let parsers = [
         "src/launch.rs",
+        "src/launch/in_project.rs",
         "src/record/run.rs",
         "src/profiler/mod.rs",
         "src/profiler/diff.rs",
