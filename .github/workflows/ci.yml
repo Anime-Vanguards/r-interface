@@ -61,8 +61,6 @@ jobs:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - name: Install npm packages
-        run: npm ci
       - name: Download FreeType
         run: node tools/native-app/build.mjs --prepare
       # text_studio, text_hinted (the glyph crops) and the TextBox editing test measure text with Studio's fonts; seven

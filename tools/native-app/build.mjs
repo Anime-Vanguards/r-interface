@@ -51,20 +51,24 @@ export async function buildNativeApp({ debug = false, prepareOnly = false, verif
 	fs.mkdirSync(APP_DIRECTORY, { recursive: true });
 	const releaseLock = await waitForBuildLock(path.join(APP_DIRECTORY, "build.lock"), log);
 	try {
+		if (prepareOnly) {
+			await prepareNativeSource(SOURCE_DIRECTORY, { stdio });
+			return null;
+		}
 		const profile = debug || verifyOnly ? "debug" : "release";
 		// A build that finished while this one waited for the lock may already be current
-		if (!prepareOnly && !verifyOnly) {
+		if (!verifyOnly) {
 			const status = nativeAppStatus({ profile });
 			if (status.state === "current") return status.executable;
 		}
-		// Refused before anything is fetched for a build (--prepare builds nothing)
-		const refused = prepareOnly ? null : nativeBuildRefusal();
+		// Refused before anything is fetched for a build
+		const refused = nativeBuildRefusal();
 		if (refused) throw refused;
 		// Sources edited during a build (other work in the same tree) build again, up to 3 times: with
 		// incremental release builds a rebuild costs seconds
 		for (let attempt = 1; ; attempt++) {
 			try {
-				return await buildOnce({ profile, prepareOnly, verifyOnly, stdio, log });
+				return await buildOnce({ profile, verifyOnly, stdio, log });
 			} catch (error) {
 				if (!(error instanceof SourcesChanged) || attempt >= 3) throw error;
 				log(`r-interface: ${error.message}; building again`);
@@ -81,14 +85,13 @@ class SourcesChanged extends Error {}
 // checkout's own .cache, which a R_INTERFACE_STATE_DIR elsewhere leaves empty), unless R_INTERFACE_FREETYPE_SRC names one
 const freetypeSource = () => process.env.R_INTERFACE_FREETYPE_SRC || path.join(SOURCE_DIRECTORY, "freetype-2.14.2");
 
-async function buildOnce({ profile, prepareOnly, verifyOnly, stdio, log }) {
+async function buildOnce({ profile, verifyOnly, stdio, log }) {
 	// Per-file hashes go into the manifest, so a stale build can say what changed (describeNativeApp)
 	const sources = () => appSourceHashes({ includeTests: verifyOnly });
 	const hashes = sources();
 	const fingerprint = appFingerprint(profile, hashes);
 	await prepareNativeSource(SOURCE_DIRECTORY, { stdio });
 	if (appFingerprint(profile, sources()) !== fingerprint) throw new SourcesChanged("native sources changed during preparation");
-	if (prepareOnly) return null;
 	const env = { ...withoutCookie(), CARGO_TARGET_DIR: TARGET_DIRECTORY, CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || String(os.availableParallelism()), R_INTERFACE_FREETYPE_SRC: freetypeSource() };
 	const profileArgs = profile === "debug" ? [] : ["--release"];
 	if (verifyOnly) {

@@ -49,6 +49,22 @@ function withNativeSource(source, code) {
 		${code}`, { R_INTERFACE_NATIVE_BUILD: "on" });
 }
 
+test("--prepare only prepares FreeType, even with builds off", { skip: !Module.registerHooks && "needs Node's module hooks" }, () => {
+	const result = withNativeSource(`
+		export function prepareNativeSource() { globalThis.preparations++; }
+		export function digest() {}
+		export function runNativeCommand() { throw new Error("unexpected command"); }
+	`, `
+		import fs from "node:fs";
+		import path from "node:path";
+		import { APP_DIRECTORY } from ${JSON.stringify(CONFIG)};
+		process.env.R_INTERFACE_NATIVE_BUILD = "off";
+		globalThis.preparations = 0;
+		const value = await buildNativeApp({ prepareOnly: true });
+		console.log(JSON.stringify({ value, preparations, hashed: fs.existsSync(path.join(APP_DIRECTORY, "hash-cache.json")) }));`);
+	assert.deepEqual(result, { value: null, preparations: 1, hashed: false });
+});
+
 test("the app builds only r-interface with its default features, but --check still tests the workspace", { skip: !Module.registerHooks && "needs Node's module hooks" }, () => {
 	// Stop at the first command in each build. The child neither downloads FreeType nor starts Cargo.
 	const commands = withNativeSource(`
