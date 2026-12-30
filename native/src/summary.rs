@@ -310,9 +310,9 @@ pub fn scene_diagnostics(scene: &Json) -> Diagnostics {
         let dropped_lines = text.get("droppedLines").as_f64().unwrap_or(0.0);
         if dropped_lines > 0.0 {
             let shown = text.get("lines").items().len();
-            let count = crate::glyphs::js_number_string(dropped_lines);
+            let count = r_interface_base::number::js_number_string(dropped_lines);
             note(format!("{count} wrapped line{} dropped ({shown} shown; box too short)", if dropped_lines == 1.0 { "" } else { "s" }));
-            dropped.push(format!("{} ({count} of {} lines dropped)", paths[index], crate::glyphs::js_number_string(shown as f64 + dropped_lines)));
+            dropped.push(format!("{} ({count} of {} lines dropped)", paths[index], r_interface_base::number::js_number_string(shown as f64 + dropped_lines)));
         }
         if text.truthy() && !unavailable.is_empty() && text.get("lines").items().is_empty() && dropped_lines == 0.0 {
             let shown = node.get("props").get("text");

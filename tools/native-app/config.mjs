@@ -68,7 +68,7 @@ export function appSourceHashes({ includeTests = false } = {}) {
 		"tools/emulator.mjs", ...HOST_FILES.map(name => `tools/native-host/${name}`)];
 	const hash = absolute => cachedHash(absolute, "source", bytes => createHash("sha256").update(normalizedSource(bytes)).digest("hex"));
 	const result = {};
-	for (const absolute of [...names.map(name => path.join(ROOT, name)), ...files(path.join(CRATE_DIRECTORY, "src"))]) {
+	for (const absolute of [...names.map(name => path.join(ROOT, name)), ...files(path.join(CRATE_DIRECTORY, "src")), ...files(path.join(CRATE_DIRECTORY, "crates"))]) {
 		const name = path.relative(ROOT, absolute).replaceAll("\\", "/");
 		// Only the #[cfg(test)] input modules include these cases and their preludes.
 		if (!includeTests && /^native\/src\/engine\/input\/docs\/[^/]+\.luau$/.test(name)) continue;

@@ -158,7 +158,7 @@ fn a_shadow_far_larger_than_its_blur_is_whole_in_the_middle() {
 /// more deep than twice the shadow's reach, between which Studio's shadow jumps, at a device scale of 2 as well
 #[test]
 fn a_shadow_has_studios_strength() {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio/shadow-shapes.json");
+    let file = crate::native_dir().join("../data/studio/shadow-shapes.json");
     let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let number = |v: &serde_json::Value| v.as_f64().unwrap();
     for shape in recorded["shapes"].as_array().unwrap() {
@@ -184,7 +184,7 @@ fn a_shadow_has_studios_strength() {
 /// for ones it cuts
 #[test]
 fn a_glow_has_studios_strength() {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio/text-glow.json");
+    let file = crate::native_dir().join("../data/studio/text-glow.json");
     let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let number = |v: &serde_json::Value| v.as_f64().unwrap();
     let mut off = std::collections::BTreeMap::new();

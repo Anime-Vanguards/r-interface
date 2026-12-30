@@ -467,7 +467,8 @@ fn assert_startup_checks_the_profile_commands() {
 /// `play`'s place is its only positional path, and startup checks it.
 fn assert_startup_checks_the_play_place() {
     let startup = include_str!("../../src/paths.rs");
-    assert!(startup.contains("crate::play::validate_arguments(&argv[2..])"));
+    assert!(startup.contains("validate_play(&argv[2..])"));
+    assert!(include_str!("../../src/lib.rs").contains("initialize_with(#[cfg(feature = \"desktop\")] crate::play::validate_arguments)"));
 }
 
 /// The commands `main` dispatches read their own command lines, so the storybook's project check

@@ -1,0 +1,49 @@
+[package]
+name = "r-interface-base"
+version.workspace = true
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+path = "../../src/crate_base.rs"
+
+[features]
+default = ["desktop"]
+desktop = ["native"]
+native = ["dep:r-object-assets", "dep:ureq", "dep:flate2", "r-engine/jit", "r-engine/bundles", "r-engine/meshes"]
+web = ["r-engine/bundles"]
+memtrace = []
+test-support = []
+
+[dependencies]
+image.workspace = true
+rayon.workspace = true
+anyhow.workspace = true
+flate2 = { workspace = true, optional = true }
+r-engine.workspace = true
+r-object-archive.workspace = true
+r-object-assets = { workspace = true, optional = true }
+rbx_dom_weak.workspace = true
+roblox_install.workspace = true
+rustc-hash.workspace = true
+rustybuzz.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+unicode-bidi.workspace = true
+ureq = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+mimalloc.workspace = true
+
+[dev-dependencies]
+mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-object.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+r-interface-test-deps = { path = "../../tests/deps" }

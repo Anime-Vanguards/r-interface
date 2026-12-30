@@ -186,7 +186,8 @@ fn worker() {
 /// r-object's assets, for what this process has it draw: its caches beside r-interface's, the user's API key and the Studio
 /// content r-interface reads
 #[cfg(feature = "desktop")]
-pub(crate) fn r_object_assets(repo: &std::path::Path, offline: bool) -> r_object::r_object_assets::Assets {
+#[doc(hidden)]
+pub fn r_object_assets(repo: &std::path::Path, offline: bool) -> r_object::r_object_assets::Assets {
     draw::assets(repo, offline)
 }
 
@@ -350,8 +351,8 @@ mod tests {
     /// gets it
     #[test]
     fn the_sky_has_the_api_key_r_interface_started_with() {
-        crate::download::key_handover::started_with_a_key("backdrop::tests::the_sky_has_the_api_key_r_interface_started_with", |folder| {
-            crate::download::key_handover::assert_handed(&super::draw::assets(folder, true));
+        crate::key_handover::started_with_a_key("backdrop::tests::the_sky_has_the_api_key_r_interface_started_with", |folder| {
+            crate::key_handover::assert_handed(&super::draw::assets(folder, true));
         });
     }
 

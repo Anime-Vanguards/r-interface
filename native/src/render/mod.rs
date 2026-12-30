@@ -1,29 +1,25 @@
 pub mod carried;
 pub mod coverage;
-#[cfg(feature = "native")]
-pub mod cpu;
-#[cfg(all(test, feature = "native"))]
-mod cpu_shader_parity;
 pub mod edges;
-pub mod geometry;
-pub mod gpu;
+pub use r_interface_base::render::{geometry, packet};
 pub mod gradients;
 mod groups;
 pub(crate) mod image_records;
 pub mod images;
 mod keys;
 mod node_records;
-pub mod packet;
 pub mod particles2d;
 pub mod path2d;
 mod raster_ahead;
 pub mod sampling;
 mod scene_draw;
-#[cfg(test)]
-mod shader_eval;
 pub mod shadows;
 pub mod text;
 mod tiles;
+r_interface_base::with_test_support! {
+    pub use {image_records::fixtures, tiles::whole};
+}
+
 pub mod trig;
 pub use scene_draw::{BACKDROP_WAIT, DrawError, DrawPreparer, DrawStats, LAYER_CACHE_MISMATCHES, LAYER_CACHE_VERIFIED};
 

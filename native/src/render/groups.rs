@@ -1527,7 +1527,7 @@ mod tests {
     /// for texel onto whole pixels (layer records), as Studio draws them (2,864 px > 2 -> 0 on that fixture)
     #[test]
     fn text_in_a_turned_group_is_resampled_at_its_unrounded_place() {
-        let Some(font) = crate::assets::tests::test_font() else {
+        let Some(font) = crate::test_dirs::test_font() else {
             return;
         };
         let turn = serde_json::json!([-1, 0, 0, -1, 236, 264]);
@@ -1548,7 +1548,7 @@ mod tests {
     /// group's is, not drawn on the screen's grid and resampled again (2,310 px > 2 -> 0 per group)
     #[test]
     fn text_in_a_resampled_turned_group_is_sampled_once() {
-        let Some(font) = crate::assets::tests::test_font() else {
+        let Some(font) = crate::test_dirs::test_font() else {
             return;
         };
         let turn = serde_json::json!([0.93969262078591, 0.34202014332567, -0.34202014332567, 0.93969262078591, 52.29422809679436, -96.57530507629146]);

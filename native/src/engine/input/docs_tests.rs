@@ -15,7 +15,7 @@ use std::sync::{Mutex, OnceLock, mpsc};
 use mlua::prelude::*;
 use serde_json::{Map, Value as Json, json};
 
-use super::tests::{run_with, start_options};
+use super::test_hooks::{run_with, start_options};
 use crate::engine::{self, Engine, cli::SceneOutput, export};
 use crate::parity_record::{Case, record_cases};
 use crate::story_render::{Pixels, RenderOptions, StoryRenderer};
@@ -188,7 +188,7 @@ fn run_docs(file: Option<&str>, source: &str, studio: bool, set: impl FnOnce(&mu
     // (a run joins its player once its project is mounted: the fields StarterPlayer sets)
     r_engine::lua::globals::join_local_player(&engine);
     let font = studio && crate::engine::text::fonts::discover_content_root().is_some();
-    let own = !font && crate::assets::tests::test_font().is_some();
+    let own = !font && crate::test_dirs::test_font().is_some();
     if own {
         use crate::engine::{GuiEngine, text::TextEngine};
         let directory = crate::test_dirs::unique("r-interface-docs-fonts");
@@ -419,7 +419,7 @@ fn screen_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>) -> Lua
 /// `WindowStick(stick, x, y, number)` of a gamepad's stick.
 #[cfg(feature = "desktop")]
 fn window_hooks(lua: &Lua, env: &LuaTable) -> LuaResult<()> {
-    use crate::play::{keys, window};
+    use crate::play::keys;
     use gilrs::Button;
     use winit::keyboard::{KeyCode as Key, PhysicalKey};
     let held = RefCell::new(keys::WindowKeys::default());
@@ -451,7 +451,7 @@ fn window_hooks(lua: &Lua, env: &LuaTable) -> LuaResult<()> {
         ];
         let button = BUTTONS.iter().find(|button| format!("{button:?}") == name).ok_or_else(|| LuaError::runtime(format!("a gamepad has no button {name}")))?;
         let code = keys::gamepad_code(&format!("{button:?}"), micro == Some(true));
-        lua.to_value(&code.into_iter().map(|code| window::button_input(number.unwrap_or(1), code, down)).collect::<Vec<_>>())
+        lua.to_value(&code.into_iter().map(|code| keys::button_input(number.unwrap_or(1), code, down)).collect::<Vec<_>>())
     })?;
     env.raw_set("WindowPad", button)?;
     let sticks = RefCell::new(std::collections::HashMap::<usize, [(f32, f32); 2]>::new());
@@ -461,7 +461,7 @@ fn window_hooks(lua: &Lua, env: &LuaTable) -> LuaResult<()> {
         let held = sticks.entry(number).or_default();
         let mut axes = *held;
         axes[stick - 1] = (x, y);
-        lua.to_value(&window::stick_inputs(number, held, axes))
+        lua.to_value(&keys::stick_inputs(number, held, axes))
     })?;
     env.raw_set("WindowStick", stick)
 }
@@ -481,7 +481,7 @@ fn docs_case_from_a_file() {
 /// would run twice, and stops this test.
 #[test]
 fn docs_files_with_a_marker_as_documented() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/engine/input/docs");
+    let dir = crate::native_dir().join("src/engine/input/docs");
     let own_tests = include_str!("docs_tests.rs");
     let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.extension().is_some_and(|x| x == "luau")).collect();
     files.sort();

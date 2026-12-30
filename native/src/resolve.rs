@@ -173,8 +173,8 @@ impl Resolver {
     }
 
     pub fn resolve_scene(&mut self, scene: &Value, uris: &[String]) -> BTreeMap<String, Resolution> {
-        let seen = crate::assets::ViewportSeen::at(crate::scene::Viewport::of(scene.get("viewport")).scale, crate::assets::viewport_quality());
-        self.viewports = crate::assets::viewport_requests(scene["nodes"].as_array().into_iter().flatten(), uris, seen);
+        let seen = crate::viewport::ViewportSeen::at(crate::viewport::Viewport::of(scene.get("viewport")).scale, crate::viewport::viewport_quality());
+        self.viewports = crate::viewport::viewport_requests(scene["nodes"].as_array().into_iter().flatten(), uris, seen);
         let result = self.resolve_all(uris);
         self.viewports = Value::Null;
         result
@@ -205,7 +205,8 @@ impl Resolver {
 
     /// The downloader, for the `assets` command (`--no-studio`)
     #[cfg(feature = "native")]
-    pub(crate) fn downloads_mut(&mut self) -> &mut crate::download::Downloader {
+    #[doc(hidden)]
+    pub fn downloads_mut(&mut self) -> &mut crate::download::Downloader {
         &mut self.downloads
     }
 
@@ -343,7 +344,8 @@ impl Resolver {
 }
 
 /// A ViewportFrame image (`r-interface-viewport://<slot>/<snapshot digest>`), drawn by the 3D worker
-pub(crate) fn is_viewport(uri: &str) -> bool {
+#[doc(hidden)]
+pub fn is_viewport(uri: &str) -> bool {
     uri.starts_with("r-interface-viewport://")
 }
 
@@ -676,7 +678,8 @@ impl ThumbnailQuery {
     }
 }
 
-pub(crate) fn percent_decode(text: &str) -> String {
+#[doc(hidden)]
+pub fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let hex = |byte: u8| (byte as char).to_digit(16);
     let mut out = Vec::with_capacity(bytes.len());
@@ -946,7 +949,7 @@ pub(crate) mod tests {
     #[cfg(feature = "native")]
     #[test]
     fn cached_assets_resolve_locally_only_as_r_interface_downloaded_them() {
-        use crate::download::tests::Fake;
+        use crate::download::fixtures::Fake;
         let assets = std::env::temp_dir().join(format!("r-interface-asset-records-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&assets);
         std::fs::create_dir_all(assets.join("downloaded")).unwrap();
@@ -983,7 +986,7 @@ pub(crate) mod tests {
     #[cfg(feature = "native")]
     #[test]
     fn each_version_resolves_to_its_own_cache_file() {
-        use crate::download::tests::Fake;
+        use crate::download::fixtures::Fake;
         let assets = std::env::temp_dir().join(format!("r-interface-asset-versions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&assets);
         std::fs::create_dir_all(assets.join("downloaded")).unwrap();

@@ -119,7 +119,3 @@ mod tests {
         assert!(rounded_box_distance([-10.0, -6.0], half, radii) > 1.0);
     }
 }
-
-#[cfg(test)]
-#[path = "edges_tests.rs"]
-mod shape_tests;

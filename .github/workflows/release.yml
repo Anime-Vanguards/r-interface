@@ -42,6 +42,7 @@ on:
       - native/Cargo.lock
       - native/.cargo/config.toml
       - native/build.rs
+      - native/crates/**
       - native/src/**
       - native/tests/standalone.rs
       - native/tests/support/**

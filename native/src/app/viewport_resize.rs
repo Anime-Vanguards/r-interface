@@ -174,7 +174,7 @@ impl ViewportResize {
             super::theme::TEXT_WEAK.gamma_multiply(0.45)
         };
         ui.painter()
-            .rect_stroke(outline, 0.0, Stroke::new(1.0, color), StrokeKind::Inside);
+            .rect_stroke(outline, 0.0, Stroke::new(1.0_f32, color), StrokeKind::Inside);
         for point in [
             outline.left_top(),
             outline.right_top(),

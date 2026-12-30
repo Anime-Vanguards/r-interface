@@ -1,0 +1,47 @@
+[package]
+name = "r-interface-raster"
+version.workspace = true
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+path = "../../src/crate_raster.rs"
+
+[features]
+default = ["desktop"]
+desktop = ["r-interface-base/default", "native", "dep:r-object"]
+native = ["r-interface-base/native", "dep:r-object-image"]
+web = ["r-interface-base/web"]
+memtrace = ["r-interface-base/memtrace"]
+
+[dependencies]
+bytemuck.workspace = true
+rbx_dom_weak.workspace = true
+r-interface-base.workspace = true
+anyhow.workspace = true
+image.workspace = true
+r-engine.workspace = true
+r-object = { workspace = true, optional = true }
+r-object-image = { workspace = true, optional = true }
+rayon.workspace = true
+resvg.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+[dev-dependencies]
+mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-interface-base = { workspace = true, features = ["test-support"] }
+wgpu.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+r-interface-test-deps = { path = "../../tests/deps" }

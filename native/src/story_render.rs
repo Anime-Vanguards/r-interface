@@ -136,7 +136,7 @@ impl StoryRenderer {
     fn new_preparer(&self) -> DrawPreparer {
         let mut preparer = DrawPreparer::new();
         if let Some(limit) = self.image_limit {
-            preparer.image_cache.limit_to(limit);
+            preparer.limit_image_cache(limit);
         }
         preparer
     }

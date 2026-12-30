@@ -30,7 +30,7 @@ pub mod fetch_log;
 pub mod flag;
 mod gui_images;
 pub mod guis;
-pub mod keys;
+pub use r_interface_gui::play::keys;
 pub mod left_out;
 #[cfg(test)]
 mod materials_tests;
@@ -66,7 +66,7 @@ mod assets_offline_tests {
         assert!(super::assets_offline_by(false, Some("1")));
         let sources: Vec<String> = ["play/mod.rs", "play/window.rs", "play/stdio.rs", "play/profile/replay.rs"]
             .iter()
-            .map(|file| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file)).unwrap_or_default())
+            .map(|file| std::fs::read_to_string(crate::native_dir().join("src").join(file)).unwrap_or_default())
             .collect();
         let setters: Vec<usize> = sources.iter().enumerate().filter(|(_, text)| text.contains("set_var(\"R_INTERFACE_REPLAY_STORE_ONLY\"")).map(|(index, _)| index).collect();
         assert_eq!(setters, vec![3], "only profile replay sets it");
@@ -292,7 +292,8 @@ impl Options {
 
 /// Refuses the command lines [`Options::parse`] refuses (a blank place, a folder without a `default.project.json`), for
 /// startup to check before the state directory is made ([`crate::paths::initialize`]).
-pub(crate) fn validate_arguments(argv: &[String]) -> Result<(), String> {
+#[doc(hidden)]
+pub fn validate_arguments(argv: &[String]) -> Result<(), String> {
     Options::parse(argv).map(|_| ()).map_err(|error| format!("r-interface play: {error:#}"))
 }
 
@@ -1967,7 +1968,7 @@ impl Play {
         let teleports = teleport::Teleports::new(options);
         let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
         let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
-        let (width, height) = host.target;
+        let (width, height) = host.target();
         log_mem("host_start");
         crate::luau_profile::install(&host.lua);
         let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
@@ -2223,7 +2224,7 @@ impl Play {
         let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
         let t_host = Instant::now();
         let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
-        let (width, height) = host.target;
+        let (width, height) = host.target();
         let host_start_ms = ms(t_host);
         crate::luau_profile::install(&host.lua);
         let t_mount = Instant::now();
@@ -3819,8 +3820,8 @@ mod tests {
     /// private mesh was left out with HTTP 401 while `r-interface assets fetch` got it); no child process gets it
     #[test]
     fn the_world_has_the_api_key_r_interface_started_with() {
-        crate::download::key_handover::started_with_a_key("play::tests::the_world_has_the_api_key_r_interface_started_with", |_| {
-            crate::download::key_handover::assert_handed(&super::world_assets(true));
+        crate::key_handover::started_with_a_key("play::tests::the_world_has_the_api_key_r_interface_started_with", |_| {
+            crate::key_handover::assert_handed(&super::world_assets(true));
         });
     }
 
@@ -3860,7 +3861,7 @@ mod tests {
     #[test]
     fn a_gui_frame_draws_the_same_when_its_assets_are_taken_in_after_the_scrolling() {
         use serde_json::json;
-        let Some(font) = crate::assets::tests::test_font() else {
+        let Some(font) = crate::test_dirs::test_font() else {
             return;
         };
         let label = |size: f64| json!({"id":1,"rect":[0,0,200,60],"text":{"weight":400,"color":[1,1,1],"lines":[{"glyphs":[[0,41,0,size],[0,42,24,size]]}]}});
@@ -3902,7 +3903,7 @@ mod tests {
     fn a_label_whose_text_size_tweens_is_drawn_on_every_frame() {
         use serde_json::json;
         use std::time::Duration;
-        let Some(font) = crate::assets::tests::test_font() else {
+        let Some(font) = crate::test_dirs::test_font() else {
             return;
         };
         let label = |size: f64| json!({"id":1,"rect":[0,0,200,60],"text":{"weight":400,"color":[1,1,1],"lines":[{"glyphs":[[0,41,0,size],[0,42,24,size],[0,43,48,size],[0,44,72,size]]}]}});

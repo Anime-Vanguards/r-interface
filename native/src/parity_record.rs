@@ -5,20 +5,20 @@
 //! records nothing, so the page never counts a skipped case as a match.
 
 /// A case that differs from the client: what it is, and the repository file that holds it (its fixture or capture).
-pub(crate) struct Miss {
+pub struct Miss {
     pub name: String,
     pub path: String,
 }
 
 impl Miss {
-    pub(crate) fn new(name: impl Into<String>, path: impl Into<String>) -> Self {
+    pub fn new(name: impl Into<String>, path: impl Into<String>) -> Self {
         Miss { name: name.into(), path: path.into() }
     }
 }
 
 /// Records `total` cases of the group `id` (tools/parity-page/collect.mjs says what each group is), of which `misses`
 /// differ from the client.
-pub(crate) fn record(id: &str, total: usize, misses: &[Miss]) {
+pub fn record(id: &str, total: usize, misses: &[Miss]) {
     let Some(dir) = std::env::var_os("R_INTERFACE_PARITY_RECORDS") else { return };
     assert!(misses.len() <= total, "{id}: {} misses of {total} cases", misses.len());
     let failing: Vec<serde_json::Value> = misses.iter().map(|m| serde_json::json!({ "name": m.name, "path": m.path })).collect();
@@ -31,7 +31,7 @@ pub(crate) fn record(id: &str, total: usize, misses: &[Miss]) {
 /// One case of a group recorded case by case ([`record_cases`]): its name, the documented member it checks (`page`, such
 /// as `GuiService.SelectedObject`, which the parity page's API coverage counts) and any others it checks too (`covers`),
 /// the repository file and line that hold it, and whether it matched. A case that did not match says why in `note` (its known difference, or "not run: ...").
-pub(crate) struct Case {
+pub struct Case {
     pub name: String,
     pub page: String,
     pub covers: Vec<String>,
@@ -47,7 +47,7 @@ pub(crate) struct Case {
 
 /// Records the group `id` case by case: every case by name, the matching ones as `passing` and the rest as `failing`
 /// with their notes, so the page names each case it counts.
-pub(crate) fn record_cases(id: &str, cases: &[Case]) {
+pub fn record_cases(id: &str, cases: &[Case]) {
     let Some(dir) = std::env::var_os("R_INTERFACE_PARITY_RECORDS") else { return };
     let entry = |c: &Case| {
         let mut v = serde_json::json!({ "name": c.name, "page": c.page, "path": c.path, "line": c.line });

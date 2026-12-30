@@ -102,7 +102,7 @@ fn mismatch(what: std::fmt::Arguments) {
 /// `R_INTERFACE_VIEWPORT_INSTANCE_VERIFY=1`: each snapshot put together from its instances' JSON is checked against the
 /// whole serialized again, and a difference is printed
 fn verify_instances() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if VERIFY_IN_TEST.with(std::cell::Cell::get) {
         return true;
     }
@@ -110,17 +110,17 @@ fn verify_instances() -> bool {
     *ON.get_or_init(|| std::env::var("R_INTERFACE_VIEWPORT_INSTANCE_VERIFY").is_ok_and(|value| value == "1"))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// A test's [`verify_instances`]
-    pub(super) static VERIFY_IN_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static VERIFY_IN_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Entries a retained session made (not reused) on this thread, for a test
-    pub(super) static BUILT_IN_TEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    pub static BUILT_IN_TEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// [`MISMATCHES`] so far (a test's check)
-#[cfg(test)]
-pub(super) fn mismatches() -> u64 {
+#[cfg(any(test, feature = "test-support"))]
+pub fn mismatches() -> u64 {
     MISMATCHES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -189,7 +189,7 @@ impl SnapshotInstances {
             self.push(&cached.bytes);
             return cached.entry.clone();
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         BUILT_IN_TEST.with(|built| built.set(built.get() + 1));
         let entry = snapshot_object(instance_entry(ctx, current, parent));
         let bytes = serde_json::to_vec(&entry).unwrap();

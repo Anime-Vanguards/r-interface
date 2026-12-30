@@ -1,0 +1,52 @@
+[package]
+name = "r-interface-capture"
+version.workspace = true
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+path = "../../src/crate_capture.rs"
+
+[features]
+default = ["desktop"]
+desktop = ["r-interface-base/default", "r-interface-backend/default", "r-interface-raster/default", "r-interface-gui/default", "native"]
+native = ["r-interface-base/native", "r-interface-backend/native", "r-interface-raster/native", "r-interface-gui/native"]
+web = ["r-interface-base/web", "r-interface-backend/web", "r-interface-raster/web", "r-interface-gui/web"]
+memtrace = ["r-interface-base/memtrace", "r-interface-backend/memtrace", "r-interface-raster/memtrace", "r-interface-gui/memtrace"]
+
+[dependencies]
+r-interface-base.workspace = true
+r-interface-backend.workspace = true
+r-interface-raster.workspace = true
+r-interface-gui.workspace = true
+anyhow.workspace = true
+image.workspace = true
+pollster.workspace = true
+r-engine.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+libmimalloc-sys.workspace = true
+
+[dev-dependencies]
+mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-interface-base = { workspace = true, features = ["test-support"] }
+r-interface-backend = { workspace = true, features = ["test-support"] }
+r-interface-gui = { workspace = true, features = ["test-support"] }
+egui.workspace = true
+gilrs.workspace = true
+winit = { workspace = true, features = ["x11", "wayland"] }
+r-object.workspace = true
+mlua.workspace = true
+rbx_dom_weak.workspace = true
+rbx_binary.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+r-interface-test-deps = { path = "../../tests/deps" }
+windows-sys-052 = { package = "windows-sys", version = "0.52.0", features = ["Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Memory"] }

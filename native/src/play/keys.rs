@@ -218,6 +218,28 @@ pub fn gamepad_code(name: &str, micro: bool) -> Option<&'static str> {
     })
 }
 
+/// A locked mouse's motion (winit's raw device motion, which goes on while the system cursor is held still) as the client
+/// takes it: a relative move, `scale` GUI pixels a unit. While UserInputService.MouseBehavior locks the mouse a client turns
+/// only relative motion into InputChanged's Delta and GetMouseDelta, and an absolute move into none (engine/input's
+/// `locked_motion`, measured on a 0.747 client), so a move to the held point moved by the motion turned no camera: a
+/// right-drag, which Roblox's camera locks with LockCurrentPosition, never orbited it in the window.
+pub fn locked_motion(delta: egui::Vec2, scale: f64) -> serde_json::Value {
+    serde_json::json!({"type": "move", "dx": f64::from(delta.x) * scale, "dy": f64::from(delta.y) * scale})
+}
+
+/// The client's input for gamepad `number`'s button of KeyCode `code`
+pub fn button_input(number: usize, code: &str, down: bool) -> serde_json::Value {
+    serde_json::json!({"type": "key", "key": code, "down": down, "gamepad": number})
+}
+
+/// The client's input for gamepad `number`'s sticks now at `axes` (left, right), `held` before and `axes` after: one event for each that
+/// moved
+pub fn stick_inputs(number: usize, held: &mut [(f32, f32); 2], axes: [(f32, f32); 2]) -> Vec<serde_json::Value> {
+    let moved: Vec<usize> = (0..2).filter(|&stick| axes[stick] != held[stick]).collect();
+    *held = axes;
+    moved.into_iter().map(|stick| serde_json::json!({"type": "stick", "x": axes[stick].0, "y": axes[stick].1, "stick": stick + 1, "gamepad": number})).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

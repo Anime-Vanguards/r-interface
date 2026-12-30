@@ -52,7 +52,7 @@ const DEFAULT_TTL_SECS: u64 = 3600;
 /// Whether the play standby host is enabled: not with `R_INTERFACE_PLAY_STANDBY=0`, nor when this process started with what may
 /// be an Open Cloud API key (its variables have left the environment by now: download.rs).
 pub fn enabled() -> bool {
-    std::env::var("R_INTERFACE_PLAY_STANDBY").as_deref() != Ok("0") && !standby_key::may_have_api_key(&crate::download::variable_at_start)
+    std::env::var("R_INTERFACE_PLAY_STANDBY").as_deref() != Ok("0") && !standby_key::may_have_api_key_with(&crate::download::variable_set_at_start)
 }
 
 /// The number in the environment variable `name`, or `default`
@@ -1293,7 +1293,7 @@ mod tests {
     /// With an API key, from its variable or the file's, a window leaves no standby behind and `play-standby` parks nothing
     #[test]
     fn a_start_with_an_api_key_has_no_standby() {
-        crate::download::key_handover::started_with_a_key("play::standby::tests::a_start_with_an_api_key_has_no_standby", |folder| {
+        crate::key_handover::started_with_a_key("play::standby::tests::a_start_with_an_api_key_has_no_standby", |folder| {
             assert!(!leaves_standby(&Options::default()));
             // (it would fail on the missing project)
             let missing = folder.join("no-project").to_string_lossy().into_owned();
@@ -1303,7 +1303,7 @@ mod tests {
 
     #[test]
     fn a_start_without_an_api_key_leaves_a_standby_as_before() {
-        crate::download::key_handover::started_without_a_key("play::standby::tests::a_start_without_an_api_key_leaves_a_standby_as_before", |_| {
+        crate::key_handover::started_without_a_key("play::standby::tests::a_start_without_an_api_key_leaves_a_standby_as_before", |_| {
             assert!(enabled() && leaves_standby(&Options::default()));
             for options in [Options { no_standby: true, ..Default::default() }, Options { session: true, ..Default::default() }, Options { headless: true, ..Default::default() }] {
                 assert!(!leaves_standby(&options));

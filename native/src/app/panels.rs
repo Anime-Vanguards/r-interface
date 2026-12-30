@@ -751,7 +751,7 @@ fn group_row(ui: &mut egui::Ui, group: &crate::catalog::GroupRow, storybook: Opt
     let (sin, cos) = turn.sin_cos();
     let center = egui::pos2(rect.left() + 12.0, rect.center().y);
     let points: Vec<egui::Pos2> = [(-3.5_f32, -1.75_f32), (0.0, 1.75), (3.5, -1.75)].iter().map(|&(x, y)| center + Vec2::new(x * cos - y * sin, x * sin + y * cos)).collect();
-    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.5, theme::TEXT_WEAK)));
+    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.5_f32, theme::TEXT_WEAK)));
     let failed = storybook.and_then(|storybook| storybook.problem.as_deref()).filter(|_| group.stories == 0);
     let count = match failed {
         Some(_) => RichText::new("failed").color(theme::ERROR).size(theme::SMALL),

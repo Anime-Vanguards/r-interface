@@ -100,7 +100,7 @@ impl MicroProfilerView {
         let slot = rect.width() / count as f32;
         let height = |ms: f64| (ms / STRIP_MS).clamp(0.0, 1.0) as f32 * (rect.height() - 4.0);
         let budget_y = rect.bottom() - height(1000.0 / 60.0);
-        painter.line_segment([pos2(rect.left(), budget_y), pos2(rect.right(), budget_y)], Stroke::new(1.0, Color32::from_gray(90)));
+        painter.line_segment([pos2(rect.left(), budget_y), pos2(rect.right(), budget_y)], Stroke::new(1.0_f32, Color32::from_gray(90)));
         for (index, frame) in shown.iter().enumerate() {
             let next = frames.get(first + index + 1).map_or(frame.end, |next| next.start);
             let interval = (next.saturating_sub(frame.start)) as f64 / 1e6;
@@ -178,7 +178,7 @@ impl MicroProfilerView {
             // Frame boundaries and the ruler
             for frame in frames.iter().filter(|f| f.start >= start && f.start < start + span) {
                 let x = x_of(frame.start);
-                painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, Color32::from_rgb(70, 110, 70)));
+                painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0_f32, Color32::from_rgb(70, 110, 70)));
                 painter.text(pos2(x + 2.0, rect.top() + 1.0), Align2::LEFT_TOP, format!("#{}", frame.id), FontId::monospace(9.0), Color32::from_rgb(120, 170, 120));
             }
             let step = tick_step(span, rect.width());
@@ -186,7 +186,7 @@ impl MicroProfilerView {
             while tick < start + span {
                 if tick >= start {
                     let x = x_of(tick);
-                    painter.line_segment([pos2(x, rect.top() + RULER - 4.0), pos2(x, rect.top() + RULER)], Stroke::new(1.0, Color32::GRAY));
+                    painter.line_segment([pos2(x, rect.top() + RULER - 4.0), pos2(x, rect.top() + RULER)], Stroke::new(1.0_f32, Color32::GRAY));
                     painter.text(pos2(x + 2.0, rect.top() + RULER - 4.0), Align2::LEFT_BOTTOM, format_time(tick - start), FontId::monospace(9.0), Color32::from_gray(150));
                 }
                 tick += step;

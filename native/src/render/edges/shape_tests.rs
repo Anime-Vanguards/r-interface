@@ -505,7 +505,7 @@ fn a_recorded_stroke_is_studios() {
     if !corner_blocks_enabled() {
         return;
     }
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio/stroke-corners.json");
+    let file = crate::native_dir().join("../data/studio/stroke-corners.json");
     let recorded: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     let numbers = |v: &serde_json::Value| v.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect::<Vec<_>>();
     let (mut pixels, mut off, mut soft) = (0, 0, 0);

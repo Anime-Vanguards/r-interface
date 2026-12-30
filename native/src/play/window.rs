@@ -20,6 +20,7 @@ use eframe::egui;
 use serde_json::{Value, json};
 
 use super::{Options, Play, console, flag, keys, overlay, profile, stdio};
+use keys::{button_input, locked_motion, stick_inputs};
 
 /// What a window asks of its place, opened cold or woken from standby: that it downloads ahead (play/ahead.rs) when the
 /// window draws only what it sees.
@@ -162,15 +163,6 @@ fn window_point(shown: egui::Rect, [width, height]: [f64; 2], (x, y): (f64, f64)
         return egui::pos2(x as f32, y as f32);
     }
     egui::pos2(shown.min.x + (x / width) as f32 * shown.width(), shown.min.y + (y / height) as f32 * shown.height())
-}
-
-/// A locked mouse's motion (winit's raw device motion, which goes on while the system cursor is held still) as the client
-/// takes it: a relative move, `scale` GUI pixels a unit. While UserInputService.MouseBehavior locks the mouse a client turns
-/// only relative motion into InputChanged's Delta and GetMouseDelta, and an absolute move into none (engine/input's
-/// `locked_motion`, measured on a 0.747 client), so a move to the held point moved by the motion turned no camera: a
-/// right-drag, which Roblox's camera locks with LockCurrentPosition, never orbited it in the window.
-pub(crate) fn locked_motion(delta: egui::Vec2, scale: f64) -> Value {
-    json!({"type": "move", "dx": f64::from(delta.x) * scale, "dy": f64::from(delta.y) * scale})
 }
 
 /// The grab that holds a locked mouse's system cursor on the pixel it is on. Never Confined on Windows: there winit (0.30,
@@ -765,19 +757,6 @@ pub(super) enum Pad {
     Button(usize, &'static str, bool),
     /// Its sticks (left, right), when an axis moved
     Axes(usize, [(f32, f32); 2]),
-}
-
-/// The client's input for gamepad `number`'s button of KeyCode `code`
-pub(crate) fn button_input(number: usize, code: &str, down: bool) -> Value {
-    json!({"type": "key", "key": code, "down": down, "gamepad": number})
-}
-
-/// The client's input for gamepad `number`'s sticks now at `axes` (left, right), `held` before and `axes` after: one event for each that
-/// moved
-pub(crate) fn stick_inputs(number: usize, held: &mut [(f32, f32); 2], axes: [(f32, f32); 2]) -> Vec<Value> {
-    let moved: Vec<usize> = (0..2).filter(|&stick| axes[stick] != held[stick]).collect();
-    *held = axes;
-    moved.into_iter().map(|stick| json!({"type": "stick", "x": axes[stick].0, "y": axes[stick].1, "stick": stick + 1, "gamepad": number})).collect()
 }
 
 /// Whether a gamepad has no thumbstick

@@ -1,0 +1,59 @@
+[package]
+name = "r-interface-play"
+version.workspace = true
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+path = "../../src/crate_play.rs"
+
+[features]
+default = ["desktop"]
+desktop = ["native", "dep:anyhow", "dep:image", "dep:pollster", "dep:r-engine", "dep:mlua", "dep:rbx_dom_weak", "dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:winit", "dep:gilrs", "dep:eframe", "dep:r-object", "dep:rustc-hash", "dep:serde", "dep:serde_json", "dep:sha2", "dep:wgpu", "r-interface-base/default", "r-interface-backend/default", "r-interface-raster/default", "r-interface-gui/default", "r-interface-capture/default"]
+native = []
+web = []
+memtrace = ["r-interface-capture?/memtrace"]
+
+[dependencies]
+rayon.workspace = true
+r-interface-base = { workspace = true, optional = true }
+r-interface-backend = { workspace = true, optional = true }
+r-interface-raster = { workspace = true, optional = true }
+r-interface-gui = { workspace = true, optional = true }
+r-interface-capture = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
+eframe = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
+egui-winit = { workspace = true, optional = true }
+gilrs = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+mlua = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+r-engine = { workspace = true, optional = true }
+r-object = { workspace = true, optional = true }
+rbx_dom_weak = { workspace = true, optional = true }
+rustc-hash = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+winit = { workspace = true, optional = true, features = ["x11", "wayland"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+libmimalloc-sys.workspace = true
+
+[dev-dependencies]
+mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-interface-base = { workspace = true, features = ["test-support"] }
+r-interface-backend = { workspace = true, features = ["test-support"] }
+r-interface-gui = { workspace = true, features = ["test-support"] }
+rbx_binary.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+r-interface-test-deps = { path = "../../tests/deps" }

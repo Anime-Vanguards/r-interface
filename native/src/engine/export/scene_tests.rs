@@ -29,7 +29,7 @@ use serde_json::{Map, Value as Json};
 use super::{build, node_images, retained::{Retained, Update}};
 use crate::engine::{
     Engine, Options,
-    input::{self, hit, tests::{id_of, start_options, to_lua}},
+    input::{self, hit, test_hooks::{id_of, start_options, to_lua}},
     layout,
     lua::{self as engine_lua, globals::CallOutcome},
 };
@@ -716,7 +716,6 @@ fn export_mixed_pens_after_a_combining_mark() {
         // Prime only the shape used below. The zero-width layout cannot match the label.
         params.max_width = Some(0.0);
         assert_eq!(text.layout_plain(&params).face, Some(face));
-        let shape = text.shape_cache.values_mut().flatten().find(|entry| &*entry.text == source.as_bytes()).unwrap();
         let mut glyphs: Vec<_> = source.char_indices().map(|(at, c)| {
             let advance = match c {
                 'x' => 10.375,
@@ -729,7 +728,7 @@ fn export_mixed_pens_after_a_combining_mark() {
             }
         }).collect();
         round_pen(std::slice::from_mut(&mut glyphs));
-        shape.value = vec![glyphs].into();
+        text.set_test_shape(source, glyphs);
     }
     let dots = text.ellipsis(face, 10.0);
     let box_width = 21.0 + dots.1;
@@ -1070,7 +1069,7 @@ assert({wanted}, if Screen then table.concat(Screen, ", ") else "none")
 /// Compares every recorded object with what each export leaves out. With `unsent` the live export may miss objects that Studio
 /// doesn't draw.
 fn left_out_as_recorded(file: &str, unsent: bool) {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let root = crate::native_dir().parent().unwrap();
     let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join(file)).unwrap()).unwrap();
     for scene in recorded["scenes"].as_array().unwrap() {
         let file = scene["scene"].as_str().unwrap();
@@ -1123,7 +1122,7 @@ end
 /// turned itself is not (`hits` in data/studio/outside-clip.json: GetGuiObjectsAtPosition in a Studio 0.751 play test's client)
 #[test]
 fn an_object_in_a_turned_parent_is_hit_where_it_shows() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let root = crate::native_dir().parent().unwrap();
     let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio/outside-clip.json")).unwrap()).unwrap();
     let build = std::fs::read_to_string(root.join(recorded["hits"]["scene"].as_str().unwrap())).unwrap();
     let listed = |point: &Json| point["listed"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect::<Vec<_>>().join(",");
@@ -1163,7 +1162,7 @@ end
 /// four rows of each look alike in Studio)
 #[test]
 fn a_negative_size_exports_the_area_it_covers() {
-    let scene = |name: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("data/studio").join(name)).unwrap();
+    let scene = |name: &str| std::fs::read_to_string(crate::native_dir().parent().unwrap().join("data/studio").join(name)).unwrap();
     run(
         options(2240.0, 520.0, 1.25),
         &format!(
@@ -1282,7 +1281,7 @@ end
 /// the letter beside it once more (data/studio/emoji-strokes.json). The same in a BillboardGui, whose letters are drawn another way
 #[test]
 fn an_emoji_shows_as_studio_shows_it_whatever_its_stroke() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio");
+    let root = crate::native_dir().join("../data/studio");
     let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join("emoji-strokes.json")).unwrap()).unwrap();
     let texts = recorded["texts"].as_object().unwrap();
     assert_eq!(texts.len(), 72);
@@ -1329,7 +1328,7 @@ assert(#Wrong == 0, `{{#Wrong}} differ: {{table.concat(Wrong, "; ")}}`)
 /// row, with and without TextStroke, on a run in a `<stroke>` tag and on one beside it
 #[test]
 fn a_text_has_the_strokes_studio_draws() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio");
+    let root = crate::native_dir().join("../data/studio");
     let recorded: Json = serde_json::from_str(&std::fs::read_to_string(root.join("text-strokes.json")).unwrap()).unwrap();
     let texts = recorded["texts"].as_object().unwrap();
     assert_eq!(texts.len(), 170);
@@ -1675,7 +1674,7 @@ fn scene_presentation_header_follows_the_session_mode() {
         "#,
     )
     .unwrap();
-    let (lua, _engine, mut session) = crate::engine::session_tests::mount_fixture(&fixture, None);
+    let (lua, _engine, mut session) = crate::engine::session_fixture::mount_fixture(&fixture, None);
     let ready = session.ready(&lua).unwrap();
     assert!(ready.pointer("/delta/header/presentation").is_none(), "{ready}");
 

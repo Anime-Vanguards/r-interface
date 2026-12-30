@@ -386,7 +386,7 @@ mod tests {
     fn a_frame_failed_on_a_stranded_glyph_shows_in_the_counts() {
         let mut scene = crate::scene::SceneStore::default();
         scene.apply(&json!({"viewport":{"width":100,"height":50,"scale":1},"fonts":[{"file":"intentionally-unavailable-font.ttf"}],"nodes":[{"id":1,"rect":[0,0,40,20],"bg":{"color":[1,0,0]}},{"id":2,"rect":[0,0,40,20],"text":{"weight":400,"color":[1,1,1],"lines":[{"glyphs":[[0,41,0,18]]}]}}],"layers":[{"draw":[1,2]}],"images":[]})).unwrap();
-        let assets = crate::assets::AssetStore::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(), true);
+        let assets = crate::assets::AssetStore::new(crate::native_dir().parent().unwrap(), true);
         let error = crate::render::DrawPreparer::new().prepare(&scene, &assets).expect_err("a GUI whose text has no glyph fails, as play's did before");
         let mut left = LeftOut::new(true);
         let start = Instant::now();

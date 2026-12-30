@@ -367,13 +367,13 @@ struct Video {
 /// PNG writer threads: each encodes a whole frame alone, so they run side by side
 const PNG_WRITERS: usize = 3;
 
-pub(crate) fn ffmpeg_program() -> PathBuf {
+pub fn ffmpeg_program() -> PathBuf {
     std::env::var_os("R_INTERFACE_FFMPEG").filter(|value| !value.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ffmpeg"))
 }
 
 /// The libx264 threads for a frame of `pixels`: about one per 0.4 megapixels, 2 to 8 (a UI crop is small;
 /// x264's default, one and a half per core, only wakes threads that wait)
-pub(crate) fn x264_threads(pixels: u64) -> u32 {
+pub fn x264_threads(pixels: u64) -> u32 {
     ((pixels as f64 / 400_000.0).ceil() as u32).clamp(2, 8)
 }
 

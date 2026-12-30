@@ -1,0 +1,36 @@
+[package]
+name = "r-interface-backend"
+version.workspace = true
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+path = "../../src/crate_backend.rs"
+
+[features]
+default = ["desktop"]
+desktop = ["r-interface-base/default", "native", "dep:r-object"]
+native = ["r-interface-base/native", "wgpu/dx12", "wgpu/vulkan", "wgpu/metal"]
+web = ["r-interface-base/web"]
+memtrace = ["r-interface-base/memtrace"]
+test-support = ["r-interface-base/test-support"]
+
+[dependencies]
+r-object = { workspace = true, optional = true }
+r-interface-base.workspace = true
+anyhow.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+serde_json.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-interface-base = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+r-interface-test-deps = { path = "../../tests/deps" }

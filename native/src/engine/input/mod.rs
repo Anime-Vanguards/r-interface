@@ -36,10 +36,9 @@ pub mod touch_buttons;
 mod walk;
 pub mod world;
 
-#[cfg(test)]
-mod docs_tests;
-#[cfg(test)]
-mod docs_pairs;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_hooks;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -4122,7 +4121,8 @@ fn lowest_selectable(cx: &Cx, parent: InstanceId) -> Option<InstanceId> {
     best.map(|(_, id)| id)
 }
 
-fn enum_arg(value: &LuaValue) -> Option<EnumItemId> {
+#[doc(hidden)]
+pub fn enum_arg(value: &LuaValue) -> Option<EnumItemId> {
     match convert::from_lua(value) {
         Value::EnumItem(item) => Some(item),
         _ => None,

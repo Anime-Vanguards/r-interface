@@ -211,8 +211,12 @@ const API_KEY_SOURCES: [&str; 2] = ["ROBLOX_ASSET_DELIVERY_API_KEY", "R_INTERFAC
 /// start neither wakes a standby nor leaves one: a parked process is never given the key, so a window woken from it would go
 /// without private assets. The file is not opened, so one that holds no key counts too. The answer, like the key, is never
 /// part of the boot key, the pipe's name or a request.
-pub(crate) fn may_have_api_key(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> bool {
-    API_KEY_SOURCES.iter().any(|name| env(name).is_some_and(|value| !value.is_empty()))
+pub fn may_have_api_key(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    may_have_api_key_with(&|name| env(name).is_some_and(|value| !value.is_empty()))
+}
+
+pub(crate) fn may_have_api_key_with(is_set: &dyn Fn(&str) -> bool) -> bool {
+    API_KEY_SOURCES.iter().any(|name| is_set(name))
 }
 
 fn hash_file_stamp(h: &mut Sha256, tag: &str, path: &Path, header_bytes: usize) {

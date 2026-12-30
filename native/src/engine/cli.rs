@@ -988,8 +988,7 @@ pub struct Host {
     session: Option<super::session::Session>,
     project: Option<story::Project>,
     pub engine: Rc<Engine>,
-    /// The first client's viewport without the story margin.
-    pub(crate) target: (f64, f64),
+    target: (f64, f64),
     background: [f64; 3],
     transparent: bool,
     pub lua: std::mem::ManuallyDrop<Lua>,
@@ -1006,6 +1005,11 @@ impl Drop for Host {
 }
 
 impl Host {
+    /// The first client's viewport without the story margin.
+    pub fn target(&self) -> (f64, f64) {
+        self.target
+    }
+
     /// Engine.Start and the project mount of `args` (no story yet).
     pub fn start(args: &Args) -> Result<Host, String> {
         Host::start_with_prefetch(args, None, None)
@@ -1076,7 +1080,7 @@ impl Host {
     }
 
     /// Take the mounted session's output at a Play reply boundary, which can span many engine frames.
-    pub(crate) fn take_play_output(&mut self, lines: &mut Vec<Json>) -> u64 {
+    pub fn take_play_output(&mut self, lines: &mut Vec<Json>) -> u64 {
         self.session.as_mut().expect("Play has a mounted place").take_output(lines)
     }
 
@@ -3061,7 +3065,7 @@ mod layer_tests {
         let names: std::collections::HashMap<u64, &str> = scene["nodes"].as_array().into_iter().flatten()
             .filter_map(|n| Some((n["id"].as_u64()?, n["name"].as_str()?))).collect();
         let mut layers: Vec<&Json> = scene["layers"].as_array().into_iter().flatten().collect();
-        layers.sort_by(|a, b| crate::scene::layer_pass(a).cmp(&crate::scene::layer_pass(b))
+        layers.sort_by(|a, b| crate::viewport::layer_pass(a).cmp(&crate::viewport::layer_pass(b))
             .then(a["displayOrder"].as_f64().unwrap_or(0.).total_cmp(&b["displayOrder"].as_f64().unwrap_or(0.))));
         layers.iter().map(|l| names.get(&l["root"].as_u64().unwrap()).copied().unwrap_or("?").to_string()).collect()
     }
@@ -3195,7 +3199,7 @@ end
     #[test]
     fn a_tab_is_four_spaces() {
         use crate::engine::text::{layout::{glyph_advance, scales}, opentype::Font};
-        let file = crate::assets::tests::test_font().expect("the labels need a TrueType font: set R_INTERFACE_TEST_FONT");
+        let file = crate::test_dirs::test_font().expect("the labels need a TrueType font: set R_INTERFACE_TEST_FONT");
         let font = Font::parse(std::fs::read(&file).unwrap(), "the test font").unwrap();
         // a glyph's exact advance and a tab, at a device px size
         let advance = |code: u32, px: f64| {
@@ -3369,9 +3373,9 @@ end
 /// so a test's labels draw the same glyphs on a machine with no Studio install. Font.Code's family (Inconsolata) gets a
 /// monospace face of its own, egui's bundled Hack, as a Studio install has one: in the shared fallback it would measure
 /// proportionally.
-#[cfg(test)]
-pub(crate) fn own_fonts(directory: &std::path::Path, repo: &std::path::Path) -> crate::engine::text::FontPaths {
-    let font = crate::assets::tests::test_font().expect("the labels need a TrueType font: set R_INTERFACE_TEST_FONT");
+#[cfg(any(test, feature = "test-support"))]
+pub fn own_fonts(directory: &std::path::Path, repo: &std::path::Path) -> crate::engine::text::FontPaths {
+    let font = crate::test_dirs::test_font().expect("the labels need a TrueType font: set R_INTERFACE_TEST_FONT");
     let fonts = directory.join("fonts");
     let faces = fonts.join("studio").join("content").join("fonts");
     std::fs::create_dir_all(faces.join("families")).unwrap();
@@ -3390,8 +3394,8 @@ pub(crate) fn own_fonts(directory: &std::path::Path, repo: &std::path::Path) -> 
 
 /// [`own_fonts`] for what this thread renders until the scope is dropped: a `StoryRenderer` or a render service makes its
 /// text engine itself, with the fonts R_INTERFACE_FONT_ROOT names. Without a Studio install or this, a label has no glyphs.
-#[cfg(test)]
-pub(crate) fn own_fonts_on_this_thread(directory: &std::path::Path, repo: &std::path::Path) -> crate::engine::env::Scope {
+#[cfg(any(test, feature = "test-support"))]
+pub fn own_fonts_on_this_thread(directory: &std::path::Path, repo: &std::path::Path) -> crate::engine::env::Scope {
     let fonts = own_fonts(directory, repo).fonts.expect("own_fonts names the folder it made");
     let env = std::collections::BTreeMap::from([("R_INTERFACE_FONT_ROOT".to_string(), fonts)]);
     crate::engine::env::enter(std::sync::Arc::new(crate::engine::env::JobEnv::for_service_request(&env, &[])))
@@ -3527,7 +3531,7 @@ mod font_tests {
         let notes = crate::summary::scene_diagnostics(&Value::parse(&output.text).unwrap()).notes;
         assert!(notes.values().flatten().any(|note| note.starts_with("text not drawn") && note.contains(FAMILY)), "{notes:?}");
 
-        if let Some(font) = crate::assets::tests::test_font() {
+        if let Some(font) = crate::test_dirs::test_font() {
             let faces = fonts.join("studio").join("content").join("fonts");
             std::fs::create_dir_all(&faces).unwrap();
             std::fs::copy(font, faces.join("SourceSansPro-Regular.ttf")).unwrap();

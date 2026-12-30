@@ -1820,7 +1820,7 @@ mod corner_tests {
         if !coverage::corner_blocks_enabled() {
             return;
         }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let root = crate::native_dir().parent().unwrap();
         let recorded: Value = serde_json::from_str(&std::fs::read_to_string(root.join("data/studio/slice-corners.json")).unwrap()).unwrap();
         let scale = recorded["scale"].as_f64().unwrap();
         let mut off = Vec::new();

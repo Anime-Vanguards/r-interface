@@ -55,6 +55,7 @@ const studio = (area) => [
 	{ path: 'tools/studio-recordings/run.mjs' },
 	{ path: 'tools/studio-recordings/text-drawing.mjs' },
 	{ path: 'native/build.rs' },
+	{ path: 'native/crates/r-interface-raster/build.rs' },
 	{ path: 'native/src', skip: '(^|/|_)tests\\.rs$|(^|/)tests/|^engine/input/docs/' },
 ];
 
@@ -65,6 +66,7 @@ const PLAY_STUDIO = [
 	...['scenarios.json', 'scenarios.mjs', 'run.mjs', 'probes.luau', 'studio-probes.luau', 'probe-cases.json', 'probe-cases.mjs', 'probe-setups.luau', 'places'].map((f) => ({ path: `tools/play/${f}` })),
 	{ path: 'data/studio/play' },
 	{ path: 'native/build.rs' },
+	{ path: 'native/crates/r-interface-raster/build.rs' },
 	{ path: 'native/src', skip: '(^|/|_)tests\\.rs$|(^|/)tests/|^engine/input/docs/' },
 ];
 
@@ -210,7 +212,7 @@ async function main(argv) {
 	if (!/^\d+\.\d+\.\d+\.\d+$/.test(opts.studio ?? '')) throw new Error('usage: check-installed.mjs --studio <version, such as 0.751.0.7511587> [--all | --group <id>] | --list');
 	if (!run.length) return console.log('every group is current');
 	const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
-	const dirty = git('status', '--porcelain', '--', 'native/src', 'native/build.rs', 'native/Cargo.toml', 'native/Cargo.lock', 'tools/parity-page', 'tools/studio-recordings', 'data/studio/recordings', 'tools/play', 'data/studio/play');
+	const dirty = git('status', '--porcelain', '--', 'native/src', 'native/crates', 'native/build.rs', 'native/Cargo.toml', 'native/Cargo.lock', 'tools/parity-page', 'tools/studio-recordings', 'data/studio/recordings', 'tools/play', 'data/studio/play');
 	if (dirty) throw new Error(`commit these first, so the file can name what ran:\n${dirty}`);
 	// (a test run that has written its records already: nothing to build or run)
 	const given = opts.records ? resolve(opts.records) : null;

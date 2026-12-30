@@ -450,7 +450,7 @@ fn a_screen_guis_ui_scale_scales_its_text_and_wrapped_blocks_keep_their_height()
         end
     "#;
     let directory = crate::test_dirs::unique("r-interface-screen-uiscale");
-    let fonts = (crate::engine::text::fonts::discover_content_root().is_none() && crate::assets::tests::test_font().is_some()).then(|| {
+    let fonts = (crate::engine::text::fonts::discover_content_root().is_none() && crate::test_dirs::test_font().is_some()).then(|| {
         std::fs::create_dir_all(&directory).unwrap();
         crate::engine::cli::own_fonts(&directory, &crate::engine::default_repo())
     });

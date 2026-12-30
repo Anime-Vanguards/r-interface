@@ -1,7 +1,7 @@
 //! A batch job's `R_INTERFACE_*` variables, held for the thread that runs the job.
 //!
 //! `r-interface engine-batch` gives every job the `R_INTERFACE_*` environment a process of its own would have
-//! (cli.rs [`batch`](super::cli::batch)). One job at a time, a checkout build does that by changing the
+//! (cli.rs `batch`). One job at a time, a checkout build does that by changing the
 //! process environment between jobs. Jobs that run side by side on threads (`engine-batch --threads N`)
 //! cannot share one environment, and a release build never changes its environment once threads exist
 //! (the `paths` module comment). So a threaded job's variables live here: [`enter`] installs them for
@@ -49,7 +49,7 @@ pub struct JobEnv {
 }
 
 impl JobEnv {
-    /// The `R_INTERFACE_*` entries of a job's `env` object; other names are ignored, as [`batch`](super::cli::batch) says.
+    /// The `R_INTERFACE_*` entries of a job's `env` object; other names are ignored, as `batch` says.
     pub fn from_job(env: Option<&serde_json::Map<String, serde_json::Value>>) -> JobEnv {
         let variables = env
             .into_iter()

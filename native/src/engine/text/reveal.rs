@@ -27,7 +27,7 @@ pub struct LineReveal {
 
 /// The visual cuts and, for plain text, the first hidden byte in source order. A line
 /// reordered for display can still have visible letters after its first hidden glyph.
-pub(in crate::engine) struct TextReveal {
+pub struct TextReveal {
     pub lines: Vec<Option<LineReveal>>,
     pub first_hidden: Option<u32>,
 }
@@ -147,7 +147,7 @@ impl TextEngine {
         self.reveal_for_export(layout, source, max).map(|result| result.lines)
     }
 
-    pub(in crate::engine) fn reveal_for_export(&self, layout: &TextLayout, source: &[u8], max: f64) -> Option<TextReveal> {
+    pub fn reveal_for_export(&self, layout: &TextLayout, source: &[u8], max: f64) -> Option<TextReveal> {
         if !(max >= 0.0) {
             return None;
         }

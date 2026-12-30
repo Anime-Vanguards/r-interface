@@ -181,7 +181,7 @@ mod tests {
         let dir = crate::test_dirs::unique("play-gui-images");
         let client = dir.join("client");
         std::fs::create_dir_all(&client).unwrap();
-        std::fs::write(dir.join("good.png"), crate::download::tests::png()).unwrap();
+        std::fs::write(dir.join("good.png"), crate::download::fixtures::png()).unwrap();
         std::fs::write(
             dir.join("default.project.json"),
             r#"{"name":"GuiImages","tree":{"$className":"DataModel","StarterPlayer":{"$className":"StarterPlayer","StarterPlayerScripts":{"$className":"StarterPlayerScripts","$path":"client"}}}}"#,

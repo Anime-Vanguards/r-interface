@@ -666,7 +666,7 @@ impl Input {
     /// that no GUI button took, which locks the mouse as if there were none ("the mouse will not be locked unless the right mouse
     /// button is down"; recorded: docs_input_play_13 pressed beside the button, docs_input_play_11 on it, which leaves the mouse free).
     /// Not measured: a press an Active object that is no button takes.
-    pub(crate) fn centre_freed(&self, engine: &Engine, state: &State) -> bool {
+    pub fn centre_freed(&self, engine: &Engine, state: &State) -> bool {
         self.modal_shown(engine, state) && !self.presses.borrow().iter().any(|(button, press)| *button == 2.0 && press.sink.is_none())
     }
 

@@ -7,9 +7,9 @@ use std::sync::{Condvar, Mutex};
 static FREE: Mutex<usize> = Mutex::new(2);
 static AVAILABLE: Condvar = Condvar::new();
 
-pub(crate) struct Slot(());
+pub struct Slot(());
 
-pub(crate) fn slot() -> Slot {
+pub fn slot() -> Slot {
     let free = FREE.lock().unwrap_or_else(|e| e.into_inner());
     let mut free = AVAILABLE.wait_while(free, |n| *n == 0).unwrap_or_else(|e| e.into_inner());
     *free -= 1;

@@ -120,12 +120,16 @@ test("the app skips input doc cases and --check still tracks them", () => {
 		console.log(JSON.stringify({
 			skipped: Object.keys(check).filter(name => !(name in app)).sort(),
 			story: app["native/src/engine/story/host.luau"],
+			manifest: app["native/crates/r-interface-play/Cargo.toml"],
+			glyphs: app["native/crates/r-interface-raster/build.rs"],
 		}));`, {});
 	const dir = "native/src/engine/input/docs";
 	const cases = fs.readdirSync(path.join(HERE, "../..", dir)).filter(name => name.endsWith(".luau"));
 	assert.ok(cases.length);
 	assert.deepEqual(result.skipped, cases.map(name => dir + "/" + name).sort());
 	assert.match(result.story, /^[a-f0-9]{64}$/);
+	assert.match(result.manifest, /^[a-f0-9]{64}$/);
+	assert.match(result.glyphs, /^[a-f0-9]{64}$/);
 });
 
 test("the default app keeps the storybook and profile viewer, while a headless native caller needs neither", () => {

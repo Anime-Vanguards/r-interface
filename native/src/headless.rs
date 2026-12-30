@@ -365,7 +365,7 @@ fn capture_scene(
         let packet = preparer.prepare(&presented, assets)?;
         let prepare_ms = draw_at.elapsed().as_secs_f64() * 1000.0;
         // The one frame of a batch's scene: the packet holds what it draws, and nothing is drawn after it
-        if preparer.drawn_levels_only && index + 1 == frame_count {
+        if preparer.drawn_levels_only() && index + 1 == frame_count {
             preparer.reset_resources();
         }
         let submit_at = Instant::now();

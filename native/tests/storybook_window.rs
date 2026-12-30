@@ -14,10 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use r_interface_base::test_gpu;
 use serde_json::{Value, json};
-
-#[path = "../src/test_gpu.rs"]
-mod test_gpu;
 
 const PREFIX: &str = "@@R-INTERFACE ";
 /// When a window that shows no line or picture is taken for one that hangs (one that ends is noticed at once): no test

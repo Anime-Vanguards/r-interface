@@ -579,54 +579,56 @@ fn glyph_draws<'a>(
     draws
 }
 
-/// The colors of the strokes a text draws around the letters of its `run`
-#[cfg(test)]
-pub(crate) fn stroke_colors(node: &Value, run: usize) -> Vec<[f64; 3]> {
-    let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"weight":400}]);
-    let mut node = node.clone();
-    node["text"]["lines"] = serde_json::json!([{"x":0,"top":0,"glyphs":[[0,7,0,20,run]]}]);
-    let (placements, _) = placements(&node["text"], &fonts, false, 1.0);
-    let mut colors: Vec<_> = glyph_draws(&node, &placements, 1.0, false).iter().map(|draw| draw.color).collect();
-    // (the fill comes last)
-    colors.pop();
-    colors.dedup();
-    colors
-}
-
-/// The colors a text over `under` shows in the middle of a letter and of a color glyph, one plain yellow layer; with `field`, as in a
-/// BillboardGui. Each quad covers the whole middle.
-#[cfg(test)]
-pub(crate) fn seen_colors(node: &Value, scale: f64, field: bool, under: [f64; 3]) -> [[f64; 3]; 2] {
-    let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"weight":400}]);
-    [7, 8].map(|glyph| {
+r_interface_base::with_test_support! {
+    /// The colors of the strokes a text draws around the letters of its `run`
+    #[doc(hidden)]
+    pub fn stroke_colors(node: &Value, run: usize) -> Vec<[f64; 3]> {
+        let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"weight":400}]);
         let mut node = node.clone();
-        let mut placed = serde_json::json!([0, glyph, 0, 60]);
-        if node["text"]["runs"][0].is_object() {
-            placed.as_array_mut().unwrap().push(0.into());
-        }
-        node["text"]["lines"] = serde_json::json!([{"x":0,"top":0,"glyphs":[placed]}]);
-        if field {
-            node["text"]["field"] = 1.into();
-        }
-        let (placements, _) = placements(&node["text"], &fonts, false, scale);
-        assert_eq!(placements[0].field.is_some(), field);
-        let row = |key: GlyphKey| {
-            let mut row = serde_json::json!({"key":key.0.split('|').collect::<Vec<_>>(),"x":0,"y":0,"w":64,"h":64,"left":0,"top":64});
-            if glyph == 8 {
-                let mut layer = row.clone();
-                layer["color"] = serde_json::json!([255, 204, 77, 255]);
-                (row["w"], row["h"], row["layers"]) = (0.into(), 0.into(), serde_json::json!([layer]));
+        node["text"]["lines"] = serde_json::json!([{"x":0,"top":0,"glyphs":[[0,7,0,20,run]]}]);
+        let (placements, _) = placements(&node["text"], &fonts, false, 1.0);
+        let mut colors: Vec<_> = glyph_draws(&node, &placements, 1.0, false).iter().map(|draw| draw.color).collect();
+        // (the fill comes last)
+        colors.pop();
+        colors.dedup();
+        colors
+    }
+
+    /// The colors a text over `under` shows in the middle of a letter and of a color glyph, one plain yellow layer; with `field`, as in a
+    /// BillboardGui. Each quad covers the whole middle.
+    #[doc(hidden)]
+    pub fn seen_colors(node: &Value, scale: f64, field: bool, under: [f64; 3]) -> [[f64; 3]; 2] {
+        let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"weight":400}]);
+        [7, 8].map(|glyph| {
+            let mut node = node.clone();
+            let mut placed = serde_json::json!([0, glyph, 0, 60]);
+            if node["text"]["runs"][0].is_object() {
+                placed.as_array_mut().unwrap().push(0.into());
             }
-            row
-        };
-        let keys = glyph_draws(&node, &placements, scale, false).into_iter().flat_map(|draw| glyph_keys(draw.placement, draw.stroke, draw.join));
-        let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-text-seen"), true);
-        assets.deliver_coverage_page("glyph-page:0:1", keys.map(row).collect(), 64, &[255; 64 * 64]);
-        quads(&node, &fonts, &assets, scale).unwrap().iter().fold(under, |seen, quad| {
-            let a = gpu8(quad.alpha / 255.0);
-            std::array::from_fn(|i| ((quad.color[i] * a + seen[i] * (255.0 - a)) / 255.0).round())
+            node["text"]["lines"] = serde_json::json!([{"x":0,"top":0,"glyphs":[placed]}]);
+            if field {
+                node["text"]["field"] = 1.into();
+            }
+            let (placements, _) = placements(&node["text"], &fonts, false, scale);
+            assert_eq!(placements[0].field.is_some(), field);
+            let row = |key: GlyphKey| {
+                let mut row = serde_json::json!({"key":key.0.split('|').collect::<Vec<_>>(),"x":0,"y":0,"w":64,"h":64,"left":0,"top":64});
+                if glyph == 8 {
+                    let mut layer = row.clone();
+                    layer["color"] = serde_json::json!([255, 204, 77, 255]);
+                    (row["w"], row["h"], row["layers"]) = (0.into(), 0.into(), serde_json::json!([layer]));
+                }
+                row
+            };
+            let keys = glyph_draws(&node, &placements, scale, false).into_iter().flat_map(|draw| glyph_keys(draw.placement, draw.stroke, draw.join));
+            let mut assets = AssetStore::new(std::env::temp_dir().join("r-interface-text-seen"), true);
+            assets.deliver_coverage_page("glyph-page:0:1", keys.map(row).collect(), 64, &[255; 64 * 64]);
+            quads(&node, &fonts, &assets, scale).unwrap().iter().fold(under, |seen, quad| {
+                let a = gpu8(quad.alpha / 255.0);
+                std::array::from_fn(|i| ((quad.color[i] * a + seen[i] * (255.0 - a)) / 255.0).round())
+            })
         })
-    })
+    }
 }
 
 /// Each row is one required glyph variant: its own atlas key, then the keys the renderer draws it from while that one is
@@ -3888,7 +3890,7 @@ mod tests {
     /// 2 and 3
     #[test]
     fn a_lines_glow_has_studios_pixels() {
-        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/studio/text-glow-lines.json");
+        let file = crate::native_dir().join("../data/studio/text-glow-lines.json");
         let recorded: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"lineGap":0,"weight":700}]);
         let assets = AssetStore::new(std::env::temp_dir(), true);

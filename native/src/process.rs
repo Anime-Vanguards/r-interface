@@ -47,8 +47,9 @@ pub fn configure_rayon() {
 
 /// When a test takes the thread or process it waits for to be one that hangs. No test measures it, and each names the event
 /// it waits for: on a full PC a thread that needs a moment can wait longer than any few seconds for a processor.
-#[cfg(test)]
-pub(crate) const HANGS: std::time::Duration = std::time::Duration::from_secs(600);
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub const HANGS: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Long-lived background daemons (`serve`) and interactive apps do not call this.
 pub use crate::engine::watchdog::watch_parent;
@@ -70,7 +71,8 @@ pub fn attach_child(child: &Child) {
 }
 
 /// Starts `command` without a console window of its own on Windows (CREATE_NO_WINDOW)
-pub(crate) fn hide_console(command: &mut std::process::Command) {
+#[doc(hidden)]
+pub fn hide_console(command: &mut std::process::Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

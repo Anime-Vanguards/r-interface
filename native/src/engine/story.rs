@@ -1311,7 +1311,7 @@ pub fn build_scene(engine: &Rc<Engine>, roots: &[InstanceId], extra: Map<String,
 }
 
 /// Mounting starts the engine itself. Give it the same lifetime as one started by `start_for_test`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn mount_project_for_test(lua: &Lua, engine: &Rc<Engine>, spec: &ProjectSpec) -> Project {
     lua.set_app_data(super::EndsEngine(engine.clone()));
     mount_project(lua, engine, spec, Instant::now()).unwrap()

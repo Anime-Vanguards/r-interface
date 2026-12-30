@@ -4,57 +4,7 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 pub type NodeId = u64;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Viewport {
-    pub width: f64,
-    pub height: f64,
-    pub scale: f64,
-    /// The device scale the scene's text was laid out and its glyphs rasterized at (`glyphScale`, `--glyph-scale`);
-    /// `scale` when the scene has none. Its text is drawn at that scale and magnified to `scale`.
-    pub glyph_scale: f64,
-    /// The width and height of the screen this is the top left part of (`screen`, `--camera`: a picture that is compared with
-    /// a part of Studio's viewport); its own when the scene has none, and never less
-    pub screen: [f64; 2],
-}
-
-impl Viewport {
-    /// A scene header's `viewport` (its defaults where a field is missing or not a positive number)
-    pub fn of(v: Option<&Value>) -> Viewport {
-        let d = Viewport::default();
-        let positive = |key: &str, fallback: f64| {
-            v.and_then(|v| v.get(key))
-                .and_then(Value::as_f64)
-                .filter(|n| n.is_finite() && *n > 0.0)
-                .unwrap_or(fallback)
-        };
-        let scale = positive("scale", d.scale);
-        let own = [positive("width", d.width), positive("height", d.height)];
-        let screen = v.and_then(|v| v.get("screen"));
-        Viewport {
-            width: own[0],
-            height: own[1],
-            scale,
-            glyph_scale: positive("glyphScale", scale),
-            screen: std::array::from_fn(|i| screen.and_then(|v| v.get(i)).and_then(Value::as_f64).filter(|n| n.is_finite()).map_or(own[i], |n| n.max(own[i]))),
-        }
-    }
-    /// The frame's size in device pixels, as the renderer draws it
-    pub fn device_size(&self) -> (u32, u32) {
-        ((self.width * self.scale).round().max(1.) as u32, (self.height * self.scale).round().max(1.) as u32)
-    }
-}
-
-impl Default for Viewport {
-    fn default() -> Self {
-        Self {
-            width: 1200.0,
-            height: 900.0,
-            scale: 1.5,
-            glyph_scale: 1.5,
-            screen: [1200.0, 900.0],
-        }
-    }
-}
+pub use r_interface_base::viewport::{Viewport, layer_pass};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApplyOutcome {
@@ -124,12 +74,6 @@ pub(crate) fn array(value: &Value) -> Result<&[Value], String> {
         Value::Object(items) if items.is_empty() => Ok(&[]),
         _ => Err("expected an array or empty Luau table".into()),
     }
-}
-
-/// A layer's pass: Roblox draws the PlayerGui pass (`playerGui: true`: a play run's story gui, touch buttons,
-/// `--all-layers`' layers) under CoreGui's, whatever their DisplayOrders; layers sort by pass, then DisplayOrder.
-pub(crate) fn layer_pass(layer: &Value) -> u8 {
-    if layer.get("playerGui").and_then(Value::as_bool) == Some(true) { 0 } else { 1 }
 }
 
 pub(crate) fn node_id(value: &Value) -> Option<NodeId> {

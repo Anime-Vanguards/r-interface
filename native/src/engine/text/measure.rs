@@ -11,10 +11,8 @@ use super::num::{clamp, f32r, lmax, lmin};
 pub use r_engine::gui::text::{SizeConstraint, TextObject, text_bounds};
 use r_engine::gui::text::{largest_fitting, local_bounds};
 
-/// This text engine's [`TextMeasure`] of a text the engine's layout laid out (`TextService`'s [`FontText`] laid it out), from
+/// This text engine's [`TextMeasure`] of a text the engine's layout laid out (`TextService`'s `FontText` laid it out), from
 /// a layout record's text; None for text laid out without it.
-///
-/// [`FontText`]: crate::engine::text_service::FontText
 pub fn drawn(text: &r_engine::gui::text::TextMeasure) -> Option<&TextMeasure> {
     text.drawn::<TextMeasure>()
 }

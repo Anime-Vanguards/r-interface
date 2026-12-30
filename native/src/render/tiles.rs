@@ -102,30 +102,30 @@ fn tile_hash(tile: &[u8; TILE_BYTES]) -> u64 {
     hasher.finish()
 }
 
-/// Tests: an upload's layer as painted (width, height, bytes), read out of its tiles as the shader reads them
-#[cfg(test)]
-pub(crate) fn whole(upload: &super::packet::TextureUpload) -> (u32, u32, Vec<u8>) {
-    let level = &upload.levels[0];
-    let Some(tiled) = upload.tiled else {
-        return (level.width, level.height, level.bytes.to_vec());
-    };
-    let mut out = Vec::with_capacity((tiled.width * tiled.height * 4) as usize);
-    for y in 0..tiled.height {
-        for x in 0..tiled.width {
-            let [tx, ty] = tiled_texel(&tiled, level.width, &level.bytes, [x, y]);
-            let at = ((ty * level.width + tx) * 4) as usize;
-            out.extend_from_slice(&level.bytes[at..at + 4]);
+r_interface_base::with_test_support! {
+    /// Tests: an upload's layer as painted (width, height, bytes), read out of its tiles as the shader reads them
+    pub fn whole(upload: &super::packet::TextureUpload) -> (u32, u32, Vec<u8>) {
+        let level = &upload.levels[0];
+        let Some(tiled) = upload.tiled else {
+            return (level.width, level.height, level.bytes.to_vec());
+        };
+        let mut out = Vec::with_capacity((tiled.width * tiled.height * 4) as usize);
+        for y in 0..tiled.height {
+            for x in 0..tiled.width {
+                let [tx, ty] = tiled_texel(&tiled, level.width, &level.bytes, [x, y]);
+                let at = ((ty * level.width + tx) * 4) as usize;
+                out.extend_from_slice(&level.bytes[at..at + 4]);
+            }
         }
+        (tiled.width, tiled.height, out)
     }
-    (tiled.width, tiled.height, out)
-}
 
-/// The texel of the tiled texture that holds texel `at` of the whole layer (the shader's arithmetic)
-#[cfg(test)]
-fn tiled_texel(tiled: &Tiled, texture_width: u32, texture: &[u8], at: [u32; 2]) -> [u32; 2] {
-    let entry = (((at[1] >> 4) * texture_width + (at[0] >> 4)) * 4) as usize;
-    let table_rows = (tiled.height + 15) >> 4;
-    [u32::from(texture[entry]) * 16 + (at[0] & 15), table_rows + u32::from(texture[entry + 1]) * 16 + (at[1] & 15)]
+    /// The texel of the tiled texture that holds texel `at` of the whole layer (the shader's arithmetic)
+    fn tiled_texel(tiled: &Tiled, texture_width: u32, texture: &[u8], at: [u32; 2]) -> [u32; 2] {
+        let entry = (((at[1] >> 4) * texture_width + (at[0] >> 4)) * 4) as usize;
+        let table_rows = (tiled.height + 15) >> 4;
+        [u32::from(texture[entry]) * 16 + (at[0] & 15), table_rows + u32::from(texture[entry + 1]) * 16 + (at[1] & 15)]
+    }
 }
 
 #[cfg(test)]

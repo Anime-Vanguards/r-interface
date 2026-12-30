@@ -110,7 +110,7 @@ impl Json {
         match self {
             Json::Null => "null".into(),
             Json::Bool(flag) => flag.to_string(),
-            Json::Number(number) => crate::glyphs::js_number_string(*number),
+            Json::Number(number) => r_interface_base::number::js_number_string(*number),
             Json::String(text) => text.clone(),
             Json::Array(items) => items.iter().map(|item| if matches!(item, Json::Null) { String::new() } else { item.text() }).collect::<Vec<_>>().join(","),
             Json::Object(_) => "[object Object]".into(),
@@ -134,7 +134,7 @@ impl Json {
         match self {
             Json::Null => out.push_str("null"),
             Json::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-            Json::Number(number) if number.is_finite() => out.push_str(&crate::glyphs::js_number_string(*number)),
+            Json::Number(number) if number.is_finite() => out.push_str(&r_interface_base::number::js_number_string(*number)),
             Json::Number(_) => out.push_str("null"),
             Json::String(text) => out.push_str(&serde_json::to_string(text).expect("a string")),
             Json::Array(items) if items.is_empty() => out.push_str("[]"),
@@ -303,10 +303,10 @@ pub fn number(text: &str) -> f64 {
 /// `value.toFixed(digits)`: the exact value rounded half away from zero (Rust's `{:.N}` rounds a tie to even)
 pub fn to_fixed(value: f64, digits: usize) -> String {
     if !value.is_finite() {
-        return crate::glyphs::js_number_string(value);
+        return r_interface_base::number::js_number_string(value);
     }
     if value.abs() >= 1e21 {
-        return crate::glyphs::js_number_string(value);
+        return r_interface_base::number::js_number_string(value);
     }
     // Every digit of the double: the expansion is exact well before 1100 places
     let exact = format!("{:.1100}", value.abs());

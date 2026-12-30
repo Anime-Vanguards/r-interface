@@ -14,7 +14,7 @@ pub use r_engine::gui::{cache_counts, layers, layout, path2d_layout, styled, wor
 pub mod batch;
 pub mod chrome;
 pub mod cli;
-pub mod env;
+pub use r_interface_base::engine::env;
 pub mod export;
 pub mod golden;
 pub mod input;
@@ -28,19 +28,20 @@ pub mod roster;
 pub mod script_assets;
 pub mod session;
 pub mod signals;
-pub mod sky;
+pub use r_interface_base::engine::sky;
 pub mod story;
-pub mod text;
+pub use r_interface_base::engine::text;
 pub mod text_service;
 
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
 mod roster_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod session_fixture;
 #[cfg(test)]
 mod session_tests;
-#[cfg(test)]
-mod session_dirty_tests;
 #[cfg(test)]
 mod tests;
 
@@ -159,10 +160,10 @@ pub fn new_engine(options: Options) -> Result<Rc<Engine>, String> {
 
 /// Ends a unit test's engine with its VM, from the VM's app data. An engine holds closures and Lua values that hold it back, so a
 /// test that only drops its handles would keep its DataModel until the process ends. Programs call [`Engine::teardown`] themselves.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 struct EndsEngine(Rc<Engine>);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for EndsEngine {
     fn drop(&mut self) {
         // (a failing test may still borrow the engine's state)
@@ -173,16 +174,18 @@ impl Drop for EndsEngine {
 }
 
 /// [`lua::start`] for a unit test: the engine ends with `vm`.
-#[cfg(test)]
-pub(crate) fn start_for_test(vm: &mlua::Lua, engine: &Rc<Engine>) -> mlua::Result<()> {
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn start_for_test(vm: &mlua::Lua, engine: &Rc<Engine>) -> mlua::Result<()> {
     vm.set_app_data(EndsEngine(engine.clone()));
     lua::start(vm, engine)
 }
 
 /// Starts `source` as a unit test's script (a detached ModuleScript named Test) with the globals `extra` adds to its environment:
 /// the environment and the call
-#[cfg(test)]
-pub(crate) fn start_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, extra: &dyn Fn(&mlua::Lua, &mlua::Table) -> mlua::Result<()>) -> (mlua::Table, lua::globals::Call) {
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn start_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, extra: &dyn Fn(&mlua::Lua, &mlua::Table) -> mlua::Result<()>) -> (mlua::Table, lua::globals::Call) {
     let script = {
         let mut state = engine.state.borrow_mut();
         let class = engine.reflection.class_id("ModuleScript").unwrap();
@@ -195,8 +198,9 @@ pub(crate) fn start_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, ex
 }
 
 /// [`start_script`]'s environment; panics with the script's error after `failed`
-#[cfg(test)]
-pub(crate) fn run_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, failed: &str, extra: &dyn Fn(&mlua::Lua, &mlua::Table) -> mlua::Result<()>) -> mlua::Table {
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn run_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, failed: &str, extra: &dyn Fn(&mlua::Lua, &mlua::Table) -> mlua::Result<()>) -> mlua::Table {
     let (env, call) = start_script(vm, engine, source, extra);
     if let lua::globals::CallOutcome::Failed(message, _) = call.outcome().unwrap() {
         panic!("{failed}: {message}");

@@ -1429,7 +1429,8 @@ impl AssetStore {
     /// pose is still drawable. Ask for the newest pose if finishing its predecessor
     /// freed the worker slot.
     #[cfg(feature = "desktop")]
-    pub(crate) fn profile_images_ready(&mut self, scene: &SceneStore) -> bool {
+    #[doc(hidden)]
+    pub fn profile_images_ready(&mut self, scene: &SceneStore) -> bool {
         self.request_missing(scene);
         self.poll();
         self.request_missing(scene);
@@ -1513,28 +1514,29 @@ impl AssetStore {
         let generation = self.generation;
         self.handle(Completion::Texture(texture, PathBuf::from("image.png"), generation), &mut events);
     }
-    /// A white image `uri`, `side` texels wide and tall, as the image worker delivers it
-    #[cfg(test)]
-    pub(crate) fn deliver_white_image(&mut self, uri: &str, side: u32) {
-        let texture = TextureAsset { id: AssetId(uri.into()), width: side, height: side, rgba: vec![255; (side * side * 4) as usize].into(), coverage: false };
-        let generation = self.generation;
-        self.handle(Completion::Texture(texture, PathBuf::from("image.png"), generation), &mut Vec::new());
+    r_interface_base::with_test_support! {
+        /// A white image `uri`, `side` texels wide and tall, as the image worker delivers it
+        pub fn deliver_white_image(&mut self, uri: &str, side: u32) {
+            let texture = TextureAsset { id: AssetId(uri.into()), width: side, height: side, rgba: vec![255; (side * side * 4) as usize].into(), coverage: false };
+            let generation = self.generation;
+            self.handle(Completion::Texture(texture, PathBuf::from("image.png"), generation), &mut Vec::new());
+        }
+        /// A glyph page `id` with these atlas rows, as a glyph worker delivers it
+        #[cfg(test)]
+        pub(crate) fn deliver_glyph_page(&mut self, id: &str, rows: Value) {
+            self.deliver_coverage_page(id, rows, 4, &[255; 16]);
+        }
+        /// deliver_glyph_page of a page `width` wide with this coverage
+        pub(crate) fn deliver_coverage_page(&mut self, id: &str, rows: Value, width: u32, coverage: &[u8]) {
+            let (id, height) = (AssetId(id.into()), coverage.len() as u32 / width);
+            let texture = TextureAsset { id: id.clone(), width, height, rgba: Arc::from(coverage), coverage: true };
+            let mut events = Vec::new();
+            let generation = self.generation;
+            self.handle(Completion::Texture(texture, PathBuf::from(&id.0), generation), &mut events);
+            self.handle(Completion::Atlas(id, json!({"width": width, "height": height, "glyphs": rows}), generation), &mut events);
+        }
     }
-    /// A glyph page `id` with these atlas rows, as a glyph worker delivers it
-    #[cfg(test)]
-    pub(crate) fn deliver_glyph_page(&mut self, id: &str, rows: Value) {
-        self.deliver_coverage_page(id, rows, 4, &[255; 16]);
-    }
-    /// deliver_glyph_page of a page `width` wide with this coverage
-    #[cfg(test)]
-    pub(crate) fn deliver_coverage_page(&mut self, id: &str, rows: Value, width: u32, coverage: &[u8]) {
-        let (id, height) = (AssetId(id.into()), coverage.len() as u32 / width);
-        let texture = TextureAsset { id: id.clone(), width, height, rgba: Arc::from(coverage), coverage: true };
-        let mut events = Vec::new();
-        let generation = self.generation;
-        self.handle(Completion::Texture(texture, PathBuf::from(&id.0), generation), &mut events);
-        self.handle(Completion::Atlas(id, json!({"width": width, "height": height, "glyphs": rows}), generation), &mut events);
-    }
+
     /// A change to the assets: to a texture `id` (text_revision advances only for a glyph page), or to the fonts or
     /// glyph table (None)
     fn advance(&mut self, id: Option<&AssetId>) {
@@ -1557,67 +1559,15 @@ impl Drop for AssetStore {
     }
 }
 
-pub(crate) fn viewport_slot(uri: &str) -> Option<&str> {
-    uri.strip_prefix("r-interface-viewport://")?.split_once('/').map(|(slot, _)| slot)
-}
-
-/// The graphics quality level a ViewportFrame is drawn for unless something says otherwise: the highest, which Studio
-/// and a fast client are at.
-pub const TOP_QUALITY: u32 = 21;
-
-/// The graphics quality level this run's ViewportFrames are drawn for: `R_INTERFACE_VIEWPORT_QUALITY`, the level that
-/// `r-interface compare` read from the Studio it captured (cli/compare.mjs), else [`TOP_QUALITY`].
-pub(crate) fn viewport_quality() -> u32 {
-    quality_level(crate::engine::env::var("R_INTERFACE_VIEWPORT_QUALITY").as_deref())
-}
-
-fn quality_level(value: Option<&str>) -> u32 {
-    value.and_then(|value| value.trim().parse().ok()).filter(|level| (1..=TOP_QUALITY).contains(level)).unwrap_or(TOP_QUALITY)
-}
-
-/// The graphics quality level and device scale ViewportFrames are seen at. r-object picks a picture's edge samples by
-/// them, as Roblox does (its docs/viewport-worker.md).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ViewportSeen {
-    quality: u32,
-    device_scale: f64,
-}
-
-impl ViewportSeen {
-    /// At a render's GUI scale. The worker refuses a scale outside 0..8, and the picture would be lost: one past either
-    /// end is sent as that end (every scale from 2 up draws alike), one that is no scale as 1.
-    pub(crate) fn at(scale: f64, quality: u32) -> Self {
-        let device_scale = if scale.is_finite() && scale > 0.0 { scale.clamp(0.01, 8.0) } else { 1.0 };
-        Self { quality, device_scale }
-    }
-}
+pub use r_interface_base::viewport::{TOP_QUALITY, viewport_slot};
+use r_interface_base::viewport::{ViewportSeen, viewport_quality, viewport_request, viewport_requests};
+#[cfg(test)]
+use r_interface_base::viewport::quality_level;
 
 /// R_INTERFACE_VIEWPORTS_IN_JOB=0: an image job's ViewportFrame snapshots are copied on the GUI thread, as before
 fn viewports_in_job_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("R_INTERFACE_VIEWPORTS_IN_JOB").as_deref() != Ok("0"))
-}
-
-/// The picture's uri when `node` is a ViewportFrame whose picture is one of `images`
-fn viewport_request<'a>(node: &'a Value, images: &[String]) -> Option<&'a str> {
-    let uri = node["image"]["uri"].as_str()?;
-    (uri.starts_with("r-interface-viewport://") && images.iter().any(|image| image == uri) && node["viewport"].is_object()).then_some(uri)
-}
-
-/// The snapshots of the ViewportFrames whose images are asked for, by URI, as the 3D worker takes them: what the engine
-/// exported (engine/export/viewport.rs), with the quality level and device scale they are seen at. Those two are the
-/// render's, not the scene's, so the exported snapshot and the URI made of it stay the same at every level.
-pub(crate) fn viewport_requests<'a>(nodes: impl Iterator<Item = &'a Value>, images: &[String], seen: ViewportSeen) -> Value {
-    let mut requests = serde_json::Map::new();
-    for node in nodes {
-        if let Some(uri) = viewport_request(node, images) {
-            let mut snapshot = node["viewport"].clone();
-            snapshot["quality"] = json!(seen.quality);
-            snapshot["deviceScale"] = json!(seen.device_scale);
-            requests.insert(uri.into(), snapshot);
-        }
-    }
-    Value::Object(requests)
 }
 
 fn image_requirements(scene: &SceneStore) -> HashSet<String> {
@@ -2795,6 +2745,7 @@ fn decode_bytes(id: AssetId, file: &Path, bytes: Vec<u8>, byte_limit: usize) -> 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::test_dirs::test_font;
     use crate::process::HANGS;
 
     /// Polls `assets` until no job is pending
@@ -3015,19 +2966,6 @@ pub(crate) mod tests {
         let key = glyph_key(&node, 1.0).unwrap();
         node["text"]["lines"][0]["copies"][0][1] = json!(0.5);
         assert_ne!(glyph_key(&node, 1.0).unwrap(), key);
-    }
-
-    /// A TrueType font for the glyph tests (R_INTERFACE_TEST_FONT, else a system font); None skips them.
-    pub(crate) fn test_font() -> Option<String> {
-        [
-            std::env::var("R_INTERFACE_TEST_FONT").ok(),
-            Some("C:/Windows/Fonts/arial.ttf".into()),
-            Some("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
-            Some("/System/Library/Fonts/Supplemental/Arial.ttf".into()),
-        ]
-        .into_iter()
-        .flatten()
-        .find(|file| Path::new(file).is_file())
     }
 
     fn text_scene(fonts: Value, glyphs: Value) -> Value {

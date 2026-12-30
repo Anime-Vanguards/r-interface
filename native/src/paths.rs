@@ -1,7 +1,7 @@
 //! Where a native host finds its checkout, state directory and project. A build runs in one of two
 //! modes, and the mode never changes while the process runs:
 //!
-//! - **Checkout mode**, for ordinary builds: the checkout Cargo built from (`CARGO_MANIFEST_DIR/..`)
+//! - **Checkout mode**, for ordinary builds: the checkout Cargo built from (the parent of the native workspace)
 //!   supplies the repo, `.cache`, the default project and the asset helper, as it always has. Copying
 //!   the executable elsewhere (the Node CLI keeps a copy in its cache) does not change this.
 //! - **Standalone mode**, for release builds: nothing comes from the machine that built the binary.
@@ -19,7 +19,7 @@
 //! `std::env::set_var` is only sound while no other thread reads the environment. Windows guards its
 //! environment block, but on Linux and macOS a `setenv` can free memory that another thread's `getenv`
 //! (the Vulkan loader's, a GPU driver's) is still reading. So a release build changes its environment
-//! once, at the start of `main` before any thread exists ([`initialize`] and
+//! once, at the start of `main` before any thread exists (`initialize` and
 //! `render::gpu::initialize_loader_environment`; `play` under WSL, in any build, also
 //! `studio::hand_wsl_install_to_engine`). Batch jobs with the same environment run in-process;
 //! only jobs needing other variables get a child process (`engine::cli::batch_job_process`).
@@ -27,99 +27,13 @@
 //! settings. The Node CLI, the goldens and the checkout tests rely on them, and they are not what a
 //! release ships.
 use std::{
-    collections::BTreeMap,
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
 
-/// Windows' `canonicalize` returns verbatim paths (`\\?\C:\...`). Paths are compared and handed to
-/// Node as plain strings, so the prefix is dropped to match the paths users and the CLI write. A
-/// network path (`\\?\UNC\server\share`) becomes `\\server\share`.
-#[cfg(windows)]
-fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(network_path) = text.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{network_path}"));
-    }
-    if let Some(local_path) = text.strip_prefix(r"\\?\") {
-        return PathBuf::from(local_path);
-    }
-    path
-}
-
-#[cfg(not(windows))]
-fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
-    path
-}
-
-/// `path.canonicalize()` with the Windows verbatim prefix removed (see [`without_verbatim_prefix`]).
-pub(crate) fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
-    Ok(without_verbatim_prefix(path.canonicalize()?))
-}
-
-/// The checkout this binary was built from, as Cargo saw it at compile time.
-fn build_checkout() -> PathBuf {
-    let native_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    native_dir.parent().unwrap().to_path_buf()
-}
-
-/// True in standalone mode: a build marked `R_INTERFACE_RELEASE_BUILD=1`. The answer is the same for the
-/// whole process, including every batch job and every copy of the executable.
-pub fn is_standalone() -> bool {
-    option_env!("R_INTERFACE_RELEASE_BUILD") == Some("1")
-}
-
-/// A path from an environment variable. An empty value counts as unset.
-fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-/// The state directory of a standalone build: `R_INTERFACE_STATE_DIR`, else `R_INTERFACE_CACHE_DIR`
-/// (the names the Node CLI reads), else the per-user cache folder. `env` is a parameter so tests
-/// can pass their own variables.
-fn standalone_state_with(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    env("R_INTERFACE_STATE_DIR")
-        .or_else(|| env("R_INTERFACE_CACHE_DIR"))
-        .or_else(|| user_cache_with(os, env))
-}
-
-fn standalone_state() -> anyhow::Result<PathBuf> {
-    standalone_state_with(std::env::consts::OS, env_path)
-        .ok_or_else(|| anyhow::anyhow!("No user cache folder was found. Set R_INTERFACE_STATE_DIR"))
-}
-
-/// `%LOCALAPPDATA%\r-interface` on Windows, `~/Library/Caches/r-interface` on macOS, and
-/// `$XDG_CACHE_HOME/r-interface` (else `~/.cache/r-interface`) elsewhere.
-fn user_cache_with(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    let base = match os {
-        "windows" => env("LOCALAPPDATA"),
-        "macos" => env("HOME").map(|home| home.join("Library/Caches")),
-        _ => env("XDG_CACHE_HOME").or_else(|| env("HOME").map(|home| home.join(".cache"))),
-    }?;
-    Some(base.join("r-interface"))
-}
-
-/// The engine's "repo", which is where it keeps its caches. Checkout mode: the checkout this
-/// binary was built from. Standalone mode: `R_INTERFACE_REPO`, else the state directory.
-#[cfg(not(feature = "web"))]
-pub fn default_repo() -> PathBuf {
-    if !is_standalone() {
-        return build_checkout();
-    }
-    env_path("R_INTERFACE_REPO")
-        // Without a cache location this is an empty path, but `initialize` has already refused to start
-        .or_else(|| standalone_state_with(std::env::consts::OS, env_path))
-        .unwrap_or_default()
-}
-
-/// The web build runs on the page's own file system.
-#[cfg(feature = "web")]
-pub fn default_repo() -> PathBuf {
-    PathBuf::from("/r-interface")
-}
+pub use r_interface_base::paths::{HELPER_REQUIRED, checkout_script, default_repo, is_standalone};
+pub use r_interface_base::paths::{RInterfaceVariables, canonical_path, env_path, standalone_state};
 
 /// The project when `--project` is not given. Checkout mode: the checkout's project (the example
 /// project in the public build), as a path under `repo`. Standalone mode: `R_INTERFACE_PROJECT`,
@@ -148,7 +62,7 @@ pub fn default_output() -> PathBuf {
 }
 
 /// `<state dir>/out/<name>`, the standalone default for one kind of output.
-pub(crate) fn standalone_output(name: &str) -> PathBuf {
+pub fn standalone_output(name: &str) -> PathBuf {
     crate::state_dir(&default_repo()).join("out").join(name)
 }
 
@@ -156,7 +70,7 @@ pub(crate) fn standalone_output(name: &str) -> PathBuf {
 /// against, so a relative path is taken in the selected project; a checkout build still takes
 /// it in the checkout.
 #[cfg(feature = "desktop")]
-pub(crate) fn open_path(repo: &Path, project: &Path, path: &Path) -> PathBuf {
+pub fn open_path(repo: &Path, project: &Path, path: &Path) -> PathBuf {
     relative_open_path(is_standalone(), repo, project, path)
 }
 
@@ -172,7 +86,7 @@ fn relative_open_path(standalone: bool, repo: &Path, project: &Path, path: &Path
 }
 
 /// The value of `--repo`, written either `--repo <dir>` or `--repo=<dir>`.
-pub(crate) fn repo_argument(argv: &[String]) -> Option<PathBuf> {
+pub fn repo_argument(argv: &[String]) -> Option<PathBuf> {
     argv.iter().enumerate().find_map(|(index, arg)| {
         if let Some(value) = arg.strip_prefix("--repo=") {
             return Some(PathBuf::from(value));
@@ -249,7 +163,7 @@ fn is_path_value(option: &str, value: &str) -> bool {
 /// Checks a path from a request, a query or a batch entry. The service and the batch runner call
 /// it before they schedule any work, because an empty path would otherwise become the current
 /// directory. Checkout builds keep their original handling and accept everything here.
-pub(crate) fn validate_path_value(name: &str, value: &str) -> Result<(), String> {
+pub fn validate_path_value(name: &str, value: &str) -> Result<(), String> {
     if is_standalone() && !is_path_value(name, value) {
         return Err(format!("{name} needs a nonempty value"));
     }
@@ -257,7 +171,7 @@ pub(crate) fn validate_path_value(name: &str, value: &str) -> Result<(), String>
 }
 
 /// The required string field `name` of a request or batch entry, checked as a path.
-pub(crate) fn request_path<'a>(
+pub fn request_path<'a>(
     input: &'a serde_json::Value,
     name: &str,
 ) -> Result<&'a str, String> {
@@ -276,7 +190,7 @@ pub(crate) fn request_path<'a>(
 ///
 /// Called before any default is chosen: at startup, by the recorder, by the profile commands, and
 /// for batch jobs and service requests, which do not come through `main`.
-pub(crate) fn validate_arguments(argv: &[String]) -> Result<(), String> {
+pub fn validate_arguments(argv: &[String]) -> Result<(), String> {
     if !is_standalone() {
         return Ok(());
     }
@@ -335,28 +249,26 @@ pub(crate) fn validate_storybook_project(argv: &[String]) -> Result<(), String> 
     Ok(())
 }
 
-/// `R_INTERFACE_*` variables by name, as a batch runner has them or a batch job asks for them.
-pub(crate) type RInterfaceVariables = BTreeMap<OsString, OsString>;
-
 fn is_r_interface_variable(name: &OsStr) -> bool {
     name.to_string_lossy().starts_with("R_INTERFACE_")
 }
 
 /// This process's `R_INTERFACE_*` variables.
-pub(crate) fn r_interface_variables() -> RInterfaceVariables {
+pub fn r_interface_variables() -> RInterfaceVariables {
     std::env::vars_os()
         .filter(|(name, _)| is_r_interface_variable(name))
         .collect()
 }
 
-/// The `R_INTERFACE_*` variables a batch runner was started with, before [`initialize`] adds the state
+/// The `R_INTERFACE_*` variables a batch runner was started with, before `initialize` adds the state
 /// directory and repo it chose. Unset in every other process, and in a runner that could not
 /// choose a state directory: then every job runs in a child.
 static BATCH_STARTUP_VARIABLES: OnceLock<RInterfaceVariables> = OnceLock::new();
 
 /// Whether a release job's `--repo`, if it names one, is the repo this runner chose at startup. Another
 /// repo needs a process of its own (see the module comment).
-pub(crate) fn batch_repo_matches(argv: &[String]) -> bool {
+#[doc(hidden)]
+pub fn batch_repo_matches(argv: &[String]) -> bool {
     match repo_argument(argv) {
         Some(repo) => std::path::absolute(repo).ok() == env_path("R_INTERFACE_REPO"),
         None => true,
@@ -397,7 +309,7 @@ pub(crate) fn batch_environment_matches(job_variables: &RInterfaceVariables, arg
 /// # Safety
 /// Must run before any thread starts, so that nothing reads the environment while it changes (see
 /// the module comment).
-pub unsafe fn initialize() -> anyhow::Result<()> {
+pub unsafe fn initialize_with(#[cfg(feature = "desktop")] validate_play: fn(&[String]) -> Result<(), String>) -> anyhow::Result<()> {
     if !is_standalone() {
         return Ok(());
     }
@@ -416,7 +328,7 @@ pub unsafe fn initialize() -> anyhow::Result<()> {
     // `play`'s place has no option name either (a blank one would be the current folder)
     #[cfg(feature = "desktop")]
     if argv.get(1).is_some_and(|arg| arg == "play" || arg == "play-standby") {
-        crate::play::validate_arguments(&argv[2..]).map_err(anyhow::Error::msg)?;
+        validate_play(&argv[2..]).map_err(anyhow::Error::msg)?;
     }
     // The storybook's project folder is a positional path too (`r-interface <project folder>`)
     #[cfg(feature = "native")]
@@ -541,7 +453,7 @@ fn place_containing(project: &Path, source: &Path) -> Result<crate::places::Plac
 
 /// The named place, else the source's place, else the first place.
 #[cfg(feature = "native")]
-pub(crate) fn selected_place(
+pub fn selected_place(
     project: &Path,
     name: Option<&str>,
     source: Option<&Path>,
@@ -666,25 +578,6 @@ fn record_profile_directory(argv: &[String]) -> PathBuf {
     recording_output.join("profile")
 }
 
-/// Said when an image only an open Studio could give (reading it needs the r-interface CLI's Studio bridge) is
-/// asked for and there is no checkout to run the CLI from.
-pub const HELPER_REQUIRED: &str =
-    "needs the r-interface CLI from a checkout with Node.js; set R_INTERFACE_ASSET_REPO to that checkout";
-
-/// A script of the r-interface CLI (`relative`, e.g. `cli/studio-images.mjs`), or HELPER_REQUIRED when there is
-/// no checkout to run it from: `repo`'s in checkout mode; in standalone mode `R_INTERFACE_ASSET_REPO`'s, else
-/// `repo`'s. The file must exist. Its real path: Node resolves the links in a script's path but reports
-/// the command-line path as written, and a relative `R_INTERFACE_ASSET_REPO` must not depend on the working
-/// directory.
-pub fn checkout_script(repo: &Path, relative: &str) -> Result<PathBuf, String> {
-    let repo = if is_standalone() { env_path("R_INTERFACE_ASSET_REPO").unwrap_or_else(|| repo.to_path_buf()) } else { repo.to_path_buf() };
-    let script = repo.join(relative);
-    if !script.is_file() {
-        return Err(HELPER_REQUIRED.into());
-    }
-    canonical_path(&script).map_err(|error| error.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,60 +618,6 @@ mod tests {
                 absolute
             );
         }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn canonical_paths_keep_network_shares_and_drop_local_verbatim_prefixes() {
-        assert_eq!(
-            without_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\project")),
-            PathBuf::from(r"\\server\share\project")
-        );
-        assert_eq!(
-            without_verbatim_prefix(PathBuf::from(r"\\?\C:\project")),
-            PathBuf::from(r"C:\project")
-        );
-    }
-
-    #[test]
-    fn standalone_cache_uses_only_redirected_user_locations() {
-        let temp = std::env::temp_dir().join("r-interface-path-tests");
-        let env = |key: &str| match key {
-            "HOME" => Some(temp.join("home")),
-            "LOCALAPPDATA" => Some(temp.join("local")),
-            "XDG_CACHE_HOME" => Some(temp.join("xdg")),
-            _ => None,
-        };
-        assert_eq!(
-            user_cache_with("windows", env),
-            Some(temp.join("local/r-interface"))
-        );
-        assert_eq!(
-            user_cache_with("macos", env),
-            Some(temp.join("home/Library/Caches/r-interface"))
-        );
-        assert_eq!(user_cache_with("linux", env), Some(temp.join("xdg/r-interface")));
-        // Linux without XDG_CACHE_HOME falls back to ~/.cache
-        assert_eq!(
-            user_cache_with("linux", |key| (key == "HOME").then(|| temp.join("home"))),
-            Some(temp.join("home/.cache/r-interface"))
-        );
-        assert_eq!(user_cache_with("linux", |_| None), None);
-        // R_INTERFACE_STATE_DIR wins over R_INTERFACE_CACHE_DIR, and both win over the user cache
-        assert_eq!(
-            standalone_state_with("linux", |key| match key {
-                "R_INTERFACE_STATE_DIR" => Some(temp.join("state")),
-                "R_INTERFACE_CACHE_DIR" => Some(temp.join("alias")),
-                "XDG_CACHE_HOME" => Some(temp.join("xdg")),
-                _ => None,
-            }),
-            Some(temp.join("state"))
-        );
-        assert_eq!(
-            standalone_state_with("linux", |key| (key == "R_INTERFACE_CACHE_DIR")
-                .then(|| temp.join("alias"))),
-            Some(temp.join("alias"))
-        );
     }
 
     #[test]

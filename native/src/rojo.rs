@@ -9,9 +9,8 @@
 //! `rojo-mounts` command and the choice of a run's project ([`resolve_arguments`]).
 use std::path::{Path, PathBuf};
 
-pub(crate) use r_engine::rojo::resolve;
 pub use r_engine::rojo::{
-    DEFAULT_PROJECT_FILE, Mount, Tree, dotted, is_project_file, mappings, missing_path, mounted_list, project_file_in, project_files_in, several_projects,
+    DEFAULT_PROJECT_FILE, Mount, Tree, dotted, is_project_file, mappings, missing_path, mounted_list, project_file_in, project_files_in, resolve, several_projects,
     wally_advice,
 };
 

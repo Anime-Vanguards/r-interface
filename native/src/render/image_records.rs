@@ -768,9 +768,126 @@ pub(crate) enum TurnedSource<'a> {
     Layer(TextureId, [u32; 2]),
 }
 
+r_interface_base::with_test_support! {
+    pub mod fixtures {
+        use super::*;
+
+        /// The source image of a golden record case, from image-math.json
+        pub(super) fn golden_asset(c: &Value, source: &Value, id: String) -> TextureAsset {
+            let src = &source["cases"][c["sourceCase"].as_u64().unwrap() as usize];
+            TextureAsset {
+                id: AssetId(id),
+                width: src["width"].as_u64().unwrap() as u32,
+                height: src["height"].as_u64().unwrap() as u32,
+                rgba: src["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u8).collect::<Vec<_>>().into(),
+                coverage: false,
+            }
+        }
+        /// The file R_INTERFACE_RECORD_GOLDEN_FIELDS names, to append to
+        pub fn golden_list() -> Option<std::fs::File> {
+            let out = std::env::var_os("R_INTERFACE_RECORD_GOLDEN_FIELDS")?;
+            Some(std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list"))
+        }
+
+        pub(super) fn snapped_fixture(c: &Value, source: &Value) -> (DrawPreparer, BuildContext) {
+            let asset = golden_asset(c, source, "snapped-fixture".into());
+            let mut draw = DrawPreparer::new();
+            draw.scale = c["scale"].as_f64().unwrap();
+            draw.frame = 1;
+            // Golden records include ones their clip hides
+            draw.cull_records = false;
+            draw.packet.width = 64;
+            draw.packet.height = 64;
+            draw.packet.texels = byte_float_texels();
+            let m = values::<6>(&c["matrix"]);
+            let mut ctx = BuildContext::new(FRAME_TARGET, 64, 64, [-m[4], -m[5]]);
+            let mut node = c["node"].clone();
+            if c["clip"].is_array() {
+                let clip = values::<4>(&c["clip"]);
+                node["clip"] = serde_json::json!([
+                    (clip[0] - m[4]) / draw.scale,
+                    (clip[1] - m[5]) / draw.scale,
+                    (clip[2] - clip[0]) / draw.scale,
+                    (clip[3] - clip[1]) / draw.scale,
+                ]);
+            }
+            let r = &c["rect"];
+            let raw = values::<4>(&r["raw"]);
+            draw.snapped_image_records(
+                &mut ctx,
+                &node,
+                &asset,
+                PhysicalRect {
+                    rect: Rect::new(
+                        r["x"].as_f64().unwrap(),
+                        r["y"].as_f64().unwrap(),
+                        r["w"].as_f64().unwrap(),
+                        r["h"].as_f64().unwrap(),
+                    ),
+                    raw: Rect::new(raw[0], raw[1], raw[2], raw[3]),
+                    snapped: true,
+                },
+                values(&c["radius"]),
+            )
+            .unwrap();
+            (draw, ctx)
+        }
+
+        pub fn hash(bytes: &[u8]) -> String {
+            let mut n = 0xcbf29ce484222325u64;
+            for b in bytes {
+                n = (n ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+            format!("{n:016x}")
+        }
+
+        pub(super) fn values<const N: usize>(v: &Value) -> [f64; N] {
+            std::array::from_fn(|i| v[i].as_f64().unwrap())
+        }
+        /// A turned image whose parts the drawn texture shows: a 16 x 16 asset and an image node turned `turn` degrees
+        /// about (cx, cy), drawn into a fresh preparer at device scale 1
+        pub(super) fn turned_image(node: Value, texels: Vec<u8>, turn: f64, rect: [f64; 4]) -> (DrawPreparer, BuildContext) {
+            let asset = TextureAsset {
+                id: AssetId("turned".into()),
+                width: 16,
+                height: 16,
+                rgba: texels.into(),
+                coverage: false,
+            };
+            let (s, c) = turn.to_radians().sin_cos();
+            let (cx, cy) = (rect[0] + rect[2] / 2., rect[1] + rect[3] / 2.);
+            let mut node = node;
+            node["matrix"] = serde_json::json!([c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy]);
+            let mut draw = DrawPreparer::new();
+            draw.scale = 1.;
+            draw.frame = 1;
+            draw.packet.width = 120;
+            draw.packet.height = 100;
+            draw.packet.texels = byte_float_texels();
+            let mut ctx = BuildContext::new(FRAME_TARGET, 120, 100, [0.; 2]);
+            let raw = Rect::new(rect[0], rect[1], rect[2], rect[3]);
+            draw.rotated_image_record(&mut ctx, &node, &asset, PhysicalRect { rect: raw, raw, snapped: false }, [0.; 4]);
+            (draw, ctx)
+        }
+
+        pub fn snapped_packet(c: &Value, source: &Value) -> RenderPacket {
+            let (mut draw, ctx) = snapped_fixture(c, source);
+            draw.finish_pass(ctx);
+            draw.packet
+        }
+
+        pub fn turned_packet(node: Value, texels: Vec<u8>, turn: f64, rect: [f64; 4]) -> RenderPacket {
+            let (mut draw, ctx) = turned_image(node, texels, turn, rect);
+            draw.finish_pass(ctx);
+            draw.packet
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::fixtures::*;
     /// An image far larger than the screen, sides past every texture, is drawn from what shows of it: few taps, no large mask,
     /// and the same shader inputs a pixel as the whole image's record gives
     #[test]
@@ -848,17 +965,6 @@ mod tests {
         assert!(draw.packet.textures.is_empty() && ctx.batches.is_empty() && draw.packet.texels.len() == 64);
     }
 
-    /// The source image of a golden record case, from image-math.json
-    fn golden_asset(c: &Value, source: &Value, id: String) -> TextureAsset {
-        let src = &source["cases"][c["sourceCase"].as_u64().unwrap() as usize];
-        TextureAsset {
-            id: AssetId(id),
-            width: src["width"].as_u64().unwrap() as u32,
-            height: src["height"].as_u64().unwrap() as u32,
-            rgba: src["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u8).collect::<Vec<_>>().into(),
-            coverage: false,
-        }
-    }
     /// A golden case's recorded texels, and a preparer's own after the byte table, as bits
     fn golden_texels(c: &Value) -> Vec<[u32; 4]> {
         c["texelBits"].as_array().unwrap().iter().map(|v| std::array::from_fn(|k| v[k].as_u64().unwrap() as u32)).collect()
@@ -866,56 +972,6 @@ mod tests {
     fn record_texels(draw: &DrawPreparer) -> Vec<[u32; 4]> {
         draw.packet.texels[64..].iter().map(|v| v.map(f32::to_bits)).collect()
     }
-    /// The file R_INTERFACE_RECORD_GOLDEN_FIELDS names, to append to
-    fn golden_list() -> Option<std::fs::File> {
-        let out = std::env::var_os("R_INTERFACE_RECORD_GOLDEN_FIELDS")?;
-        Some(std::fs::OpenOptions::new().create(true).append(true).open(out).expect("the list"))
-    }
-
-    fn snapped_fixture(c: &Value, source: &Value) -> (DrawPreparer, BuildContext) {
-        let asset = golden_asset(c, source, "snapped-fixture".into());
-        let mut draw = DrawPreparer::new();
-        draw.scale = c["scale"].as_f64().unwrap();
-        draw.frame = 1;
-        // Golden records include ones their clip hides
-        draw.cull_records = false;
-        draw.packet.width = 64;
-        draw.packet.height = 64;
-        draw.packet.texels = byte_float_texels();
-        let m = values::<6>(&c["matrix"]);
-        let mut ctx = BuildContext::new(FRAME_TARGET, 64, 64, [-m[4], -m[5]]);
-        let mut node = c["node"].clone();
-        if c["clip"].is_array() {
-            let clip = values::<4>(&c["clip"]);
-            node["clip"] = serde_json::json!([
-                (clip[0] - m[4]) / draw.scale,
-                (clip[1] - m[5]) / draw.scale,
-                (clip[2] - clip[0]) / draw.scale,
-                (clip[3] - clip[1]) / draw.scale,
-            ]);
-        }
-        let r = &c["rect"];
-        let raw = values::<4>(&r["raw"]);
-        draw.snapped_image_records(
-            &mut ctx,
-            &node,
-            &asset,
-            PhysicalRect {
-                rect: Rect::new(
-                    r["x"].as_f64().unwrap(),
-                    r["y"].as_f64().unwrap(),
-                    r["w"].as_f64().unwrap(),
-                    r["h"].as_f64().unwrap(),
-                ),
-                raw: Rect::new(raw[0], raw[1], raw[2], raw[3]),
-                snapped: true,
-            },
-            values(&c["radius"]),
-        )
-        .unwrap();
-        (draw, ctx)
-    }
-
     #[test]
     fn exact_browser_snapped_image_records_and_masks() {
         let source: Value =
@@ -972,260 +1028,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn native_snapped_image_pixels_match_canonical_canvas() -> anyhow::Result<()> {
-        let _slot = crate::test_gpu::slot();
-        let source: Value =
-            serde_json::from_str(include_str!("../../tests/goldens/image-math.json"))?;
-        let gold: Value = serde_json::from_str(include_str!(
-            "../../tests/goldens/snapped-image-records.json"
-        ))?;
-        let mut gpu = pollster::block_on(super::super::gpu::GpuRenderer::headless())?;
-        // Local only: the hashes hold this machine's answers at texel-boundary ties, which another GPU or a
-        // software rasterizer may round the other way (hardware_sampled_quads_submit_the_measured_geometry checks
-        // the rest everywhere)
-        let hardware = gpu.adapter_info().is_some_and(|info| {
-            matches!(info.device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu)
-        });
-        if !hardware && std::env::var_os("R_INTERFACE_RECORD_GOLDEN_FIELDS").is_none() {
-            eprintln!("skipped: the snapped-image pixel hashes need a hardware GPU (they record its rasterizer's ties)");
-            return Ok(());
-        }
-        for (index, c) in gold["cases"].as_array().unwrap().iter().enumerate() {
-            // Each fixture is a fresh CPU owner; reset GPU IDs so revisions cannot alias.
-            gpu.reset_scene_resources();
-            let (mut draw, ctx) = snapped_fixture(c, &source);
-            draw.finish_pass(ctx);
-            gpu.render(&draw.packet)?;
-            // Eleven Pixelated cases have a pixel centre on a texel boundary, where the rasterizer picks the
-            // texel: their hashes are this GPU's (notes/gpu.md, "The one hardware-sampled path")
-            let pixels = hash(&gpu.readback_rgba()?);
-            if let Some(mut file) = golden_list() {
-                use std::io::Write;
-                writeln!(file, "p{index} \"{pixels}\"").unwrap();
-                continue;
-            }
-            // (a rounded image's pixels have no recorded hash)
-            if let Some(recorded) = c["pixelHash"].as_str() {
-                assert_eq!(pixels, recorded, "snapped GPU pixels {index}");
-            }
-        }
-        Ok(())
-    }
-
-    /// Runs all 300 hashed snapped-image pixel goldens through `CpuRenderer` without needing a
-    /// hardware GPU. All 225 non-Pixelated cases, all 49 non-tie Pixelated cases, and 16 of the 26
-    /// boundary-tie Pixelated cases (calibrated 20-bit fractional wrap, including case 312) match
-    /// the recorded hashes byte-for-byte. Only the 10 explicit hardware-IPA exact-boundary tie cases
-    /// (subset of the 11 GPU-rasterizer tie cases documented in `notes/images.md` where even WARP or
-    /// another GPU picks the opposite adjacent texel) may differ at tie pixels, and every non-tie
-    /// pixel in those 10 cases still matches the record's tap tables.
-    #[cfg(feature = "native")]
-    #[test]
-    fn cpu_snapped_image_pixels_match_canonical_canvas() -> anyhow::Result<()> {
-        const HARDWARE_IPA_TIE_CASES: [usize; 10] = [40, 64, 112, 184, 200, 224, 280, 440, 472, 592];
-        let source: Value =
-            serde_json::from_str(include_str!("../../tests/goldens/image-math.json"))?;
-        let gold: Value = serde_json::from_str(include_str!(
-            "../../tests/goldens/snapped-image-records.json"
-        ))?;
-        let mut cpu = super::super::cpu::CpuRenderer::new(None);
-        let (mut exact_nontie, mut exact_tie, mut ipa_tie_checked) = (0usize, 0usize, 0usize);
-        for (index, c) in gold["cases"].as_array().unwrap().iter().enumerate() {
-            let Some(recorded) = c["pixelHash"].as_str() else {
-                continue;
-            };
-            cpu.reset_scene_resources();
-            let (mut draw, ctx) = snapped_fixture(c, &source);
-            let src = &source["cases"][c["sourceCase"].as_u64().unwrap() as usize];
-            let tex_wh = [src["width"].as_i64().unwrap(), src["height"].as_i64().unwrap()];
-            // Classify onscreen pixels lying within 1/1000 texel of a hardware nearest-sampler boundary
-            let mut tie_pixels = vec![false; 64 * 64];
-            let mut has_tie = false;
-            for batch in &ctx.batches {
-                for &offset in &batch.record_offsets {
-                    let start = offset as usize;
-                    let head = draw.packet.texels[start + 2];
-                    if head[0] != 6.0 || head[1] <= 0.0 {
-                        continue;
-                    }
-                    let at = start + head[1] as usize;
-                    let uv = draw.packet.texels[at].map(f64::from);
-                    let quad = draw.packet.texels[at + 1].map(f64::from);
-                    let level = draw.packet.texels[start + 5][1] as i64;
-                    let tw = (tex_wh[0] >> level).max(1) as f64;
-                    let th = (tex_wh[1] >> level).max(1) as f64;
-                    for py in (quad[1].floor() as i64).max(0)..(quad[3].ceil() as i64).min(64) {
-                        let fy = py as f64 + 0.5;
-                        if fy < quad[1] || fy >= quad[3] {
-                            continue;
-                        }
-                        for px in (quad[0].floor() as i64).max(0)..(quad[2].ceil() as i64).min(64) {
-                            let fx = px as f64 + 0.5;
-                            if fx < quad[0] || fx >= quad[2] {
-                                continue;
-                            }
-                            let u = uv[0] + ((fx - quad[0]) / (quad[2] - quad[0])) * (uv[2] - uv[0]);
-                            let v = uv[1] + ((fy - quad[1]) / (quad[3] - quad[1])) * (uv[3] - uv[1]);
-                            if (u * tw - (u * tw).round()).abs() < 1e-3 || (v * th - (v * th).round()).abs() < 1e-3 {
-                                tie_pixels[(py * 64 + px) as usize] = true;
-                                has_tie = true;
-                            }
-                        }
-                    }
-                }
-            }
-            draw.finish_pass(ctx);
-            cpu.render(&draw.packet)?;
-            let rgba = cpu.readback_rgba()?;
-            let pixels = hash(&rgba);
-            if !HARDWARE_IPA_TIE_CASES.contains(&index) {
-                assert_eq!(pixels, recorded, "snapped CPU pixels {index}");
-                if has_tie {
-                    exact_tie += 1;
-                } else {
-                    exact_nontie += 1;
-                }
-            } else {
-                assert!(has_tie, "case {index} listed as hardware IPA tie must have a boundary tie");
-                ipa_tie_checked += 1;
-                // Every non-tie pixel must match the tap-table path (head[1] = 0)
-                let mut taps_packet = draw.packet.clone();
-                for pass in &taps_packet.passes {
-                    for batch in &pass.batches {
-                        for &offset in &batch.record_offsets {
-                            let start = offset as usize;
-                            if taps_packet.texels[start + 2][0] == 6.0 {
-                                taps_packet.texels[start + 2][1] = 0.0;
-                            }
-                        }
-                    }
-                }
-                let mut tap_cpu = super::super::cpu::CpuRenderer::new(None);
-                tap_cpu.render(&taps_packet)?;
-                let tap_rgba = tap_cpu.readback_rgba()?;
-                for (px_idx, is_tie) in tie_pixels.iter().enumerate() {
-                    if !is_tie {
-                        assert_eq!(
-                            &rgba[px_idx * 4..px_idx * 4 + 4],
-                            &tap_rgba[px_idx * 4..px_idx * 4 + 4],
-                            "snapped CPU non-tie pixel mismatch in case {index} at ({}, {})",
-                            px_idx % 64,
-                            px_idx / 64
-                        );
-                    }
-                }
-            }
-        }
-        assert_eq!(exact_nontie, 274, "all 225 non-Pixelated + 49 non-tie Pixelated cases");
-        assert_eq!(exact_tie, 16, "all 16 calibrated 20-bit fractional-wrap boundary cases");
-        assert_eq!(ipa_tie_checked, HARDWARE_IPA_TIE_CASES.len());
-        Ok(())
-    }
-
-    /// The vertex stage of a hardware-sampled Pixelated quad (uber.vert.glsl, the corners buffer in gpu.rs) on the
-    /// CPU: the strip's four vertices as (screen position, texture coordinate), in the strip's order. A rounded
-    /// image's corners are turned a quarter, which moves the shared diagonal to top left - bottom right.
-    fn hardware_strip(texels: &[[f32; 4]], start: usize) -> Option<[([f64; 2], [f64; 2]); 4]> {
-        let head = texels[start + 2];
-        if head[0] != 6. || head[1] <= 0. {
-            return None;
-        }
-        let at = start + head[1] as usize;
-        let (uv, quad) = (texels[at].map(f64::from), texels[at + 1].map(f64::from));
-        Some([[0., 0.], [0., 1.], [1., 0.], [1., 1.]].map(|a: [f64; 2]| {
-            let c = if head[1].fract() > 0.25 { [1. - a[1], a[0]] } else { a };
-            (
-                [if c[0] > 0.5 { quad[2] } else { quad[0] }, if c[1] > 0.5 { quad[3] } else { quad[1] }],
-                [if c[0] > 0.5 { uv[2] } else { uv[0] }, if c[1] > 0.5 { uv[3] } else { uv[1] }],
-            )
-        }))
-    }
-
-    /// Checkable without a GPU: what a hardware-sampled Pixelated quad submits. The vertex stage source still
-    /// turns a rounded quad's corners as hardware_strip does; the strip's triangles share the measured diagonal;
-    /// the sampler is nearest with repeat addressing; and at every pixel centre that is not within 1/1000 texel
-    /// of a texel boundary the interpolated coordinate picks the texel of the record's tap tables. Only the ties
-    /// are the rasterizer's (native_snapped_image_pixels_match_canonical_canvas checks those on a hardware GPU).
-    #[test]
-    fn hardware_sampled_quads_submit_the_measured_geometry() {
-        let vert = include_str!("shaders/uber.vert.glsl");
-        assert!(vert.contains("corner = vec2(1.0 - aCorner.y, aCorner.x);"));
-        let sampler = super::super::gpu::image_point_sampler();
-        assert_eq!([sampler.address_mode_u, sampler.address_mode_v], [wgpu::AddressMode::Repeat; 2]);
-        assert_eq!([sampler.mag_filter, sampler.min_filter], [wgpu::FilterMode::Nearest; 2]);
-        let source: Value =
-            serde_json::from_str(include_str!("../../tests/goldens/image-math.json")).unwrap();
-        let gold: Value = serde_json::from_str(include_str!(
-            "../../tests/goldens/snapped-image-records.json"
-        ))
-        .unwrap();
-        let (mut quads, mut checked, mut ties) = (0, 0, 0);
-        for (index, c) in gold["cases"].as_array().unwrap().iter().enumerate() {
-            let (draw, ctx) = snapped_fixture(c, &source);
-            let texels = &draw.packet.texels;
-            let size = {
-                let src = &source["cases"][c["sourceCase"].as_u64().unwrap() as usize];
-                [src["width"].as_f64().unwrap(), src["height"].as_f64().unwrap()]
-            };
-            for batch in &ctx.batches {
-                for &offset in &batch.record_offsets {
-                    let start = offset as usize;
-                    let Some(strip) = hardware_strip(texels, start) else { continue };
-                    quads += 1;
-                    let rounded = texels[start + 2][1].fract() > 0.25;
-                    let (x0, y0) = (strip[0].0[0].min(strip[3].0[0]), strip[0].0[1].min(strip[3].0[1]));
-                    let (x1, y1) = (strip[0].0[0].max(strip[3].0[0]), strip[0].0[1].max(strip[3].0[1]));
-                    // The diagonal the two triangles (0, 1, 2) and (1, 2, 3) share
-                    let shared = (strip[1].0, strip[2].0);
-                    let expected = if rounded { ([x0, y0], [x1, y1]) } else { ([x0, y1], [x1, y0]) };
-                    assert_eq!(shared, expected, "case {index}");
-                    let level = texels[start + 5][1] as i64;
-                    let tex = [((size[0] as i64) >> level).max(1) as f64, ((size[1] as i64) >> level).max(1) as f64];
-                    let taps = texels[start + 6];
-                    let quad = texels[start + 3];
-                    for py in (y0.floor() as i64)..(y1.ceil() as i64) {
-                        for px in (x0.floor() as i64)..(x1.ceil() as i64) {
-                            let p = [px as f64 + 0.5, py as f64 + 0.5];
-                            if p[0] < x0 || p[0] >= x1 || p[1] < y0 || p[1] >= y1 {
-                                continue;
-                            }
-                            // Interpolate over the triangle that holds the centre, as the rasterizer does
-                            let bary = |t: [usize; 3]| {
-                                let [v0, v1, v2] = t.map(|i| strip[i].0);
-                                let d = (v1[0] - v0[0]) * (v2[1] - v0[1]) - (v2[0] - v0[0]) * (v1[1] - v0[1]);
-                                let l1 = ((p[0] - v0[0]) * (v2[1] - v0[1]) - (v2[0] - v0[0]) * (p[1] - v0[1])) / d;
-                                let l2 = ((v1[0] - v0[0]) * (p[1] - v0[1]) - (p[0] - v0[0]) * (v1[1] - v0[1])) / d;
-                                (1. - l1 - l2, l1, l2, t)
-                            };
-                            let (w0, w1, w2, t) = [bary([0, 1, 2]), bary([1, 2, 3])]
-                                .into_iter()
-                                .find(|b| b.0 >= -1e-9 && b.1 >= -1e-9 && b.2 >= -1e-9)
-                                .unwrap();
-                            let uv: [f64; 2] =
-                                std::array::from_fn(|k| w0 * strip[t[0]].1[k] + w1 * strip[t[1]].1[k] + w2 * strip[t[2]].1[k]);
-                            let at = [uv[0] * tex[0], uv[1] * tex[1]];
-                            if at.iter().any(|v| (v - v.round()).abs() < 1e-3) {
-                                ties += 1;
-                                continue;
-                            }
-                            let ij = [(px - quad[0] as i64) as usize, (py - quad[1] as i64) as usize];
-                            let tx = texels[start + taps[0] as usize + ij[0]][0] as i64;
-                            let ty = texels[start + taps[1] as usize + ij[1]][0] as i64;
-                            // A tile wraps; any other quad clamps to its texture (the shader's clamp before the sampler)
-                            let wrap = texels[start + 2][2] > 0.5;
-                            let pick = |v: f64, n: f64| if wrap { v.floor().rem_euclid(n) as i64 } else { v.floor().clamp(0., n - 1.) as i64 };
-                            let picked = [pick(at[0], tex[0]), pick(at[1], tex[1])];
-                            assert_eq!(picked, [tx, ty], "case {index} pixel ({px}, {py})");
-                            checked += 1;
-                        }
-                    }
-                }
-            }
-        }
-        assert!(quads > 50 && checked > 1000 && ties > 0, "{quads} quads, {checked} pixels, {ties} ties");
     }
 
     #[test]
@@ -1405,16 +1207,6 @@ mod tests {
         let (third, _) = draw.image_source_texture(&changed).unwrap();
         assert_ne!(second, third);
     }
-    fn values<const N: usize>(v: &Value) -> [f64; N] {
-        std::array::from_fn(|i| v[i].as_f64().unwrap())
-    }
-    fn hash(bytes: &[u8]) -> String {
-        let mut n = 0xcbf29ce484222325u64;
-        for b in bytes {
-            n = (n ^ u64::from(*b)).wrapping_mul(0x100000001b3);
-        }
-        format!("{n:016x}")
-    }
     #[test]
     fn exact_browser_rotated_image_records() {
         let source: Value =
@@ -1482,32 +1274,6 @@ mod tests {
         }
     }
 
-    /// A turned image whose parts the drawn texture shows: a 16 x 16 asset and an image node turned `turn` degrees
-    /// about (cx, cy), drawn into a fresh preparer at device scale 1
-    fn turned_image(node: Value, texels: Vec<u8>, turn: f64, rect: [f64; 4]) -> (DrawPreparer, BuildContext) {
-        let asset = TextureAsset {
-            id: AssetId("turned".into()),
-            width: 16,
-            height: 16,
-            rgba: texels.into(),
-            coverage: false,
-        };
-        let (s, c) = turn.to_radians().sin_cos();
-        let (cx, cy) = (rect[0] + rect[2] / 2., rect[1] + rect[3] / 2.);
-        let mut node = node;
-        node["matrix"] = serde_json::json!([c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy]);
-        let mut draw = DrawPreparer::new();
-        draw.scale = 1.;
-        draw.frame = 1;
-        draw.packet.width = 120;
-        draw.packet.height = 100;
-        draw.packet.texels = byte_float_texels();
-        let mut ctx = BuildContext::new(FRAME_TARGET, 120, 100, [0.; 2]);
-        let raw = Rect::new(rect[0], rect[1], rect[2], rect[3]);
-        draw.rotated_image_record(&mut ctx, &node, &asset, PhysicalRect { rect: raw, raw, snapped: false }, [0.; 4]);
-        (draw, ctx)
-    }
-
     /// fixtures/image-probe-turnslice.luau: a client draws each part of a turned 9-slice as a turned quad of its own
     /// with its own anti-aliasing strip, in row order; a quarter turn (no strip) stays one record of nine quads
     #[test]
@@ -1534,61 +1300,5 @@ mod tests {
         assert_eq!(records(&draw), parts);
         let (draw, _) = turned_image(node, vec![255; 1024], 90., [20., 30., 60., 40.]);
         assert_eq!(records(&draw), vec![([20., 30., 80., 70.], 9)]);
-    }
-
-    /// fixtures/image-probe-turnslice3.luau (PixRect2): a turned Pixelated image's anti-aliasing strip carries its
-    /// edge's own texture coordinate, and on a texel boundary (an ImageRect crop's edge) a client's point sampler
-    /// takes the texel above it: outside the right and bottom edges the texel past the crop, outside the left and
-    /// top ones the crop's own. Columns 1 and 14 and rows 5 and 12 are white, the crop (2, 6) to (14, 12) black
-    #[test]
-    fn a_turned_pixelated_strip_on_a_texel_boundary_takes_the_texel_above() -> anyhow::Result<()> {
-        let _slot = crate::test_gpu::slot();
-        let mut gpu = match pollster::block_on(super::super::gpu::GpuRenderer::headless()) {
-            Ok(gpu) => gpu,
-            Err(error) => {
-                eprintln!("skipped: no GPU adapter ({error})");
-                return Ok(());
-            }
-        };
-        let texels: Vec<u8> = (0..256)
-            .flat_map(|i| {
-                let lit = matches!(i % 16, 1 | 14) || matches!(i / 16, 5 | 12);
-                [if lit { 255 } else { 0 }, 0, 0, 255]
-            })
-            .collect();
-        let node = serde_json::json!({"image": {"scaleType": "Stretch", "color": [1, 1, 1], "resample": "Pixelated", "rectOffset": [2, 6], "rectSize": [12, 6]}});
-        let (x, y, w, h, turn) = (10., 20., 100., 60., -35f64);
-        let (mut draw, ctx) = turned_image(node, texels, turn, [x, y, w, h]);
-        draw.finish_pass(ctx);
-        gpu.render(&draw.packet)?;
-        let pixels = gpu.readback_rgba()?;
-        let (s, c) = turn.to_radians().sin_cos();
-        let (cx, cy) = (x + w / 2., y + h / 2.);
-        // [top, right, bottom, left]: strip pixels lit, and all of them
-        let mut lit = [[0; 2]; 4];
-        for j in 0..100 {
-            for i in 0..120 {
-                let (dx, dy) = (i as f64 + 0.5 - cx, j as f64 + 0.5 - cy);
-                let (lx, ly) = (c * dx + s * dy + w / 2., -s * dx + c * dy + h / 2.);
-                // Half a pixel or less outside one edge, away from the corners' mitres
-                let edge = if (2.0..h - 2.).contains(&ly) && (w + 0.05..w + 0.5).contains(&lx) {
-                    1
-                } else if (2.0..h - 2.).contains(&ly) && (-0.5..-0.05).contains(&lx) {
-                    3
-                } else if (2.0..w - 2.).contains(&lx) && (-0.5..-0.05).contains(&ly) {
-                    0
-                } else if (2.0..w - 2.).contains(&lx) && (h + 0.05..h + 0.5).contains(&ly) {
-                    2
-                } else {
-                    continue;
-                };
-                lit[edge][0] += (pixels[(j * 120 + i) * 4] > 60) as usize;
-                lit[edge][1] += 1;
-            }
-        }
-        assert!(lit.iter().all(|[_, n]| *n > 10), "{lit:?}");
-        assert_eq!(lit.map(|[on, n]| on == n || on == 0).to_vec(), vec![true; 4], "{lit:?}");
-        assert_eq!(lit.map(|[on, _]| on > 0), [false, true, true, false], "{lit:?}");
-        Ok(())
     }
 }

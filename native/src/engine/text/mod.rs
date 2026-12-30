@@ -126,6 +126,13 @@ pub struct TextEngine {
 }
 
 impl TextEngine {
+    /// Fix a primed shape's advances in an export test, leaving the rest of the text pipeline intact.
+    #[cfg(feature = "test-support")]
+    pub fn set_test_shape(&mut self, source: &str, glyphs: Vec<Glyph>) {
+        let shape = self.shape_cache.values_mut().flatten().find(|entry| &*entry.text == source.as_bytes()).unwrap();
+        shape.value = vec![glyphs].into();
+    }
+
     /// `Fonts.Preload` plus empty caches.
     pub fn new(paths: FontPaths) -> TextEngine {
         TextEngine {

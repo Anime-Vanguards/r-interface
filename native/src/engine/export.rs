@@ -16,12 +16,9 @@
 //! Interaction visuals come from runtime/input's port (engine::input).
 
 pub mod retained;
-mod viewport;
+#[doc(hidden)]
+pub mod viewport;
 mod world_canvas;
-#[cfg(test)]
-mod scene_tests;
-#[cfg(test)]
-mod docs_tests;
 
 use std::{rc::Rc, sync::Arc};
 
@@ -190,7 +187,8 @@ fn round(value: f64, digits: i32) -> f64 {
 /// line_top: up from 0.001 GUI px below k + 0.5), and a top 0.0032 px below a half pixel at 3x is 31.497 in three
 /// decimals, inside that window (sim client 0.747, fixtures/text-probe-toptie.luau: the client rounds up through 0.0030
 /// px below at 3x and 0.0010 at 1x, down from 0.0032 / 0.0012).
-fn exported_top(top: f64, rotated: bool, pixel_scale: f64) -> f64 {
+#[doc(hidden)]
+pub fn exported_top(top: f64, rotated: bool, pixel_scale: f64) -> f64 {
     let snap = |v: f64| super::text::layout::snap_anchor(v, pixel_scale);
     let short = round(top, 3);
     if rotated || snap(short) == snap(top) { short } else { round(top, 6) }
@@ -2238,8 +2236,8 @@ fn announce_images(node: &Map<String, Json>, announced: &mut FxHashSet<String>, 
     node_images(node, announced, &mut images);
     for image in images {
         if !announced.contains(&image) {
-            if let Some(slot) = crate::assets::viewport_slot(&image) {
-                announced.retain(|old| crate::assets::viewport_slot(old) != Some(slot));
+            if let Some(slot) = crate::viewport::viewport_slot(&image) {
+                announced.retain(|old| crate::viewport::viewport_slot(old) != Some(slot));
             }
             announced.insert(image.clone());
             new_images.push(image);
@@ -2249,7 +2247,8 @@ fn announce_images(node: &Map<String, Json>, announced: &mut FxHashSet<String>, 
 
 /// A node's image URIs (`images`): its image, its particles' texture, its scroll bar images and their @2x variants.
 /// (`known`: URIs the caller will skip anyway; the node's own image is not copied for them)
-fn node_images(node: &Map<String, Json>, known: &FxHashSet<String>, images: &mut Vec<String>) {
+#[doc(hidden)]
+pub fn node_images(node: &Map<String, Json>, known: &FxHashSet<String>, images: &mut Vec<String>) {
     if let Some(uri) = node.get("image").and_then(|i| i.get("uri")).and_then(|u| u.as_str()) {
         if !known.contains(uri) {
             images.push(uri.to_string());

@@ -695,9 +695,10 @@ impl FontRegistry {
         id
     }
 
-    #[cfg(test)]
-    pub(in crate::engine) fn register_test_face(&mut self, family: &str) -> FaceId {
-        let path = crate::assets::tests::test_font().expect("the label needs a TrueType font: set R_INTERFACE_TEST_FONT");
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn register_test_face(&mut self, family: &str) -> FaceId {
+        let path = crate::test_dirs::test_font().expect("the label needs a TrueType font: set R_INTERFACE_TEST_FONT");
         let font = self.load_file(&path).unwrap();
         let face = self.add_face(path, font, (400.0, "normal"), (400.0, "normal"), family, false);
         self.face_cache.insert((family.into(), 400.0_f64.to_bits(), "normal".into()), Some(face));
@@ -847,7 +848,7 @@ mod tests {
     /// (Here and not in opentype.rs: tests/text compiles that file without the rest of the crate.)
     #[test]
     fn a_font_with_only_its_layout_tables_shapes_as_the_whole_file() {
-        let mut files: Vec<std::path::PathBuf> = crate::assets::tests::test_font().into_iter().map(Into::into).collect();
+        let mut files: Vec<std::path::PathBuf> = crate::test_dirs::test_font().into_iter().map(Into::into).collect();
         if let Some(found) = crate::studio::content_folder() {
             files.extend(std::fs::read_dir(found.content.join("fonts")).into_iter().flatten().flatten().map(|entry| entry.path()));
         }

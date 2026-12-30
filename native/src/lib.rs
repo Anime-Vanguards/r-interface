@@ -4,17 +4,17 @@ use anyhow::{Context, Result, bail};
 
 #[cfg(feature = "desktop")]
 pub mod app;
-pub mod assets;
+pub use r_interface_raster::assets;
 /// The Sky backdrop: the sky a Roblox client shows behind its GUI, drawn by r-object (`--background sky`)
-pub mod backdrop;
+pub use r_interface_raster::backdrop;
 #[cfg(feature = "native")]
 pub mod catalog;
 /// Scripted cursor compositing for `r-interface sequence --cursor`
 #[cfg(feature = "native")]
-pub mod cursor;
+pub use r_interface_capture::cursor;
 /// Asset downloads, the account and Studio reads (`r-interface assets`); the web build only draws its bundle
 #[cfg(feature = "native")]
-pub mod download;
+pub use r_interface_base::download;
 #[cfg(feature = "native")]
 pub mod doctor;
 /// `r-interface diff` (also the Node CLI's `diff`): a source rendered at a git ref and in the working tree, compared
@@ -23,11 +23,13 @@ pub mod diff;
 /// `r-interface debug-report`: a shareable report of the project's stories (report.rs)
 #[cfg(feature = "native")]
 pub mod report;
-pub mod engine;
+pub use r_interface_gui::engine;
+#[cfg(all(test, feature = "native"))]
+mod test_delivery;
 /// `--git-ref`: a run's sources extracted at a git commit
 #[cfg(feature = "native")]
 pub mod gitref;
-pub mod glyphs;
+pub use r_interface_raster::glyphs;
 #[cfg(feature = "native")]
 pub mod headless;
 #[cfg(feature = "desktop")]
@@ -35,67 +37,73 @@ pub mod input;
 /// What the Node CLI's JavaScript did with values (JSON in key order, toFixed, localeCompare), for the commands that
 /// moved from it
 #[cfg(feature = "native")]
-pub mod js;
-pub mod memtrace;
+pub use r_interface_gui::js;
+pub use r_interface_base::memtrace;
 #[cfg(feature = "desktop")]
-pub mod microprofiler_ui;
+pub use r_interface_play::microprofiler_ui;
 // (written by story_render, which the browser module does not have)
 #[cfg(feature = "native")]
-pub mod placeholder;
+pub use r_interface_capture::placeholder;
 // `r-interface play`: a place played live in a window, r-object drawing the world (src/play/)
 #[cfg(feature = "desktop")]
-pub mod play;
-pub mod places;
-pub mod hints;
-pub mod rojo;
-pub mod term;
+pub use r_interface_play::play;
+pub use r_interface_gui::places;
+pub use r_interface_gui::hints;
+pub use r_interface_gui::rojo;
+pub use r_interface_gui::term;
 mod options;
-pub mod paths;
-/// What the client-capture tests found, for the parity page (tools/parity-page)
-#[cfg(test)]
-pub(crate) mod parity_record;
+pub mod paths {
+    pub use r_interface_gui::paths::*;
+
+    /// Check the command line and publish the standalone state directory.
+    ///
+    /// # Safety
+    /// Call once at startup, before any thread can read the environment.
+    pub unsafe fn initialize() -> anyhow::Result<()> {
+        // SAFETY: the caller guarantees single-threaded startup.
+        unsafe { initialize_with(#[cfg(feature = "desktop")] crate::play::validate_arguments) }
+    }
+}
 /// Unique temporary folder names for the unit tests
 #[cfg(test)]
-pub(crate) mod test_dirs;
-#[cfg(test)]
-mod test_gpu;
-pub mod presentation;
+pub(crate) use r_interface_base::test_dirs;
+pub use r_interface_raster::presentation;
 #[cfg(feature = "native")]
-pub mod process;
+pub use r_interface_base::process;
 #[cfg(feature = "native")]
 pub mod profiler;
 #[cfg(feature = "native")]
-pub mod profile_cli;
-pub mod render;
-pub mod resolve;
+pub use r_interface_gui::profile_cli;
+pub use r_interface_capture::render;
+pub use r_interface_base::resolve;
 #[cfg(feature = "native")]
 pub mod runtime;
-pub mod scene;
+pub use r_interface_raster::scene;
 #[cfg(feature = "native")]
-pub mod sequence;
+pub use r_interface_capture::sequence;
 #[cfg(feature = "native")]
 pub mod serve;
 #[cfg(feature = "native")]
 pub mod story_args;
 #[cfg(feature = "native")]
-pub mod story_render;
+pub use r_interface_capture::story_render;
 /// Where Roblox Studio's content folder is: R_INTERFACE_ROBLOX_CONTENT, the Windows install, or under WSL the Windows side's
-pub mod studio;
+pub use r_interface_base::studio;
 /// A render's summary.json and scene diagnostics
 #[cfg(feature = "native")]
-pub mod summary;
+pub use r_interface_gui::summary;
 /// `r-interface sweep` (also the Node CLI's `sweep`): every story of a project rendered and reported on
 #[cfg(feature = "native")]
 pub mod sweep;
 #[cfg(feature = "desktop")]
 pub mod viewport_worker;
 #[cfg(feature = "native")]
-pub mod viewports;
+pub use r_interface_base::viewports;
 #[cfg(feature = "native")]
 pub mod watch;
 /// The letters of world GUIs, for a caller that draws their 3D scene
 #[cfg(feature = "native")]
-pub mod world_letters;
+pub use r_interface_capture::world_letters;
 /// The browser host (wasm32-unknown-emscripten): one story, driven frame by frame from JavaScript
 #[cfg(feature = "web")]
 pub mod web;

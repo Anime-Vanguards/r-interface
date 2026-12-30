@@ -10,7 +10,7 @@ use crate::engine::{
     Engine, GuiEngine, InstanceId,
     lua::{self as engine_lua, globals::CallOutcome},
     scheduler,
-    session_tests::{full_scene, mount_fixture_on},
+    session_fixture::mount_fixture_on,
 };
 
 fn start() -> (Lua, Rc<Engine>) {
@@ -265,64 +265,11 @@ fn flipbook_frames_follow_the_mode() {
     assert!((fade - 0.4).abs() < 1e-9);
 }
 
-/// A live session's retained export rebuilds an emitter's node as its particles move, with no property written: what the
-/// client holds after each frame's reply is the scene a whole export gives, and the particles' node changes every frame
-#[test]
-fn a_session_sends_the_particles_as_they_move() {
-    let fixture = std::env::temp_dir().join(format!("r-interface-particles2d-test-{}.luau", std::process::id()));
-    std::fs::write(
-        &fixture,
-        r#"
-        return function(Target)
-            local Holder = Instance.new("Frame")
-            Holder.Position = UDim2.fromOffset(40, 40)
-            Holder.Size = UDim2.fromOffset(120, 80)
-            Holder.Parent = Target
-            local Emitter = Instance.new("ParticleEmitter2D")
-            Emitter.Rate = 20
-            Emitter.Lifetime = NumberRange.new(0.3)
-            Emitter.Parent = Holder
-            Emitter:Emit(4)
-        end
-        "#,
-    )
-    .unwrap();
-    let (lua, _engine, mut session) = mount_fixture_on(&fixture, (400.0, 300.0), [0.2, 0.2, 0.2], None);
-    let mut store = crate::scene::SceneStore::default();
-    let mut ready = session.ready(&lua).unwrap();
-    store.apply_owned(&mut ready).unwrap();
-    let emitter_node = |scene: &serde_json::Value| {
-        scene["nodes"].as_array().and_then(|nodes| nodes.iter().find(|node| node["class"] == "ParticleEmitter2D").cloned())
-    };
-    let mut sent = 0;
-    let mut last = None;
-    for frame in 0..30 {
-        let mut reply = session.frame(&lua, 1.0 / 60.0, Some("display"), &[]);
-        assert_eq!(reply["type"], "frame", "{reply}");
-        let nodes = reply.pointer("/delta/nodes").and_then(|n| n.as_array()).cloned().unwrap_or_default();
-        if nodes.iter().any(|node| node["class"] == "ParticleEmitter2D") {
-            sent += 1;
-        }
-        store.apply_owned(&mut reply).unwrap();
-        let full = full_scene(&mut session, &lua);
-        let held = store.to_value();
-        assert_eq!(held["nodes"], full["nodes"], "frame {frame}");
-        let node = emitter_node(&held).expect("the emitter's node");
-        assert!(node["particles2d"]["items"].as_array().is_some_and(|items| !items.is_empty()), "frame {frame}: {node}");
-        assert_ne!(Some(&node), last.as_ref(), "frame {frame}: the particles moved");
-        last = Some(node);
-    }
-    assert_eq!(sent, 30, "the emitter's node is sent every frame its particles move");
-    drop(session);
-    drop(lua);
-    let _ = std::fs::remove_file(fixture);
-}
-
 /// The Studio probes (tools/studio/particles2d-probe-*.luau) mount and export their particles: one node per emitter with its
 /// particle, and in the look probe's order cell the emitters drawn before their parent's child Frames of the same ZIndex
 #[test]
 fn the_studio_probes_export_their_particles() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tools/studio");
+    let root = crate::native_dir().parent().unwrap().join("tools/studio");
     for (name, emitters) in [("particles2d-probe-emission.luau", 13), ("particles2d-probe-look.luau", 12)] {
         let (lua, _engine, mut session) = mount_fixture_on(&root.join(name), (820.0, 300.0), [0.0, 0.0, 0.0], None);
         session.ready(&lua).unwrap();

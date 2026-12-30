@@ -228,6 +228,11 @@ pub struct Session {
 pub const OUTPUT_LINES: usize = 5_000;
 
 impl Session {
+    #[cfg(feature = "test-support")]
+    pub fn set_dirty_rule(&mut self, rule: DirtyRule) {
+        self.rule = rule;
+    }
+
     /// Node entries the retained export holds (diagnostics and tests)
     pub fn export_entries(&self) -> usize {
         self.cache.entry_count()
@@ -921,7 +926,7 @@ fn error_reply(error: &LuaError) -> Json {
     json!({ "type": "error", "message": scheduler::error_message(error) })
 }
 
-pub(crate) const PREFIX: &str = "@@R-INTERFACE ";
+pub const PREFIX: &str = "@@R-INTERFACE ";
 
 fn write_reply(out: &mut impl Write, buf: &mut Vec<u8>, mut reply: Json, flush: bool) -> std::io::Result<()> {
     super::export::prepare_json(&mut reply);

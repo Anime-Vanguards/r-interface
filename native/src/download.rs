@@ -570,6 +570,12 @@ pub(crate) fn env_variable(name: &str) -> Option<String> {
     variable_at_start(name).and_then(|value| value.into_string().ok())
 }
 
+/// Whether a variable in the startup environment had a nonempty value.
+#[cfg(feature = "desktop")]
+pub fn variable_set_at_start(name: &str) -> bool {
+    variable_at_start(name).is_some_and(|value| !value.is_empty())
+}
+
 /// The API key's variable and file as r-interface started with them, any other variable as it is now
 pub(crate) fn variable_at_start(name: &str) -> Option<OsString> {
     let taken = match name {
@@ -739,7 +745,8 @@ fn unwrap(body: Vec<u8>) -> Vec<u8> {
 
 /// Writes `file` through a temporary file beside it and a rename: a reader never sees half a file, and
 /// a render directory's hard link to the old file keeps the old bytes
-pub(crate) fn write_atomic(file: &Path, body: &[u8]) -> Result<(), String> {
+#[doc(hidden)]
+pub fn write_atomic(file: &Path, body: &[u8]) -> Result<(), String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or_default();
     let temporary = PathBuf::from(format!("{}.{}.{millis}.{}.tmp", file.display(), std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
@@ -913,9 +920,10 @@ impl Downloader {
     /// A downloader of `repo`'s asset cache that has only what anyone can: it reads no account and no API key, and asks no
     /// Studio.
     pub fn public(repo: &Path) -> Self {
+        #[cfg(test)]
+        return fixtures::public_downloader(repo);
+        #[cfg(not(test))]
         Self {
-            #[cfg(test)]
-            transport: tests::stand_in(repo),
             load_account: Box::new(|| Account::Public),
             load_api_key: Box::new(|| None),
             studio: Studio::Off,
@@ -1210,7 +1218,7 @@ impl Downloader {
                     Value::String(text) if text.is_empty() => None,
                     Value::String(text) => Some(text.clone()),
                     Value::Null => Some(String::new()),
-                    Value::Number(number) => Some(number.as_i64().map(|value| value.to_string()).unwrap_or_else(|| crate::glyphs::js_number_string(number.as_f64().unwrap_or(f64::NAN)))),
+                    Value::Number(number) => Some(number.as_i64().map(|value| value.to_string()).unwrap_or_else(|| crate::number::js_number_string(number.as_f64().unwrap_or(f64::NAN)))),
                     value => Some(value.to_string()),
                 })
                 .collect::<Vec<_>>()
@@ -1858,93 +1866,14 @@ pub fn cli(args: &[String]) -> i32 {
 fn download_recheck() -> bool {
     std::env::var("R_INTERFACE_DOWNLOAD_RECHECK").as_deref() != Ok("0")
 }
-/// Test processes started with a dummy API key as `r-interface` starts, for the tests of what gets the key
-#[cfg(test)]
-pub(crate) mod key_handover {
-    use super::*;
-
-    pub(crate) const DUMMY: &str = "dummy-handed-over-key-0123456789";
-    const ROLE: &str = "R_INTERFACE_TEST_KEY_HANDOVER";
-
-    /// Runs `check` in processes of their own, after r-interface's startup took the key out of the environment: the key in
-    /// its variable in one, in the file `R_INTERFACE_COOKIE_ENV` names in the other. Then a child process that one starts
-    /// must find the key nowhere in its environment. `test` is the calling test's full name; `check` gets an empty folder.
-    pub(crate) fn started_with_a_key(test: &str, check: impl FnOnce(&Path)) {
-        started(test, &["variable", "file"], check);
-    }
-
-    /// [`started_with_a_key`] with no key configured
-    #[cfg(feature = "desktop")]
-    pub(crate) fn started_without_a_key(test: &str, check: impl FnOnce(&Path)) {
-        started(test, &["nowhere"], check);
-    }
-
-    fn started(test: &str, keys: &[&str], check: impl FnOnce(&Path)) {
-        let run = |command: &mut Command, what: &str| {
-            let output = command.args(["--exact", test, "--test-threads", "1"]).output().unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(output.status.success() && stdout.contains("1 passed"), "{what}: {stdout}\n{}", String::from_utf8_lossy(&output.stderr));
-        };
-        let this = std::env::current_exe().unwrap();
-        match std::env::var(ROLE).as_deref() {
-            Err(_) => {
-                for &from in keys {
-                    let folder = crate::test_dirs::unique("r-interface-key-handover");
-                    std::fs::create_dir_all(&folder).unwrap();
-                    let mut command = Command::new(&this);
-                    // (nothing of this machine's own credentials, nor r-object's shared store, nor a standby setting)
-                    for name in CREDENTIAL_VARIABLES.into_iter().chain([COOKIE_SETTING, "R_OBJECT_COOKIE_ENV", "R_INTERFACE_COOKIE_ENV"]) {
-                        command.env_remove(name);
-                    }
-                    for name in ["R_INTERFACE_PLAY_STANDBY", "R_INTERFACE_STANDBY_NO_REPLENISH", "R_INTERFACE_PLAY_OFFSCREEN"] {
-                        command.env_remove(name);
-                    }
-                    command.env(ROLE, &folder).env("R_OBJECT_STATE_DIR", folder.join("state")).env("R_OBJECT_STORE", "0").env("R_OBJECT_ROBLOX_CONTENT", folder.join("content"));
-                    if from == "variable" {
-                        command.env(API_KEY_VARIABLE, DUMMY);
-                    } else if from == "file" {
-                        let file = folder.join("key.env");
-                        std::fs::write(&file, format!("{API_KEY_VARIABLE}=\"{DUMMY}\"\n")).unwrap();
-                        command.env("R_INTERFACE_COOKIE_ENV", file);
-                    }
-                    run(&mut command, from);
-                    let _ = std::fs::remove_dir_all(&folder);
-                }
-            }
-            Ok("child") => {
-                assert!(std::env::var_os(API_KEY_VARIABLE).is_none() && std::env::var_os("R_INTERFACE_COOKIE_ENV").is_none(), "a child inherits the key");
-                assert!(std::env::vars_os().all(|(_, value)| !value.to_string_lossy().contains(DUMMY)), "a child has the key under another name");
-            }
-            Ok(folder) => {
-                // SAFETY: this test process runs this one test, on one thread
-                unsafe {
-                    take_api_key_from_environment();
-                    drop_account_from_environment(false);
-                }
-                check(Path::new(folder));
-                run(Command::new(&this).env(ROLE, "child"), "a child process");
-            }
-        }
-    }
-
-    /// `assets` has the key it was handed, and shows it nowhere
-    #[cfg(feature = "desktop")]
-    pub(crate) fn assert_handed(assets: &r_object_assets::Assets) {
-        assert_eq!(assets.api_key_source().as_deref(), Some("given by the program"));
-        assert!(assets.has_api_key());
-        let error = assets.fetch("rbxassetid://1").unwrap_err();
-        let shown = format!("{error} {error:?} {:?} {:?}", assets.config(), assets.api_key_source());
-        assert!(!shown.contains(DUMMY), "{shown}");
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod fixtures {
     use super::*;
 
     /// A request as a test sees it
     #[derive(Clone, Debug)]
-    pub(crate) struct Seen {
+    pub struct Seen {
         pub method: Method,
         pub url: String,
         pub cookie: Option<String>,
@@ -1956,10 +1885,10 @@ pub(crate) mod tests {
         pub body: String,
     }
 
-    type Answer = Box<dyn Fn(&Seen) -> Result<Response, String> + Send + Sync>;
+    pub(super) type Answer = Box<dyn Fn(&Seen) -> Result<Response, String> + Send + Sync>;
 
     /// A transport that answers from a function and remembers every request
-    pub(crate) struct Fake {
+    pub struct Fake {
         answer: Mutex<Answer>,
         seen: Mutex<Vec<Seen>>,
     }
@@ -2001,39 +1930,35 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn ok(body: impl Into<Vec<u8>>) -> Result<Response, String> {
+    pub fn ok(body: impl Into<Vec<u8>>) -> Result<Response, String> {
         Ok(Response { status: 200, headers: Vec::new(), body: body.into() })
     }
 
-    pub(crate) fn status(status: u16, headers: &[(&str, &str)], body: impl Into<Vec<u8>>) -> Result<Response, String> {
+    pub fn status(status: u16, headers: &[(&str, &str)], body: impl Into<Vec<u8>>) -> Result<Response, String> {
         Ok(Response { status, headers: headers.iter().map(|(name, value)| (name.to_ascii_lowercase(), value.to_string())).collect(), body: body.into() })
     }
 
     /// A 1 x 1 PNG (the Node tests' image)
-    pub(crate) fn png() -> Vec<u8> {
+    pub fn png() -> Vec<u8> {
         let mut png = Vec::new();
         image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut png), &[255, 0, 0, 255], 1, 1, image::ExtendedColorType::Rgba8).unwrap();
         png
     }
 
-    fn path(url: &str) -> &str {
+    #[cfg(test)]
+    pub(super) fn path(url: &str) -> &str {
         let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
         rest.find('/').map_or("/", |at| &rest[at..])
     }
 
     /// What [`Downloader::public`] of a repo asks in a test, instead of the network; a repo with none gets no answer
-    pub(crate) static STAND_INS: Mutex<Vec<(PathBuf, Arc<Fake>)>> = Mutex::new(Vec::new());
-
-    pub(super) fn stand_in(repo: &Path) -> Arc<dyn Transport> {
-        let named = STAND_INS.lock().unwrap().iter().find(|(held, _)| held == repo).map(|(_, fake)| fake.clone());
-        named.unwrap_or_else(|| Fake::new(|_| Err("no network in this test".into())))
-    }
+    pub static STAND_INS: Mutex<Vec<(PathBuf, Arc<Fake>)>> = Mutex::new(Vec::new());
 
     /// A clock that moves only when waited on, and remembers each wait
     #[derive(Default)]
-    pub(crate) struct TestClock {
+    pub(super) struct TestClock {
         now: Mutex<Duration>,
-        waits: Mutex<Vec<Duration>>,
+        pub(super) waits: Mutex<Vec<Duration>>,
     }
 
     impl Clock for TestClock {
@@ -2055,7 +1980,7 @@ pub(crate) mod tests {
     impl Downloader {
         /// A downloader over `assets` through `transport`, with no account (Account::Public), no API key, no
         /// Studio reads, no Roblox HTTP cache and a test clock
-        pub(crate) fn for_tests(assets: &Path, transport: Arc<dyn Transport>) -> Self {
+        pub fn for_tests(assets: &Path, transport: Arc<dyn Transport>) -> Self {
             Self {
                 assets: assets.to_path_buf(),
                 transport,
@@ -2072,7 +1997,25 @@ pub(crate) mod tests {
                 refresh_thumbnails: false,
             }
         }
+    }
 
+    /// Tests of the host use the stand-in explicitly, even when this library is a normal dependency.
+    pub fn public_downloader(repo: &Path) -> Downloader {
+        let named = STAND_INS.lock().unwrap().iter().find(|(held, _)| held == repo).map(|(_, fake)| fake.clone());
+        // Only a test's own temporary project may keep responses. Never read or write the user's redirected state.
+        match named {
+            Some(fake) => Downloader::for_tests(&repo.join("assets"), fake),
+            None => Downloader::for_tests(&crate::test_dirs::unique("empty-assets"), Fake::new(|_| Err("no network in this test".into()))),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use super::fixtures::*;
+
+    impl Downloader {
         fn with_account(self, account: Account) -> Self {
             let account_cell = OnceLock::new();
             let _ = account_cell.set(account);
@@ -2869,18 +2812,18 @@ pub(crate) mod tests {
     /// the key r-interface started with, from the variable and from the file
     #[test]
     fn the_downloader_and_the_viewport_worker_have_the_key_r_interface_started_with() {
-        key_handover::started_with_a_key("download::tests::the_downloader_and_the_viewport_worker_have_the_key_r_interface_started_with", |folder| {
+        crate::key_handover::started_with_a_key("download::tests::the_downloader_and_the_viewport_worker_have_the_key_r_interface_started_with", |folder| {
             // (r-object's own lookup finds none by now, which left private meshes out of the world)
             let state = |name: &str| r_object_assets::AssetConfig { offline: true, ..r_object_assets::AssetConfig::new(folder.join(name)) };
             assert!(!r_object_assets::Assets::new(state("own")).has_api_key(), "r-object finds a key itself");
             assert!(in_process_assets(state("handed")).has_api_key(), "r-object is handed the key");
             let downloader = Downloader::new(Path::new("."));
             let key = (downloader.load_api_key)();
-            assert!(key == Some(Ok(ApiKey(key_handover::DUMMY.into()))), "the downloader's key");
-            assert!(!format!("{key:?}").contains(key_handover::DUMMY));
+            assert!(key == Some(Ok(ApiKey(crate::key_handover::DUMMY.into()))), "the downloader's key");
+            assert!(!format!("{key:?}").contains(crate::key_handover::DUMMY));
             let mut worker = Command::new("worker");
             for_viewport_worker(&mut worker);
-            assert!(worker.get_envs().any(|(name, value)| name == API_KEY_VARIABLE && value.is_some_and(|value| value == key_handover::DUMMY)), "the worker's key");
+            assert!(worker.get_envs().any(|(name, value)| name == API_KEY_VARIABLE && value.is_some_and(|value| value == crate::key_handover::DUMMY)), "the worker's key");
         });
     }
 
@@ -2888,7 +2831,7 @@ pub(crate) mod tests {
     /// private assets would be missing from what it draws: every one is made by [`in_process_assets`]
     #[test]
     fn every_r_object_asset_store_of_this_process_is_handed_the_key() {
-        let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut folders = vec![crate::native_dir().join("src")];
         let (mut files, mut found) = (0, Vec::new());
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(&folder).unwrap().flatten() {

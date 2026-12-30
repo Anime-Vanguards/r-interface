@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A new path in the temp folder, `<prefix>-<pid>-<clock>-<counter>`, unique to this call. The folder is not created.
-pub(crate) fn unique(prefix: &str) -> PathBuf {
+pub fn unique(prefix: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
     std::env::temp_dir().join(format!("{prefix}-{}-{clock}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
@@ -24,4 +24,17 @@ mod tests {
         let names: std::collections::HashSet<_> = (0..10_000).map(|_| unique("r-interface-same")).collect();
         assert_eq!(names.len(), 10_000);
     }
+}
+
+/// A TrueType font for the glyph tests (R_INTERFACE_TEST_FONT, else a system font); None skips them.
+pub fn test_font() -> Option<String> {
+    [
+        std::env::var("R_INTERFACE_TEST_FONT").ok(),
+        Some("C:/Windows/Fonts/arial.ttf".into()),
+        Some("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into()),
+        Some("/System/Library/Fonts/Supplemental/Arial.ttf".into()),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|file| std::path::Path::new(file).is_file())
 }

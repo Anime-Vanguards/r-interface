@@ -17,6 +17,17 @@ Everything that executes Luau, lays out UI, rasterizes glyphs, and draws pixels 
 - **App, service, and CLI commands:** `story_render.rs`, `serve.rs`, `headless.rs`, `app.rs` (desktop storybook), `places.rs`, `sweep.rs`, `diff.rs`, `story_args.rs`, `summary.rs`, and `gitref.rs`.
 - **Node CLI & test tooling:** `cli/` (`r-interface.mjs`, `compare.mjs`, `studio.mjs`, `clock.mjs`, `inspect.mjs`, `assets.mjs`, `places.mjs`, `rojo.mjs`, `gitref.mjs`), `fixtures/` (measurement scenes), `tools/analysis/` (curve fitting), `tools/studio/` & `tools/interaction/` (Studio probes), and `data/studio/` (frozen Studio measurements).
 
+### Native crate boundaries
+
+The `r-interface` package keeps the public `r_interface` API and the binaries. The six libraries under `native/crates/` use entry points in `native/src/crate_*.rs` so modules stay beside their fixtures and shaders.
+
+- `r-interface-base` owns the shared environment, text metrics, asset resolution, viewport descriptions, geometry and render packets.
+- `r-interface-gui` exports scenes, `r-interface-raster` prepares draw packets and `r-interface-backend` executes them. Each of these three depends only on base within the production workspace. A change to input can leave the rasterizer and GPU code compiled.
+- `r-interface-capture` connects the three for story rendering and sequences. Tests that construct a scene and draw it live here, under their original module paths.
+- `r-interface-play` adds the desktop window, live world and replay. Headless and web callers can leave it out.
+
+Run filtered library tests from `native/` with `cargo test --profile iter --lib -- <filter>` to search all default members. With `-p r-interface`, Cargo tests just the facade. The Windows test dependencies in `tests/deps` keep shared libraries on the same features when selecting a single member.
+
 ## The `r-engine` dependency
 
 `r-interface` pulls [r-engine](https://github.com/Anime-Vanguards/r-engine) as a pinned Cargo git dependency in `native/Cargo.toml` (including `[patch.crates-io]` entries for its vendored patched Luau VM and `mlua-sys` at the same commit).

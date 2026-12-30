@@ -138,8 +138,8 @@ end
 "#;
 
 fn mount(fixture: &std::path::Path, rule: DirtyRule) -> (Lua, Session) {
-    let (lua, _, mut session) = super::session_tests::mount_fixture(fixture, None);
-    session.rule = rule;
+    let (lua, _, mut session) = super::session_fixture::mount_fixture(fixture, None);
+    session.set_dirty_rule(rule);
     (lua, session)
 }
 

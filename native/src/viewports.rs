@@ -104,7 +104,7 @@ pub fn parse_uri(uri: &str) -> Option<(u64, &str)> {
 
 /// What a picture is kept by, in memory and on disk: the snapshot's digest (the URI's, over what the engine exported)
 /// with the quality level and device scale it is seen at, which are added to it after its export
-/// ([`crate::assets::viewport_requests`]) and decide its edges too.
+/// ([`crate::viewport::viewport_requests`]) and decide its edges too.
 fn picture_key(digest: &str, snapshot: &Value) -> String {
     format!("{digest}\0quality {}\0deviceScale {}", snapshot["quality"], snapshot["deviceScale"])
 }
@@ -149,8 +149,9 @@ fn worker_content(r_object_content: Option<&OsStr>) -> Option<PathBuf> {
 /// Stand-in workers for tests, by the repo they serve: `ViewportWorker::new` for that repo starts the
 /// stand-in instead of the found executable. Not by its state dir: with `R_INTERFACE_STATE_DIR` set every repo
 /// has the same one, and one test's stand-in (or its removal) took the place of another's
-#[cfg(test)]
-pub(crate) static STAND_INS: std::sync::Mutex<Vec<(PathBuf, PathBuf, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub static STAND_INS: std::sync::Mutex<Vec<(PathBuf, PathBuf, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
 
 type ModelWorkers = Mutex<HashMap<(PathBuf, bool), Arc<Mutex<ViewportWorker>>>>;
 static MODEL_WORKERS: OnceLock<ModelWorkers> = OnceLock::new();
@@ -179,9 +180,9 @@ pub fn release_shared_workers() {
 impl ViewportWorker {
     pub fn new(repo: &Path, offline: bool) -> Self {
         let state = crate::state_dir(repo);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let command = STAND_INS.lock().unwrap().iter().find(|(dir, ..)| dir == repo).map(|(_, program, args)| (program.clone(), args.clone()));
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let command = None;
         Self { repo: repo.to_path_buf(), state, offline, command, running: None, snapshots: HashMap::new(), directory: None, stamp: None, timeout: REQUEST_TIMEOUT, warnings: Vec::new(), content: None }
     }
@@ -197,8 +198,9 @@ impl ViewportWorker {
     }
 
     /// A worker started as `program args...` (tests)
-    #[cfg(test)]
-    pub(crate) fn with_command(state: &Path, program: PathBuf, args: Vec<String>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_command(state: &Path, program: PathBuf, args: Vec<String>) -> Self {
         Self { repo: state.to_path_buf(), state: state.to_path_buf(), offline: false, command: Some((program, args)), running: None, snapshots: HashMap::new(), directory: None, stamp: None, timeout: REQUEST_TIMEOUT, warnings: Vec::new(), content: None }
     }
 
