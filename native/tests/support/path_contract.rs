@@ -520,10 +520,38 @@ fn is_option(word: &str) -> bool {
     word.len() > 2 && word.starts_with("--") && word[2..].bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-/// Whether an item stands behind `#[cfg(test)]`.
+/// Whether a `#[cfg(...)]` predicate can be active in a non-test build (where neither `test` nor the
+/// dev-only `test-support` feature is set). Fails closed (`true`) on anything not proven test-only.
+fn cfg_active_in_production(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(path) => !path.is_ident("test"),
+        syn::Meta::NameValue(nv) if nv.path.is_ident("feature") => !matches!(
+            &nv.value,
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(name), .. }) if name.value() == "test-support"
+        ),
+        syn::Meta::List(list) if list.path.is_ident("all") => {
+            if let Ok(nested) = list.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated) {
+                nested.iter().all(cfg_active_in_production)
+            } else {
+                true
+            }
+        }
+        syn::Meta::List(list) if list.path.is_ident("any") => {
+            if let Ok(nested) = list.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated) {
+                nested.iter().any(cfg_active_in_production)
+            } else {
+                true
+            }
+        }
+        _ => true,
+    }
+}
+
+/// Whether an item is compiled only in tests (`#[cfg(test)]` or `#[cfg(feature = "test-support")]`).
 fn is_test_only(attributes: &[syn::Attribute]) -> bool {
     attributes.iter().any(|attribute| {
-        attribute.path().is_ident("cfg") && attribute.parse_args::<syn::Path>().is_ok_and(|condition| condition.is_ident("test"))
+        attribute.path().is_ident("cfg")
+            && attribute.parse_args::<syn::Meta>().is_ok_and(|meta| !cfg_active_in_production(&meta))
     })
 }
 
@@ -937,6 +965,34 @@ fn every_parser_option_has_a_path_classification() {
     let native = native_dir();
     let mut options = BTreeSet::new();
     let packages = packages(native);
+    for package in packages {
+        if !package["source"].is_null() {
+            continue;
+        }
+        for dep in package["dependencies"].as_array().into_iter().flatten() {
+            if dep["kind"].is_null() {
+                assert!(
+                    !dep["features"].as_array().into_iter().flatten().any(|f| f == "test-support"),
+                    "{} enables test-support in a normal dependency on {}",
+                    package["name"],
+                    dep["name"],
+                );
+            }
+        }
+        if let Some(features) = package["features"].as_object() {
+            for (name, enabled) in features {
+                if name != "test-support" {
+                    assert!(
+                        !enabled.as_array().into_iter().flatten().any(|f| {
+                            f.as_str().is_some_and(|s| s == "test-support" || s.ends_with("/test-support"))
+                        }),
+                        "{} enables test-support from production feature {name}",
+                        package["name"],
+                    );
+                }
+            }
+        }
+    }
     options.extend(compiled_files(crate_roots(packages, &native.join("src")), |_| true).into_values().flatten());
     clap_flags(&mut options);
     engine_flags(packages, &mut options);
