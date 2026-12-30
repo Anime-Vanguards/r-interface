@@ -29,7 +29,7 @@ A live game's settings window rendered from its unmodified Luau and assets: Robl
 
 <a href="docs/media/settings-window.mp4"><img src="docs/media/settings-window.webp" width="880" alt="The same settings window running offline: its rows fade in as it opens, the pointer opens the Graphics and Audio tabs, returns to Gameplay and switches two settings on and off"></a>
 
-The same window running offline at 60 FPS with scripted input (`--actions`): rows fade in on open, the pointer switches to Graphics and Audio, returns to Gameplay, and toggles two settings. Captured in one command via `r-interface sequence`. [Full-quality MP4](docs/media/settings-window.mp4).
+`r-interface sequence` replays scripted input (`--actions`) offline. The rows fade in as the window opens. The pointer visits Graphics and Audio, returns to Gameplay and toggles two settings. [Watch the replay at 2560×1440, 60 fps](docs/media/settings-window.mp4) (9 s).
 
 <details>
 <summary>One more window from the same game</summary>
