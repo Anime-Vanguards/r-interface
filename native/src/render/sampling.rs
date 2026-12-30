@@ -5,6 +5,9 @@
 pub use super::geometry::{alpha8, gpu8, quantize, snap_device};
 use std::{collections::HashMap, sync::Arc};
 
+mod rows;
+pub(crate) use rows::{PARALLEL_PIXELS, parallel_rows};
+
 #[derive(Clone, Debug)]
 pub struct MipLevel {
     pub width: usize,
@@ -577,17 +580,6 @@ fn level_sum(level: &MipLevel, x: [f32; 4], y: [f32; 4], g: i32, channel: usize)
     let w = level_weights(g, x[2] as i32, y[2] as i32);
     let at = |x: usize, y: usize| level.data[(y * level.width + x) * 4 + channel] as i32;
     at(xa, ya) * w[0] + at(xb, ya) * w[1] + at(xa, yb) * w[2] + at(xb, yb) * w[3]
-}
-
-/// Pixel regions at least this large are sampled on the shared worker pool.
-pub(crate) const PARALLEL_PIXELS: usize = 8192;
-/// Pixels of one queued layer's job (on the raster pool already) past which its rows run in parallel
-/// too: the frame's layers are rasterized in parallel, but a frame with a few large ones (a full-screen
-/// gradient resized every frame) otherwise waits on the largest alone
-pub(crate) const NESTED_PARALLEL_PIXELS: usize = 16 * PARALLEL_PIXELS;
-/// Whether work over `pixels` independent pixels splits into parallel rows here
-pub(crate) fn parallel_rows(pixels: usize) -> bool {
-    pixels >= if rayon::current_thread_index().is_none() { PARALLEL_PIXELS } else { NESTED_PARALLEL_PIXELS }
 }
 
 /// Sampling preserves float32 write boundaries and 12-bit texture truncation.

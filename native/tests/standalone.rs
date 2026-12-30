@@ -11,6 +11,7 @@
 //! packaged zip; `tools/release/README.md` has the commands. Only this suite reads that variable,
 //! never the renderer.
 use std::{path::Path, process::Command};
+use r_interface::NativeOptions;
 
 #[path = "support/process.rs"]
 mod process;
@@ -353,9 +354,13 @@ fn installed_studio_textures_keep_checkout_priority() {
     assert_eq!(first_pixel(&out.join("assets/shared.png")), BLUE);
 }
 
+fn native_dir() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
 /// The r-interface checkout this test was built in, which an installed copy must not take as its own.
 fn build_checkout() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+    native_dir().parent().unwrap()
 }
 
 /// A junction needs no privilege on Windows, unlike a symlink.

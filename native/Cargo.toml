@@ -10,12 +10,18 @@ repository = "https://github.com/Anime-Vanguards/r-interface"
 
 [workspace]
 resolver = "3"
-members = ["tests/text"]
+members = ["tests/paths", "tests/render", "tests/text"]
 default-members = [".", "tests/text"]
 
 [workspace.dependencies]
+clap = { version = "4.5.50", features = ["derive"] }
+proc-macro2 = "1"
+rayon = "1.11.0"
 rustybuzz = "0.20.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.145", features = ["float_roundtrip"] }
 sha2 = "0.10.9"
+syn = { version = "2", features = ["full", "visit"] }
 
 [lib]
 name = "r_interface"
@@ -61,7 +67,7 @@ memtrace = []
 [dependencies]
 anyhow = "1.0.100"
 bytemuck = { version = "1.24.0", features = ["derive"] }
-clap = { version = "4.5.50", features = ["derive"] }
+clap.workspace = true
 # Colors on r-interface's own stderr lines (term.rs); both already came with clap
 anstream = "0.6.21"
 anstyle = "1.0.14"
@@ -111,10 +117,10 @@ mlua-sys = "=0.13.0"
 pollster = "0.4.0"
 # The web build's canvas surface (wgpu's GLES backend presents to Emscripten's WebGL2 canvas)
 raw-window-handle = { version = "0.6.2", optional = true }
-rayon = "1.11.0"
+rayon.workspace = true
 resvg = "0.45.1"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = { version = "1.0.145", features = ["float_roundtrip"] }
+serde.workspace = true
+serde_json.workspace = true
 tokio = { version = "1.48.0", features = ["rt", "sync", "time"], optional = true }
 # The order right-to-left text is drawn in (src/engine/text/direction.rs)
 unicode-bidi = "0.3.18"
@@ -152,8 +158,8 @@ flate2 = "1.1.10"
 # (src/lib.rs, the_tests_luau_vm_stops_at_a_misuse_of_its_stack). A build without tests leaves them out: they cost 5-20 % of a frame.
 mlua-sys = { version = "=0.13.0", features = ["luau-asserts"] }
 # tests/support/path_contract.rs: the command-line options that r-interface's and r-engine's source spells
-proc-macro2 = "1"
-syn = { version = "2", features = ["full", "visit"] }
+proc-macro2.workspace = true
+syn.workspace = true
 
 # The patched Luau VM mlua-sys compiles (the emulator's vendor/luau0-src) and the mlua-sys that reads its bytecode
 # (vendor/mlua-sys), at the same commit as the dependency above (only the workspace root's [patch] applies;
@@ -192,6 +198,12 @@ inherits = "release"
 lto = "off"
 
 [profile.iter.package.r-interface]
+opt-level = 1
+
+[profile.iter.package.r-interface-test-paths]
+opt-level = 1
+
+[profile.iter.package.r-interface-test-render]
 opt-level = 1
 
 [profile.iter.package.r-interface-test-text]

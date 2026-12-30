@@ -132,7 +132,8 @@ pub fn css_alpha_byte(alpha: f64) -> u8 {
                     .map(|c| u32::from(c - b'0'))
                     .unwrap_or(0);
         }
-        whole.parse::<f64>().unwrap_or(0.) + fraction as f64 * 0.000000100000000000000009
+        // The next representable value keeps 0.1000000 and 0.9000000 on the upper side of a byte tie.
+        whole.parse::<f64>().unwrap_or(0.) + fraction as f64 * 1e-7_f64.next_up()
     } else {
         a
     };
@@ -505,6 +506,8 @@ mod tests {
     fn byte_rules() {
         assert_eq!(quantize(0.75), 192);
         assert_eq!(css_alpha_byte(0.7), 179);
+        assert_eq!(css_alpha_byte(0.10000001), 26);
+        assert_eq!(css_alpha_byte(0.90000001), 230);
         assert_eq!(css_alpha_byte(0.08431372549019608), 21);
         assert_eq!(mul_div255(128, 128), 64);
     }

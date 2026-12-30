@@ -5,7 +5,7 @@
 //! fields in the source instead, and fails until each one is either a checked path or listed here
 //! as a value that is not a path. The installed tests take their option list from the production
 //! table (`path_flags`), never from a copy.
-use super::process::LockedLaunch;
+use super::{NativeOptions, native_dir, process::LockedLaunch};
 use proc_macro2::{TokenStream, TokenTree};
 use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
 use syn::{ext::IdentExt, visit::{self, Visit}};
@@ -431,7 +431,7 @@ fn assert_profile_commands_are_the_positional_paths() {
 /// (`validate_storybook_project`); a new one needs a path check.
 fn assert_clap_declares_only_the_project_positional() {
     use clap::CommandFactory;
-    let command = r_interface::NativeOptions::command();
+    let command = NativeOptions::command();
     let positionals: Vec<&str> = command.get_positionals().map(|arg| arg.get_id().as_str()).collect();
     assert_eq!(positionals, ["path"], "classify new desktop positional arguments");
     let startup = include_str!("../../src/paths.rs");
@@ -441,7 +441,7 @@ fn assert_clap_declares_only_the_project_positional() {
 /// Every reviewed parser still has the body that was reviewed. All that changed are named at once: an engine pin
 /// moves several, and a run that named only the first hid the rest until it was updated.
 fn assert_reviewed_parsers_are_unchanged() {
-    let native = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let native = native_dir();
     let engine = engine_dir(packages(native));
     let mut changed = Vec::new();
     for (location, file, declaration, expected) in REVIEWED_PARSERS {
@@ -658,7 +658,7 @@ fn compiled_files(crates: impl IntoIterator<Item = PathBuf>, follow: impl Fn(&Pa
 /// anywhere in the source.
 fn clap_flags(options: &mut BTreeSet<String>) {
     use clap::CommandFactory;
-    for arg in r_interface::NativeOptions::command().get_arguments() {
+    for arg in NativeOptions::command().get_arguments() {
         if let Some(long) = arg.get_long() {
             options.insert(format!("--{long}"));
         }
@@ -696,9 +696,10 @@ fn resolved_packages(native: &Path) -> Vec<serde_json::Value> {
 /// The folder of the pinned engine's source.
 fn engine_dir(packages: &[serde_json::Value]) -> PathBuf {
     // The package the `r-engine` dependency names (Cargo.toml's `package = "..."`, else its own name)
+    let manifest = native_dir().join("Cargo.toml");
     let engine_package = packages
         .iter()
-        .find(|package| package["name"] == env!("CARGO_PKG_NAME"))
+        .find(|package| package["manifest_path"].as_str().is_some_and(|path| Path::new(path) == manifest))
         .and_then(|root| {
             root["dependencies"].as_array()?.iter().find(|dependency| {
                 dependency["rename"] == "r-engine" || (dependency["rename"].is_null() && dependency["name"] == "r-engine")
@@ -932,7 +933,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
 
 #[test]
 fn every_parser_option_has_a_path_classification() {
-    let native = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let native = native_dir();
     let mut options = BTreeSet::new();
     let packages = packages(native);
     options.extend(compiled_files(crate_roots(packages, &native.join("src")), |_| true).into_values().flatten());
@@ -1155,7 +1156,7 @@ fn source_inventory_ignores_line_endings() {
 /// validated before it is converted to a path.
 #[test]
 fn every_request_field_has_a_path_classification() {
-    let native = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let native = native_dir();
     for reads in FIELD_READS {
         let source = std::fs::read_to_string(native.join("src").join(reads.file)).unwrap();
         let source = without_tests(&source);

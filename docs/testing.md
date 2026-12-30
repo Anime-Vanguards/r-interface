@@ -9,7 +9,19 @@ node tools/engine/golden.mjs --fast             # Engine golden digests (also ru
 node tools/regress/renderer.mjs                 # Renderer frame-hash regression suite (local scenes)
 ```
 
-In `native/`, run `cargo test --profile iter --locked -p r-interface-test-text --lib` for changes to
+In `native/`, run `cargo test --profile iter --locked -p r-interface-test-paths --lib path_contract::` to check the
+command-line paths and request fields without building the desktop app. These are the same
+`path_contract` tests as in `standalone`. They read the pinned engine and the interface sources and
+inspect the real Clap declarations with fixture defaults. Use `--test standalone` to check what the
+binary does with paths, including its defaults. The installed tests require a marked build (see
+[`tools/release/README.md`](../tools/release/README.md)).
+
+In `native/`, run `cargo test --profile iter --locked -p r-interface-test-render --lib render::` for
+geometry, gradients, layer keys, Path2D and trigonometry. This compiles the renderer modules directly
+without the desktop app, emulator or GPU. Use `render::gradients::` for just the gradient tests.
+The regular library suite still tests these modules in the full renderer.
+
+In `native/`, run `cargo test --profile iter --locked -p r-interface-test-text --lib engine::` for changes to
 OpenType parsing, ligatures, Unicode composition or UTF-8 decoding. It runs those source files' tests
 without the desktop app, Studio fonts or the emulator. The regular library suite still runs them with
 the rest of the text engine, including layout, font selection and measurement.

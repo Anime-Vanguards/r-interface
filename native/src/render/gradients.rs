@@ -867,10 +867,8 @@ pub fn gradient_mesh(
         // window ending before 1 (Scale above 1) holds the colour of its exact end, and one past 1 (below Scale 1)
         // ends on the last keypoint's colour either way
         let radial = matches!(kind, Kind::Radial | Kind::Elliptical) && form.cut && window == [0., 1.];
-        if !close || radial {
-            if let Some(last) = form.knots.last_mut() {
-                last[0] += LAST;
-            }
+        if (!close || radial) && let Some(last) = form.knots.last_mut() {
+            last[0] += LAST;
         }
         let entries = (0..TABLE)
             .map(|i| knot_value(&form.knots, window[0] + (window[1] - window[0]) * i as f64 / (TABLE - 1) as f64, 0.))
@@ -1257,6 +1255,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// On a raster worker these 256 rows split into bands of 15 and one last row.
+    /// Each band must keep the mask and dither positions of the whole field.
+    #[test]
+    fn a_workers_gradient_bands_match_the_scalar_field() {
+        let g = json!({"rotation":37,"color":[[0,1,0,0],[0.37,0,1,0],[1,0,0,1]]});
+        let bounds = [3., -7., 516., 249.];
+        let mesh = gradient_mesh(&g, [3., -7., 513., 256.], [255., 231., 17.], 219., bounds);
+        let keep = |k: usize| k % 7 != 3;
+        let field = rayon::scope(|_| mesh.field_where(bounds, keep));
+        let mut expected = vec![0.; 513 * 256 * 4];
+        mesh.field_rows(&mut expected, [3., -7.], 513, 0, &keep);
+        assert!(field == expected);
     }
 
     /// field_where leaves the pixels it is not asked for at 0, and shades the rest as field does

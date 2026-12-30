@@ -138,7 +138,7 @@ impl Stroke {
         let half = (self.thickness + 1.) / 2. * scale;
         let mut triangles = Vec::new();
         let mut previous: Option<[Vertex; 2]> = None;
-        if !(self.thickness > 0.) {
+        if self.thickness.is_nan() || self.thickness <= 0. {
             return triangles;
         }
         for control in &self.segments {
@@ -238,7 +238,7 @@ impl Stroke {
             let top = ((least(|p| p.1) - sub / 2).div_euclid(sub)).max(0);
             let bottom = ((most(|p| p.1) + sub / 2).div_euclid(sub)).min(height as i64 - 1);
             // The three edges, each opposite one vertex: (from, to, whether a pixel centre on it is inside)
-            let edges: [((i64, i64), (i64, i64), bool); 3] = std::array::from_fn(|index| {
+            let edges: [Edge; 3] = std::array::from_fn(|index| {
                 let (a, b) = (v[(index + 1) % 3], v[(index + 2) % 3]);
                 // (y grows down and the vertices run clockwise: a top edge is level with the inside below it,
                 // a left edge has the inside to its right)
@@ -350,8 +350,8 @@ impl Stroke {
                 continue;
             }
             let covered = covered as f64;
-            for channel in 0..3 {
-                pixel[channel] = (self.color[channel].clamp(0., 1.) * covered * 255. + 0.5).floor() as u8;
+            for (byte, channel) in pixel.iter_mut().zip(self.color) {
+                *byte = (channel.clamp(0., 1.) * covered * 255. + 0.5).floor() as u8;
             }
             pixel[3] = (covered * 255. + 0.5).floor() as u8;
         }
@@ -415,6 +415,14 @@ mod tests {
 
     fn stroke(segments: Vec<Control>, thickness: f64) -> Stroke {
         Stroke { segments, thickness, color: [1., 1., 1.], samples: 0, gradient: None }
+    }
+
+    #[test]
+    fn a_stroke_needs_positive_thickness() {
+        for thickness in [f64::NAN, -1., 0.] {
+            let line = stroke(vec![vec![[0., 0.], [8., 0.]]], thickness);
+            assert!(line.mesh(1.).is_empty());
+        }
     }
 
     /// A world GUI's level line: the `Thickness + 1` strip solid, its edges at the share of 4 sample points.

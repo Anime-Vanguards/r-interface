@@ -3748,6 +3748,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "r-interface-test-paths"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "proc-macro2",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "r-interface-test-render"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "r-interface-test-text"
 version = "0.1.0"
 dependencies = [
