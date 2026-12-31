@@ -44,9 +44,9 @@ mimalloc = { version = "0.1.52", default-features = false }
 # The backend's WebGL shader test writes GLSL on the host without opening a GLES device.
 naga = { version = "27.0.3", default-features = false, features = ["glsl-out"] }
 pollster = "0.4.0"
-r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504", default-features = false }
+r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "8f237a4a29b315985931d67704d59b0e07bbb3e8", default-features = false }
 # Test roots enable stack assertions on the same VM as the engine.
-r-engine-luau = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504", default-features = false }
+r-engine-luau = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "8f237a4a29b315985931d67704d59b0e07bbb3e8", default-features = false }
 r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "48b352a5bff7a74cbea5ae7be933a33847638132", default-features = false }
 # Roblox archives (.rbx) among downloaded assets: a decal model's texture read from the model an archive holds
 # (resolve.rs model_text). r-object's reader, at the commit the emulator depends on (which reads every
@@ -135,7 +135,7 @@ image.workspace = true
 r-engine.workspace = true
 # The emulator's profile viewer (`r-interface profile view|render` in src/main.rs): its crate in the same
 # repository, at the same commit (tools/emulator.mjs pins and links both)
-r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504", optional = true }
+r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "8f237a4a29b315985931d67704d59b0e07bbb3e8", optional = true }
 # `r-interface play`'s world (src/play/): r-object's renderer and its live scene, drawing on the window's device
 # (both on wgpu 27), at a commit of its private repository that the public one holds; none of its default features (the
 # team's x264 and collision view)
@@ -188,9 +188,9 @@ syn.workspace = true
 
 # Keep the vendored Luau source aligned with the engine and its binding.
 [patch.crates-io]
-luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504" }
+luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "8f237a4a29b315985931d67704d59b0e07bbb3e8" }
 # The same small initial string table as the engine (vendor/ustr/README.md).
-ustr = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504" }
+ustr = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "8f237a4a29b315985931d67704d59b0e07bbb3e8" }
 # r-object's copies of the crates that read places and models, at r-object's rev (its vendor folder says what each changes).
 # rbx_dom_weak: a copy of a document shares the instances neither has changed, and instances share the values they have in
 # common. It saves memory; r-object builds with the published crate too
