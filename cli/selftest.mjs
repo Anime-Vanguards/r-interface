@@ -19,6 +19,7 @@ export async function selftest() {
 		[process.execPath, ["tools/engine/golden.mjs", "--fast"]],
 		[process.execPath, ["--test", "tools/engine/golden-batch.test.mjs"]],
 		[process.execPath, ["tools/tests/cli.mjs"]],
+		[process.execPath, ["tools/tests/record-profile.mjs"]],
 		[process.execPath, ["tools/tests/packages.mjs"]],
 		[process.execPath, ["tools/tests/kept-runs.mjs"]],
 		[process.execPath, ["tools/tests/native-build-lock.mjs"]],

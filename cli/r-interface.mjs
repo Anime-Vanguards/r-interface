@@ -28,6 +28,7 @@
 //   r-interface diff --git-ref <ref> --story <file> [--out dir]  render at <ref> and in the working tree, diff them (the binary's diff)
 //   r-interface record --harness <file.luau> [--place <name>] [--seconds 3] [--fps 60] [--out dir]
 //             [--context <json|file>] [--assets-at <Service.Path>] [--assets <prefix>,...] [--mode play|edit]
+//             [--snapshot <place.rbxl>] [--viewport WxH] [--run-context loopback [--latency <frames>] [--record-side client|client:<userId>|server]]
 //                                                       run a harness on the project frame by frame and record
 //                                                       the 3D world: scene.rbxm + playback.json (r-object), events.json
 //   r-interface profile diff <before> <after> | report <dir>    compare two --profile directories, rewrite a profile's page
@@ -54,7 +55,7 @@
 // cli/places.mjs), --roots "<dir>;<dir>", --place <name> (default: the place whose roots hold the story, else the
 // first), --offline (no network), --placeholders (render: draw a labelled checkerboard for each missing image;
 // it is still listed in missingImages), --no-png, --background r,g,b (0-255) | transparent | sky, --mode edit|play,
-// --device desktop|touch|gamepad (what UserInputService reports: TouchEnabled, MouseEnabled, GetLastInputType; default desktop),
+// --device desktop|touch|gamepad|phone (default desktop, phone reports touch input and uses the phone work clock),
 // --player <name>, --place-id <n> (game.PlaceId; default: the r-interface.json placeIds entry of the roots), --snapshot-dir <dir>
 // (Studio-only templates exported from Studio, loaded only when given; see snapshotDir) / --no-snapshots.
 // Rojo projects: --rojo <file.project.json> (or --project <file.project.json>) [--rojo-at Service/Name],
@@ -104,7 +105,7 @@ const DEFAULT_PROJECT = path.resolve(process.env.R_INTERFACE_PROJECT || path.joi
 export const IMPLICIT_SNAPSHOTS = {};
 
 // Options that may be given more than once (collected into a list)
-const REPEATABLE = new Set(["mount", "load", "client-profile"]);
+const REPEATABLE = new Set(["mount", "load", "client-profile", "snapshot"]);
 
 export function parseArgs(argv) {
 	const args = { _: [] };
@@ -390,24 +391,42 @@ async function atGitRef(args) {
 	return applyGitRef(args, { roots: projectRoots(args), rojoFile: rojoFileOf(args) });
 }
 
+// Renderer cost is estimated from a recording in a separate command. Don't silently discard its options.
+function checkCostOptions(command, args) {
+	for (const key of Object.keys(args)) {
+		const option = key.split("=", 1)[0];
+		if (args[key] === false || args[key] === undefined) continue;
+		if (option === "cost") throw new UsageError("--cost was removed. Use r-object cost on a recording.");
+		if (["memory", "excluded-textures", "preset"].includes(option)) {
+			throw new UsageError(`${command} does not accept --${option}. Pass it to r-object cost on a recording.`);
+		}
+	}
+}
+
 // `r-interface record`: a harness script (returning function(Context)) run against the project in play mode,
 // the 3D world recorded frame by frame by the engine (the emulator's recorder: `r-interface record`)
 // into `<out>/scene.rbxm`, `playback.json` (r-object's playback), `events.json`, `camera.json` and
 // `summary.json`. The game place by default (as game stories); the summary is the result.
 export async function record(args) {
+	checkCostOptions("record", args);
+	for (const key of ["snapshot", "client-profile", "device", "viewport", "viewport-from", "run-context", "latency", "record-side"]) {
+		if (args[key] === true) throw new UsageError(`record --${key} needs a value`);
+	}
 	const harness = args.harness && args.harness !== true ? path.resolve(String(args.harness)) : null;
 	if (!harness) throw new UsageError("record needs --harness <file.luau>");
 	if (!fs.existsSync(harness)) throw new UsageError(`record: ${harness} does not exist`);
 	const name = path.basename(harness).replace(/\.luau?$/, "");
 	const outDir = renderOutDir(args, path.join("record", name));
 	const place = args.place && args.place !== true ? String(args.place) : readPlaces(path.resolve(args.project && args.project !== true ? String(args.project) : DEFAULT_PROJECT))[0].name;
-	const runArgs = { ...args, place };
+	const runArgs = { ...args, place, viewport: resolveViewport(args) };
 	// (--git-ref: the project at that commit, under the harness as it is now)
 	const { project, gitRef } = await atGitRef(runArgs);
 	const argv = ["record", "--repo", ROOT, ...(project || ["--roots", projectRoots(runArgs).join(";"), ...projectArgs(runArgs)]), "--harness", harness, "--out", outDir];
-	for (const key of ["seconds", "fps", "assets-at", "assets", "mode", "player", "place-id"]) {
-		if (args[key] !== undefined && args[key] !== true) argv.push(`--${key}`, String(args[key]));
+	for (const key of ["seconds", "fps", "assets-at", "assets", "mode", "player", "place-id", "device", "viewport", "run-context", "latency", "record-side"]) {
+		if (runArgs[key] !== undefined && runArgs[key] !== true) argv.push(`--${key}`, String(runArgs[key]));
 	}
+	argv.push(...clientProfileArgs(args));
+	for (const file of [].concat(args.snapshot ?? [])) argv.push("--snapshot", path.resolve(file));
 	if (args.context !== undefined && args.context !== true) {
 		const context = String(args.context);
 		argv.push("--context", context.trim().startsWith("{") ? context : path.resolve(context));
@@ -458,6 +477,7 @@ export function renderOutDir(args, name) {
 // (cli/client.mjs; the same files and pixels, without the start-up costs), then summary.json.
 // `--scene <scene.json>` draws a saved (possibly hand-edited) scene without running any Luau.
 export async function render(args, { service = false, env = process.env } = {}) {
+	checkCostOptions("render", args);
 	// --viewport WxH@physical / --viewport-from <png>: logical size (errors before anything runs)
 	if (args.viewport !== undefined || args["viewport-from"] !== undefined) args = { ...args, viewport: resolveViewport(args) };
 	const source = args.story || args.module || args.model || args.fixture || args.scene;
@@ -570,6 +590,7 @@ export async function sequenceNative(argv, outDir, options, { offline = false, e
 // frame's scene.json too. Through the render service when `service` (its warm GPU device and a standby
 // VM), else `r-interface sequence`. Then summary.json.
 export async function sequence(args, { service = false, env = process.env } = {}) {
+	checkCostOptions("sequence", args);
 	if (args.viewport !== undefined || args["viewport-from"] !== undefined) args = { ...args, viewport: resolveViewport(args) };
 	const source = args.story || args.module || args.model || args.fixture;
 	if (!source) throw new UsageError("sequence needs --story, --module, --model or --fixture");
@@ -579,7 +600,6 @@ export async function sequence(args, { service = false, env = process.env } = {}
 	if (args["no-png"]) options.png = false;
 	if (args["no-video"]) options.video = false;
 	if (args.scenes) options.scenes = true;
-	if (args.cost) throw new UsageError("sequence --cost was removed, as `r-interface cost` was");
 	if (args.cursor) options.cursor = true;
 	const frames = sequenceFrames(options);
 	if (!(frames >= 1 && frames <= 99999)) throw new UsageError(`a sequence takes 1 to 99999 frames (got ${frames}: check --to / --frames / --duration)`);

@@ -46,7 +46,7 @@ node cli/r-interface.mjs render --story path/to/Button.story.luau --viewport 120
 | `--controls JSON\|file` | Initial control values (e.g., `'{"Group.Name": 2}'`). List available controls with `node cli/controls.mjs --story <file>`. |
 | `--actions JSON\|file` | Scripted mouse/keyboard input timeline ([stories.md](stories.md#timed-input---actions)). |
 | `--rotation-clipping enabled\|disabled` | Toggle modern Roblox clipping of rotated descendants (default `enabled`). |
-| `--mode edit\|play`, `--device desktop\|touch\|gamepad`, `--player <name>`, `--place-id <n>`, `--topbar-inset <px>` | Emulated client environment settings. In play mode the top-bar inset is 58 (a client's top bar) unless given, and Roblox's own GUI is drawn over the story's ([Roblox's own GUI](#robloxs-own-gui)); `--topbar-inset 0` shows a client without it. |
+| `--mode edit\|play`, `--device desktop\|touch\|gamepad\|phone`, `--player <name>`, `--place-id <n>`, `--topbar-inset <px>` | Emulated client environment settings. `phone` reports touch input and uses phone work-clock prices. In play mode the top-bar inset is 58 (a client's top bar) unless given, and Roblox's own GUI is drawn over the story's ([Roblox's own GUI](#robloxs-own-gui)). `--topbar-inset 0` shows a client without it. |
 | `--run-context loopback`, `--server-harness <file>`, `--latency <frames>` | With `--mode play`: the story runs on the client of a server and client in one run (the engine's "Loopback run context"). The server mounts the project and runs the harness's `Server` (`{ Server = function(Context) ... end }`; without it, the place's own server scripts); the client's DataModel is the server's replicated copy, kept up to date, and remotes cross both ways. `--latency` delays each way by that many frames (default 1). |
 | `--client-profile <preset\|file\|JSON>`, `--render-client <userId>` | The engine's client profile (repeatable: layers merged in order). In a loopback run a JSON array is a roster, one real client per entry, and `--render-client` picks whose screen the render shows (default: the first): [Several players in one run](#several-players-in-one-run). |
 | `--snapshot-dir <dir>` | Mount Studio-only instances previously exported via `tools/sweep/studio-assets.mjs`. |
@@ -341,6 +341,10 @@ A caller should read the headline or `report.json` whenever stdout has one: exit
 ```powershell
 node cli/r-interface.mjs record --harness path/to/Harness.luau --seconds 3 --fps 60 --out out/record/demo --context '{"Scenario":"rain"}'
 ```
+
+Use `--snapshot <place.rbxl>` to load a saved place. Recording accepts the same `--device`, `--viewport` and ordered `--client-profile` layers as rendering. For a server and clients, use `--run-context loopback` with a loopback harness. `--latency <frames>` sets the delay. `--record-side client` records the first client by default, `client:<userId>` selects another client, and `server` selects the server.
+
+For script work use `record --profile work`. For renderer estimates pass the recording to [r-object cost](https://github.com/Anime-Vanguards/r-object/blob/main/docs/cost.md). Its `--preset desktop --memory` options select desktop costs and memory estimates. With a version that supports `--excluded-textures`, pass that file to `r-object cost` for client texture delivery. Missing source textures still make the inventory partial.
 
 ## Profiles (`--profile`)
 
