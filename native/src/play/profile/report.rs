@@ -11,8 +11,12 @@ use serde_json::{Value, json};
 use super::{MANIFEST, read_lines};
 
 /// The stages of a frame as `frames.jsonl` keeps them (r-engine's parts indented under it, r-object's under it)
-const STAGES: [&str; 10] = ["r-engine", "input", "step", "gui", "bridge", "r-object", "live", "draw", "r-interface", "present"];
-const SUBSTAGES: [&str; 5] = ["input", "step", "gui", "live", "draw"];
+const STAGES: [&str; 11] = ["r-engine", "input", "step", "gui", "bridge", "r-object", "live", "draw", "r-interface", "guiDrawn", "present"];
+const SUBSTAGES: [&str; 6] = ["input", "step", "gui", "live", "draw", "guiDrawn"];
+
+fn stage_note(key: &str) -> &'static str {
+    if key == "guiDrawn" { "  (GUI worker, overlaps the world draw)" } else { "" }
+}
 
 /// The worst frames the report lists
 const WORST: usize = 8;
@@ -65,7 +69,7 @@ fn stage_table(text: &mut String, frames: &[Value]) {
             _ if SUBSTAGES.contains(&key) => format!("  {key}"),
             _ => key.to_string(),
         };
-        let _ = writeln!(text, "{name:<10}{:>8}{:>8}{:>8}{:>8}{:>8}", ms(p50), ms(p95), ms(p99), ms(max), ms(mean));
+        let _ = writeln!(text, "{name:<10}{:>8}{:>8}{:>8}{:>8}{:>8}{}", ms(p50), ms(p95), ms(p99), ms(max), ms(mean), stage_note(key));
     }
 }
 
@@ -157,6 +161,9 @@ pub fn report(dir: &Path) -> Result<(String, Value)> {
         manifest["window"]["pixels"][1],
         manifest["window"]["scale"]
     );
+    if let Some(warning) = manifest["recording"]["warning"].as_str() {
+        let _ = writeln!(text, "warning: {warning}");
+    }
     let _ = writeln!(text);
     stage_table(&mut text, &frames);
     let by_place: BTreeMap<u64, Vec<Value>> = frames.iter().fold(BTreeMap::new(), |mut places, frame| {
@@ -250,6 +257,8 @@ pub fn report(dir: &Path) -> Result<(String, Value)> {
     let _ = writeln!(text, "replay: r-interface profile replay \"{}\" --frames {worst_at}   (exit 0: every checkpoint and screenshot the same)", dir.display());
     let numbers = json!({
         "frames": frames.len(),
+        "recording": manifest["recording"],
+        "overlappingStages": ["guiDrawn"],
         "seconds": seconds,
         "ms": stats(&frames, "ms"),
         "stages": STAGES.iter().map(|key| (key.to_string(), json!(stats(&frames, key)))).collect::<serde_json::Map<_, _>>(),
@@ -297,10 +306,13 @@ fn frames_of(dir: &Path) -> Result<BTreeMap<(u64, u64), Value>> {
     Ok(frames.into_iter().map(|frame| ((frame["seg"].as_u64().unwrap_or(0), frame["frame"].as_u64().unwrap_or(0)), frame)).collect())
 }
 
-fn replay_assets(path: &Path) -> Option<String> {
-    let dir = if path.is_file() { path.parent()? } else { path };
-    let summary: Value = serde_json::from_slice(&std::fs::read(dir.join("replay.json")).ok()?).ok()?;
-    Some(summary["assetMode"].as_str()?.to_owned())
+fn run_metadata(path: &Path) -> Value {
+    let dir = if path.is_file() { path.parent().unwrap_or(path) } else { path };
+    std::fs::read(dir.join("replay.json"))
+        .or_else(|_| std::fs::read(dir.join(MANIFEST)))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 /// Two runs' frame times by stage over the frames both have.
@@ -310,16 +322,21 @@ pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
     let (a_both, b_both): (Vec<Value>, Vec<Value>) = a_frames.iter().filter_map(|(at, frame)| Some((frame.clone(), b_frames.get(at)?.clone()))).unzip();
     let mut text = String::new();
     let _ = writeln!(text, "A {} ({} frames)\nB {} ({} frames)\n{} frames in both", a.display(), a_frames.len(), b.display(), b_frames.len(), a_both.len());
-    let modes = [replay_assets(a), replay_assets(b)];
+    let runs = [run_metadata(a), run_metadata(b)];
+    let modes = runs.each_ref().map(|run| run["assetMode"].as_str());
     if modes.iter().any(Option::is_some) {
-        let _ = writeln!(text, "A uses {} assets and B uses {} assets", modes[0].as_deref().unwrap_or("unknown"), modes[1].as_deref().unwrap_or("unknown"));
+        let _ = writeln!(text, "A uses {} assets and B uses {} assets", modes[0].unwrap_or("unknown"), modes[1].unwrap_or("unknown"));
     }
+    let mut warnings = super::replay::mode_warnings(&runs[0], &runs[1]);
     let (a_used, b_used): (Vec<Value>, Vec<Value>) = if a_both.is_empty() {
-        let _ = writeln!(text, "(no frame in both: all of each)");
+        warnings.push("no common frames, comparing all frames from each run".into());
         (a_frames.values().cloned().collect(), b_frames.values().cloned().collect())
     } else {
         (a_both, b_both)
     };
+    for warning in &warnings {
+        let _ = writeln!(text, "warning: {warning}");
+    }
     let _ = writeln!(text, "{:<10}{:>8}{:>8}{:>8}  {:>8}{:>8}{:>8}  {:>9}{:>9}", "ms", "A p50", "A p95", "A p99", "B p50", "B p95", "B p99", "mean B-A", "p99 B-A");
     let mut rows = serde_json::Map::new();
     for key in std::iter::once("ms").chain(STAGES) {
@@ -335,7 +352,7 @@ pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
         };
         let _ = writeln!(
             text,
-            "{name:<10}{:>8}{:>8}{:>8}  {:>8}{:>8}{:>8}  {:>+9.2}{:>+9.2}",
+            "{name:<10}{:>8}{:>8}{:>8}  {:>8}{:>8}{:>8}  {:>+9.2}{:>+9.2}{}",
             ms(a_stats[0]),
             ms(a_stats[1]),
             ms(a_stats[2]),
@@ -343,11 +360,18 @@ pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
             ms(b_stats[1]),
             ms(b_stats[2]),
             b_stats[4] - a_stats[4],
-            b_stats[2] - a_stats[2]
+            b_stats[2] - a_stats[2],
+            stage_note(key)
         );
         rows.insert(key.to_string(), json!({"a": a_stats, "b": b_stats}));
     }
-    Ok((text, json!({"frames": a_used.len(), "stages": rows, "assetModes": modes})))
+    Ok((text, json!({
+        "frames": a_used.len(),
+        "stages": rows,
+        "overlappingStages": ["guiDrawn"],
+        "assetModes": modes,
+        "warnings": warnings,
+    })))
 }
 
 /// `r-interface profile compare <a> <b> [--json]`
@@ -396,25 +420,62 @@ mod tests {
     }
 
     #[test]
+    fn compare_warns_only_for_known_mode_differences() {
+        let dir = std::env::temp_dir().join(format!("r-interface-profile-modes-{}", std::process::id()));
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        for run in [&a, &b] {
+            std::fs::create_dir_all(run).unwrap();
+            std::fs::write(run.join("frames.jsonl"), "{\"frame\":1,\"ms\":2}\n").unwrap();
+        }
+        std::fs::write(a.join("replay.json"), json!({"replayMode":"timed","assetMode":"window","clockMode":"tape","queueDepth":2}).to_string()).unwrap();
+        std::fs::write(b.join("replay.json"), json!({"assetMode":"complete","clockMode":"live","queueDepth":0}).to_string()).unwrap();
+        let (text, numbers) = compare(&a, &b.join("frames.jsonl")).unwrap();
+        assert_eq!(numbers["warnings"].as_array().unwrap().len(), 3, "{text}");
+        assert!(text.contains("warning") && text.contains("tape") && text.contains("complete"), "{text}");
+        assert_eq!(compare(&a, &a).unwrap().1["warnings"], json!([]));
+        std::fs::write(b.join("replay.json"), "{}").unwrap();
+        assert_eq!(compare(&a, &b).unwrap().1["warnings"], json!([]));
+
+        let window = dir.join("window");
+        std::fs::create_dir_all(&window).unwrap();
+        std::fs::write(window.join(MANIFEST), json!({"assetMode":"window","replayMode":"window"}).to_string()).unwrap();
+        std::fs::write(window.join("frames.jsonl"), json!({"frame":2,"ms":3}).to_string()).unwrap();
+        let (_, comparison) = compare(&a, &window).unwrap();
+        assert_eq!(comparison["assetModes"], json!(["window", "window"]));
+        assert!(comparison["warnings"][0].as_str().unwrap().contains("replay mode"));
+        assert!(comparison["warnings"][1].as_str().unwrap().contains("no common frames"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_report_and_a_compare_read_a_profile() {
         let dir = std::env::temp_dir().join(format!("r-interface-profile-report-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let frames: String = (1..=200)
             .map(|frame| {
                 let ms = if frame == 150 { 120.0 } else { 16.6 };
-                format!("{}\n", json!({"seg": 0, "frame": frame, "time": frame as f64 / 60.0, "w": frame as f64 / 60.0, "ms": ms, "r-engine": ms - 6.0, "step": ms - 8.0, "r-object": 4.0, "r-interface": 1.0, "prof": 0.05, "parts": [["Heartbeat", ms - 9.0]]}))
+                format!("{}\n", json!({"seg": 0, "frame": frame, "time": frame as f64 / 60.0, "w": frame as f64 / 60.0, "ms": ms, "r-engine": ms - 6.0, "step": ms - 8.0, "guiDrawn": frame as f64 / 10.0, "r-object": 4.0, "r-interface": 1.0, "prof": 0.05, "parts": [["Heartbeat", ms - 9.0]]}))
             })
             .collect();
         std::fs::write(dir.join("frames.jsonl"), frames).unwrap();
         std::fs::write(dir.join("pc.jsonl"), format!("{}\n", json!({"w": 2.4, "cpu": 90.0, "selfCores": 2.5, "ramFreeMB": 8192, "top": [["chrome.exe", 3.1]]}))).unwrap();
         std::fs::write(dir.join("output.jsonl"), format!("{}\n{}\n", json!({"kind": "error", "message": "boom\ntrace", "time": 1.0, "seg": 0}), json!({"kind": "error", "message": "boom", "time": 2.0, "seg": 0}))).unwrap();
+        let recording = super::super::recording_metadata(0, true);
+        std::fs::write(dir.join(MANIFEST), json!({"recording": recording}).to_string()).unwrap();
         let (text, numbers) = report(&dir).unwrap();
+        assert_eq!(numbers["recording"]["skipScreenGui"], true);
+        assert!(text.contains("PlayerGui ScreenGuis"), "{text}");
         assert!(text.contains("0:150"), "{text}");
         assert!(text.contains("chrome.exe"), "{text}");
         assert!(text.contains("error x2"), "{text}");
         assert_eq!(numbers["hitches"], json!(1));
+        assert_eq!(numbers["ms"][0], 16.6);
+        assert_eq!(numbers["stages"]["guiDrawn"][1], 19.0);
+        assert!(text.contains("guiDrawn") && text.contains("overlap"), "{text}");
         let (text, numbers) = compare(&dir, &dir).unwrap();
         assert_eq!(numbers["frames"], json!(200));
+        assert_eq!(numbers["stages"]["guiDrawn"]["b"][2], 19.8);
+        assert!(text.contains("guiDrawn") && text.contains("overlap"), "{text}");
         assert!(text.contains("+0.00"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }

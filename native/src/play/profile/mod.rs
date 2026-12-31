@@ -590,9 +590,20 @@ replays it exactly.
 
 Files: play-profile.json (start, end, command line, build), segments.jsonl (each place), inputs.jsonl (the input log),
 frames.jsonl (every frame's split), checkpoints.jsonl, shots.jsonl + shots/, pc.jsonl, output.jsonl, unemulated.json,
-recording/ (the last place's, for r-object video). No end in play-profile.json: the run was cut short; it replays to its last
-written frame.
+recording/ (the last place's, for r-object video). Check recording/summary.json before estimating UI costs. When
+skipScreenGui is true, the recording omits PlayerGui ScreenGuis.
+No end in play-profile.json: the run was cut short; it replays to its last written frame.
 ";
+
+fn recording_metadata(seg: u32, skip_screen_gui: bool) -> Map<String, Value> {
+    let mut extra = Map::new();
+    extra.insert("seg".into(), json!(seg));
+    extra.insert("skipScreenGui".into(), json!(skip_screen_gui));
+    if skip_screen_gui {
+        extra.insert("warning".into(), json!("This recording omits PlayerGui ScreenGuis. UI cost estimates will be incomplete."));
+    }
+    extra
+}
 
 impl Recorder {
     /// Starts a profile of `play` in a new folder of `root` (`why`: `key` or `launch`): the input log from the run's first
@@ -613,6 +624,8 @@ impl Recorder {
         let options = play.options();
         let manifest = json!({
             "version": VERSION,
+            "replayMode": "window",
+            "assetMode": play.draw_assets.name(),
             "started": stamp,
             "startedUnix": now.as_secs_f64(),
             "why": why,
@@ -885,10 +898,15 @@ impl Recorder {
         }
         unemulated.extend(play.unemulated().iter().map(|entry| with_seg(entry, play.segment)));
         if std::env::var("R_INTERFACE_PROFILE_RECORDING").as_deref() == Ok("1") {
-            let mut extra = Map::new();
-            extra.insert("seg".into(), json!(play.segment));
-            if let Err(error) = play.recorder.write(&play.host.engine, &self.dir.join("recording"), extra) {
-                eprintln!("r-interface play: the profile's recording: {error}");
+            let extra = recording_metadata(play.segment, super::typed_delta_active());
+            match play.recorder.write(&play.host.engine, &self.dir.join("recording"), extra.clone()) {
+                Ok(_) => {
+                    if let Some(warning) = extra.get("warning").and_then(Value::as_str) {
+                        eprintln!("r-interface play: {warning}");
+                    }
+                    self.manifest["recording"] = Value::Object(extra);
+                }
+                Err(error) => eprintln!("r-interface play: the profile's recording: {error}"),
             }
         }
         self.manifest["ended"] = json!(ended);
@@ -1206,6 +1224,16 @@ mod tests {
         scene.apply_owned(&mut reply).unwrap();
         assert_eq!(scene.node_count(), 1);
         assert_ne!(scene_hash(&scene), empty, "{:?}", scene.node_count());
+    }
+
+    #[test]
+    fn recording_labels_player_gui_screen_omissions() {
+        for skip in [true, false] {
+            let metadata = Value::Object(recording_metadata(2, skip));
+            assert_eq!(metadata["seg"], 2);
+            assert_eq!(metadata["skipScreenGui"], skip);
+            assert_eq!(metadata["warning"].as_str().is_some_and(|s| s.contains("PlayerGui ScreenGuis")), skip);
+        }
     }
 
     #[test]

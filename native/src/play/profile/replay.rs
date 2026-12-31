@@ -30,10 +30,10 @@ struct ReplayQueue {
 }
 
 impl ReplayQueue {
-    fn new() -> Self {
-        let limit = match std::env::var("R_INTERFACE_REPLAY_QUEUE").as_deref() {
-            Ok("0") => 0,
-            Ok("3") => 3,
+    fn new(depth: Option<&str>) -> Self {
+        let limit = match depth {
+            Some("0") => 0,
+            Some("3") => 3,
             _ => 2,
         };
         Self { limit, pending: Default::default() }
@@ -292,6 +292,17 @@ pub(crate) fn apply_env(saved: &Value) -> Vec<String> {
     changed
 }
 
+/// The queue is a replay switch. An explicit depth takes precedence over the recorded environment.
+fn restore_settings(saved: &Value) -> ReplayQueue {
+    const QUEUE: &str = "R_INTERFACE_REPLAY_QUEUE";
+    let depth = std::env::var(QUEUE).ok();
+    let changed = apply_env(saved);
+    if !changed.is_empty() {
+        eprintln!("r-interface profile replay: the run's engine settings: {}", changed.join(" "));
+    }
+    ReplayQueue::new(depth.as_deref().or_else(|| saved[QUEUE].as_str()))
+}
+
 /// The wall clock the next place to open starts from: the recorded place's.
 fn pin_clock(segment: &Segment) {
     let epoch = format!("{}", segment.clock.client_epoch_ms);
@@ -483,6 +494,18 @@ impl Check {
     }
 }
 
+/// Older profiles and references may not have recorded these settings.
+pub(super) fn mode_warnings(a: &Value, b: &Value) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for (key, label) in [("replayMode", "replay mode"), ("assetMode", "asset mode"), ("clockMode", "clock mode"), ("queueDepth", "queue depth")] {
+        let (left, right) = (&a[key], &b[key]);
+        if !left.is_null() && !right.is_null() && left != right {
+            warnings.push(format!("{label} differs ({left} vs {right})"));
+        }
+    }
+    warnings
+}
+
 /// Replays the profile `args` names; its summary (`replay.json` in the out folder).
 fn replay(args: &Args) -> Result<Value> {
     // (the build, before the run's settings replace this process's: R_INTERFACE_BUILD_COMMIT names its commit)
@@ -511,10 +534,7 @@ fn replay(args: &Args) -> Result<Value> {
     }
     // Honour the streaming rollback both on this machine and in the recorded settings.
     let requested = args.assets.effective();
-    let changed = apply_env(&profile.manifest["env"]);
-    if !changed.is_empty() {
-        eprintln!("r-interface profile replay: the run's engine settings: {}", changed.join(" "));
-    }
+    let mut queue = restore_settings(&profile.manifest["env"]);
     let mut warnings: Vec<String> = profile.segments.iter().flat_map(clock_warnings).collect();
     for warning in &warnings {
         eprintln!("r-interface profile replay: {warning}");
@@ -632,8 +652,7 @@ fn replay(args: &Args) -> Result<Value> {
     play.draw_assets = requested.effective();
     // (a replay of a window reads ahead what the place's last window loaded, as the window does)
     play.start_read_ahead();
-    eprintln!("r-interface profile replay: {} assets", play.draw_assets.name());
-    let mut queue = ReplayQueue::new();
+    eprintln!("r-interface profile replay: {} assets, queue depth {}", play.draw_assets.name(), queue.limit);
     let mut replayed = 0usize;
     // the frames the opening stepped itself: the run's fast boot, checked to have stopped where the run's did
     warnings.extend(clock_differs(&play, first));
@@ -738,8 +757,12 @@ fn replay(args: &Args) -> Result<Value> {
         }
     }
     let (fields, seen) = check.fields_summary();
-    let summary = json!({
+    let mut summary = json!({
         "type": "profileReplayed",
+        "replayMode": if args.time { "timed" } else { "check" },
+        "clockMode": if feed { "tape" } else { "live" },
+        "queueDepth": queue.limit,
+        "recording": profile.manifest["recording"],
         "assetMode": play.draw_assets.name(),
         "profile": profile.dir,
         "profileId": profile_id,
@@ -770,9 +793,15 @@ fn replay(args: &Args) -> Result<Value> {
         },
         "frameFiles": written,
         "timed": args.time.then(|| out.join("frames.jsonl")),
-        "warnings": warnings,
         "build": build,
     });
+    if let Some(reference) = &against {
+        for warning in mode_warnings(&reference.summary, &summary) {
+            eprintln!("r-interface profile replay: warning against reference: {warning}");
+            warnings.push(warning);
+        }
+    }
+    summary["warnings"] = json!(warnings);
     let taken: String = check.taken.iter().map(|checkpoint| format!("{checkpoint}\n")).collect();
     std::fs::write(out.join("checkpoints.jsonl"), taken)?;
     let printed: String = check.output.iter().map(|line| format!("{line}\n")).collect();
@@ -1043,6 +1072,31 @@ fn verdict(summary: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_queue_prefers_the_explicit_depth_then_the_saved_one() {
+        if !crate::play::test_process::alone("play::profile::replay::tests::replay_queue_prefers_the_explicit_depth_then_the_saved_one") {
+            return;
+        }
+        const KEY: &str = "R_INTERFACE_REPLAY_QUEUE";
+        for (explicit, saved, expected) in [
+            (None, None, 2),
+            (None, Some("3"), 3),
+            (Some("0"), Some("0"), 0),
+            (Some("3"), None, 3),
+            (Some("0"), Some("3"), 0),
+        ] {
+            // SAFETY: this test runs alone in its own process.
+            unsafe {
+                match explicit {
+                    Some(value) => std::env::set_var(KEY, value),
+                    None => std::env::remove_var(KEY),
+                }
+            }
+            let env = saved.map_or_else(|| json!({}), |value| json!({(KEY): value}));
+            assert_eq!(restore_settings(&env).limit, expected, "explicit {explicit:?}, saved {saved:?}");
+        }
+    }
 
     #[test]
     fn replay_waits_only_at_the_limit_then_drains() {

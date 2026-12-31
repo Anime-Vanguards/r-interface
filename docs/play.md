@@ -295,6 +295,15 @@ r-interface profile replay <profile> --app-root <copy> --out <dir>  # Node CLI o
 r-interface profile compare <a> <b>                   # two profiles or replays, by stage
 ```
 
+The optional recording follows the live world's stream. When `recording/summary.json` says
+`skipScreenGui: true`, the recording omits PlayerGui ScreenGuis. Using it for `r-object cost` misses their
+work and textures. Set `R_ENGINE_TYPED_DELTA=0` before launching play to include them in a new recording.
+The profile and its replays keep this flag under `recording`. It applies to the exported recording only.
+Older recordings without the flag have unknown coverage.
+
+Reports and comparisons show `guiDrawn` as the GUI worker's time. It can overlap the world draw.
+The measured frame time already includes any wait for the worker.
+
 With `--app-root` the Node CLI stages a copy of the replay inputs under `--out`, so even an older
 `--exe` reads the saved app. It redirects the recorded working directory and absolute paths beneath it,
 including the project, place and boot pack. Paths outside that directory still refer to the original files.
@@ -369,7 +378,10 @@ The window acquires a surface image before it presents. Headless replay has no s
 two frames of GPU work in flight and waits for the older frame before it samples the next input.
 The wait counts toward frame time. Replay also waits for the last submitted frame before reporting
 the elapsed time. Set `R_INTERFACE_REPLAY_QUEUE=0` for the previous unlimited queue or
-`R_INTERFACE_REPLAY_QUEUE=3` to allow a third frame. Use the same setting for both arms of a timing comparison.
+`R_INTERFACE_REPLAY_QUEUE=3` to allow a third frame. An explicit setting wins over the profile's saved value.
+Use the same setting for both arms of a timing comparison. `replay.json` records the effective `queueDepth`,
+`assetMode`, `replayMode` (timed or check) and `clockMode` (tape or live). Both `profile compare` and
+`replay --against` warn when known settings differ. A warning alone leaves the replay verdict unchanged.
 
 The window's own engine calls between frames, and a warm cache, charge each engine's work clock differently from a
 replay's, so a replay reading its own clock would read `os.clock`, a step's dt and when a wait ends apart from the

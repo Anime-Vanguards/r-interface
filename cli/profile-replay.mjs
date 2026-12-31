@@ -39,6 +39,8 @@ export function profileArgsForReplay(argv) {
 	for (const name of ["inputs.jsonl", "checkpoints.jsonl", "shots.jsonl"]) {
 		fs.copyFileSync(path.join(source, name), path.join(staged, name));
 	}
+	const baseline = path.join(source, "output.jsonl");
+	if (fs.existsSync(baseline)) fs.copyFileSync(baseline, path.join(staged, "output.jsonl"));
 	const shots = path.join(source, "shots");
 	if (fs.existsSync(shots)) fs.cpSync(shots, path.join(staged, "shots"), { recursive: true });
 	args[1] = staged;
