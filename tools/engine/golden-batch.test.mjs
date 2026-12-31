@@ -20,6 +20,7 @@ import {
 	digest,
 	digestOf,
 	digestSceneWithNodeCache,
+	fileDigest,
 	makeLiveTracker,
 	normalizeScene,
 	normalizeText,
@@ -30,10 +31,31 @@ import {
 	runLive,
 	runScene,
 	setDigestCheck,
+	sha256,
 	summarizeDigestCheck,
+	treeDigest,
 	withCloudFonts,
 } from "./golden.mjs";
 import { computeCacheKey, corpusTag, removeInterrupted } from "./golden-base-cache.mjs";
+
+test("golden cache hashes large files in chunks and includes the short final read", t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-golden-hash-"));
+	try {
+		const file = path.join(dir, "engine");
+		const bytes = Buffer.alloc(2 * 1024 * 1024 + 3, 0xab);
+		bytes[bytes.length - 1] = 0xff;
+		fs.writeFileSync(file, bytes);
+		const reads = t.mock.method(fs, "readSync");
+		assert.equal(fileDigest(file), sha256(bytes));
+		assert.ok(reads.mock.calls.filter(call => call.result > 0).length > 1);
+		assert.equal(treeDigest(dir), sha256(Buffer.concat([Buffer.from("engine\0"), bytes, Buffer.from([0])])));
+		fs.writeFileSync(file, "");
+		assert.equal(fileDigest(file), sha256(""));
+		assert.equal(fileDigest(path.join(dir, "missing")), null);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 test("scene digests use the historical shape only for empty diagnostic lists", () => {
 	const old = { fonts: {}, missingFontAssets: {}, output: {}, unemulated: {}, studioOnly: {} };

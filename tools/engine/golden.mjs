@@ -1675,9 +1675,26 @@ function writeJson(file, value) {
 	fs.renameSync(temporary, file);
 }
 
+// Hashing is synchronous. Reuse one buffer so a cold run doesn't carry the entire
+// engine executable in memory while it hashes the corpus and starts the workers.
+const hashBuffer = Buffer.allocUnsafe(256 * 1024);
+
+function hashFile(hash, file) {
+	const fd = fs.openSync(file, "r");
+	try {
+		for (;;) {
+			const count = fs.readSync(fd, hashBuffer, 0, hashBuffer.length, null);
+			if (!count) return hash;
+			hash.update(hashBuffer.subarray(0, count));
+		}
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
 function fileDigest(file) {
 	try {
-		return sha256(fs.readFileSync(file));
+		return hashFile(createHash("sha256"), file).digest("hex");
 	} catch {
 		return null;
 	}
@@ -1695,7 +1712,7 @@ function treeDigest(dir) {
 		for (const item of items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
 			const child = path.join(relative, item.name);
 			if (item.isDirectory()) walk(child);
-			else if (item.isFile()) hash.update(child).update("\0").update(fs.readFileSync(path.join(dir, child))).update("\0");
+			else if (item.isFile()) hashFile(hash.update(child).update("\0"), path.join(dir, child)).update("\0");
 		}
 	};
 	walk("");
@@ -2023,6 +2040,7 @@ export {
 	digest,
 	digestOf,
 	digestSceneWithNodeCache,
+	fileDigest,
 	makeLiveTracker,
 	normalizeScene,
 	normalizeText,
