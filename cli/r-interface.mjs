@@ -28,7 +28,8 @@
 //   r-interface diff --git-ref <ref> --story <file> [--out dir]  render at <ref> and in the working tree, diff them (the binary's diff)
 //   r-interface record --harness <file.luau> [--place <name>] [--seconds 3] [--fps 60] [--out dir]
 //             [--context <json|file>] [--assets-at <Service.Path>] [--assets <prefix>,...] [--mode play|edit]
-//             [--snapshot <place.rbxl>] [--viewport WxH] [--run-context loopback [--latency <frames>] [--record-side client|client:<userId>|server]]
+//             [--snapshot <place.rbxl>] [--viewport WxH] [--physics on|off] [--animations <dir>] [--streaming <radius>] [--frame-times <file>]
+//             [--run-context loopback [--latency <frames>] [--receive-buffer] [--record-side client|client:<userId>|server]]
 //                                                       run a harness on the project frame by frame and record
 //                                                       the 3D world: scene.rbxm + playback.json (r-object), events.json
 //   r-interface profile diff <before> <after> | report <dir>    compare two --profile directories, rewrite a profile's page
@@ -105,19 +106,42 @@ const DEFAULT_PROJECT = path.resolve(process.env.R_INTERFACE_PROJECT || path.joi
 export const IMPLICIT_SNAPSHOTS = {};
 
 // Options that may be given more than once (collected into a list)
-const REPEATABLE = new Set(["mount", "load", "client-profile", "snapshot"]);
+const REPEATABLE = new Set(["mount", "load", "client-profile", "snapshot", "animations"]);
+const RUN_VALUES = new Set([
+	"snapshot", "snapshot-dir", "client-profile", "device", "viewport", "viewport-from", "scale", "run-context", "latency", "record-side",
+	"seconds", "fps", "physics", "animations", "streaming", "frame-times", "profile-out", "profile-counters",
+]);
+
+function checkRunValue(key, value) {
+	if (RUN_VALUES.has(key) && (value === true || !String(value).trim() || String(value).startsWith("--"))) {
+		throw new UsageError(`--${key} needs a value`);
+	}
+	if (key === "scale" && !(Number.isFinite(Number(value)) && Number(value) > 0)) throw new UsageError("--scale must be a positive number");
+	if (key === "physics" && value !== "on" && value !== "off") throw new UsageError("--physics must be on or off");
+	if (key === "streaming" && !Number.isFinite(Number(value))) throw new UsageError("--streaming needs a numeric radius");
+	if (key === "receive-buffer" && value !== true) throw new UsageError("--receive-buffer takes no value");
+}
 
 export function parseArgs(argv) {
 	const args = { _: [] };
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg.startsWith("--")) {
-			const key = arg.slice(2);
+			const equals = arg.indexOf("=");
+			const key = equals < 0 ? arg.slice(2) : arg.slice(2, equals);
 			const next = argv[i + 1];
-			let value = true;
-			if (next !== undefined && !next.startsWith("--")) {
+			let value = equals < 0 ? true : arg.slice(equals + 1);
+			if (equals < 0 && next !== undefined && !next.startsWith("--")) {
 				value = next;
 				i++;
+			}
+			// Check every occurrence before a later one can overwrite a missing value.
+			if (!args._.length || ["record", "render", "sequence"].includes(args._[0])) {
+				checkRunValue(key, value);
+				if (key === "profile") {
+					if (args.profile !== undefined) throw new UsageError("pass --profile once with comma-separated kinds");
+					if (value !== true && (!value.trim() || value.startsWith("--"))) throw new UsageError("--profile needs a value after =");
+				}
 			}
 			if (REPEATABLE.has(key) && value !== true) args[key] = [...(Array.isArray(args[key]) ? args[key] : []), value];
 			else args[key] = value;
@@ -132,7 +156,8 @@ const hasMounts = args => Boolean(rojoFileOf(args)) || (args.mount !== undefined
 // --viewport as logical "WxH": WxH@physical (or --viewport-from <png>, its pixel size) is divided by
 // --scale (default 1.5) and must come out whole.
 export function resolveViewport(args) {
-	const scale = Number(args.scale) || 1.5;
+	if (args.scale !== undefined) checkRunValue("scale", args.scale);
+	const scale = args.scale === undefined ? 1.5 : Number(args.scale);
 	let physical = null;
 	let what = "";
 	if (args["viewport-from"] && args["viewport-from"] !== true) {
@@ -162,8 +187,12 @@ export function resolveViewport(args) {
 	return logical.map(Math.round).join("x");
 }
 
+function absoluteDirs(list) {
+	return String(list).split(";").filter(Boolean).map(dir => path.resolve(dir));
+}
+
 export function projectRoots(args) {
-	if (args.roots) return String(args.roots).split(";").filter(Boolean);
+	if (args.roots) return absoluteDirs(args.roots);
 	// A Rojo project / explicit mounts replace the default project's roots
 	if (hasMounts(args)) return [];
 	const project = path.resolve(args.project || DEFAULT_PROJECT);
@@ -325,14 +354,14 @@ export function checkClientSelectors(args, actions) {
 	if (tagged >= 0) throw new UsageError(`--actions[${tagged}] (${actions[tagged].type}): \`client\` picks a client of a loopback run: pass --mode play --run-context loopback`);
 }
 
-// --profile <kinds> [--profile-out <dir>] [--profile-top <n>] [--profile-phase <a,b|all>] [--profile-alloc-step <bytes>]
+// --profile <kinds> [--profile-out <dir>] [--profile-top <n>] [--profile-phase <a,b|all>] [--profile-alloc-step <bytes>] [--profile-counters <a,b>]
 // as `r-interface render`, `sequence` and `record` take them: the engine's profiling suite (r-engine's
 // docs/cli.md "Profiles and caches"). A profiled render or sequence runs in a process of its own, never through the
 // render service; the profile goes to <out>/profile unless --profile-out names a directory.
 export function profileArgs(args) {
 	if (args.profile === undefined || args.profile === false) return [];
 	const result = ["--profile", ...(args.profile === true ? [] : [String(args.profile)])];
-	for (const key of ["profile-out", "profile-top", "profile-phase", "profile-alloc-step"]) {
+	for (const key of ["profile-out", "profile-top", "profile-phase", "profile-alloc-step", "profile-counters"]) {
 		if (args[key] !== undefined && args[key] !== true) result.push(`--${key}`, key === "profile-out" ? path.resolve(String(args[key])) : String(args[key]));
 	}
 	return result;
@@ -392,15 +421,23 @@ async function atGitRef(args) {
 }
 
 // Renderer cost is estimated from a recording in a separate command. Don't silently discard its options.
-function checkCostOptions(command, args) {
-	for (const key of Object.keys(args)) {
-		const option = key.split("=", 1)[0];
-		if (args[key] === false || args[key] === undefined) continue;
+function checkRunOptions(command, args) {
+	for (const [option, value] of Object.entries(args)) {
+		if (value === false || value === undefined) continue;
 		if (option === "cost") throw new UsageError("--cost was removed. Use r-object cost on a recording.");
-		if (["memory", "excluded-textures", "preset"].includes(option)) {
+		if (["memory", "excluded-textures", "preset", "excluded-meshes", "no-pixels", "pixel-scale", "size", "quality"].includes(option)) {
 			throw new UsageError(`${command} does not accept --${option}. Pass it to r-object cost on a recording.`);
 		}
+		if (option === "loopback") throw new UsageError(`${command} does not accept --loopback. Use --run-context loopback.`);
+		if (option === "dpi-scale") throw new UsageError(`${command} does not accept --dpi-scale. Use --scale for UI scaling.`);
+		if (option === "render-level") throw new UsageError(`${command} does not accept --render-level. Set quality with r-object cost on a recording.`);
+		if (command !== "record" && option === "snapshot") throw new UsageError(`${command} takes --snapshot-dir. Only record accepts --snapshot files.`);
+		if (command !== "record" && ["physics", "animations", "streaming", "receive-buffer", "frame-times"].includes(option)) {
+			throw new UsageError(`${command} does not accept --${option}. Pass it to record.`);
+		}
+		checkRunValue(option, value);
 	}
+	if (args["receive-buffer"] && args["run-context"] !== "loopback") throw new UsageError("--receive-buffer requires --run-context loopback");
 }
 
 // `r-interface record`: a harness script (returning function(Context)) run against the project in play mode,
@@ -408,10 +445,14 @@ function checkCostOptions(command, args) {
 // into `<out>/scene.rbxm`, `playback.json` (r-object's playback), `events.json`, `camera.json` and
 // `summary.json`. The game place by default (as game stories); the summary is the result.
 export async function record(args) {
-	checkCostOptions("record", args);
-	for (const key of ["snapshot", "client-profile", "device", "viewport", "viewport-from", "run-context", "latency", "record-side"]) {
-		if (args[key] === true) throw new UsageError(`record --${key} needs a value`);
-	}
+	const { argv, gitRef } = await recordArgs(args);
+	const executable = await ensureEngine();
+	const summary = await runEngine(executable, argv, "record", (code, stdout) => recordSummary(code, stdout) || undefined);
+	return gitRef ? { ...summary, gitRef } : summary;
+}
+
+export async function recordArgs(args) {
+	checkRunOptions("record", args);
 	const harness = args.harness && args.harness !== true ? path.resolve(String(args.harness)) : null;
 	if (!harness) throw new UsageError("record needs --harness <file.luau>");
 	if (!fs.existsSync(harness)) throw new UsageError(`record: ${harness} does not exist`);
@@ -422,9 +463,12 @@ export async function record(args) {
 	// (--git-ref: the project at that commit, under the harness as it is now)
 	const { project, gitRef } = await atGitRef(runArgs);
 	const argv = ["record", "--repo", ROOT, ...(project || ["--roots", projectRoots(runArgs).join(";"), ...projectArgs(runArgs)]), "--harness", harness, "--out", outDir];
-	for (const key of ["seconds", "fps", "assets-at", "assets", "mode", "player", "place-id", "device", "viewport", "run-context", "latency", "record-side"]) {
+	for (const key of ["seconds", "fps", "assets-at", "assets", "mode", "player", "place-id", "device", "viewport", "run-context", "latency", "record-side", "physics", "streaming"]) {
 		if (runArgs[key] !== undefined && runArgs[key] !== true) argv.push(`--${key}`, String(runArgs[key]));
 	}
+	if (args["receive-buffer"]) argv.push("--receive-buffer");
+	if (args["frame-times"]) argv.push("--frame-times", path.resolve(args["frame-times"]));
+	for (const dir of [].concat(args.animations ?? []).flatMap(absoluteDirs)) argv.push("--animations", dir);
 	argv.push(...clientProfileArgs(args));
 	for (const file of [].concat(args.snapshot ?? [])) argv.push("--snapshot", path.resolve(file));
 	if (args.context !== undefined && args.context !== true) {
@@ -436,9 +480,7 @@ export async function record(args) {
 	if (args.offline) argv.push("--offline");
 	if (args.verbose) argv.push("--verbose");
 	argv.push(...profileArgs(args));
-	const executable = await ensureEngine();
-	const summary = await runEngine(executable, argv, "record", (code, stdout) => recordSummary(code, stdout) || undefined);
-	return gitRef ? { ...summary, gitRef } : summary;
+	return { argv, gitRef };
 }
 
 // The summary `r-interface record` printed (its last stdout line) when its run ended: exit 0, or exit 1 with status
@@ -477,7 +519,7 @@ export function renderOutDir(args, name) {
 // (cli/client.mjs; the same files and pixels, without the start-up costs), then summary.json.
 // `--scene <scene.json>` draws a saved (possibly hand-edited) scene without running any Luau.
 export async function render(args, { service = false, env = process.env } = {}) {
-	checkCostOptions("render", args);
+	checkRunOptions("render", args);
 	// --viewport WxH@physical / --viewport-from <png>: logical size (errors before anything runs)
 	if (args.viewport !== undefined || args["viewport-from"] !== undefined) args = { ...args, viewport: resolveViewport(args) };
 	const source = args.story || args.module || args.model || args.fixture || args.scene;
@@ -590,7 +632,7 @@ export async function sequenceNative(argv, outDir, options, { offline = false, e
 // frame's scene.json too. Through the render service when `service` (its warm GPU device and a standby
 // VM), else `r-interface sequence`. Then summary.json.
 export async function sequence(args, { service = false, env = process.env } = {}) {
-	checkCostOptions("sequence", args);
+	checkRunOptions("sequence", args);
 	if (args.viewport !== undefined || args["viewport-from"] !== undefined) args = { ...args, viewport: resolveViewport(args) };
 	const source = args.story || args.module || args.model || args.fixture;
 	if (!source) throw new UsageError("sequence needs --story, --module, --model or --fixture");
