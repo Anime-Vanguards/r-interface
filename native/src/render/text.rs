@@ -1143,6 +1143,14 @@ struct DecorationRect {
     run: usize,
     k: f64,
 }
+/// An underline's or a strikethrough's thickness, a part of a px at most device scales: a GUI px for every 20 of the text's size,
+/// begun ones too. An underline ends and a strikethrough starts on a whole px, and the other edge is rounded, halves down
+/// the screen. Measured in Studio 0.751 on the sizes 8 to 100 at 1.25x and 1.75x (data/studio/text-lines.json); the size is
+/// multiplied by the scale's float32 reciprocal, which makes 60 and 100 a little more at 1.75x, and their lines a GUI px
+/// thicker (a division gives exactly 60 and 100, in float32 too).
+fn line_thickness(size: f64, scale: f64) -> f64 {
+    f64::from((size as f32 * (1.0 / scale as f32) / 20.0).ceil()) * scale
+}
 /// Every line's rich-text marks, underlines and strikethroughs, run by run (a mark before the run's lines):
 /// quads_memo draws them (marks under the glyphs, the lines over them), field_glow glows around them
 fn decorations(text: &Value, fonts: &Value, lines: &[Line], scale: f64) -> Vec<DecorationRect> {
@@ -1167,7 +1175,7 @@ fn decorations(text: &Value, fonts: &Value, lines: &[Line], scale: f64) -> Vec<D
             let size = font_size(font, p.line_ppem);
             let (face, face_ppem) = line_face(text, Some(ri), font, p.line_ppem);
             let top = line.baseline - ascent(face, face_ppem);
-            let t = (size / scale / 20.0 - 1e-9).ceil() * scale;
+            let t = line_thickness(size, scale);
             let l = line.ox + rx0;
             let r = line.ox + rx1;
             let end = line.ox + line.ends.get(index).map_or(rx1, |end| num(end, rx1));
@@ -1179,11 +1187,11 @@ fn decorations(text: &Value, fonts: &Value, lines: &[Line], scale: f64) -> Vec<D
                 push(Decoration::Mark, [l, top, r, bottom], [l, top, r, bottom]);
             }
             if run["underline"].as_bool() == Some(true) {
-                push(Decoration::Underline, [l, top + size - t.floor().max(1.0), r, top + size], [l, top + size - t, end, top + size]);
+                push(Decoration::Underline, [l, top + size - (t - 0.5).ceil().max(1.0), r, top + size], [l, top + size - t, end, top + size]);
             }
             if run["strike"].as_bool() == Some(true) {
                 let y = top + (size / 2.0).ceil() + 1.0;
-                push(Decoration::Strike, [l, y, r, y + t.ceil().max(1.0)], [l, y, end, y + t]);
+                push(Decoration::Strike, [l, y, r, y + (t + 0.5).floor().max(1.0)], [l, y, end, y + t]);
             }
         }
     }
@@ -3884,6 +3892,32 @@ mod tests {
         for (ended, d) in decorations(&ended, &fonts, &lines, 1.5).iter().zip(&found).skip(1) {
             assert_eq!((ended.rect, ended.exact[0], ended.exact[2]), (d.rect, d.exact[0], d.exact[2] - 0.375));
         }
+    }
+    /// The pixel rows of underlines and strikethroughs in Studio (data/studio/text-lines.json): TextSize 8 to 100, at device
+    /// scales where their thickness is a part of a pixel
+    #[test]
+    fn a_line_is_as_thick_as_in_studio() {
+        let file = crate::native_dir().join("../data/studio/text-lines.json");
+        let recorded: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let fonts = serde_json::json!([{"ascender":900,"descender":-300,"unitsPerEm":1000,"lineGap":0,"weight":400}]);
+        let mut wrong = Vec::new();
+        for take in recorded["takes"].as_array().unwrap() {
+            let scale = take["scale"].as_f64().unwrap();
+            for kind in ["underline", "strike"] {
+                let rows = take[kind].as_array().unwrap();
+                assert_eq!(rows.len(), 93);
+                for (text_size, row) in (8..).zip(rows) {
+                    let size = (f64::from(text_size) * scale).floor();
+                    let text = serde_json::json!({"runs":[{kind:true}],"lines":[{"x":0,"top":0,"glyphs":[[0,2,0,(size + 1.0) / 1.2,0]],"runs":[[0,0,10]]}]});
+                    let (_, lines) = placements(&text, &fonts, false, scale);
+                    let line = decorations(&text, &fonts, &lines, scale).remove(0).rect;
+                    if [line[1], line[3]] != [0, 1].map(|i| row[i].as_f64().unwrap()) {
+                        wrong.push(format!("{kind} {text_size} at {scale}: {} to {}, not {row}", line[1], line[3]));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} lines: {wrong:?}", wrong.len());
     }
     /// Studio's pixels in the glow of underlines and strikethroughs that no letter is near (data/studio/text-glow-lines.json),
     /// white on black: across the middle and past the ends and corners of long and short lines, at device scales of 1, 1.5,
