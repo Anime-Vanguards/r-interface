@@ -385,7 +385,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Engine,
         "src/record/run.rs",
         "pub fn parse(",
-        0xb83763cec0c22881,
+        0x6d0f2aa0a84cb153,
     ),
     (
         Crate::Engine,
@@ -658,13 +658,24 @@ impl<'ast> Visit<'ast> for SourceFile {
 
 /// The files that `crates` (the root file of each) are compiled from, outside unit tests, with the options each spells. They
 /// are found the way the compiler finds them, by the modules a file declares, so a test file counts for nothing wherever it
-/// lies and whatever its name is. Of the modules a root declares, only those whose file `follow` takes are read.
+/// lies and whatever its name is. A sibling declared with `#[path]` can declare modules beside the root too
+/// (`lib_startup.rs` declares launch, `lib_session.rs` declares record/run). Apply the same filter there.
 fn compiled_files(crates: impl IntoIterator<Item = PathBuf>, follow: impl Fn(&Path) -> bool) -> BTreeMap<PathBuf, BTreeSet<String>> {
     let mut files = BTreeMap::new();
     let mut open = Vec::new();
-    for root in crates {
+    let mut roots: Vec<_> = crates.into_iter().collect();
+    while let Some(root) = roots.pop() {
+        if files.contains_key(&root) {
+            continue;
+        }
         let read = SourceFile::read(&root, true);
-        open.extend(read.modules.into_iter().filter(|(file, _)| follow(file)));
+        for (file, is_root) in read.modules {
+            if follow(&file) {
+                open.push((file, is_root));
+            } else if is_root && file.parent() == root.parent() {
+                roots.push(file);
+            }
+        }
         files.insert(root, read.options);
     }
     while !open.is_empty() {
@@ -1147,6 +1158,11 @@ fn source_inventory_leaves_out_test_modules_wherever_they_stand() {
 fn source_inventory_follows_the_modules_of_a_crate() {
     let folder = std::env::temp_dir().join(format!("r-interface-inventory-{}", std::process::id()));
     let files = [
+        ("lib.rs", "#[path = \"lib_startup.rs\"] mod startup;\n#[path = \"lib_session.rs\"] mod session;\n"),
+        ("lib_startup.rs", "pub mod launch;\nmod world;\n"),
+        ("launch.rs", "const FLAG: &str = \"--launch\";\n"),
+        ("world.rs", "const FLAG: &str = \"--world\";\n"),
+        ("lib_session.rs", "pub mod record { pub mod run; }\n"),
         ("crate_engine.rs", "mod record;\npub mod world { mod r#loop; #[path = \"named.rs\"] mod other; }\n#[path = \"away/far.rs\"]\nmod near;\n#[cfg(test)]\nmod tests;\n"),
         ("record/mod.rs", "mod run;\nmod unit_tests;\n#[cfg(test)]\nmod stream_tests;\nfn a() { b(\"--record\", \"two --words\", \"--\"); }\n"),
         ("record/run.rs", "mod warm;\nfn a(b: &str) -> bool { matches!(b, \"--in-macro\" | \"--other\") && b.as_bytes() == b\"--bytes\" }\n"),
@@ -1167,7 +1183,14 @@ fn source_inventory_follows_the_modules_of_a_crate() {
         std::fs::write(file, source).unwrap();
     }
     let compiled = compiled_files([folder.join("crate_engine.rs")], |_| true);
+    let split = compiled_files([folder.join("lib.rs")], |file| {
+        file == folder.join("launch.rs") || file.starts_with(folder.join("record"))
+    });
     std::fs::remove_dir_all(&folder).unwrap();
+    assert!(!split.contains_key(&folder.join("world.rs")));
+    assert!(split[&folder.join("launch.rs")].contains("--launch"));
+    assert!(split[&folder.join("record/run.rs")].contains("--in-macro"));
+    assert!(split[&folder.join("record/run/warm.rs")].contains("--warm"));
     assert_eq!(compiled.len(), 9);
     let options: Vec<_> = compiled.into_values().flatten().collect::<BTreeSet<_>>().into_iter().collect();
     assert_eq!(options, ["--beside", "--bytes", "--in-macro", "--loop", "--named", "--other", "--production", "--record", "--warm"]);
