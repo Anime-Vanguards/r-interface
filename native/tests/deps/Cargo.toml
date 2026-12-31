@@ -29,8 +29,7 @@ egui = { workspace = true, features = ["bytemuck"] }
 wgpu = { workspace = true, features = ["dx12", "vulkan"] }
 # Keep Naga's output features aligned with the backend's shader tests.
 naga.workspace = true
-# Features the GUI adds through mlua, egui, gamepads and the model reader.
-mlua.workspace = true
+# Features the GUI adds through egui, gamepads and the model reader.
 ahash = { version = "0.8.12", features = ["no-rng"] }
 ttf-parser = { version = "0.25.1", default-features = false, features = ["gvar-alloc"] }
 windows = { version = "0.58.0", features = ["Devices_Power", "Foundation_Collections", "Gaming_Input_ForceFeedback", "System_Power"] }

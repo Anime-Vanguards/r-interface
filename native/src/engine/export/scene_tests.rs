@@ -22,7 +22,7 @@ use std::{
     rc::Rc,
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use rustc_hash::FxHashSet;
 use serde_json::{Map, Value as Json};
 
@@ -123,10 +123,12 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
 
     for (name, compare) in [("Check", true), ("Export", false)] {
         let (engine, cache, client, presentation) = (engine.clone(), cache.clone(), client.clone(), presentation.clone());
-        let f = lua.create_function(move |lua, (root, label): (LuaValue, Option<String>)| {
+        let f = lua.create_scalar(c"scene", move |lua, args| {
+            let root: LuaValue = LuaValue::argument(args, 0)?;
+            let label: Option<String> = LuaValue::argument(args, 1)?;
             let root = id_of(&root)?;
             let label = label.unwrap_or_default();
-            let fail = |message: String| LuaError::runtime(format!("{label}: {message}"));
+            let fail = |message: String| LuaError::message(format!("{label}: {message}"));
             layout::update_all(&engine);
             let update = cache.borrow_mut().build(&engine, &[root]);
             let mut client = client.borrow_mut();
@@ -138,88 +140,109 @@ fn hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
             let result = lua.create_table()?;
             let nodes = lua.create_table()?;
             for (id, node) in &client.nodes {
-                nodes.raw_set(*id, to_lua(lua, &Json::Object(node.clone()))?)?;
+                nodes.raw_put(*id, to_lua(lua, &Json::Object(node.clone()))?)?;
             }
-            result.raw_set("nodes", nodes)?;
-            result.raw_set("layers", to_lua(lua, &client.layers)?)?;
-            result.raw_set("rebuilt", rebuilt)?;
-            result.raw_set("count", client.nodes.len())?;
+            result.raw_put("nodes", nodes)?;
+            result.raw_put("layers", to_lua(lua, &client.layers)?)?;
+            result.raw_put("rebuilt", lua.sequence(rebuilt)?)?;
+            result.raw_put("count", client.nodes.len())?;
             Ok(result)
         })?;
-        env.raw_set(name, f)?;
+        env.raw_put(name, f)?;
     }
     {
         let (cache, presentation) = (cache.clone(), presentation.clone());
-        let f = lua.create_function(move |_, on: bool| {
+        let f = lua.create_action(c"Presentation", move |_, args| {
+            let on: bool = LuaValue::argument(args, 0)?;
             presentation.set(on);
             cache.borrow_mut().set_presentation(on);
             Ok(())
         })?;
-        env.raw_set("Presentation", f)?;
+        env.raw_put("Presentation", f)?;
     }
     {
         let engine = engine.clone();
-        let f = lua.create_function(move |lua, root: LuaValue| {
+        let f = lua.create_function_one(c"Fresh", move |lua, args| {
+            let root: LuaValue = LuaValue::argument(args, 0)?;
             layout::update_all(&engine);
             to_lua(lua, &build(&engine, &[id_of(&root)?], Map::new()))
         })?;
-        env.raw_set("Fresh", f)?;
+        env.raw_put("Fresh", f)?;
     }
     {
         let engine = engine.clone();
-        let f = lua.create_function(move |lua, root: LuaValue| {
+        let f = lua.create_function_one(c"FreshCacheDraw", move |lua, args| {
+            let root: LuaValue = LuaValue::argument(args, 0)?;
             let mut cache = Retained::new(&engine);
             cache.set_presentation(true);
             layout::update_all(&engine);
-            let layers = cache.build(&engine, &[id_of(&root)?]).layers.ok_or_else(|| LuaError::runtime("first build without layers"))?;
+            let layers = cache.build(&engine, &[id_of(&root)?]).layers.ok_or_else(|| LuaError::message("first build without layers"))?;
             to_lua(lua, &layers[0]["draw"])
         })?;
-        env.raw_set("FreshCacheDraw", f)?;
+        env.raw_put("FreshCacheDraw", f)?;
     }
     {
         let engine = engine.clone();
-        let f = lua.create_function(move |_, object: LuaValue| Ok(engine.state.borrow().dom.at(id_of(&object)?).serial))?;
-        env.raw_set("Id", f)?;
+        let f = lua.create_scalar(c"Id", move |_, args| {
+            let object: LuaValue = LuaValue::argument(args, 0)?;
+            Ok(engine.state.borrow().dom.at(id_of(&object)?).serial)
+        })?;
+        env.raw_put("Id", f)?;
     }
     {
         let engine = engine.clone();
-        let f = lua.create_function(move |_, (object, x, y): (LuaValue, f64, f64)| {
+        let f = lua.create_scalar(c"Contains", move |_, args| {
+            let object: LuaValue = LuaValue::argument(args, 0)?;
+            let x: f64 = LuaValue::argument(args, 1)?;
+            let y: f64 = LuaValue::argument(args, 2)?;
             let id = id_of(&object)?;
             let order = input::get(&engine).expect("input").draw_order(&engine);
             Ok(order.iter().find(|e| e.id == id).is_some_and(|e| hit::contains(e, x, y)))
         })?;
-        env.raw_set("Contains", f)?;
+        env.raw_put("Contains", f)?;
     }
     {
         let engine = engine.clone();
-        let f = lua.create_function(move |_, object: LuaValue| {
+        let f = lua.create_scalar(c"GroupCulled", move |_, args| {
+            let object: LuaValue = LuaValue::argument(args, 0)?;
             let id = id_of(&object)?;
             let order = input::get(&engine).expect("input").draw_order(&engine);
             Ok(order.iter().find(|e| e.id == id).and_then(|e| e.groups.as_ref().and_then(|g| g.first().map(|g| g.culled))))
         })?;
-        env.raw_set("GroupCulled", f)?;
+        env.raw_put("GroupCulled", f)?;
     }
-    env.raw_set("LeftOut", lua.create_function(|lua, (node, width, height): (LuaValue, f64, f64)| {
-        Ok(crate::render::geometry::left_out(&lua.from_value(node)?, Some([width, height])))
+    env.raw_put("LeftOut", lua.create_scalar(c"LeftOut", |lua, args| {
+        let node: LuaValue = LuaValue::argument(args, 0)?;
+        let width: f64 = LuaValue::argument(args, 1)?;
+        let height: f64 = LuaValue::argument(args, 2)?;
+        Ok(crate::render::geometry::left_out(&crate::engine::script_json(lua, &node)?, Some([width, height])))
     })?)?;
-    env.raw_set("TextStrokes", lua.create_function(|lua, (node, run): (LuaValue, usize)| {
-        to_lua(lua, &serde_json::json!(crate::render::text::stroke_colors(&lua.from_value(node)?, run)))
+    env.raw_put("TextStrokes", lua.create_function_one(c"TextStrokes", |lua, args| {
+        let node: LuaValue = LuaValue::argument(args, 0)?;
+        let run: usize = LuaValue::argument(args, 1)?;
+        to_lua(lua, &serde_json::json!(crate::render::text::stroke_colors(&crate::engine::script_json(lua, &node)?, run)))
     })?)?;
-    env.raw_set("SeenColors", lua.create_function(|lua, (node, field): (LuaValue, bool)| {
-        to_lua(lua, &serde_json::json!(crate::render::text::seen_colors(&lua.from_value(node)?, 1.25, field, [70.0, 74.0, 90.0])))
+    env.raw_put("SeenColors", lua.create_function_one(c"SeenColors", |lua, args| {
+        let node: LuaValue = LuaValue::argument(args, 0)?;
+        let field: bool = LuaValue::argument(args, 1)?;
+        to_lua(lua, &serde_json::json!(crate::render::text::seen_colors(&crate::engine::script_json(lua, &node)?, 1.25, field, [70.0, 74.0, 90.0])))
     })?)?;
     {
         let engine = engine.clone();
-        let f = lua.create_function(move |lua, dt: f64| crate::engine::scheduler::step_display_duration(lua, &engine, dt).map(|_| ()))?;
-        env.raw_set("StepDisplay", f)?;
+        let f = lua.create_action(c"StepDisplay", move |lua, args| {
+            let dt: f64 = LuaValue::argument(args, 0)?;
+            crate::engine::scheduler::step_display_duration(lua, &engine, dt).map(|_| ())
+        })?;
+        env.raw_put("StepDisplay", f)?;
     }
     {
         let engine = engine.clone();
-        let f = lua.create_function(move |lua, event: LuaValue| {
-            let event: Json = lua.from_value(event)?;
+        let f = lua.create_action(c"Dispatch", move |lua, args| {
+            let event: LuaValue = LuaValue::argument(args, 0)?;
+            let event: Json = crate::engine::script_json(lua, &event)?;
             input::get(&engine).expect("input").dispatch(lua, &engine, &event)
         })?;
-        env.raw_set("Dispatch", f)?;
+        env.raw_put("Dispatch", f)?;
     }
     Ok(())
 }
@@ -243,9 +266,9 @@ fn run_with_text(options: Options, source: &str, globals: &[(&str, bool)], text:
     let env = engine_lua::modules::environment(&lua, &engine, script).expect("environment");
     hooks(&lua, &engine, &env).expect("hooks");
     for (name, value) in globals {
-        env.raw_set(*name, *value).unwrap();
+        env.raw_put(*name, *value).unwrap();
     }
-    let function = lua.load(format!("{PRELUDE}\n{source}")).set_name("=Test").set_environment(env).into_function().expect("compile");
+    let function = lua.load_in("=Test", &format!("{PRELUDE}\n{source}"), &env).expect("compile");
     let call = engine_lua::globals::call(&lua, &engine, function, LuaMultiValue::new()).expect("call");
     if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
         panic!("test script failed: {message}");

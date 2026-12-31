@@ -41,7 +41,7 @@ wgpu = { workspace = true, features = ["metal"] }
 wgpu = { workspace = true, features = ["vulkan", "gles"] }
 
 [dev-dependencies]
-mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-engine-luau = { workspace = true, features = ["luau-asserts"] }
 naga.workspace = true
 r-interface-base = { workspace = true, features = ["test-support"] }
 

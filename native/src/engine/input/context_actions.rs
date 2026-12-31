@@ -6,7 +6,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 
 use super::{Cx, Input, touch_buttons};
 use super::super::{Engine, InstanceId, services};
@@ -24,21 +24,21 @@ struct Buttons(Weak<Input>);
 impl services::context_actions::TouchButtons for Buttons {
     fn bound(&self, lua: &Lua, engine: &Rc<Engine>, action: &LuaString) -> LuaResult<()> {
         match self.0.upgrade() {
-            Some(input) if touch_buttons::enabled(engine) => touch_buttons::bind(lua, engine, &input, &action.to_string_lossy()),
+            Some(input) if touch_buttons::enabled(engine) => touch_buttons::bind(lua, engine, &input, action),
             _ => Ok(()),
         }
     }
     fn unbound(&self, _: &Lua, _: &Rc<Engine>, action: &LuaString) -> LuaResult<()> {
-        self.0.upgrade().map_or(Ok(()), |input| touch_buttons::unbind(&input, &action.to_string_lossy()))
+        self.0.upgrade().map_or(Ok(()), |input| touch_buttons::unbind(&input, action))
     }
     fn cleared(&self, _: &Lua, _: &Rc<Engine>) -> LuaResult<()> {
         self.0.upgrade().map_or(Ok(()), |input| touch_buttons::clear(&input))
     }
     fn set(&self, _: &Lua, _: &Rc<Engine>, action: &LuaString, what: &'static str, value: LuaValue) -> LuaResult<()> {
-        self.0.upgrade().map_or(Ok(()), |input| touch_buttons::update(&input, what, &action.to_string_lossy(), value))
+        self.0.upgrade().map_or(Ok(()), |input| touch_buttons::update(&input, what, action, value))
     }
     fn button(&self, _: &Lua, _: &Rc<Engine>, action: &LuaString) -> LuaResult<LuaValue> {
-        self.0.upgrade().map_or(Ok(LuaValue::Nil), |input| touch_buttons::button(&input, &action.to_string_lossy()))
+        self.0.upgrade().map_or(Ok(LuaValue::Nil), |input| touch_buttons::button(&input, action))
     }
 }
 

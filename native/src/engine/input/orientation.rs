@@ -14,7 +14,7 @@
 
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use r_engine::client_profile::DeviceKind;
 
 use super::{Engine, SetterFn, Value, convert};

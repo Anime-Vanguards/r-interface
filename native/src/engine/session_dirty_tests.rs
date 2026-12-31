@@ -2,7 +2,7 @@
 //! not draw leaves the screen GUI's scene clean, and what the export reads of the world (a ViewportFrame's camera) still
 //! marks it. The filtered session must send the same scene, frame after frame, as one that builds after every change.
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 
 use super::session::{DirtyRule, Session};
 

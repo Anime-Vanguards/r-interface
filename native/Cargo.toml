@@ -23,10 +23,6 @@ egui-wgpu = { version = "0.33.3", default-features = false }
 egui = { version = "0.33.3" }
 gilrs = { version = "0.11.0" }
 winit = { version = "0.30.12", default-features = false, features = ["rwh_06"] }
-# The exact versions the emulator pins (its Cargo.toml says why): mlua and mlua-sys bind the C API of the Luau release it
-# vendors, which the [patch] below supplies.
-mlua = { version = "=0.12.2", features = ["luau", "serialize", "async"] }
-mlua-sys = "=0.13.0"
 libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["extended"] }
 # Unit tests write model fixtures and tests/standalone.rs reads a recorded scene
 rbx_binary = "2.0.1"
@@ -48,7 +44,9 @@ mimalloc = { version = "0.1.52", default-features = false }
 # The backend's WebGL shader test writes GLSL on the host without opening a GLES device.
 naga = { version = "27.0.3", default-features = false, features = ["glsl-out"] }
 pollster = "0.4.0"
-r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "67b93c330743623c309b328bf44b493c69cfbe9a", default-features = false }
+r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504", default-features = false }
+# Test roots enable stack assertions on the same VM as the engine.
+r-engine-luau = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504", default-features = false }
 r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "48b352a5bff7a74cbea5ae7be933a33847638132", default-features = false }
 # Roblox archives (.rbx) among downloaded assets: a decal model's texture read from the model an archive holds
 # (resolve.rs model_text). r-object's reader, at the commit the emulator depends on (which reads every
@@ -104,7 +102,7 @@ desktop = ["r-interface-capture/default", "r-interface-play/default", "native", 
 # and the native GPU backends. A program that embeds r-interface without the desktop app takes
 # `default-features = false, features = ["native"]`
 # (docs/how-it-works.md "Using r-interface from another crate")
-native = ["r-interface-capture/native", "dep:tokio", "mlua/luau-jit", "r-engine/jit", "r-engine/bundles", "r-engine/meshes"]
+native = ["r-interface-capture/native", "dep:tokio", "r-engine/jit", "r-engine/bundles", "r-engine/meshes"]
 # The engine and renderer in a browser: WebGL2 through wgpu's GLES backend, single-threaded, files
 # from the page's bundle (src/web.rs)
 # The engine uses model asset metadata for snapshot keys even without a native asset worker.
@@ -114,8 +112,7 @@ memtrace = ["r-interface-capture/memtrace", "r-interface-play?/memtrace"]
 
 # Compatible versions (Cargo's ordinary requirements), so a program that embeds r-interface can take newer
 # releases of the crates it shares with it; our builds and releases take the tested versions from
-# Cargo.lock (`--locked`), and a weekly CI job builds and tests the newest compatible ones. Only mlua
-# and mlua-sys are exact (below).
+# Cargo.lock (`--locked`), and a weekly CI job builds and tests the newest compatible ones.
 [dependencies]
 r-interface-base.workspace = true
 r-interface-gui.workspace = true
@@ -138,7 +135,7 @@ image.workspace = true
 r-engine.workspace = true
 # The emulator's profile viewer (`r-interface profile view|render` in src/main.rs): its crate in the same
 # repository, at the same commit (tools/emulator.mjs pins and links both)
-r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "67b93c330743623c309b328bf44b493c69cfbe9a", optional = true }
+r-engine-profile-view = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504", optional = true }
 # `r-interface play`'s world (src/play/): r-object's renderer and its live scene, drawing on the window's device
 # (both on wgpu 27), at a commit of its private repository that the public one holds; none of its default features (the
 # team's x264 and collision view)
@@ -148,8 +145,6 @@ gilrs = { workspace = true, optional = true }
 rbx_dom_weak.workspace = true
 chrono = "0.4.45"
 sha2.workspace = true
-mlua.workspace = true
-mlua-sys.workspace = true
 pollster.workspace = true
 # The web build's canvas surface (wgpu's GLES backend presents to Emscripten's WebGL2 canvas)
 raw-window-handle = { version = "0.6.2", optional = true }
@@ -186,17 +181,16 @@ rbx_binary.workspace = true
 flate2.workspace = true
 # The tests run on a Luau VM that checks itself: its assertions stop the process at a misuse of the stack API
 # (src/lib.rs, the_tests_luau_vm_stops_at_a_misuse_of_its_stack). A build without tests leaves them out: they cost 5-20 % of a frame.
-mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-engine-luau = { workspace = true, features = ["luau-asserts"] }
 # tests/support/path_contract.rs: the command-line options that r-interface's and r-engine's source spells
 proc-macro2.workspace = true
 syn.workspace = true
 
-# The patched Luau VM mlua-sys compiles (the emulator's vendor/luau0-src) and the mlua-sys that reads its bytecode
-# (vendor/mlua-sys), at the same commit as the dependency above (only the workspace root's [patch] applies;
-# tools/emulator.mjs pin moves them all)
+# Keep the vendored Luau source aligned with the engine and its binding.
 [patch.crates-io]
-luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "67b93c330743623c309b328bf44b493c69cfbe9a" }
-mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "67b93c330743623c309b328bf44b493c69cfbe9a" }
+luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504" }
+# The same small initial string table as the engine (vendor/ustr/README.md).
+ustr = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "152dae11467875ecf0dc41f8875c3dc3db5d3504" }
 # r-object's copies of the crates that read places and models, at r-object's rev (its vendor folder says what each changes).
 # rbx_dom_weak: a copy of a document shares the instances neither has changed, and instances share the values they have in
 # common. It saves memory; r-object builds with the published crate too
@@ -278,8 +272,3 @@ strip = true
 
 [profile.dev.package."*"]
 opt-level = 2
-
-# The names every property and class goes by, in a table that starts small (vendor/ustr/README.md). In a block of its own, so that a
-# new r-engine pin above does not touch it.
-[patch.crates-io.ustr]
-path = "vendor/ustr"

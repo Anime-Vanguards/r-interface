@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 
 use super::{
     Engine,
@@ -12,20 +12,30 @@ use super::{
     scheduler,
 };
 
+#[test]
+fn script_json_ignores_named_fields_on_a_marked_empty_array() {
+    let lua = Lua::new().unwrap();
+    let value = lua.from_json(&serde_json::json!([])).unwrap();
+    value.as_table().unwrap().raw_put("extra", true).unwrap();
+    assert_eq!(super::script_json(&lua, &value).unwrap(), serde_json::json!([]));
+}
+
 fn start() -> (Lua, Rc<Engine>) {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
+    let lua = Lua::new().unwrap();
     crate::engine::start_for_test(&lua, &engine).expect("start");
     // ModuleScript.Source is not scriptable: tests set sources through the engine
     let e = engine.clone();
     let set_source = lua
-        .create_function(move |_, (module, source): (LuaAnyUserData, LuaString)| {
-            let id = engine_lua::raw::instance_of_ud(&module).ok_or_else(|| LuaError::runtime("Instance expected"))?;
-            e.state.borrow_mut().dom.at_mut(id).set_source(Some(Rc::from(&*source.as_bytes())));
+        .create_action(c"setSource", move |_, args| {
+            let module: LuaAnyUserData = LuaValue::argument(args, 0)?;
+            let source: LuaString = LuaValue::argument(args, 1)?;
+            let id = engine_lua::raw::instance_of_ud(&module).ok_or_else(|| LuaError::message("Instance expected"))?;
+            e.state.borrow_mut().dom.at_mut(id).set_source(Some(Rc::from(&*source.bytes()?)));
             Ok(())
         })
         .unwrap();
-    engine.lua.borrow().shared.as_ref().unwrap().raw_set("__setSource", set_source).unwrap();
+    engine.lua.borrow().shared.as_ref().unwrap().raw_put("__setSource", set_source).unwrap();
     (lua, engine)
 }
 

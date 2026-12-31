@@ -246,7 +246,7 @@ mod tests {
     use clap::Parser;
 
     /// The VM the tests run on keeps its assertions (`LUAU_ASSERT`, `api_check`), which a release build leaves out: Cargo.toml's
-    /// dev-dependency on mlua-sys asks for them, and nothing else does. Without them a misuse of the stack API corrupts the stack
+    /// dev-dependency on r-engine-luau asks for them, and nothing else does. Without them a misuse of the stack API corrupts the stack
     /// and the tests go on.
     #[test]
     fn the_tests_luau_vm_stops_at_a_misuse_of_its_stack() {
@@ -254,9 +254,9 @@ mod tests {
         if std::env::var_os(CHILD).is_some() {
             // (an engine has the VM's failed assertions reported)
             let _engine = crate::engine::Engine::new(crate::engine::Options::default()).expect("engine");
-            let lua = mlua::Lua::new();
+            let lua = r_engine::luau::Lua::new().unwrap();
             // SAFETY: a deliberate api_check failure: the VM asserts before lua_settop touches the stack
-            let _ = unsafe { lua.exec_raw::<()>((), |state| mlua::ffi::lua_settop(state, -1000)) };
+            let _ = unsafe { lua.with_state(0, |state| r_engine::luau::ffi::lua_settop(state, -1000)) };
             unreachable!("the VM went on past its assertion");
         }
         let output = std::process::Command::new(std::env::current_exe().unwrap())

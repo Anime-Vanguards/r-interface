@@ -45,7 +45,7 @@ use std::{
     collections::VecDeque,
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value as Json;
 

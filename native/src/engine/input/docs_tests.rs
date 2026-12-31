@@ -12,7 +12,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Mutex, OnceLock, mpsc};
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use serde_json::{Map, Value as Json, json};
 
 use super::test_hooks::{run_with, start_options};
@@ -74,46 +74,59 @@ fn cannot_draw() -> Option<&'static str> {
 /// of such a video and no frames; and `Pointer()`, the mouse cursor `r-interface sequence --cursor` draws: the
 /// name of its kind (`Default`, `Hover`, `Text`, `DragHover`, `DragActive`) and the image a script set in its place, if any
 fn drawing_hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()> {
-    env.raw_set("CannotDraw", lua.create_function(|_, ()| Ok(cannot_draw()))?)?;
-    env.raw_set(
+    env.raw_put("CannotDraw", lua.create_scalar(c"CannotDraw", |_, _| Ok(cannot_draw()))?)?;
+    env.raw_put(
         "VideoFile",
-        lua.create_function(|_, (seconds, width, height): (f64, u32, u32)| {
+        lua.create_scalar(c"VideoFile", |_, args| {
+            let seconds: f64 = LuaValue::argument(args, 0)?;
+            let width: u32 = LuaValue::argument(args, 1)?;
+            let height: u32 = LuaValue::argument(args, 2)?;
             let boxed = |kind: &[u8; 4], contents: &[u8]| [&(contents.len() as u32 + 8).to_be_bytes()[..], kind, contents].concat();
             let header = [&[0; 12][..], &1000_u32.to_be_bytes(), &((seconds * 1000.0).round() as u32).to_be_bytes(), &[0; 80]].concat();
             let track = [&[0; 76][..], &(width << 16).to_be_bytes(), &(height << 16).to_be_bytes()].concat();
             let movie = [boxed(b"mvhd", &header), boxed(b"trak", &boxed(b"tkhd", &track))].concat();
             let folder = crate::test_dirs::unique("r-interface-docs-videos");
-            std::fs::create_dir_all(&folder)?;
+            std::fs::create_dir_all(&folder).map_err(|error| LuaError::message(error.to_string()))?;
             let file = folder.join("video.mp4");
-            std::fs::write(&file, [boxed(b"ftyp", b"isom0000"), boxed(b"moov", &movie)].concat())?;
+            std::fs::write(&file, [boxed(b"ftyp", b"isom0000"), boxed(b"moov", &movie)].concat()).map_err(|error| LuaError::message(error.to_string()))?;
             Ok(format!("file:///{}", file.to_string_lossy().replace('\\', "/").trim_start_matches('/')))
         })?,
     )?;
     let (folder, made) = (std::cell::OnceCell::new(), std::cell::Cell::new(0));
-    env.raw_set(
+    env.raw_put(
         "ImageFile",
-        lua.create_function(move |_, (width, height, rgba): (u32, u32, LuaBuffer)| {
+        lua.create_scalar(c"ImageFile", move |_, args| {
+            let width: u32 = LuaValue::argument(args, 0)?;
+            let height: u32 = LuaValue::argument(args, 1)?;
+            let rgba: LuaBuffer = LuaValue::argument(args, 2)?;
             let folder = folder.get_or_init(|| crate::test_dirs::unique("r-interface-docs-images"));
-            std::fs::create_dir_all(folder)?;
+            std::fs::create_dir_all(folder).map_err(|error| LuaError::message(error.to_string()))?;
             made.set(made.get() + 1);
             let file = folder.join(format!("{}.png", made.get()));
-            crate::story_render::write_png(&file, &rgba.to_vec(), width, height).map_err(LuaError::external)?;
+            crate::story_render::write_png(&file, &rgba.to_bytes()?, width, height).map_err(|error| LuaError::message(error.to_string()))?;
             Ok(format!("file:///{}", file.to_string_lossy().replace('\\', "/").trim_start_matches('/')))
         })?,
     )?;
     let pointing = engine.clone();
-    env.raw_set(
+    env.raw_put(
         "Pointer",
-        lua.create_function(move |_, ()| {
+        lua.create_function(c"Pointer", move |lua, _| {
             let pointer = super::get(&pointing).map(|input| input.pointer_state(&pointing)).filter(|pointer| pointer.visible);
-            Ok(pointer.map_or((None, None), |pointer| (Some(format!("{:?}", pointer.kind)), pointer.custom_icon)))
+            let (kind, icon) = pointer.map_or((None, None), |pointer| (Some(format!("{:?}", pointer.kind)), pointer.custom_icon));
+            use r_engine::luau::Scalar;
+            Ok([kind.value(lua)?, icon.value(lua)?].into())
         })?,
     )?;
     let engine = engine.clone();
-    env.raw_set(
+    env.raw_put(
         "DrawScreen",
-        lua.create_function(move |lua, (root, r, g, b, rendered): (LuaValue, f64, f64, f64, Option<String>)| {
-            let root = engine::lua::instance_id(&root).ok_or_else(|| LuaError::runtime("DrawScreen: instance expected"))?;
+        lua.create_function(c"DrawScreen", move |lua, args| {
+            let root: LuaValue = LuaValue::argument(args, 0)?;
+            let r: f64 = LuaValue::argument(args, 1)?;
+            let g: f64 = LuaValue::argument(args, 2)?;
+            let b: f64 = LuaValue::argument(args, 3)?;
+            let rendered: Option<String> = LuaValue::argument(args, 4)?;
+            let root = engine::lua::instance_id(&root).ok_or_else(|| LuaError::message("DrawScreen: instance expected"))?;
             engine::layout::update_all(&engine);
             let mut extra = Map::new();
             extra.insert("background".into(), json!([r, g, b]));
@@ -131,8 +144,8 @@ fn drawing_hooks(lua: &Lua, engine: &Rc<Engine>, env: &LuaTable) -> LuaResult<()
                     images.push(json!(picture));
                 }
             }
-            let pixels = draw(scene).map_err(LuaError::runtime)?;
-            Ok((lua.create_buffer(&pixels.rgba)?, pixels.width, pixels.height))
+            let pixels = draw(scene).map_err(LuaError::message)?;
+            Ok([lua.create_buffer(&pixels.rgba)?.into(), pixels.width.into(), pixels.height.into()].into())
         })?,
     )
 }
@@ -216,21 +229,27 @@ fn run_docs(file: Option<&str>, source: &str, studio: bool, set: impl FnOnce(&mu
         window_hooks(lua, env)?;
         let sink = sink.clone();
         let heard = heard.clone();
-        let f = lua.create_function(move |_, r: Reported| {
+        let f = lua.create_action(c"Record", move |_, args| {
+            let r: Reported = (
+                LuaValue::argument(args, 0)?, LuaValue::argument(args, 1)?, LuaValue::argument(args, 2)?,
+                LuaValue::argument(args, 3)?, LuaValue::argument(args, 4)?, LuaValue::argument(args, 5)?,
+                LuaValue::argument(args, 6)?, LuaValue::argument(args, 7)?, LuaValue::argument(args, 8)?,
+            );
             // A later case must not resolve mixer events for Sounds that this case destroyed.
             heard.borrow_mut().clear();
             sink.borrow_mut().push(r);
             Ok(())
         })?;
-        env.raw_set("Record", f)?;
+        env.raw_put("Record", f)?;
         // (prelude.luau `Case`: the one case this run is for, and how many the file has)
-        env.raw_set("Only", only.map_or(LuaValue::Boolean(false), |only| LuaValue::Number(f64::from(only))))?;
+        env.raw_put("Only", only.map_or(LuaValue::Boolean(false), |only| LuaValue::Number(f64::from(only))))?;
         let counted = counted.clone();
-        let total = lua.create_function(move |_, count: u32| {
+        let total = lua.create_action(c"Total", move |_, args| {
+            let count: u32 = LuaValue::argument(args, 0)?;
             counted.set(count);
             Ok(())
         })?;
-        env.raw_set("Total", total)
+        env.raw_put("Total", total)
     };
     run_with(&lua, &engine, &format!("{before}{source}\nReport()"), &extra);
     let reported = reported.take();
@@ -306,9 +325,14 @@ fn hear_sounds(engine: &Rc<r_engine::Engine>) -> HeardSounds {
 /// mixes a recording's sound log with it: a Sound in the world is heard nowhere else).
 fn sound_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>, heard: &HeardSounds) -> LuaResult<()> {
     #[cfg(feature = "desktop")]
-    env.raw_set(
+    env.raw_put(
         "Attenuation",
-        lua.create_function(|_, (mode, min, max, scale, distance): (String, f64, f64, f64, f64)| {
+        lua.create_scalar(c"Attenuation", |_, args| {
+            let mode: String = LuaValue::argument(args, 0)?;
+            let min: f64 = LuaValue::argument(args, 1)?;
+            let max: f64 = LuaValue::argument(args, 2)?;
+            let scale: f64 = LuaValue::argument(args, 3)?;
+            let distance: f64 = LuaValue::argument(args, 4)?;
             use r_object::RollOffMode;
             let mode = match mode.as_str() {
                 "Linear" => RollOffMode::Linear,
@@ -320,29 +344,29 @@ fn sound_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>, heard: 
         })?,
     )?;
     let (e, log) = (engine.clone(), heard.clone());
-    env.raw_set(
+    env.raw_put(
         "TakeHeard",
-        lua.create_function(move |lua, ()| {
+        lua.create_scalar(c"TakeHeard", move |lua, _| {
             let rows = lua.create_table()?;
             for (what, id, played) in log.take() {
                 let row = lua.create_table()?;
-                row.raw_set("What", what)?;
-                row.raw_set("Sound", r_engine::lua::instance_value(lua, &e, id)?)?;
-                row.raw_set("SoundId", lua.create_string(played.sound_id.as_bytes())?)?;
-                row.raw_set("Volume", played.volume)?;
-                row.raw_set("GroupVolume", played.group_volume)?;
-                row.raw_set("Speed", played.speed)?;
-                row.raw_set("Position", played.position)?;
-                row.raw_set("Looped", played.looped)?;
+                row.raw_put("What", what)?;
+                row.raw_put("Sound", r_engine::lua::instance_value(lua, &e, id)?)?;
+                row.raw_put("SoundId", lua.create_string(played.sound_id.as_bytes())?)?;
+                row.raw_put("Volume", played.volume)?;
+                row.raw_put("GroupVolume", played.group_volume)?;
+                row.raw_put("Speed", played.speed)?;
+                row.raw_put("Position", played.position)?;
+                row.raw_put("Looped", played.looped)?;
                 rows.raw_push(row)?;
             }
             Ok(rows)
         })?,
     )?;
     let e = engine.clone();
-    env.raw_set(
+    env.raw_put(
         "HeardFrom",
-        lua.create_function(move |lua, ()| {
+        lua.create_function_one(c"HeardFrom", move |lua, _| {
             let camera = r_engine::world::camera::current(&e);
             let state = e.state.borrow();
             let camera = camera.and_then(|camera| state.dom.raw_get(camera, r_engine::world::cframe_name(&e)));
@@ -350,7 +374,7 @@ fn sound_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>, heard: 
             let Some(at) = r_engine::world::sound::listener_cframe(&state, &e, camera) else { return Ok(LuaValue::Nil) };
             let (m, p) = (at.matrix3, at.translation);
             let parts = [p.x, p.y, p.z, m.x_axis.x, m.y_axis.x, m.z_axis.x, m.x_axis.y, m.y_axis.y, m.z_axis.y, m.x_axis.z, m.y_axis.z, m.z_axis.z];
-            Ok(LuaValue::Table(lua.create_sequence_from(parts)?))
+            Ok(LuaValue::Table(lua.sequence(parts)?))
         })?,
     )
 }
@@ -361,38 +385,40 @@ fn sound_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>, heard: 
 /// app draws is [`drawing_hooks`]' `Pointer()`.)
 fn screen_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>) -> LuaResult<()> {
     let e = engine.clone();
-    env.raw_set(
+    env.raw_put(
         "Join",
-        lua.create_function(move |_, ()| {
+        lua.create_action(c"Join", move |_, _| {
             r_engine::lua::globals::join_local_player(&e);
             Ok(())
         })?,
     )?;
     // A player's menu choice fires the usual property signals without going through a game script's setter.
     let e = engine.clone();
-    env.raw_set(
+    env.raw_put(
         "SetUserMode",
-        lua.create_function(move |_, (settings, value): (LuaValue, LuaValue)| {
-            let id = r_engine::lua::instance_id(&settings).ok_or_else(|| LuaError::runtime("UserGameSettings expected"))?;
+        lua.create_action(c"SetUserMode", move |_, args| {
+            let settings: LuaValue = LuaValue::argument(args, 0)?;
+            let value: LuaValue = LuaValue::argument(args, 1)?;
+            let id = r_engine::lua::instance_id(&settings).ok_or_else(|| LuaError::message("UserGameSettings expected"))?;
             if Some(e.state.borrow().dom.at(id).class) != e.reflection.class_id("UserGameSettings") {
-                return Err(LuaError::runtime("UserGameSettings expected"));
+                return Err(LuaError::message("UserGameSettings expected"));
             }
-            let item = super::enum_arg(&value).ok_or_else(|| LuaError::runtime("mode expected"))?;
+            let item = super::enum_arg(&value).ok_or_else(|| LuaError::message("mode expected"))?;
             let mode = e.reflection.enum_item_type_name(item);
             if !matches!(mode, "ComputerMovementMode" | "TouchMovementMode" | "ComputerCameraMovementMode" | "TouchCameraMovementMode") {
-                return Err(LuaError::runtime("camera or movement mode expected"));
+                return Err(LuaError::message("camera or movement mode expected"));
             }
-            let name = e.reflection.name_id(mode).ok_or_else(|| LuaError::runtime("unknown mode"))?;
+            let name = e.reflection.name_id(mode).ok_or_else(|| LuaError::message("unknown mode"))?;
             r_engine::lua::instance::set_property(&e, id, name, r_engine::Value::EnumItem(item));
             Ok(())
         })?,
     )?;
     // (whether this machine has a Studio install, whose files r-engine reads in place: an `install` case's condition)
-    env.raw_set("StudioInstall", lua.create_function(|_, ()| Ok(r_engine::player_scripts::install().is_some()))?)?;
+    env.raw_put("StudioInstall", lua.create_scalar(c"StudioInstall", |_, _| Ok(r_engine::player_scripts::install().is_some()))?)?;
     let e = engine.clone();
-    env.raw_set(
+    env.raw_put(
         "PlayerScripts",
-        lua.create_function(move |lua, ()| {
+        lua.create_scalar(c"PlayerScripts", move |lua, _| {
             use r_engine::player_scripts;
             if player_scripts::install().is_none() {
                 return Ok(false);
@@ -404,15 +430,16 @@ fn screen_hooks(lua: &Lua, env: &LuaTable, engine: &Rc<r_engine::Engine>) -> Lua
         })?,
     )?;
     let e = engine.clone();
-    env.raw_set(
+    env.raw_put(
         "Highlight",
-        lua.create_function(move |lua, root: LuaValue| {
+        lua.create_function_one(c"Highlight", move |lua, args| {
+            let root: LuaValue = LuaValue::argument(args, 0)?;
             crate::engine::layout::update_all(&e);
-            let root = r_engine::lua::instance_id(&root).ok_or_else(|| LuaError::runtime("instance expected"))?;
+            let root = r_engine::lua::instance_id(&root).ok_or_else(|| LuaError::message("instance expected"))?;
             let scene = crate::engine::export::build(&e, &[root], Default::default());
             // (export.rs SELECTION_NODE)
             let node = scene["nodes"].as_array().and_then(|nodes| nodes.iter().find(|node| node["id"] == u32::MAX));
-            node.map_or(Ok(LuaValue::Nil), |node| lua.to_value(node))
+            node.map_or(Ok(LuaValue::Nil), |node| lua.from_json(node))
         })?,
     )
 }
@@ -426,7 +453,9 @@ fn window_hooks(lua: &Lua, env: &LuaTable) -> LuaResult<()> {
     use gilrs::Button;
     use winit::keyboard::{KeyCode as Key, PhysicalKey};
     let held = RefCell::new(keys::WindowKeys::default());
-    let key = lua.create_function(move |lua, (name, down): (String, bool)| {
+    let key = lua.create_function_one(c"WindowKey", move |lua, args| {
+        let name: String = LuaValue::argument(args, 0)?;
+        let down: bool = LuaValue::argument(args, 1)?;
         const KEYS: &[Key] = &[
             Key::KeyA, Key::KeyB, Key::KeyC, Key::KeyD, Key::KeyE, Key::KeyF, Key::KeyG, Key::KeyH, Key::KeyI, Key::KeyJ, Key::KeyK,
             Key::KeyL, Key::KeyM, Key::KeyN, Key::KeyO, Key::KeyP, Key::KeyQ, Key::KeyR, Key::KeyS, Key::KeyT, Key::KeyU, Key::KeyV,
@@ -441,32 +470,40 @@ fn window_hooks(lua: &Lua, env: &LuaTable) -> LuaResult<()> {
             Key::ScrollLock, Key::ShiftLeft, Key::ShiftRight, Key::ControlLeft, Key::ControlRight, Key::AltLeft, Key::AltRight,
             Key::SuperLeft, Key::SuperRight, Key::ContextMenu,
         ];
-        let key = KEYS.iter().find(|key| format!("{key:?}") == name).ok_or_else(|| LuaError::runtime(format!("the window has no key {name}")))?;
+        let key = KEYS.iter().find(|key| format!("{key:?}") == name).ok_or_else(|| LuaError::message(format!("the window has no key {name}")))?;
         let mut held = held.borrow_mut();
         held.key(PhysicalKey::Code(*key), down, 0, true);
-        lua.to_value(&held.take().into_iter().map(|key| keys::placed_input(key.code, key.down)).collect::<Vec<_>>())
+        lua.from_json(&Json::Array(held.take().into_iter().map(|key| keys::placed_input(key.code, key.down)).collect()))
     })?;
-    env.raw_set("WindowKey", key)?;
-    let button = lua.create_function(|lua, (name, down, number, micro): (String, bool, Option<usize>, Option<bool>)| {
+    env.raw_put("WindowKey", key)?;
+    let button = lua.create_function_one(c"WindowPad", |lua, args| {
+        let name: String = LuaValue::argument(args, 0)?;
+        let down: bool = LuaValue::argument(args, 1)?;
+        let number: Option<usize> = LuaValue::argument(args, 2)?;
+        let micro: Option<bool> = LuaValue::argument(args, 3)?;
         const BUTTONS: &[Button] = &[
             Button::South, Button::East, Button::North, Button::West, Button::LeftTrigger, Button::LeftTrigger2, Button::RightTrigger, Button::RightTrigger2,
             Button::Select, Button::Start, Button::LeftThumb, Button::RightThumb, Button::DPadUp, Button::DPadDown, Button::DPadLeft, Button::DPadRight,
         ];
-        let button = BUTTONS.iter().find(|button| format!("{button:?}") == name).ok_or_else(|| LuaError::runtime(format!("a gamepad has no button {name}")))?;
+        let button = BUTTONS.iter().find(|button| format!("{button:?}") == name).ok_or_else(|| LuaError::message(format!("a gamepad has no button {name}")))?;
         let code = keys::gamepad_code(&format!("{button:?}"), micro == Some(true));
-        lua.to_value(&code.into_iter().map(|code| keys::button_input(number.unwrap_or(1), code, down)).collect::<Vec<_>>())
+        lua.from_json(&Json::Array(code.into_iter().map(|code| keys::button_input(number.unwrap_or(1), code, down)).collect()))
     })?;
-    env.raw_set("WindowPad", button)?;
+    env.raw_put("WindowPad", button)?;
     let sticks = RefCell::new(std::collections::HashMap::<usize, [(f32, f32); 2]>::new());
-    let stick = lua.create_function(move |lua, (stick, x, y, number): (usize, f32, f32, Option<usize>)| {
+    let stick = lua.create_function_one(c"WindowStick", move |lua, args| {
+        let stick: usize = LuaValue::argument(args, 0)?;
+        let x: f32 = LuaValue::argument(args, 1)?;
+        let y: f32 = LuaValue::argument(args, 2)?;
+        let number: Option<usize> = LuaValue::argument(args, 3)?;
         let number = number.unwrap_or(1);
         let mut sticks = sticks.borrow_mut();
         let held = sticks.entry(number).or_default();
         let mut axes = *held;
         axes[stick - 1] = (x, y);
-        lua.to_value(&keys::stick_inputs(number, held, axes))
+        lua.from_json(&Json::Array(keys::stick_inputs(number, held, axes)))
     })?;
-    env.raw_set("WindowStick", stick)
+    env.raw_put("WindowStick", stick)
 }
 
 /// Runs one file from disk (R_INTERFACE_DOCS_CASE), to write cases without building again

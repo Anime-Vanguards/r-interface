@@ -13,7 +13,7 @@ use std::{
     time::Instant,
 };
 
-use mlua::prelude::*;
+use r_engine::luau::{Bytecode, prelude::*};
 use serde_json::{Map, Value as Json, json};
 
 use super::{
@@ -33,22 +33,22 @@ const PLUGIN: &str = include_str!("story/plugin.luau");
 const FIXTURE_FOLDER: &str = "local Folder = Instance.new('Folder') Folder.Name = 'RInterfaceFixtures' Folder.Parent = game:GetService('ReplicatedStorage') return Folder";
 
 /// The bytecode of one of the chunks above, for the static that keeps it
-fn compiled(source: &str, what: &str) -> Box<[u8]> {
-    super::alloc::long_lived(|| engine_lua::modules::compiler().compile(source).expect(what).into_boxed_slice())
+fn compiled(source: &str, what: &str) -> Bytecode {
+    super::alloc::long_lived(|| engine_lua::modules::compiler().compile(source).expect(what))
 }
 
-fn host_bytecode() -> &'static [u8] {
-    static BYTECODE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
+fn host_bytecode() -> &'static Bytecode {
+    static BYTECODE: std::sync::OnceLock<Bytecode> = std::sync::OnceLock::new();
     BYTECODE.get_or_init(|| compiled(HOST, "story host bytecode"))
 }
 
-fn plugin_bytecode() -> &'static [u8] {
-    static BYTECODE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
+fn plugin_bytecode() -> &'static Bytecode {
+    static BYTECODE: std::sync::OnceLock<Bytecode> = std::sync::OnceLock::new();
     BYTECODE.get_or_init(|| compiled(PLUGIN, "story plugin bytecode"))
 }
 
-fn fixture_folder_bytecode() -> &'static [u8] {
-    static BYTECODE: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
+fn fixture_folder_bytecode() -> &'static Bytecode {
+    static BYTECODE: std::sync::OnceLock<Bytecode> = std::sync::OnceLock::new();
     BYTECODE.get_or_init(|| compiled(FIXTURE_FOLDER, "fixture folder bytecode"))
 }
 
@@ -181,13 +181,8 @@ pub fn mount_project(lua: &Lua, engine: &Rc<Engine>, spec: &ProjectSpec, started
     super::signals::settle(engine, signals.as_deref(), super::signals::Unsaved::of(&spec.snapshots, engine.options.edit_mode()));
 
     let host_env = engine.lua.borrow().shared.clone().ok_or("no shared globals")?;
-    let host: LuaTable = lua
-        .load(host_bytecode())
-        .set_mode(mlua::chunk::ChunkMode::Binary)
-        .set_name("=r-interface.host")
-        .set_environment(host_env.clone())
-        .call(())
-        .map_err(lua_error)?;
+    let host: LuaTable = lua.load_bytecode("=r-interface.host", host_bytecode(), Some(&host_env))
+        .and_then(|f| f.call_one(&[])).and_then(|value| value.read()).map_err(lua_error)?;
     let plugin_widgets = match &spec.plugin {
         Some(settings) => Some(install_plugin(lua, engine, &host_env, settings).map_err(lua_error)?),
         None => None,
@@ -198,17 +193,19 @@ pub fn mount_project(lua: &Lua, engine: &Rc<Engine>, spec: &ProjectSpec, started
     // reaches the PlayerGui (the emulator's lua/globals.rs missing_child), so stories that wait for
     // the HUD mount as while playing.
     if let Some(Json::String(module_path)) = through(template, || project::project_setting(&spec.roots, "clientGui")) {
-        let mount: LuaFunction = host.get("ClientGuiMount").map_err(lua_error)?;
-        let require: LuaFunction = engine.prelude().exports.get("Require").map_err(lua_error)?;
+        let mount: LuaFunction = host.read("ClientGuiMount").map_err(lua_error)?;
+        let require: LuaFunction = engine.prelude().exports.read("Require").map_err(lua_error)?;
         let e = engine.clone();
         let warn = lua
-            .create_function(move |_, message: String| {
-                e.warn(message);
+            .create_action(c"warn", move |_, args| {
+                e.warn(LuaValue::argument::<String>(args, 0)?);
                 Ok(())
             })
             .map_err(lua_error)?;
         let function = lua
-            .create_function(move |_, ()| mount.call::<()>((module_path.clone(), require.clone(), warn.clone())))
+            .create_action(c"ClientGuiMount", move |lua, _| {
+                mount.call_void(&[lua.create_string(&module_path)?.into(), (&require).into(), (&warn).into()])
+            })
             .map_err(lua_error)?;
         engine.state.borrow_mut().project.client_gui_mount = Some(function);
     }
@@ -230,30 +227,29 @@ pub fn mount_project(lua: &Lua, engine: &Rc<Engine>, spec: &ProjectSpec, started
 /// DockWidgetPluginGuis in PluginGuiService (not creatable by scripts, so made here). Returns the widget list.
 fn install_plugin(lua: &Lua, engine: &Rc<Engine>, shared: &LuaTable, settings: &Json) -> LuaResult<LuaTable> {
     let e = engine.clone();
-    let new_widget = lua.create_function(move |lua, name: String| {
+    let new_widget = lua.create_function_one(c"newWidget", move |lua, args| {
+        let name: String = LuaValue::argument(args, 0)?;
         let game = e.world().game;
-        let plugins = services::get_service(&e, game, "PluginGuiService").map_err(|_| LuaError::runtime("PluginGuiService"))?;
-        let class = e.reflection.class_id("DockWidgetPluginGui").ok_or_else(|| LuaError::runtime("no DockWidgetPluginGui class"))?;
+        let plugins = services::get_service(&e, game, "PluginGuiService").map_err(|_| LuaError::message("PluginGuiService"))?;
+        let class = e.reflection.class_id("DockWidgetPluginGui").ok_or_else(|| LuaError::message("no DockWidgetPluginGui class"))?;
         let widget = {
             let mut state = e.state.borrow_mut();
             let widget = super::instance::create(&mut state, &e.reflection, class);
             super::instance::raw_set_silent(&mut state, &e.reflection, widget, K::Name as NameId, Value::String(Str::from(name)));
             widget
         };
-        engine_lua::instance::set_parent(&e, widget, Some(plugins)).map_err(|_| LuaError::runtime("widget parent"))?;
+        engine_lua::instance::set_parent(&e, widget, Some(plugins)).map_err(|_| LuaError::message("widget parent"))?;
         instance_value(lua, &e, widget)
     })?;
     let settings = match settings {
-        Json::Object(_) => lua.to_value(settings)?,
+        Json::Object(_) => lua.from_json(settings)?,
         _ => LuaValue::Table(lua.create_table()?),
     };
-    let (plugin, widgets): (LuaTable, LuaTable) = lua
-        .load(plugin_bytecode())
-        .set_mode(mlua::chunk::ChunkMode::Binary)
-        .set_name("=r-interface.plugin")
-        .set_environment(shared.clone())
-        .call((new_widget, settings))?;
-    shared.raw_set("plugin", plugin)?;
+    let result = lua.load_bytecode("=r-interface.plugin", plugin_bytecode(), Some(shared))?
+        .call(&[new_widget.into(), settings])?;
+    let plugin: LuaTable = LuaValue::argument(&result, 0)?;
+    let widgets = LuaValue::argument(&result, 1)?;
+    shared.raw_put("plugin", plugin)?;
     Ok(widgets)
 }
 
@@ -261,7 +257,7 @@ fn install_plugin(lua: &Lua, engine: &Rc<Engine>, shared: &LuaTable, settings: &
 /// the size of the viewport and Enabled unless the plugin turned them off.
 pub fn add_plugin_widgets(project: &Project, story: &mut Story) {
     let Some(widgets) = &project.plugin_widgets else { return };
-    for widget in widgets.sequence_values::<LuaValue>().flatten() {
+    for widget in widgets.sequence::<LuaValue>().flatten() {
         if let Some(id) = engine_lua::instance_id(&widget)
             && !story.roots.contains(&id)
         {
@@ -342,8 +338,8 @@ impl Story {
     /// The UI Labs control sources (StoryControls) and definitions (StoryControlSpecs).
     pub fn controls(&self) -> (LuaValue, LuaValue) {
         (
-            self.state.get("StoryControls").unwrap_or(LuaValue::Nil),
-            self.state.get("StoryControlSpecs").unwrap_or(LuaValue::Nil),
+            self.state.read("StoryControls").unwrap_or(LuaValue::Nil),
+            self.state.read("StoryControlSpecs").unwrap_or(LuaValue::Nil),
         )
     }
 
@@ -485,9 +481,11 @@ pub(crate) fn story_container(engine: &Rc<Engine>) -> Result<InstanceId, String>
 
 /// MakeStoryGui: the ScreenGui (RInterfaceStory in [`story_container`]) and target frame a story mounts into.
 fn make_story_gui(lua: &Lua, engine: &Rc<Engine>, project: &Project, margin: f64, target: (f64, f64)) -> Result<(LuaValue, LuaValue, InstanceId, InstanceId), String> {
-    let make_gui: LuaFunction = project.host.get("MakeStoryGui").map_err(lua_error)?;
+    let make_gui: LuaFunction = project.host.read("MakeStoryGui").map_err(lua_error)?;
     let container = instance_value(lua, engine, story_container(engine)?).map_err(lua_error)?;
-    let (gui, target_frame): (LuaValue, LuaValue) = make_gui.call((margin, target.0, target.1, container)).map_err(lua_error)?;
+    let result = make_gui.call(&[margin.into(), target.0.into(), target.1.into(), container]).map_err(lua_error)?;
+    let gui = result.first_value();
+    let target_frame = result.get(1).cloned().unwrap_or(LuaValue::Nil);
     let id = |value: &LuaValue| -> Result<InstanceId, String> {
         match value {
             LuaValue::UserData(ud) => engine_lua::raw::instance_of_ud(ud).ok_or_else(|| "MakeStoryGui: instance expected".to_string()),
@@ -513,14 +511,9 @@ fn mount_fixture(lua: &Lua, engine: &Rc<Engine>, fixture: &str) -> Result<(), St
     let folder = match existing {
         Some(folder) => folder,
         None => {
-            let new_folder: LuaFunction = lua
-                .load(fixture_folder_bytecode())
-                .set_mode(mlua::chunk::ChunkMode::Binary)
-                .set_name("=r-interface.fixture")
-                .set_environment(engine.lua.borrow().shared.clone().unwrap())
-                .into_function()
-                .map_err(lua_error)?;
-            let folder: LuaValue = new_folder.call(()).map_err(lua_error)?;
+            let shared = engine.lua.borrow().shared.clone().unwrap();
+            let new_folder = lua.load_bytecode("=r-interface.fixture", fixture_folder_bytecode(), Some(&shared)).map_err(lua_error)?;
+            let folder = new_folder.call_one(&[]).map_err(lua_error)?;
             let LuaValue::UserData(folder) = folder else { return Err("fixture folder".into()) };
             engine_lua::raw::instance_of_ud(&folder).ok_or("fixture folder")?
         }
@@ -595,14 +588,13 @@ pub fn mount(
         ..Story::empty(lua).map_err(lua_error)?
     };
     if let Some(controls) = controls {
-        let options = LuaSerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false).set_array_metatable(false);
-        let decoded = lua.to_value_with(controls, options).map_err(lua_error)?;
-        story.state.set("Controls", decoded).map_err(lua_error)?;
+        let decoded = lua.from_json_plain(controls).map_err(lua_error)?;
+        story.state.put("Controls", decoded).map_err(lua_error)?;
     }
     let Some(source) = source else {
         return Ok(story);
     };
-    story.state.set("StoryEntry", source.entry.as_deref()).map_err(lua_error)?;
+    story.state.put("StoryEntry", source.entry.as_deref()).map_err(lua_error)?;
     let module = if source.kind == SourceKind::Model {
         None
     } else if source.kind == SourceKind::Fixture {
@@ -626,7 +618,7 @@ pub fn mount(
 
     let e = engine.clone();
     let begin_mount = lua
-        .create_function(move |_, ()| {
+        .create_action(c"BeginMount", move |_, _| {
             e.state.borrow_mut().sched.begin_mount();
             randomseed(&e)
         })
@@ -635,7 +627,7 @@ pub fn mount(
     if source.kind == SourceKind::Model {
         // Scheduler.BeginMount, then the model's roots: LayerCollectors go beside the story gui (exported roots),
         // GuiObjects and Folders into the target
-        begin_mount.call::<()>(()).map_err(lua_error)?;
+        begin_mount.call_void(&[]).map_err(lua_error)?;
         let roots = project::load_model(engine, std::path::Path::new(&source.path)).map_err(|e| format!("{}: {e}", source.path))?;
         let container = story_container(engine)?;
         let reflection = &engine.reflection;
@@ -658,14 +650,14 @@ pub fn mount(
 
     let module = module.expect("checked above");
     let is_module = source.kind != SourceKind::Story;
-    let load_and_mount: LuaFunction = project.host.get("LoadAndMount").map_err(lua_error)?;
-    let mount_story: LuaFunction = project.host.get("MountStory").map_err(lua_error)?;
-    let require: LuaFunction = engine.prelude().exports.get("Require").map_err(lua_error)?;
+    let load_and_mount: LuaFunction = project.host.read("LoadAndMount").map_err(lua_error)?;
+    let mount_story: LuaFunction = project.host.read("MountStory").map_err(lua_error)?;
+    let require: LuaFunction = engine.prelude().exports.read("Require").map_err(lua_error)?;
     let module_value = instance_value(lua, engine, module).map_err(lua_error)?;
     // A Flipbook story finds its storybook from these (story/host.luau FindStorybook)
-    story.state.set("Module", module_value.clone()).map_err(lua_error)?;
-    story.state.set("Require", require.clone()).map_err(lua_error)?;
-    story.state.set("FindStorybooks", storybook_finder(lua, engine, project).map_err(lua_error)?).map_err(lua_error)?;
+    story.state.put("Module", module_value.clone()).map_err(lua_error)?;
+    story.state.put("Require", require.clone()).map_err(lua_error)?;
+    story.state.put("FindStorybooks", storybook_finder(lua, engine, project).map_err(lua_error)?).map_err(lua_error)?;
     // A story module that yields while loading mounts when it finishes during the run, as UI Labs
     // mounts a story once require returns. Scheduler.BeginMount: math.random restarts from the run's
     // seed right before the mount (after the require: Studio keeps required modules loaded).
@@ -685,7 +677,7 @@ pub fn mount(
     .map_err(lua_error)?;
     match first.outcome().map_err(lua_error)? {
         CallOutcome::Finished(results) => {
-            begin_mount.call::<()>(()).map_err(lua_error)?;
+            begin_mount.call_void(&[]).map_err(lua_error)?;
             let loaded = results.into_iter().next().unwrap_or(LuaValue::Nil);
             let mounted = call(
                 lua,
@@ -702,7 +694,7 @@ pub fn mount(
             engine.output("error", message, trace);
         }
         CallOutcome::Pending => {
-            story.state.set("RequireYielded", true).map_err(lua_error)?;
+            story.state.put("RequireYielded", true).map_err(lua_error)?;
             story.pending.push(Pending { call: first, reported: false });
         }
     }
@@ -846,13 +838,13 @@ fn storybook_ids(engine: &Engine, dirs: &StorybookDirs) -> Vec<InstanceId> {
 fn storybook_finder(lua: &Lua, engine: &Rc<Engine>, project: &Project) -> LuaResult<LuaFunction> {
     let dirs = storybook_dirs(project);
     let e = engine.clone();
-    lua.create_function(move |lua, ()| {
+    lua.create_scalar(c"FindStorybooks", move |lua, _| {
         let ids = storybook_ids(&e, &dirs);
         let mut modules = Vec::with_capacity(ids.len());
         for id in ids {
             modules.push(instance_value(lua, &e, id)?);
         }
-        lua.create_sequence_from(modules)
+        lua.sequence(modules)
     })
 }
 
@@ -896,8 +888,8 @@ fn require_cause(engine: &Engine, logged: usize, message: String) -> String {
 /// requires it. A story outside the mounted roots has none. For the desktop storybook's story list (catalog.rs), in a
 /// VM of its own.
 pub fn storybook_index(lua: &Lua, engine: &Rc<Engine>, project: &Project, stories: &[PathBuf]) -> Result<StorybookIndex, String> {
-    let require: LuaFunction = engine.prelude().exports.get("Require").map_err(lua_error)?;
-    let holds: LuaFunction = project.host.get("StorybookHolds").map_err(lua_error)?;
+    let require: LuaFunction = engine.prelude().exports.read("Require").map_err(lua_error)?;
+    let holds: LuaFunction = project.host.read("StorybookHolds").map_err(lua_error)?;
     let mut storybooks = Vec::new();
     // (the storybooks that loaded as tables, with their index in `storybooks`)
     let mut loaded: Vec<(usize, LuaTable)> = Vec::new();
@@ -909,7 +901,7 @@ pub fn storybook_index(lua: &Lua, engine: &Rc<Engine>, project: &Project, storie
         let (name, problem) = match outcome {
             CallOutcome::Finished(values) => match values.into_iter().next() {
                 Some(LuaValue::Table(table)) => {
-                    let name = match table.get::<LuaValue>("name") {
+                    let name = match table.read::<LuaValue>("name") {
                         Ok(LuaValue::String(name)) => Some(name.to_string_lossy()),
                         _ => None,
                     };
@@ -924,7 +916,7 @@ pub fn storybook_index(lua: &Lua, engine: &Rc<Engine>, project: &Project, storie
         };
         storybooks.push(FoundStorybook { file, name, problem });
     }
-    let keys: LuaFunction = project.host.get("StoryEntries").map_err(lua_error)?;
+    let keys: LuaFunction = project.host.read("StoryEntries").map_err(lua_error)?;
     let mut entries = vec![Vec::new(); stories.len()];
     // The story modules by path, in one walk (the first in depth-first child order, as project::find_module_by_path)
     let key = |path: &str| path.replace('\\', "/").to_lowercase();
@@ -953,14 +945,14 @@ pub fn storybook_index(lua: &Lua, engine: &Rc<Engine>, project: &Project, storie
         };
         let module = instance_value(lua, engine, id).map_err(lua_error)?;
         // (a storybook whose roots can't be read holds nothing)
-        let owner = loaded.iter().find(|(_, storybook)| holds.call::<bool>((storybook.clone(), module.clone())).unwrap_or(false));
+        let owner = loaded.iter().find(|(_, storybook)| holds.call_one(&[storybook.into(), module.clone()]).and_then(|v| v.read()).unwrap_or(false));
         owners.push(owner.map(|(index, _)| *index));
         // Inspect the module in the catalog VM without mounting it. A broken or waiting module
         // keeps its ordinary row so opening it can still show the problem.
         if let Ok(CallOutcome::Finished(values)) = call(lua, engine, require.clone(), LuaMultiValue::from_iter([module])).and_then(|call| call.outcome())
             && let Some(LuaValue::Table(table)) = values.into_iter().next()
         {
-            *group = keys.call(table).unwrap_or_default();
+            *group = keys.call_one(&[table.into()]).and_then(|v| v.read()).unwrap_or_default();
         }
     }
     Ok(StorybookIndex { storybooks, owners, entries })
@@ -1118,7 +1110,7 @@ impl Timeline {
         if self.failures.is_empty() {
             Ok(())
         } else {
-            Err(LuaError::runtime(self.failures.join("; ")))
+            Err(LuaError::message(self.failures.join("; ")))
         }
     }
 }
@@ -1313,7 +1305,7 @@ pub fn build_scene(engine: &Rc<Engine>, roots: &[InstanceId], extra: Map<String,
 /// Mounting starts the engine itself. Give it the same lifetime as one started by `start_for_test`.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn mount_project_for_test(lua: &Lua, engine: &Rc<Engine>, spec: &ProjectSpec) -> Project {
-    lua.set_app_data(super::EndsEngine(engine.clone()));
+    lua.set_app_data(super::EndsEngine(engine.clone())).unwrap();
     mount_project(lua, engine, spec, Instant::now()).unwrap()
 }
 
@@ -1386,12 +1378,12 @@ mod storybook_finder_tests {
             ..ProjectSpec::default()
         };
         let engine = super::super::new_engine(super::super::Options::default()).unwrap();
-        let lua = Lua::new();
+        let lua = Lua::new().unwrap();
         let project = mount_project_for_test(&lua, &engine, &spec);
         let finder = storybook_finder(&lua, &engine, &project).unwrap();
-        let list: LuaTable = finder.call(()).unwrap();
+        let list: LuaTable = finder.call_one(&[]).unwrap().read().unwrap();
         let mut names = Vec::new();
-        for item in list.sequence_values::<LuaValue>() {
+        for item in list.sequence::<LuaValue>() {
             let id = engine_lua::instance_id(&item.unwrap()).unwrap();
             names.push(engine.state.borrow().dom.full_name(&engine.reflection, id));
         }
@@ -1421,7 +1413,7 @@ mod template_tests {
     /// the mounted `ReplicatedStorage/Notes.txt` held
     fn mounted(spec: &ProjectSpec) -> Vec<String> {
         let engine = super::super::new_engine(super::super::Options::default()).unwrap();
-        let lua = Lua::new();
+        let lua = Lua::new().unwrap();
         let project = mount_project(&lua, &engine, spec, Instant::now()).unwrap();
         let mut lines = Vec::new();
         {
@@ -1434,7 +1426,7 @@ mod template_tests {
             }
         }
         let shared = engine.lua.borrow().shared.clone().unwrap();
-        let notes: String = lua.load("return game:GetService('ReplicatedStorage').Notes.Value").set_environment(shared).eval().unwrap();
+        let notes: String = lua.load_in("=Test", "return game:GetService('ReplicatedStorage').Notes.Value", &shared).unwrap().call_one(&[]).unwrap().read().unwrap();
         lines.push(format!("notes: {notes}"));
         drop(project);
         drop(lua);

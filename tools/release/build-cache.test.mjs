@@ -94,11 +94,11 @@ test("pruning leaves only the dependencies' outputs", () => {
 		];
 		const kept = [
 			"target/dist/deps/serde_derive-aaaa.dll",
-			"target/dist/build/mlua-sys-bbbb/build-script-build.exe",
-			"target/dist/.fingerprint/mlua-sys-bbbb/build-script",
+			"target/dist/build/r-engine-luau-bbbb/build-script-build.exe",
+			"target/dist/.fingerprint/r-engine-luau-bbbb/build-script",
 			"target/x86_64-pc-windows-msvc/dist/deps/libserde-cccc.rlib",
 			"target/x86_64-pc-windows-msvc/dist/deps/libr_interfaceish-dddd.rlib",
-			"target/x86_64-pc-windows-msvc/dist/build/mlua-sys-eeee/out/lvm.o",
+			"target/x86_64-pc-windows-msvc/dist/build/r-engine-luau-eeee/out/lvm.o",
 			"target/x86_64-pc-windows-msvc/dist/.fingerprint/serde-ffff/lib-serde",
 		];
 		for (const file of [...own, ...kept]) {

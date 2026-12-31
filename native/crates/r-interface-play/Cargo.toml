@@ -11,7 +11,7 @@ path = "../../src/crate_play.rs"
 
 [features]
 default = ["desktop"]
-desktop = ["native", "dep:anyhow", "dep:image", "dep:pollster", "dep:r-engine", "dep:mlua", "dep:rbx_dom_weak", "dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:winit", "dep:gilrs", "dep:eframe", "dep:r-object", "dep:rustc-hash", "dep:serde", "dep:serde_json", "dep:sha2", "dep:wgpu", "r-interface-base/default", "r-interface-backend/default", "r-interface-raster/default", "r-interface-gui/default", "r-interface-capture/default"]
+desktop = ["native", "dep:anyhow", "dep:image", "dep:pollster", "dep:r-engine", "dep:rbx_dom_weak", "dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:winit", "dep:gilrs", "dep:eframe", "dep:r-object", "dep:rustc-hash", "dep:serde", "dep:serde_json", "dep:sha2", "dep:wgpu", "r-interface-base/default", "r-interface-backend/default", "r-interface-raster/default", "r-interface-gui/default", "r-interface-capture/default"]
 native = []
 web = []
 memtrace = ["r-interface-capture?/memtrace"]
@@ -30,7 +30,6 @@ egui-wgpu = { workspace = true, optional = true }
 egui-winit = { workspace = true, optional = true }
 gilrs = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
-mlua = { workspace = true, optional = true }
 pollster = { workspace = true, optional = true }
 r-engine = { workspace = true, optional = true }
 r-object = { workspace = true, optional = true }
@@ -49,7 +48,7 @@ windows-sys.workspace = true
 libmimalloc-sys.workspace = true
 
 [dev-dependencies]
-mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-engine-luau = { workspace = true, features = ["luau-asserts"] }
 r-interface-base = { workspace = true, features = ["test-support"] }
 r-interface-backend = { workspace = true, features = ["test-support"] }
 r-interface-gui = { workspace = true, features = ["test-support"] }

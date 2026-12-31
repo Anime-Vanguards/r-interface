@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use serde_json::{Value as Json, json};
 
 use super::test_hooks::*;
@@ -192,9 +192,9 @@ for _, Case in Cases do
 end
 _G.Samples = Samples
 "#;
-    run_named(&lua, &engine, source, "scroll physics", &|_, env| env.raw_set("Cases", cases.clone()));
+    run_named(&lua, &engine, source, "scroll physics", &|_, env| env.raw_put("Cases", cases.clone()));
     let shared = engine.lua.borrow().shared.clone().unwrap();
-    let samples: f64 = shared.get::<LuaTable>("_G").unwrap().get("Samples").unwrap();
+    let samples: f64 = shared.read::<LuaTable>("_G").unwrap().read("Samples").unwrap();
     assert!(samples > 500.0, "only {samples} Studio frames replayed");
 }
 
@@ -693,8 +693,8 @@ UpdateAll()
     let shortcut = |key: &str| vec![json!({ "type": "key", "key": key, "down": true, "ctrl": true }), json!({ "type": "key", "key": key, "down": false, "ctrl": true })];
     let text = || -> String {
         let shared = engine.lua.borrow().shared.clone().unwrap();
-        let g: LuaTable = shared.get("_G").unwrap();
-        let LuaValue::UserData(ud) = g.get::<LuaValue>("Box").unwrap() else { panic!() };
+        let g: LuaTable = shared.read("_G").unwrap();
+        let LuaValue::UserData(ud) = g.read::<LuaValue>("Box").unwrap() else { panic!() };
         let id = engine_lua::raw::instance_of_ud(&ud).unwrap();
         let name = engine.reflection.name_id("Text").unwrap();
         engine.state.borrow().dom.raw_get(id, name).unwrap().as_str().unwrap().to_string()
@@ -5970,7 +5970,7 @@ fn stacked_case_of(data: &Json, name: &str) -> Result<(), String> {
         }
         line.strip_suffix(" first").map_or(line.clone(), str::to_string)
     };
-    let got: Vec<String> = env.raw_get::<LuaTable>("Result").expect("Result").sequence_values::<String>().map(|l| cut(l.unwrap())).collect();
+    let got: Vec<String> = env.raw_read::<LuaTable>("Result").expect("Result").sequence::<String>().map(|l| cut(l.unwrap())).collect();
     let mut client: Vec<String> = case["client"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect();
     // `docs`: the lines Roblox's reference answers otherwise, by their place in `client`: the reference holds
     for (line, text) in case["docs"].as_object().into_iter().flatten() {
@@ -6638,7 +6638,8 @@ fn screen_guis_draw_and_take_input_in_a_clients_order() {
         let source = format!("{ORDER_PRELUDE}\n{}\n{ORDER_LOOP}", probe["scenes"].as_str().unwrap());
         let env = run_named(&lua, &engine, &source, &format!("{name}: script failed"), &|lua, env| {
             let (engine, tops) = (engine.clone(), tops.clone());
-            let capture = lua.create_function(move |_, scene_name: String| {
+            let capture = lua.create_action(c"Capture", move |_, args| {
+                let scene_name: String = LuaValue::argument(args, 0)?;
                 crate::engine::layout::update_all(&engine);
                 let roots = crate::engine::layers::screen_layers(&engine, &[]);
                 let scene = crate::engine::story::build_scene(&engine, &roots, serde_json::Map::new());
@@ -6646,9 +6647,9 @@ fn screen_guis_draw_and_take_input_in_a_clients_order() {
                 tops.borrow_mut().push((scene_name, top));
                 Ok(())
             })?;
-            env.raw_set("Capture", capture)
+            env.raw_put("Capture", capture)
         });
-        let got: Vec<String> = env.raw_get::<LuaTable>("Result").expect("Result").sequence_values::<String>().map(Result::unwrap).collect();
+        let got: Vec<String> = env.raw_read::<LuaTable>("Result").expect("Result").sequence::<String>().map(Result::unwrap).collect();
         let client: Vec<String> = probe["log"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect();
         for i in 0..got.len().max(client.len()) {
             if got.get(i) != client.get(i) {
@@ -8151,7 +8152,7 @@ fn context_action_case_dropping(name: &str, skip: &[&str], drop: &[&str], body: 
         }
         _ => line,
     };
-    let got: Vec<String> = env.raw_get::<LuaTable>("Result").expect("Result").sequence_values::<String>().map(|l| l.unwrap()).filter(kept).map(dropped).collect();
+    let got: Vec<String> = env.raw_read::<LuaTable>("Result").expect("Result").sequence::<String>().map(|l| l.unwrap()).filter(kept).map(dropped).collect();
     let client: Vec<String> = data["cases"][name].as_array().expect("case").iter().map(|l| l.as_str().unwrap().to_string()).filter(kept).map(dropped).collect();
     first_difference(name, &got, &client, 4, 4)
 }
@@ -9376,7 +9377,7 @@ fn selection_case(name: &str, source: &str, mouse: Option<(f64, f64)>, skip: &[&
     // docs/input.luau checks them)
     let unselectable = |line: &String| line.split(" | ").next().is_some_and(|head| head.contains("unselectable"));
     let kept = |line: &String| !skip.iter().any(|s| line.starts_with(s)) && !unselectable(line);
-    let got: Vec<String> = env.raw_get::<LuaTable>("Result").expect("Result").sequence_values::<String>().map(|l| marks(l.unwrap())).filter(kept).collect();
+    let got: Vec<String> = env.raw_read::<LuaTable>("Result").expect("Result").sequence::<String>().map(|l| marks(l.unwrap())).filter(kept).collect();
     let client: Vec<String> =
         data["cases"][name].as_array().expect("case").iter().map(|l| marks(l.as_str().unwrap().to_string())).filter(kept).collect();
     if let Err(message) = first_difference(name, &got, &client, 3, 3) {

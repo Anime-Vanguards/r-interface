@@ -30,7 +30,7 @@ Run filtered library tests from `native/` with `cargo test --profile iter --lib 
 
 ## The `r-engine` dependency
 
-`r-interface` pulls [r-engine](https://github.com/Anime-Vanguards/r-engine) as a pinned Cargo git dependency in `native/Cargo.toml` (including `[patch.crates-io]` entries for its vendored patched Luau VM and `mlua-sys` at the same commit).
+`r-interface` pulls [r-engine](https://github.com/Anime-Vanguards/r-engine) as a pinned Cargo git dependency in `native/Cargo.toml`. The interface uses `r_engine::luau`. The binding builds the patched VM from the same checkout. Test builds enable `luau-asserts` on that binding.
 
 To develop changes across both repositories simultaneously:
 
@@ -41,7 +41,7 @@ node tools/emulator.mjs pin        # Update Cargo.toml + Cargo.lock to the sibli
 node tools/emulator.mjs unlink     # Remove local path override
 ```
 
-`link` writes an untracked `.cargo/config.toml` patching the git source to a local path. (The vendored Luau VM stays at the pinned commit even while linked.)
+`link` writes an untracked `.cargo/config.toml` patching the git source to a local path. The binding and the vendored Luau VM follow the linked checkout.
 
 `pin` also moves r-interface's own `r-object-archive` dependency (the reader of Roblox archives, `.rbx`) to the commit that the pinned engine reads them with, so both read an archive the same way.
 
@@ -56,20 +56,16 @@ render service, asset downloads, the Luau JIT and the GPU backends. The default 
 [dependencies]
 r-interface = { git = "https://github.com/Anime-Vanguards/r-interface", rev = "<commit>", default-features = false, features = ["native"] }
 
-# Cargo only applies [patch.crates-io] from the workspace root, so repeat these of native/Cargo.toml's:
-# the patched Luau VM and mlua-sys, at the engine commit r-interface pins there. The rbx lines are optional, at the commit
+# The binding already builds the patched Luau VM. These optional overrides use the commit
 # r-object has there: rbx_dom_weak shares property values, and the other two limit how much memory the
 # reader reserves for chunks and attributes in damaged files
 [patch.crates-io]
-luau0-src = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "<the engine commit>" }
-mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "<the engine commit>" }
 rbx_dom_weak = { git = "https://github.com/Anime-Vanguards/r-object", rev = "<the r-object commit>" }
 rbx_binary = { git = "https://github.com/Anime-Vanguards/r-object", rev = "<the r-object commit>" }
 rbx_types = { git = "https://github.com/Anime-Vanguards/r-object", rev = "<the r-object commit>" }
 ```
 
-- **Versions:** mlua and mlua-sys are exact (`=x.y.z` in `native/Cargo.toml`): they bind the vendored VM's C API.
-  The engine also keeps jsonc-parser exact (its Cargo.toml says why). Every other crate you share with r-interface and the
+- **Versions:** The engine keeps jsonc-parser exact (its Cargo.toml says why). Every other crate you share with r-interface and the
   engine (serde, serde_json, image, tokio, clap, wgpu, ...) can be at any version Cargo calls compatible with the one
   `native/Cargo.toml` names. Our releases and `native/Cargo.lock` carry the
   versions they were tested with, and a weekly CI job builds and tests the newest compatible ones.

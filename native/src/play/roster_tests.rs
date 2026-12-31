@@ -1,5 +1,6 @@
 //! Play's live host, including the fast boot and window paths that don't use the session's JSON frame command.
 
+use r_engine::luau;
 use std::rc::Rc;
 
 use super::{Options, clock_tape, eval_on};
@@ -25,7 +26,7 @@ fn live_roster_steps_all_sides_once_per_interval_and_releases_them() {
     assert_eq!(others.len(), 1);
     let (lua, other) = others.pop().unwrap();
     let (_, server) = host.engine.peer_server().unwrap();
-    let read = |lua: &mlua::Lua, engine: &Rc<Engine>, source| eval_on(lua, engine, source, 1).unwrap()["values"].clone();
+    let read = |lua: &luau::Lua, engine: &Rc<Engine>, source| eval_on(lua, engine, source, 1).unwrap()["values"].clone();
     let identify = "return game.Players.LocalPlayer.UserId, #game.Players:GetPlayers()";
     assert_eq!(read(&host.lua, &host.engine, identify), serde_json::json!([41, 2]));
     assert_eq!(read(&lua, &other, identify), serde_json::json!([93, 2]));

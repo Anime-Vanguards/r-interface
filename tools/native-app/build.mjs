@@ -170,9 +170,8 @@ function emsdkEnvironment(emsdk) {
 const WEB_C_FLAGS = "-fwasm-exceptions";
 const webCFlags = name => [process.env[`${name}_wasm32_unknown_emscripten`], WEB_C_FLAGS].filter(Boolean).join(" ");
 
-// Cargo does not rebuild C objects when these flags change: mlua-sys's build script (Luau) reruns
-// only when its own files change. A target directory built with other flags (the JavaScript-exception
-// Luau of earlier builds) is removed once, so no object of another model is linked.
+// A target directory can retain C objects built with other flags. A directory built with the JavaScript-exception
+// Luau of earlier builds is removed once, so no object of another model is linked.
 function dropObjectsOfOtherFlags(env, log) {
 	const directory = path.join(TARGET_DIRECTORY, "wasm32-unknown-emscripten");
 	const marker = path.join(directory, "c-flags.json");

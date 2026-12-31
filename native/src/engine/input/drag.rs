@@ -23,7 +23,7 @@
 
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use rbx_dom_weak::types as dom;
 
 use super::{Cx, Input, clamp, method, vector2, walk::Ranks};
@@ -252,7 +252,7 @@ fn bounded(cx: &Cx, active: &mut Active, detector: InstanceId, motion: Motion) -
 }
 
 fn set_position(cx: &Cx, id: InstanceId, scale_x: f64, offset_x: f64, scale_y: f64, offset_y: f64) -> LuaResult<()> {
-    let value = cx.datatype("UDim2", "new", (scale_x, offset_x, scale_y, offset_y))?;
+    let value = cx.datatype("UDim2", "new", &[scale_x.into(), offset_x.into(), scale_y.into(), offset_y.into()])?;
     cx.assign(id, "Position", value)
 }
 
@@ -421,7 +421,7 @@ fn given(cx: &Cx, active: &Active, detector: InstanceId, spaces: &Spaces, motion
         offset = (offset.0 + from_offset.0, offset.1 + from_offset.1);
         turn += from_turn;
     }
-    let place = cx.datatype("UDim2", "new", (scale.0, offset.0, scale.1, offset.1))?;
+    let place = cx.datatype("UDim2", "new", &[scale.0.into(), offset.0.into(), scale.1.into(), offset.1.into()])?;
     Ok(LuaMultiValue::from_iter([place, LuaValue::Number(turn)]))
 }
 
@@ -522,9 +522,9 @@ fn detect_move(cx: &Cx, x: f64, y: f64) -> LuaResult<()> {
     // (DragUDim2 is along the reference's axes when there is one)
     let along = spaces.reference.map_or((dx, dy), |reference| Space { unit: container.unit, ..reference }.local(motion.by));
     let translation = if in_scale {
-        cx.datatype("UDim2", "fromScale", (along.0 / w, along.1 / h))?
+        cx.datatype("UDim2", "fromScale", &[(along.0 / w).into(), (along.1 / h).into()])?
     } else {
-        cx.datatype("UDim2", "fromOffset", along)?
+        cx.datatype("UDim2", "fromOffset", &[along.0.into(), along.1.into()])?
     };
     cx.set(detector, n.DragUDim2, convert::from_lua(&translation));
     let turns = rotates || motion.turn != 0.0;
@@ -607,7 +607,7 @@ pub(crate) fn install(behaviors: &mut Behaviors, class: ClassId, input: &Rc<Inpu
         };
         let at = functions.constraints.partition_point(|&(other, ..)| other <= priority);
         functions.constraints.insert(at, (priority, connection, function.clone()));
-        Ok(values([LuaValue::UserData(lua.create_any_userdata(types::LConnection(connection))?)]))
+        Ok(values([LuaValue::UserData(lua.create_userdata(r_engine::tags::CONNECTION, types::LConnection(connection))?)]))
     }));
     // DragUDim2 and DragRotation written while nothing is dragged move and turn the object by what changes
     let i = input.clone();

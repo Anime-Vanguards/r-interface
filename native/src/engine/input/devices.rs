@@ -18,7 +18,7 @@ use std::{
     rc::Rc,
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use rbx_dom_weak::types as dom;
 use serde_json::Value as Json;
 

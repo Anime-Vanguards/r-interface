@@ -92,6 +92,15 @@ assert.equal(archiveReaderWithEngine(manifest(OLD).replace(/^r-object-archive.*\
 	].join("\n"));
 }
 
+// All five sources follow one repository and commit, including the binding used for test assertions.
+{
+	const pins = ["r-engine", "r-engine-luau", "r-engine-profile-view", "luau0-src", "ustr"].map(key => `${key} = { git = "${URL}", rev = "${ENGINE}" }`).join("\n");
+	assert.equal(pinnedCommit(pins), ENGINE);
+	assert.throws(() => pinnedCommit(pins.replace(`r-engine-luau = { git = "${URL}"`, 'r-engine-luau = { git = "elsewhere"')), /r-engine-luau/);
+	assert.throws(() => pinnedCommit(pins.replaceAll(`luau0-src = { git = "${URL}", rev = "${ENGINE}"`, `luau0-src = { git = "${URL}", rev = "${OLD}"`)), /luau0-src/);
+	assert.throws(() => pinnedCommit(pins.replaceAll(`ustr = { git = "${URL}", rev = "${ENGINE}"`, `ustr = { git = "${URL}", rev = "${OLD}"`)), /ustr/);
+}
+
 // The renderer `r-interface play` draws with brings the reader at a commit of its own: the engine's is still the one followed
 const third = archiveReaderWithEngine(manifest(OLD), locked(NEW, OLD, RENDERER));
 assert.deepEqual({ from: third.from, to: third.to }, { from: OLD, to: NEW });
@@ -140,11 +149,11 @@ assert.throws(() => archiveReaderWithEngine(manifest(OLD), locked(NEW, OLD).repl
 {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-linked-"));
 	try {
-		for (const file of ["Cargo.toml", "src/lib.rs", "crates/part/Cargo.toml", "crates/part/build.rs", "docs/notes.md"]) {
+		for (const file of ["Cargo.toml", "src/lib.rs", "crates/part/Cargo.toml", "crates/part/build.rs", "vendor/lune-roblox/src/lib.rs", "vendor/luau0-src/VM.cpp", "vendor/ustr/src/lib.rs", "docs/notes.md"]) {
 			fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
 			fs.writeFileSync(path.join(dir, file), "");
 		}
-		assert.deepEqual(emulatorSourceFiles(dir), ["Cargo.toml", "src/lib.rs", "crates/part/Cargo.toml", "crates/part/build.rs"]);
+		assert.deepEqual(emulatorSourceFiles(dir), ["Cargo.toml", "src/lib.rs", "crates/part/Cargo.toml", "crates/part/build.rs", "vendor/lune-roblox/src/lib.rs", "vendor/luau0-src/VM.cpp", "vendor/ustr/src/lib.rs"]);
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}

@@ -46,12 +46,12 @@ use std::{
     io::{BufRead, Write},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use mlua::ffi::{lua_Callbacks, lua_State};
+use r_engine::luau::{self, Cancel, Lua, Watch};
 use serde_json::{Value as Json, json};
 
 use super::{cli, env};
@@ -303,117 +303,15 @@ pub fn session_tag() -> Option<Option<u64>> {
     JOB.with(|slot| slot.borrow().as_ref().map(|job| job.id))
 }
 
-/// A job's VM while its time limit may stop it: the watchdog writes the VM's interrupt while this
-/// lives and never after.
-///
-/// It holds a handle to the VM of its own, and an mlua VM is closed only when its last handle goes, so
-/// the VM outlives the callbacks pointer the watchdog is given whatever the caller drops first; one
-/// that is leaked leaks the VM with it instead of leaving the watchdog a pointer into a freed one.
-#[must_use = "the job's time limit stops the VM only while this lives"]
-pub struct WatchedVm {
-    watched: Option<(Arc<Cancel>, mlua::Lua)>,
-}
-
-impl WatchedVm {
-    /// Lets `cancel`, when there is one, stop `lua`
-    fn new(cancel: Option<Arc<Cancel>>, lua: &mlua::Lua) -> WatchedVm {
-        let Some(cancel) = cancel else { return WatchedVm { watched: None } };
-        // (the VM's handle is ours before its callbacks are the watchdog's)
-        let lua = lua.clone();
-        let mut callbacks = std::ptr::null_mut();
-        // SAFETY: reads the VM's callbacks pointer, as the emulator's script timeout does
-        unsafe {
-            let _ = lua.exec_raw::<()>((), |state| callbacks = mlua::ffi::lua_callbacks(state));
-        }
-        {
-            let mut vm = cancel.vm.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            vm.0 = callbacks;
-            // (a limit that fired before the VM was made stops it from its first safepoint)
-            if cancel.fired()
-                && let Some(slot) = vm.interrupt()
-            {
-                slot.store(stop_scripts as *const () as usize, Ordering::Release);
-            }
-        }
-        WatchedVm { watched: Some((cancel, lua)) }
-    }
-}
-
-impl Drop for WatchedVm {
-    fn drop(&mut self) {
-        if let Some((cancel, _)) = &self.watched {
-            // The watchdog lets go of the VM's callbacks before our handle of the VM goes with the fields
-            cancel.vm.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).0 = std::ptr::null_mut();
-        }
-    }
-}
-
-/// Lets a threaded job's time limit stop `lua` (the job's VM, just made). Nothing on any other thread.
-pub fn watch_vm(lua: &mlua::Lua) -> WatchedVm {
-    WatchedVm::new(JOB.with(|slot| slot.borrow().as_ref().and_then(|job| job.cancel.clone())), lua)
-}
-
-/// A job's time limit: whether it passed, and the job's VM to stop when it does.
-pub struct Cancel {
-    fired: AtomicBool,
-    /// The callbacks of the job's VM while it is watched ([`WatchedVm`]), null before and after: the
-    /// watchdog writes their interrupt under this lock, and the watch takes the pointer back under it
-    /// before it lets the VM go, so the write never reaches a freed VM
-    vm: Mutex<Callbacks>,
-}
-
-/// The `lua_callbacks` of a watched VM, or null
-struct Callbacks(*mut lua_Callbacks);
-
-// SAFETY: the pointer is only dereferenced through `Callbacks::interrupt`, under `Cancel::vm`'s lock,
-// while the VM it belongs to lives (see there)
-unsafe impl Send for Callbacks {}
-
-impl Callbacks {
-    /// The VM's interrupt slot as the atomic it is written through from the watchdog's thread (a function
-    /// pointer or null; the VM reads it at every safepoint), as the emulator's script timeout writes it.
-    /// None while no VM is watched. Borrowed from `Cancel::vm`'s lock, so it is never used once the lock is
-    /// let go, after which the watch may take the pointer back and the VM may go.
-    fn interrupt(&self) -> Option<&AtomicUsize> {
-        if self.0.is_null() {
-            return None;
-        }
-        // SAFETY: a pointer here is `&global->cb` of a VM that lives until the pointer is taken back: only
-        // `WatchedVm::new` stores one, from a VM it holds a handle of, and its drop nulls it under this lock
-        // before that handle goes; a VM's global state is allocated once by lua_newstate and never moves until
-        // lua_close. The slot (`Option` of a function pointer) has a usize's size and alignment.
-        Some(unsafe { AtomicUsize::from_ptr(std::ptr::addr_of_mut!((*self.0).interrupt).cast::<usize>()) })
-    }
-}
-
-impl Cancel {
-    fn fired(&self) -> bool {
-        self.fired.load(Ordering::Acquire)
-    }
-
-    fn fire(&self) {
-        let vm = self.vm.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.fired.store(true, Ordering::Release);
-        if let Some(slot) = vm.interrupt() {
-            slot.store(stop_scripts as *const () as usize, Ordering::Release);
-        }
-    }
-}
-
 const STOPPED: &str = "r-interface: the batch job ran past its time limit";
 
-/// The interrupt of a VM whose job ran past its limit: every safepoint raises, so each script ends
-/// where it next loops or calls, and the run's frame loop finds nothing left to resume.
-unsafe extern "C-unwind" fn stop_scripts(state: *mut lua_State, gc: std::ffi::c_int) {
-    // never raise from a GC interrupt (as mlua and the emulator's script timeout)
-    if gc >= 0 {
-        return;
-    }
-    unsafe {
-        mlua::ffi::lua_rawcheckstack(state, 1);
-        mlua::ffi::lua_pushlstring(state, STOPPED.as_ptr().cast(), STOPPED.len());
-        mlua::ffi::lua_error(state);
-    }
+/// Only the cancellation flag crosses threads. The caller owns the VM for the entire watch.
+pub fn watch_vm(lua: &Lua) -> luau::Result<Option<Watch<'_>>> {
+    JOB.with(|slot| {
+        let job = slot.borrow();
+        job.as_ref().and_then(|job| job.cancel.as_deref())
+            .map(|cancel| lua.watch_vm(cancel.clone(), STOPPED)).transpose()
+    })
 }
 
 /// One thread that fires the time limits of the jobs running now.
@@ -456,7 +354,7 @@ impl Watchdog {
     }
 
     fn arm(&self, limit: Duration) -> Arc<Cancel> {
-        let cancel = Arc::new(Cancel { fired: AtomicBool::new(false), vm: Mutex::new(Callbacks(std::ptr::null_mut())) });
+        let cancel = Arc::new(Cancel::default());
         self.0.jobs.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((Instant::now() + limit, cancel.clone()));
         self.0.wake.notify_one();
         cancel
@@ -575,60 +473,47 @@ mod tests {
     fn a_fired_limit_stops_a_loop_that_never_yields() {
         let watchdog = Watchdog::start().expect("watchdog thread starts");
         let cancel = watchdog.arm(Duration::from_millis(50));
-        let lua = mlua::Lua::new();
-        let watched = WatchedVm::new(Some(cancel.clone()), &lua);
+        let lua = Lua::new().unwrap();
+        let watched = lua.watch_vm((*cancel).clone(), STOPPED).unwrap();
         let started = Instant::now();
-        let error = lua.load("while true do end").exec().unwrap_err().to_string();
+        let error = lua.eval("while true do end").unwrap_err().to_string();
         assert!(error.contains(STOPPED), "{error}");
         assert!(started.elapsed() < Duration::from_secs(20), "the loop ran {:?}", started.elapsed());
         assert!(cancel.fired());
-        let caught: bool = lua.load("local ok = pcall(function() while true do end end) return ok").eval().unwrap_or(false);
-        assert!(!caught, "a script went on after its job's limit");
+        if let Ok(values) = lua.eval("local ok = pcall(function() while true do end end) return ok") {
+            assert_eq!(values.first_value(), luau::Value::Boolean(false), "a script went on after its job's limit");
+        }
         drop(watched);
         watchdog.disarm(&cancel);
         // (a limit that fires with no VM watched touches nothing)
         let late = watchdog.arm(Duration::from_millis(1));
         wait_until_fired(&late);
-        let watched = WatchedVm::new(Some(late.clone()), &lua);
-        assert!(lua.load("for i = 1, 10 do end").exec().is_err());
+        let watched = lua.watch_vm((*late).clone(), STOPPED).unwrap();
+        assert!(lua.eval("for i = 1, 10 do end").is_err());
         drop(watched);
         drop(lua);
         watchdog.stop();
     }
 
-    /// The watchdog's thread never writes into a freed VM: a watched VM stays while it is watched, even
-    /// when the run lets its own handle go first, and once the watch goes a limit that fires touches nothing
+    /// A fired limit stops this job only. Neither the thread nor a retained flag owns the VM.
     #[test]
-    fn a_watched_vm_lives_until_its_watch_goes() {
-        let cancel = Arc::new(Cancel { fired: AtomicBool::new(false), vm: Mutex::new(Callbacks(std::ptr::null_mut())) });
+    fn unwatch_restores_execution_and_releases_the_vm() {
+        let cancel = Arc::new(Cancel::default());
         let job = Threaded::enter(JobThread { id: None, cancel: Some(cancel.clone()) });
-        let lua = mlua::Lua::new();
+        let lua = Lua::new().unwrap();
         let vm = lua.weak();
-        let watched = watch_vm(&lua);
+        let watched = watch_vm(&lua).unwrap().expect("threaded job");
         drop(job);
-        drop(lua);
-        assert!(vm.try_upgrade().is_some(), "the VM went while the watchdog could still write into it");
-        // the limit fires on another thread, as the watchdog's, into the VM only the watch holds now
-        let fire = {
-            let cancel = cancel.clone();
-            std::thread::spawn(move || cancel.fire())
-        };
-        fire.join().expect("the limit fires");
-        let lua = vm.try_upgrade().expect("the watched VM is there");
-        let error = lua.load("while true do end").exec().unwrap_err().to_string();
-        assert!(error.contains(STOPPED), "{error}");
-        drop(lua);
+        let fire = cancel.clone();
+        std::thread::spawn(move || fire.fire()).join().expect("the limit fires");
+        assert!(vm.try_upgrade().is_some());
+        assert_eq!(lua.eval("while true do end").unwrap_err().to_string(), STOPPED);
         drop(watched);
-        assert!(vm.try_upgrade().is_none(), "the VM goes with its watch");
-        assert!(cancel.vm.lock().unwrap().0.is_null());
-        cancel.fire();
-        // a run outside a threaded job with a time limit is not watched and keeps no handle
-        let lua = mlua::Lua::new();
-        let vm = lua.weak();
-        let unwatched = watch_vm(&lua);
+        lua.eval("for i = 1, 10 do end").unwrap();
+        assert!(watch_vm(&lua).unwrap().is_none());
         drop(lua);
-        assert!(vm.try_upgrade().is_none());
-        drop(unwatched);
+        assert!(vm.try_upgrade().is_none(), "the limit kept a VM alive");
+        cancel.fire();
     }
 
     #[test]

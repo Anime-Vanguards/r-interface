@@ -39,7 +39,7 @@
 
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 
 use super::Input;
 use super::super::{Engine, InstanceId, lua as engine_lua};
@@ -227,13 +227,17 @@ fn module(lua: &Lua, engine: &Rc<Engine>, input: &Input) -> LuaResult<LuaTable> 
         return Ok(module.clone());
     }
     let weak = Rc::downgrade(engine);
-    let call = lua.create_function(move |lua, (name, state, object): (LuaString, String, LuaValue)| {
+    let call = lua.create_action(c"call", move |lua, args| {
+        let name = LuaValue::argument(args, 0)?;
+        let state: String = LuaValue::argument(args, 1)?;
+        let object = LuaValue::argument(args, 2)?;
         let Some(engine) = weak.upgrade() else { return Ok(()) };
         super::super::services::context_actions::call(lua, &engine, &name, &state, object)?;
         Ok(())
     })?;
     let weak = Rc::downgrade(engine);
-    let warn = lua.create_function(move |_, message: String| {
+    let warn = lua.create_action(c"warn", move |_, args| {
+        let message: String = LuaValue::argument(args, 0)?;
         if let Some(engine) = weak.upgrade() {
             engine.warn(message);
         }
@@ -241,16 +245,17 @@ fn module(lua: &Lua, engine: &Rc<Engine>, input: &Input) -> LuaResult<LuaTable> 
     })?;
     // GuiService:GetScreenResolution().Y: the viewport below the top bar inset
     let weak = Rc::downgrade(engine);
-    let small = lua.create_function(move |_, ()| {
+    let small = lua.create_scalar(c"small", move |_, _| {
         Ok(weak.upgrade().is_some_and(|engine| {
             // (the screen as it is now: a resized window's, layout/install.rs resize_screen)
             engine.profile().device.viewport().1 - engine.options.profile.device.topbar_inset() <= 320.0
         }))
     })?;
     let weak = Rc::downgrade(engine);
-    let shown = lua.create_function(move |_, ()| Ok(weak.upgrade().is_some_and(|engine| super::get(&engine).is_none_or(|input| input.touch_controls_shown(&engine)))))?;
+    let shown = lua.create_scalar(c"shown", move |_, _| Ok(weak.upgrade().is_some_and(|engine| super::get(&engine).is_none_or(|input| input.touch_controls_shown(&engine)))))?;
     let weak = Rc::downgrade(engine);
-    let made = lua.create_function(move |_, gui: LuaValue| {
+    let made = lua.create_action(c"made", move |_, args| {
+        let gui = LuaValue::argument(args, 0)?;
         if let (Some(engine), Some(id)) = (weak.upgrade(), engine_lua::instance_id(&gui)) {
             if let Some(input) = super::get(&engine) {
                 input.actions.touch_gui.set(Some(id));
@@ -259,30 +264,30 @@ fn module(lua: &Lua, engine: &Rc<Engine>, input: &Input) -> LuaResult<LuaTable> 
         Ok(())
     })?;
     let shared = engine.lua.borrow().shared.clone();
-    let mut chunk = lua.load(MODULE).set_name("=r-interface.contextactiontouch");
-    if let Some(shared) = shared {
-        chunk = chunk.set_environment(shared);
-    }
-    let module: LuaTable = chunk.call((call, warn, small, shown, made))?;
+    let chunk = match shared {
+        Some(env) => lua.load_in("=r-interface.contextactiontouch", MODULE, &env)?,
+        None => lua.load("=r-interface.contextactiontouch", MODULE)?,
+    };
+    let module: LuaTable = chunk.call_one(&[call.into(), warn.into(), small.into(), shown.into(), made.into()])?.read()?;
     *input.actions.touch.borrow_mut() = Some(module.clone());
     Ok(module)
 }
 
 /// The module's `name` function, if the module was made (nothing to update before the first button)
 fn existing(input: &Input, name: &str) -> Option<LuaFunction> {
-    input.actions.touch.borrow().as_ref().and_then(|module| module.get::<LuaFunction>(name).ok())
+    input.actions.touch.borrow().as_ref().and_then(|module| module.read::<LuaFunction>(name).ok())
 }
 
 /// A button for the action just bound
-pub(super) fn bind(lua: &Lua, engine: &Rc<Engine>, input: &Input, action: &str) -> LuaResult<()> {
-    let bind: LuaFunction = module(lua, engine, input)?.get("Bind")?;
-    bind.call(action)
+pub(super) fn bind(lua: &Lua, engine: &Rc<Engine>, input: &Input, action: &LuaString) -> LuaResult<()> {
+    let bind: LuaFunction = module(lua, engine, input)?.read("Bind")?;
+    bind.call_void(&[action.into()])
 }
 
 /// The action's button goes (unbound, or bound again)
-pub(super) fn unbind(input: &Input, action: &str) -> LuaResult<()> {
+pub(super) fn unbind(input: &Input, action: &LuaString) -> LuaResult<()> {
     match existing(input, "Unbind") {
-        Some(unbind) => unbind.call(action),
+        Some(unbind) => unbind.call_void(&[action.into()]),
         None => Ok(()),
     }
 }
@@ -290,24 +295,24 @@ pub(super) fn unbind(input: &Input, action: &str) -> LuaResult<()> {
 /// Every button goes (UnbindAllActions)
 pub(super) fn clear(input: &Input) -> LuaResult<()> {
     match existing(input, "Clear") {
-        Some(clear) => clear.call(()),
+        Some(clear) => clear.call_void(&[]),
         None => Ok(()),
     }
 }
 
 /// SetTitle / SetImage / SetPosition on a bound action: its button follows
-pub(super) fn update(input: &Input, which: &str, action: &str, value: LuaValue) -> LuaResult<()> {
+pub(super) fn update(input: &Input, which: &str, action: &LuaString, value: LuaValue) -> LuaResult<()> {
     match existing(input, which) {
-        Some(update) => update.call((action, value)),
+        Some(update) => update.call_void(&[action.into(), value]),
         None => Ok(()),
     }
 }
 
 /// GetButton: the button made for `action` (the same instance, also after a script destroyed or moved it); nil when it got
 /// none (bound without one, no free slot, or no button was ever made on this device)
-pub(super) fn button(input: &Input, action: &str) -> LuaResult<LuaValue> {
+pub(super) fn button(input: &Input, action: &LuaString) -> LuaResult<LuaValue> {
     match existing(input, "Button") {
-        Some(button) => button.call(action),
+        Some(button) => button.call_one(&[action.into()]),
         None => Ok(LuaValue::Nil),
     }
 }
@@ -315,7 +320,7 @@ pub(super) fn button(input: &Input, action: &str) -> LuaResult<LuaValue> {
 /// GuiService.TouchControlsEnabled or UserInputService.ModalEnabled changed: the frame is shown or hidden
 pub(super) fn show(engine: &Engine, input: &Input) -> LuaResult<()> {
     match existing(input, "Show") {
-        Some(show) => show.call(input.touch_controls_shown(engine)),
+        Some(show) => show.call_void(&[input.touch_controls_shown(engine).into()]),
         None => Ok(()),
     }
 }

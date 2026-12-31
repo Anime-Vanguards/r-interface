@@ -39,7 +39,7 @@
 
 use std::cell::{OnceCell, RefCell};
 
-use mlua::ObjectLike;
+use r_engine::luau;
 use rbx_dom_weak::types as dom;
 use r_engine::lua::instance_value;
 use r_engine::world::{
@@ -147,7 +147,7 @@ pub enum Pointer {
 #[derive(Default)]
 pub struct Prompts {
     /// Drawing and hit testing have the engine alone. The client's first frame supplies the VM for Translator:Translate.
-    vm: OnceCell<mlua::WeakLua>,
+    vm: OnceCell<luau::WeakLua>,
     tree: RefCell<Option<Tree>>,
     /// The prompts drawn, the shown ones and those still going
     drawn: RefCell<Vec<Drawn>>,
@@ -156,7 +156,7 @@ pub struct Prompts {
 }
 
 impl Prompts {
-    pub(super) fn set_vm(&self, lua: &mlua::Lua) {
+    pub(super) fn set_vm(&self, lua: &luau::Lua) {
         self.vm.get_or_init(|| lua.weak());
     }
 
@@ -169,7 +169,7 @@ impl Prompts {
 struct Translator {
     table: InstanceId,
     locale: String,
-    object: mlua::AnyUserData,
+    object: luau::UserData,
 }
 
 /// A prompt drawn, and how it moves
@@ -543,7 +543,7 @@ impl Drawn {
             self.translator = None;
             return (object, action);
         };
-        let Some(lua) = prompts.vm.get().and_then(mlua::WeakLua::try_upgrade) else { return (object, action) };
+        let Some(lua) = prompts.vm.get().and_then(luau::WeakLua::try_upgrade) else { return (object, action) };
         let Some(player) = engine.world().local_player else { return (object, action) };
         let service_locale = engine.options.profile.localization.roblox_locale_id();
         let mut locale = text_of(engine, player, "LocaleId");
@@ -555,13 +555,17 @@ impl Drawn {
             return (object, action);
         }
         if self.translator.as_ref().is_none_or(|t| t.table != table || t.locale != locale) {
-            let Ok(mlua::Value::UserData(root)) = instance_value(&lua, engine, table) else { return (object, action) };
-            let Ok(translator) = root.call_method("GetTranslator", locale.as_str()) else { return (object, action) };
+            let Ok(luau::Value::UserData(root)) = instance_value(&lua, engine, table) else { return (object, action) };
+            let Ok(translator) = root.field("GetTranslator").and_then(|method| {
+                method.as_function()?.call_one(&[root.into(), lua.create_string(&locale)?.into()])?.read()
+            }) else { return (object, action) };
             self.translator = Some(Translator { table, locale, object: translator });
         }
         let translator = &self.translator.as_ref().unwrap().object;
         let Ok(context) = instance_value(&lua, engine, self.prompt) else { return (object, action) };
-        let translate = |text: String| translator.call_method::<String>("Translate", (context.clone(), text.as_str())).unwrap_or(text);
+        let translate = |text: String| translator.field("Translate").and_then(|method| {
+            method.as_function()?.call_one(&[translator.into(), context.clone(), lua.create_string(&text)?.into()])?.to_str()
+        }).unwrap_or(text);
         (translate(object), translate(action))
     }
 }
@@ -740,17 +744,19 @@ mod tests {
             options.profile.localization.locale_id = Some(player_locale.into());
             options.profile.localization.roblox_locale_id = Some("fr-fr".into());
             let engine = crate::engine::new_engine(options).unwrap();
-            let lua = mlua::Lua::new();
+            let lua = luau::Lua::new().unwrap();
             crate::engine::start_for_test(&lua, &engine).unwrap();
             assert_eq!(text_of(&engine, engine.world().local_player.unwrap(), "LocaleId"), player_locale);
             let shared = engine.lua.borrow().shared_globals().unwrap();
-            let (prompt, configure): (mlua::Value, mlua::Function) = lua.load(setup).set_environment(shared).eval().unwrap();
+            let values = lua.load_in("=Test", setup, &shared).unwrap().call(&[]).unwrap();
+            let prompt = values.first_value();
+            let configure = values[1].as_function().unwrap();
             let id = r_engine::lua::instance_id(&prompt).unwrap();
             let mut drawn = Drawn::new(&ShownPrompt { prompt: id, ..shown(None) }, 0, 0.0);
             let prompts = &engine.gui().prompts;
             prompts.set_vm(&lua);
             let mut check = |auto: bool, explicit: bool, object: &str, action: &str| {
-                configure.call::<()>((auto, explicit)).unwrap();
+                configure.call_void(&[auto.into(), explicit.into()]).unwrap();
                 assert_eq!(drawn.texts(&engine, prompts), (object.to_owned(), action.to_owned()), "{player_locale:?}, auto {auto}, root {explicit}");
             };
             if player_locale == "de-de" {

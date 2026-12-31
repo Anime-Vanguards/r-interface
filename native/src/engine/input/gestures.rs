@@ -38,7 +38,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 
 use super::Cx;
 use crate::engine::{InstanceId, value::Value};

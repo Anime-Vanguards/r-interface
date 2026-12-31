@@ -1,6 +1,6 @@
 // The engine r-interface builds against: r-engine (https://github.com/Anime-Vanguards/r-engine), a cargo git
-// dependency pinned to a commit in native/Cargo.toml (the crate, its profile viewer and, under [patch.crates-io], its
-// vendored Luau VM and mlua-sys: all at the same commit). docs/how-it-works.md "The engine: r-engine".
+// dependency pinned to a commit in native/Cargo.toml along with its profile viewer, Luau binding and
+// vendored VM. See docs/how-it-works.md "The engine: r-engine".
 //
 //   node tools/emulator.mjs status          the pinned commit, the link (if any), the checkout beside this one
 //   node tools/emulator.mjs link [<dir>]    build against a local checkout (default ../r-engine):
@@ -18,8 +18,8 @@
 // package (`package = "..."`) when the repository's crate is called something else. Pins, links and the lock follow the
 // package names. A link is an untracked cargo config, <checkout>/.cargo/config.toml, patching the git dependency with
 // the local path; plain cargo commands in native/ use it too. While linked, Cargo.lock names the
-// emulator as a path package (cargo rewrites it): unlink or pin puts it back. The Luau VM stays the
-// pinned commit's even when linked: a VM change (the emulator's vendor/) needs a pushed commit and a pin.
+// emulator as a path package (cargo rewrites it): unlink or pin puts it back. The binding compiles the
+// linked checkout's vendored VM through its own path dependency.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +34,7 @@ const LOCK = path.join(ROOT, "native", "Cargo.lock");
 const SIBLING = path.resolve(ROOT, "..", "r-engine");
 // The manifest's names for the engine, its profile viewer and the archive reader
 const ENGINE = "r-engine";
+const LUAU = "r-engine-luau";
 const VIEWER = "r-engine-profile-view";
 const ARCHIVE = "r-object-archive";
 
@@ -73,7 +74,7 @@ export function emulatorLink() {
 }
 
 // The files of a linked checkout a build depends on (repo-relative, forward slashes): the package's
-// sources, data and manifest, those of the crates its library is made of, and the vendored Lune crates it compiles
+// sources, data and manifest, those of the crates its library is made of, and the vendored Lune and Luau sources it compiles
 // from its own tree
 export function emulatorSourceFiles(dir = emulatorLink()) {
 	if (!dir) return [];
@@ -88,18 +89,19 @@ export function emulatorSourceFiles(dir = emulatorLink()) {
 			list.push(relative.replaceAll("\\", "/"));
 		}
 	};
-	for (const entry of ["Cargo.toml", "src", "crates", "data", "vendor/lune-roblox", "vendor/lune-utils"]) walk(entry);
+	for (const entry of ["Cargo.toml", "src", "crates", "data", "vendor/lune-roblox", "vendor/luau0-src", "vendor/ustr"]) walk(entry);
 	return list;
 }
 
-// The commit native/Cargo.toml pins (both entries must agree)
-export function pinnedCommit() {
-	const text = fs.readFileSync(MANIFEST, "utf8");
-	const pin = new RegExp(`git = "${emulatorUrl().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}", rev = "([0-9a-f]+)"`, "g");
-	const revs = [...text.matchAll(pin)].map(match => match[1]);
-	if (!revs.length) throw new Error("native/Cargo.toml pins no r-engine commit");
-	if (new Set(revs).size !== 1) throw new Error(`native/Cargo.toml pins two engine commits: ${[...new Set(revs)].join(", ")}`);
-	return revs[0];
+// The commit native/Cargo.toml pins (all engine packages must agree)
+export function pinnedCommit(text = fs.readFileSync(MANIFEST, "utf8")) {
+	const { url, rev } = dependency(text, ENGINE) ?? {};
+	if (!url || !rev) throw new Error("native/Cargo.toml pins no r-engine commit");
+	for (const key of [VIEWER, LUAU, "luau0-src", "ustr"]) {
+		const entry = dependency(text, key);
+		if (entry?.url !== url || entry.rev !== rev) throw new Error(`native/Cargo.toml must pin ${key} to the r-engine repository and commit`);
+	}
+	return rev;
 }
 
 function git(dir, ...args) {
@@ -225,24 +227,38 @@ function link(dir) {
 	if (name !== engine) {
 		throw new Error(`${target} is not a checkout of the engine native/Cargo.toml depends on (package ${engine}${name ? `; that checkout's is ${name}` : ""})`);
 	}
-	fs.mkdirSync(path.dirname(LINK_FILE), { recursive: true });
 	// (the profile viewer, a crate of the same repository, from the same checkout when it has one; cargo patches a
 	// dependency by its package name)
 	const viewer = path.join(target, "profile-view");
+	const binding = path.join(target, "crates", LUAU);
+	if (!fs.existsSync(path.join(binding, "Cargo.toml"))) throw new Error(`${target} has no ${LUAU} binding`);
+	const bindingPackage = dependency(manifest, LUAU)?.package ?? LUAU;
 	const viewerPackage = dependency(manifest, VIEWER)?.package ?? VIEWER;
 	const withViewer = fs.existsSync(path.join(viewer, "Cargo.toml"));
+	fs.mkdirSync(path.dirname(LINK_FILE), { recursive: true });
 	fs.writeFileSync(LINK_FILE, [
 		"# Written by `node tools/emulator.mjs link`: r-interface builds against this r-engine checkout",
 		"# instead of the commit native/Cargo.toml pins (`node tools/emulator.mjs unlink` to go back)",
 		`[patch."${emulatorUrl()}"]`,
 		`${engine} = { path = "${target.replaceAll("\\", "/")}" }`,
+		`${bindingPackage} = { path = "${binding.replaceAll("\\", "/")}" }`,
 		...(withViewer ? [`${viewerPackage} = { path = "${viewer.replaceAll("\\", "/")}" }`] : []),
+		"[patch.crates-io]",
+		`luau0-src = { path = "${path.join(target, "vendor", "luau0-src").replaceAll("\\", "/")}" }`,
+		`ustr = { path = "${path.join(target, "vendor", "ustr").replaceAll("\\", "/")}" }`,
 		"",
 	].join("\n"));
-	// (cargo keeps a locked version that the checkout's does not match, a version bump say, and builds the pinned
-	// commit with only a "patch was not used" warning: the lock is re-resolved onto the checkout)
-	cargo("update", "-p", engine, ...(withViewer ? ["-p", viewerPackage] : []));
-	console.log(`linked ${describeCheckout(target)}; ${settleLock()}`);
+	// A checkout with a different version can leave Cargo using the pinned packages.
+	// Keep the lock intact when the ordinary resolution already uses the local copies.
+	let settled = settleLock();
+	const packages = [engine, bindingPackage, ...(withViewer ? [viewerPackage] : [])];
+	const linked = () => lockPackages(fs.readFileSync(LOCK, "utf8")).filter(entry => packages.includes(entry.name));
+	if (linked().some(entry => entry.source)) {
+		cargo("update", ...packages.flatMap(name => ["-p", name]));
+		settled = settleLock();
+		if (linked().some(entry => entry.source)) throw new Error("Cargo is still using a pinned engine package");
+	}
+	console.log(`linked ${describeCheckout(target)}; ${settled}`);
 }
 
 function unlink() {
@@ -273,7 +289,7 @@ function pin(commit, url) {
 			// (the packages as the new commit names them, read from a checkout of the new repository)
 			const engine = packageAt(checkout, rev, "Cargo.toml");
 			if (!engine) throw new Error(`--url needs a checkout of ${url} at ${checkout} (or linked) that has ${rev.slice(0, 12)}`);
-			text = movedRepository(text, emulatorUrl(), url, { [ENGINE]: engine, [VIEWER]: packageAt(checkout, rev, "profile-view/Cargo.toml") });
+			text = movedRepository(text, emulatorUrl(), url, { [ENGINE]: engine, [LUAU]: packageAt(checkout, rev, "crates/r-engine-luau/Cargo.toml"), [VIEWER]: packageAt(checkout, rev, "profile-view/Cargo.toml") });
 		}
 		fs.writeFileSync(MANIFEST, text);
 		let settled = settleLock();

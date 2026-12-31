@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use rbx_dom_weak::types as dom;
 
 use crate::engine::{
@@ -80,9 +80,9 @@ pub fn install(engine: &Rc<Engine>, behaviors: &mut Behaviors) {
     if let Some(name) = n("GetTextSize") {
         behaviors.add_method(service, name, method(|lua, engine, _, args| {
             let text = match args.get(1) {
-                LuaValue::String(s) => s.as_bytes().to_vec(),
-                value @ (LuaValue::Number(_) | LuaValue::Integer(_)) => {
-                    lua.coerce_string(value.clone())?.map(|s| s.as_bytes().to_vec()).unwrap_or_default()
+                LuaValue::String(s) => s.to_bytes()?,
+                value @ LuaValue::Number(_) => {
+                    lua.coerce_string(value)?.map(|s| s.to_bytes()).transpose()?.unwrap_or_default()
                 }
                 _ => return argument_error(1),
             };

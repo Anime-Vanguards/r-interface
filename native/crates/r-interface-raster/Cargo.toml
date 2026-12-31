@@ -39,7 +39,7 @@ windows-sys.workspace = true
 cc.workspace = true
 
 [dev-dependencies]
-mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-engine-luau = { workspace = true, features = ["luau-asserts"] }
 r-interface-base = { workspace = true, features = ["test-support"] }
 wgpu.workspace = true
 

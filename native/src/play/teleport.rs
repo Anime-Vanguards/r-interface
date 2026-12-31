@@ -23,7 +23,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use serde_json::{Value, json};
 
 use super::{Options, given, without};
@@ -71,14 +71,19 @@ impl Teleports {
         };
         let teleports = self.clone();
         let teleported = lua
-            .create_function(move |_, (place_id, ids, code, server, data): (f64, Vec<f64>, String, String, Option<String>)| Ok(teleports.asked(place_id, ids, &code, &server, data.as_deref())))
+            .create_scalar(c"teleported", move |_, args| {
+                let code: String = LuaValue::argument(args, 2)?;
+                let server: String = LuaValue::argument(args, 3)?;
+                let data: Option<String> = LuaValue::argument(args, 4)?;
+                Ok(teleports.asked(LuaValue::argument(args, 0)?, LuaValue::argument(args, 1)?, &code, &server, data.as_deref()))
+            })
             .map_err(|error| error.to_string())?;
         let studio = engine::cli::studio_teleports(lua)?;
         let arguments = vec![requests.map_or(LuaValue::Nil, LuaValue::Function), LuaValue::Function(teleported), LuaValue::Function(studio)];
-        let handler = run_module(lua, server, HANDLER, "=r-interface.play.teleport", LuaMultiValue::from_vec(arguments))?;
+        let handler = run_module(lua, server, HANDLER, "=r-interface.play.teleport", LuaMultiValue::from(arguments))?;
         let LuaValue::Function(handler) = handler else { return Err("r-interface play's request handler is no function".into()) };
         let on_request = engine::lua::stubs::on_request(lua).ok_or("the server takes no request handler (Context.OnRequest)")?;
-        on_request.call::<()>(handler).map_err(|error| error.to_string())
+        on_request.call_void(&[handler.into()]).map_err(|error| error.to_string())
     }
 
     /// The project's places by place id, read once
@@ -156,7 +161,7 @@ fn run_module(lua: &Lua, engine: &Rc<Engine>, source: &str, name: &str, args: Lu
         engine::instance::create_named(&mut state, &engine.reflection, class, "Requests")
     };
     let env = engine::lua::modules::environment(lua, engine, script).map_err(|error| error.to_string())?;
-    let function = lua.load(source).set_name(name).set_environment(env).into_function().map_err(|error| format!("{name}: {error}"))?;
+    let function = lua.load_in(name, source, &env).map_err(|error| format!("{name}: {error}"))?;
     let call = engine::lua::globals::call(lua, engine, function, args).map_err(|error| error.to_string())?;
     match call.outcome().map_err(|error| error.to_string())? {
         engine::lua::globals::CallOutcome::Finished(values) => Ok(values.into_iter().next().unwrap_or(LuaValue::Nil)),
@@ -377,7 +382,7 @@ end)
         let mut args = engine::cli::parse_command(&engine::cli::with_rojo_project(&options.engine).unwrap()).unwrap();
         args.play = true;
         let teleports = Teleports::new(&options);
-        let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
+        let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
         let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), None).unwrap();
         host.mount(&args).unwrap();
         let mut followed = None;

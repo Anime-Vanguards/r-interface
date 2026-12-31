@@ -1,6 +1,6 @@
 //! Shared fixture host for GUI tests and capture tests that apply deltas to a SceneStore.
 use std::{path::Path, rc::Rc};
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use super::{Engine, session::Session};
 
 pub fn run(lua: &Lua, engine: &Rc<Engine>, source: &str) {
@@ -16,7 +16,7 @@ pub fn mount_fixture(path: &Path, controls: Option<&serde_json::Value>) -> (Lua,
 pub fn mount_fixture_on(path: &Path, size: (f64, f64), background: [f64; 3], controls: Option<&serde_json::Value>) -> (Lua, Rc<Engine>, Session) {
     use super::story;
     let engine = super::new_engine(super::options()).expect("engine");
-    let lua = Lua::new();
+    let lua = Lua::new().unwrap();
     let project = story::mount_project_for_test(&lua, &engine, &story::ProjectSpec::default());
     let source = story::Source { kind: story::SourceKind::Fixture, entry: None, path: path.to_string_lossy().into_owned() };
     let mounted = story::mount(&lua, &engine, &project, Some(&source), 0.0, size, controls).unwrap();
@@ -38,13 +38,12 @@ pub fn full_scene(session: &mut Session, lua: &Lua) -> serde_json::Value {
 
 pub fn global(engine: &Engine, name: &str) -> LuaValue {
     let shared = engine.lua.borrow().shared.clone().unwrap();
-    shared.get::<LuaTable>("_G").unwrap().get(name).unwrap()
+    shared.read::<LuaTable>("_G").unwrap().read(name).unwrap()
 }
 
 pub fn number(engine: &Engine, name: &str) -> f64 {
     match global(engine, name) {
         LuaValue::Number(n) => n,
-        LuaValue::Integer(n) => n as f64,
         other => panic!("{name}: {other:?}"),
     }
 }

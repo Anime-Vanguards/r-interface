@@ -47,7 +47,7 @@ use std::{
     rc::Rc,
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use rbx_dom_weak::types as dom;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value as Json, json};
@@ -452,10 +452,10 @@ pub fn laid_out(engine: &Engine, id: InstanceId) {
 
 fn flow_error(flow: Flow) -> LuaError {
     match flow {
-        Flow::Error(error) => LuaError::runtime(error.message),
+        Flow::Error(error) => LuaError::message(error.message),
         Flow::Fail(error) => error,
-        Flow::Yield => LuaError::runtime("unexpected yield"),
-        Flow::Raised(value) => LuaError::runtime(Flow::raised_text(&value)),
+        Flow::Yield => LuaError::message("unexpected yield"),
+        Flow::Raised(value) => LuaError::message(Flow::raised_text(&value)),
     }
 }
 
@@ -643,10 +643,10 @@ impl Cx<'_> {
     }
 
     /// A Luau datatype constructor (Datatypes.<library>.<function>(...)), for values scripts see
-    pub fn datatype(&self, library: &str, function: &str, args: impl IntoLuaMulti) -> LuaResult<LuaValue> {
-        let datatypes: LuaTable = self.engine.prelude().exports.get("Datatypes")?;
-        let library: LuaTable = datatypes.get(library)?;
-        library.get::<LuaFunction>(function)?.call(args)
+    pub fn datatype(&self, library: &str, function: &str, args: &[LuaValue]) -> LuaResult<LuaValue> {
+        let datatypes: LuaTable = self.engine.prelude().exports.read("Datatypes")?;
+        let library: LuaTable = datatypes.read(library)?;
+        library.read::<LuaFunction>(function)?.call_one(args)
     }
 
     /// Layout.Records[Proxy] (a copy of what the caller needs)
@@ -1139,11 +1139,11 @@ impl Cx<'_> {
         }
         let shared = self.engine.lua.borrow().shared.clone();
         let Some(shared) = shared else { return Ok(None) };
-        let LuaValue::Table(mouse) = shared.raw_get::<LuaValue>("__rInterfaceMouse")? else { return Ok(None) };
+        let LuaValue::Table(mouse) = shared.raw_read::<LuaValue>("__rInterfaceMouse")? else { return Ok(None) };
         let mut signals = FxHashMap::default();
         for name in ["Button1Down", "Button1Up", "Button2Down", "Button2Up", "Move", "Idle", "WheelForward", "WheelBackward", "KeyDown", "KeyUp"] {
-            if let LuaValue::UserData(ud) = mouse.raw_get::<LuaValue>(name)?
-                && let Ok(signal) = ud.borrow::<super::lua::types::LSignal>()
+            if let LuaValue::UserData(ud) = mouse.raw_read::<LuaValue>(name)?
+                && let Ok(signal) = ud.view::<super::lua::types::LSignal>()
             {
                 signals.insert(name, signal.0);
             }
@@ -1168,12 +1168,12 @@ impl Cx<'_> {
         let mouse = self.i.mouse.get();
         let inset = self.inset();
         // (whole px, floored: a touch at fractions reports them floored, measured P6d)
-        legacy.raw_set("X", (mouse.x - self.left()).floor())?;
-        legacy.raw_set("Y", (mouse.y - inset).floor())?;
+        legacy.raw_put("X", (mouse.x - self.left()).floor())?;
+        legacy.raw_put("Y", (mouse.y - inset).floor())?;
         let profile = self.engine.profile();
         let (width, height) = profile.device.safe_size();
-        legacy.raw_set("ViewSizeX", width)?;
-        legacy.raw_set("ViewSizeY", height - profile.device.topbar_inset())?;
+        legacy.raw_put("ViewSizeX", width)?;
+        legacy.raw_put("ViewSizeY", height - profile.device.topbar_inset())?;
         Ok(())
     }
 
@@ -4131,7 +4131,7 @@ pub fn enum_arg(value: &LuaValue) -> Option<EnumItemId> {
 
 fn vector2_lua(lua: &Lua, x: f64, y: f64) -> LuaResult<LuaValue> {
     let vector = crate::engine::lune_roblox::datatypes::types::Vector2::from(dom::Vector2::new(x as f32, y as f32));
-    Ok(LuaValue::UserData(lua.create_userdata(vector)?))
+    Ok(LuaValue::UserData(lua.create_userdata(crate::engine::lune_roblox::tags::VECTOR2, vector)?))
 }
 
 /// The UserInputService:CreateVirtualInput() object: scripted input through the same dispatcher. What it refuses is the
@@ -4247,7 +4247,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             for (index, type_name) in BUTTON_TYPES.iter().enumerate() {
                 let item = engine.reflection.enum_item("UserInputType", type_name);
                 let matches = match wanted {
-                    LuaValue::String(s) => &*s.as_bytes() == type_name.as_bytes(),
+                    LuaValue::String(s) => &*s.bytes()? == type_name.as_bytes(),
                     other => enum_arg(other).is_some() && enum_arg(other) == item,
                 };
                 if matches {
@@ -4304,7 +4304,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             // Measured by STORIES: an edit-mode Studio without input reports Focus
             match &previous {
                 Some(Method::Rust(f)) => f(lua, engine, id, args),
-                Some(Method::Lua(f)) => Ok(f.call::<LuaMultiValue>(args.0.clone())?),
+                Some(Method::Lua(f)) => Ok(f.call(&args.0)?),
                 None => Ok(values([engine.reflection.enum_item("UserInputType", "None").map_or(Ok(LuaValue::Nil), |item| enum_item_value(lua, engine, item))?])),
             }
         }));
@@ -4323,8 +4323,9 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             }
             let weak_input = Rc::downgrade(&i);
             let e = engine.clone();
-            let dispatch = lua.create_function(move |lua, event: LuaValue| {
-                let json: Json = lua.from_value(event)?;
+            let dispatch = lua.create_action(c"dispatch", move |lua, args| {
+                let event: LuaValue = LuaValue::argument(args, 0)?;
+                let json: Json = crate::engine::script_json(lua, &event)?;
                 if let Some(input) = weak_input.upgrade() {
                     input.dispatch(lua, &e, &json)?;
                     // (a script's virtual gamepad input is taken at once, as its keys are: its timing in Studio is not measured)
@@ -4335,17 +4336,18 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
                 Ok(())
             })?;
             let weak_input = Rc::downgrade(&i);
-            let location = lua.create_function(move |_, ()| {
-                Ok(weak_input.upgrade().map_or((0.0, 0.0), |input| input.mouse_location()))
+            let location = lua.create_function(c"location", move |_, _| {
+                let (x, y) = weak_input.upgrade().map_or((0.0, 0.0), |input| input.mouse_location());
+                Ok([x.into(), y.into()].into())
             })?;
-            // (in the environment a game script has: `game`, `Enum` and the base library)
+            // Use the globals a game script sees.
             let shared = engine.lua.borrow().shared.clone();
-            let mut chunk = lua.load(VIRTUAL_INPUT).set_name("=r-interface.input");
-            if let Some(shared) = shared {
-                chunk = chunk.set_environment(shared);
-            }
-            let factory: LuaFunction = chunk.call((dispatch, location, instance_value(lua, engine, service)?))?;
-            Ok(values([factory.call::<LuaValue>(())?]))
+            let chunk = match shared {
+                Some(env) => lua.load_in("=r-interface.input", VIRTUAL_INPUT, &env)?,
+                None => lua.load("=r-interface.input", VIRTUAL_INPUT)?,
+            };
+            let factory = chunk.call_one(&[dispatch.into(), location.into(), instance_value(lua, engine, service)?])?;
+            Ok(values([factory.as_function()?.call_one(&[])?]))
         }));
     }
 
@@ -4429,7 +4431,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             let i = input.clone();
             behaviors.add_method(gui_service, name, method(move |_, _, _, args| {
                 let LuaValue::String(label) = args.get(1) else { return Ok(none()) };
-                let label = Str::new(&label.as_bytes());
+                let label = Str::new(&label.bytes()?);
                 let objects: Vec<InstanceId> = args.0.iter().skip(2).filter_map(super::lua::instance_id).collect();
                 let group = match objects.first() {
                     Some(&first) if parent => navigation::SelectionGroup::Parent(first),
@@ -4445,7 +4447,8 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
         let i = input.clone();
         behaviors.add_method(gui_service, n.RemoveSelectionGroup, method(move |_, _, _, args| {
             if let LuaValue::String(label) = args.get(1) {
-                i.selection_groups.borrow_mut().retain(|(other, _)| other.as_bytes() != &*label.as_bytes());
+                let bytes = label.bytes()?;
+                i.selection_groups.borrow_mut().retain(|(other, _)| other.as_bytes() != &*bytes);
             }
             Ok(none())
         }));
@@ -4546,7 +4549,7 @@ fn install_behaviors(engine: &Rc<Engine>, input: &Rc<Input>) {
             super::layout::update_all(engine);
             // (cast as a client casts them first: `check_arguments` below)
             let point = |index| match args.get(index) {
-                LuaValue::String(text) => lua.coerce_number(LuaValue::String(text.clone())).ok().flatten().unwrap_or(f64::NAN),
+                value @ LuaValue::String(_) => lua.coerce_number(value).ok().flatten().unwrap_or(f64::NAN),
                 _ => args.number(index).unwrap_or(f64::NAN),
             };
             let (given_x, given_y) = (point(1), point(2));

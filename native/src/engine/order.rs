@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use rustc_hash::FxHashMap;
 use serde_json::{Value as Json, json};
 

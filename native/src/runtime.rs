@@ -11,49 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use serde_json::Value;
 use tokio::sync::mpsc as async_channel;
 
 use crate::paths::canonical_path;
-
-type InterruptCallback = unsafe extern "C-unwind" fn(*mut mlua::ffi::lua_State, i32);
-#[derive(Clone, Copy)]
-struct InterruptGate {
-    generation: *const AtomicU64,
-    stopped: *const AtomicBool,
-    /// The generation this VM's story belongs to; zero while a standby VM awaits its story.
-    mounted: *const AtomicU64,
-    slow: InterruptCallback,
-}
-thread_local! {
-    static INTERRUPT_GATE: std::cell::Cell<Option<InterruptGate>> = const { std::cell::Cell::new(None) };
-}
-struct ClearInterruptGate;
-impl Drop for ClearInterruptGate {
-    fn drop(&mut self) {
-        INTERRUPT_GATE.with(|gate| gate.set(None));
-    }
-}
-unsafe extern "C-unwind" fn cancellation_interrupt(state: *mut mlua::ffi::lua_State, gc: i32) {
-    // Like mlua, never raise from a GC interrupt. Its original protected callback still owns
-    // error creation/unwinding; the overwhelmingly common continuing path only reads atomics.
-    if gc >= 0 {
-        return;
-    }
-    crate::luau_profile::sample(state);
-    let gate = INTERRUPT_GATE.with(|gate| gate.get());
-    if let Some(gate) = gate {
-        unsafe {
-            let mounted = (*gate.mounted).load(Ordering::Relaxed);
-            if (*gate.stopped).load(Ordering::Relaxed)
-                || (mounted != 0 && (*gate.generation).load(Ordering::Relaxed) != mounted)
-            {
-                (gate.slow)(state, gc);
-            }
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct RuntimeOptions {
@@ -530,49 +492,24 @@ pub fn storybook_index(options: &RuntimeOptions, stories: &[PathBuf], limit: Dur
     let args = options.launch().and_then(|launch| options.engine_args(&launch, false))?;
     let host = crate::engine::cli::Host::start(&args)?;
     let mounted = Instant::now();
-    host.lua.set_interrupt(move |_| {
-        if mounted.elapsed() > limit {
-            Err(LuaError::runtime("the storybooks took too long to load"))
-        } else {
-            Ok(mlua::VmState::Continue)
-        }
-    });
+    host.lua.set_interrupt(move || {
+        (mounted.elapsed() > limit).then_some("the storybooks took too long to load")
+    }).map_err(|error| error.to_string())?;
     // (the paths the project mounts its files from)
     let stories: Vec<PathBuf> = stories.iter().map(|story| canonical_path(story).unwrap_or_else(|_| story.clone())).collect();
     host.storybooks(&stories)
 }
 
-/// Stops scripts at the Luau VM's safepoints when the story is stopped or switched (the error
-/// comes from mlua's interrupt), and samples the Luau stack for R_INTERFACE_LUAU_PROFILE: the VM's raw
-/// interrupt callback becomes `cancellation_interrupt`, which only reads atomics on the common
-/// path and calls mlua's callback when the story must stop. The gate's pointers stay valid while
-/// the worker owns `generation` / `stopped` / `mounted`; the worker runs one VM at a time.
-fn engine_interrupt(lua: &Lua, generation: &Arc<AtomicU64>, stopped: &Arc<AtomicBool>, mounted: &Arc<AtomicU64>) {
-    let (interrupt_generation, interrupt_stopped, interrupt_mounted) = (generation.clone(), stopped.clone(), mounted.clone());
-    lua.set_interrupt(move |_| {
-        let current = interrupt_mounted.load(Ordering::Relaxed);
-        if interrupt_stopped.load(Ordering::Relaxed) || (current != 0 && interrupt_generation.load(Ordering::Relaxed) != current) {
-            Err(LuaError::runtime("native runtime cancelled"))
-        } else {
-            Ok(mlua::VmState::Continue)
-        }
-    });
-    unsafe {
-        let _ = lua.exec_raw::<()>((), |state| {
-            let callbacks = mlua::ffi::lua_callbacks(state);
-            if let Some(slow) = (*callbacks).interrupt {
-                INTERRUPT_GATE.with(|gate| {
-                    gate.set(Some(InterruptGate {
-                        generation: Arc::as_ptr(generation),
-                        stopped: Arc::as_ptr(stopped),
-                        mounted: Arc::as_ptr(mounted),
-                        slow,
-                    }))
-                });
-                (*callbacks).interrupt = Some(cancellation_interrupt);
-            }
-        });
-    }
+/// The binding polls cancellation outside GC and forwards the active coroutine and GC
+/// notifications to the engine's profiler. A standby has no mounted generation yet.
+fn engine_interrupt(lua: &Lua, generation: &Arc<AtomicU64>, stopped: &Arc<AtomicBool>, mounted: &Arc<AtomicU64>) -> Result<(), String> {
+    let (generation, stopped, mounted) = (generation.clone(), stopped.clone(), mounted.clone());
+    crate::luau_profile::install(lua);
+    lua.set_interrupt(move || {
+        let current = mounted.load(Ordering::Relaxed);
+        (stopped.load(Ordering::Relaxed) || (current != 0 && generation.load(Ordering::Relaxed) != current))
+            .then_some("native runtime cancelled")
+    }).map_err(|error| error.to_string())
 }
 
 /// Where the modules a story required at its last mount are listed (read ahead at the next
@@ -602,7 +539,6 @@ fn run_engine_worker(
     stopped: Arc<AtomicBool>,
 ) {
     use crate::engine::cli::Host;
-    let _interrupt_scope = ClearInterruptGate;
     let _memory = crate::memtrace::scope(crate::memtrace::Tag::Script);
     let _profile = crate::luau_profile::begin();
     let mounted = Arc::new(AtomicU64::new(0));
@@ -614,8 +550,9 @@ fn run_engine_worker(
         Initial::Standby(options, key, fingerprint) => {
             let _ = fingerprint.set(key.fingerprint());
             let host = options.launch().and_then(|launch| options.engine_args(&launch, false)).and_then(|args| Host::start(&args));
-            if let Ok(host) = host {
-                engine_interrupt(&host.lua, &generation, &stopped, &mounted);
+            if let Ok(host) = host
+                && engine_interrupt(&host.lua, &generation, &stopped, &mounted).is_ok()
+            {
                 standby = Some((key, host));
             }
         }
@@ -647,7 +584,10 @@ fn run_engine_worker(
         };
         let host = match standby.take() {
             Some((key, host)) if options.standby_key().as_ref() == Some(&key) => Ok(host),
-            _ => Host::start(&args).inspect(|host| engine_interrupt(&host.lua, &generation, &stopped, &mounted)),
+            _ => Host::start(&args).and_then(|host| {
+                engine_interrupt(&host.lua, &generation, &stopped, &mounted)?;
+                Ok(host)
+            }),
         };
         let mut host = match host {
             Ok(host) => host,

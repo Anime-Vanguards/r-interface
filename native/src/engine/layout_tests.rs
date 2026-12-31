@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 
 use crate::engine::{
     Engine, Options,
@@ -24,7 +24,7 @@ fn start_in(pixel_scale: f64, viewport: Option<(f64, f64)>) -> (Lua, Rc<Engine>)
         options.profile.device.viewport = viewport;
     }
     let engine = crate::engine::new_engine(options).expect("engine");
-    let lua = Lua::new();
+    let lua = Lua::new().unwrap();
     crate::engine::start_for_test(&lua, &engine).expect("start");
     (lua, engine)
 }
@@ -248,8 +248,8 @@ fn non_scroll_parent_move_counts_moved_descendants_not_scroll_moved() {
             Panel.Position = UDim2.fromOffset(X, Y)
         end
     "#;
-    run_script(&lua, &engine, source, "setup failed", &|_, env| env.set("Exports", exports.clone()));
-    let move_panel: LuaFunction = exports.get("move_panel").expect("move_panel fn");
+    run_script(&lua, &engine, source, "setup failed", &|_, env| env.put("Exports", &exports));
+    let move_panel: LuaFunction = exports.read("move_panel").expect("move_panel fn");
     scheduler::run_until(&lua, &engine, 0.1).expect("initial layout");
 
     let before = super::layout::stats_snapshot(&engine);
@@ -257,7 +257,7 @@ fn non_scroll_parent_move_counts_moved_descendants_not_scroll_moved() {
         &lua,
         &engine,
         move_panel,
-        LuaMultiValue::from_vec(vec![LuaValue::Number(40.0), LuaValue::Number(25.0)]),
+        LuaMultiValue::from([LuaValue::Number(40.0), LuaValue::Number(25.0)]),
     )
     .expect("move");
     if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
@@ -280,7 +280,7 @@ fn run_play_job(job: &str, pixel_scale: f64, seconds: f64) -> Vec<String> {
     let mut options = Options { mode: "play".into(), pixel_scale, ..crate::engine::options() };
     options.profile.device.viewport = Some((1200.0, 900.0));
     let engine = crate::engine::new_engine(options).expect("engine");
-    let lua = Lua::new();
+    let lua = Lua::new().unwrap();
     crate::engine::start_for_test(&lua, &engine).expect("start");
     let source = format!(
         "task.spawn(function()\n local function emit(Value) print('EMIT ' .. tostring(Value)) end\n local Result = (function()\n{job}\n end)()\n print('RESULT ' .. tostring(Result))\nend)"

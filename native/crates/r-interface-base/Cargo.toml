@@ -42,7 +42,7 @@ windows-sys.workspace = true
 mimalloc.workspace = true
 
 [dev-dependencies]
-mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-engine-luau = { workspace = true, features = ["luau-asserts"] }
 r-object.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]

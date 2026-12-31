@@ -35,7 +35,7 @@ wgpu.workspace = true
 libmimalloc-sys.workspace = true
 
 [dev-dependencies]
-mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-engine-luau = { workspace = true, features = ["luau-asserts"] }
 r-interface-base = { workspace = true, features = ["test-support"] }
 r-interface-backend = { workspace = true, features = ["test-support"] }
 r-interface-gui = { workspace = true, features = ["test-support"] }
@@ -43,7 +43,6 @@ egui.workspace = true
 gilrs.workspace = true
 winit = { workspace = true, features = ["x11", "wayland"] }
 r-object.workspace = true
-mlua.workspace = true
 rbx_dom_weak.workspace = true
 rbx_binary.workspace = true
 

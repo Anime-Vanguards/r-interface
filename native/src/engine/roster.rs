@@ -18,7 +18,7 @@
 
 use std::{collections::VecDeque, rc::Rc};
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use serde_json::{Map, Value as Json};
 
 use super::{Engine, GuiEngine, Options, export, record::run::SessionCalls, scheduler};
@@ -72,7 +72,7 @@ pub struct Session {
 
 /// The session's clients in roster order (the first, the story's, then the others): each one's VM, engine and user id
 fn clients(lua: &Lua, engine: &Rc<Engine>) -> Vec<(Lua, Rc<Engine>, f64)> {
-    let first = (lua.clone(), engine.clone(), engine.options.profile.identity.user_id());
+    let first = (lua.weak().try_upgrade().expect("live roster VM"), engine.clone(), engine.options.profile.identity.user_id());
     std::iter::once(first).chain(engine.other_clients().into_iter().map(|(lua, engine)| {
         let id = engine.options.profile.identity.user_id();
         (lua, engine, id)
@@ -211,7 +211,7 @@ impl Session {
         }
         drain(&mut queue, &mut failures, due)?;
         self.step_to(lua, engine, until)?;
-        if failures.is_empty() { Ok(()) } else { Err(LuaError::runtime(failures.join("; "))) }
+        if failures.is_empty() { Ok(()) } else { Err(LuaError::message(failures.join("; "))) }
     }
 
     /// After the last frame: the first harness entry that failed, on any side (each failed entry's error line on its side), and a

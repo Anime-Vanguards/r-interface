@@ -28,7 +28,7 @@ use std::{
     rc::Rc,
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use serde_json::{Map, Value as Json, json};
 
 use super::{Cx, Input, Modifiers, clamp};
@@ -1235,8 +1235,7 @@ pub(crate) fn install(behaviors: &mut Behaviors, text_box: ClassId, input: &Rc<I
         let setter: SetterFn = Rc::new(move |lua, engine, id, value| {
             let number = match &value {
                 LuaValue::Number(n) => Some(*n),
-                LuaValue::Integer(n) => Some(*n as f64),
-                LuaValue::String(s) => lua.coerce_number(LuaValue::String(s.clone())).ok().flatten(),
+                LuaValue::String(_) => lua.coerce_number(&value).ok().flatten(),
                 _ => None,
             };
             let Some(number) = number else {

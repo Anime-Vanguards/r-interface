@@ -12,7 +12,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value as Json, json};
 

@@ -61,6 +61,59 @@ pub fn options() -> Options {
     Options { repo: default_repo(), ..Options::default() }
 }
 
+/// JSON exchanged with scripts by the interface. An array part takes precedence over named
+/// fields, holes and non-finite numbers become null, and vectors are triples. Keep the VM's
+/// distinction between empty arrays and objects. Play handles failed conversions with tostring.
+pub fn script_json(lua: &luau::Lua, value: &luau::Value) -> luau::Result<serde_json::Value> {
+    use luau::prelude::*;
+    use serde_json::{Value as Json, json};
+
+    fn marked_array(lua: &Lua, table: &LuaTable) -> LuaResult<bool> {
+        let Some(mt) = table.metatable()? else { return Ok(false) };
+        // The binding exposes the VM's array marker through arrays decoded from JSON.
+        Ok(lua.from_json(&json!([]))?.as_table()?.metatable()? == Some(mt))
+    }
+
+    fn decode(lua: &Lua, value: &LuaValue, path: &mut Vec<LuaTable>) -> LuaResult<Json> {
+        match value {
+            LuaValue::Vector(v) => Ok(json!(v)),
+            LuaValue::Number(n) => {
+                // Preserve signed zero and the integer spelling of exact doubles in i64 range.
+                let i = *n as i64;
+                Ok(if i != i64::MAX && (i as f64).to_bits() == n.to_bits() { Json::from(i) } else { Json::from(*n) })
+            }
+            LuaValue::Table(t) => {
+                if path.len() >= 128 {
+                    return Err(LuaError::message("JSON depth limit"));
+                }
+                if path.contains(t) {
+                    return Err(LuaError::message("recursive JSON table"));
+                }
+                path.push(t.clone());
+                let len = t.raw_len()?;
+                let result = if marked_array(lua, t)? || len > 0 {
+                    let mut array = Vec::new();
+                    for index in 1..=len {
+                        array.push(decode(lua, &t.raw_read(index)?, path)?);
+                    }
+                    Json::Array(array)
+                } else {
+                    let mut object = serde_json::Map::new();
+                    for (key, entry) in t.pairs()? {
+                        object.insert(key.to_str()?, decode(lua, &entry, path)?);
+                    }
+                    Json::Object(object)
+                };
+                path.pop();
+                Ok(result)
+            }
+            _ => lua.to_json(value),
+        }
+    }
+
+    decode(lua, value, &mut Vec::new())
+}
+
 /// The GUI layer's state in an engine (an emulator [`Extension`]): the text port's engine (fonts and
 /// layout caches, made on first use) and runtime/input's (`input::install`). The layout, the LayerCollectors' order and
 /// the rectangles Path2Ds resolve against are the engine's (`Engine::layout`, `engine.gui`).
@@ -176,8 +229,8 @@ impl Drop for EndsEngine {
 /// [`lua::start`] for a unit test: the engine ends with `vm`.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-pub fn start_for_test(vm: &mlua::Lua, engine: &Rc<Engine>) -> mlua::Result<()> {
-    vm.set_app_data(EndsEngine(engine.clone()));
+pub fn start_for_test(vm: &luau::Lua, engine: &Rc<Engine>) -> luau::Result<()> {
+    vm.set_app_data(EndsEngine(engine.clone()))?;
     lua::start(vm, engine)
 }
 
@@ -185,7 +238,7 @@ pub fn start_for_test(vm: &mlua::Lua, engine: &Rc<Engine>) -> mlua::Result<()> {
 /// the environment and the call
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-pub fn start_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, extra: &dyn Fn(&mlua::Lua, &mlua::Table) -> mlua::Result<()>) -> (mlua::Table, lua::globals::Call) {
+pub fn start_script(vm: &luau::Lua, engine: &Rc<Engine>, source: &str, extra: &dyn Fn(&luau::Lua, &luau::Table) -> luau::Result<()>) -> (luau::Table, lua::globals::Call) {
     let script = {
         let mut state = engine.state.borrow_mut();
         let class = engine.reflection.class_id("ModuleScript").unwrap();
@@ -193,14 +246,14 @@ pub fn start_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, extra: &d
     };
     let env = lua::modules::environment(vm, engine, script).expect("environment");
     extra(vm, &env).expect("extra globals");
-    let function = vm.load(source).set_name("=Test").set_environment(env.clone()).into_function().expect("compile");
-    (env, lua::globals::call(vm, engine, function, mlua::MultiValue::new()).expect("call"))
+    let function = vm.load_in("=Test", source, &env).expect("compile");
+    (env, lua::globals::call(vm, engine, function, luau::MultiValue::new()).expect("call"))
 }
 
 /// [`start_script`]'s environment; panics with the script's error after `failed`
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-pub fn run_script(vm: &mlua::Lua, engine: &Rc<Engine>, source: &str, failed: &str, extra: &dyn Fn(&mlua::Lua, &mlua::Table) -> mlua::Result<()>) -> mlua::Table {
+pub fn run_script(vm: &luau::Lua, engine: &Rc<Engine>, source: &str, failed: &str, extra: &dyn Fn(&luau::Lua, &luau::Table) -> luau::Result<()>) -> luau::Table {
     let (env, call) = start_script(vm, engine, source, extra);
     if let lua::globals::CallOutcome::Failed(message, _) = call.outcome().unwrap() {
         panic!("{failed}: {message}");

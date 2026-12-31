@@ -5,6 +5,7 @@
 //! own ([`Waiting`], in the VM's app data) and only JSON crosses. The run counts how many each side has, so a side
 //! with none is never asked.
 
+use r_engine::luau;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
@@ -24,12 +25,14 @@ pub(super) struct Evals {
 }
 
 /// What `call` came to: its values as JSON, its error, or None while its code waits.
-fn result_of(lua: &mlua::Lua, call: &Call) -> Result<Option<Value>> {
-    use mlua::prelude::*;
+fn result_of(lua: &luau::Lua, call: &Call) -> Result<Option<Value>> {
+    use r_engine::luau::prelude::*;
     Ok(match call.outcome().map_err(|error| anyhow!("{error}"))? {
         CallOutcome::Finished(values) => {
-            let tostring: LuaFunction = lua.globals().get("tostring").map_err(|error| anyhow!("{error}"))?;
-            let values: Vec<Value> = values.into_iter().map(|value| lua.from_value::<Value>(value.clone()).unwrap_or_else(|_| tostring.call::<String>(value).map(Value::String).unwrap_or(Value::Null))).collect();
+            let tostring: LuaFunction = lua.globals().and_then(|globals| globals.read("tostring")).map_err(|error| anyhow!("{error}"))?;
+            let values: Vec<Value> = values.into_iter().map(|value| crate::engine::script_json(lua, &value).unwrap_or_else(|_| {
+                tostring.call_one(&[value]).and_then(|result| result.to_str()).map(Value::String).unwrap_or(Value::Null)
+            })).collect();
             Some(json!({"status": "ok", "values": values}))
         }
         CallOutcome::Pending => None,
@@ -38,20 +41,20 @@ fn result_of(lua: &mlua::Lua, call: &Call) -> Result<Option<Value>> {
 }
 
 /// The reply to an eval that made `call` in `lua`: its result, or `yielded` with `id`, under which it is kept.
-pub(super) fn reply_to(lua: &mlua::Lua, call: Call, id: u64) -> Result<Value> {
+pub(super) fn reply_to(lua: &luau::Lua, call: Call, id: u64) -> Result<Value> {
     if let Some(result) = result_of(lua, &call)? {
         return Ok(result);
     }
-    let mut waiting = lua.remove_app_data::<Waiting>().unwrap_or(Waiting(Vec::new()));
+    let mut waiting = lua.remove_app_data::<Waiting>().map_err(|error| anyhow!("{error}"))?.unwrap_or(Waiting(Vec::new()));
     waiting.0.push((id, call));
-    lua.set_app_data(waiting);
+    lua.set_app_data(waiting).map_err(|error| anyhow!("{error}"))?;
     Ok(json!({"status": "yielded", "id": id}))
 }
 
 /// The results of the evals of `lua` that ended since the last call, each with its id. The others stay, or with
 /// `closing` (why their place closes before they end) end with that as their error.
-pub(super) fn take_ended(lua: &mlua::Lua, closing: Option<&str>) -> Vec<Value> {
-    let Some(mut waiting) = lua.remove_app_data::<Waiting>() else { return Vec::new() };
+pub(super) fn take_ended(lua: &luau::Lua, closing: Option<&str>) -> Vec<Value> {
+    let Some(mut waiting) = lua.remove_app_data::<Waiting>().expect("open eval VM") else { return Vec::new() };
     let mut ended = Vec::new();
     waiting.0.retain(|(id, call)| {
         let mut result = match (result_of(lua, call), closing) {
@@ -65,7 +68,7 @@ pub(super) fn take_ended(lua: &mlua::Lua, closing: Option<&str>) -> Vec<Value> {
         false
     });
     if !waiting.0.is_empty() {
-        lua.set_app_data(waiting);
+        lua.set_app_data(waiting).expect("open eval VM");
     }
     ended
 }
@@ -117,6 +120,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn eval_uses_tostring_beyond_128_nested_tables() {
+        if !crate::play::test_process::play("play::evals::tests::eval_uses_tostring_beyond_128_nested_tables") {
+            return;
+        }
+        let mut session = Session::new("evals-depth");
+        let reply = session.eval("client", r#"
+            local t = {}
+            for i = 2, 128 do t = {t} end
+            return t, setmetatable({t}, {__tostring = function() return "too deep" end})
+        "#);
+        let mut value = &reply["values"][0];
+        for _ in 2..=128 {
+            value = &value[0];
+        }
+        assert_eq!(value, &json!({}));
+        assert_eq!(reply["values"][1], "too deep");
+    }
+
     /// Each yielded eval answers in the step it ends in, under its own id, on both sides; one that never ends is never
     /// reported, and the others don't wait for it. The run closes with it waiting.
     #[test]
@@ -126,6 +148,14 @@ mod tests {
         }
         let mut session = Session::new("evals-yielded");
         assert_eq!(session.eval("client", "return 1, 'two'"), json!({"type": "eval", "status": "ok", "values": [1, "two"]}), "one that does not yield is as it was");
+        let reply = session.eval("client", r#"
+            local t = {n = 0/0, v = Vector3.new(1, 2, 3)}
+            local cycle = setmetatable({}, {__tostring = function() return "cycle" end})
+            cycle.self = cycle
+            return nil, false, {}, {t, t}, {1, nil, 3}, {1, other = true}, 1e17, workspace, cycle, nil
+        "#);
+        let t = json!({"n": null, "v": [1.0, 2.0, 3.0]});
+        assert_eq!(reply["values"], json!([null, false, {}, [t, t], [1, null, 3], [1], 100000000000000000_i64, "Workspace", "cycle", null]));
         assert_eq!(session.step(1), json!({"type": "step"}), "and so is a step without one");
 
         assert_eq!(session.eval("client", "task.wait(0.5) return 'late'"), json!({"type": "eval", "status": "yielded", "id": 1}));

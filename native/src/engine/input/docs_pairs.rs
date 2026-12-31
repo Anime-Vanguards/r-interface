@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use r_engine::client_profile::ClientProfile;
 use r_engine::lua::globals::{CallOutcome, call};
 use r_engine::loopback;
@@ -92,7 +92,7 @@ fn begin(lua: &Lua, engine: &Rc<r_engine::Engine>, side: usize, chunk: &str, ind
     };
     let env = r_engine::lua::modules::environment(lua, engine, script).expect("environment");
     hooks(lua, engine, &env, side, index, told).expect("the pair's hooks");
-    let function = lua.load(chunk).set_name("=Case").set_environment(env).into_function().expect("compile");
+    let function = lua.load_in("=Case", chunk, &env).expect("compile");
     let call = call(lua, engine, function, LuaMultiValue::new()).expect("call");
     if let CallOutcome::Failed(message, _) = call.outcome().unwrap() {
         panic!("the {}'s chunk failed: {message}", SIDES[side]);
@@ -109,46 +109,58 @@ fn save(engine: &r_engine::Engine, service: &str, property: &str, kind: &str, it
 
 /// The prelude's hooks
 fn hooks(lua: &Lua, engine: &Rc<r_engine::Engine>, env: &LuaTable, side: usize, index: u32, told: &Told) -> LuaResult<()> {
-    env.raw_set("Side", ["Server", "Client"][side])?;
-    env.raw_set("Only", index + 1)?;
+    env.raw_put("Side", ["Server", "Client"][side])?;
+    env.raw_put("Only", index + 1)?;
     let listed = told.listed.clone();
-    type Listed = (String, String, u32, Option<String>, Option<String>);
-    let register = lua.create_function(move |_, (page, quote, line, known, covers): Listed| {
+    let register = lua.create_action(c"Register", move |_, args| {
+        let page: String = LuaValue::argument(args, 0)?;
+        let quote: String = LuaValue::argument(args, 1)?;
+        let line: u32 = LuaValue::argument(args, 2)?;
+        let known: Option<String> = LuaValue::argument(args, 3)?;
+        let covers: Option<String> = LuaValue::argument(args, 4)?;
         if side == 0 {
             listed.borrow_mut().push((page, quote, line, false, None, known, false, covers, None));
         }
         Ok(())
     })?;
-    env.raw_set("Register", register)?;
+    env.raw_put("Register", register)?;
     let ended = told.ended.clone();
-    let end = lua.create_function(move |_, end: (bool, Option<String>)| {
+    let end = lua.create_action(c"Ended", move |_, args| {
+        let end: (bool, Option<String>) = (LuaValue::argument(args, 0)?, LuaValue::argument(args, 1)?);
         ended.borrow_mut()[side] = Some(end);
         Ok(())
     })?;
-    env.raw_set("Ended", end)?;
+    env.raw_put("Ended", end)?;
     let notes = told.notes.clone();
-    let tell = lua.create_function(move |lua, (name, value): (String, LuaValue)| {
-        let value = lua.from_value(value)?;
+    let tell = lua.create_action(c"Tell", move |lua, args| {
+        let name: String = LuaValue::argument(args, 0)?;
+        let value: LuaValue = LuaValue::argument(args, 1)?;
+        let value = crate::engine::script_json(lua, &value)?;
         notes.borrow_mut().insert(name, value);
         Ok(())
     })?;
-    env.raw_set("Tell", tell)?;
+    env.raw_put("Tell", tell)?;
     let notes = told.notes.clone();
-    let read = lua.create_function(move |lua, name: String| {
+    let read = lua.create_function_one(c"Told", move |lua, args| {
+        let name: String = LuaValue::argument(args, 0)?;
         let value = notes.borrow().get(&name).cloned();
-        value.map_or(Ok(LuaValue::Nil), |value| lua.to_value(&value))
+        value.map_or(Ok(LuaValue::Nil), |value| lua.from_json(&value))
     })?;
-    env.raw_set("Told", read)?;
+    env.raw_put("Told", read)?;
     if let Some(on_request) = r_engine::lua::stubs::on_request(lua).filter(|_| side == 0) {
-        env.raw_set("OnRequest", on_request)?;
+        env.raw_put("OnRequest", on_request)?;
     }
     if side == 0 {
         let server = Rc::downgrade(engine);
-        let saved = lua.create_function(move |_, (service, property, kind, item): (String, String, String, String)| {
-            let engine = server.upgrade().ok_or_else(|| LuaError::runtime("the server is gone"))?;
-            save(&engine, &service, &property, &kind, &item).ok_or_else(|| LuaError::runtime(format!("no {service}.{property} or Enum.{kind}.{item}")))
+        let saved = lua.create_action(c"Saved", move |_, args| {
+            let service: String = LuaValue::argument(args, 0)?;
+            let property: String = LuaValue::argument(args, 1)?;
+            let kind: String = LuaValue::argument(args, 2)?;
+            let item: String = LuaValue::argument(args, 3)?;
+            let engine = server.upgrade().ok_or_else(|| LuaError::message("the server is gone"))?;
+            save(&engine, &service, &property, &kind, &item).ok_or_else(|| LuaError::message(format!("no {service}.{property} or Enum.{kind}.{item}")))
         })?;
-        env.raw_set("Saved", saved)?;
+        env.raw_put("Saved", saved)?;
     }
     Ok(())
 }

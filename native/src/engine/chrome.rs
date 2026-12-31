@@ -59,7 +59,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use mlua::ObjectLike;
+use r_engine::luau;
 use rbx_dom_weak::types as dom;
 use rustc_hash::FxHashMap;
 
@@ -618,9 +618,9 @@ pub fn install(engine: &Rc<Engine>) {
                     let chrome = &engine.gui().chrome;
                     for (name, switch) in [("Chat", &chrome.chat), ("PlayerList", &chrome.player_list), ("Health", &chrome.health), ("Backpack", &chrome.backpack)] {
                         let Some(item) = engine.reflection.enum_item("CoreGuiType", name) else { continue };
-                        let this = args.0.front().cloned().unwrap_or(mlua::Value::Nil);
-                        let asked = Args::new(mlua::MultiValue::from_vec(vec![this, enum_item_value(lua, engine, item)?]));
-                        let on = !matches!(call(&previous_get, lua, engine, id, &asked)?.front(), Some(mlua::Value::Boolean(false)));
+                        let this = args.0.first().cloned().unwrap_or(luau::Value::Nil);
+                        let asked = Args::new(luau::MultiValue::from([this, enum_item_value(lua, engine, item)?]));
+                        let on = !matches!(call(&previous_get, lua, engine, id, &asked)?.first(), Some(luau::Value::Boolean(false)));
                         let mut value = switch.get();
                         let late = frame > 0 && chrome.late.get();
                         // (what it counts from: a call in PreAnimation, PreSimulation or PostSimulation shows in the frame those
@@ -658,7 +658,7 @@ pub fn install(engine: &Rc<Engine>) {
                 let result = call(&previous_core, lua, engine, id, args)?;
                 let name = args.0.get(1).and_then(|value| value.as_string()).map(|text| text.to_string_lossy());
                 if !engine.options.server() && name.as_deref() == Some("TopbarEnabled") {
-                    let on = !matches!(args.0.get(2), Some(mlua::Value::Boolean(false)) | Some(mlua::Value::Nil) | None);
+                    let on = !matches!(args.0.get(2), Some(luau::Value::Boolean(false)) | Some(luau::Value::Nil) | None);
                     let frame = engine.state.borrow().sched.frame;
                     let chrome = &engine.gui().chrome;
                     let mut value = chrome.topbar.get();
@@ -744,10 +744,10 @@ fn see(chrome: &Chrome, state: &State, reflection: &super::Reflection, from: u64
     }
 }
 
-fn call(method: &Method, lua: &mlua::Lua, engine: &Rc<Engine>, id: InstanceId, args: &Args) -> Ret {
+fn call(method: &Method, lua: &luau::Lua, engine: &Rc<Engine>, id: InstanceId, args: &Args) -> Ret {
     match method {
         Method::Rust(f) => f(lua, engine, id, args),
-        Method::Lua(f) => f.call::<mlua::MultiValue>(args.0.clone()).map_err(Flow::from),
+        Method::Lua(f) => f.call(&args.0).map_err(Flow::from),
     }
 }
 
@@ -930,7 +930,7 @@ fn sync_hotbar(engine: &Engine, state: &State) {
 /// a dead Humanoid's keys still equip and unequip; SetCoreGuiEnabled Backpack false takes them away. Every playing client has
 /// them (one without a top bar too: unmeasured); edit mode, a server and a character without a Humanoid none. The hotbar is
 /// not drawn. An error of the calls is logged and the key goes on to the game.
-pub fn hotbar_key(lua: &mlua::Lua, engine: &Rc<Engine>, key: &str) {
+pub fn hotbar_key(lua: &luau::Lua, engine: &Rc<Engine>, key: &str) {
     let Some(slot) = HOTBAR_KEYS.iter().position(|name| *name == key) else { return };
     if engine.options.edit_mode() || engine.options.server() || !engine.gui().chrome.backpack.get().on {
         return;
@@ -941,7 +941,7 @@ pub fn hotbar_key(lua: &mlua::Lua, engine: &Rc<Engine>, key: &str) {
 }
 
 /// [`hotbar_key`]'s equip or unequip of slot `slot`'s tool
-fn select_hotbar_slot(lua: &mlua::Lua, engine: &Rc<Engine>, slot: usize) -> mlua::Result<()> {
+fn select_hotbar_slot(lua: &luau::Lua, engine: &Rc<Engine>, slot: usize) -> luau::Result<()> {
     let (humanoid, tool, held) = {
         let state = engine.state.borrow();
         let reflection = &engine.reflection;
@@ -960,11 +960,11 @@ fn select_hotbar_slot(lua: &mlua::Lua, engine: &Rc<Engine>, slot: usize) -> mlua
         (humanoid, tool, state.dom.at(tool).parent == Some(character))
     };
     // (a client's own call: the tool moves, is gripped and reaches the server as a script's EquipTool does)
-    let mlua::Value::UserData(object) = instance_value(lua, engine, humanoid)? else { return Ok(()) };
+    let luau::Value::UserData(object) = instance_value(lua, engine, humanoid)? else { return Ok(()) };
     if held {
-        object.call_method::<()>("UnequipTools", ())
+        object.field("UnequipTools")?.as_function()?.call_void(&[object.into()])
     } else {
-        object.call_method::<()>("EquipTool", instance_value(lua, engine, tool)?)
+        object.field("EquipTool")?.as_function()?.call_void(&[object.into(), instance_value(lua, engine, tool)?])
     }
 }
 
@@ -1393,7 +1393,7 @@ fn leaderstats(engine: &Engine, chrome: &Chrome) -> Vec<Stat> {
 /// replayed through one table this way; a table that keeps every name fits 25 (OT2, notes/interaction.md "Roblox's own
 /// GUI"). The name kept is the one the stat had when it came: a client does not follow a rename.
 pub struct StatTable<K> {
-    lua: Option<(mlua::Lua, mlua::Table)>,
+    lua: Option<(luau::Lua, luau::Table)>,
     /// The stats in the table now: (the stat, its name when it came)
     pub live: Vec<(K, String)>,
 }
@@ -1407,12 +1407,12 @@ impl<K> Default for StatTable<K> {
 impl<K: Copy + PartialEq> StatTable<K> {
     fn set(&mut self, name: &str, present: bool) {
         if self.lua.is_none() {
-            let lua = mlua::Lua::new();
+            let Ok(lua) = luau::Lua::new() else { return };
             let Ok(table) = lua.create_table() else { return };
             self.lua = Some((lua, table));
         }
         if let Some((_, table)) = &self.lua {
-            let _ = if present { table.raw_set(name, true) } else { table.raw_set(name, mlua::Value::Nil) };
+            let _ = if present { table.raw_put(name, true) } else { table.raw_put(name, luau::Value::Nil) };
         }
     }
 
@@ -1436,16 +1436,18 @@ impl<K: Copy + PartialEq> StatTable<K> {
     /// The table's names in its `pairs` order, sorted by `priority` (higher first) with Luau's table.sort
     pub fn order(&self, priority: &dyn Fn(&str) -> f64) -> Vec<String> {
         let Some((lua, table)) = &self.lua else { return Vec::new() };
-        let names: Vec<String> = table.pairs::<String, mlua::Value>().filter_map(Result::ok).map(|(name, _)| name).collect();
+        let names: Vec<String> = table.pairs().unwrap_or_default().into_iter().filter_map(|(name, _)| name.to_str().ok()).collect();
         let priorities: FxHashMap<String, f64> = names.iter().map(|name| (name.clone(), priority(name))).collect();
-        let sorted = || -> mlua::Result<Vec<String>> {
-            let array = lua.create_sequence_from(names.iter().map(String::as_str))?;
-            let compare = lua.create_function(move |_, (a, b): (String, String)| {
+        let sorted = || -> luau::Result<Vec<String>> {
+            let array = lua.sequence(names.iter().map(String::as_str))?;
+            let compare = lua.create_scalar(c"priority", move |_, args| {
+                let a: String = luau::Value::argument(args, 0)?;
+                let b: String = luau::Value::argument(args, 1)?;
                 Ok(priorities.get(&a).copied().unwrap_or(0.0) > priorities.get(&b).copied().unwrap_or(0.0))
             })?;
-            let sort: mlua::Function = lua.globals().get::<mlua::Table>("table")?.get("sort")?;
-            sort.call::<()>((array.clone(), compare))?;
-            array.sequence_values::<String>().collect()
+            let sort: luau::Function = lua.globals()?.read::<luau::Table>("table")?.read("sort")?;
+            sort.call_void(&[(&array).into(), compare.into()])?;
+            array.sequence::<String>().collect()
         };
         sorted().unwrap_or(names)
     }

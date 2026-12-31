@@ -12,7 +12,7 @@ path = "../../src/crate_gui.rs"
 [features]
 default = ["desktop"]
 desktop = ["r-interface-base/default", "native", "dep:egui", "dep:gilrs", "dep:winit"]
-native = ["r-interface-base/native", "mlua/luau-jit"]
+native = ["r-interface-base/native"]
 web = ["r-interface-base/web"]
 memtrace = ["r-interface-base/memtrace"]
 test-support = ["r-interface-base/test-support"]
@@ -24,7 +24,6 @@ anstyle.workspace = true
 anyhow.workspace = true
 egui = { workspace = true, optional = true }
 gilrs = { workspace = true, optional = true }
-mlua.workspace = true
 r-engine.workspace = true
 r-object-archive.workspace = true
 rbx_dom_weak.workspace = true
@@ -38,7 +37,7 @@ winit = { workspace = true, optional = true, features = ["x11", "wayland"] }
 libmimalloc-sys.workspace = true
 
 [dev-dependencies]
-mlua-sys = { workspace = true, features = ["luau-asserts"] }
+r-engine-luau = { workspace = true, features = ["luau-asserts"] }
 r-interface-base = { workspace = true, features = ["test-support"] }
 rbx_binary.workspace = true
 r-object.workspace = true

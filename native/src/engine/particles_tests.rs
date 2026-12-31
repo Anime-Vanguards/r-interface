@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 
 use super::Particle;
 use crate::engine::{
@@ -15,7 +15,7 @@ use crate::engine::{
 
 fn start() -> (Lua, Rc<Engine>) {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
+    let lua = Lua::new().unwrap();
     crate::engine::start_for_test(&lua, &engine).expect("start");
     (lua, engine)
 }

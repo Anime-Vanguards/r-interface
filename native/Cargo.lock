@@ -290,16 +290,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bstr"
-version = "1.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bb31b46c14244e20ee9984b11bf5c992b91fb6939fea616e3512c8baecdbe5f"
-dependencies = [
- "memchr",
- "serde_core",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -575,18 +565,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
 dependencies = [
  "crossbeam-utils",
-]
-
-[[package]]
-name = "console"
-version = "0.16.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e96a4956774c13c126a8b5af4daa79384f4d826534c95a02d76afb39e2ab64e3"
-dependencies = [
- "encode_unicode",
- "libc",
- "unicode-width",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -989,12 +967,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dunce"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
-
-[[package]]
 name = "ecolor"
 version = "0.33.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1131,12 +1103,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "encode_unicode"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
-
-[[package]]
 name = "encoding_rs"
 version = "0.8.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1174,17 +1140,6 @@ name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
-
-[[package]]
-name = "erased-serde"
-version = "0.4.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2add8a07dd6a8d93ff627029c51de145e12686fbc36ecb298ac22e74cf02dec"
-dependencies = [
- "serde",
- "serde_core",
- "typeid",
-]
 
 [[package]]
 name = "errno"
@@ -2183,7 +2138,7 @@ dependencies = [
 [[package]]
 name = "luau0-src"
 version = "0.22.0+luau751"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "cc",
 ]
@@ -2191,11 +2146,10 @@ dependencies = [
 [[package]]
 name = "lune-roblox"
 version = "0.3.4"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "glam",
- "lune-utils",
- "mlua",
+ "r-engine-luau",
  "rand 0.9.5",
  "rbx_binary 3.0.1",
  "rbx_dom_weak",
@@ -2203,20 +2157,6 @@ dependencies = [
  "rbx_reflection_database 3.0.2+roblox-751",
  "rbx_xml",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "lune-utils"
-version = "0.3.4"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
-dependencies = [
- "console",
- "dunce",
- "mlua",
- "os_str_bytes",
- "parking_lot",
- "path-clean",
- "semver",
 ]
 
 [[package]]
@@ -2324,37 +2264,6 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "mlua"
-version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a7ae6b65bf54b7fdd4cf5b6f44f60862350ebf3fe3779b3a9cc005e7fa14f81"
-dependencies = [
- "bstr",
- "either",
- "erased-serde",
- "futures-util",
- "libc",
- "mlua-sys",
- "num-traits",
- "parking_lot",
- "rustc-hash 2.1.3",
- "serde",
- "serde-value",
-]
-
-[[package]]
-name = "mlua-sys"
-version = "0.13.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
-dependencies = [
- "cc",
- "cfg-if 1.0.5",
- "libc",
- "luau0-src",
- "pkg-config",
 ]
 
 [[package]]
@@ -2819,29 +2728,11 @@ dependencies = [
 
 [[package]]
 name = "ordered-float"
-version = "2.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68f19d67e5a2795c94e73e0bb1cc1a7edeb2e28efd39e2e1c9b7a40c1108b11c"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
-name = "ordered-float"
 version = "5.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c7c9e0d9b23589f26070720bac724174bfec1083e82f7854cdd0267518343c0"
 dependencies = [
  "num-traits",
-]
-
-[[package]]
-name = "os_str_bytes"
-version = "7.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73b489f051c9d2f4299ddf8d55e33c65c86a7b76f49359af15f79ebe541d1595"
-dependencies = [
- "memchr",
 ]
 
 [[package]]
@@ -2914,12 +2805,6 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
-
-[[package]]
-name = "path-clean"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17359afc20d7ab31fdb42bb844c8b3bb1dabd7dcf7e68428492da7f16966fcef"
 
 [[package]]
 name = "percent-encoding"
@@ -3153,7 +3038,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 [[package]]
 name = "r-engine"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "base64 0.13.1",
  "cc",
@@ -3161,17 +3046,13 @@ dependencies = [
  "glam",
  "jsonc-parser",
  "lune-roblox",
- "mlua",
- "mlua-sys",
  "png 0.18.1",
  "r-engine-anim",
  "r-engine-assets",
- "r-engine-base",
  "r-engine-deps",
  "r-engine-engine",
  "r-engine-gui",
  "r-engine-guiserv",
- "r-engine-io",
  "r-engine-kinds",
  "r-engine-luacore",
  "r-engine-lualib",
@@ -3212,11 +3093,10 @@ dependencies = [
 [[package]]
 name = "r-engine-anim"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "glam",
  "lune-roblox",
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "rbx_dom_weak",
@@ -3228,7 +3108,7 @@ dependencies = [
 [[package]]
 name = "r-engine-assets"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "png 0.18.1",
  "r-engine-engine",
@@ -3237,7 +3117,7 @@ dependencies = [
 [[package]]
 name = "r-engine-base"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "glam",
  "num-traits",
@@ -3253,16 +3133,15 @@ dependencies = [
 [[package]]
 name = "r-engine-deps"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "base64 0.13.1",
  "chrono",
  "glam",
  "jsonc-parser",
  "lune-roblox",
- "mlua",
- "mlua-sys",
  "png 0.18.1",
+ "r-engine-luau",
  "r-object-archive 0.37.0",
  "r-object-mesh 0.37.0",
  "rayon",
@@ -3286,12 +3165,11 @@ dependencies = [
 [[package]]
 name = "r-engine-engine"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "chrono",
  "glam",
  "lune-roblox",
- "mlua",
  "r-engine-kinds",
  "r-engine-luacore",
  "r-engine-project",
@@ -3311,11 +3189,10 @@ dependencies = [
 [[package]]
 name = "r-engine-gui"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "glam",
  "lune-roblox",
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "rbx_dom_weak",
@@ -3325,11 +3202,10 @@ dependencies = [
 [[package]]
 name = "r-engine-guiserv"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "chrono",
  "glam",
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "rbx_dom_weak",
@@ -3339,7 +3215,7 @@ dependencies = [
 [[package]]
 name = "r-engine-io"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "r-engine-support",
  "rayon",
@@ -3351,13 +3227,12 @@ dependencies = [
 [[package]]
 name = "r-engine-kinds"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "base64 0.13.1",
  "bytemuck",
  "glam",
  "lune-roblox",
- "mlua",
  "r-engine-project",
  "r-engine-solver",
  "r-engine-vm",
@@ -3375,10 +3250,9 @@ dependencies = [
 [[package]]
 name = "r-engine-luacore"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "lune-roblox",
- "mlua",
  "r-engine-vm",
  "rbx_dom_weak",
  "rustc-hash 2.1.3",
@@ -3387,11 +3261,10 @@ dependencies = [
 [[package]]
 name = "r-engine-lualib"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "glam",
  "lune-roblox",
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "r-engine-luacore",
@@ -3401,12 +3274,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "r-engine-luau"
+version = "0.41.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
+dependencies = [
+ "cc",
+ "luau0-src",
+ "serde_json",
+]
+
+[[package]]
 name = "r-engine-motion"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "glam",
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "r-engine-solver",
@@ -3417,9 +3299,8 @@ dependencies = [
 [[package]]
 name = "r-engine-physics"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "rustc-hash 2.1.3",
@@ -3428,7 +3309,7 @@ dependencies = [
 [[package]]
 name = "r-engine-profile-view"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "fontdue",
  "png 0.18.1",
@@ -3441,7 +3322,7 @@ dependencies = [
 [[package]]
 name = "r-engine-profiler"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "r-engine-support",
  "serde_json",
@@ -3450,7 +3331,7 @@ dependencies = [
 [[package]]
 name = "r-engine-project"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "jsonc-parser",
  "r-engine-base",
@@ -3473,7 +3354,7 @@ dependencies = [
 [[package]]
 name = "r-engine-record"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "base64 0.13.1",
  "glam",
@@ -3492,7 +3373,7 @@ dependencies = [
 [[package]]
 name = "r-engine-run-api"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "r-engine-project",
  "serde_json",
@@ -3501,11 +3382,10 @@ dependencies = [
 [[package]]
 name = "r-engine-script"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "glam",
  "lune-roblox",
- "mlua",
  "r-engine-engine",
  "rustc-hash 2.1.3",
 ]
@@ -3513,12 +3393,11 @@ dependencies = [
 [[package]]
 name = "r-engine-services"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "base64 0.13.1",
  "glam",
  "lune-roblox",
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "r-engine-project",
@@ -3532,7 +3411,7 @@ dependencies = [
 [[package]]
 name = "r-engine-solver"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "glam",
  "r-engine-support",
@@ -3543,23 +3422,21 @@ dependencies = [
 [[package]]
 name = "r-engine-sound"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
- "mlua",
  "r-engine-engine",
 ]
 
 [[package]]
 name = "r-engine-support"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 
 [[package]]
 name = "r-engine-sync"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "rbx_dom_weak",
@@ -3570,10 +3447,9 @@ dependencies = [
 [[package]]
 name = "r-engine-top"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "lune-roblox",
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "r-engine-luacore",
@@ -3594,13 +3470,13 @@ dependencies = [
 [[package]]
 name = "r-engine-vm"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "cc",
  "chrono",
  "glam",
- "mlua",
  "r-engine-base",
+ "r-engine-luau",
  "rbx_dom_weak",
  "rustc-hash 2.1.3",
  "serde",
@@ -3611,11 +3487,10 @@ dependencies = [
 [[package]]
 name = "r-engine-world"
 version = "0.41.0"
-source = "git+https://github.com/Anime-Vanguards/r-engine?rev=67b93c330743623c309b328bf44b493c69cfbe9a#67b93c330743623c309b328bf44b493c69cfbe9a"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "glam",
  "lune-roblox",
- "mlua",
  "r-engine-engine",
  "r-engine-kinds",
  "r-engine-solver",
@@ -3640,11 +3515,10 @@ dependencies = [
  "image",
  "libmimalloc-sys",
  "mimalloc",
- "mlua",
- "mlua-sys",
  "pollster",
  "proc-macro2",
  "r-engine",
+ "r-engine-luau",
  "r-engine-profile-view",
  "r-interface-backend",
  "r-interface-base",
@@ -3673,9 +3547,9 @@ version = "0.36.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "mlua-sys",
  "naga",
  "pollster",
+ "r-engine-luau",
  "r-interface-base",
  "r-interface-test-deps",
  "r-object",
@@ -3693,8 +3567,8 @@ dependencies = [
  "flate2",
  "image",
  "mimalloc",
- "mlua-sys",
  "r-engine",
+ "r-engine-luau",
  "r-interface-test-deps",
  "r-object",
  "r-object-archive 0.37.0",
@@ -3721,10 +3595,9 @@ dependencies = [
  "gilrs",
  "image",
  "libmimalloc-sys",
- "mlua",
- "mlua-sys",
  "pollster",
  "r-engine",
+ "r-engine-luau",
  "r-interface-backend",
  "r-interface-base",
  "r-interface-gui",
@@ -3752,9 +3625,8 @@ dependencies = [
  "egui",
  "gilrs",
  "libmimalloc-sys",
- "mlua",
- "mlua-sys",
  "r-engine",
+ "r-engine-luau",
  "r-interface-base",
  "r-interface-test-deps",
  "r-object",
@@ -3781,10 +3653,9 @@ dependencies = [
  "gilrs",
  "image",
  "libmimalloc-sys",
- "mlua",
- "mlua-sys",
  "pollster",
  "r-engine",
+ "r-engine-luau",
  "r-interface-backend",
  "r-interface-base",
  "r-interface-capture",
@@ -3812,8 +3683,8 @@ dependencies = [
  "bytemuck",
  "cc",
  "image",
- "mlua-sys",
  "r-engine",
+ "r-engine-luau",
  "r-interface-base",
  "r-interface-test-deps",
  "r-object",
@@ -3839,7 +3710,6 @@ dependencies = [
  "either",
  "hashbrown 0.15.5",
  "hashbrown 0.17.1",
- "mlua",
  "naga",
  "smallvec",
  "syn 3.0.6",
@@ -4918,16 +4788,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde-value"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3a1a3341211875ef120e117ea7fd5228530ae7e7036a779fdc9117be6b3282c"
-dependencies = [
- "ordered-float 2.10.1",
- "serde",
-]
-
-[[package]]
 name = "serde_core"
 version = "1.0.228"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5546,12 +5406,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "typeid"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c"
-
-[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5678,6 +5532,7 @@ dependencies = [
 [[package]]
 name = "ustr"
 version = "1.1.0"
+source = "git+https://github.com/Anime-Vanguards/r-engine?rev=152dae11467875ecf0dc41f8875c3dc3db5d3504#152dae11467875ecf0dc41f8875c3dc3db5d3504"
 dependencies = [
  "ahash",
  "byteorder",
@@ -6140,7 +5995,7 @@ dependencies = [
  "ndk-sys",
  "objc",
  "once_cell",
- "ordered-float 5.5.0",
+ "ordered-float",
  "parking_lot",
  "portable-atomic",
  "portable-atomic-util",

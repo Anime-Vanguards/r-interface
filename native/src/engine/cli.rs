@@ -52,7 +52,7 @@ use std::{
     time::Instant,
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use serde_json::{Map, Value as Json, json};
 
 use super::{Engine, Options, export, launch, project, story};
@@ -726,9 +726,9 @@ fn run_with_mode(args: Args, free: bool, mode: BatchMode<'_>) -> Result<i32, Str
     let engine = story_engine(&prepared, &server)?;
     // R_INTERFACE_LUAU_PROFILE=<file>: folded Luau stacks (startup, then frames after the first reply)
     let _profile = crate::luau_profile::begin();
-    let lua = Lua::new();
+    let lua = Lua::new().map_err(|error| error.to_string())?;
     // (a threaded batch job's time limit stops this VM: batch.rs)
-    let watched = super::batch::watch_vm(&lua);
+    let watched = super::batch::watch_vm(&lua).map_err(|error| error.to_string())?;
     interpret(&lua, &engine);
     crate::luau_profile::install(&lua);
     let result = (|| {
@@ -756,19 +756,21 @@ fn run_with_mode(args: Args, free: bool, mode: BatchMode<'_>) -> Result<i32, Str
 /// `rInterface.emit(prefix, value)` (prints `<prefix> <json>` on stdout).
 fn install_test_hooks(lua: &Lua, engine: &Rc<Engine>) -> LuaResult<()> {
     use super::layout;
-    let shared = engine.lua.borrow().shared_globals().ok_or_else(|| LuaError::runtime("engine not started"))?;
+    let shared = engine.lua.borrow().shared_globals().ok_or_else(|| LuaError::message("engine not started"))?;
     let r_interface = lua.create_table()?;
     let e = engine.clone();
     if crate::paths::is_standalone() {
-        r_interface.set("processId", std::process::id())?;
+        r_interface.put("processId", std::process::id())?;
     }
-    r_interface.set("layout", lua.create_function(move |_, ()| {
+    r_interface.put("layout", lua.create_action(c"layout", move |_, _| {
         layout::update_all(&e);
         Ok(())
     })?)?;
     let e = engine.clone();
-    r_interface.set("scene", lua.create_function(move |lua, (roots, presentation): (LuaTable, Option<bool>)| {
-        let roots: Vec<_> = roots.sequence_values::<LuaValue>().filter_map(|v| v.ok()).filter_map(|v| super::lua::instance_id(&v)).collect();
+    r_interface.put("scene", lua.create_function_one(c"scene", move |lua, args| {
+        let roots: LuaTable = LuaValue::argument(args, 0)?;
+        let presentation: Option<bool> = LuaValue::argument(args, 1)?;
+        let roots: Vec<_> = roots.sequence::<LuaValue>().filter_map(|v| v.ok()).filter_map(|v| super::lua::instance_id(&v)).collect();
         let mut cache = export::retained::Retained::new(&e);
         cache.set_presentation(presentation.unwrap_or(false));
         let update = cache.build(&e, &roots);
@@ -779,19 +781,22 @@ fn install_test_hooks(lua: &Lua, engine: &Rc<Engine>) -> LuaResult<()> {
         scene.insert("layers".into(), update.layers.unwrap_or_else(|| Json::Array(Vec::new())));
         scene.insert("fonts".into(), update.fonts.unwrap_or_else(|| Json::Array(Vec::new())));
         scene.insert("images".into(), Json::Array(update.images.into_iter().map(Json::String).collect()));
-        lua.to_value(&Json::Object(scene))
+        lua.from_json(&Json::Object(scene))
     })?)?;
     let e = engine.clone();
-    r_interface.set("id", lua.create_function(move |_, value: LuaValue| {
-        let id = super::lua::instance_id(&value).ok_or_else(|| LuaError::runtime("rInterface.id: not an Instance"))?;
+    r_interface.put("id", lua.create_scalar(c"id", move |_, args| {
+        let value: LuaValue = LuaValue::argument(args, 0)?;
+        let id = super::lua::instance_id(&value).ok_or_else(|| LuaError::message("rInterface.id: not an Instance"))?;
         Ok(e.state.borrow().dom.at(id).serial)
     })?)?;
-    r_interface.set("emit", lua.create_function(|lua, (prefix, value): (String, LuaValue)| {
-        let value: Json = lua.from_value(value)?;
-        println!("{prefix} {}", serde_json::to_string(&value).map_err(LuaError::external)?);
+    r_interface.put("emit", lua.create_action(c"emit", |lua, args| {
+        let prefix: String = LuaValue::argument(args, 0)?;
+        let value: LuaValue = LuaValue::argument(args, 1)?;
+        let value: Json = crate::engine::script_json(lua, &value)?;
+        println!("{prefix} {}", serde_json::to_string(&value).map_err(|error| LuaError::message(error.to_string()))?);
         Ok(())
     })?)?;
-    shared.raw_set("rInterface", r_interface)
+    shared.raw_put("rInterface", r_interface)
 }
 
 /// GuiService's top inset in a play run unless `--topbar-inset` or the client profile gives one: the height of a client's
@@ -952,10 +957,10 @@ fn mount_and_run(
     // Renderer-side phases (frame loop, layout, export) must not take the whole run down
     let frame_loop = match (&project.roster, &args.actions) {
         // (a session of several clients: one timeline by the server's clock from the join, each action to its client)
-        (Some(session), Some(spec)) => story::read_actions(spec).map_err(LuaError::runtime).and_then(|actions| session.run(lua, engine, actions, run_time, asked)),
+        (Some(session), Some(spec)) => story::read_actions(spec).map_err(LuaError::message).and_then(|actions| session.run(lua, engine, actions, run_time, asked)),
         (Some(session), None) => session.step_to(lua, engine, run_time),
         (None, Some(spec)) => story::load_actions(spec)
-            .map_err(LuaError::runtime)
+            .map_err(LuaError::message)
             .and_then(|actions| story::run_timeline(lua, engine, &actions, run_time, asked)),
         (None, None) => super::scheduler::run_until(lua, engine, run_time),
     };
@@ -1034,7 +1039,7 @@ impl Host {
             #[cfg(feature = "native")]
             super::script_assets::load(&engine, args.live_fetches);
         }
-        let lua = Lua::new();
+        let lua = Lua::new().map_err(|error| error.to_string())?;
         interpret(&lua, &engine);
         // (a played place's script functions compile to native code once they are hot, counting the work clock's counts as
         // the interpreter does, so os.clock and every result stay the same: the emulator's modules::jit_scripts;
@@ -1477,7 +1482,7 @@ fn run_once_with(args: &Args, ready: impl FnOnce(&Engine)) -> Result<SceneOutput
     let server = loopback_server_with_prefetch(args, &prepared, &spec, None)?;
     let engine = story_engine(&prepared, &server)?;
     ready(&engine);
-    let lua = Lua::new();
+    let lua = Lua::new().map_err(|error| error.to_string())?;
     interpret(&lua, &engine);
     let result = (|| {
         let project = mount_story_project_with(&lua, &engine, args, &spec, started, server, None)?;
@@ -1609,7 +1614,7 @@ fn loopback_server_with_prefetch(
 /// (play/teleport.rs) takes its place and falls back on it for a teleport it does not follow.
 fn answer_teleports_on(lua: &Lua) -> Result<(), String> {
     let Some(on_request) = super::lua::stubs::on_request(lua) else { return Ok(()) };
-    on_request.call::<()>(studio_teleports(lua)?).map_err(|error| error.to_string())
+    on_request.call_void(&[studio_teleports(lua)?.into()]).map_err(|error| error.to_string())
 }
 
 /// The handler [`answer_teleports_on`] installs, made in `lua` (a server's VM): a Studio play test's answer to a
@@ -1623,7 +1628,7 @@ return function(Request)
 	return nil
 end
 "#;
-    lua.load(HANDLER).set_name("=r-interface play: teleports").eval().map_err(|error| error.to_string())
+    lua.load("=r-interface play: teleports", HANDLER).and_then(|f| f.call_one(&[])).and_then(|v| v.read()).map_err(|error| error.to_string())
 }
 
 /// `--render-client` and the actions' `client` fields checked against the run's clients before anything runs (roster.rs): with
@@ -1831,7 +1836,7 @@ impl Preloaded {
         let target = prepared.target;
         let server = loopback_server_with_prefetch(args, &prepared, &spec, None)?;
         let engine = story_engine(&prepared, &server)?;
-        let lua = Lua::new();
+        let lua = Lua::new().map_err(|error| error.to_string())?;
         interpret(&lua, &engine);
         let project = match mount_story_project_with(&lua, &engine, args, &spec, started, server, None) {
             Ok(project) => project,
@@ -2133,7 +2138,7 @@ fn run_on(
     let mut dispatched = 0;
     let frame_loop = match actions {
         None => super::scheduler::run_until(lua, engine, reached),
-        Some(Err(error)) => Err(LuaError::runtime(error)),
+        Some(Err(error)) => Err(LuaError::message(error)),
         Some(Ok(actions)) => {
             let mut timeline = story::Timeline::new(actions);
             let advanced = timeline.advance(lua, engine, reached, asked, &mut |lua, engine, at| super::scheduler::run_until(lua, engine, at));

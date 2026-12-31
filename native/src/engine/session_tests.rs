@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, path::Path, rc::Rc};
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use serde_json::json;
 
 use super::{
@@ -15,9 +15,9 @@ use super::{
 
 fn start() -> (Lua, Rc<Engine>) {
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
+    let lua = Lua::new().unwrap();
     crate::engine::start_for_test(&lua, &engine).expect("start");
-    engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread());
+    engine.state.borrow_mut().sched.set_main_thread(&lua.current_thread().unwrap());
     (lua, engine)
 }
 
@@ -205,12 +205,12 @@ fn session_stepper_display_cadence() {
         remainder.advance(&lua, &engine, 1.0 / 144.0, Some("display")).unwrap();
     }
     let order: Vec<String> = match global(&engine, "Order") {
-        LuaValue::Table(t) => t.sequence_values::<String>().map(Result::unwrap).collect(),
+        LuaValue::Table(t) => t.sequence::<String>().map(Result::unwrap).collect(),
         other => panic!("{other:?}"),
     };
     assert_eq!(order.join(","), "first,second,nested");
     let times: Vec<f64> = match global(&engine, "Times") {
-        LuaValue::Table(t) => t.sequence_values::<f64>().map(Result::unwrap).collect(),
+        LuaValue::Table(t) => t.sequence::<f64>().map(Result::unwrap).collect(),
         other => panic!("{other:?}"),
     };
     let due = number(&engine, "Due");
@@ -481,7 +481,7 @@ fn flipbook_root(name: &str, stories: &[(&str, &str)]) -> std::path::PathBuf {
 fn mount_flipbook(dir: &Path, file: &str, controls: Option<&serde_json::Value>) -> (Lua, Rc<Engine>, super::session::Session) {
     use super::story;
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
+    let lua = Lua::new().unwrap();
     let spec = story::ProjectSpec { roots: vec![dir.to_string_lossy().into_owned()], ..Default::default() };
     let project = story::mount_project_for_test(&lua, &engine, &spec);
     let path = dir.join("ReplicatedStorage").join("Stories").join(file);
@@ -524,7 +524,7 @@ fn a_storys_handlers_run_as_its_places_signal_behavior_says() {
             spec.snapshots.push(file.to_string_lossy().into_owned());
         }
         let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-        let lua = Lua::new();
+        let lua = Lua::new().unwrap();
         super::story::mount_project_for_test(&lua, &engine, &spec);
         run(
             &lua,
@@ -1110,7 +1110,7 @@ fn the_storybook_index_finds_each_storys_storybook_as_a_mount_does() {
         std::fs::write(path, source).unwrap();
     }
     let engine = crate::engine::new_engine(crate::engine::options()).expect("engine");
-    let lua = Lua::new();
+    let lua = Lua::new().unwrap();
     let spec = story::ProjectSpec { roots: vec![dir.to_string_lossy().into_owned()], ..Default::default() };
     let project = story::mount_project_for_test(&lua, &engine, &spec);
     let mut stories: Vec<std::path::PathBuf> =
@@ -1339,10 +1339,10 @@ fn a_play_sessions_keys_wait_for_the_frames_input_step() {
         assert_ne!(reply["type"], "error", "{reply}");
     };
     frame(&mut host, json!([]));
-    let shared = host.engine.lua.borrow().shared.clone().unwrap().get::<LuaTable>("_G").unwrap();
-    shared.set("Order", "").unwrap();
+    let shared = host.engine.lua.borrow().shared.clone().unwrap().read::<LuaTable>("_G").unwrap();
+    shared.put("Order", "").unwrap();
     frame(&mut host, json!([{"type": "key", "key": "Space", "down": true}]));
-    assert_eq!(shared.get::<String>("Order").unwrap(), "Heartbeat Space RenderStepped ");
+    assert_eq!(shared.read::<String>("Order").unwrap(), "Heartbeat Space RenderStepped ");
     drop(host);
     let _ = std::fs::remove_file(fixture);
 }
@@ -1396,13 +1396,13 @@ fn a_play_sessions_frame_keeps_its_events_in_order() {
         assert_ne!(reply["type"], "error", "{reply}");
     };
     frame(&mut host, json!([{"type": "move", "x": 100, "y": 100}]));
-    let shared = host.engine.lua.borrow().shared.clone().unwrap().get::<LuaTable>("_G").unwrap();
-    shared.set("Order", "").unwrap();
+    let shared = host.engine.lua.borrow().shared.clone().unwrap().read::<LuaTable>("_G").unwrap();
+    shared.put("Order", "").unwrap();
     frame(&mut host, json!([{"type": "key", "key": "LeftShift", "down": true}, {"type": "wheel", "x": 100, "y": 100, "notches": -1}]));
-    assert_eq!(shared.get::<String>("Order").unwrap(), "Heartbeat LeftShift MouseWheel+Shift RenderStepped ");
-    shared.set("Order", "").unwrap();
+    assert_eq!(shared.read::<String>("Order").unwrap(), "Heartbeat LeftShift MouseWheel+Shift RenderStepped ");
+    shared.put("Order", "").unwrap();
     frame(&mut host, json!([{"type": "key", "key": "LeftShift", "down": false}, {"type": "down", "x": 100, "y": 100, "button": 1}]));
-    assert_eq!(shared.get::<String>("Order").unwrap(), "Heartbeat LeftShiftUp MouseButton1 RenderStepped ");
+    assert_eq!(shared.read::<String>("Order").unwrap(), "Heartbeat LeftShiftUp MouseButton1 RenderStepped ");
     drop(host);
     let _ = std::fs::remove_file(fixture);
 }

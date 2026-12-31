@@ -39,7 +39,7 @@ use std::{
     time::Instant,
 };
 
-use mlua::prelude::*;
+use r_engine::luau::prelude::*;
 use serde_json::{Map, Value as Json, json};
 
 use super::{
@@ -565,15 +565,15 @@ impl Session {
     /// The first reply: the controls, whether input is emulated, and the mount diagnostics.
     pub fn ready(&mut self, lua: &Lua) -> LuaResult<Json> {
         let (_, specs) = self.story.controls();
-        let describe: LuaFunction = self.project.host.get("DescribeControls")?;
-        let controls: LuaValue = describe.call(specs)?;
-        let controls: Json = lua.from_value(controls)?;
+        let describe: LuaFunction = self.project.host.read("DescribeControls")?;
+        let controls: LuaValue = describe.call_one(&[specs])?;
+        let controls: Json = crate::engine::script_json(lua, &controls)?;
         let diagnostics = story::diagnostics(&self.engine, &self.project, &self.story, self.run_time);
         // (the lines in `diagnostics.output`; one the reply's own frame writes comes in a later `output`)
         self.output_sent = self.engine.state.borrow().output.entries.len();
         self.style_links = diagnostics["styleLinks"].as_array().into_iter().flatten().filter_map(Json::as_str).map(str::to_string).collect();
         let mut extra = Map::new();
-        if let Some(entries) = self.story.state.get::<Option<Vec<String>>>("StoryEntries")?
+        if let Some(entries) = self.story.state.read::<Option<Vec<String>>>("StoryEntries")?
             && !entries.is_empty()
         {
             extra.insert("entries".into(), json!(entries));
@@ -591,11 +591,10 @@ impl Session {
 
     fn set_control(&mut self, lua: &Lua, path: &Json, value: &Json, strict: bool) -> LuaResult<()> {
         let (controls, specs) = self.story.controls();
-        let set: LuaFunction = self.project.host.get("SetControl")?;
-        let options = LuaSerializeOptions::new().serialize_none_to_null(false).serialize_unit_to_null(false).set_array_metatable(false);
-        let path = lua.to_value_with(path, options)?;
-        let value = lua.to_value_with(value, options)?;
-        set.call::<()>((controls, specs, path, value, strict))
+        let set: LuaFunction = self.project.host.read("SetControl")?;
+        let path = lua.from_json_plain(path)?;
+        let value = lua.from_json_plain(value)?;
+        set.call_void(&[controls, specs, path, value, strict.into()])
     }
 
     /// {"cmd":"frame"}: input events (and control events, which travel with the frame stream so

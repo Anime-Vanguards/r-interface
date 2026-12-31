@@ -80,6 +80,7 @@ pub mod stdio;
 pub mod teleport;
 pub mod window;
 
+use r_engine::luau;
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
@@ -1065,8 +1066,8 @@ fn save_prefetch_list(path: &Path, files: &[String]) {
 /// Compiled `--boot-ready` predicate running in its own isolated read-only Luau VM so polling it
 /// never allocates in the game's VM heap, shifts its GC threshold, or mutates work/cold-touch state.
 struct BootReady {
-    func: mlua::Function,
-    _lua: mlua::Lua,
+    func: luau::Function,
+    _lua: luau::Lua,
 }
 
 #[derive(Clone)]
@@ -1092,75 +1093,75 @@ struct ReadOnlyEnumItem {
     id: engine::reflection::EnumItemId,
 }
 
-fn readonly_wrap(lua: &mlua::Lua, engine: &Rc<Engine>, id: Option<engine::InstanceId>) -> mlua::Result<mlua::Value> {
+fn readonly_wrap(lua: &luau::Lua, engine: &Rc<Engine>, id: Option<engine::InstanceId>) -> luau::Result<luau::Value> {
     match id {
-        Some(found) => Ok(mlua::Value::UserData(lua.create_userdata(ReadOnlyInstance { engine: engine.clone(), id: found })?)),
-        None => Ok(mlua::Value::Nil),
+        Some(found) => Ok(luau::Value::UserData(lua.create_userdata(BOOT_INSTANCE, ReadOnlyInstance { engine: engine.clone(), id: found })?)),
+        None => Ok(luau::Value::Nil),
     }
 }
 
-fn readonly_vec2(lua: &mlua::Lua, x: f64, y: f64) -> mlua::Result<mlua::Value> {
+fn readonly_vec2(lua: &luau::Lua, x: f64, y: f64) -> luau::Result<luau::Value> {
     let tbl = lua.create_table_with_capacity(0, 2)?;
-    tbl.raw_set("X", x)?;
-    tbl.raw_set("Y", y)?;
-    Ok(mlua::Value::Table(tbl))
+    tbl.raw_put("X", x)?;
+    tbl.raw_put("Y", y)?;
+    Ok(luau::Value::Table(tbl))
 }
 
-fn readonly_value_to_lua(lua: &mlua::Lua, engine: &Rc<Engine>, dom: &engine::dom::Dom, value: Option<&engine::Value>) -> mlua::Result<mlua::Value> {
+fn readonly_value_to_lua(lua: &luau::Lua, engine: &Rc<Engine>, dom: &engine::dom::Dom, value: Option<&engine::Value>) -> luau::Result<luau::Value> {
     match value {
-        None | Some(engine::Value::Nil | engine::Value::NoInstance) => Ok(mlua::Value::Nil),
-        Some(engine::Value::Bool(b)) => Ok(mlua::Value::Boolean(*b)),
-        Some(engine::Value::Number(n)) => Ok(mlua::Value::Number(*n)),
-        Some(engine::Value::String(s)) => Ok(mlua::Value::String(lua.create_string(s.as_bytes())?)),
-        Some(engine::Value::EnumItem(id)) => Ok(mlua::Value::UserData(lua.create_userdata(ReadOnlyEnumItem {
+        None | Some(engine::Value::Nil | engine::Value::NoInstance) => Ok(luau::Value::Nil),
+        Some(engine::Value::Bool(b)) => Ok(luau::Value::Boolean(*b)),
+        Some(engine::Value::Number(n)) => Ok(luau::Value::Number(*n)),
+        Some(engine::Value::String(s)) => Ok(luau::Value::String(lua.create_string(s.as_bytes())?)),
+        Some(engine::Value::EnumItem(id)) => Ok(luau::Value::UserData(lua.create_userdata(BOOT_ENUM_ITEM, ReadOnlyEnumItem {
             reflection: engine.reflection.clone(),
             id: *id,
         })?)),
         Some(engine::Value::Instance(target)) => {
             if dom.get(*target).is_some() {
-                Ok(mlua::Value::UserData(lua.create_userdata(ReadOnlyInstance { engine: engine.clone(), id: *target })?))
+                Ok(luau::Value::UserData(lua.create_userdata(BOOT_INSTANCE, ReadOnlyInstance { engine: engine.clone(), id: *target })?))
             } else {
-                Ok(mlua::Value::Nil)
+                Ok(luau::Value::Nil)
             }
         }
         Some(engine::Value::Vector2(v)) => readonly_vec2(lua, f64::from(v.x), f64::from(v.y)),
         Some(engine::Value::Vector3(v)) => {
             let tbl = lua.create_table_with_capacity(0, 3)?;
-            tbl.raw_set("X", f64::from(v.x))?;
-            tbl.raw_set("Y", f64::from(v.y))?;
-            tbl.raw_set("Z", f64::from(v.z))?;
-            Ok(mlua::Value::Table(tbl))
+            tbl.raw_put("X", f64::from(v.x))?;
+            tbl.raw_put("Y", f64::from(v.y))?;
+            tbl.raw_put("Z", f64::from(v.z))?;
+            Ok(luau::Value::Table(tbl))
         }
         Some(engine::Value::Color3(c)) => {
             let tbl = lua.create_table_with_capacity(0, 3)?;
-            tbl.raw_set("R", f64::from(c.r))?;
-            tbl.raw_set("G", f64::from(c.g))?;
-            tbl.raw_set("B", f64::from(c.b))?;
-            Ok(mlua::Value::Table(tbl))
+            tbl.raw_put("R", f64::from(c.r))?;
+            tbl.raw_put("G", f64::from(c.g))?;
+            tbl.raw_put("B", f64::from(c.b))?;
+            Ok(luau::Value::Table(tbl))
         }
         Some(engine::Value::UDim(u)) => {
             let tbl = lua.create_table_with_capacity(0, 2)?;
-            tbl.raw_set("Scale", f64::from(u.scale))?;
-            tbl.raw_set("Offset", u.offset)?;
-            Ok(mlua::Value::Table(tbl))
+            tbl.raw_put("Scale", f64::from(u.scale))?;
+            tbl.raw_put("Offset", u.offset)?;
+            Ok(luau::Value::Table(tbl))
         }
         Some(engine::Value::UDim2(u)) => {
             let x = lua.create_table_with_capacity(0, 2)?;
-            x.raw_set("Scale", f64::from(u.x.scale))?;
-            x.raw_set("Offset", u.x.offset)?;
+            x.raw_put("Scale", f64::from(u.x.scale))?;
+            x.raw_put("Offset", u.x.offset)?;
             let y = lua.create_table_with_capacity(0, 2)?;
-            y.raw_set("Scale", f64::from(u.y.scale))?;
-            y.raw_set("Offset", u.y.offset)?;
+            y.raw_put("Scale", f64::from(u.y.scale))?;
+            y.raw_put("Offset", u.y.offset)?;
             let tbl = lua.create_table_with_capacity(0, 2)?;
-            tbl.raw_set("X", x)?;
-            tbl.raw_set("Y", y)?;
-            Ok(mlua::Value::Table(tbl))
+            tbl.raw_put("X", x)?;
+            tbl.raw_put("Y", y)?;
+            Ok(luau::Value::Table(tbl))
         }
         Some(engine::Value::Content(content)) => match content.uri() {
-            Some(uri) => Ok(mlua::Value::String(lua.create_string(uri.as_bytes())?)),
-            None => Ok(mlua::Value::Nil),
+            Some(uri) => Ok(luau::Value::String(lua.create_string(uri.as_bytes())?)),
+            None => Ok(luau::Value::Nil),
         },
-        Some(_) => Ok(mlua::Value::Nil),
+        Some(_) => Ok(luau::Value::Nil),
     }
 }
 
@@ -1177,271 +1178,339 @@ fn readonly_find_ancestor(dom: &engine::dom::Dom, id: engine::InstanceId, matche
     None
 }
 
-impl mlua::UserData for ReadOnlyEnumRoot {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_meta_method(mlua::MetaMethod::Index, |lua, this, name: String| {
-            if this.reflection.enum_id(&name).is_some() {
-                Ok(mlua::Value::UserData(lua.create_userdata(ReadOnlyEnumType {
-                    reflection: this.reflection.clone(),
-                    name,
-                })?))
-            } else {
-                Ok(mlua::Value::Nil)
-            }
-        });
-    }
+// These tags are local to the isolated predicate VM.
+const BOOT_INSTANCE: u8 = 1;
+const BOOT_ENUM_ROOT: u8 = 2;
+const BOOT_ENUM_TYPE: u8 = 3;
+const BOOT_ENUM_ITEM: u8 = 4;
+
+fn receiver<T: 'static>(args: &[luau::Value]) -> luau::Result<luau::View<'_, T>> {
+    args.first().unwrap_or(&luau::Value::Nil).as_userdata()?.view()
 }
 
-impl mlua::UserData for ReadOnlyEnumType {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_meta_method(mlua::MetaMethod::Index, |lua, this, item: String| {
-            if let Some(id) = this.reflection.enum_item(&this.name, &item) {
-                Ok(mlua::Value::UserData(lua.create_userdata(ReadOnlyEnumItem {
-                    reflection: this.reflection.clone(),
-                    id,
-                })?))
-            } else {
-                Ok(mlua::Value::Nil)
-            }
-        });
+fn boot_string(lua: &luau::Lua, args: &[luau::Value]) -> luau::Result<String> {
+    if let Some(value @ luau::Value::Number(_)) = args.get(1)
+        && let Some(text) = lua.coerce_string(value)?
+    {
+        return text.to_str();
     }
+    luau::Value::argument(args, 1)
 }
 
-impl mlua::UserData for ReadOnlyEnumItem {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_meta_method(mlua::MetaMethod::Eq, |_, this, other: mlua::AnyUserData| {
-            Ok(other.borrow::<ReadOnlyEnumItem>().is_ok_and(|o| o.id == this.id))
-        });
-        methods.add_meta_method(mlua::MetaMethod::ToString, |_, this, ()| Ok(this.reflection.enum_item_path(this.id)));
-        methods.add_meta_method(mlua::MetaMethod::Index, |lua, this, key: String| {
-            let info = this.reflection.enum_item_info(this.id);
-            match key.as_str() {
-                "Name" => Ok(mlua::Value::String(lua.create_string(info.name.as_bytes())?)),
-                "Value" => Ok(mlua::Value::Number(info.value)),
-                "EnumType" => Ok(mlua::Value::UserData(lua.create_userdata(ReadOnlyEnumType {
-                    reflection: this.reflection.clone(),
-                    name: this.reflection.enum_item_type_name(this.id).to_string(),
-                })?)),
-                _ => Ok(mlua::Value::Nil),
-            }
-        });
-    }
+fn boot_metatable(lua: &luau::Lua) -> luau::Result<luau::Table> {
+    let mt = lua.create_table()?;
+    mt.raw_put("__metatable", false)?;
+    Ok(mt)
 }
 
-impl mlua::UserData for ReadOnlyInstance {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        for name in ["GetService", "FindService"] {
-            methods.add_method(name, |lua, this, class_name: String| {
-                let state = this.engine.state.borrow();
-                let found = state.dom.get(this.id).and_then(|inst| {
-                    inst.children.iter().copied().find(|&child| {
-                        state.dom.get(child).is_some_and(|c| {
-                            this.engine.reflection.class(c.class).name.as_ref() == class_name || c.name.as_bytes() == class_name.as_bytes()
-                        })
-                    })
-                });
-                readonly_wrap(lua, &this.engine, found)
-            });
+fn install_boot_globals(lua: &luau::Lua, engine: &Rc<Engine>) -> luau::Result<()> {
+    install_boot_enums(lua)?;
+    install_boot_instances(lua)?;
+    let game_id = engine.state.borrow().collection.game.unwrap_or_else(|| engine.world().game);
+    let globals = lua.globals()?;
+    globals.put("game", readonly_wrap(lua, engine, Some(game_id))?)?;
+    globals.put("workspace", readonly_wrap(lua, engine, Some(engine.world().workspace))?)?;
+    globals.put("Enum", lua.create_userdata(BOOT_ENUM_ROOT, ReadOnlyEnumRoot { reflection: engine.reflection.clone() })?)
+}
+
+fn install_boot_enums(lua: &luau::Lua) -> luau::Result<()> {
+    let mt = boot_metatable(lua)?;
+    mt.raw_put("__index", lua.create_scalar(c"__index", move |lua, args| {
+        let this = receiver::<ReadOnlyEnumRoot>(args)?;
+        let name = boot_string(lua, args)?;
+        if this.reflection.enum_id(&name).is_some() {
+            Ok(luau::Value::UserData(lua.create_userdata(BOOT_ENUM_TYPE, ReadOnlyEnumType {
+                reflection: this.reflection.clone(),
+                name,
+            })?))
+        } else {
+            Ok(luau::Value::Nil)
         }
-        methods.add_method("FindFirstChild", |lua, this, (name, recursive): (String, Option<bool>)| {
-            let state = this.engine.state.borrow();
-            let found = if state.dom.get(this.id).is_none() {
-                None
-            } else if recursive.unwrap_or(false) {
-                state.dom.descendants_where(this.id, |inst| inst.name.as_bytes() == name.as_bytes()).first().copied()
-            } else {
-                state.dom.find_child(this.id, name.as_bytes())
-            };
-            readonly_wrap(lua, &this.engine, found)
-        });
-        methods.add_method("FindFirstChildOfClass", |lua, this, class_name: String| {
-            let state = this.engine.state.borrow();
-            let found = if state.dom.get(this.id).is_none() {
-                None
-            } else {
-                this.engine.reflection.class_id(&class_name).and_then(|cid| state.dom.find_child_of_class(this.id, cid))
-            };
-            readonly_wrap(lua, &this.engine, found)
-        });
-        methods.add_method("FindFirstChildWhichIsA", |lua, this, (class_name, recursive): (String, Option<bool>)| {
-            let state = this.engine.state.borrow();
-            let found = if state.dom.get(this.id).is_none() {
-                None
-            } else if recursive.unwrap_or(false) {
-                state.dom.descendants_where(this.id, |inst| this.engine.reflection.is_a(inst.class, &class_name)).first().copied()
-            } else {
-                state.dom.at(this.id).children.iter().copied().find(|&child| {
-                    state.dom.get(child).is_some_and(|inst| this.engine.reflection.is_a(inst.class, &class_name))
+    })?)?;
+    lua.register_userdata::<ReadOnlyEnumRoot>(BOOT_ENUM_ROOT, &mt)?;
+    let mt = boot_metatable(lua)?;
+    mt.raw_put("__index", lua.create_scalar(c"__index", move |lua, args| {
+        let this = receiver::<ReadOnlyEnumType>(args)?;
+        let item = boot_string(lua, args)?;
+        if let Some(id) = this.reflection.enum_item(&this.name, &item) {
+            Ok(luau::Value::UserData(lua.create_userdata(BOOT_ENUM_ITEM, ReadOnlyEnumItem {
+                reflection: this.reflection.clone(),
+                id,
+            })?))
+        } else {
+            Ok(luau::Value::Nil)
+        }
+    })?)?;
+    lua.register_userdata::<ReadOnlyEnumType>(BOOT_ENUM_TYPE, &mt)?;
+    let mt = boot_metatable(lua)?;
+    mt.raw_put("__eq", lua.create_scalar(c"__eq", move |_, args| {
+        let this = receiver::<ReadOnlyEnumItem>(args)?;
+        let other: luau::UserData = luau::Value::argument(args, 1)?;
+        Ok(other.view::<ReadOnlyEnumItem>().is_ok_and(|o| o.id == this.id))
+    })?)?;
+    mt.raw_put("__tostring", lua.create_scalar(c"__tostring", move |_, args| {
+        let this = receiver::<ReadOnlyEnumItem>(args)?;
+        Ok(this.reflection.enum_item_path(this.id))
+    })?)?;
+    mt.raw_put("__index", lua.create_scalar(c"__index", move |lua, args| {
+        let this = receiver::<ReadOnlyEnumItem>(args)?;
+        let key = boot_string(lua, args)?;
+        let info = this.reflection.enum_item_info(this.id);
+        match key.as_str() {
+            "Name" => Ok(luau::Value::String(lua.create_string(info.name.as_bytes())?)),
+            "Value" => Ok(luau::Value::Number(info.value)),
+            "EnumType" => Ok(luau::Value::UserData(lua.create_userdata(BOOT_ENUM_TYPE, ReadOnlyEnumType {
+                reflection: this.reflection.clone(),
+                name: this.reflection.enum_item_type_name(this.id).to_string(),
+            })?)),
+            _ => Ok(luau::Value::Nil),
+        }
+    })?)?;
+    lua.register_userdata::<ReadOnlyEnumItem>(BOOT_ENUM_ITEM, &mt)?;
+    Ok(())
+}
+
+fn install_boot_instances(lua: &luau::Lua) -> luau::Result<()> {
+    let methods = lua.create_table()?;
+    methods.raw_put("GetService", lua.create_scalar(c"GetService", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let class_name = boot_string(lua, args)?;
+        let state = this.engine.state.borrow();
+        let found = state.dom.get(this.id).and_then(|inst| {
+            inst.children.iter().copied().find(|&child| {
+                state.dom.get(child).is_some_and(|c| {
+                    this.engine.reflection.class(c.class).name.as_ref() == class_name || c.name.as_bytes() == class_name.as_bytes()
                 })
-            };
-            readonly_wrap(lua, &this.engine, found)
+            })
         });
-        methods.add_method("FindFirstAncestor", |lua, this, name: String| {
-            let found = readonly_find_ancestor(&this.engine.state.borrow().dom, this.id, |inst| inst.name.as_bytes() == name.as_bytes());
-            readonly_wrap(lua, &this.engine, found)
-        });
-        methods.add_method("FindFirstAncestorOfClass", |lua, this, class_name: String| {
-            let found = readonly_find_ancestor(&this.engine.state.borrow().dom, this.id, |inst| this.engine.reflection.class(inst.class).name.as_ref() == class_name);
-            readonly_wrap(lua, &this.engine, found)
-        });
-        methods.add_method("FindFirstAncestorWhichIsA", |lua, this, class_name: String| {
-            let found = readonly_find_ancestor(&this.engine.state.borrow().dom, this.id, |inst| this.engine.reflection.is_a(inst.class, &class_name));
-            readonly_wrap(lua, &this.engine, found)
-        });
-        methods.add_method("GetChildren", |lua, this, ()| {
-            let state = this.engine.state.borrow();
-            let children = state.dom.get(this.id).map_or(&[][..], |inst| inst.children.slice());
-            let tbl = lua.create_table_with_capacity(children.len(), 0)?;
-            for (idx, &child) in children.iter().enumerate() {
-                tbl.raw_set(idx + 1, lua.create_userdata(ReadOnlyInstance { engine: this.engine.clone(), id: child })?)?;
+        readonly_wrap(lua, &this.engine, found)
+    })?)?;
+    methods.raw_put("FindService", methods.raw_lookup("GetService")?)?;
+    methods.raw_put("FindFirstChild", lua.create_scalar(c"FindFirstChild", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let name = boot_string(lua, args)?;
+        let recursive: Option<bool> = luau::Value::argument(args, 2)?;
+        let state = this.engine.state.borrow();
+        let found = if state.dom.get(this.id).is_none() {
+            None
+        } else if recursive.unwrap_or(false) {
+            state.dom.descendants_where(this.id, |inst| inst.name.as_bytes() == name.as_bytes()).first().copied()
+        } else {
+            state.dom.find_child(this.id, name.as_bytes())
+        };
+        readonly_wrap(lua, &this.engine, found)
+    })?)?;
+    methods.raw_put("FindFirstChildOfClass", lua.create_scalar(c"FindFirstChildOfClass", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let class_name = boot_string(lua, args)?;
+        let state = this.engine.state.borrow();
+        let found = if state.dom.get(this.id).is_none() {
+            None
+        } else {
+            this.engine.reflection.class_id(&class_name).and_then(|cid| state.dom.find_child_of_class(this.id, cid))
+        };
+        readonly_wrap(lua, &this.engine, found)
+    })?)?;
+    methods.raw_put("FindFirstChildWhichIsA", lua.create_scalar(c"FindFirstChildWhichIsA", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let class_name = boot_string(lua, args)?;
+        let recursive: Option<bool> = luau::Value::argument(args, 2)?;
+        let state = this.engine.state.borrow();
+        let found = if state.dom.get(this.id).is_none() {
+            None
+        } else if recursive.unwrap_or(false) {
+            state.dom.descendants_where(this.id, |inst| this.engine.reflection.is_a(inst.class, &class_name)).first().copied()
+        } else {
+            state.dom.at(this.id).children.iter().copied().find(|&child| {
+                state.dom.get(child).is_some_and(|inst| this.engine.reflection.is_a(inst.class, &class_name))
+            })
+        };
+        readonly_wrap(lua, &this.engine, found)
+    })?)?;
+    methods.raw_put("FindFirstAncestor", lua.create_scalar(c"FindFirstAncestor", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let name = boot_string(lua, args)?;
+        let found = readonly_find_ancestor(&this.engine.state.borrow().dom, this.id, |inst| inst.name.as_bytes() == name.as_bytes());
+        readonly_wrap(lua, &this.engine, found)
+    })?)?;
+    methods.raw_put("FindFirstAncestorOfClass", lua.create_scalar(c"FindFirstAncestorOfClass", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let class_name = boot_string(lua, args)?;
+        let found = readonly_find_ancestor(&this.engine.state.borrow().dom, this.id, |inst| this.engine.reflection.class(inst.class).name.as_ref() == class_name);
+        readonly_wrap(lua, &this.engine, found)
+    })?)?;
+    methods.raw_put("FindFirstAncestorWhichIsA", lua.create_scalar(c"FindFirstAncestorWhichIsA", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let class_name = boot_string(lua, args)?;
+        let found = readonly_find_ancestor(&this.engine.state.borrow().dom, this.id, |inst| this.engine.reflection.is_a(inst.class, &class_name));
+        readonly_wrap(lua, &this.engine, found)
+    })?)?;
+    methods.raw_put("GetChildren", lua.create_scalar(c"GetChildren", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let state = this.engine.state.borrow();
+        let children = state.dom.get(this.id).map_or(&[][..], |inst| inst.children.slice());
+        let tbl = lua.create_table_with_capacity(children.len(), 0)?;
+        for (idx, &child) in children.iter().enumerate() {
+            tbl.raw_put(idx + 1, lua.create_userdata(BOOT_INSTANCE, ReadOnlyInstance { engine: this.engine.clone(), id: child })?)?;
+        }
+        Ok(tbl)
+    })?)?;
+    methods.raw_put("GetDescendants", lua.create_scalar(c"GetDescendants", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let state = this.engine.state.borrow();
+        let descendants = if state.dom.get(this.id).is_some() { state.dom.descendants(this.id) } else { Vec::new() };
+        let tbl = lua.create_table_with_capacity(descendants.len(), 0)?;
+        for (idx, child) in descendants.into_iter().enumerate() {
+            tbl.raw_put(idx + 1, lua.create_userdata(BOOT_INSTANCE, ReadOnlyInstance { engine: this.engine.clone(), id: child })?)?;
+        }
+        Ok(tbl)
+    })?)?;
+    methods.raw_put("IsA", lua.create_scalar(c"IsA", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let class_name = boot_string(lua, args)?;
+        let state = this.engine.state.borrow();
+        Ok(state.dom.get(this.id).is_some_and(|inst| this.engine.reflection.is_a(inst.class, &class_name)))
+    })?)?;
+    methods.raw_put("IsDescendantOf", lua.create_scalar(c"IsDescendantOf", move |_, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let other: Option<luau::UserData> = luau::Value::argument(args, 1)?;
+        let Some(other) = other else { return Ok(true) };
+        let Ok(ancestor) = other.view::<ReadOnlyInstance>() else { return Ok(false) };
+        let state = this.engine.state.borrow();
+        Ok(state.dom.get(this.id).is_some() && state.dom.is_descendant_of(this.id, ancestor.id))
+    })?)?;
+    methods.raw_put("IsAncestorOf", lua.create_scalar(c"IsAncestorOf", move |_, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let other: Option<luau::UserData> = luau::Value::argument(args, 1)?;
+        let Some(other) = other else { return Ok(false) };
+        let Ok(descendant) = other.view::<ReadOnlyInstance>() else { return Ok(false) };
+        let state = this.engine.state.borrow();
+        Ok(state.dom.get(descendant.id).is_some() && state.dom.is_descendant_of(descendant.id, this.id))
+    })?)?;
+    methods.raw_put("GetFullName", lua.create_scalar(c"GetFullName", move |_, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let state = this.engine.state.borrow();
+        Ok(if state.dom.get(this.id).is_some() { state.dom.full_name(&this.engine.reflection, this.id) } else { String::new() })
+    })?)?;
+    methods.raw_put("GetAttribute", lua.create_scalar(c"GetAttribute", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let name = boot_string(lua, args)?;
+        let state = this.engine.state.borrow();
+        let val = state.dom.get(this.id).and_then(|inst| inst.attribute(name.as_bytes()));
+        readonly_value_to_lua(lua, &this.engine, &state.dom, val)
+    })?)?;
+    methods.raw_put("GetAttributes", lua.create_scalar(c"GetAttributes", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let state = this.engine.state.borrow();
+        let tbl = lua.create_table()?;
+        if let Some(inst) = state.dom.get(this.id) {
+            for (key, val) in inst.cold().attributes.iter() {
+                tbl.raw_put(lua.create_string(key.as_bytes())?, readonly_value_to_lua(lua, &this.engine, &state.dom, Some(val))?)?;
             }
-            Ok(tbl)
-        });
-        methods.add_method("GetDescendants", |lua, this, ()| {
-            let state = this.engine.state.borrow();
-            let descendants = if state.dom.get(this.id).is_some() { state.dom.descendants(this.id) } else { Vec::new() };
-            let tbl = lua.create_table_with_capacity(descendants.len(), 0)?;
-            for (idx, child) in descendants.into_iter().enumerate() {
-                tbl.raw_set(idx + 1, lua.create_userdata(ReadOnlyInstance { engine: this.engine.clone(), id: child })?)?;
+        }
+        Ok(tbl)
+    })?)?;
+    methods.raw_put("HasTag", lua.create_scalar(c"HasTag", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let tag = boot_string(lua, args)?;
+        let state = this.engine.state.borrow();
+        Ok(state.dom.get(this.id).is_some_and(|inst| inst.cold().tags.iter().any(|t| t.as_bytes() == tag.as_bytes())))
+    })?)?;
+    methods.raw_put("GetTags", lua.create_scalar(c"GetTags", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let state = this.engine.state.borrow();
+        let tbl = lua.create_table()?;
+        if let Some(inst) = state.dom.get(this.id) {
+            for (idx, tag) in inst.cold().tags.iter().enumerate() {
+                tbl.raw_put(idx + 1, lua.create_string(tag.as_bytes())?)?;
             }
-            Ok(tbl)
-        });
-        methods.add_method("IsA", |_, this, class_name: String| {
-            let state = this.engine.state.borrow();
-            Ok(state.dom.get(this.id).is_some_and(|inst| this.engine.reflection.is_a(inst.class, &class_name)))
-        });
-        methods.add_method("IsDescendantOf", |_, this, other: Option<mlua::AnyUserData>| {
-            let Some(other) = other else { return Ok(true) };
-            let Ok(ancestor) = other.borrow::<ReadOnlyInstance>() else { return Ok(false) };
-            let state = this.engine.state.borrow();
-            Ok(state.dom.get(this.id).is_some() && state.dom.is_descendant_of(this.id, ancestor.id))
-        });
-        methods.add_method("IsAncestorOf", |_, this, other: Option<mlua::AnyUserData>| {
-            let Some(other) = other else { return Ok(false) };
-            let Ok(descendant) = other.borrow::<ReadOnlyInstance>() else { return Ok(false) };
-            let state = this.engine.state.borrow();
-            Ok(state.dom.get(descendant.id).is_some() && state.dom.is_descendant_of(descendant.id, this.id))
-        });
-        methods.add_method("GetFullName", |_, this, ()| {
-            let state = this.engine.state.borrow();
-            Ok(if state.dom.get(this.id).is_some() { state.dom.full_name(&this.engine.reflection, this.id) } else { String::new() })
-        });
-        methods.add_method("GetAttribute", |lua, this, name: String| {
-            let state = this.engine.state.borrow();
-            let val = state.dom.get(this.id).and_then(|inst| inst.attribute(name.as_bytes()));
-            readonly_value_to_lua(lua, &this.engine, &state.dom, val)
-        });
-        methods.add_method("GetAttributes", |lua, this, ()| {
-            let state = this.engine.state.borrow();
-            let tbl = lua.create_table()?;
-            if let Some(inst) = state.dom.get(this.id) {
-                for (key, val) in inst.cold().attributes.iter() {
-                    tbl.raw_set(lua.create_string(key.as_bytes())?, readonly_value_to_lua(lua, &this.engine, &state.dom, Some(val))?)?;
-                }
+        }
+        Ok(tbl)
+    })?)?;
+    let mt = boot_metatable(lua)?;
+    mt.raw_put("__eq", lua.create_scalar(c"__eq", move |_, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let other: luau::UserData = luau::Value::argument(args, 1)?;
+        Ok(other.view::<ReadOnlyInstance>().is_ok_and(|o| o.id == this.id && Rc::ptr_eq(&o.engine, &this.engine)))
+    })?)?;
+    mt.raw_put("__tostring", lua.create_scalar(c"__tostring", move |_, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let state = this.engine.state.borrow();
+        Ok(state.dom.get(this.id).map_or_else(|| "Instance".to_string(), |inst| inst.name.to_string()))
+    })?)?;
+    mt.raw_put("__newindex", lua.create_action(c"__newindex", |_, _| {
+        Err(luau::Error::message("--boot-ready predicate is read-only"))
+    })?)?;
+    mt.raw_put("__index", lua.create_scalar(c"__index", move |lua, args| {
+        let this = receiver::<ReadOnlyInstance>(args)?;
+        let key = boot_string(lua, args)?;
+        let method = methods.raw_lookup(&key)?;
+        if !method.is_nil() {
+            return Ok(method);
+        }
+        let state = this.engine.state.borrow();
+        let Some(inst) = state.dom.get(this.id) else {
+            return Ok(luau::Value::Nil);
+        };
+        match key.as_str() {
+            "Name" => return Ok(luau::Value::String(lua.create_string(inst.name.as_bytes())?)),
+            "ClassName" => return Ok(luau::Value::String(lua.create_string(this.engine.reflection.class(inst.class).name.as_bytes())?)),
+            "Parent" => return readonly_wrap(lua, &this.engine, inst.parent),
+            "LocalPlayer" | "localPlayer" if this.engine.reflection.is_a(inst.class, "Players") => {
+                return readonly_wrap(lua, &this.engine, this.engine.world().local_player);
             }
-            Ok(tbl)
-        });
-        methods.add_method("HasTag", |_, this, tag: String| {
-            let state = this.engine.state.borrow();
-            Ok(state.dom.get(this.id).is_some_and(|inst| inst.cold().tags.iter().any(|t| t.as_bytes() == tag.as_bytes())))
-        });
-        methods.add_method("GetTags", |lua, this, ()| {
-            let state = this.engine.state.borrow();
-            let tbl = lua.create_table()?;
-            if let Some(inst) = state.dom.get(this.id) {
-                for (idx, tag) in inst.cold().tags.iter().enumerate() {
-                    tbl.raw_set(idx + 1, lua.create_string(tag.as_bytes())?)?;
-                }
+            "CurrentCamera" if this.engine.reflection.is_a(inst.class, "Workspace") => {
+                let world = this.engine.world();
+                let cam = match state.dom.at(world.workspace).stored(engine::K::CurrentCamera as engine::NameId) {
+                    Some(engine::Value::Instance(id)) if state.dom.get(*id).is_some() => Some(*id),
+                    _ => None,
+                };
+                return readonly_wrap(lua, &this.engine, cam);
             }
-            Ok(tbl)
-        });
-        methods.add_meta_method(mlua::MetaMethod::Eq, |_, this, other: mlua::AnyUserData| {
-            Ok(other.borrow::<ReadOnlyInstance>().is_ok_and(|o| o.id == this.id && Rc::ptr_eq(&o.engine, &this.engine)))
-        });
-        methods.add_meta_method(mlua::MetaMethod::ToString, |_, this, ()| {
-            let state = this.engine.state.borrow();
-            Ok(state.dom.get(this.id).map_or_else(|| "Instance".to_string(), |inst| inst.name.to_string()))
-        });
-        methods.add_meta_method(mlua::MetaMethod::NewIndex, |_, _, (_key, _val): (mlua::Value, mlua::Value)| -> mlua::Result<()> {
-            Err(mlua::Error::runtime("--boot-ready predicate is read-only"))
-        });
-        methods.add_meta_method(mlua::MetaMethod::Index, |lua, this, key: String| {
-            let state = this.engine.state.borrow();
-            let Some(inst) = state.dom.get(this.id) else {
-                return Ok(mlua::Value::Nil);
-            };
-            match key.as_str() {
-                "Name" => return Ok(mlua::Value::String(lua.create_string(inst.name.as_bytes())?)),
-                "ClassName" => return Ok(mlua::Value::String(lua.create_string(this.engine.reflection.class(inst.class).name.as_bytes())?)),
-                "Parent" => return readonly_wrap(lua, &this.engine, inst.parent),
-                "LocalPlayer" | "localPlayer" if this.engine.reflection.is_a(inst.class, "Players") => {
-                    return readonly_wrap(lua, &this.engine, this.engine.world().local_player);
-                }
-                "CurrentCamera" if this.engine.reflection.is_a(inst.class, "Workspace") => {
-                    let world = this.engine.world();
-                    let cam = match state.dom.at(world.workspace).stored(engine::K::CurrentCamera as engine::NameId) {
-                        Some(engine::Value::Instance(id)) if state.dom.get(*id).is_some() => Some(*id),
-                        _ => None,
+            "DistributedGameTime" if this.engine.reflection.is_a(inst.class, "Workspace") => {
+                return Ok(luau::Value::Number(state.sched.game_time.unwrap_or_else(|| state.sched.time())));
+            }
+            "AbsolutePosition" | "AbsoluteSize" | "AbsoluteRotation" => {
+                let layout = this.engine.layout().borrow();
+                if let Some(record) = layout.as_ref().and_then(|l| l.record(this.id)) {
+                    return match key.as_str() {
+                        "AbsolutePosition" => {
+                            let (x, y) = engine::layout::absolute_position(record);
+                            readonly_vec2(lua, x, y)
+                        }
+                        "AbsoluteSize" => readonly_vec2(lua, record.w, record.h),
+                        _ => Ok(luau::Value::Number(record.rotation)),
                     };
-                    return readonly_wrap(lua, &this.engine, cam);
                 }
-                "DistributedGameTime" if this.engine.reflection.is_a(inst.class, "Workspace") => {
-                    return Ok(mlua::Value::Number(state.sched.game_time.unwrap_or_else(|| state.sched.time())));
-                }
-                "AbsolutePosition" | "AbsoluteSize" | "AbsoluteRotation" => {
-                    let layout = this.engine.layout().borrow();
-                    if let Some(record) = layout.as_ref().and_then(|l| l.record(this.id)) {
-                        return match key.as_str() {
-                            "AbsolutePosition" => {
-                                let (x, y) = engine::layout::absolute_position(record);
-                                readonly_vec2(lua, x, y)
-                            }
-                            "AbsoluteSize" => readonly_vec2(lua, record.w, record.h),
-                            _ => Ok(mlua::Value::Number(record.rotation)),
-                        };
-                    }
-                }
-                _ => {}
             }
-            if let Some(name_id) = this.engine.reflection.name_id(&key)
-                && this.engine.reflection.class_property(inst.class, name_id).is_some()
-            {
-                return readonly_value_to_lua(lua, &this.engine, &state.dom, state.dom.raw_get_of(inst, name_id));
-            }
-            readonly_wrap(lua, &this.engine, state.dom.find_child(this.id, key.as_bytes()))
-        });
-    }
+            _ => {}
+        }
+        if let Some(name_id) = this.engine.reflection.name_id(&key)
+            && this.engine.reflection.class_property(inst.class, name_id).is_some()
+        {
+            return readonly_value_to_lua(lua, &this.engine, &state.dom, state.dom.raw_get_of(inst, name_id));
+        }
+        readonly_wrap(lua, &this.engine, state.dom.find_child(this.id, key.as_bytes()))
+    })?)?;
+    lua.register_userdata::<ReadOnlyInstance>(BOOT_INSTANCE, &mt)?;
+    Ok(())
 }
 
 /// Compiles a `--boot-ready` Luau predicate in an isolated read-only VM so polling it adds zero
 /// allocations, GC threshold drift, or work/cold-touch perturbation to the game's VM.
 fn compile_boot_ready(engine: &Rc<Engine>, path: &Path) -> Result<BootReady> {
     let source = std::fs::read_to_string(path).with_context(|| format!("reading --boot-ready {}", path.display()))?;
-    let lua = mlua::Lua::new();
-    let game_id = engine.state.borrow().collection.game.unwrap_or_else(|| engine.world().game);
-    let workspace_id = engine.world().workspace;
-    let globals = lua.globals();
-    globals
-        .set("game", ReadOnlyInstance { engine: engine.clone(), id: game_id })
-        .map_err(|error| anyhow!("--boot-ready {}: {error}", path.display()))?;
-    globals
-        .set("workspace", ReadOnlyInstance { engine: engine.clone(), id: workspace_id })
-        .map_err(|error| anyhow!("--boot-ready {}: {error}", path.display()))?;
-    globals
-        .set("Enum", ReadOnlyEnumRoot { reflection: engine.reflection.clone() })
-        .map_err(|error| anyhow!("--boot-ready {}: {error}", path.display()))?;
-    let func = lua
-        .load(&source)
-        .set_name(format!("=r-interface.play.boot_ready:{}", path.display()))
-        .into_function()
-        .map_err(|error| anyhow!("--boot-ready {}: {error}", path.display()))?;
+    let failure = |error| anyhow!("--boot-ready {}: {error}", path.display());
+    let lua = luau::Lua::new().map_err(failure)?;
+    install_boot_globals(&lua, engine).map_err(failure)?;
+    let func = lua.load(&format!("=r-interface.play.boot_ready:{}", path.display()), &source).map_err(failure)?;
     Ok(BootReady { func, _lua: lua })
 }
 
 /// Evaluates a compiled `--boot-ready` predicate in its isolated read-only VM.
 fn eval_boot_ready(pred: &BootReady) -> Result<bool> {
-    let value: mlua::Value = pred.func.call(()).map_err(|error| anyhow!("--boot-ready: {error}"))?;
-    Ok(!matches!(value, mlua::Value::Nil | mlua::Value::Boolean(false)))
+    let value: luau::Value = pred.func.call_one(&[]).map_err(|error| anyhow!("--boot-ready: {error}"))?;
+    Ok(!matches!(value, luau::Value::Nil | luau::Value::Boolean(false)))
 }
 
 fn watch_runaway_state(engine: &Rc<Engine>, overruns: &mut (u32, usize), halted: &mut Option<String>) {
@@ -1966,7 +2035,7 @@ impl Play {
 
         let profile = crate::luau_profile::begin();
         let teleports = teleport::Teleports::new(options);
-        let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
+        let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &luau::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
         let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
         let (width, height) = host.target();
         log_mem("host_start");
@@ -2221,7 +2290,7 @@ impl Play {
         let profile = crate::luau_profile::begin();
         // (the server's request handler goes in before its scripts start: the launcher's --requests, then the teleports)
         let teleports = teleport::Teleports::new(options);
-        let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
+        let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &luau::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
         let t_host = Instant::now();
         let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
         let (width, height) = host.target();
@@ -3545,10 +3614,10 @@ pub struct Drawn<'a> {
 }
 
 /// [`Play::eval`] on one side's engine; `id` is its own if its code yields.
-pub(crate) fn eval_on(lua: &mlua::Lua, engine: &Rc<Engine>, source: &str, id: u64) -> Result<Value> {
-    use mlua::prelude::*;
+pub(crate) fn eval_on(lua: &luau::Lua, engine: &Rc<Engine>, source: &str, id: u64) -> Result<Value> {
+    use r_engine::luau::prelude::*;
     let environment = engine.lua.borrow().shared.clone().context("the engine's script environment")?;
-    let function = lua.load(source).set_name("=r-interface.play.eval").set_environment(environment).into_function().map_err(|error| anyhow!("{error}"))?;
+    let function = lua.load_in("=r-interface.play.eval", source, &environment).map_err(|error| anyhow!("{error}"))?;
     let call = engine::lua::globals::call(lua, engine, function, LuaMultiValue::new()).map_err(|error| anyhow!("{error}"))?;
     evals::reply_to(lua, call, id)
 }
@@ -3620,7 +3689,7 @@ fn warm_assets(options: &Options) -> Result<()> {
         None
     };
     let teleports = teleport::Teleports::new(options);
-    let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &mlua::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
+    let install: engine::cli::ServerSetup = { let teleports = teleports.clone(); std::sync::Arc::new(move |lua: &luau::Lua, server: &std::rc::Rc<r_engine::Engine>| teleports.install(lua, server)) };
     let mut host = engine::cli::Host::start_with_prefetch(&args, Some(install.clone()), prefetch).map_err(anyhow::Error::msg)?;
     let ready = host.mount(&args).map_err(anyhow::Error::msg)?;
     let mut assets = AssetStore::new(&repo, assets_offline(args.offline));
@@ -4077,6 +4146,24 @@ mod tests {
         let zero = parse(&["game.project.json", "--boot-frames", "0"]).unwrap();
         assert_eq!(zero.boot_frames, 0);
         assert!(parse(&["game.project.json", "--boot-max-frames", "0"]).is_err());
+    }
+
+    #[test]
+    fn boot_predicate_coerces_numeric_child_names() {
+        use crate::engine::{self, luau::Lua};
+
+        let engine = engine::new_engine(engine::options()).unwrap();
+        let game = Lua::new().unwrap();
+        engine::start_for_test(&game, &engine).unwrap();
+        engine::session_fixture::run(&game, &engine, r#"Instance.new("Folder", workspace).Name = "7""#);
+        let lua = Lua::new().unwrap();
+        super::install_boot_globals(&lua, &engine).unwrap();
+        let source = r#"
+            local child = workspace:FindFirstChild(7)
+            return child ~= nil and child == workspace:FindFirstChild("7") and child == workspace[7]
+        "#;
+        let pred = super::BootReady { func: lua.load("=boot-ready", source).unwrap(), _lua: lua };
+        assert!(super::eval_boot_ready(&pred).unwrap());
     }
 
     #[test]

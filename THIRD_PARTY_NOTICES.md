@@ -24,13 +24,12 @@ and `src/pcf/README` of the FreeType tree) and its bundled copy of zlib (zlib li
 ### The engine: r-engine and what it vendors
 
 The engine core is [r-engine](https://github.com/Anime-Vanguards/r-engine)
-(GPL-2.0-or-later), a Cargo git dependency. It brings in:
+and its `r-engine-luau` binding (GPL-2.0-or-later) come from the same Cargo git dependency. The engine includes
 
 | Component | License | License text |
 |---|---|---|
-| Luau (Roblox's Lua dialect and VM) 0.746, through its vendored `luau0-src` crate, patched | MIT | `vendor/luau0-src/luau/LICENSE.txt` and `lua_LICENSE.txt` in r-engine (Luau's and Lua 5.1's), `vendor/luau0-src/LICENSE` (the luau-src crate) |
-| `mlua-sys`, vendored with the Luau release's bytecode version range | MIT | `vendor/mlua-sys/LICENSE` in r-engine (mlua's) |
-| `lune-roblox` and `lune-utils` from [Lune](https://github.com/lune-org/lune), vendored and patched | MPL-2.0 | <https://www.mozilla.org/en-US/MPL/2.0/>; the vendored sources keep their headers |
+| Luau (Roblox's Lua dialect and VM) 0.751, through its vendored `luau0-src` crate, patched | MIT | `vendor/luau0-src/luau/LICENSE.txt` and `lua_LICENSE.txt` in r-engine (Luau's and Lua 5.1's), `vendor/luau0-src/LICENSE` (the luau-src crate) |
+| `lune-roblox` from [Lune](https://github.com/lune-org/lune), vendored and patched | MPL-2.0 | <https://www.mozilla.org/en-US/MPL/2.0/>; the vendored sources keep their headers |
 | [ustr](https://github.com/anderslanglands/ustr) 1.1.0, vendored with a smaller starting table | BSD-2-Clause-Patent | `native/vendor/ustr/LICENSE.md` |
 
 ### The play window's world: r-object
@@ -134,7 +133,6 @@ The parity page's run downloads these from github.com/google/fonts, with their l
 | block | 0.1.6 | MIT |
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 |
 | block2 | 0.5.1 | MIT |
-| bstr | 1.13.1 | MIT OR Apache-2.0 |
 | bumpalo | 3.20.3 | MIT OR Apache-2.0 |
 | by_address | 1.2.1 | MIT OR Apache-2.0 |
 | bytemuck | 1.24.0 | Zlib OR Apache-2.0 OR MIT |
@@ -164,7 +162,6 @@ The parity page's run downloads these from github.com/google/fonts, with their l
 | combine | 4.6.8 | MIT |
 | compact_str | 0.9.1 | MIT |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT |
-| console | 0.16.6 | MIT |
 | constant_time_eq | 0.3.1 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | convert_case | 0.10.0 | MIT |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 |
@@ -206,7 +203,6 @@ The parity page's run downloads these from github.com/google/fonts, with their l
 | document-features | 0.2.12 | MIT OR Apache-2.0 |
 | downcast-rs | 1.2.1 | MIT/Apache-2.0 |
 | dpi | 0.1.2 | Apache-2.0 AND MIT |
-| dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | ecolor | 0.33.3 | MIT OR Apache-2.0 |
 | eframe | 0.33.3 | MIT OR Apache-2.0 |
 | egui | 0.33.3 | MIT OR Apache-2.0 |
@@ -215,11 +211,9 @@ The parity page's run downloads these from github.com/google/fonts, with their l
 | egui_glow | 0.33.3 | MIT OR Apache-2.0 |
 | either | 1.18.0 | MIT OR Apache-2.0 |
 | emath | 0.33.3 | MIT OR Apache-2.0 |
-| encode_unicode | 1.0.0 | Apache-2.0 OR MIT |
 | epaint | 0.33.3 | MIT OR Apache-2.0 |
 | epaint_default_fonts | 0.33.3 | (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 |
 | equivalent | 1.0.2 | Apache-2.0 OR MIT |
-| erased-serde | 0.4.10 | MIT OR Apache-2.0 |
 | errno | 0.3.14 | MIT OR Apache-2.0 |
 | error-code | 3.4.0 | BSL-1.0 |
 | euclid | 0.22.14 | MIT OR Apache-2.0 |
@@ -330,7 +324,6 @@ The parity page's run downloads these from github.com/google/fonts, with their l
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | mio | 1.2.4 | MIT |
-| mlua | 0.12.2 | MIT |
 | moxcms | 0.7.11 | BSD-3-Clause OR Apache-2.0 |
 | naga | 27.0.3 | MIT OR Apache-2.0 |
 | ndk | 0.9.0 | MIT OR Apache-2.0 |
@@ -372,9 +365,7 @@ The parity page's run downloads these from github.com/google/fonts, with their l
 | once_cell_polyfill | 1.70.2 | MIT OR Apache-2.0 |
 | option-ext | 0.2.0 | MPL-2.0 |
 | orbclient | 0.3.55 | MIT |
-| ordered-float | 2.10.1 | MIT |
 | ordered-float | 5.5.0 | MIT |
-| os_str_bytes | 7.2.1 | MIT OR Apache-2.0 |
 | owned_ttf_parser | 0.25.1 | Apache-2.0 |
 | palette | 0.7.7 | MIT OR Apache-2.0 |
 | palette_derive | 0.7.7 | MIT OR Apache-2.0 |
@@ -382,7 +373,6 @@ The parity page's run downloads these from github.com/google/fonts, with their l
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 |
 | paste | 1.0.15 | MIT OR Apache-2.0 |
-| path-clean | 1.0.1 | MIT OR Apache-2.0 |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |
 | pico-args | 0.5.0 | MIT |
 | pin-project | 1.1.13 | Apache-2.0 OR MIT |
@@ -464,7 +454,6 @@ The parity page's run downloads these from github.com/google/fonts, with their l
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 |
 | semver | 1.0.28 | MIT OR Apache-2.0 |
 | serde | 1.0.228 | MIT OR Apache-2.0 |
-| serde-value | 0.7.0 | MIT |
 | serde_core | 1.0.228 | MIT OR Apache-2.0 |
 | serde_derive | 1.0.228 | MIT OR Apache-2.0 |
 | serde_json | 1.0.145 | MIT OR Apache-2.0 |
@@ -518,7 +507,6 @@ The parity page's run downloads these from github.com/google/fonts, with their l
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 |
 | twox-hash | 2.1.4 | MIT |
 | type-map | 0.5.1 | MIT/Apache-2.0 |
-| typeid | 1.0.3 | MIT OR Apache-2.0 |
 | typenum | 1.20.1 | MIT OR Apache-2.0 |
 | unicode-bidi | 0.3.18 | MIT OR Apache-2.0 |
 | unicode-bidi-mirroring | 0.4.0 | MIT/Apache-2.0 |
