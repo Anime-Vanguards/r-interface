@@ -1024,8 +1024,20 @@ impl Drop for Recorder {
 
 /// Reads a JSONL file: every whole line that parses (a killed run's last line may be cut).
 pub fn read_lines<T: serde::de::DeserializeOwned>(file: &Path) -> Vec<T> {
-    let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
-    text.lines().filter(|line| !line.trim().is_empty()).filter_map(|line| serde_json::from_str(line).ok()).collect()
+    read_lines_counted(file).unwrap_or_default().0
+}
+
+fn read_lines_counted<T: serde::de::DeserializeOwned>(file: &Path) -> std::io::Result<(Vec<T>, usize)> {
+    let text = std::fs::read_to_string(file)?;
+    let mut rows = Vec::new();
+    let mut malformed = 0;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        match serde_json::from_str(line) {
+            Ok(row) => rows.push(row),
+            Err(_) => malformed += 1,
+        }
+    }
+    Ok((rows, malformed))
 }
 
 #[cfg(test)]

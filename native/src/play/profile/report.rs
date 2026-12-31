@@ -3,7 +3,7 @@
 //! cost), naming the files that hold the rest; `r-interface profile compare <a> <b>`: two runs' frame times by stage, the
 //! frames both have side by side (a profile, or a replay's `--time` folder).
 
-use std::{collections::BTreeMap, fmt::Write as _, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, fmt::Write as _, path::Path};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -296,14 +296,77 @@ pub fn report_cli(argv: &[String]) -> i32 {
     }
 }
 
-/// The frames of a run to compare: a profile's or a replay's `frames.jsonl`, keyed by place and frame.
-fn frames_of(dir: &Path) -> Result<BTreeMap<(u64, u64), Value>> {
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Coverage {
+    source_rows: usize,
+    malformed_lines: usize,
+    invalid_keys: usize,
+    duplicate_keys: usize,
+    unmatched_keys: usize,
+    used_rows: usize,
+    missing_stages: BTreeMap<&'static str, usize>,
+}
+
+struct Frames {
+    rows: BTreeMap<(u64, u64), Value>,
+    keys: BTreeSet<(u64, u64)>,
+    coverage: Coverage,
+}
+
+/// Audit the source before the exploratory comparison defaults keys to zero and keeps the last row.
+fn frames_of(dir: &Path, stages: &mut BTreeSet<&'static str>) -> Result<Frames> {
     let file = if dir.is_file() { dir.to_path_buf() } else { dir.join("frames.jsonl") };
-    let frames: Vec<Value> = read_lines(&file);
+    let (frames, malformed_lines) = super::read_lines_counted::<Value>(&file)?;
     if frames.is_empty() {
-        anyhow::bail!("{} has no frames (a profile, or a replay's --time --out folder)", file.display());
+        anyhow::bail!("{} has no frames (a profile, or a replay's --time --out folder, {malformed_lines} malformed lines)", file.display());
     }
-    Ok(frames.into_iter().map(|frame| ((frame["seg"].as_u64().unwrap_or(0), frame["frame"].as_u64().unwrap_or(0)), frame)).collect())
+    let mut coverage = Coverage { source_rows: frames.len(), malformed_lines, ..Default::default() };
+    let mut rows = BTreeMap::new();
+    let mut keys = BTreeSet::new();
+    for frame in frames {
+        let seg = frame["seg"].as_u64();
+        let index = frame["frame"].as_u64();
+        if let (Some(seg), Some(index)) = (seg, index) {
+            if !keys.insert((seg, index)) {
+                coverage.duplicate_keys += 1;
+            }
+        } else {
+            coverage.invalid_keys += 1;
+        }
+        for key in std::iter::once("ms").chain(STAGES) {
+            if let Some(value) = frame.get(key) {
+                stages.insert(key);
+                if value.as_f64().is_some() {
+                    continue;
+                }
+            }
+            *coverage.missing_stages.entry(key).or_default() += 1;
+        }
+        rows.insert((seg.unwrap_or(0), index.unwrap_or(0)), frame);
+    }
+    Ok(Frames { rows, keys, coverage })
+}
+
+impl Coverage {
+    fn complete(&self) -> bool {
+        self.malformed_lines == 0 && self.invalid_keys == 0 && self.duplicate_keys == 0 && self.unmatched_keys == 0 && self.missing_stages.is_empty()
+    }
+
+    fn describe(&self, text: &mut String, side: &str) {
+        let _ = writeln!(
+            text,
+            "{side}: source rows={}, malformed lines={}, invalid keys={}, duplicate keys={}, unmatched keys={}, used rows={}",
+            self.source_rows, self.malformed_lines, self.invalid_keys, self.duplicate_keys, self.unmatched_keys, self.used_rows
+        );
+        if !self.missing_stages.is_empty() {
+            let _ = write!(text, "{side} missing or nonnumeric:");
+            for (stage, count) in &self.missing_stages {
+                let _ = write!(text, " {stage}={count}");
+            }
+            text.push('\n');
+        }
+    }
 }
 
 fn run_metadata(path: &Path) -> Value {
@@ -317,8 +380,24 @@ fn run_metadata(path: &Path) -> Value {
 
 /// Two runs' frame times by stage over the frames both have.
 pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
-    let a_frames = frames_of(a).with_context(|| format!("{}", a.display()))?;
-    let b_frames = frames_of(b).with_context(|| format!("{}", b.display()))?;
+    // Older runs can omit a stage entirely. Once either side reports it, check every source row.
+    let mut stages = BTreeSet::from(["ms"]);
+    let Frames { rows: a_frames, keys: a_keys, coverage: mut left } = frames_of(a, &mut stages).with_context(|| format!("{}", a.display()))?;
+    let Frames { rows: b_frames, keys: b_keys, coverage: mut right } = frames_of(b, &mut stages).with_context(|| format!("{}", b.display()))?;
+    left.missing_stages.retain(|key, _| stages.contains(key));
+    right.missing_stages.retain(|key, _| stages.contains(key));
+    let common = a_keys.intersection(&b_keys).count();
+    left.unmatched_keys = a_keys.len() - common;
+    right.unmatched_keys = b_keys.len() - common;
+    let mut time_mismatches = 0;
+    if a_frames.values().chain(b_frames.values()).any(|row| row.get("time").is_some()) {
+        for key in a_keys.intersection(&b_keys) {
+            let time = a_frames[key]["time"].as_f64();
+            if time.is_none() || time != b_frames[key]["time"].as_f64() {
+                time_mismatches += 1;
+            }
+        }
+    }
     let (a_both, b_both): (Vec<Value>, Vec<Value>) = a_frames.iter().filter_map(|(at, frame)| Some((frame.clone(), b_frames.get(at)?.clone()))).unzip();
     let mut text = String::new();
     let _ = writeln!(text, "A {} ({} frames)\nB {} ({} frames)\n{} frames in both", a.display(), a_frames.len(), b.display(), b_frames.len(), a_both.len());
@@ -334,6 +413,12 @@ pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
     } else {
         (a_both, b_both)
     };
+    left.used_rows = a_used.len();
+    right.used_rows = b_used.len();
+    let aligned = left.complete() && right.complete() && time_mismatches == 0 && warnings.is_empty();
+    let _ = writeln!(text, "alignment: {} ({common} common valid keys, {time_mismatches} time mismatches)", if aligned { "ok" } else { "failed" });
+    left.describe(&mut text, "A");
+    right.describe(&mut text, "B");
     for warning in &warnings {
         let _ = writeln!(text, "warning: {warning}");
     }
@@ -367,6 +452,7 @@ pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
     }
     Ok((text, json!({
         "frames": a_used.len(),
+        "alignment": {"ok": aligned, "commonKeys": common, "timeMismatches": time_mismatches, "a": left, "b": right},
         "stages": rows,
         "overlappingStages": ["guiDrawn"],
         "assetModes": modes,
@@ -374,12 +460,17 @@ pub fn compare(a: &Path, b: &Path) -> Result<(String, Value)> {
     })))
 }
 
-/// `r-interface profile compare <a> <b> [--json]`
+/// `r-interface profile compare <a> <b> [--strict-align] [--json]`
 pub fn compare_cli(argv: &[String]) -> i32 {
     let json_out = argv.iter().any(|arg| arg == "--json");
+    let strict = argv.iter().any(|arg| arg == "--strict-align");
+    if argv.iter().any(|arg| arg.starts_with("--strict-align=")) {
+        eprintln!("--strict-align takes no value");
+        return 2;
+    }
     let dirs: Vec<&String> = argv.iter().filter(|arg| !arg.starts_with("--")).collect();
     let [a, b] = dirs.as_slice() else {
-        eprintln!("usage: r-interface profile compare <a> <b> [--json]   (each a profile, or a replay's --time --out folder)");
+        eprintln!("usage: r-interface profile compare <a> <b> [--strict-align] [--json]   (each a profile, or a replay's --time --out folder)");
         return 2;
     };
     match compare(Path::new(a.as_str()), Path::new(b.as_str())) {
@@ -388,6 +479,10 @@ pub fn compare_cli(argv: &[String]) -> i32 {
                 println!("{numbers}");
             } else {
                 print!("{text}");
+            }
+            if strict && numbers["alignment"]["ok"] != true {
+                eprintln!("r-interface profile compare: strict alignment failed");
+                return 1;
             }
             0
         }
@@ -417,6 +512,115 @@ mod tests {
         assert_eq!(pc_at(&samples, 0.3).unwrap()["w"], json!(0.25));
         assert_eq!(pc_at(&samples, 0.4).unwrap()["w"], json!(0.5));
         assert!(pc_at(&samples[1..], 0.0).is_none());
+    }
+
+    fn compare_inputs(a: &str, b: &str, check: impl FnOnce(&Path, &Path)) {
+        let dir = crate::test_dirs::unique("r-interface-profile-align");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (left, right) = (dir.join("a.jsonl"), dir.join("b.jsonl"));
+        std::fs::write(&left, a).unwrap();
+        std::fs::write(&right, b).unwrap();
+        check(&left, &right);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn strict_status(a: &Path, b: &Path) -> i32 {
+        compare_cli(&[a.display().to_string(), b.display().to_string(), "--json".into(), "--strict-align".into()])
+    }
+
+    #[test]
+    fn compare_exposes_the_spike_outside_the_intersection() {
+        let first = r#"{"seg":0,"frame":1,"ms":1}"#;
+        let both = format!("{first}\n{{\"seg\":0,\"frame\":2,\"ms\":20}}\n");
+        compare_inputs(first, &both, |a, b| {
+            let (text, mut numbers) = compare(a, b).unwrap();
+            assert!(text.contains("B: source rows=2") && text.contains("unmatched keys=1"), "{text}");
+            let alignment = numbers.as_object_mut().unwrap().remove("alignment").unwrap();
+            assert_eq!(alignment["commonKeys"], 1);
+            assert_eq!(alignment["a"]["unmatchedKeys"], 0);
+            assert_eq!(alignment["b"]["unmatchedKeys"], 1);
+            assert_eq!(alignment["b"]["sourceRows"], 2);
+            assert_eq!(alignment["b"]["usedRows"], 1);
+            assert_eq!(alignment["ok"], false);
+            assert_eq!(numbers, json!({
+                "frames": 1, "assetModes": [null, null], "overlappingStages": ["guiDrawn"], "warnings": [],
+                "stages": {"ms": {"a": [1.0,1.0,1.0,1.0,1.0], "b": [1.0,1.0,1.0,1.0,1.0]}}
+            }));
+            assert_eq!(compare(b, b).unwrap().1["stages"]["ms"]["b"][4], 10.5);
+            assert_eq!(compare_cli(&[a.display().to_string(), b.display().to_string()]), 0);
+            assert_eq!(strict_status(a, b), 1);
+            assert_eq!(strict_status(b, a), 1);
+            assert_eq!(strict_status(b, b), 0);
+        });
+    }
+
+    #[test]
+    fn compare_counts_damage_before_defaulting_keys_and_keeping_the_last_row() {
+        let good = r#"{"seg":0,"frame":0,"ms":2,"gui":0}"#;
+        let bad = format!(" \r\n{{\"frame\":0,\"ms\":9}}\n{{\"seg\":0,\"frame\":0,\"ms\":\"?\",\"gui\":null}}\n{good}\n{{");
+        compare_inputs(&bad, good, |a, b| {
+            let (_, numbers) = compare(a, b).unwrap();
+            assert_eq!(numbers["alignment"]["a"], json!({
+                "sourceRows":3, "malformedLines":1, "invalidKeys":1, "duplicateKeys":1, "unmatchedKeys":0,
+                "usedRows":1, "missingStages":{"gui":2,"ms":1}
+            }));
+            assert_eq!(numbers["stages"]["ms"]["a"][4], 2.0);
+            assert_eq!(strict_status(a, b), 1);
+            assert_eq!(strict_status(b, b), 0);
+        });
+    }
+
+    #[test]
+    fn compare_strict_rejects_each_defect_even_when_the_legacy_numbers_agree() {
+        let row = r#"{"seg":0,"frame":0,"time":1,"ms":0}"#;
+        compare_inputs(row, row, |a, b| {
+            for bad in [
+                format!("{row}\n{{"),
+                format!("{row}\n{row}"),
+                row.replace("\"seg\":0,", ""),
+                row.replace("\"frame\":0", "\"frame\":-1"),
+                row.replace("\"ms\":0", "\"ms\":null"),
+                row.replace("\"ms\":0", "\"ms\":0,\"draw\":0"),
+                row.replace("\"time\":1", "\"time\":2"),
+            ] {
+                std::fs::write(b, &bad).unwrap();
+                assert_eq!(strict_status(a, b), 1, "{bad}");
+            }
+            std::fs::write(b, row).unwrap();
+            assert_eq!(strict_status(a, b), 0);
+            assert_eq!(compare_cli(&[a.display().to_string(), b.display().to_string(), "--strict-align=true".into()]), 2);
+            std::fs::write(b, "{").unwrap();
+            assert_eq!(strict_status(a, b), 1);
+        });
+    }
+
+    #[test]
+    fn compare_keeps_the_disjoint_fallback_exploratory() {
+        let row = r#"{"seg":0,"frame":1,"ms":1}"#;
+        let other = "{\"seg\":1,\"frame\":1,\"ms\":2}\n{\"seg\":1,\"frame\":2,\"ms\":4}";
+        compare_inputs(row, other, |a, b| {
+            let (_, numbers) = compare(a, b).unwrap();
+            assert_eq!(numbers["frames"], 1);
+            assert_eq!(numbers["stages"]["ms"]["b"][4], 3.0);
+            assert_eq!(numbers["alignment"]["commonKeys"], 0);
+            assert_eq!(numbers["alignment"]["b"]["usedRows"], 2);
+            assert!(numbers["warnings"][0].as_str().unwrap().contains("no common frames"));
+            assert_eq!(strict_status(a, b), 1);
+        });
+    }
+
+    #[test]
+    fn compare_strict_rejects_a_known_mode_difference_on_matching_frames() {
+        let row = r#"{"seg":0,"frame":1,"ms":2}"#;
+        compare_inputs(row, row, |a, b| {
+            let other = b.with_extension("run");
+            std::fs::create_dir(&other).unwrap();
+            std::fs::copy(b, other.join("frames.jsonl")).unwrap();
+            std::fs::write(a.with_file_name("replay.json"), r#"{"queueDepth":2}"#).unwrap();
+            assert_eq!(strict_status(a, &other), 0);
+            std::fs::write(other.join("replay.json"), r#"{"queueDepth":0}"#).unwrap();
+            assert_eq!(strict_status(a, &other), 1);
+        });
     }
 
     #[test]

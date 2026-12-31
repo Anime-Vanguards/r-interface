@@ -936,6 +936,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--stdin",
     "--story-entry",
     "--streaming",
+    "--strict-align",
     "--strict-assets",
     "--studio",
     "--summarize",

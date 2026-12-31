@@ -292,7 +292,7 @@ r-interface profile replay <profile>                  # from boot through the sp
 r-interface profile replay <profile> --frames 0:900,1:120 --to 1:4000 --out <dir>   # PNGs of chosen frames, stop early
 r-interface profile replay <profile> --exe <other r-interface.exe> --time          # another build, timed per frame (frames.jsonl)
 r-interface profile replay <profile> --app-root <copy> --out <dir>  # Node CLI only, replay against a saved app folder
-r-interface profile compare <a> <b>                   # two profiles or replays, by stage
+r-interface profile compare <a> <b> [--strict-align] [--json]  # two profiles or replays, by stage
 ```
 
 The optional recording follows the live world's stream. When `recording/summary.json` says
@@ -303,6 +303,22 @@ Older recordings without the flag have unknown coverage.
 
 Reports and comparisons show `guiDrawn` as the GUI worker's time. It can overlap the world draw.
 The measured frame time already includes any wait for the worker.
+
+By default, compare keeps the last row for each (segment, frame) and compares the intersection,
+or all retained rows on each side when there is no overlap. Missing or invalid keys and timings still
+default to zero in these exploratory statistics. Check the alignment summary before using them.
+
+Use `profile compare <a> <b> --strict-align` for acceptance. It prints the same report and exits 1 if
+alignment fails. Under `--json`, check `alignment.ok` and the exit status. Each side (`alignment.a`, `alignment.b`)
+counts parsed nonblank rows before deduplication (`sourceRows`), rejected nonblank lines (`malformedLines`),
+rows without unsigned integer keys (`invalidKeys`), extra occurrences of valid keys (`duplicateKeys`),
+distinct valid keys absent on the other side (`unmatchedKeys`) and rows used for statistics (`usedRows`).
+`missingStages` counts missing or nonnumeric values by stage over the source rows. Zero counts are omitted.
+Every row needs numeric `ms` and every comparison stage supplied by either run. A numeric zero is present.
+Any of these defects, a known mode difference, or mismatched simulation times fails alignment.
+`alignment.commonKeys` counts shared valid keys. If either run supplies `time`, `alignment.timeMismatches`
+counts common keys without equal numeric times. Unknown settings stay unknown. Check the device, workload
+and replay verdict separately. An empty or unreadable input is an error.
 
 With `--app-root` the Node CLI stages a copy of the replay inputs under `--out`, so even an older
 `--exe` reads the saved app. It redirects the recorded working directory and absolute paths beneath it,
