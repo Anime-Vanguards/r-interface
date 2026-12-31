@@ -305,7 +305,7 @@ mod tests {
         std::fs::create_dir_all(&empty).unwrap();
         let _fonts = crate::engine::cli::own_fonts_on_this_thread(&dir, &crate::engine::default_repo());
         // (as play draws them, on r-object's device: on a PC without a graphics card its software adapter)
-        let gpu = Arc::new(r_object::render::gpu::Gpu::new().unwrap());
+        let gpu = Arc::new(r_object::render::gpu::Gpu::for_stills().unwrap());
         let mut atlases = Atlases { renderer: renderer(crate::engine::default_repo(), gpu.clone()), declined: None };
         let words = |words: &[&str]| words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
         let roots = empty.to_string_lossy().into_owned();

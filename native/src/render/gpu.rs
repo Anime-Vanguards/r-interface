@@ -215,7 +215,7 @@ impl HeadlessGpu {
         let adapter = match hardware {
             Some(adapter) => adapter,
             None => {
-                // On Windows, a forced software adapter is DX12 WARP: avoid initializing Vulkan and GL backends.
+                // On Windows, a forced software adapter is DX12 WARP: avoid initializing Vulkan.
                 let dx12 = if software && cfg!(windows) {
                     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
                         backends: wgpu::Backends::DX12,
@@ -258,8 +258,7 @@ impl HeadlessGpu {
         if let Some(adapter) = native_vulkan(&options).await {
             return Some(adapter);
         }
-        // Preserve the full backend selection order across Vulkan, DX12, Metal and GL so integrated
-        // or single-backend hardware GPUs are never bypassed in favor of CPU fallback.
+        // Try all compiled backends before falling back to the CPU, including GL on Linux.
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         instance
             .request_adapter(&options)
@@ -3185,6 +3184,12 @@ pub(crate) mod tests {
         assert_eq!(variant(&[18.0, 3.0]), 0);
         assert_eq!(variant(&[9.0]), 0);
         assert_eq!(variant(&[]), 0);
+    }
+
+    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[test]
+    fn linux_has_vulkan_and_gl() {
+        assert!(wgpu::Instance::enabled_backend_features().contains(wgpu::Backends::VULKAN | wgpu::Backends::GL));
     }
 
     /// The web build draws through the GLES backend, whose translation is stricter than Vulkan's: a texture

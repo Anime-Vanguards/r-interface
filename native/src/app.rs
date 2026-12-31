@@ -134,7 +134,8 @@ fn run_window(
     }
     // Test captures (capture.rs): the window opens in the background, off the screen and out of the taskbar, and never
     // takes the focus
-    if Capture::active() {
+    let capture = Capture::active();
+    if capture {
         viewport = viewport.with_active(false).with_taskbar(false).with_position([-20000.0, 0.0]);
         if let Some(size) = Capture::initial_size() {
             viewport = viewport.with_inner_size(size);
@@ -155,6 +156,11 @@ fn run_window(
         let defaults = setup.device_descriptor.clone();
         setup.device_descriptor = Arc::new(move |adapter| {
             let mut descriptor = defaults(adapter);
+            // Offscreen captures open a device per window. Avoid a 128 MiB Vulkan staging
+            // block for the first upload in each, as in the headless renderer.
+            if capture {
+                descriptor.memory_hints = wgpu::MemoryHints::MemoryUsage;
+            }
             descriptor.required_features |= adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
             descriptor
         });

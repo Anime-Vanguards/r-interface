@@ -12,8 +12,8 @@ path = "../../src/crate_backend.rs"
 [features]
 default = ["desktop"]
 desktop = ["r-interface-base/default", "native", "dep:r-object"]
-native = ["r-interface-base/native", "wgpu/dx12", "wgpu/vulkan", "wgpu/metal"]
-web = ["r-interface-base/web"]
+native = ["r-interface-base/native"]
+web = ["r-interface-base/web", "wgpu/gles"]
 memtrace = ["r-interface-base/memtrace"]
 test-support = ["r-interface-base/test-support"]
 
@@ -28,8 +28,21 @@ rustc-hash.workspace = true
 serde_json.workspace = true
 wgpu.workspace = true
 
+# GLSL input is shared. WebGL enables GLES through the web feature above.
+# Windows probes discrete Vulkan first and uses DX12 for WARP.
+[target.'cfg(windows)'.dependencies]
+wgpu = { workspace = true, features = ["dx12", "vulkan"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }
+
+# Keep OpenGL available on Linux for Storybook and headless GPUs without Vulkan.
+[target.'cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))'.dependencies]
+wgpu = { workspace = true, features = ["vulkan", "gles"] }
+
 [dev-dependencies]
 mlua-sys = { workspace = true, features = ["luau-asserts"] }
+naga.workspace = true
 r-interface-base = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(windows)'.dev-dependencies]

@@ -16,7 +16,13 @@ pub(crate) fn alone(name: &str) -> bool {
     if std::env::var_os(ALONE).is_some_and(|alone| alone == name) {
         return true;
     }
-    let output = Command::new(std::env::current_exe().unwrap())
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    // Play children draw small fixtures alongside the parent's GPU tests. Match
+    // Gpu::for_stills without changing the environment of sibling test threads.
+    if std::env::var_os("R_OBJECT_MEMORY_HINTS").is_none() {
+        child.env("R_OBJECT_MEMORY_HINTS", "small");
+    }
+    let output = child
         .args(["--exact", name, "--nocapture", "--test-threads=1"])
         .env(ALONE, name)
         .output()

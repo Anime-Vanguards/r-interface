@@ -26,7 +26,9 @@ windows-sys = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shel
 
 # The desktop host enables these through egui-wgpu, eframe and the clipboard.
 egui = { workspace = true, features = ["bytemuck"] }
-wgpu = { workspace = true, features = ["dx12", "vulkan", "metal"] }
+wgpu = { workspace = true, features = ["dx12", "vulkan"] }
+# Keep Naga's output features aligned with the backend's shader tests.
+naga.workspace = true
 # Features the GUI adds through mlua, egui, gamepads and the model reader.
 mlua.workspace = true
 ahash = { version = "0.8.12", features = ["no-rng"] }
