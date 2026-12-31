@@ -49,15 +49,15 @@ mimalloc = { version = "0.1.52", default-features = false }
 naga = { version = "27.0.3", default-features = false, features = ["glsl-out"] }
 pollster = "0.4.0"
 r-engine = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "fc9c51623d4497e903c9f7d5988f6d9f9075182e", default-features = false }
-r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "f0284c2d5bad0e988c6c1b525441acd38e528c17", default-features = false }
+r-object = { git = "https://github.com/Anime-Vanguards/r-object", rev = "48b352a5bff7a74cbea5ae7be933a33847638132", default-features = false }
 # Roblox archives (.rbx) among downloaded assets: a decal model's texture read from the model an archive holds
 # (resolve.rs model_text). r-object's reader, at the commit the emulator depends on (which reads every
 # model file through it), so cargo checks the repository out once; `node tools/emulator.mjs pin` moves it with the engine.
 r-object-archive = { git = "https://github.com/Anime-Vanguards/r-object", rev = "628cf92933033188126605ad4afd30e4433af490" }
 # The pace of the downloads from Roblox, one for the process and the same as r-object's
 # (RateLimit::shared): always at r-object's rev
-r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "f0284c2d5bad0e988c6c1b525441acd38e528c17" }
-r-object-image = { git = "https://github.com/Anime-Vanguards/r-object", rev = "f0284c2d5bad0e988c6c1b525441acd38e528c17" }
+r-object-assets = { git = "https://github.com/Anime-Vanguards/r-object", rev = "48b352a5bff7a74cbea5ae7be933a33847638132" }
+r-object-image = { git = "https://github.com/Anime-Vanguards/r-object", rev = "48b352a5bff7a74cbea5ae7be933a33847638132" }
 rbx_dom_weak = "4.2.0"
 resvg = "0.45.1"
 roblox_install = "1.2.0"
@@ -200,10 +200,10 @@ mlua-sys = { git = "https://github.com/Anime-Vanguards/r-engine", rev = "fc9c516
 # r-object's copies of the crates that read places and models, at r-object's rev (its vendor folder says what each changes).
 # rbx_dom_weak: a copy of a document shares the instances neither has changed, and instances share the values they have in
 # common. It saves memory; r-object builds with the published crate too
-rbx_dom_weak = { git = "https://github.com/Anime-Vanguards/r-object", rev = "f0284c2d5bad0e988c6c1b525441acd38e528c17" }
+rbx_dom_weak = { git = "https://github.com/Anime-Vanguards/r-object", rev = "48b352a5bff7a74cbea5ae7be933a33847638132" }
 # Limit reservations from counts in a chunk (rbx_binary) and grow attribute buffers as bytes arrive (rbx_types)
-rbx_binary = { git = "https://github.com/Anime-Vanguards/r-object", rev = "f0284c2d5bad0e988c6c1b525441acd38e528c17" }
-rbx_types = { git = "https://github.com/Anime-Vanguards/r-object", rev = "f0284c2d5bad0e988c6c1b525441acd38e528c17" }
+rbx_binary = { git = "https://github.com/Anime-Vanguards/r-object", rev = "48b352a5bff7a74cbea5ae7be933a33847638132" }
+rbx_types = { git = "https://github.com/Anime-Vanguards/r-object", rev = "48b352a5bff7a74cbea5ae7be933a33847638132" }
 
 # `--release` is the everyday build (the app, agents, tests): full optimisation, incremental, many codegen
 # units, so an edit rebuilds in seconds. `lto = false` keeps cargo's ThinLTO across each crate's own codegen
