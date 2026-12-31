@@ -215,7 +215,10 @@ fn run_docs(file: Option<&str>, source: &str, studio: bool, set: impl FnOnce(&mu
         #[cfg(feature = "desktop")]
         window_hooks(lua, env)?;
         let sink = sink.clone();
+        let heard = heard.clone();
         let f = lua.create_function(move |_, r: Reported| {
+            // A later case must not resolve mixer events for Sounds that this case destroyed.
+            heard.borrow_mut().clear();
             sink.borrow_mut().push(r);
             Ok(())
         })?;
@@ -578,6 +581,34 @@ fn user_input_as_documented() {
 #[test]
 fn players_and_humanoids_as_documented() {
     docs(Some("characters"), include_str!("docs/characters.luau"), false);
+}
+
+#[test]
+fn sound_messages_belong_to_one_docs_case() {
+    let source = r#"
+local function Play()
+	local S = New("Sound", { SoundId = "rbxassetid://9200000001" }, workspace)
+	Frames(2)
+	S:Play()
+	return S
+end
+local Kept
+Case("Mixer", "a case leaves an unread message", function()
+	Kept = Play()
+	local Rows = TakeHeard()
+	Eq(Rows[#Rows].What, "play", "own playback")
+	Eq(Rows[#Rows].Sound, Kept, "own sound")
+	Kept:Stop()
+end)
+Case("Mixer", "the next case starts empty", function()
+	local Rows = TakeHeard()
+	Eq(#Rows, 0, "rows from previous cases")
+	Kept:Destroy()
+end)
+"#;
+    let (reported, offset, _) = run_docs(Some("sound"), source, false, |_| {}, None);
+    assert_eq!(reported.len(), 2);
+    report(None, &reported, offset);
 }
 
 #[test]
