@@ -7,3 +7,8 @@ git-fetch-with-cli = true
 # rebuild of r-interface and of each test binary (docs/setup.md "Requirements")
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"
+
+# ThinLTO alone grew the compressed browser module by 12% over fat LTO. Limit inlining
+# on Emscripten while keeping opt-level 3 (see profile.web and docs/web.md).
+[target.wasm32-unknown-emscripten]
+rustflags = ["-Cllvm-args=-inline-threshold=25"]

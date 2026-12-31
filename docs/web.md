@@ -14,7 +14,7 @@ node tools/web/frame-identity.mjs --story path/to/Button.story.luau --replay cli
 
 ## Requirements and bundling
 
-- **Toolchain:** Emscripten SDK (`EMSDK` env var or a sibling `emsdk` checkout; tested with 6.0.10) and `rustup target add wasm32-unknown-emscripten`. Uses the `web` Cargo profile (fat LTO, `opt-level = 3`).
+- **Toolchain:** Emscripten SDK (`EMSDK` env var or a sibling `emsdk` checkout; tested with 6.0.10) and `rustup target add wasm32-unknown-emscripten`. The `web` Cargo profile uses cross-crate ThinLTO with 16 codegen units at `opt-level = 3` to reduce memory use during the final link. The Emscripten target in `native/.cargo/config.toml` limits LLVM inlining to keep the compressed module small. When updating Rust, check the gzip size and replay frame hashes again.
 - **Self-contained bundles (`tools/web/bundle.mjs`):** Executes each story natively (plus optional `--explore` timelines) to discover required modules, cloud fonts, and images, then packs them alongside the project tree and `data/` into gzipped WebAssembly custom sections with `r-interface-host.js` (`native/web/host.js`) and `index.html`.
 - **Frame-identity verification (`tools/web/frame-identity.mjs`):** Replays timed input natively and in headless Chrome/Edge and asserts that every frame's hash matches.
 

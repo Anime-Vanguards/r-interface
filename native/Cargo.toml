@@ -260,14 +260,14 @@ opt-level = 1
 [profile.iter.package."*"]
 codegen-units = 16
 
-# The browser module: whole-program optimisation at opt-level 3. Not "s" / "z": an opt-level "s" build
-# (a fifth smaller) dropped some rows of a settings story in the spike, a behavioural difference never
-# explained; frame identity with the native build is checked at this profile (tools/web/frame-identity.mjs)
+# ThinLTO keeps cross-crate optimisation without loading the whole engine into one LLVM module.
+# Keep release's opt-level 3. Avoid "s" and "z". A build at "s" dropped rows from a settings story for reasons
+# still unknown. Check frame identity with tools/web/frame-identity.mjs after changing this profile.
 [profile.web]
 inherits = "release"
-lto = "fat"
+lto = "thin"
 incremental = false
-codegen-units = 1
+codegen-units = 16
 
 [profile.dist]
 inherits = "release"
