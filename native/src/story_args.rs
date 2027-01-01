@@ -254,6 +254,15 @@ impl Context {
     pub fn new(argv: &[String]) -> Result<(Context, Args), Failure> {
         let (argv, env) = global_options(argv)?;
         let args = Args::parse(&argv);
+        if argv.iter().any(|arg| arg == "--saved-quality" || arg.starts_with("--saved-quality=")) {
+            return Err(Failure::Usage("pass --saved-quality to r-object cost on a recording".into()));
+        }
+        if argv.iter().any(|arg| arg.starts_with("--profile-counters=")) || argv.iter().filter(|arg| arg.as_str() == "--profile-counters").count() > 1 {
+            return Err(Failure::Usage("pass --profile-counters once with a separate comma-delimited list".into()));
+        }
+        if args.present("--profile-counters") && (args.value("--profile-counters").is_none_or(|s| s.trim().is_empty()) || args.value("--profile").is_none()) {
+            return Err(Failure::Usage("--profile-counters needs a list and explicit --profile kinds including hw".into()));
+        }
         if matches!(args.get("--story-entry"), Some(Opt::Flag)) {
             return Err(Failure::Usage("--story-entry needs a key".into()));
         }
@@ -439,7 +448,7 @@ impl Context {
         if let Opt::Value(kinds) = profile {
             result.push(kinds.clone());
         }
-        for key in ["--profile-out", "--profile-top", "--profile-phase", "--profile-alloc-step"] {
+        for key in ["--profile-out", "--profile-top", "--profile-phase", "--profile-alloc-step", "--profile-counters"] {
             if let Some(value) = args.given(key) {
                 result.push(key.to_string());
                 result.push(if key == "--profile-out" { self.resolve(&value).display().to_string() } else { value });
@@ -1175,6 +1184,35 @@ fn kill_tree(child: &mut Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_counters_reach_child_renders() {
+        let argv = strings(&["--profile", "hw,timeline", "--profile-counters", "cycles,instructions"]);
+        let (context, args) = Context::new(&argv).unwrap();
+        assert_eq!(context.profile_args(&args), argv);
+    }
+
+    #[test]
+    fn sweep_and_diff_reject_invalid_profile_counters() {
+        for words in [
+            &["--profile-counters", "cycles"][..],
+            &["--profile", "hw", "--profile-counters"],
+            &["--profile", "hw", "--profile-counters", "cycles", "--profile-counters", "instructions"],
+            &["--profile", "hw", "--profile-counters=cycles"],
+        ] {
+            assert!(matches!(Context::new(&strings(words)), Err(Failure::Usage(_))), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn sweep_and_diff_reject_saved_quality() {
+        for words in [
+            &["--saved-quality=3"][..],
+            &["--saved-quality", "3"],
+        ] {
+            assert!(matches!(Context::new(&strings(words)), Err(Failure::Usage(_))));
+        }
+    }
 
     /// Each render takes its own lines of a worker's stderr, however the pipe cut them, by the line that names it
     #[test]

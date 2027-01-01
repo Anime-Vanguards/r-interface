@@ -205,7 +205,7 @@ fn story_args(entry: &Entry, dir: &Path, args: &Args, with_png: bool) -> Args {
     // a process of its own). --profile-out is one folder for the sweep, so each story has a folder in it.
     if let Some(kinds) = args.value("--profile") {
         story.set_value("--profile", kinds);
-        for key in ["--profile-top", "--profile-phase", "--profile-alloc-step"] {
+        for key in ["--profile-top", "--profile-phase", "--profile-alloc-step", "--profile-counters"] {
             if let Some(value) = args.given(key) {
                 story.set_value(key, value);
             }
@@ -1125,7 +1125,7 @@ Options:
   --summarize             rebuild the totals and summary.md from report.json without rendering
   --profile               render each story in an r-interface render process of its own, not the worker pool (also R_INTERFACE_SWEEP_ISOLATED=1)
   --profile <kinds>       and profile it, as `r-interface render --profile` does: into <story's folder>/profile, or a folder for each
-                          story under --profile-out <dir> (--profile-top, --profile-phase and --profile-alloc-step too)
+                          story under --profile-out <dir> (--profile-top, --profile-phase, --profile-alloc-step and --profile-counters too)
   --repo <dir>            the renderer checkout
   --state-dir <dir>       the state folder (caches, builds, logs)
 Render options, given to every story:
@@ -1213,6 +1213,8 @@ mod tests {
     fn a_profile_is_each_storys_own() {
         let entry = Entry { file: "a.story.luau".into(), place: "lobby".into(), key: "a.story.luau".into(), slug: "a-1".into() };
         let story = |words: &[&str]| story_args(&entry, Path::new("out/stories/a-1"), &args(words), true);
+        let hardware = story(&["--profile", "hw", "--profile-counters", "instructions,cycles"]);
+        assert_eq!(hardware.value("--profile-counters").as_deref(), Some("instructions,cycles"));
         let profiled = story(&["--profile", "work,heap", "--profile-top", "5"]);
         assert_eq!((profiled.value("--profile").as_deref(), profiled.value("--profile-top").as_deref()), (Some("work,heap"), Some("5")));
         assert_eq!(profiled.value("--profile-out"), None, "the story's own folder");

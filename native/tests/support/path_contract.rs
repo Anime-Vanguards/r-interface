@@ -924,6 +924,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
     "--rotation-clipping",
     "--run-context",
     "--save-frames",
+    "--saved-quality",
     "--scale",
     "--scenes",
     "--script-timeout",
