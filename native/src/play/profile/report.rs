@@ -694,7 +694,7 @@ mod tests {
         std::fs::write(dir.join("frames.jsonl"), frames).unwrap();
         std::fs::write(dir.join("pc.jsonl"), format!("{}\n", json!({"w": 2.4, "cpu": 90.0, "selfCores": 2.5, "ramFreeMB": 8192, "top": [["chrome.exe", 3.1]]}))).unwrap();
         std::fs::write(dir.join("output.jsonl"), format!("{}\n{}\n", json!({"kind": "error", "message": "boom\ntrace", "time": 1.0, "seg": 0}), json!({"kind": "error", "message": "boom", "time": 2.0, "seg": 0}))).unwrap();
-        let recording = super::super::recording_metadata(0, true);
+        let recording = super::super::recording_metadata(0, true, None);
         std::fs::write(dir.join(MANIFEST), json!({"recording": recording}).to_string()).unwrap();
         let (text, numbers) = report(&dir).unwrap();
         assert_eq!(numbers["recording"]["skipScreenGui"], true);

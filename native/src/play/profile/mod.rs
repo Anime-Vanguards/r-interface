@@ -595,10 +595,13 @@ skipScreenGui is true, the recording omits PlayerGui ScreenGuis.
 No end in play-profile.json: the run was cut short; it replays to its last written frame.
 ";
 
-fn recording_metadata(seg: u32, skip_screen_gui: bool) -> Map<String, Value> {
+pub(super) fn recording_metadata(seg: u32, skip_screen_gui: bool, device: Option<&str>) -> Map<String, Value> {
     let mut extra = Map::new();
     extra.insert("seg".into(), json!(seg));
     extra.insert("skipScreenGui".into(), json!(skip_screen_gui));
+    if let Some(kind) = device {
+        extra.insert("clientProfile".into(), json!({"profile": {"device": {"kind": kind}}}));
+    }
     if skip_screen_gui {
         extra.insert("warning".into(), json!("This recording omits PlayerGui ScreenGuis. UI cost estimates will be incomplete."));
     }
@@ -898,7 +901,7 @@ impl Recorder {
         }
         unemulated.extend(play.unemulated().iter().map(|entry| with_seg(entry, play.segment)));
         if std::env::var("R_INTERFACE_PROFILE_RECORDING").as_deref() == Ok("1") {
-            let extra = recording_metadata(play.segment, super::typed_delta_active());
+            let extra = play.recording_metadata();
             match play.recorder.write(&play.host.engine, &self.dir.join("recording"), extra.clone()) {
                 Ok(_) => {
                     if let Some(warning) = extra.get("warning").and_then(Value::as_str) {
@@ -1240,8 +1243,10 @@ mod tests {
 
     #[test]
     fn recording_labels_player_gui_screen_omissions() {
+        assert!(!recording_metadata(2, false, None).contains_key("clientProfile"));
         for skip in [true, false] {
-            let metadata = Value::Object(recording_metadata(2, skip));
+            let metadata = Value::Object(recording_metadata(2, skip, Some("phone")));
+            assert_eq!(metadata["clientProfile"]["profile"]["device"]["kind"], "phone");
             assert_eq!(metadata["seg"], 2);
             assert_eq!(metadata["skipScreenGui"], skip);
             assert_eq!(metadata["warning"].as_str().is_some_and(|s| s.contains("PlayerGui ScreenGuis")), skip);

@@ -474,6 +474,8 @@ pub struct Play {
     viewport: [f64; 2],
     /// The size the window asked for last ([`Play::resize`]), until a later one
     asked_size: Option<[f64; 2]>,
+    /// Aspect of the last sample handed to the live viewer.
+    live_aspect: f32,
     scale: f64,
     quality: Option<u32>,
     /// The frame's times so far
@@ -1891,6 +1893,7 @@ impl ParkedPlayRest {
             pending: Vec::new(),
             viewport: self.viewport,
             asked_size: None,
+            live_aspect: (self.viewport[0] / self.viewport[1]) as f32,
             scale: self.scale,
             quality: self.quality,
             times: FrameTimes::default(),
@@ -2495,6 +2498,7 @@ impl Play {
             pending: Vec::new(),
             viewport: [width, height],
             asked_size: None,
+            live_aspect: (width / height) as f32,
             scale,
             quality: options.quality,
             times: FrameTimes::default(),
@@ -2984,6 +2988,12 @@ impl Play {
             bail!("{why}");
         }
         let world = self.world.as_mut().expect(BACK);
+        let aspect = (self.viewport[0] / self.viewport[1]) as f32;
+        let mut taken = taken;
+        if aspect.is_finite() && aspect > 0.0 && aspect != self.live_aspect {
+            taken.resized(&mut world.live, aspect)?;
+            self.live_aspect = aspect;
+        }
         taken.push(&mut world.live, &mut self.delta_scratch)?;
         if self.options.forward_only {
             world.live.forget_before(world.live.time());
@@ -3396,6 +3406,11 @@ impl Play {
         std::mem::take(&mut self.yielded.ended)
     }
 
+    fn recording_metadata(&self) -> Map<String, Value> {
+        let device = self.host.engine.profile().device.kind.map(|kind| kind.name());
+        profile::recording_metadata(self.segment, typed_delta_active(), device)
+    }
+
     /// `record start`: the recording `record stop` writes begins at this frame.
     pub fn record_start(&mut self) {
         self.recording = Some(self.time());
@@ -3407,7 +3422,7 @@ impl Play {
     /// <out>/camera.json --start <from>` draws it).
     pub fn record_stop(&mut self, out: &Path) -> Result<Value> {
         let from = self.recording.take().context("record stop without record start")?;
-        let mut extra = Map::new();
+        let mut extra = self.recording_metadata();
         extra.insert("from".into(), json!(from));
         extra.insert("to".into(), json!(self.time()));
         let summary = self.recorder.write(&self.host.engine, out, extra).map_err(anyhow::Error::msg)?;
@@ -3460,6 +3475,30 @@ enum TakenSample {
 }
 
 impl TakenSample {
+    // Live stamps the aspect on camera keys. A resize alone leaves the recorder's camera still.
+    fn resized(&mut self, live: &mut r_object::scene::live::Live, aspect: f32) -> Result<()> {
+        live.set_aspect(aspect);
+        match self {
+            Self::Typed(take) if !take.camera.is_empty() => return Ok(()),
+            Self::Serialized(take) if !take.camera.is_empty() && take.camera.as_slice() != b"[]" => return Ok(()),
+            _ => {}
+        }
+        let r_object::render::camera::CameraSpec::CFrame { components, fov, .. } = live.camera() else {
+            return Ok(());
+        };
+        match self {
+            Self::Typed(take) => take.camera.push(engine::record::DeltaCameraKey {
+                at: take.time,
+                cframe: components.map(f64::from),
+                fov: f64::from(fov),
+            }),
+            Self::Serialized(take) => {
+                take.camera = serde_json::to_vec(&[json!({"at": take.time, "cframe": components, "fov": fov})])?;
+            }
+        }
+        Ok(())
+    }
+
     fn push(self, live: &mut r_object::scene::live::Live, scratch: &mut r_object::scene::typed_delta::TypedDeltaFrame) -> Result<()> {
         match self {
             TakenSample::Typed(frame) => {
@@ -3495,6 +3534,7 @@ fn take_recorder_sample(recorder: &engine::record::Recorder) -> Option<TakenSamp
 fn convert_typed_delta_into(frame: engine::record::LiveDeltaFrame, dst: &mut r_object::scene::typed_delta::TypedDeltaFrame) {
     use r_object::scene::typed_delta as td;
     let engine::record::LiveDeltaFrame { frame, time, instances, file_roots, refs, actions, motion, motion_keys, camera, frames, terrain } = frame;
+    dst.playback_version = Some(engine::record::PLAYBACK_VERSION);
     dst.frame = frame;
     dst.time = time;
     dst.instances.clear();
@@ -3851,10 +3891,32 @@ mod tests {
             ..Default::default()
         };
         super::convert_typed_delta_into(frame, &mut delta);
+        assert_eq!(delta.playback_version, Some(crate::engine::record::PLAYBACK_VERSION));
         assert_eq!(delta.frame, 1);
         assert_eq!(delta.time, 0.125);
         assert_eq!(delta.frames, [0.125]);
         assert!(delta.terrain.is_none());
+    }
+
+    #[test]
+    fn a_resize_keeps_the_camera_at_the_new_aspect_even_when_it_stood_still() {
+        use super::{TakenSample, engine::record};
+        let mut live = r_object::scene::live::Live::new().without_screen();
+        let mut typed = TakenSample::Typed(record::LiveDeltaFrame { time: 0.25, ..Default::default() });
+        typed.resized(&mut live, 1.0).unwrap();
+        typed.resized(&mut live, 2.0).unwrap();
+        let TakenSample::Typed(held) = typed else { unreachable!() };
+        assert_eq!(held.camera.len(), 1);
+        assert_eq!(held.camera[0].at, 0.25);
+        let mut bytes = TakenSample::Serialized(record::Streamed { time: 0.5, camera: b"[]".to_vec(), ..Default::default() });
+        bytes.resized(&mut live, 1.0).unwrap();
+        bytes.resized(&mut live, 2.0).unwrap();
+        let TakenSample::Serialized(frame) = bytes else { unreachable!() };
+        let keys: Vec<serde_json::Value> = serde_json::from_slice(&frame.camera).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0]["at"], 0.5);
+        assert_eq!(keys[0]["fov"].as_f64().unwrap() as f32, held.camera[0].fov as f32);
+        assert_eq!(keys[0]["cframe"].as_array().unwrap().len(), 12);
     }
 
     /// A union or intersection that comes with neither mesh data nor an asset of it is said to be left out of the world, as a
