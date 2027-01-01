@@ -89,6 +89,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync, spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
 // First: applies the global --state-dir flag before anything resolves a path (cli/paths.mjs)
@@ -114,7 +115,7 @@ export const IMPLICIT_SNAPSHOTS = {};
 const REPEATABLE = new Set(["mount", "load", "client-profile", "snapshot", "animations"]);
 const RUN_VALUES = new Set([
 	"snapshot", "snapshot-dir", "client-profile", "device", "viewport", "viewport-from", "scale", "run-context", "latency", "record-side",
-	"seconds", "fps", "physics", "animations", "streaming", "frame-times", "profile-out", "profile-counters",
+	"seconds", "fps", "physics", "animations", "streaming", "frame-times", "profile-out", "profile-counters", "profile-top", "profile-phase", "profile-alloc-step",
 ]);
 
 function checkRunValue(key, value) {
@@ -380,15 +381,17 @@ function runEngine(executable, argv, what, accept) {
 		const child = spawn(executable, argv, { cwd: ROOT, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 		let stdout = "";
 		let stderr = "";
-		child.stdout.on("data", chunk => {
+		const decoder = new StringDecoder("utf8");
+		child.stdout.setEncoding("utf8").on("data", chunk => {
 			stdout += chunk;
 		});
 		child.stderr.on("data", chunk => {
-			stderr += chunk;
+			stderr += decoder.write(chunk);
 			process.stderr.write(chunk);
 		});
 		child.on("error", reject);
 		child.on("close", code => {
+			stderr += decoder.end();
 			const result = accept(code, stdout);
 			if (result !== undefined) return resolve(result);
 			reject(new Error(`${what} failed (exit ${code})${stderr ? `\n${stderr.slice(-4000)}` : ""}`));

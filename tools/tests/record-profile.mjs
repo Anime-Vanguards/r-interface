@@ -1,11 +1,39 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import childProcess, { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
+import { PassThrough } from "node:stream";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { UsageError } from "../../cli/actions.mjs";
-import { parseArgs, profileArgs, projectRoots, record, recordArgs, render, resolveViewport, runtimeArgs, sequence, sequenceFrames } from "../../cli/r-interface.mjs";
+import { parseArgs, profileArgs, projectRoots, record, recordArgs, render, renderNative, resolveViewport, runtimeArgs, sequence, sequenceFrames } from "../../cli/r-interface.mjs";
+
+test("native JSON and failure messages preserve split UTF-8 characters", async t => {
+	const spawn = t.mock.method(childProcess, "spawn", executable => {
+		const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+		const ok = executable === "ok";
+		setImmediate(() => {
+			const stream = ok ? child.stdout : child.stderr;
+			const bytes = Buffer.from(ok ? '{"name":"雪"}' : "error 雪");
+			const split = bytes.indexOf("雪") + 1;
+			stream.write(bytes.subarray(0, split));
+			stream.end(bytes.subarray(split));
+			child.emit("close", ok ? 0 : 1);
+		});
+		return child;
+	});
+	syncBuiltinESMExports();
+	try {
+		const run = executable => renderNative([], ".", { executable });
+		assert.deepEqual(await run("ok"), { name: "雪" });
+		await assert.rejects(run("fail"), /error 雪/);
+	} finally {
+		spawn.mock.restore();
+		syncBuiltinESMExports();
+	}
+});
 
 test("record passes the device and ordered client profile layers to the engine", async t => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "record-profile-"));
@@ -95,6 +123,19 @@ test("a missing option value cannot be hidden by a later occurrence", () => {
 		assert.throws(() => parseArgs(argv), /--profile/);
 	}
 	assert.deepEqual(profileArgs(parseArgs(["--profile"])), ["--profile"]);
+});
+
+test("profile options with missing values cannot silently fall back to defaults", () => {
+	for (const command of ["record", "render", "sequence"]) {
+		for (const name of ["profile-top", "profile-phase", "profile-alloc-step"]) {
+			const flag = "--" + name;
+			for (const tail of [[flag], [flag, flag, "1"], [flag + "="], [flag, " "]]) {
+				assert.throws(() => parseArgs([command, "--profile", "work,alloc", ...tail]), error => error instanceof UsageError && error.message.includes(flag));
+			}
+		}
+		const args = parseArgs([command, "--profile=work,alloc", "--profile-top=7", "--profile-phase", "steady", "--profile-alloc-step=64"]);
+		assert.deepEqual(profileArgs(args), ["--profile", "work,alloc", "--profile-top", "7", "--profile-phase", "steady", "--profile-alloc-step", "64"]);
+	}
 });
 
 test("scale must be finite and positive, even without a physical viewport", () => {
