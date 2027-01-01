@@ -2942,7 +2942,7 @@ mod device_tests {
         assert!(phone.contains("gamepad=false last=Touch gui height=242"), "{phone}");
         let pad = probe(&["--device", "gamepad"]).unwrap();
         assert!(pad.contains("gamepad=true last=Gamepad1"), "{pad}");
-        // (a phone is the engine's touch device with a phone's work-clock prices: r-engine --device phone)
+        // (a phone reports touch input with desktop work-clock prices: r-engine --device phone)
         let handset = probe(&["--device", "phone"]).unwrap();
         assert!(handset.contains("touch=true mouse=false keyboard=false inset="), "{handset}");
         assert!(handset.contains("gamepad=false last=Touch"), "{handset}");

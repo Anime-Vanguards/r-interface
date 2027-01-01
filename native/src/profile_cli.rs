@@ -52,6 +52,14 @@ fn input_label(command: &str, name: &str) -> String {
     format!("profile {command} {name}")
 }
 
+fn profile_inputs<'a>(command: &str, argv: &'a [String]) -> Vec<&'a str> {
+    let args = match argv {
+        [dir, flag] if command == "report" && !dir.starts_with('-') && flag == "--json" => &argv[..1],
+        _ => argv,
+    };
+    positional_arguments(args, options_with_values(command))
+}
+
 /// Checks the inputs of a profile command in a release binary, before startup creates the state
 /// directory and before the command reads anything. An empty input would otherwise select the
 /// `profile.json` in the current folder, which the user never named, and a flag in an input's place
@@ -72,7 +80,7 @@ pub(crate) fn validate_arguments(command: &str, argv: &[String]) -> Result<(), S
     // The path options, such as `--out`, follow the same rules as in every other command
     paths::validate_arguments(argv)?;
     let argv = crate::engine::launch::split_equals(argv);
-    let inputs = positional_arguments(&argv, options_with_values(command));
+    let inputs = profile_inputs(command, &argv);
     for (position, input) in inputs.iter().enumerate() {
         // An input past the named ones is checked too; the command's own parser may refuse it
         let name = names.get(position).unwrap_or(&"input");
@@ -162,4 +170,18 @@ fn write_report(input: &Path, out: &Path) -> anyhow::Result<()> {
     print!("{}", profile["summary"].as_str().unwrap_or_default());
     eprintln!("Saved {}", page.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_json_is_a_switch_after_the_profile_directory() {
+        let args = ["run", "--json"].map(str::to_string);
+        assert_eq!(profile_inputs("report", &args), ["run"]);
+        assert_eq!(profile_inputs("diff", &args), ["run", "--json"]);
+        assert_eq!(profile_inputs("report", &["run".into(), "--other".into()]), ["run", "--other"]);
+        assert_eq!(profile_inputs("report", &["--json".into()]), ["--json"]);
+    }
 }

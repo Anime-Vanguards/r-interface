@@ -56,7 +56,7 @@
 // cli/places.mjs), --roots "<dir>;<dir>", --place <name> (default: the place whose roots hold the story, else the
 // first), --offline (no network), --placeholders (render: draw a labelled checkerboard for each missing image;
 // it is still listed in missingImages), --no-png, --background r,g,b (0-255) | transparent | sky, --mode edit|play,
-// --device desktop|touch|gamepad|phone (default desktop, phone reports touch input and uses the phone work clock),
+// --device desktop|touch|gamepad|phone (default desktop, phone reports touch input, all devices use desktop work-clock prices),
 // --player <name>, --place-id <n> (game.PlaceId; default: the r-interface.json placeIds entry of the roots), --snapshot-dir <dir>
 // (Studio-only templates exported from Studio, loaded only when given; see snapshotDir) / --no-snapshots.
 // Rojo projects: --rojo <file.project.json> (or --project <file.project.json>) [--rojo-at Service/Name],

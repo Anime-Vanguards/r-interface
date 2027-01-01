@@ -47,7 +47,10 @@ fn number(value: &Value, key: &str) -> f64 {
 
 /// p50, p95, p99, max and mean of a stage over `frames`.
 fn stats(frames: &[Value], key: &str) -> [f64; 5] {
-    let values = sorted(frames.iter().map(|frame| number(frame, key)));
+    summarize(sorted(frames.iter().map(|frame| number(frame, key))))
+}
+
+fn summarize(values: Vec<f64>) -> [f64; 5] {
     let mean = if values.is_empty() { 0.0 } else { values.iter().sum::<f64>() / values.len() as f64 };
     [percentile(&values, 0.5), percentile(&values, 0.95), percentile(&values, 0.99), values.last().copied().unwrap_or(0.0), mean]
 }
@@ -79,14 +82,35 @@ fn pc_at(samples: &[Value], w: f64) -> Option<&Value> {
     after.checked_sub(1).map(|index| &samples[index])
 }
 
+fn measured(row: &Value, key: &str, format: impl FnOnce(f64) -> String) -> String {
+    row[key].as_f64().map_or_else(|| "-".into(), format)
+}
+
+fn pc_summary(samples: &[Value]) -> String {
+    let values = |key: &str| sorted(samples.iter().filter_map(|row| row[key].as_f64()));
+    let cpu = values("cpu");
+    let load = if cpu.is_empty() {
+        "cpu mean - p95 -".to_string()
+    } else {
+        let stats = summarize(cpu);
+        format!("cpu mean {:.0}% p95 {:.0}%", stats[4], stats[1])
+    };
+    let free = values("ramFreeMB").first().map_or_else(|| "-".into(), |mb| format!("{:.1} GB", mb / 1024.0));
+    format!("{load}, ram free min {free}")
+}
+
 /// The PC in a line: CPU, this process, free RAM, the GPU and the status file's mode, the busiest other processes.
 fn pc_line(sample: &Value, top: Option<&Value>) -> String {
-    let mut parts = vec![format!("cpu {}%", number(sample, "cpu")), format!("self {} cores", number(sample, "selfCores")), format!("ram free {:.1} GB", number(sample, "ramFreeMB") / 1024.0)];
+    let mut parts = vec![
+        format!("cpu {}", measured(sample, "cpu", |n| format!("{n}%"))),
+        format!("self {}", measured(sample, "selfCores", |n| format!("{n} cores"))),
+        format!("ram free {}", measured(sample, "ramFreeMB", |n| format!("{:.1} GB", n / 1024.0))),
+    ];
     if number(sample, "faults") >= 1000.0 {
         parts.push(format!("{} faults/s", number(sample, "faults")));
     }
     if let Some(gpu) = sample.get("gpu").filter(|gpu| gpu.is_object()) {
-        let mut line = format!("gpu {}% {} MHz", number(gpu, "util"), number(gpu, "mhz"));
+        let mut line = format!("gpu {} {}", measured(gpu, "util", |n| format!("{n}%")), measured(gpu, "mhz", |n| format!("{n} MHz")));
         if let Some(reasons) = gpu["reasons"].as_str().filter(|reasons| *reasons != "0x0" && *reasons != "0x1") {
             let _ = write!(line, " held {reasons}");
         }
@@ -216,25 +240,21 @@ pub fn report(dir: &Path) -> Result<(String, Value)> {
     let last = frames.last().expect("checked above");
     let _ = writeln!(
         text,
-        "memory: Luau heap {:.0} -> {:.0} MB, instances {} -> {}, process {:.2} -> {:.2} GB",
-        number(first, "heap") / 1048576.0,
-        number(last, "heap") / 1048576.0,
+        "memory: Luau heap {} -> {} MB, instances {} -> {}, process {} -> {} GB",
+        measured(first, "heap", |n| format!("{:.0}", n / 1048576.0)),
+        measured(last, "heap", |n| format!("{:.0}", n / 1048576.0)),
         first["instances"],
         last["instances"],
-        number(first, "processBytes") / 1073741824.0,
-        number(last, "processBytes") / 1073741824.0
+        measured(first, "processBytes", |n| format!("{:.2}", n / 1073741824.0)),
+        measured(last, "processBytes", |n| format!("{:.2}", n / 1073741824.0))
     );
     if !pc.is_empty() {
-        let cpu = stats(&pc, "cpu");
-        let free = sorted(pc.iter().map(|sample| number(sample, "ramFreeMB")));
         let temps = sorted(pc.iter().filter_map(|sample| sample["gpu"]["tempC"].as_f64()));
         let modes: std::collections::BTreeSet<&str> = pc.iter().filter_map(|sample| sample["status"]["mode"].as_str()).collect();
         let _ = writeln!(
             text,
-            "pc: cpu mean {:.0}% p95 {:.0}%, ram free min {:.1} GB, gpu temp max {}, status modes {}",
-            cpu[4],
-            cpu[1],
-            free.first().copied().unwrap_or(0.0) / 1024.0,
+            "pc: {}, gpu temp max {}, status modes {}",
+            pc_summary(&pc),
             temps.last().map(|t| format!("{t} C")).unwrap_or("-".into()),
             if modes.is_empty() { "-".to_string() } else { modes.into_iter().collect::<Vec<_>>().join("/") }
         );
@@ -504,6 +524,16 @@ mod tests {
         assert_eq!(percentile(&values, 0.99), 99.0);
         assert_eq!(percentile(&values, 1.0), 100.0);
         assert_eq!(percentile(&[], 0.5), 0.0);
+    }
+
+    #[test]
+    fn missing_pc_readings_are_distinct_from_measured_zeroes() {
+        let samples = [json!({"w":0}), json!({"cpu":80,"ramFreeMB":2048}), json!({"cpu":0})];
+        assert_eq!(pc_summary(&samples), "cpu mean 40% p95 80%, ram free min 2.0 GB");
+        assert_eq!(pc_summary(&samples[..1]), "cpu mean - p95 -, ram free min -");
+        assert_eq!(pc_line(&samples[0], None), "cpu -, self -, ram free -");
+        assert!(pc_line(&json!({"gpu":{"util":0}}), None).ends_with("gpu 0% -"));
+        assert_eq!(measured(&json!({"processBytes":null}), "processBytes", |n| n.to_string()), "-");
     }
 
     #[test]

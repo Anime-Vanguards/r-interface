@@ -490,10 +490,28 @@ fn parse_engine_arguments(
 /// mounts the roots and reads their settings as it always does.
 #[cfg(feature = "native")]
 pub fn record_arguments(argv: &[String]) -> Result<Vec<String>, String> {
+    use r_engine::profiler::{Kinds, profile_value};
+    let mut recorder_arguments = crate::engine::launch::split_equals(argv);
+    for arg in &recorder_arguments {
+        if matches!(arg.as_str(), "--saved-quality" | "--quality" | "--preset") {
+            return Err(format!("pass {arg} to r-object cost on a recording"));
+        }
+    }
+    let mut selectors = recorder_arguments.iter().enumerate().filter(|(_, arg)| *arg == "--profile-counters");
+    if let Some((index, _)) = selectors.next() {
+        if selectors.next().is_some() {
+            return Err("pass --profile-counters once with comma-separated names".into());
+        }
+        if recorder_arguments.get(index + 1).is_none_or(|value| value.trim().is_empty() || value.starts_with("--")) {
+            return Err("--profile-counters needs a value".into());
+        }
+        if !profile_value(&recorder_arguments).is_some_and(|text| Kinds::parse(&text).is_ok_and(|kinds| kinds.has(Kinds::HW))) {
+            return Err("--profile-counters requires hw among the --profile kinds".into());
+        }
+    }
     if !is_standalone() {
         return Ok(argv.to_vec());
     }
-    let mut recorder_arguments = crate::engine::launch::split_equals(argv);
     // Before the recorder appends its own arguments, which would hide an incomplete one
     validate_arguments(&recorder_arguments)?;
     let profile_out = default_profile_out(&recorder_arguments);
@@ -581,6 +599,24 @@ fn record_profile_directory(argv: &[String]) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn record_refuses_inactive_counters_and_renderer_settings() {
+        for words in [
+            &["--saved-quality", "3"][..], &["--saved-quality=3"], &["--quality=5"], &["--preset", "phone"],
+            &["--profile-counters=cycles"], &["--profile", "work", "--profile-counters", "cycles"],
+            &["--profile=all", "--profile-counters=cycles"], &["--profile=hw", "--profile-counters"],
+            &["--profile=hw", "--profile-counters=cycles", "--profile-counters", "instructions"],
+        ] {
+            let args = words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+            assert!(record_arguments(&args).is_err(), "{words:?}");
+        }
+        if !is_standalone() {
+            let args = ["--profile=hw,timeline", "--profile-counters=cycles"].map(str::to_string);
+            assert_eq!(record_arguments(&args).unwrap(), args);
+        }
+    }
 
     #[cfg(feature = "native")]
     #[test]

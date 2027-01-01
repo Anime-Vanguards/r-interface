@@ -4,10 +4,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { captureQuality, compareLayout, engineIdentity, readReport, withCaptureQuality } from "../../cli/compare.mjs";
+import { captureQuality, captureRenderArgs, compareLayout, engineIdentity, readReport, withCaptureQuality } from "../../cli/compare.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r-interface-compare-reports-"));
 try {
+	const input = { viewport: "768x432", "viewport-from": "source.png", "profile-out": "profiles" };
+	const primary = captureRenderArgs(input, dir);
+	const ideal = captureRenderArgs(primary, dir, true);
+	assert.equal(primary.viewport, "768x432");
+	assert.equal(primary["viewport-from"], undefined);
+	assert.equal(primary["profile-out"], "profiles");
+	assert.equal(ideal["profile-out"], path.join("profiles", "ideal"));
+	assert.equal(ideal.out, path.join(dir, "r-interface-ideal"));
+	assert.equal(captureRenderArgs({}, dir, true)["profile-out"], undefined);
+	assert.equal(input["viewport-from"], "source.png");
 	const engine = path.join(dir, "engine.exe");
 	fs.writeFileSync(engine, "one build");
 	const out = path.join(dir, "fixture");

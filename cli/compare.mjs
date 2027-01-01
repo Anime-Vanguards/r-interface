@@ -1020,6 +1020,14 @@ return tostring(Before)`;
 const mouseIconLuau = enabled => `game:GetService("UserInputService").MouseIconEnabled = ${enabled ? "true" : "false"}
 return "ok"`;
 
+// The target is already logical. Re-reading the PNG at Studio's DPI would resize it.
+export function captureRenderArgs(args, outDir, ideal = false) {
+	const result = { ...args, out: path.join(outDir, ideal ? "r-interface-ideal" : "r-interface") };
+	delete result["viewport-from"];
+	if (ideal && typeof args["profile-out"] === "string") result["profile-out"] = path.join(args["profile-out"], "ideal");
+	return result;
+}
+
 export async function compare(args) {
 	// Several clients have no reference to compare with: Studio's capture is one client's (native/src/engine/roster.rs)
 	if (rosterClients(args) > 1) throw new UsageError("compare: a --client-profile roster of several clients has no Studio reference yet (the capture is one client's): compare one client, or render the others with r-interface render --render-client");
@@ -1178,7 +1186,7 @@ export async function compare(args) {
 	const defaultSnapshots = sharedStatePath(path.join("snapshots", studio));
 	const snapshotDir = args["snapshot-dir"] || (!args["no-snapshots"] && fs.existsSync(defaultSnapshots) ? defaultSnapshots : undefined);
 	const rotationClipping = args["rotation-clipping"] || process.env.R_INTERFACE_ROTATION_CLIPPING || "enabled";
-	const renderArgs = { ...args, out: path.join(outDir, "r-interface"), viewport: `${width}x${height}`, scale: String(dpi), time: String(time), background: background.join(","), camera, "place-id": placeId, "snapshot-dir": snapshotDir, "rotation-clipping": rotationClipping };
+	const renderArgs = { ...captureRenderArgs(args, outDir), viewport: `${width}x${height}`, scale: String(dpi), time: String(time), background: background.join(","), camera, "place-id": placeId, "snapshot-dir": snapshotDir, "rotation-clipping": rotationClipping };
 	// Players.LocalPlayer: the offline run gets Studio's (name, UserId, DisplayName); stories show it and
 	// Players:GetNameFromUserIdAsync answers it for its own id
 	const player = studioResult.localPlayer || null;
@@ -1210,7 +1218,7 @@ export async function compare(args) {
 	// replayed clock changes
 	let ideal;
 	if (args.ideal && clockFile) {
-		const idealSummary = await asCaptured(null, { ...renderArgs, out: path.join(outDir, "r-interface-ideal") });
+		const idealSummary = await asCaptured(null, captureRenderArgs(renderArgs, outDir, true));
 		const idealScene = readScene(path.join(outDir, "r-interface-ideal", "scene.json"));
 		const idealLayout = compareLayout(studioResult.nodes, idealScene, dpi, [studioResult.target[0], studioResult.target[1]]);
 		const idealPng = readPng(idealSummary.png);

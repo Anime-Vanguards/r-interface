@@ -313,13 +313,13 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/story_render.rs",
         "fn profile_options(",
-        0x897102a3dcef0550,
+        0xf71d1fb33fefbcae,
     ),
     (
         Crate::Native,
         "src/paths.rs",
         "pub fn record_arguments(",
-        0x3fb3894075e89463,
+        0xc16b214c42637362,
     ),
     // `r-interface sweep`, `diff` and `git-ref` read their command line with story_args.rs's parser (cli/r-interface.mjs's
     // rules): words that are no option's value are collected and never read; every path is an option in PATH_OPTIONS
@@ -906,6 +906,7 @@ const NON_PATH_OPTIONS: &[&str] = &[
     // (r-interface-launch: start the app's previous\ version)
     "--previous",
     "--prints",
+    "--preset",
     "--profile",
     "--profile-alloc-step",
     "--profile-counters",

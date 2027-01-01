@@ -254,8 +254,11 @@ impl Context {
     pub fn new(argv: &[String]) -> Result<(Context, Args), Failure> {
         let (argv, env) = global_options(argv)?;
         let args = Args::parse(&argv);
-        if argv.iter().any(|arg| arg == "--saved-quality" || arg.starts_with("--saved-quality=")) {
-            return Err(Failure::Usage("pass --saved-quality to r-object cost on a recording".into()));
+        for arg in &argv {
+            let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
+            if matches!(key, "--saved-quality" | "--quality" | "--preset") {
+                return Err(Failure::Usage(format!("pass {key} to r-object cost on a recording")));
+            }
         }
         if argv.iter().any(|arg| arg.starts_with("--profile-counters=")) || argv.iter().filter(|arg| arg.as_str() == "--profile-counters").count() > 1 {
             return Err(Failure::Usage("pass --profile-counters once with a separate comma-delimited list".into()));
@@ -1209,6 +1212,9 @@ mod tests {
         for words in [
             &["--saved-quality=3"][..],
             &["--saved-quality", "3"],
+            &["--quality=5"],
+            &["--quality", "5"],
+            &["--preset", "phone"],
         ] {
             assert!(matches!(Context::new(&strings(words)), Err(Failure::Usage(_))));
         }

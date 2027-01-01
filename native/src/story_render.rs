@@ -747,8 +747,14 @@ fn profile_options(argv: &[String], out: &Path) -> Result<(Option<profiler::Conf
     let kinds = profiler::profile_value(&profile);
     let config = match kinds.as_deref() {
         Some("boundary") => {
-            let dir = profile.iter().position(|arg| arg == "--profile-out").and_then(|at| profile.get(at + 1)).map(PathBuf::from).unwrap_or_else(default);
-            Some(profiler::Config::new(profiler::Kinds::BOUNDARY, dir))
+            let value = |key: &str| profile.iter().position(|arg| arg == key).and_then(|at| profile.get(at + 1));
+            let dir = value("--profile-out").map(PathBuf::from).unwrap_or_else(default);
+            let mut config = profiler::Config::new(profiler::Kinds::BOUNDARY, dir);
+            config.phases = value("--profile-phase").cloned();
+            if let Some(top) = value("--profile-top") {
+                config.top = top.parse().map_err(|_| "--profile-top: not a count".to_string())?;
+            }
+            Some(config)
         }
         None if profile.iter().any(|arg| arg == "--profile") => {
             let kinds: Vec<&str> = profiler::Kinds::NAMES.iter().map(|(name, _, _)| *name).collect();
@@ -1332,6 +1338,10 @@ mod tests {
         assert_eq!(rest, strings(&["--story", "a.luau"]));
         let (config, rest) = profile_options(&strings(&["--profile", "boundary", "--story", "a.luau"]), &out).unwrap();
         assert_eq!(config.unwrap().kinds, profiler::Kinds::BOUNDARY);
+        let boundary = strings(&["--profile", "boundary", "--profile-phase", "frames", "--profile-top", "3"]);
+        let config = profile_options(&boundary, &out).unwrap().0.unwrap();
+        assert_eq!((config.phases.as_deref(), config.top), (Some("frames"), 3));
+        assert!(profile_options(&strings(&["--profile", "boundary", "--profile-top", "bad"]), &out).is_err());
         assert_eq!(rest, strings(&["--story", "a.luau"]));
         assert!(profile_options(&strings(&["--profile", "--story", "a.luau"]), &out).unwrap_err().contains("--profile takes the kinds"));
         if std::env::var_os("R_ENGINE_PROFILE").is_none() {

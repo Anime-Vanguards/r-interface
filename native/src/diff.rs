@@ -234,6 +234,18 @@ pub fn diff_renders(a: &Path, b: &Path, out: &Path) -> Result<(Vec<String>, Json
     Ok((changes, Json::object().with("changed", changed).with("total", total).with("file", out).with("message", message)))
 }
 
+/// Each side owns its profile files even when both renders use one explicit output root.
+fn side_args(args: &Args, out: &Path, side: &str) -> Args {
+    let mut child = args.clone();
+    child.remove("--tag");
+    child.remove("--keep");
+    child.set_value("--out", out.join(side).display().to_string());
+    if let Some(root) = args.value("--profile-out") {
+        child.set_value("--profile-out", Path::new(&root).join(side).display().to_string());
+    }
+    child
+}
+
 /// The diff: both renders, their summaries and the differences
 pub fn diff(context: &Context, args: &Args) -> Result<Json, Failure> {
     if args.value("--git-ref").is_none() {
@@ -245,14 +257,9 @@ pub fn diff(context: &Context, args: &Args) -> Result<Json, Failure> {
         .ok_or_else(|| Failure::Error("r-interface diff needs --story, --module, --model or --fixture".into()))?;
     let name = crate::story_args::source_name(&source, false);
     let out = context.render_out_dir(args, &format!("{name}-diff"));
-    let mut own = args.clone();
-    own.remove("--tag");
-    own.remove("--keep");
-    let mut before_args = own.clone();
-    before_args.set_value("--out", out.join("before").display().to_string());
-    let mut after_args = own;
+    let before_args = side_args(args, &out, "before");
+    let mut after_args = side_args(args, &out, "after");
     after_args.remove("--git-ref");
-    after_args.set_value("--out", out.join("after").display().to_string());
     let git_ref = std::sync::Mutex::new(crate::gitref::GitRef::new(&args.value("--git-ref").unwrap_or_default(), &context.state));
     let before = context.prepare_render(&before_args, Some(&git_ref))?;
     let after = context.prepare_render(&after_args, None)?;
@@ -320,6 +327,20 @@ pub fn cli(argv: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_side_keeps_its_own_profile() {
+        let mut args = Args::default();
+        args.set_value("--profile", "work");
+        let out = Path::new("out");
+        assert!(!side_args(&args, out, "before").present("--profile-out"));
+        args.set_value("--profile-out", "profiles");
+        for side in ["before", "after"] {
+            let child = side_args(&args, out, side);
+            assert_eq!(PathBuf::from(child.value("--profile-out").unwrap()), Path::new("profiles").join(side));
+            assert_eq!(PathBuf::from(child.value("--out").unwrap()), out.join(side));
+        }
+    }
 
     fn scene(dir: &Path, nodes: &str) {
         std::fs::create_dir_all(dir).unwrap();

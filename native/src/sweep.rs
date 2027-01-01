@@ -937,6 +937,10 @@ fn out_root(context: &Context, args: &Args) -> PathBuf {
     }
 }
 
+fn capture_time(args: &Args) -> f64 {
+    if args.value("--time").is_some() { args.number("--time") } else { 1.0 }
+}
+
 /// The sweep: renders the stories, writes report.json and summary.md, and returns the report
 pub fn sweep(context: &Context, args: &Args) -> Result<Json, Failure> {
     check_numbers(args)?;
@@ -948,7 +952,7 @@ pub fn sweep(context: &Context, args: &Args) -> Result<Json, Failure> {
     let or = |value: f64, default: f64| if value == 0.0 || value.is_nan() { default } else { value };
     // Studio runs at 1.5x DPI here; sweep renders match it unless --scale says otherwise
     let viewport = args.value("--viewport").unwrap_or_else(|| "1200x900".into());
-    let (scale, time) = (or(args.number("--scale"), 1.5), or(args.number("--time"), 1.0));
+    let (scale, time) = (or(args.number("--scale"), 1.5), capture_time(args));
     let filter = match args.get("--filter") {
         Some(Opt::Flag) => Json::Bool(true),
         _ => args.value("--filter").map_or(Json::Null, Json::from),
@@ -1207,6 +1211,13 @@ mod tests {
         assert_eq!(check_numbers(&args(&["--limit"])).err().unwrap().code(), 64);
         assert!(check_numbers(&args(&["--limit", "-2", "--jobs", "1e1", "--timeout", "0", "--scale", "1.5"])).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_explicit_zero_captures_the_mount() {
+        assert_eq!(capture_time(&args(&["--time", "0"])), 0.0);
+        assert_eq!(capture_time(&args(&[])), 1.0);
+        assert_eq!(capture_time(&args(&["--time", "0.5"])), 0.5);
     }
 
     #[test]
