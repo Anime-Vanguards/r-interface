@@ -425,7 +425,7 @@ function checkRunOptions(command, args) {
 	for (const [option, value] of Object.entries(args)) {
 		if (value === false || value === undefined) continue;
 		if (option === "cost") throw new UsageError("--cost was removed. Use r-object cost on a recording.");
-		if (["memory", "excluded-textures", "preset", "excluded-meshes", "no-pixels", "pixel-scale", "size", "quality"].includes(option)) {
+		if (["memory", "excluded-textures", "preset", "excluded-meshes", "no-pixels", "pixel-scale", "size", "quality", "saved-quality"].includes(option)) {
 			throw new UsageError(`${command} does not accept --${option}. Pass it to r-object cost on a recording.`);
 		}
 		if (option === "loopback") throw new UsageError(`${command} does not accept --loopback. Use --run-context loopback.`);

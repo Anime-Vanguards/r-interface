@@ -313,7 +313,7 @@ const REVIEWED_PARSERS: &[(Crate, &str, &str, u64)] = &[
         Crate::Native,
         "src/story_render.rs",
         "fn profile_options(",
-        0x7ae20c86eff1512,
+        0x897102a3dcef0550,
     ),
     (
         Crate::Native,

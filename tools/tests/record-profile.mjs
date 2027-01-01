@@ -49,7 +49,7 @@ test("a loopback recording runs its harness on the selected snapshot and client"
 test("cost options fail before rendering or recording", async () => {
 	for (const run of [render, sequence, record]) {
 		for (const option of ["--cost", "--memory", "--excluded-textures", "--excluded-textures=skip.json", "--preset",
-			"--excluded-meshes=skip.json", "--no-pixels", "--pixel-scale", "--size", "--quality"]) {
+			"--excluded-meshes=skip.json", "--no-pixels", "--pixel-scale", "--size", "--quality", "--saved-quality", "--saved-quality=3"]) {
 			await assert.rejects(run(parseArgs([option])), error => error instanceof UsageError && error.message.includes("r-object cost"));
 		}
 	}

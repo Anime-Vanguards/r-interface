@@ -711,16 +711,28 @@ pub fn link_or_copy(source: &Path, target: &Path) -> Result<()> {
 }
 
 /// The emulator's profiling suite on a render or a sequence (its docs/cli.md "Profiles and caches"): `--profile <kinds>
-/// [--profile-out <dir>] [--profile-top <n>] [--profile-phase <a,b|all>] [--profile-alloc-step <bytes>]`, taken out of
-/// `argv` (the rest is returned: the engine's arguments), or `R_ENGINE_PROFILE=<kinds>`. The profile directory defaults to
+/// [--profile-out <dir>] [--profile-top <n>] [--profile-phase <a,b|all>] [--profile-alloc-step <bytes>]
+/// [--profile-counters <a,b>]`, taken out of `argv` (the rest is returned: the engine's arguments), or
+/// `R_ENGINE_PROFILE=<kinds>`. The profile directory defaults to
 /// `<out>/profile`; `--profile boundary` alone is the boundary profiler, its report in that directory.
 fn profile_options(argv: &[String], out: &Path) -> Result<(Option<profiler::Config>, Vec<String>), String> {
     crate::paths::validate_arguments(argv)?;
     let (mut profile, mut rest) = (Vec::new(), Vec::new());
+    let mut counters = false;
     let mut index = 0;
     while index < argv.len() {
         let count = match argv[index].as_str() {
             "--profile" => profiler::profile_arguments(argv, index),
+            "--profile-counters" => {
+                if argv.get(index + 1).is_none_or(|value| value.starts_with("--")) {
+                    return Err("--profile-counters needs a value".into());
+                }
+                if counters {
+                    return Err("pass --profile-counters once with comma-separated names".into());
+                }
+                counters = true;
+                2
+            }
             "--profile-out" | "--profile-top" | "--profile-phase" | "--profile-alloc-step" => 2,
             _ => {
                 rest.push(argv[index].clone());
@@ -732,7 +744,8 @@ fn profile_options(argv: &[String], out: &Path) -> Result<(Option<profiler::Conf
         index += count;
     }
     let default = || out.join("profile");
-    let config = match profiler::profile_value(&profile).as_deref() {
+    let kinds = profiler::profile_value(&profile);
+    let config = match kinds.as_deref() {
         Some("boundary") => {
             let dir = profile.iter().position(|arg| arg == "--profile-out").and_then(|at| profile.get(at + 1)).map(PathBuf::from).unwrap_or_else(default);
             Some(profiler::Config::new(profiler::Kinds::BOUNDARY, dir))
@@ -743,6 +756,9 @@ fn profile_options(argv: &[String], out: &Path) -> Result<(Option<profiler::Conf
         }
         _ => profiler::Config::from_args(&profile, default)?,
     };
+    if counters && (kinds.is_none() || config.as_ref().is_none_or(|config| !config.kinds.has(profiler::Kinds::HW))) {
+        return Err("--profile-counters requires hw among the --profile kinds".into());
+    }
     Ok((config.map(|mut config| {
         config.out = std::path::absolute(&config.out).unwrap_or(config.out);
         config
@@ -799,6 +815,7 @@ Options:
   --cursor                draw the platform's cursor at the scripted pointer positions
   --offline               no HTTP downloads
   --profile <kinds>       the engine's profiles, as r-interface render takes them (with --profile-out <dir>, --profile-top <n>)
+  --profile-counters <a,b>  hardware counters for --profile hw (for example instructions,cycles)
   --repo <dir>            the renderer checkout
   --state-dir <dir>       the state folder (caches, builds, logs)
 Render options: those of r-interface render (docs/render.md), such as --time, --viewport, --actions and --scale.";
@@ -1268,6 +1285,33 @@ mod tests {
         for flag in ["--help", "-h"] {
             assert_eq!(sequence_cli(&strings(&[flag, "--dir", dir.as_str()])), 0);
             assert!(!out.exists(), "{flag} made {}", out.display());
+        }
+    }
+
+    #[test]
+    fn profile_counters_reach_the_render_and_sequence_profiler() {
+        let out = std::path::absolute("out-dir").unwrap();
+        let argv = strings(&["--profile", "hw,timeline", "--profile-counters", "cycles, instructions", "--profile-top", "5", "engine", "--story", "a.luau"]);
+        let (config, rest) = profile_options(&argv, &out).unwrap();
+        let config = config.unwrap();
+        assert_eq!(config.counters, ["cycles", "instructions"]);
+        assert!(config.kinds.has(profiler::Kinds::HW) && config.kinds.has(profiler::Kinds::TIMELINE));
+        assert_eq!((config.out, config.top), (out.join("profile"), 5));
+        assert_eq!(rest, strings(&["engine", "--story", "a.luau"]));
+        crate::engine::cli::parse_command(&rest).unwrap();
+    }
+
+    #[test]
+    fn profile_counters_require_one_list_and_a_hardware_profile() {
+        let out = Path::new("out-dir");
+        let error = |words: &[&str]| profile_options(&strings(words), out).unwrap_err();
+        assert!(error(&["--profile", "hw", "--profile-counters", "cycles,cycles"]).contains("twice"));
+        assert!(error(&["--profile", "hw", "--profile-counters", ","]).contains("no counter named"));
+        assert!(error(&["--profile", "hw", "--profile-counters"]).contains("needs a value"));
+        assert!(error(&["--profile", "hw", "--profile-counters", "--story", "a.luau"]).contains("needs a value"));
+        assert!(error(&["--profile", "hw", "--profile-counters", "cycles", "--profile-counters", "instructions"]).contains("once"));
+        for kinds in ["all", "work", "boundary"] {
+            assert!(error(&["--profile-counters", "cycles", "--profile", kinds]).contains("requires hw"));
         }
     }
 
