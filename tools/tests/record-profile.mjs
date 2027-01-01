@@ -46,6 +46,15 @@ test("a loopback recording runs its harness on the selected snapshot and client"
 	await assert.rejects(record({ ...args, out: path.join(dir, "invalid"), "record-side": "client:456" }), /no client of the run is user 456/);
 });
 
+test("a counter list cannot be overwritten or silently dropped", async () => {
+	for (const run of [render, sequence, record]) {
+		assert.throws(() => parseArgs([run.name, "--profile", "hw", "--profile-counters", "cycles", "--profile-counters=instructions"]), /once/);
+		for (const kinds of [[], ["--profile"]]) {
+			await assert.rejects(run(parseArgs([run.name, ...kinds, "--profile-counters=cycles"])), /--profile-counters requires/);
+		}
+	}
+});
+
 test("cost options fail before rendering or recording", async () => {
 	for (const run of [render, sequence, record]) {
 		for (const option of ["--cost", "--memory", "--excluded-textures", "--excluded-textures=skip.json", "--preset",

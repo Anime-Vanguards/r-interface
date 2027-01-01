@@ -138,6 +138,7 @@ export function parseArgs(argv) {
 			// Check every occurrence before a later one can overwrite a missing value.
 			if (!args._.length || ["record", "render", "sequence"].includes(args._[0])) {
 				checkRunValue(key, value);
+				if (key === "profile-counters" && args[key] !== undefined) throw new UsageError("pass --profile-counters once with comma-separated names");
 				if (key === "profile") {
 					if (args.profile !== undefined) throw new UsageError("pass --profile once with comma-separated kinds");
 					if (value !== true && (!value.trim() || value.startsWith("--"))) throw new UsageError("--profile needs a value after =");
@@ -424,6 +425,9 @@ async function atGitRef(args) {
 function checkRunOptions(command, args) {
 	for (const [option, value] of Object.entries(args)) {
 		if (value === false || value === undefined) continue;
+		if (option === "profile-counters" && (args.profile === undefined || args.profile === false || args.profile === true)) {
+			throw new UsageError("--profile-counters requires explicit --profile kinds including hw");
+		}
 		if (option === "cost") throw new UsageError("--cost was removed. Use r-object cost on a recording.");
 		if (["memory", "excluded-textures", "preset", "excluded-meshes", "no-pixels", "pixel-scale", "size", "quality", "saved-quality"].includes(option)) {
 			throw new UsageError(`${command} does not accept --${option}. Pass it to r-object cost on a recording.`);
