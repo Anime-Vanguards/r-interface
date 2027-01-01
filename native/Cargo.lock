@@ -3500,7 +3500,7 @@ dependencies = [
 
 [[package]]
 name = "r-interface"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "cc",
@@ -3543,7 +3543,7 @@ dependencies = [
 
 [[package]]
 name = "r-interface-backend"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3561,7 +3561,7 @@ dependencies = [
 
 [[package]]
 name = "r-interface-base"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -3588,7 +3588,7 @@ dependencies = [
 
 [[package]]
 name = "r-interface-capture"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -3617,7 +3617,7 @@ dependencies = [
 
 [[package]]
 name = "r-interface-gui"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -3643,7 +3643,7 @@ dependencies = [
 
 [[package]]
 name = "r-interface-play"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3677,7 +3677,7 @@ dependencies = [
 
 [[package]]
 name = "r-interface-raster"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "bytemuck",
