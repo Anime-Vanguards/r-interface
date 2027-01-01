@@ -12,7 +12,7 @@ CLI reference for `node cli/r-interface.mjs` (or `npm run r-interface -- <comman
 | `r-interface sweep` | Render every story in the project and group failures by root cause |
 | `r-interface compare --story <file>` | Capture in Roblox Studio and offline, diffing layout rects and pixels ([studio.md](studio.md)) |
 | `r-interface diff --git-ref <ref> --story <file>` | Render a story at `<ref>` vs. your working tree and diff layout + pixels |
-| `r-interface record --harness <file.luau>` | Run a Luau harness in play mode and record the 3D `Workspace` for `r-object` |
+| `r-interface record` | [Record the 3D `Workspace`](#recording-3d-scenes-r-interface-record) with a harness or the place's own scripts in loopback play |
 | `r-interface profile diff <before> <after>` | Compare two engine profiles ([Profiles](#profiles---profile)) |
 | `r-interface profile view <dir> [<dir2>]` | Interactive terminal viewer for a profile or diff ([Profiles](#profiles---profile)) |
 | `r-interface profile render <dir> --view <name\|all> --out <path>` | Export profile viewer screens to PNG, SVG, or text |
@@ -336,13 +336,16 @@ A caller should read the headline or `report.json` whenever stdout has one: exit
 
 ## Recording 3D scenes (`r-interface record`)
 
-`r-interface record` runs a Luau harness in play mode using the emulator's 3D recorder (`r-engine record`; see [r-engine's CLI docs](https://github.com/Anime-Vanguards/r-engine/blob/main/docs/cli.md)) with `r-interface`'s project setup. It produces `scene.rbxm`, `playback.json`, `events.json`, `camera.json`, and `summary.json`, ready for [r-object](https://github.com/Anime-Vanguards/r-object).
+`r-interface record` uses the emulator's 3D recorder ([`r-engine record`](https://github.com/Anime-Vanguards/r-engine/blob/main/docs/cli.md)) with `r-interface`'s project setup. It produces `scene.rbxm`, `playback.json`, `events.json`, `camera.json`, and `summary.json`, ready for [r-object](https://github.com/Anime-Vanguards/r-object).
 
 ```powershell
 node cli/r-interface.mjs record --harness path/to/Harness.luau --seconds 3 --fps 60 --out out/record/demo --context '{"Scenario":"rain"}'
+node cli/r-interface.mjs record --run-context loopback --snapshot place.rbxl --viewport 960x540@physical --scale 1.25
 ```
 
-Use `--snapshot <place.rbxl>` to load a saved place. Recording accepts the same `--device`, `--viewport` and ordered `--client-profile` layers as rendering. For a server and clients, use `--run-context loopback` with a loopback harness. `--latency <frames>` sets the delay. `--record-side client` records the first client by default, `client:<userId>` selects another client, and `server` selects the server.
+Use `--snapshot <place.rbxl>` to load a saved place. With `--run-context loopback` in play mode (the default), omit `--harness` to boot the place's own server and client scripts. An empty harness changes what runs. All other recordings require a harness. `--latency <frames>` sets the loopback delay. `--record-side client` records the first client by default, `client:<userId>` selects another client, and `server` selects the server.
+
+Recording accepts the same `--device`, `--viewport`, `--scale` and ordered `--client-profile` layers as rendering. The second example sends a logical viewport of `768x432` and a scale of `1.25` to the recorder. Physical dimensions must divide into whole logical pixels. Use `--fps` for the recording rate. Record rejects `--client-quality`, `--device-profile`, `--device-input`, `--resolution`, `--quality-level`, `--render-quality-level`, `--client-fps`, `--frame-budget-hz`, `--memory-warning-mb` and `--identity`. Set render quality with `r-object cost --quality` on the recording.
 
 For script work use `record --profile work`. For renderer estimates pass the recording to [r-object cost](https://github.com/Anime-Vanguards/r-object/blob/main/docs/cost.md). Its `--preset desktop --memory` options select desktop costs and memory estimates. With a version that supports `--excluded-textures`, pass that file to `r-object cost` for client texture delivery. Missing source textures still make the inventory partial.
 

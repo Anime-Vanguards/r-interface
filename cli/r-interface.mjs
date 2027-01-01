@@ -26,12 +26,17 @@
 //   r-interface native [--story <file>]                         the desktop storybook (native/, wgpu)
 //   r-interface native --headless --scene <scene.json>           a saved scene to PNG (--batch: many)
 //   r-interface diff --git-ref <ref> --story <file> [--out dir]  render at <ref> and in the working tree, diff them (the binary's diff)
-//   r-interface record --harness <file.luau> [--place <name>] [--seconds 3] [--fps 60] [--out dir]
+//   r-interface record [--harness <file.luau>] [--place <name>] [--seconds 3] [--fps 60] [--out dir]
 //             [--context <json|file>] [--assets-at <Service.Path>] [--assets <prefix>,...] [--mode play|edit]
-//             [--snapshot <place.rbxl>] [--viewport WxH] [--physics on|off] [--animations <dir>] [--streaming <radius>] [--frame-times <file>]
+//             [--snapshot <place.rbxl>] [--device <kind>] [--viewport WxH|WxH@physical] [--scale 1.5] [--client-profile <preset|file|JSON>]
+//             [--physics on|off] [--animations <dir>] [--streaming <radius>] [--frame-times <file>]
 //             [--run-context loopback [--latency <frames>] [--receive-buffer] [--record-side client|client:<userId>|server]]
-//                                                       run a harness on the project frame by frame and record
-//                                                       the 3D world: scene.rbxm + playback.json (r-object), events.json
+//             Omit --harness only with --run-context loopback in play mode (the default) to run the place's own scripts.
+//             Physical dimensions are divided by --scale. The recorder receives the logical viewport and the scale.
+//             Set render quality with r-object cost --quality on the recording. Record rejects --client-quality,
+//             --device-profile, --device-input, --resolution, --quality-level, --render-quality-level, --client-fps,
+//             --frame-budget-hz, --memory-warning-mb and --identity.
+//             Output: scene.rbxm + playback.json (r-object), events.json
 //   r-interface profile diff <before> <after> | report <dir>    compare two --profile directories, rewrite a profile's page
 //   r-interface profile view <dir> [<dir2>]                    explore a profile (or a before/after pair) in the terminal
 //   r-interface profile render <dir> --view <name|all> --out <file.png|.svg|.txt|dir|->   the viewer's screens as files
@@ -432,6 +437,10 @@ function checkRunOptions(command, args) {
 		if (["memory", "excluded-textures", "preset", "excluded-meshes", "no-pixels", "pixel-scale", "size", "quality", "saved-quality"].includes(option)) {
 			throw new UsageError(`${command} does not accept --${option}. Pass it to r-object cost on a recording.`);
 		}
+		if (command === "record" && ["client-quality", "device-profile", "device-input", "resolution", "quality-level",
+			"render-quality-level", "client-fps", "frame-budget-hz", "memory-warning-mb", "identity"].includes(option)) {
+			throw new UsageError(`record does not accept --${option}. Use --device, --viewport, --scale, --client-profile and --fps for recording, and r-object cost --quality for rendering.`);
+		}
 		if (option === "loopback") throw new UsageError(`${command} does not accept --loopback. Use --run-context loopback.`);
 		if (option === "dpi-scale") throw new UsageError(`${command} does not accept --dpi-scale. Use --scale for UI scaling.`);
 		if (option === "render-level") throw new UsageError(`${command} does not accept --render-level. Set quality with r-object cost on a recording.`);
@@ -444,7 +453,7 @@ function checkRunOptions(command, args) {
 	if (args["receive-buffer"] && args["run-context"] !== "loopback") throw new UsageError("--receive-buffer requires --run-context loopback");
 }
 
-// `r-interface record`: a harness script (returning function(Context)) run against the project in play mode,
+// `r-interface record`: run a harness or boot the place's own scripts in loopback play,
 // the 3D world recorded frame by frame by the engine (the emulator's recorder: `r-interface record`)
 // into `<out>/scene.rbxm`, `playback.json` (r-object's playback), `events.json`, `camera.json` and
 // `summary.json`. The game place by default (as game stories); the summary is the result.
@@ -458,16 +467,19 @@ export async function record(args) {
 export async function recordArgs(args) {
 	checkRunOptions("record", args);
 	const harness = args.harness && args.harness !== true ? path.resolve(String(args.harness)) : null;
-	if (!harness) throw new UsageError("record needs --harness <file.luau>");
-	if (!fs.existsSync(harness)) throw new UsageError(`record: ${harness} does not exist`);
-	const name = path.basename(harness).replace(/\.luau?$/, "");
+	const loopbackPlay = args["run-context"] === "loopback" && (args.mode ?? "play") === "play";
+	if (!harness && (args.harness !== undefined || !loopbackPlay)) {
+		throw new UsageError("record needs --harness <file.luau> unless booting a place with --run-context loopback in play mode");
+	}
+	if (harness && !fs.existsSync(harness)) throw new UsageError(`record: ${harness} does not exist`);
+	const name = harness ? path.basename(harness).replace(/\.luau?$/, "") : "loopback";
 	const outDir = renderOutDir(args, path.join("record", name));
 	const place = args.place && args.place !== true ? String(args.place) : readPlaces(path.resolve(args.project && args.project !== true ? String(args.project) : DEFAULT_PROJECT))[0].name;
 	const runArgs = { ...args, place, viewport: resolveViewport(args) };
 	// (--git-ref: the project at that commit, under the harness as it is now)
 	const { project, gitRef } = await atGitRef(runArgs);
-	const argv = ["record", "--repo", ROOT, ...(project || ["--roots", projectRoots(runArgs).join(";"), ...projectArgs(runArgs)]), "--harness", harness, "--out", outDir];
-	for (const key of ["seconds", "fps", "assets-at", "assets", "mode", "player", "place-id", "device", "viewport", "run-context", "latency", "record-side", "physics", "streaming"]) {
+	const argv = ["record", "--repo", ROOT, ...(project || ["--roots", projectRoots(runArgs).join(";"), ...projectArgs(runArgs)]), ...(harness ? ["--harness", harness] : []), "--out", outDir];
+	for (const key of ["seconds", "fps", "assets-at", "assets", "mode", "player", "place-id", "device", "viewport", "scale", "run-context", "latency", "record-side", "physics", "streaming"]) {
 		if (runArgs[key] !== undefined && runArgs[key] !== true) argv.push(`--${key}`, String(runArgs[key]));
 	}
 	if (args["receive-buffer"]) argv.push("--receive-buffer");
@@ -874,10 +886,11 @@ async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	const command = args._[0];
 	if (args["story-entry"] !== undefined && command === "record") {
-		throw new UsageError("record runs a harness, which has no --story-entry");
+		throw new UsageError("record does not accept --story-entry");
 	}
 	// `--help` / `-h` on sequence: its usage is the binary's (native/src/story_render.rs), so it is forwarded like sweep's
 	const helpAsked = process.argv.slice(3).some(arg => arg === "--help" || arg === "-h");
+	if (command === "record" && helpAsked) return printHelp(command);
 	// A story beside a Rojo project (default.project.json) and no project options: that project is the run's
 	if (["render", "sequence", "compare", "record"].includes(command)) {
 		const note = detectRojoProject(args, DEFAULT_PROJECT);
@@ -980,10 +993,16 @@ async function main() {
 		if (result.error) throw result.error;
 		process.exitCode = result.status ?? 1;
 	} else {
-		const header = fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
-		console.log(header.slice(0, header.findIndex(line => !line.startsWith("//"))).join("\n"));
+		printHelp();
 		process.exitCode = command ? 1 : 0;
 	}
+}
+
+function printHelp(command) {
+	const header = fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
+	const start = command ? header.findIndex(line => line.startsWith(`//   r-interface ${command} `)) : 0;
+	const end = header.findIndex((line, i) => !line.startsWith("//") || (command && i > start && line.startsWith("//   r-interface ")));
+	console.log(header.slice(start, end).join("\n"));
 }
 
 if (isMain(import.meta.url)) {

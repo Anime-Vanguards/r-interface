@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -116,6 +117,43 @@ test("joined UI and sequence options preserve scale, timing, snapshots and profi
 	assert.deepEqual(profileArgs(args), ["--profile", "work", "--profile-counters", "instructions,cycles"]);
 });
 
+test("record help explains place boot, scale and unsupported options", () => {
+	const help = execFileSync(process.execPath, ["cli/r-interface.mjs", "record", "--help"], { encoding: "utf8", windowsHide: true });
+	assert.match(help, /Omit --harness only with --run-context loopback in play mode/);
+	assert.match(help, /--scale/);
+	assert.match(help, /--identity/);
+});
+
+test("record boots the place without a harness in default and explicit loopback play", async () => {
+	for (const mode of [[], ["--mode", "play"]]) {
+		const { argv } = await recordArgs(parseArgs(["record", "--roots", "tools/tests/oracle-root", "--run-context=loopback", ...mode]));
+		assert.ok(!argv.includes("--harness"));
+		assert.equal(argv[argv.indexOf("--run-context") + 1], "loopback");
+		assert.equal(argv.includes("--mode"), mode.length > 0);
+		if (mode.length) assert.equal(argv[argv.indexOf("--mode") + 1], "play");
+		assert.ok(!argv.includes("--scale"));
+		assert.ok(argv[argv.indexOf("--out") + 1].endsWith(path.join("record", "loopback")));
+	}
+});
+
+test("record only accepts an omitted harness for loopback play", async () => {
+	for (const options of [[], ["--mode=play"], ["--run-context=loopback", "--mode=edit"],
+		["--run-context=loopback", "--harness"], ["--run-context=loopback", "--harness="]]) {
+		await assert.rejects(recordArgs(parseArgs(["record", ...options])), error => error instanceof UsageError && error.message.includes("--harness"));
+	}
+	await assert.rejects(recordArgs(parseArgs(["record", "--run-context=loopback", "--harness=missing-harness.luau"])), /does not exist/);
+});
+
+for (const option of ["client-quality", "device-profile", "device-input", "resolution", "quality-level",
+	"render-quality-level", "client-fps", "frame-budget-hz", "memory-warning-mb", "identity"]) {
+	test(`record rejects --${option} instead of ignoring it`, async () => {
+		for (const words of [[`--${option}`, "8"], [`--${option}=8`]]) {
+			const args = parseArgs(["record", "--roots", "tools/tests/oracle-root", "--harness", "examples/trade/trade.harness.luau", ...words]);
+			await assert.rejects(recordArgs(args), error => error instanceof UsageError && error.message.includes(`record does not accept --${option}`));
+		}
+	});
+}
+
 test("record resolves the caller's paths and sends native controls in order", async t => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "record-args-"));
 	const cwd = process.cwd();
@@ -138,11 +176,11 @@ test("record resolves the caller's paths and sends native controls in order", as
 	assert.deepEqual(values("--snapshot"), ["a.rbxl", "b.rbxl"].map(absolute));
 	assert.deepEqual(values("--frame-times"), [absolute("clock.json")]);
 	assert.deepEqual(values("--profile-out"), [absolute("stats")]);
-	for (const [key, value] of Object.entries({ device: "phone", viewport: "768x432", "run-context": "loopback", physics: "off", streaming: "128", "profile-counters": "cycles" })) {
+	for (const [key, value] of Object.entries({ device: "phone", viewport: "768x432", scale: "1.25", "run-context": "loopback", physics: "off", streaming: "128", "profile-counters": "cycles" })) {
 		assert.deepEqual(values(`--${key}`), [value]);
 	}
 	assert.ok(argv.includes("--receive-buffer"));
-	assert.ok(!argv.includes("--scale") && !argv.includes("--unrelated"));
+	assert.ok(!argv.includes("--unrelated"));
 });
 
 test("invalid recording controls fail before the harness runs", async () => {

@@ -975,6 +975,25 @@ const NON_PATH_OPTIONS: &[&str] = &[
 ];
 
 #[test]
+fn record_wrapper_paths_and_selectors_stay_distinct() {
+    let paths = path_flags();
+    for flag in ["--harness", "--client-profile", "--snapshot", "--out"] {
+        assert!(paths.contains(&flag) && !NON_PATH_OPTIONS.contains(&flag), "{flag}");
+    }
+    // The wrapper rejects --identity, but the engine accepts it as a number.
+    for flag in ["--mode", "--run-context", "--viewport", "--scale", "--device", "--fps", "--identity"] {
+        assert!(NON_PATH_OPTIONS.contains(&flag) && !paths.contains(&flag), "{flag}");
+    }
+    // These are rejected by Node. Don't pre-approve them as non-paths for a future native parser.
+    for flag in [
+        "--client-quality", "--device-profile", "--device-input", "--resolution", "--quality-level",
+        "--render-quality-level", "--client-fps", "--frame-budget-hz", "--memory-warning-mb",
+    ] {
+        assert!(!paths.contains(&flag) && !NON_PATH_OPTIONS.contains(&flag), "{flag}");
+    }
+}
+
+#[test]
 fn every_parser_option_has_a_path_classification() {
     let native = native_dir();
     let mut options = BTreeSet::new();
