@@ -110,6 +110,7 @@ And:
 | `--quality <1-21>` | Draw the world as a Roblox client at that graphics quality level does (`r-object render --quality`), and the screen GUI's `ViewportFrame`s for that level; default 21 |
 | `--session` | Programs drive the session over stdio (below) |
 | `--headless` | No window: the session's commands step the frames, `1 / --fps` seconds of the engine's clock each (implies `--session`) |
+| `--script-timeout <seconds>` | Limit a script running without yielding on the server or any client. Defaults to `R_ENGINE_SCRIPT_TIMEOUT`, then 10 seconds. Set to `0` to disable. Waiting for the next command costs no script time. |
 | `--fps <n>` | A headless run's frame rate (60) |
 | `--out <dir>` | Where screenshots and recordings go (`play/`) |
 | `--vsync off` | Present frames uncapped instead of at the display's rate |
@@ -453,6 +454,8 @@ The first `ready` includes output from opening the place and, with `--replay`, f
 [live session](live-preview.md), `output.lines` holds the newest 5,000 lines in order and `output.skipped` counts
 earlier lines the reader missed. With no new lines the reply omits `output`. A window prints the lines instead.
 With the same commands a headless run draws the same frames.
+
+A script that runs past the limit raises `Script timeout: exhausted allowed execution time`. The next reply carrying output includes the error and stack trace in `output.lines`. The session can keep stepping. The engine measures script work and uses the running thread's CPU time as a backstop.
 
 ### Evals that yield
 

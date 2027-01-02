@@ -1069,7 +1069,7 @@ fn save_prefetch_list(path: &Path, files: &[String]) {
 /// never allocates in the game's VM heap, shifts its GC threshold, or mutates work/cold-touch state.
 struct BootReady {
     func: luau::Function,
-    _lua: luau::Lua,
+    lua: engine::cli::ScriptVm,
 }
 
 #[derive(Clone)]
@@ -1505,13 +1505,13 @@ fn compile_boot_ready(engine: &Rc<Engine>, path: &Path) -> Result<BootReady> {
     let failure = |error| anyhow!("--boot-ready {}: {error}", path.display());
     let lua = luau::Lua::new().map_err(failure)?;
     install_boot_globals(&lua, engine).map_err(failure)?;
-    let func = lua.load(&format!("=r-interface.play.boot_ready:{}", path.display()), &source).map_err(failure)?;
-    Ok(BootReady { func, _lua: lua })
+    let func = lua.load(&format!("@{}", path.display()), &source).map_err(failure)?;
+    Ok(BootReady { func, lua: engine::cli::ScriptVm::predicate(lua, engine) })
 }
 
 /// Evaluates a compiled `--boot-ready` predicate in its isolated read-only VM.
 fn eval_boot_ready(pred: &BootReady) -> Result<bool> {
-    let value: luau::Value = pred.func.call_one(&[]).map_err(|error| anyhow!("--boot-ready: {error}"))?;
+    let value: luau::Value = pred.lua.call_predicate(&pred.func).map_err(|error| anyhow!("--boot-ready: {error}"))?;
     Ok(!matches!(value, luau::Value::Nil | luau::Value::Boolean(false)))
 }
 
@@ -3657,7 +3657,8 @@ pub struct Drawn<'a> {
 pub(crate) fn eval_on(lua: &luau::Lua, engine: &Rc<Engine>, source: &str, id: u64) -> Result<Value> {
     use r_engine::luau::prelude::*;
     let environment = engine.lua.borrow().shared.clone().context("the engine's script environment")?;
-    let function = lua.load_in("=r-interface.play.eval", source, &environment).map_err(|error| anyhow!("{error}"))?;
+    // The watchdog skips engine chunks (=r-interface.*). An eval and its callbacks are user scripts.
+    let function = lua.load_in("=play.eval", source, &environment).map_err(|error| anyhow!("{error}"))?;
     let call = engine::lua::globals::call(lua, engine, function, LuaMultiValue::new()).map_err(|error| anyhow!("{error}"))?;
     evals::reply_to(lua, call, id)
 }
@@ -4224,7 +4225,7 @@ mod tests {
             local child = workspace:FindFirstChild(7)
             return child ~= nil and child == workspace:FindFirstChild("7") and child == workspace[7]
         "#;
-        let pred = super::BootReady { func: lua.load("=boot-ready", source).unwrap(), _lua: lua };
+        let pred = super::BootReady { func: lua.load("=boot-ready", source).unwrap(), lua: engine::cli::ScriptVm::predicate(lua, &engine) };
         assert!(super::eval_boot_ready(&pred).unwrap());
     }
 

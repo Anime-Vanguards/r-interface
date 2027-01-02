@@ -28,8 +28,8 @@ use crate::{
 const ASSET_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// What [`StoryRenderer::write_outputs`] hands back: the result, the scene, its images and the run's (frames, seconds,
-/// frames per second)
-type Outputs = (Value, Value, Map<String, Value>, (u64, f64, f64));
+/// frames per second, timeout counts)
+type Outputs = (Value, Value, Map<String, Value>, (u64, f64, f64, crate::engine::cli::TimeoutCounts));
 /// A line [`problem_lines`] finds to print, with the crate::term function that prints it
 type ProblemLine = (fn(&str), String);
 
@@ -414,7 +414,7 @@ impl StoryRenderer {
         let result = json!({"status": output.status, "nodes": output.nodes, "phases": phases, "renderErrors": []});
         let atlas = page.and_then(|page| Some((atlas_value?, page)));
         self.written = Some((out.to_path_buf(), crate::assets::SavedManifest { images: images.clone(), atlas }));
-        Ok((result, output.scene, images, (output.frames, output.seconds, output.fps)))
+        Ok((result, output.scene, images, (output.frames, output.seconds, output.fps, output.timeouts)))
     }
 
     /// A Sky backdrop (`--background sky`, crate::backdrop) drawn for the frame before it is drawn; one that
@@ -677,6 +677,7 @@ fn saved_scene(file: &Path) -> Result<SceneOutput, String> {
         frames: 0,
         seconds: 0.0,
         fps: 0.0,
+        timeouts: Default::default(),
     })
 }
 
@@ -987,7 +988,7 @@ pub const WORKER_STDERR_END: &str = "@r-interface-render-worker-end";
 /// failed outright: the next one starts from a fresh device). `{"refused": true}` is a job this process cannot take
 /// (a release build's `--repo` that is not the one this process started with): it needs a process of its own.
 /// Ends when stdin does.
-fn worker() -> i32 {
+fn worker(script_timeout: Option<f64>) -> i32 {
     use std::io::{BufRead, Write};
     // (the same file decoded once for all the stories that show it, as the render service keeps it)
     crate::assets::reuse_decoded_images(256 << 20);
@@ -1016,7 +1017,7 @@ fn worker() -> i32 {
                 } else if crate::paths::is_standalone() && !crate::paths::batch_repo_matches(&command_line) {
                     json!({"refused": true})
                 } else {
-                    let (code, result, retire) = worker_render(&mut renderer, &argv);
+                    let (code, result, retire) = worker_render(&mut renderer, &argv, script_timeout);
                     json!({"code": code, "result": result, "retire": retire})
                 }
             }
@@ -1037,7 +1038,7 @@ fn worker() -> i32 {
 
 /// One job of [`worker`]: `r-interface render <argv>` with `renderer` (replaced when the job's repo is another).
 /// Returns the exit code, the result, and whether the renderer should not draw another (see [`worker`]).
-fn worker_render(renderer: &mut Option<StoryRenderer>, argv: &[String]) -> (i32, Option<Value>, bool) {
+fn worker_render(renderer: &mut Option<StoryRenderer>, argv: &[String], script_timeout: Option<f64>) -> (i32, Option<Value>, bool) {
     let usage = |error: String| {
         eprintln!("r-interface render: {error}");
         (2, None, false)
@@ -1065,10 +1066,11 @@ fn worker_render(renderer: &mut Option<StoryRenderer>, argv: &[String]) -> (i32,
     }
     let Some(out) = out else { return usage("--dir <output directory> is required".into()) };
     let out = std::path::absolute(&out).unwrap_or_else(|_| PathBuf::from(&out));
-    let args = match crate::engine::cli::parse_command(&engine_args) {
+    let mut args = match crate::engine::cli::parse_command(&engine_args) {
         Ok(args) => args,
         Err(error) => return usage(error),
     };
+    args.script_timeout = args.script_timeout.or(script_timeout);
     let repo = args.repo.as_ref().map(PathBuf::from).unwrap_or_else(crate::engine::default_repo);
     if renderer.as_ref().is_none_or(|renderer| renderer.repo != repo) {
         *renderer = Some(StoryRenderer::new(repo));
@@ -1113,7 +1115,13 @@ fn worker_render(renderer: &mut Option<StoryRenderer>, argv: &[String]) -> (i32,
 /// returns the exit code. `r-interface render --worker` renders the jobs it reads from stdin instead ([`worker`]).
 pub fn cli(argv: &[String]) -> i32 {
     if argv.first().is_some_and(|word| word == "--worker") {
-        return worker();
+        return match crate::engine::cli::parse_command(&argv[1..]) {
+            Ok(args) => worker(args.script_timeout),
+            Err(error) => {
+                eprintln!("r-interface render: {error}");
+                2
+            }
+        };
     }
     let code = match one_shot(argv, headless_gpu) {
         Ok(result) => {
@@ -1193,7 +1201,7 @@ fn one_shot(argv: &[String], start_gpu: impl FnOnce() -> Result<HeadlessRenderer
     // A profile of the run (the emulator's profiler): it starts before the engine does and run_once reads the VM after the
     // last frame; a run repeated with the cloud fonts it lacked starts it again, so it is the last run's
     let mut session = profile.clone().map(begin_profile);
-    let mut clock = (0, 0.0, 0.0);
+    let mut clock = Default::default();
     let result = match &saved {
         // --scene <scene.json>: draw a saved (possibly hand-edited) scene, nothing runs
         Some(file) => saved_scene(Path::new(file)).map_err(|error| anyhow!(error)).and_then(|output| renderer.write_outputs(&args, &out, options.offline, false, Files::All, move |_| Ok(output), || {})),
@@ -1225,9 +1233,12 @@ fn one_shot(argv: &[String], start_gpu: impl FnOnce() -> Result<HeadlessRenderer
                 Ok(result) => result["status"].as_str().unwrap_or("?").to_string(),
                 Err(_) => "failed".into(),
             };
-            let (frames, seconds, fps) = clock;
-            // (r-interface's VMs have no script timeout: nothing installs the emulator's watchdog on them, so a run has none)
-            let run = profiler::Run { command: "render".into(), status, harness: source_file(&args), frames, seconds, fps, script_timeouts: 0, host_backstop_timeouts: 0 };
+            let (frames, seconds, fps, timeouts) = clock;
+            let run = profiler::Run {
+                command: "render".into(), status, harness: source_file(&args), frames, seconds, fps,
+                script_timeouts: timeouts.scripts,
+                host_backstop_timeouts: timeouts.host,
+            };
             match session.finish(run) {
                 Ok(summary) => {
                     eprint!("{summary}");

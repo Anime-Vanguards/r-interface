@@ -113,7 +113,7 @@ test("unsupported options fail before creating output", async t => {
 
 test("a missing option value cannot be hidden by a later occurrence", () => {
 	for (const key of ["snapshot", "client-profile", "device", "viewport", "viewport-from", "run-context", "latency", "record-side",
-		"seconds", "fps", "profile-out", "profile-counters", "scale", "physics", "animations", "streaming", "frame-times"]) {
+		"seconds", "fps", "script-timeout", "profile-out", "profile-counters", "scale", "physics", "animations", "streaming", "frame-times"]) {
 		const flag = `--${key}`;
 		for (const argv of [[flag], [flag, flag, "value"], [flag + "="], [flag, " "]]) {
 			assert.throws(() => parseArgs(argv), error => error instanceof UsageError && error.message.includes(flag), argv.join(" "));
@@ -144,6 +144,13 @@ test("scale must be finite and positive, even without a physical viewport", () =
 		assert.throws(() => parseArgs(["render", `--scale=${scale}`, "--scale", "1"]), /--scale/);
 	}
 	assert.equal(resolveViewport({ viewport: "960x540@physical" }), "640x360");
+});
+
+test("render forwards a script limit, including zero", () => {
+	for (const value of ["0", "0.05"]) {
+		const argv = runtimeArgs(parseArgs(["render", "--script-timeout", value]));
+		assert.equal(argv[argv.indexOf("--script-timeout") + 1], value);
+	}
 });
 
 test("joined UI and sequence options preserve scale, timing, snapshots and profiling", () => {

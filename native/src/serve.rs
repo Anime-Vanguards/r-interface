@@ -174,7 +174,9 @@ impl Standby {
 
 /// Environment variables the engine reads: a render with other values than the service's own runs
 /// elsewhere, unless only [`REQUEST_SCOPED_ENV`] differ (cli/client.mjs sends them)
-pub const ENGINE_ENV: [&str; 21] = [
+pub const ENGINE_ENV: [&str; 23] = [
+    "R_ENGINE_HOST_BACKSTOP",
+    "R_ENGINE_SCRIPT_TIMEOUT",
     // Whether an account may be used: download.rs reads it once per process
     crate::download::COOKIE_SETTING,
     "R_INTERFACE_CAMERA",

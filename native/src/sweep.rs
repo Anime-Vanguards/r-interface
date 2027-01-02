@@ -171,9 +171,9 @@ pub fn story_entries(context: &Context, args: &Args) -> Result<Vec<Entry>, Strin
 }
 
 /// The render options a sweep passes to each story's render
-const PASSED: [&str; 17] = [
+const PASSED: [&str; 18] = [
     "--story-entry",
-    "--viewport", "--time", "--scale", "--mode", "--player", "--background", "--project", "--roots", "--place-id", "--rotation-clipping", "--device",
+    "--viewport", "--time", "--script-timeout", "--scale", "--mode", "--player", "--background", "--project", "--roots", "--place-id", "--rotation-clipping", "--device",
     "--topbar-inset", "--rojo", "--rojo-at", "--git-ref", "--plugin",
 ];
 
@@ -898,7 +898,7 @@ pub fn markdown(report: &Json) -> String {
 /// Refuses a number option whose value is no number before anything is written: `--limit ten` would sweep nothing, write
 /// that over the last report and exit with 0
 fn check_numbers(args: &Args) -> Result<(), Failure> {
-    for key in ["--limit", "--jobs", "--timeout", "--scale", "--time", "--retries"] {
+    for key in ["--limit", "--jobs", "--timeout", "--script-timeout", "--scale", "--time", "--retries"] {
         let Some(value) = args.given(key) else {
             if args.present(key) {
                 return Err(Failure::Usage(format!("{key} needs a value")));
@@ -906,6 +906,9 @@ fn check_numbers(args: &Args) -> Result<(), Failure> {
             continue;
         };
         let number = js::number(&value);
+        if key == "--script-timeout" && number < 0.0 {
+            return Err(Failure::Usage("--script-timeout needs a non-negative number of seconds".into()));
+        }
         // (a timeout is a Duration, which has a largest value)
         if !number.is_finite() || key == "--timeout" && number > 0.0 && Duration::try_from_secs_f64(number).is_err() {
             return Err(Failure::Usage(format!("{key} takes a number, not {value:?}")));
@@ -1120,6 +1123,7 @@ Options:
   --filter a|b            only the stories whose key (the path in the project, with / separators) contains a or b, in any case
   --place <name>|all      the place to sweep (default all)
   --jobs <n>              worker processes (default a third of the CPUs, at most 8)
+  --script-timeout <s>    limit script work without yielding in each render (0 disables)
   --timeout <s>           a story still running after s seconds is stopped and reported (default 90)
   --out <dir>             the output folder (default out/sweep)
   --no-png                no render.png for each story
@@ -1200,7 +1204,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let report = dir.join("report.json");
         std::fs::write(&report, "the last one").unwrap();
-        for words in [["--limit", "ten"], ["--jobs", "4x"], ["--timeout", "Infinity"], ["--timeout", "1e300"], ["--scale", "nan"], ["--time", "1s"], ["--retries", "-Infinity"]] {
+        for words in [["--limit", "ten"], ["--jobs", "4x"], ["--script-timeout", "-1"], ["--timeout", "Infinity"], ["--timeout", "1e300"], ["--scale", "nan"], ["--time", "1s"], ["--retries", "-Infinity"]] {
             let argv = ["--out", &dir.to_string_lossy(), words[0], words[1]].map(str::to_string);
             let (context, args) = Context::new(&argv).unwrap();
             let failure = sweep(&context, &args).err().unwrap_or_else(|| panic!("{words:?} was taken"));

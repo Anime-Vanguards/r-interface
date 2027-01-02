@@ -167,6 +167,7 @@ pub fn start_fresh_profiled(args: &Args, spec: &SequenceSpec, profile: Option<pr
                         Ok(report) => report["status"].as_str().unwrap_or("?").to_string(),
                         Err(_) => "failed".into(),
                     };
+                    let count = |key: &str| end.as_ref().ok().and_then(|report| report["engine"][key].as_u64()).unwrap_or(0);
                     let run = profiler::Run {
                         command: "sequence".into(),
                         status,
@@ -174,9 +175,8 @@ pub fn start_fresh_profiled(args: &Args, spec: &SequenceSpec, profile: Option<pr
                         frames: u64::from(spec.frames),
                         seconds: spec.from.max(0.0) + f64::from(spec.frames.saturating_sub(1)) / spec.fps,
                         fps: spec.fps,
-                        // (r-interface's VMs have no script timeout: nothing installs the emulator's watchdog on them, so a run has none)
-                        script_timeouts: 0,
-                        host_backstop_timeouts: 0,
+                        script_timeouts: count("script_timeouts"),
+                        host_backstop_timeouts: count("host_backstop_timeouts"),
                     };
                     match session.finish(run) {
                         Ok(summary) => eprint!("{summary}"),

@@ -3423,6 +3423,152 @@ fn run_threaded_batch(
     batch
 }
 
+/// Keep a broken timeout from hanging the suite. Drain stdout even when the child is
+/// writing a large scene. In Play, leave the session idle after ready before stepping it.
+fn run_with_deadline(command: &mut Command, input: &[serde_json::Value], play: bool) -> String {
+    use std::{io::{BufRead, BufReader, Write}, process::Stdio, thread, time::{Duration, Instant}};
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn_locked().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (send, ready) = std::sync::mpsc::channel();
+    let reader = thread::spawn(move || {
+        let mut text = String::new();
+        for line in BufReader::new(output).lines() {
+            let line = line.unwrap();
+            if line.starts_with("@@R-INTERFACE ") {
+                let _ = send.send(());
+            }
+            text.push_str(&line);
+            text.push('\n');
+        }
+        text
+    });
+    let limit = Duration::from_secs(20);
+    if play && ready.recv_timeout(limit).is_ok() {
+        thread::sleep(Duration::from_millis(400));
+    }
+    let mut stdin = child.stdin.take().unwrap();
+    for job in input {
+        writeln!(stdin, "{job}").unwrap();
+    }
+    drop(stdin);
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("script timeout failed to stop a loop: {}", reader.join().unwrap());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let text = reader.join().unwrap();
+    assert!(child.wait().unwrap().success(), "{text}");
+    text
+}
+
+fn has_script_timeout(line: &serde_json::Value) -> bool {
+    line["kind"] == "error"
+        && line["message"].as_str().is_some_and(|message| message.contains("Script timeout: exhausted allowed execution time"))
+        && line["trace"].as_str().is_some_and(|trace| !trace.is_empty())
+}
+
+#[test]
+fn checkout_script_timeout_play_steps_both_sides_after_an_idle_wait() {
+    use serde_json::{Value, json};
+    let install = Installation::checkout("timeout-play");
+    for flag in [true, false] {
+        let mut command = install.command();
+        command.args(["play", "--headless", "--session", "--offline", "--viewport", "64x64", "--roots", "src", "--repo"]).arg(&install.dir);
+        if flag {
+            command.env("R_ENGINE_SCRIPT_TIMEOUT", "0").args(["--script-timeout", "0.05"]);
+        } else {
+            command.env("R_ENGINE_SCRIPT_TIMEOUT", "0.05")
+                .env("R_ENGINE_LOOPBACK_THREADS", "1")
+                .env("R_ENGINE_LOOPBACK_CLIENT_LATENCY", "2");
+        }
+        let source = "task.delay(0.05, function() while true do end end) task.delay(0.25, function() print('still running') end)";
+        let text = run_with_deadline(&mut command, &[
+            json!({"cmd":"eval","side":"server","source":source}),
+            json!({"cmd":"eval","side":"client","source":source}),
+            json!({"cmd":"step","frames":10}),
+            json!({"cmd":"step","frames":10}),
+            json!({"cmd":"quit"}),
+        ], true);
+        let replies: Vec<Value> = text.lines().filter_map(|line| line.strip_prefix("@@R-INTERFACE ")).map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(replies.len(), 5, "{text}");
+        assert_eq!(replies[0]["type"], "ready", "{text}");
+        for step in &replies[3..] {
+            assert_eq!(step["type"], "step", "{text}");
+        }
+        for side in ["client", "server"] {
+            let lines = |i: usize| replies[i]["output"]["lines"].as_array().expect("step output");
+            assert!(lines(3).iter().any(|line| line["side"] == side && has_script_timeout(line)), "{text}");
+            assert!(lines(4).iter().any(|line| line["side"] == side && line["message"] == "still running"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn checkout_script_timeout_render_and_worker() {
+    use serde_json::{Value, json};
+    let install = Installation::checkout("timeout-render");
+    let story = install.project.join("loop.story.luau");
+    std::fs::write(&story, "return function() while true do end end").unwrap();
+    let args = ["--no-png", "--offline", "--roots", "src", "--story", "loop.story.luau", "--dir", "out"];
+    let read = |file: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(install.project.join(file)).unwrap()).unwrap()
+    };
+    let check = |file| {
+        let scene = read(file);
+        assert_eq!(scene["status"], "error", "{scene}");
+        assert!(scene["diagnostics"]["output"].as_array().unwrap().iter().any(has_script_timeout), "{scene}");
+    };
+    let mut render = install.command();
+    render.env("R_ENGINE_SCRIPT_TIMEOUT", "0.02").env("R_ENGINE_HOST_BACKSTOP", "0")
+        .arg("render").args(args).args(["--profile", "work", "--repo"]).arg(&install.dir);
+    run_with_deadline(&mut render, &[], false);
+    check("out/scene.json");
+    let profile = read("out/profile/profile.json");
+    assert_eq!(profile["run"]["script_timeouts"], 1, "{}", profile["run"]);
+    assert_eq!(profile["run"]["host_backstop_timeouts"], 0);
+
+    // CPU sampling and the timeout share the interrupt. Force the CPU backstop to win.
+    let mut cpu = install.command();
+    cpu.env("R_ENGINE_SCRIPT_TIMEOUT", "0").env("R_ENGINE_HOST_BACKSTOP", "0.1")
+        .arg("render").args(args).args(["--script-timeout", "0.5", "--profile", "cpu", "--repo"]).arg(&install.dir);
+    run_with_deadline(&mut cpu, &[], false);
+    let profile = read("out/profile/profile.json");
+    assert_eq!(profile["run"]["script_timeouts"], 1);
+    assert_eq!(profile["run"]["host_backstop_timeouts"], 1);
+
+    let mut worker = install.command();
+    worker.env("R_ENGINE_SCRIPT_TIMEOUT", "0").args(["render", "--worker", "--script-timeout", "0.05"]);
+    let mut first = args.to_vec();
+    *first.last_mut().unwrap() = "loop";
+    first.extend(["--repo", install.dir.to_str().unwrap()]);
+    let text = run_with_deadline(&mut worker, &[
+        json!({"id":"loop","argv":first}),
+        json!({"id":"next","argv":["--no-png","--offline","--roots","src","--story","story.luau","--dir","next","--script-timeout","0","--repo",install.dir]}),
+    ], false);
+    check("loop/scene.json");
+    assert_story_ran(&read("next/scene.json"));
+    assert_eq!(text.matches("@r-interface-render-worker ").count(), 2, "{text}");
+}
+
+#[test]
+fn checkout_script_timeout_rejects_bad_limits() {
+    let install = Installation::checkout("timeout-parse");
+    for value in ["-1", "inf", "NaN", "bad", ""] {
+        let mut command = install.command();
+        command.args(["render", "--dir", "out", "--no-png", "--script-timeout"]);
+        if !value.is_empty() {
+            command.arg(value);
+        }
+        let output = command.output_locked().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--script-timeout"), "{output:?}");
+    }
+}
+
 /// A threaded runner runs its jobs side by side and answers each by its id. A job may set the
 /// variables the runner holds for its thread; one that names a variable only a process can give,
 /// which the runner's process lacks, is not run. A job past its time limit is stopped while the
@@ -3488,6 +3634,10 @@ fn checkout_threaded_batch_answers_every_job_by_its_id() {
         command(),
         3,
         |_| {
+            let mut short = arguments(&endless);
+            short.extend(["--script-timeout".into(), "0.05".into()]);
+            let mut long = arguments(&endless);
+            long.extend(["--script-timeout".into(), "300".into()]);
             let mut to_file = arguments(&story);
             to_file.extend(["--out".into(), out.to_string_lossy().into_owned()]);
             let mut session = arguments(&story);
@@ -3502,7 +3652,8 @@ fn checkout_threaded_batch_answers_every_job_by_its_id() {
                 json!({"id": 1, "argv": to_file, "env": variables}),
                 json!({"id": 2, "argv": arguments(&story), "env": scoped, "inline": true}),
                 json!({"id": 3, "argv": arguments(&story), "env": other, "inline": true}),
-                json!({"id": 4, "argv": arguments(&endless), "env": variables, "inline": true, "timeout": 2}),
+                json!({"id": 4, "argv": long, "env": variables, "inline": true, "timeout": 2}),
+                json!({"id": 9, "argv": short, "env": variables, "inline": true, "timeout": 15}),
                 json!({"id": 5, "argv": arguments(&story), "env": variables, "inline": true, "digest": digest}),
                 json!({"id": 6, "argv": arguments(&story), "env": variables, "inline": true, "digest": digest}),
                 json!({"id": 7, "argv": session, "env": variables, "commands": commands, "dedupScenes": true}),
@@ -3512,7 +3663,7 @@ fn checkout_threaded_batch_answers_every_job_by_its_id() {
         &[json!({"send": 5}), json!({"release": 6}), json!({"send": 6})],
     );
     let answers = &batch.answers;
-    assert_eq!(answers.len(), 8, "{answers:?}\n{}", batch.errors);
+    assert_eq!(answers.len(), 9, "{answers:?}\n{}", batch.errors);
 
     assert_eq!(answers[&1]["code"], 0, "{answers:?}\n{}", batch.errors);
     let scene = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
@@ -3526,6 +3677,9 @@ fn checkout_threaded_batch_answers_every_job_by_its_id() {
 
     assert_eq!(answers[&4]["code"], 124, "{answers:?}\n{}", batch.errors);
     assert_eq!(answers[&4]["timeout"], true);
+    // The same cancellation watch must also let the shorter script timeout through.
+    assert_eq!(answers[&9]["code"], 0, "{answers:?}");
+    assert!(batch.scenes[&9]["diagnostics"]["output"].as_array().unwrap().iter().any(has_script_timeout));
 
     // The kept scenes: the fifth is sent on request, the sixth dropped and then no longer there
     for kept in [5, 6] {

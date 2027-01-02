@@ -43,7 +43,7 @@ fn draw(scene: Json) -> Result<Pixels, String> {
             let options = RenderOptions { png: true, offline: true, pixels: true, no_files: true, ..Default::default() };
             for (scene, answer) in taken {
                 let nodes = scene["nodes"].as_array().map_or(0, Vec::len);
-                let output = SceneOutput { text: String::new(), scene, status: "ok".into(), nodes, lines: 0, dependencies: Vec::new(), frames: 0, seconds: 0.0, fps: 60.0 };
+                let output = SceneOutput { text: String::new(), scene, status: "ok".into(), nodes, lines: 0, dependencies: Vec::new(), frames: 0, seconds: 0.0, fps: 60.0, timeouts: Default::default() };
                 let drawn = renderer.render(&args, Path::new(""), options, move |_| Ok(output), || {});
                 let _ = answer.send(match drawn {
                     Ok((_, Some(pixels))) => Ok(pixels),

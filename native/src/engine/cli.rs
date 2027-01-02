@@ -53,6 +53,7 @@ use std::{
 };
 
 use r_engine::luau::prelude::*;
+use r_engine::watchdog::{self, ScriptTimeout};
 use serde_json::{Map, Value as Json, json};
 
 use super::{Engine, Options, export, launch, project, story};
@@ -73,6 +74,7 @@ pub struct Args {
     pub story_entry: Option<String>,
     pub model: Option<String>,
     pub time: Option<f64>,
+    pub script_timeout: Option<f64>,
     pub margin: f64,
     pub controls: Option<String>,
     pub actions: Option<String>,
@@ -219,6 +221,13 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--actions" => result.actions = Some(need()?),
             "--session" => result.session = need()? != "0",
             "--time" => result.time = Some(number(need()?)?),
+            "--script-timeout" => {
+                let seconds = number(need()?)?;
+                if !seconds.is_finite() || seconds < 0.0 {
+                    return Err("--script-timeout: expected a finite number of seconds, 0 to disable".into());
+                }
+                result.script_timeout = Some(seconds);
+            }
             "--margin" => result.margin = number(need()?)?.floor().max(0.0),
             "--background" => {
                 let text = need()?;
@@ -726,10 +735,9 @@ fn run_with_mode(args: Args, free: bool, mode: BatchMode<'_>) -> Result<i32, Str
     let engine = story_engine(&prepared, &server)?;
     // R_INTERFACE_LUAU_PROFILE=<file>: folded Luau stacks (startup, then frames after the first reply)
     let _profile = crate::luau_profile::begin();
-    let lua = Lua::new().map_err(|error| error.to_string())?;
-    // (a threaded batch job's time limit stops this VM: batch.rs)
+    let lua = ScriptVm::new(&engine, &args)?;
+    // The batch watch owns the interrupt slot and polls ScriptTimeout too. Drop it before the VM.
     let watched = super::batch::watch_vm(&lua).map_err(|error| error.to_string())?;
-    interpret(&lua, &engine);
     crate::luau_profile::install(&lua);
     let result = (|| {
         let project = mount_story_project_with(&lua, &engine, &args, &spec, started, server, None)?;
@@ -996,7 +1004,7 @@ pub struct Host {
     target: (f64, f64),
     background: [f64; 3],
     transparent: bool,
-    pub lua: std::mem::ManuallyDrop<Lua>,
+    pub lua: std::mem::ManuallyDrop<ScriptVm>,
 }
 
 impl Drop for Host {
@@ -1039,8 +1047,7 @@ impl Host {
             #[cfg(feature = "native")]
             super::script_assets::load(&engine, args.live_fetches);
         }
-        let lua = Lua::new().map_err(|error| error.to_string())?;
-        interpret(&lua, &engine);
+        let lua = ScriptVm::new(&engine, args)?;
         // (a played place's script functions compile to native code once they are hot, counting the work clock's counts as
         // the interpreter does, so os.clock and every result stay the same: the emulator's modules::jit_scripts;
         // R_ENGINE_DISABLE_WORK_JIT=1 keeps them interpreted)
@@ -1210,6 +1217,35 @@ pub struct SceneOutput {
     pub frames: u64,
     pub seconds: f64,
     pub fps: f64,
+    pub timeouts: TimeoutCounts,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct TimeoutCounts {
+    pub scripts: u64,
+    pub host: u64,
+}
+
+impl TimeoutCounts {
+    fn of(engine: &Engine) -> Self {
+        let state = engine.state.borrow();
+        let Some(timeout) = &state.sched.timeout else { return Self::default() };
+        Self { scripts: timeout.timeouts().into(), host: timeout.host_timeouts().into() }
+    }
+
+    fn session(engine: &Engine) -> Self {
+        let mut total = Self::of(engine);
+        if let Some(server) = engine.with_server(|_, server| Self::of(server)) {
+            total.scripts += server.scripts;
+            total.host += server.host;
+            for (_, other) in engine.other_clients() {
+                let client = Self::of(&other);
+                total.scripts += client.scripts;
+                total.host += client.host;
+            }
+        }
+        total
+    }
 }
 
 impl SceneOutput {
@@ -1482,8 +1518,7 @@ fn run_once_with(args: &Args, ready: impl FnOnce(&Engine)) -> Result<SceneOutput
     let server = loopback_server_with_prefetch(args, &prepared, &spec, None)?;
     let engine = story_engine(&prepared, &server)?;
     ready(&engine);
-    let lua = Lua::new().map_err(|error| error.to_string())?;
-    interpret(&lua, &engine);
+    let lua = ScriptVm::new(&engine, args)?;
     let result = (|| {
         let project = mount_story_project_with(&lua, &engine, args, &spec, started, server, None)?;
         // A profile of the run (`r-interface render --profile`, the emulator's profiler) hooks the VM once the project
@@ -1496,6 +1531,62 @@ fn run_once_with(args: &Args, ready: impl FnOnce(&Engine)) -> Result<SceneOutput
     drop(lua);
     engine.teardown();
     result
+}
+
+/// The primary VM is ours. Loopback peers are r-engine Emulators, which detach their own watches.
+pub struct ScriptVm {
+    lua: Lua,
+    timeout: Option<ScriptTimeout>,
+}
+
+impl ScriptVm {
+    fn new(engine: &Engine, args: &Args) -> Result<Self, String> {
+        let lua = Lua::new().map_err(|error| error.to_string())?;
+        interpret(&lua, engine);
+        let timeout = install_timeout(&lua, engine, watchdog::script_timeout_seconds(args.script_timeout));
+        Ok(Self { lua, timeout })
+    }
+
+    /// A read-only predicate uses a separate VM, outside the game's scheduler.
+    pub fn predicate(lua: Lua, engine: &Engine) -> Self {
+        let limit = engine.state.borrow().sched.timeout.as_ref().map_or(0.0, ScriptTimeout::limit);
+        let timeout = script_timeout(&lua, engine, limit);
+        Self { lua, timeout }
+    }
+
+    pub fn call_predicate(&self, func: &LuaFunction) -> LuaResult<LuaValue> {
+        let _entered = watchdog::enter(self.timeout.as_ref());
+        func.call_one(&[])
+    }
+}
+
+impl Deref for ScriptVm {
+    type Target = Lua;
+
+    fn deref(&self) -> &Lua {
+        &self.lua
+    }
+}
+
+impl Drop for ScriptVm {
+    fn drop(&mut self) {
+        // Also on a failed mount or unwind. The watchdog may write the interrupt slot until detach returns.
+        if let Some(timeout) = &self.timeout {
+            timeout.detach();
+        }
+    }
+}
+
+fn install_timeout(lua: &Lua, engine: &Engine, limit: f64) -> Option<ScriptTimeout> {
+    let timeout = script_timeout(lua, engine, limit);
+    engine.state.borrow_mut().sched.timeout = timeout.clone();
+    timeout
+}
+
+fn script_timeout(lua: &Lua, engine: &Engine, limit: f64) -> Option<ScriptTimeout> {
+    // The scheduler times each resumption and resumption point. No cumulative stop or wall deadline:
+    // a play session may wait indefinitely for input and must keep stepping after a timeout.
+    ScriptTimeout::install_with(lua, engine, limit, 0, watchdog::host_backstop(), f64::INFINITY)
 }
 
 /// How every VM here runs Luau, whatever the host (a one-shot `engine` run, a batch job, `render`, the render
@@ -1699,14 +1790,19 @@ fn mount_story_project_with(
         LoopbackServer::Here(server) => super::loopback::link(server, lua, engine, spec)?,
         LoopbackServer::Thread(server) => super::loopback::link_threaded(server, lua, engine, spec)?,
     }
-    if let Some(setup) = setup {
-        engine.with_server(move |server_lua, server| setup(server_lua, server)).ok_or("the loopback server is gone")??;
-    }
+    let limit = watchdog::script_timeout_seconds(args.script_timeout);
+    engine.with_server(move |lua, server| {
+        install_timeout(lua, server, limit);
+        setup.map_or(Ok(()), |setup| setup(lua, server))
+    }).ok_or("the loopback server is gone")??;
     let harness = args.server_harness.as_deref().map(std::path::Path::new);
     if !options.roster.is_empty() {
         // Link every client before begin_session starts the server and admits the players. Only a render needs
         // the one-shot action timeline and its selected screen. Play keeps the first client's live session.
         super::roster::start_others(engine, &options, latency, args)?;
+        for (lua, other) in engine.other_clients() {
+            install_timeout(&lua, &other, limit);
+        }
         if !args.play {
             project.roster = Some(super::roster::Session::begin(lua, engine, &options, harness, args.render_client)?);
             return Ok(project);
@@ -1812,7 +1908,7 @@ fn select_project(args: &Args, engine: &mut launch::Args) -> Result<(), String> 
 /// that loaded it. Fields drop in order: the project (Lua references), the VM, then the engine.
 pub struct Preloaded {
     project: Option<story::Project>,
-    lua: Option<Lua>,
+    lua: Option<ScriptVm>,
     engine: Rc<Engine>,
     target: (f64, f64),
 }
@@ -1836,8 +1932,7 @@ impl Preloaded {
         let target = prepared.target;
         let server = loopback_server_with_prefetch(args, &prepared, &spec, None)?;
         let engine = story_engine(&prepared, &server)?;
-        let lua = Lua::new().map_err(|error| error.to_string())?;
-        interpret(&lua, &engine);
+        let lua = ScriptVm::new(&engine, args)?;
         let project = match mount_story_project_with(&lua, &engine, args, &spec, started, server, None) {
             Ok(project) => project,
             Err(error) => {
@@ -2336,7 +2431,10 @@ fn run_sequence(
     let failed = timeline.finish();
     session.story.protected(engine, "frame loop", failed);
     let mut end = session.end_report(lua);
+    let timeouts = TimeoutCounts::session(engine);
     end["engine"] = json!({
+        "script_timeouts": timeouts.scripts,
+        "host_backstop_timeouts": timeouts.host,
         "mount": session.run_time,
         "frames": frames_started.elapsed().saturating_sub(blocked).as_secs_f64(),
         "blocked": blocked.as_secs_f64(),
@@ -2434,6 +2532,10 @@ fn session_scene_output(
     if let Some(diagnostics) = output.scene.get_mut("diagnostics").and_then(Json::as_object_mut) {
         diagnostics.insert("output".into(), super::roster::output(engine));
     }
+    // A selected peer owns the screen, but the first client owns the session.
+    if view.is_some() {
+        output.timeouts = TimeoutCounts::session(engine);
+    }
     output.lines = engine.state.borrow().output.entries.len();
     output.dependencies = super::lua::modules::required_files(engine);
     if text {
@@ -2514,13 +2616,28 @@ fn scene_output_core(
     // serde_json::Map is backed by BTreeMap (no preserve_order), so every object's keys are already sorted.
     // (`text` false: a caller that may not need the text writes it itself, a batch job answered with the scene's digest)
     let text = if text { serde_json::to_string(&scene).map_err(|e| e.to_string())? } else { String::new() };
-    Ok(SceneOutput { text, scene, status, nodes, lines, dependencies: super::lua::modules::required_files(engine), frames, seconds, fps })
+    let timeouts = TimeoutCounts::session(engine);
+    Ok(SceneOutput { text, scene, status, nodes, lines, dependencies: super::lua::modules::required_files(engine), frames, seconds, fps, timeouts })
 }
 
 
 #[cfg(test)]
 mod lifetime_tests {
     use super::*;
+
+    #[test]
+    fn script_timeout_is_scoped_to_the_loaded_vm() {
+        let args = parse_command(&["--roots".into(), "".into(), "--script-timeout".into(), "0.5".into()]).unwrap();
+        let loaded = Preloaded::load(&args).unwrap();
+        let timeout = loaded.engine.state.borrow().sched.timeout.clone().unwrap();
+        assert_eq!(timeout.limit(), 0.5);
+        assert!(timeout.wall_deadline().is_none());
+        drop(loaded);
+        assert!(timeout.0.callbacks.load(std::sync::atomic::Ordering::Acquire).is_null());
+        let off = Args { script_timeout: Some(0.0), ..args.clone() };
+        assert_ne!(startup_key(&off), startup_key(&args));
+        assert!(Preloaded::load(&off).unwrap().engine.state.borrow().sched.timeout.is_none());
+    }
 
     /// A finished run frees its engine: nothing the Luau VM keeps (closures, userdata, registry
     /// values) holds the engine after the VM is dropped (the render service runs thousands of VMs)
@@ -3660,6 +3777,7 @@ end
             frames: 0,
             seconds: 0.0,
             fps: 0.0,
+            timeouts: TimeoutCounts::default(),
         };
         synthetic.save(&args).unwrap();
         assert_eq!(std::fs::read_to_string(&empty_text_out).unwrap(), r#"{"status":"ok"}"#);

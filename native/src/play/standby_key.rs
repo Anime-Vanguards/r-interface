@@ -186,6 +186,8 @@ pub(crate) fn utc_date_from_unix_secs(secs: u64) -> String {
 
 /// Environment variables that alter boot behavior, determinism, or window rendering; included in `boot_key`.
 const KEY_ENV_VARS: &[&str] = &[
+    "R_ENGINE_HOST_BACKSTOP",
+    "R_ENGINE_SCRIPT_TIMEOUT",
     "R_INTERFACE_EPOCH",
     "R_INTERFACE_BOOT_PACK",
     "R_INTERFACE_FAST_BOOT",

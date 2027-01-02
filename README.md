@@ -75,6 +75,8 @@ r-interface sweep                                                               
 r-interface diff --git-ref HEAD --story src/Button.story.luau                   # Diff working tree vs. commit
 ```
 
+In `play` and `render`, scripts that run without yielding time out after 10 seconds of script work by default. Set `--script-timeout <seconds>` or `R_ENGINE_SCRIPT_TIMEOUT` to change the limit. Use `0` to disable it.
+
 What works out of the box with a release binary:
 - **Rojo & Wally auto-detection:** Run inside a Rojo project folder and `r-interface` automatically mounts `default.project.json` (or the sole `*.project.json`), or pass `--rojo <file>`. In a Wally package whose `default.project.json` is the package's own tree, it mounts the one DataModel project beside it that mounts the story instead ([docs/projects.md](docs/projects.md#rojo-projects-and-explicit-mounts)).
 - **Story frameworks:** UI Labs and [Flipbook](docs/stories.md#flipbook-stories-and-storybooks) stories (React, Roact, Fusion, Vide) work without extra setup.

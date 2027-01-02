@@ -52,6 +52,8 @@
 // own (tests that need a state dir of their own; `r-interface sweep` runs its stories in worker processes of its own anyway).
 // --actions '<JSON list>' | <file>: timed input (move, down, up, wheel, leave, key, text, paste, and
 // click / drag / wheel by coordinates or node path), checked first: a bad list exits 64 (cli/actions.mjs).
+// --script-timeout <seconds> (play, render, sequence): script work without yielding, default R_ENGINE_SCRIPT_TIMEOUT
+// or 10 seconds. Set to 0 to disable.
 // --profile <kinds> [--profile-out <dir>] (render, sequence, record): the engine's profiling suite (work, caches,
 // alloc, heap, timeline, cpu, phases, time, boundary or all: r-engine's docs/cli.md "Profiles and
 // caches"), with the layout's and text's caches among the caches, written to <out>/profile: summary.txt (printed on
@@ -115,7 +117,7 @@ export const IMPLICIT_SNAPSHOTS = {};
 const REPEATABLE = new Set(["mount", "load", "client-profile", "snapshot", "animations"]);
 const RUN_VALUES = new Set([
 	"snapshot", "snapshot-dir", "client-profile", "device", "viewport", "viewport-from", "scale", "run-context", "latency", "record-side",
-	"seconds", "fps", "physics", "animations", "streaming", "frame-times", "profile-out", "profile-counters", "profile-top", "profile-phase", "profile-alloc-step",
+	"script-timeout", "seconds", "fps", "physics", "animations", "streaming", "frame-times", "profile-out", "profile-counters", "profile-top", "profile-phase", "profile-alloc-step",
 ]);
 
 function checkRunValue(key, value) {
@@ -265,7 +267,7 @@ export function runtimeArgs(args, scenePath = null, project = null) {
 	if (args["story-entry"] === true) throw new UsageError("--story-entry needs a key");
 	for (const key of [
 		"story-entry",
-		"story", "module", "model", "fixture", "viewport", "scale", "glyph-scale", "time", "mode", "player", "background", "place-name", "snapshot-dir", "actions", "controls", "camera", "place-id", "rotation-clipping", "topbar-inset", "device", "run-context", "server-harness", "latency", "render-client"]) {
+		"story", "module", "model", "fixture", "viewport", "scale", "glyph-scale", "time", "script-timeout", "mode", "player", "background", "place-name", "snapshot-dir", "actions", "controls", "camera", "place-id", "rotation-clipping", "topbar-inset", "device", "run-context", "server-harness", "latency", "render-client"]) {
 		if (args[key] !== undefined && args[key] !== true) {
 			// --actions / --controls: a JSON file or inline JSON
 			const inline = key === "actions" ? "[" : "{";
